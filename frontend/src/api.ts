@@ -11,7 +11,7 @@ export interface BikeCard {
   category: string;
   name: string;
   demo: boolean;
-  from_price_vnd: number;
+  from_price_vnd: number | null;
   from_price_usd_minor: number | null;
   usd_rate: UsdRate | null;
   available: number;
@@ -37,11 +37,12 @@ export interface BikeDetail {
   usd_rate: UsdRate | null;
   variants: {
     sku: string;
-    size: string;
-    finish: string;
+    size: string | null;
+    finish: string | null;
     paint_hex: string | null;
     media: BikeMedia | null;
-    price_vnd: number;
+    price_vnd: number | null;
+    purchasable: boolean;
     price_usd_minor: number | null;
     available: number;
   }[];

@@ -7,10 +7,12 @@ import { SiteFooter } from "./site-footer";
 import type { Locale } from "./api";
 
 type Profile = { email: string; role: string };
-type Card = { slug: string; name: string; category: string; published: boolean };
+type Card = { slug: string; name: string; kind: string; category: string; published: boolean };
 type Translation = { name: string; description: string };
 type Product = Omit<Card, "name"> & {
   revision: number;
+  lifecycle: string;
+  provenance: { id?: string; price?: { vnd: number; source: { accessed_on: string } } | null; official_logo?: object | null };
   translations: Partial<Record<Locale, Translation>>;
   stock: { sku: string; store: string; available: number }[];
 };
@@ -45,11 +47,24 @@ function useAdminData<T>(path: string) {
   return { data, setData, error };
 }
 
+const kinds = {
+  bike: ["Xe đạp", "Bikes"], accessory: ["Phụ kiện", "Accessories"],
+  helmet: ["Mũ bảo hiểm", "Helmets"], part: ["Phụ tùng", "Parts"],
+  tool: ["Dụng cụ", "Tools"], wear: ["Trang phục", "Clothing"],
+  electronics: ["Thiết bị điện tử", "Electronics"],
+};
+
 function ProductList({ locale }: { locale: Locale }) {
   const vi = locale === "vi";
-  const { data, error } = useAdminData<Card[]>(`/admin/products?locale=${locale}`);
+  const [kind, setKind] = useState("");
+  const query = new URLSearchParams({ locale, ...(kind ? { kind } : {}) });
+  const { data, error } = useAdminData<Card[]>(`/admin/products?${query}`);
   return <>
     <h1>{vi ? "Sản phẩm" : "Products"}</h1>
+    <label>{vi ? "Nhóm sản phẩm" : "Product group"} <select value={kind} onChange={(event) => setKind(event.target.value)}>
+      <option value="">{vi ? "Tất cả" : "All"}</option>
+      {Object.entries(kinds).map(([value, labels]) => <option key={value} value={value}>{labels[vi ? 0 : 1]}</option>)}
+    </select></label>
     {error ? <p role="status">{vi ? "Không tải được sản phẩm." : "Could not load products."}</p>
       : data ? <ul className="admin-product-list">{data.map((product) => <li key={product.slug}>
         <Link to={`/admin/products/${encodeURIComponent(product.slug)}`}>
@@ -90,7 +105,8 @@ function ProductEditor({ locale, role }: { locale: Locale; role: string }) {
     try {
       const updated = await request<Product>(path, {
         method: "PATCH",
-        body: JSON.stringify({ revision: data.revision, vi: translation("vi"), en: translation("en") }),
+        body: JSON.stringify({ revision: data.revision, vi: translation("vi"), en: translation("en"),
+          category: form.get("category"), lifecycle: form.get("lifecycle") }),
       });
       setData(updated);
       setSaveStatus("saved");
@@ -107,6 +123,18 @@ function ProductEditor({ locale, role }: { locale: Locale; role: string }) {
         <div className="admin-editor">
           <form className="admin-panel" key={`${slug}:${data.revision}`} onSubmit={(event) => void save(event)}>
             <h2>{vi ? "Nội dung" : "Product details"}</h2>
+            <label>{vi ? "Danh mục" : "Category"}<input name="category" defaultValue={data.category} required maxLength={80} readOnly={readonly} /></label>
+            <label>{vi ? "Trạng thái" : "Status"}<select name="lifecycle" defaultValue={data.lifecycle} disabled={readonly || saveStatus === "saving"}>
+              <option value="draft">{vi ? "Bản nháp" : "Draft"}</option>
+              <option value="active">{vi ? "Đã đăng" : "Published"}</option>
+              <option value="archived">{vi ? "Đã lưu trữ" : "Archived"}</option>
+            </select></label>
+            {data.provenance.id && <p>
+              {data.provenance.price
+                ? `${new Intl.NumberFormat(locale, { style: "currency", currency: "VND" }).format(data.provenance.price.vnd)} · ${data.provenance.price.source.accessed_on}`
+                : vi ? "Giá chưa xác minh" : "Price unverified"}
+              {data.provenance.official_logo === null && (vi ? " · Logo chưa xác minh" : " · Logo unverified")}
+            </p>}
             {(["vi", "en"] as const).map((language) => {
               const value = data.translations[language] ?? emptyTranslation;
               return <fieldset key={language} disabled={saveStatus === "saving"}>

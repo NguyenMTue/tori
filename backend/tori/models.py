@@ -122,6 +122,9 @@ class Product(Base):
     specs: Mapped[dict[str, JsonValue]] = mapped_column(
         JSONB, server_default=text("'{}'")
     )
+    provenance: Mapped[dict[str, JsonValue]] = mapped_column(
+        JSONB, server_default=text("'{}'")
+    )
     lifecycle: Mapped[str] = mapped_column(Text, server_default="draft")
     revision: Mapped[int] = mapped_column(server_default="1")
 
@@ -209,7 +212,7 @@ class Variant(Base):
     finish_name: Mapped[str | None] = mapped_column(
         Text, Computed("options ->> 'finish'")
     )
-    price_vnd: Mapped[int] = mapped_column(BigInteger)
+    price_vnd: Mapped[int | None] = mapped_column(BigInteger)
     weight_grams: Mapped[int | None] = mapped_column(BigInteger)
     archived: Mapped[bool] = mapped_column(server_default=text("false"))
     revision: Mapped[int] = mapped_column(server_default="1")

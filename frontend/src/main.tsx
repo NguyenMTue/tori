@@ -52,7 +52,8 @@ function useResource<T>(load: (signal: AbortSignal) => Promise<T>) {
 
 type Display = { locale: Locale; currency: Currency };
 
-function shopPrice(vnd: number, usd: number | null, { locale, currency }: Display) {
+function shopPrice(vnd: number | null, usd: number | null, { locale, currency }: Display) {
+  if (vnd == null) return locale === "vi" ? "Giá chưa xác minh" : "Price unverified";
   const value = currency === "VND" ? vnd : usd;
   return value == null ? messages[locale].usdUnavailable : formatPrice(value, locale, currency);
 }
@@ -191,11 +192,11 @@ function BikePage({ locale, currency }: Display) {
             <legend>{vi ? "Cỡ và màu" : "Size and finish"}</legend>
             <div className="toolbar">{bike.variants.map((choice) => <button key={choice.sku}
               aria-pressed={variant.sku === choice.sku} onClick={() => setSku(choice.sku)}>
-              {choice.size}{choice.finish !== "standard" && ` · ${choice.finish}`}
+              {[choice.size, choice.finish === "standard" ? null : choice.finish].filter(Boolean).join(" · ") || choice.sku}
             </button>)}</div>
           </fieldset>
           <p role="status">{copy.stock(variant.available)}</p>
-          {variant.available > 0 && <details className="purchase">
+          {variant.purchasable && <details className="purchase">
             <summary className="button inverse">{vi ? "Mua xe" : "Buy bike"}</summary>
             <p>{vi ? "Tính năng mua trực tuyến chưa mở." : "Online purchasing is coming soon."}</p>
           </details>}
@@ -241,7 +242,8 @@ function Comparison({ locale, currency }: Display) {
     { label: vi ? "Loại xe" : "Category", value: (bike) => categoryName(bike.category, locale) },
     { label: vi ? "Giá từ" : "Price from", value: ({ variants }) => {
       const cheapest = variants.reduce<BikeDetail["variants"][number] | undefined>(
-        (lowest, variant) => !lowest || variant.price_vnd < lowest.price_vnd ? variant : lowest, undefined,
+        (lowest, variant) => variant.price_vnd !== null &&
+          (lowest?.price_vnd == null || variant.price_vnd < lowest.price_vnd) ? variant : lowest, undefined,
       );
       return cheapest && shopPrice(cheapest.price_vnd, cheapest.price_usd_minor, { locale, currency });
     } },

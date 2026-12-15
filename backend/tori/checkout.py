@@ -54,7 +54,7 @@ class CartItem(BaseModel):
     finish: str | None
     options: dict[str, str]
     quantity: int
-    unit_vnd: int
+    unit_vnd: int | None
     variant_revision: int
     variant_id: int = 0
     weight_grams: int | None = None
@@ -341,6 +341,8 @@ def edit_line(
             raise HTTPException(404, detail={"code": "unknown_sku"})
         line = db.get(CartLine, (cart.checkout_id, variant.id))
         if quantity:
+            if variant.price_vnd is None:
+                raise conflict("price_unverified", sku=sku, revision=cart.revision)
             product = db.get(Product, variant.product_id)
             stock = (
                 db.scalar(
@@ -533,7 +535,11 @@ def quote_view(
                 preferred_stores = [store_id]
                 break
     allocations = []
+    gross_vnd = 0
     for item in cart.lines:
+        if item.unit_vnd is None:
+            raise conflict("price_unverified", sku=item.sku, revision=cart.revision)
+        gross_vnd += item.quantity * item.unit_vnd
         remaining = item.quantity
         unit_minor = charge_minor(item.unit_vnd, rate)
         if preferred_stores is None:
@@ -603,7 +609,6 @@ def quote_view(
     if transfer and data.pickup_slot_id is not None:
         raise conflict("transfer_slot_unavailable", revision=cart.revision)
     gross_minor = sum(item.quantity * item.unit_minor for item in allocations)
-    gross_vnd = sum(item.quantity * item.unit_vnd for item in cart.lines)
     saving, applied = discount_total(discounts, now, gross_vnd, gross_minor, rate)
     shares = allocate_discount(
         [(item.unit_minor, item.quantity) for item in allocations], saving

@@ -1,11 +1,12 @@
-from typing import Annotated, Literal
+from typing import Annotated, Literal, cast
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, StringConstraints
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from tori.auth import current_user, require_origin
+from tori.catalogue import Kind
 from tori.db import Database
 from tori.models import Inventory, ProductTranslation, Store, User, Variant
 from tori.models import Product as CatalogueProduct
@@ -28,6 +29,7 @@ Operator = Annotated[User, Depends(operator)]
 
 class ProductCard(BaseModel):
     slug: str
+    kind: Kind
     category: str
     name: str
     published: bool
@@ -46,6 +48,13 @@ class ProductUpdate(BaseModel):
     revision: int = Field(ge=1)
     vi: Copy
     en: Copy
+    category: (
+        Annotated[
+            str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)
+        ]
+        | None
+    ) = None
+    lifecycle: Literal["draft", "active", "archived"] | None = None
 
 
 class Stock(BaseModel):
@@ -56,6 +65,9 @@ class Stock(BaseModel):
 
 class Product(BaseModel):
     slug: str
+    kind: Kind
+    lifecycle: str
+    provenance: dict[str, JsonValue]
     category: str
     published: bool
     revision: int
@@ -64,7 +76,9 @@ class Product(BaseModel):
 
 
 @router.get("/products")
-def products(db: Database, user: Operator, locale: Locale = "vi") -> list[ProductCard]:
+def products(
+    db: Database, user: Operator, locale: Locale = "vi", kind: Kind | None = None
+) -> list[ProductCard]:
     translations = (
         select(ProductTranslation.name)
         .where(
@@ -73,12 +87,14 @@ def products(db: Database, user: Operator, locale: Locale = "vi") -> list[Produc
         )
         .scalar_subquery()
     )
-    rows = db.execute(
-        select(CatalogueProduct, translations).order_by(CatalogueProduct.slug)
-    )
+    query = select(CatalogueProduct, translations).order_by(CatalogueProduct.slug)
+    if kind is not None:
+        query = query.where(CatalogueProduct.kind == kind)
+    rows = db.execute(query)
     return [
         ProductCard(
             slug=bike.slug,
+            kind=cast(Kind, bike.kind),
             name=name or bike.slug,
             category=bike.category,
             published=bike.lifecycle == "active",
@@ -109,6 +125,9 @@ def product_view(
         stock = stock.where(Inventory.store_id == user.store_id)
     return Product(
         slug=bike.slug,
+        kind=cast(Kind, bike.kind),
+        lifecycle=bike.lifecycle,
+        provenance=bike.provenance,
         category=bike.category,
         published=bike.lifecycle == "active",
         revision=bike.revision,
@@ -156,6 +175,10 @@ def edit_product(
         else:
             row.name = text.name
             row.description = text.description
+    if data.category is not None:
+        bike.category = data.category
+    if data.lifecycle is not None:
+        bike.lifecycle = data.lifecycle
     bike.revision += 1
     db.flush()
     result = product_view(db, bike, user, locale)

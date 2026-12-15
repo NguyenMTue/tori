@@ -2,7 +2,7 @@ from datetime import date
 from typing import Annotated, Any, Literal, cast
 
 from fastapi import APIRouter, HTTPException, Query
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, JsonValue
 from sqlalchemy import func, or_, select
 
 from tori.db import Database
@@ -29,13 +29,17 @@ class RateView(BaseModel):
     effective_on: date
 
 
+Kind = Literal["bike", "accessory", "helmet", "part", "tool", "wear", "electronics"]
+
+
 class BikeCard(BaseModel):
+    kind: Kind
     slug: str
     category: str
     name: str
     demo: bool
     revision: int
-    from_price_vnd: int
+    from_price_vnd: int | None
     from_price_usd_minor: int | None
     usd_rate: RateView | None
     available: int
@@ -43,11 +47,13 @@ class BikeCard(BaseModel):
 
 class VariantView(BaseModel):
     sku: str
-    size: str
-    finish: str
+    size: str | None
+    finish: str | None
+    options: dict[str, str]
     paint_hex: str | None
     media: "MediaView | None"
-    price_vnd: int
+    price_vnd: int | None
+    purchasable: bool
     price_usd_minor: int | None
     available: int
     revision: int
@@ -66,6 +72,8 @@ class MediaView(BaseModel):
 
 
 class BikeDetail(BaseModel):
+    kind: Kind
+    provenance: dict[str, JsonValue]
     slug: str
     category: str
     name: str
@@ -125,10 +133,10 @@ def catalogue_rate(db: Database, locale: Language) -> ExchangeRate | None:
     return None
 
 
-@router.get("/bikes")
-def list_bikes(
+def list_catalogue(
     db: Database,
     locale: Language = "vi",
+    kind: Kind | None = None,
     category: Annotated[str | None, Query(max_length=80)] = None,
     size: Annotated[str | None, Query(max_length=30)] = None,
     min_price_vnd: Annotated[int | None, Query(ge=0, le=2**63 - 1)] = None,
@@ -151,7 +159,7 @@ def list_bikes(
             func.min(Variant.price_vnd),
             func.sum(quantity),
         )
-        .join(Bike, Product.bike_id == Bike.id)
+        .outerjoin(Bike, Product.bike_id == Bike.id)
         .join(ProductTranslation, ProductTranslation.product_id == Product.id)
         .join(Variant, Variant.product_id == Product.id)
         .outerjoin(availability, availability.c.variant_id == Variant.id)
@@ -165,10 +173,12 @@ def list_bikes(
         .limit(limit)
         .offset(offset)
     )
+    if kind is not None:
+        query = query.where(Product.kind == kind)
     if category is not None:
         query = query.where(Product.category == category)
     if size is not None:
-        query = query.where(Variant.size == size)
+        query = query.where(Variant.options["size"].astext == size)
     if min_price_vnd is not None:
         query = query.where(Variant.price_vnd >= min_price_vnd)
     if max_price_vnd is not None:
@@ -179,13 +189,16 @@ def list_bikes(
     rate_view = RateView.model_validate(rate) if rate else None
     return [
         BikeCard(
+            kind=cast(Kind, product.kind),
             slug=product.slug,
             category=product.category,
             name=name,
-            demo=demo,
+            demo=bool(demo),
             revision=product.revision,
             from_price_vnd=price,
-            from_price_usd_minor=charge_minor(price, rate) if rate else None,
+            from_price_usd_minor=charge_minor(price, rate)
+            if rate and price is not None
+            else None,
             usd_rate=rate_view,
             available=stock,
         )
@@ -193,20 +206,53 @@ def list_bikes(
     ]
 
 
-@router.get("/bikes/{slug}")
-def bike_detail(slug: str, db: Database, locale: Language = "vi") -> BikeDetail:
-    result = db.execute(
+@router.get("/bikes")
+def list_bikes(
+    db: Database,
+    locale: Language = "vi",
+    category: Annotated[str | None, Query(max_length=80)] = None,
+    size: Annotated[str | None, Query(max_length=30)] = None,
+    min_price_vnd: Annotated[int | None, Query(ge=0, le=2**63 - 1)] = None,
+    max_price_vnd: Annotated[int | None, Query(ge=0, le=2**63 - 1)] = None,
+    in_stock: bool = False,
+    limit: Annotated[int, Query(ge=1, le=100)] = 24,
+    offset: Annotated[int, Query(ge=0, le=2**31 - 1)] = 0,
+) -> list[BikeCard]:
+    return list_catalogue(
+        db,
+        locale,
+        "bike",
+        category,
+        size,
+        min_price_vnd,
+        max_price_vnd,
+        in_stock,
+        limit,
+        offset,
+    )
+
+
+router.add_api_route("/products", list_catalogue, methods=["GET"])
+
+
+def product_detail(
+    slug: str, db: Database, locale: Language, *, bikes_only: bool = False
+) -> BikeDetail:
+    query = (
         select(Product, Bike.demo, ProductTranslation)
-        .join(Bike, Product.bike_id == Bike.id)
+        .outerjoin(Bike, Product.bike_id == Bike.id)
         .join(ProductTranslation, ProductTranslation.product_id == Product.id)
         .where(
             Product.lifecycle == "active",
             Product.slug == slug,
             ProductTranslation.locale == locale,
         )
-    ).one_or_none()
+    )
+    if bikes_only:
+        query = query.where(Product.kind == "bike")
+    result = db.execute(query).one_or_none()
     if result is None:
-        raise HTTPException(404, "Bike not found")
+        raise HTTPException(404, "Product not found")
     product, demo, translation = result
     rate = catalogue_rate(db, locale)
     rows = db.execute(
@@ -224,11 +270,15 @@ def bike_detail(slug: str, db: Database, locale: Language = "vi") -> BikeDetail:
     variants = [
         VariantView(
             sku=variant.sku,
-            size=cast(str, variant.size),
-            finish=cast(str, variant.finish),
+            size=variant.options.get("size") or None,
+            finish=variant.options.get("finish") or None,
+            options={key: value for key, value in variant.options.items() if value},
             paint_hex=paint_hex,
             price_vnd=variant.price_vnd,
-            price_usd_minor=charge_minor(variant.price_vnd, rate) if rate else None,
+            price_usd_minor=charge_minor(variant.price_vnd, rate)
+            if rate and variant.price_vnd is not None
+            else None,
+            purchasable=variant.price_vnd is not None and stock > 0,
             available=stock,
             revision=variant.revision,
             media=media_view(media),
@@ -240,14 +290,26 @@ def bike_detail(slug: str, db: Database, locale: Language = "vi") -> BikeDetail:
         variants[0] if variants else None,
     )
     return BikeDetail(
+        kind=cast(Kind, product.kind),
+        provenance=product.provenance,
         slug=product.slug,
         category=product.category,
         name=translation.name,
         description=translation.description,
-        demo=demo,
+        demo=bool(demo),
         revision=product.revision,
         specs=product.specs,
         usd_rate=RateView.model_validate(rate) if rate else None,
         media=display_variant.media if display_variant else None,
         variants=variants,
     )
+
+
+@router.get("/products/{slug}")
+def get_product(slug: str, db: Database, locale: Language = "vi") -> BikeDetail:
+    return product_detail(slug, db, locale)
+
+
+@router.get("/bikes/{slug}")
+def bike_detail(slug: str, db: Database, locale: Language = "vi") -> BikeDetail:
+    return product_detail(slug, db, locale, bikes_only=True)
