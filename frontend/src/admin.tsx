@@ -185,8 +185,10 @@ export function Admin({ locale }: { locale: Locale }) {
         {allowed && <Link to="/admin/products">{vi ? "Sản phẩm" : "Products"}</Link>}
         <Link to="/">{vi ? "Cửa hàng" : "View shop"} ↗</Link>
       </nav>
-      <button aria-pressed={!light} onClick={() => setLight(!light)}>{vi ? "Giao diện tối" : "Dark theme"}</button>
-      <div className="admin-appearance"><BirdControls locale={locale} /></div>
+      <div className="admin-appearance">
+        <button aria-pressed={!light} onClick={() => setLight(!light)}>{vi ? "Giao diện tối" : "Dark theme"}</button>
+        <BirdControls locale={locale} />
+      </div>
     </aside>
     <main className="admin-main">
       {profile && <div className="admin-account">

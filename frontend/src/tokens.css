@@ -101,7 +101,7 @@ select, textarea, input:not([type="checkbox"], [type="radio"]) {
 .site-header, main, .site-footer { padding-inline: max(1rem, 4vw, calc((100% - 80rem) / 2)); }
 main { padding-inline: clamp(1rem, 4vw, 4rem); }
 .site-footer { padding-block: 1.1rem; background: var(--header); border-top: 1px solid var(--line); }
-.site-footer a { text-decoration: none; }
+.site-footer a, .site-header .wordmark { text-decoration: none; }
 .admin-shell .site-footer { grid-column: 1 / -1; padding-inline: 1rem; }
 .site-header { min-height: 4.65rem; padding-block: .55rem; }
 .shop-navigation { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem 1.25rem; }
@@ -194,6 +194,7 @@ details[open] > summary.button::after { content: "−"; }
   .settings { column-gap: .55rem; }
   .buy-panel h1, .buy-panel > p { margin-bottom: .65rem; }
   .settings label { gap: .25rem; }
+  .settings-label { display: none; }
   .settings select { max-width: 9rem; }
   .card button { min-height: 2.75rem; font-size: .82rem; padding-inline: .55rem; }
 }
@@ -270,10 +271,7 @@ details[open] > summary.button::after { content: "−"; }
 .chat-button { width: 2.75rem; min-height: 2.75rem; padding: .25rem; }
 .chat-button .bird-mark { width: 1.9rem; height: 1.9rem; }
 .bird-toggle { min-height: 2.25rem; padding: .25rem .65rem; }
-.admin-appearance { display: flex; align-items: center; gap: .5rem; margin-block-start: .65rem; }
-@media (max-width: 760px) {
-  .admin-appearance { margin-block-start: 0; }
-}
+.admin-appearance { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
 
 .pointer-layer, .pointer-layer * { pointer-events: none !important; }
 .pointer-layer { position: fixed; inset: 0; z-index: 1000; display: none; }

@@ -316,8 +316,8 @@ function App() {
         <div className="shop-navigation"><BrandLink to="/" /><ShopMenu locale={locale} /></div>
         <div className="settings">
           <label>
-            {copy.language}
-            <select value={locale} onChange={(event) => setLocale(event.target.value === "en" ? "en" : "vi")}>
+            <span className="settings-label">{copy.language}</span>
+            <select aria-label={copy.language} value={locale} onChange={(event) => setLocale(event.target.value === "en" ? "en" : "vi")}>
               <option value="vi">Tiếng Việt · VND</option>
               <option value="en">English · USD</option>
             </select>
