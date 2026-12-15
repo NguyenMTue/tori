@@ -145,7 +145,7 @@ export function RideBench({ locale }: { locale: Locale }) {
             <div className="bench-shadow" />
             <picture className="bench-still">
               <source media={phone} srcSet="/bench/city-phone.webp" />
-              <img src="/bench/city.webp" alt={vi ? "Xe Tori City" : "Tori City bicycle"} width="1440" height="545" fetchPriority="high" />
+              <img src="/bench/city.webp" alt={vi ? "Xe Tori City" : "Tori City bicycle"} width="1440" height="454" fetchPriority="high" />
             </picture>
             <div className="bench-canvas" ref={canvas} />
             {points.map((point) => {
@@ -185,7 +185,7 @@ export function RideBench({ locale }: { locale: Locale }) {
         </div>
         <div className="bench-summary">
           <div className="bench-verdict" role="status" data-testid="bench-verdict">
-            <strong>{verdicts[selected.fit.state][locale]} <span>· {selected.name[locale]}</span></strong>
+            <strong>{verdicts[selected.fit.state][locale]} <span>· {selected.name[locale]}{offer.demo && (vi ? " · Minh họa" : " · Demo")}</span></strong>
             <p>{selected.fit.reason[locale]}</p>
           </div>
           <div className="bench-purchase">
@@ -214,16 +214,16 @@ export function RideBench({ locale }: { locale: Locale }) {
 function HomeSections({ locale }: { locale: Locale }) {
   const vi = locale === "vi";
   const goods = [
-    ["helmet", "Mũ City", "City helmet", "riding-gear"],
+    ["helmet", "Mũ Crest", "Crest helmet", "riding-gear"],
     ["jersey", "Áo đạp xe", "Cycling jersey", "riding-gear"],
     ["tools", "Bộ lục giác", "Hex key set", "parts-tools"],
-    ["bell-detail", "Chuông đồng", "Brass bell", "parts-tools"],
+    ["bell-card", "Chuông đồng", "Brass bell", "parts-tools"],
   ];
   return <div className="bench-below">
     <section>
       <div className="bench-section-title">
         <h2>{vi ? "Đồ cho chuyến đi." : "Gear for the ride."}</h2>
-        <Link to="/bikes">{vi ? "Khám phá xe" : "Shop bikes"} <span aria-hidden="true">↗</span></Link>
+        <Link to="/riding-gear">{vi ? "Xem đồ đi xe" : "Shop riding gear"} <span aria-hidden="true">↗</span></Link>
       </div>
       <div className="bench-goods">
         {goods.map(([image, vietnamese, english, path]) => <Link to={"/" + path} key={image}>
@@ -237,11 +237,11 @@ function HomeSections({ locale }: { locale: Locale }) {
         <h2>{vi ? "Xưởng Tori." : "Tori Workshop."}</h2>
         <p>{vi ? "Căn chỉnh tư thế, kiểm tra và bảo dưỡng xe tại xưởng." : "Get fitted, book a check or bring in your bike for service."}</p>
         <div className="toolbar">
-          <Link className="button inverse" to="/workshop">{vi ? "Xem dịch vụ" : "View services"}</Link>
+          <Link className="button" to="/workshop">{vi ? "Xem dịch vụ" : "View services"}</Link>
           <Link className="button" to="/fit">{vi ? "Tìm cỡ xe" : "Find my fit"}</Link>
         </div>
       </div>
-      <img src="/pilot/road-side.webp" alt="" loading="lazy" width="1440" height="900" />
+      <img src="/bench/workshop.webp" alt="" loading="lazy" width="760" height="475" />
     </section>
     <section>
       <h2>{vi ? "Ghé Tori." : "Visit Tori."}</h2>

@@ -7,9 +7,14 @@ test.beforeEach(async ({ page, baseURL }) => {
   });
 });
 
-test("finds a bike from home, filters the catalogue and compares two bikes", async ({ page }) => {
+test("finds a bike from home, filters the catalogue and compares two bikes", async ({ page, isMobile }) => {
   await page.goto("/");
-  await page.getByRole("link", { name: /Khám phá xe/ }).click();
+  if (isMobile) {
+    await page.getByRole("button", { name: "Mở menu" }).click();
+    await page.getByRole("menuitem", { name: "Xe đạp", exact: true }).click();
+  } else {
+    await page.getByRole("link", { name: "Xe đạp", exact: true }).click();
+  }
   await expect(page.getByRole("heading", { name: "Khám phá xe đạp." })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Phố Mây" })).toBeVisible();
   await page.getByRole("button", { name: "Đường trường", exact: true }).click();
@@ -45,18 +50,18 @@ test("gets a fit result and switches from Vietnamese VND to English USD", async 
   await expect(page.getByText("USD pricing is unavailable.").first()).toBeVisible();
 });
 
-test("opens the main action with the keyboard under reduced motion", async ({ page }) => {
+test("opens riding gear with the keyboard under reduced motion", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/");
-  const action = page.getByRole("link", { name: /Khám phá xe/ });
-  for (let tab = 0; tab < 20; tab++) {
+  const action = page.getByRole("link", { name: "Xem đồ đi xe", exact: true });
+  await expect(action).toHaveAttribute("href", "/riding-gear");
+  for (let tab = 0; tab < 30; tab++) {
     await page.keyboard.press("Tab");
     if (await action.evaluate((link) => link === document.activeElement)) break;
   }
   await expect(action).toBeFocused();
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("heading", { name: "Khám phá xe đạp." })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Gió Sớm" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Đồ đi xe", exact: true, level: 1 })).toBeVisible();
 });
 
 test("keeps the still available if the 3D model fails", async ({ page }) => {

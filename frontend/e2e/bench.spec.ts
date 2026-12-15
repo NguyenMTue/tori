@@ -12,6 +12,7 @@ for (const colorScheme of ["light", "dark"] as const) {
         await expect(page.locator(".bench-canvas canvas")).toHaveCount(0);
       }
       const bell = page.getByRole("button", { name: "Ghi đông", exact: true });
+      await expect(bell).toBeVisible();
       await bell.focus();
       await page.keyboard.press("Enter");
       await expect(bell).toHaveAttribute("aria-pressed", "true");
@@ -27,6 +28,43 @@ for (const colorScheme of ["light", "dark"] as const) {
       await page.getByRole("button", { name: "Vào giỏ" }).click();
       await expect(page.getByRole("dialog")).toContainText("Bình và gọng");
       await expect(page.getByRole("dialog")).toContainText("Chuông đồng");
+    });
+
+    test("keeps the phone locale and menu inside the viewport", async ({ page, isMobile }) => {
+      await page.goto("/");
+      if (!isMobile) await expect(page.locator(".bird-toggle")).toBeVisible();
+      await page.setViewportSize({ width: 360, height: 844 });
+      await page.evaluate(() => document.fonts.ready);
+      const locale = page.locator(".site-header select");
+      for (const language of ["vi", "en"]) {
+        await locale.selectOption(language);
+        const menu = page.getByRole("button", { name: language === "vi" ? "Mở menu" : "Open menu" });
+        const localeSpace = await locale.evaluate((select: HTMLSelectElement) => {
+          const context = document.createElement("canvas").getContext("2d")!;
+          const style = getComputedStyle(select);
+          context.font = style.font;
+          const textWidth = context.measureText(select.selectedOptions[0].text).width;
+          return select.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - textWidth;
+        });
+        expect(localeSpace).toBeGreaterThanOrEqual(16);
+        for (let width = 360; width <= 430; width++) {
+          await page.setViewportSize({ width, height: 844 });
+          const box = await menu.boundingBox();
+          expect(box, `menu at ${width}px`).not.toBeNull();
+          expect(box!.x).toBeGreaterThanOrEqual(0);
+          expect(box!.y).toBeGreaterThanOrEqual(0);
+          expect(box!.x + box!.width).toBeLessThanOrEqual(width);
+          expect(box!.y + box!.height).toBeLessThanOrEqual(60);
+        }
+        await expect(page.locator(".site-header .bird-toggle")).toBeHidden();
+        await page.setViewportSize({ width: 360, height: 844 });
+        await menu.click();
+        await expect(page.getByRole("menuitem")).toHaveCount(5);
+        const popup = await page.getByRole("menu").boundingBox();
+        expect(popup!.x).toBeGreaterThanOrEqual(0);
+        expect(popup!.x + popup!.width).toBeLessThanOrEqual(360);
+        await page.keyboard.press("Escape");
+      }
     });
 
     test("preserves the bench with reduced motion and unavailable WebGL", async ({ page }) => {

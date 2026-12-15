@@ -316,7 +316,7 @@ function App() {
               <Menu.Portal>
                 <Menu.Positioner sideOffset={8} align="end">
                   <Menu.Popup className="phone-menu-popup">
-                    {entries.map(([path, name]) => <Menu.LinkItem key={path} render={<Link to={"/" + path} />}>{name[locale]}</Menu.LinkItem>)}
+                    {entries.map(([path, name]) => <Menu.LinkItem key={path} closeOnClick render={<Link to={"/" + path} />}>{name[locale]}</Menu.LinkItem>)}
                   </Menu.Popup>
                 </Menu.Positioner>
               </Menu.Portal>

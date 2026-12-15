@@ -44,25 +44,46 @@ export async function openScene(host, options) {
   const mesh = (geometry, color, metalness = .35) =>
     new Mesh(geometry, new MeshStandardMaterial({ color, metalness, roughness: .36 }));
 
+  const scale = bike.scale.x;
   const bottle = new Group();
-  const body = mesh(new CapsuleGeometry(.055, .132, 6, 16), 0xc8dc68, .05);
-  const cap = mesh(new CylinderGeometry(.043, .043, .028, 16), 0x2b3235);
-  const cage = mesh(new TorusGeometry(.059, .009, 8, 16), 0x333e40);
-  cap.position.y = .125;
-  cage.rotation.x = Math.PI / 2;
-  bottle.add(body, cap, cage);
-  bottle.rotation.z = -.52;
+  const body = mesh(new CapsuleGeometry(.039, .096, 6, 16), 0xc8dc68, .05);
+  const cap = mesh(new CylinderGeometry(.028, .028, .022, 16), 0x2b3235);
+  const cage = mesh(new TorusGeometry(.041, .005, 8, 16), 0x333e40);
 
   const at = (x, y, z) => new Vector3(x, y, z).multiplyScalar(bike.scale.x)
     .add(bike.position).applyEuler(frame.rotation);
+  // Inside surface of the City down tube, in authored mesh metres.
+  // The 64 mm spacing describes the demo geometry.
+  const lower = at(.648103, .492032, 0);
+  const upper = at(.691296, .539261, 0);
+  const bottleMount = lower.clone().lerp(upper, .5);
+  const axis = upper.clone().sub(lower).normalize();
+  const normal = new Vector3(-axis.y, axis.x, 0);
+  const up = new Vector3(0, 1, 0);
+  for (const center of [lower, upper]) {
+    const boss = mesh(new CylinderGeometry(.006 * scale, .007 * scale, .007 * scale, 12), 0x687276);
+    boss.position.copy(center).addScaledVector(normal, .001 * scale);
+    boss.quaternion.setFromUnitVectors(up, normal);
+    root.add(boss);
+  }
+  const rail = mesh(new CapsuleGeometry(.006, .064, 4, 8), 0x333e40);
+  rail.position.x = -.006;
+  body.position.x = cap.position.x = cage.position.x = -.052;
+  cap.position.y = .091;
+  cage.position.y = -.025;
+  cage.rotation.x = Math.PI / 2;
+  bottle.add(body, cap, cage, rail);
+  bottle.quaternion.setFromUnitVectors(up, axis);
+  bottle.scale.setScalar(scale);
+
   const mounts = [
     ["bell", bell, at(.809, 1.04, .165), new Vector3(.72, .21, .65)],
     ["lamp", lamp, at(.879, 1.018, .055), new Vector3(.85, .24, .25)],
-    ["bottle", bottle, new Vector3(.23, -.13, .10), new Vector3(-.36, -.12, 1.10)],
+    ["bottle", bottle, bottleMount, new Vector3(-.28, .32, .95)],
   ];
   root.add(frame, ...mounts.map(([, model]) => model));
 
-  const start = performance.now();
+  let start = performance.now();
   const openingLength = options.startedAt === undefined ? 0 : Math.max(0, Math.min(1500, options.startedAt + 2300 - start));
   const point = new Vector3();
   let pending = 0;
@@ -81,7 +102,12 @@ export async function openScene(host, options) {
     pending = 0;
     const state = options.current();
     const age = now - start;
-    const progress = openingLength && !state.reduced ? ease(age / openingLength) : 1;
+    const dissolveLength = state.reduced ? 0 : 270;
+    const sweepLength = Math.max(0, openingLength - dissolveLength);
+    const progress = sweepLength && !state.reduced ? Math.max(0, Math.min(1, (age - dissolveLength) / sweepLength)) : 1;
+    const dissolve = dissolveLength ? ease(age / dissolveLength) : 1;
+    const sweep = ease(progress / .36) * ease((1 - progress) / .64);
+    host.style.setProperty("--bench-dissolve", String(dissolve));
     if (state.focus !== lastFocus) {
       focus = state.focus ? { id: state.focus, start: now } : undefined;
       lastFocus = state.focus;
@@ -98,19 +124,18 @@ export async function openScene(host, options) {
       viewHeight = height;
     }
     camera.aspect = width / height;
-    root.rotation.y = angle + .11 - (1 - progress) * .94 + close * .16;
-    const pivot = new Vector3(.49 * (1 - progress), .08 - .13 * (1 - progress), 0);
+    root.rotation.y = angle + .11 - sweep * .79 + close * .16;
+    const pivot = new Vector3(.35 * sweep, .08 - .13 * sweep, 0);
     if (close) pivot.lerp(point.copy(target).applyEuler(root.rotation), .72 * close);
-    const base = Math.max(3.58, 5.48 / camera.aspect);
-    const sweep = 1 - progress;
+    const base = Math.max(3.35, 5.48 / camera.aspect);
     camera.position.set(pivot.x + .05 + sweep * .94, pivot.y + .43 - sweep * .91,
-      base * (1 - sweep * .44 - close * .18));
+      base * (1 - sweep * .22 - close * .18));
     camera.lookAt(pivot);
     camera.updateProjectionMatrix();
-    ambient.intensity = .62 + 1.25 * progress;
-    key.intensity = .40 + 3.43 * ease(progress * 1.4);
-    key.position.set(-4.4 + 6.4 * progress, 3.1, 3);
-    rim.intensity = 6.2 - 3.5 * progress;
+    ambient.intensity = 1.87 - 1.25 * sweep;
+    key.intensity = 3.83 - 3.43 * sweep;
+    key.position.set(2 - 6.4 * sweep, 3.1, 3);
+    rim.intensity = 2.7 + 3.5 * sweep;
     for (const [id, model, origin, entry] of mounts) {
       model.visible = state.mounted.has(id);
       if (!model.visible) entries.delete(id);
@@ -125,9 +150,10 @@ export async function openScene(host, options) {
       point.copy(origin).applyEuler(root.rotation).project(camera);
       options.anchor(id, (point.x + 1) * 50, (1 - point.y) * 50);
     }
-    host.dataset.opening = String(progress < 1);
+    const opening = String(options.startedAt !== undefined && (dissolve < 1 || progress < 1));
+    if (host.dataset.opening !== opening) host.dataset.opening = opening;
     lastMounted = state.mounted;
-    if (progress < 1 || entries.size || focusAge < 1250) queue();
+    if (dissolve < 1 || progress < 1 || entries.size || focusAge < 1250) queue();
   }
 
   host.append(canvas);
@@ -141,7 +167,8 @@ export async function openScene(host, options) {
     canvas.onpointermove = (move) => { angle = startAngle + (move.clientX - startX) * .012; queue(); };
   });
   canvas.onlostpointercapture = () => { canvas.onpointermove = null; };
-  draw(performance.now());
+  draw(start);
+  start = performance.now();
   return {
     update: queue,
     rotate() { angle += Math.PI / 6; queue(); },
@@ -161,6 +188,7 @@ export async function openScene(host, options) {
       renderer.dispose();
       canvas.remove();
       delete host.dataset.opening;
+      host.style.removeProperty("--bench-dissolve");
     },
   };
 }
