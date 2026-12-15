@@ -193,3 +193,12 @@ summary { cursor: pointer; }
   .comparison th, .comparison td { font-size: .82rem; }
   .compare-selectors select { padding-inline: .2rem; }
 }
+
+.fit-page > p { max-width: 55ch; }
+.fit-form, .fit-result { max-width: 39rem; padding: clamp(1rem, 3vw, 1.7rem); border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); margin: 1.1rem 0; }
+.fit-form { display: grid; gap: .55rem; }
+.fit-form label { font-weight: 650; }
+.fit-form input, .fit-form select { padding: .55rem; font: inherit; min-height: 2.75rem; }
+.fit-form button { justify-self: start; margin-top: .35rem; }
+.fit-result li { padding: .25rem; }
+.fit-result li span { margin-inline-start: .6rem; }

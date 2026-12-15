@@ -6,6 +6,7 @@ import { BrowserRouter, Link, Route, Routes, useParams, useSearchParams } from "
 import { formatPrice, getBike, getBikes } from "./api";
 import type { BikeCard, BikeDetail, Currency, Locale } from "./api";
 import { pilotMedia, Poster, Viewer } from "./media";
+import { FitFinder } from "./fit";
 import "./tokens.css";
 
 const messages = {
@@ -314,7 +315,7 @@ function App() {
           <Route path="/bikes" element={<Catalogue locale={locale} currency={currency} />} />
           <Route path="/bikes/:slug" element={<BikePage locale={locale} currency={currency} />} />
           <Route path="/compare" element={<Comparison locale={locale} currency={currency} />} />
-          <Route path="/fit" element={<h1>{locale === "vi" ? "Công cụ chọn cỡ xe sắp ra mắt" : "Fit finder coming soon"}</h1>} />
+          <Route path="/fit" element={<FitFinder locale={locale} />} />
           <Route path="*" element={<h1>{copy.unknown}</h1>} />
         </Routes>
       </main>
