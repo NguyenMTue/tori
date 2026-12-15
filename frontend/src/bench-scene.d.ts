@@ -1,0 +1,14 @@
+import type { Mount } from "./bench-data";
+
+export interface BenchScene {
+  update(): void;
+  rotate(): void;
+  dispose(): void;
+}
+
+export function openScene(host: HTMLElement, options: {
+  startedAt?: number;
+  current(): { mounted: ReadonlySet<Mount>; reduced: boolean; focus?: Mount };
+  anchor(id: Mount, x: number, y: number): void;
+  lost(): void;
+}): Promise<BenchScene>;

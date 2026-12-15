@@ -16,6 +16,13 @@
   --border: #65737a;
   --line: #cbd4d8;
   --radius: 1rem;
+  --bench-night: #10161f;
+  --bench-deep: #344b62;
+  --bench-halo: #f9f7ed;
+  --bench-beam: #ffffff8c;
+  --bench-lit: #f5f8f9;
+  --bench-shadow: #20282d39;
+  --bench-scrim: #151c2277;
 }
 
 :root[data-theme="dark"] {
@@ -30,6 +37,9 @@
   --on-inverse: #252c0b;
   --border: #9bafb9;
   --line: #4a5c66;
+  --bench-shadow: #10151880;
+  --bench-halo: #64747b;
+  --bench-beam: #78929f2e;
 }
 
 body {

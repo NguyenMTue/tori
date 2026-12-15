@@ -1,7 +1,8 @@
+import { Menu } from "@base-ui/react/menu";
 import { Switch } from "@base-ui/react/switch";
 import { StrictMode, useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { BrowserRouter, Link, Route, Routes, useMatch, useParams, useSearchParams } from "react-router";
+import { BrowserRouter, Link, Route, Routes, useMatch, useLocation, useParams, useSearchParams } from "react-router";
 
 import { formatPrice, getBike, getBikes } from "./api";
 import type { BikeCard, BikeDetail, Currency, Locale, UsdRate } from "./api";
@@ -11,9 +12,11 @@ import { Admin } from "./admin";
 import { BirdControls } from "./bird-controls";
 import { BrandLink } from "./bird-mark";
 import { SiteFooter } from "./site-footer";
-import { ComingSoon, ShopMenu, comingSoon } from "./shop-menu";
+import { ComingSoon, ShopMenu, comingSoon, entries } from "./shop-menu";
 import { useTheme } from "./use-theme";
+import { RideBench } from "./ride-bench";
 import "./tokens.css";
+import "./bench.css";
 
 const messages = {
   vi: {
@@ -78,43 +81,15 @@ function FitPrompt({ locale, children }: { locale: Locale; children: string }) {
     <span className="sr-only">{locale === "vi" ? "Tìm cỡ xe" : "Find my fit"}</span></Link>;
 }
 
-function Home({ locale }: Display) {
-  const vi = locale === "vi";
-  return <>
-    <section className="hero">
-      <div className="hero-copy">
-        <h1>{vi ? "Tìm chiếc xe dành cho bạn." : "Find your next ride."}</h1>
-        <p>{vi ? "Chọn xe hợp với vóc dáng, cung đường và cách bạn thích đạp." : "Find a bike that fits your roads, your body and the way you like to ride."}</p>
-        <div className="toolbar">
-          <Link className="button inverse" to="/bikes">{vi ? "Khám phá xe" : "Shop bikes"}</Link>
-          <Link className="button" to="/fit">{vi ? "Tìm cỡ xe" : "Find my fit"}</Link>
-        </div>
-        <FitPrompt locale={locale}>{vi ? "Chào bạn! Bạn thường đạp xe ở đâu?" : "Hi! Where do you like to ride?"}</FitPrompt>
-      </div>
-      <div className="stage hero-stage">
-        <Poster path={pilotMedia("demo-road")?.poster_path} name={vi ? "Xe đường trường Gió Sớm" : "First Wind road bike"} locale={locale} eager />
-        <Link className="button inverse stage-action" to="/bikes/demo-road">{vi ? "Khám phá Gió Sớm" : "Explore First Wind"}</Link>
-      </div>
-    </section>
-    <section className="collections">
-      <h2>{vi ? "Chọn theo cung đường" : "Shop by riding style"}</h2>
-      <div className="cards">
-        {["road", "city", "mountain"].map((category) => <Link className="card collection" key={category} to={`/bikes?category=${category}`}>
-          <Poster path={pilotMedia(`demo-${category}`)?.poster_path} name="" locale={locale} />
-          <strong>{categoryName(category, locale)} <span aria-hidden="true">↗</span></strong>
-        </Link>)}
-      </div>
-    </section>
-  </>;
-}
-
 function CatalogueBike({ bike, locale, currency }: Display & { bike: BikeCard }) {
   const [alternate, setAlternate] = useState(false);
   const media = bike.demo ? pilotMedia(bike.slug) : undefined;
   const vi = locale === "vi";
-  return <li className="card">
-    <Link className="card-link" to={`/bikes/${encodeURIComponent(bike.slug)}`}>
-      <Poster path={alternate ? media?.angle_paths[0] : media?.poster_path} name="" locale={locale} />
+  return <li className="card bike-card">
+    <Link className="card-link" to={`/bikes/${encodeURIComponent(bike.slug)}`} viewTransition state={{ angle: alternate ? 1 : 0 }}>
+      <div className="bike-card-media" style={{ viewTransitionName: media ? transitionName(bike.slug) : undefined }}>
+        <Poster path={alternate ? media?.angle_paths[0] : media?.poster_path} name="" locale={locale} />
+      </div>
       <span className="eyebrow">{categoryName(bike.category, locale)}</span>
       <h2>{bike.name}</h2>
     </Link>
@@ -166,20 +141,30 @@ function Catalogue({ locale, currency }: Display) {
   </>;
 }
 
+const transitionName = (slug: string) => "bike-" + encodeURIComponent(slug).replace(/%/g, "_");
+
 function BikePage({ locale, currency }: Display) {
   const { slug = "" } = useParams();
   const copy = messages[locale];
   const vi = locale === "vi";
   const result = useResource(useCallback((signal) => getBike(slug, locale, signal), [slug, locale]));
   const [sku, setSku] = useState("");
-  if (result.status !== "ready") return <p role="status">{copy[result.status]}</p>;
+  const { state } = useLocation();
+  const angle = state?.angle === 1 ? 1 : 0;
+  const pilot = pilotMedia(slug);
+  if (result.status !== "ready") return <>
+    {result.status === "loading" && pilot && <article className="detail"><div style={{ viewTransitionName: transitionName(slug) }}>
+      <Poster path={angle ? pilot.angle_paths[0] : pilot.poster_path} name="" locale={locale} eager />
+    </div></article>}
+    <p role="status">{copy[result.status]}</p>
+  </>;
   const bike = result.data;
   const variant = bike.variants.find((item) => item.sku === sku) ?? bike.variants.find((item) => item.available > 0) ?? bike.variants[0];
   const media = bike.media ?? (bike.demo ? pilotMedia(bike.slug) : undefined);
   return <>
     <Link className="back-link" to="/bikes">← {copy.bikes}</Link>
     <article className="detail">
-      <Viewer key={bike.slug} media={media} name={bike.name} locale={locale} />
+      <Viewer key={bike.slug} media={media} name={bike.name} locale={locale} initialAngle={angle} transitionName={pilot ? transitionName(slug) : undefined} />
       <div className="buy-panel">
         <div className="eyebrow">{categoryName(bike.category, locale)}{bike.demo && ` · ${copy.demo}`}</div>
         <h1>{bike.name}</h1>
@@ -325,11 +310,23 @@ function App() {
             {copy.dark}
           </label>
           <BirdControls locale={locale} />
+          <div className="phone-menu">
+            <Menu.Root>
+              <Menu.Trigger aria-label={locale === "vi" ? "Mở menu" : "Open menu"}>☰</Menu.Trigger>
+              <Menu.Portal>
+                <Menu.Positioner sideOffset={8} align="end">
+                  <Menu.Popup className="phone-menu-popup">
+                    {entries.map(([path, name]) => <Menu.LinkItem key={path} render={<Link to={"/" + path} />}>{name[locale]}</Menu.LinkItem>)}
+                  </Menu.Popup>
+                </Menu.Positioner>
+              </Menu.Portal>
+            </Menu.Root>
+          </div>
         </div>
       </header>
       <main>
         <Routes>
-          <Route index element={<Home locale={locale} currency={currency} />} />
+          <Route index element={<RideBench locale={locale} />} />
           <Route path="/bikes" element={<Catalogue locale={locale} currency={currency} />} />
           <Route path="/bikes/:slug" element={<BikePage locale={locale} currency={currency} />} />
           <Route path="/compare" element={<Comparison locale={locale} currency={currency} />} />

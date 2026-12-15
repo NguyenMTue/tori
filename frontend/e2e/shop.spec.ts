@@ -9,7 +9,7 @@ test.beforeEach(async ({ page, baseURL }) => {
 
 test("finds a bike from home, filters the catalogue and compares two bikes", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("link", { name: "Khám phá xe", exact: true }).click();
+  await page.getByRole("link", { name: /Khám phá xe/ }).click();
   await expect(page.getByRole("heading", { name: "Khám phá xe đạp." })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Phố Mây" })).toBeVisible();
   await page.getByRole("button", { name: "Đường trường", exact: true }).click();
@@ -25,14 +25,19 @@ test("finds a bike from home, filters the catalogue and compares two bikes", asy
   await expect(page.getByRole("row", { name: /Giá.*23.*6/ })).toBeVisible();
 });
 
-test("gets a fit result and switches from Vietnamese VND to English USD", async ({ page }) => {
+test("gets a fit result and switches from Vietnamese VND to English USD", async ({ page, isMobile }) => {
   await page.goto("/");
   await page.getByRole("link", { name: "Tìm cỡ xe", exact: true }).click();
   await page.getByRole("spinbutton", { name: "Chiều cao (cm)" }).fill("170");
   await page.getByRole("button", { name: "Tra cỡ xe" }).click();
   await expect(page.getByRole("heading", { name: "Kết quả theo chiều cao" })).toBeVisible();
   await expect(page.getByRole("link", { name: /Bảng chiều cao của hãng/ })).toBeVisible();
-  await page.getByRole("link", { name: "Xe đạp", exact: true }).click();
+  if (isMobile) {
+    await page.getByRole("button", { name: "Mở menu" }).click();
+    await page.getByRole("menuitem", { name: "Xe đạp", exact: true }).click();
+  } else {
+    await page.getByRole("link", { name: "Xe đạp", exact: true }).click();
+  }
   await expect(page.getByText(/6\.500\.000\s*₫/)).toBeVisible();
   await page.getByRole("combobox", { name: "Ngôn ngữ" }).selectOption({ label: "English · USD" });
   await expect(page.getByRole("heading", { name: "Shop bikes." })).toBeVisible();
@@ -43,7 +48,7 @@ test("gets a fit result and switches from Vietnamese VND to English USD", async 
 test("opens the main action with the keyboard under reduced motion", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/");
-  const action = page.getByRole("link", { name: "Khám phá xe", exact: true });
+  const action = page.getByRole("link", { name: /Khám phá xe/ });
   for (let tab = 0; tab < 20; tab++) {
     await page.keyboard.press("Tab");
     if (await action.evaluate((link) => link === document.activeElement)) break;
@@ -79,7 +84,7 @@ test("keeps every public page within the viewport and free of browser errors", a
     if (message.type() === "error") errors.push(message.text());
   });
   const pages = [
-    ["/", "Tìm chiếc xe dành cho bạn."],
+    ["/", "Lắp theo ý bạn."],
     ["/bikes", "Khám phá xe đạp."],
     ["/bikes/demo-road", "Gió Sớm"],
     ["/bikes/demo-city", "Phố Mây"],
