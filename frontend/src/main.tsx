@@ -1,12 +1,13 @@
 import { Switch } from "@base-ui/react/switch";
 import { StrictMode, useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { BrowserRouter, Link, Route, Routes, useParams, useSearchParams } from "react-router";
+import { BrowserRouter, Link, Route, Routes, useMatch, useParams, useSearchParams } from "react-router";
 
 import { formatPrice, getBike, getBikes } from "./api";
 import type { BikeCard, BikeDetail, Currency, Locale } from "./api";
 import { pilotMedia, Poster, Viewer } from "./media";
 import { FitFinder } from "./fit";
+import { Admin } from "./admin";
 import "./tokens.css";
 
 const messages = {
@@ -273,6 +274,8 @@ function Comparison({ locale, currency }: Display) {
 }
 
 function App() {
+  const admin = useMatch("/admin/*");
+
   const [locale, setLocale] = useState<Locale>(
     () => localStorage.getItem("tori-locale") === "en" ? "en" : "vi",
   );
@@ -288,6 +291,8 @@ function App() {
     document.documentElement.dataset.theme = dark ? "dark" : "light";
     localStorage.setItem("tori-theme", dark ? "dark" : "light");
   }, [dark]);
+
+  if (admin) return <Admin locale={locale} />;
 
   return (
     <>

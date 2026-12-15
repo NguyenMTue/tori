@@ -130,8 +130,7 @@ def login(data: Credentials, req: Request, res: Response, db: Database) -> Profi
     return issue_session(db, req, res, user)
 
 
-@router.get("/me")
-def me(request: Request, response: Response, db: Database) -> Profile:
+def current_user(request: Request, response: Response, db: Database) -> User:
     response.headers["Cache-Control"] = "no-store"
     token = request.cookies.get(session_cookie)
     if token is None:
@@ -148,6 +147,11 @@ def me(request: Request, response: Response, db: Database) -> Profile:
     )
     if user is None:
         raise HTTPException(401, "Sign-in required")
+    return user
+
+
+@router.get("/me")
+def me(user: Annotated[User, Depends(current_user)]) -> Profile:
     return Profile(email=user.email, role=user.role)
 
 

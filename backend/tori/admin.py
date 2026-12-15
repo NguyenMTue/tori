@@ -1,0 +1,149 @@
+from typing import Annotated, Literal
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from tori.auth import current_user, require_origin
+from tori.db import Database
+from tori.models import Bike, BikeTranslation, Inventory, Store, User, Variant
+
+router = APIRouter(prefix="/admin")
+Locale = Literal["vi", "en"]
+Name = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=180)
+]
+
+
+def operator(user: Annotated[User, Depends(current_user)]) -> User:
+    if user.role not in {"admin", "staff"}:
+        raise HTTPException(403, "Staff access required")
+    return user
+
+
+Operator = Annotated[User, Depends(operator)]
+
+
+class ProductCard(BaseModel):
+    slug: str
+    category: str
+    name: str
+    published: bool
+
+
+class Copy(BaseModel):
+    model_config = ConfigDict(extra="forbid", from_attributes=True)
+
+    name: Name
+    description: str = Field(max_length=5_000)
+
+
+class ProductUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    revision: int = Field(ge=1)
+    vi: Copy
+    en: Copy
+
+
+class Stock(BaseModel):
+    sku: str
+    store: str
+    available: int
+
+
+class Product(BaseModel):
+    slug: str
+    category: str
+    published: bool
+    revision: int
+    translations: dict[str, Copy]
+    stock: list[Stock]
+
+
+@router.get("/products")
+def products(db: Database, user: Operator, locale: Locale = "vi") -> list[ProductCard]:
+    translations = (
+        select(BikeTranslation.name)
+        .where(BikeTranslation.bike_id == Bike.id, BikeTranslation.locale == locale)
+        .scalar_subquery()
+    )
+    rows = db.execute(select(Bike, translations).order_by(Bike.slug))
+    return [
+        ProductCard(
+            slug=bike.slug,
+            name=name or bike.slug,
+            category=bike.category,
+            published=bike.published,
+        )
+        for bike, name in rows
+    ]
+
+
+def product_view(db: Session, bike: Bike, user: User, locale: Locale) -> Product:
+    copy = db.scalars(select(BikeTranslation).where(BikeTranslation.bike_id == bike.id))
+    stock = (
+        select(
+            Variant.sku,
+            Store.name_vi if locale == "vi" else Store.name_en,
+            Inventory.on_hand - Inventory.held,
+        )
+        .select_from(Inventory)
+        .join(Variant, Inventory.variant_id == Variant.id)
+        .join(Store, Inventory.store_id == Store.id)
+        .where(Variant.bike_id == bike.id, Variant.archived.is_(False))
+        .order_by(Variant.sku, Store.code)
+    )
+    if user.role == "staff":
+        stock = stock.where(Inventory.store_id == user.store_id)
+    return Product(
+        slug=bike.slug,
+        category=bike.category,
+        published=bike.published,
+        revision=bike.revision,
+        translations={row.locale: Copy.model_validate(row) for row in copy},
+        stock=[
+            Stock(sku=sku, store=store, available=available)
+            for sku, store, available in db.execute(stock)
+        ],
+    )
+
+
+@router.get("/products/{slug}")
+def product(slug: str, db: Database, user: Operator, locale: Locale = "vi") -> Product:
+    bike = db.scalar(select(Bike).where(Bike.slug == slug))
+    if bike is None:
+        raise HTTPException(404, "Product not found")
+    return product_view(db, bike, user, locale)
+
+
+@router.patch("/products/{slug}", dependencies=[Depends(require_origin)])
+def edit_product(
+    slug: str,
+    data: ProductUpdate,
+    db: Database,
+    user: Operator,
+    locale: Locale = "vi",
+) -> Product:
+    if user.role != "admin":
+        raise HTTPException(403, "Administrator access required")
+    bike = db.scalar(select(Bike).where(Bike.slug == slug).with_for_update())
+    if bike is None:
+        raise HTTPException(404, "Product not found")
+    if bike.revision != data.revision:
+        raise HTTPException(409, "Product was changed")
+    for language, text in (("vi", data.vi), ("en", data.en)):
+        row = db.get(BikeTranslation, (bike.id, language))
+        if row is None:
+            db.add(
+                BikeTranslation(bike_id=bike.id, locale=language, **text.model_dump())
+            )
+        else:
+            row.name = text.name
+            row.description = text.description
+    bike.revision += 1
+    db.flush()
+    result = product_view(db, bike, user, locale)
+    db.commit()
+    return result

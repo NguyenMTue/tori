@@ -1,0 +1,113 @@
+import os
+from collections.abc import Iterator
+from uuid import uuid4
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import delete, select
+from sqlalchemy.orm import Session
+
+from tori.auth import passwords
+from tori.db import database_engine
+from tori.main import app
+from tori.models import Bike, Inventory, Store, User, Variant
+
+pytestmark = pytest.mark.skipif(
+    "TORI_TEST_DATABASE_URL" not in os.environ,
+    reason="Set TORI_TEST_DATABASE_URL to a migrated disposable PostgreSQL database",
+)
+origin = "https://tori.test"
+
+
+@pytest.fixture
+def workspace(monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[str, str, str]]:
+    monkeypatch.setenv("DATABASE_URL", os.environ["TORI_TEST_DATABASE_URL"])
+    monkeypatch.setenv("APP_ORIGIN", origin)
+    unique = uuid4().hex
+    slug = f"demo-{unique}"
+    with Session(database_engine()) as db:
+        stores = {store.code: store.id for store in db.scalars(select(Store))}
+        bike = Bike(slug=slug, category="demo", published=False, demo=True)
+        db.add(bike)
+        db.flush()
+        # The legacy catalogue can already hold a product with no fit or media data.
+        variant = Variant(bike_id=bike.id, sku=slug, size="", finish="", price_vnd=1)
+        db.add(variant)
+        db.flush()
+        db.add_all(
+            Inventory(store_id=stores[code], variant_id=variant.id, on_hand=stock)
+            for code, stock in (("hcmc", 3), ("hanoi", 17))
+        )
+        db.add_all(
+            User(
+                email=f"{unique}-{role}@example.test",
+                password_hash=passwords.hash("test-password"),
+                role=role,
+                store_id=stores["hanoi"] if role == "staff" else None,
+            )
+            for role in ("admin", "staff", "customer")
+        )
+        db.commit()
+        bike_id, variant_id = bike.id, variant.id
+    try:
+        yield unique, f"/api/admin/products/{slug}", slug
+    finally:
+        with Session(database_engine()) as db:
+            db.execute(delete(Inventory).where(Inventory.variant_id == variant_id))
+            db.execute(delete(Variant).where(Variant.id == variant_id))
+            db.execute(delete(Bike).where(Bike.id == bike_id))
+            db.execute(delete(User).where(User.email.startswith(unique)))
+            db.commit()
+
+
+def sign_in(client: TestClient, unique: str, role: str) -> None:
+    response = client.post(
+        "/api/auth/login",
+        json={"email": f"{unique}-{role}@example.test", "password": "test-password"},
+        headers={"Origin": origin},
+    )
+    assert response.status_code == 200
+
+
+def test_staff_stock_is_store_scoped_and_catalogue_edits_are_admin_only(
+    workspace: tuple[str, str, str],
+) -> None:
+    unique, path, slug = workspace
+    body = {
+        "revision": 1,
+        "vi": {"name": "Mũ", "description": ""},
+        "en": {"name": "Helmet", "description": ""},
+    }
+    client = TestClient(app, base_url=origin, client=(unique, 5000))
+    assert client.get(path).status_code == 401
+    sign_in(client, unique, "customer")
+    assert client.get("/api/admin/products").status_code == 403
+    assert client.get(path).status_code == 403
+
+    sign_in(client, unique, "staff")
+    assert client.get("/api/admin/products").status_code == 200
+    response = client.get(path, params={"locale": "en", "store": "hcmc"})
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+    staff = response.json()
+    assert staff["translations"] == {}
+    assert staff["stock"] == [{"sku": slug, "store": "Hanoi", "available": 17}]
+    assert client.patch(path, json=body, headers={"Origin": origin}).status_code == 403
+
+    sign_in(client, unique, "admin")
+    data = client.get(path, params={"locale": "en"}).json()
+    assert sorted(stock["available"] for stock in data["stock"]) == [3, 17]
+    assert client.patch(path, json=body).status_code == 403
+    modified = client.patch(path, json=body, headers={"Origin": origin})
+    assert modified.status_code == 200
+    assert modified.json()["revision"] == 2
+    assert modified.json()["translations"] == {"vi": body["vi"], "en": body["en"]}
+    assert client.patch(path, json=body, headers={"Origin": origin}).status_code == 409
+    assert (
+        next(
+            item
+            for item in client.get("/api/admin/products?locale=en").json()
+            if item["slug"] == slug
+        )["name"]
+        == "Helmet"
+    )
