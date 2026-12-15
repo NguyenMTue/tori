@@ -1,10 +1,10 @@
 import secrets
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Request, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import ColumnElement, func, or_, select
 
 from tori.auth import require_origin, session_cookie, session_lifetime, token_hash
@@ -14,8 +14,12 @@ from tori.models import (
     Cart,
     CartLine,
     Checkout,
+    DeliveryCoverage,
+    DeliveryLocality,
+    ExchangeRate,
     GuestSession,
     Inventory,
+    PickupSlot,
     Quote,
     Store,
     User,
@@ -41,6 +45,7 @@ class CartItem(BaseModel):
     quantity: int
     unit_vnd: int
     variant_revision: int
+    variant_id: int = 0
     stock: list[StoreStock]
 
 
@@ -62,7 +67,23 @@ class CartEdit(CartRevision):
 class QuoteRequest(CartRevision):
     checkout_id: UUID
     locale: Literal["vi", "en"]
-    pickup_store_id: int = Field(gt=0, le=2_147_483_647)
+    pickup_store_id: int | None = Field(default=None, gt=0, le=2_147_483_647)
+    pickup_slot_id: int | None = Field(default=None, gt=0, le=2_147_483_647)
+    delivery_locality: str | None = Field(default=None, min_length=1, max_length=128)
+    delivery_address: str | None = Field(default=None, min_length=1, max_length=500)
+
+    @model_validator(mode="after")
+    def destination(self) -> "QuoteRequest":
+        if self.pickup_store_id is not None:
+            if self.delivery_locality is None and self.delivery_address is None:
+                return self
+        elif (
+            self.delivery_locality
+            and self.delivery_address
+            and self.pickup_slot_id is None
+        ):
+            return self
+        raise ValueError("Choose a pickup store or a delivery locality and address")
 
 
 class Allocation(BaseModel):
@@ -70,6 +91,14 @@ class Allocation(BaseModel):
     store_id: int
     quantity: int
     unit_minor: int
+    variant_id: int | None = None
+
+
+class DeliveryRoute(BaseModel):
+    store_id: int
+    fee_vnd: int
+    promised_on: date
+    coverage_revision: int
 
 
 class QuoteView(BaseModel):
@@ -81,7 +110,10 @@ class QuoteView(BaseModel):
     currency: Literal["VND", "USD"]
     rate_id: int | None
     rate_stale: bool
-    pickup_store_id: int
+    pickup_store_id: int | None
+    pickup_slot_id: int | None = None
+    delivery_routes: list[DeliveryRoute] = Field(default_factory=list)
+    fee_minor: int = 0
     transfer_days: tuple[int, int] | None
     allocations: list[Allocation]
     total_minor: int
@@ -213,6 +245,7 @@ def cart_view(db: Database, cart: Cart) -> CartView:
                 quantity=line.quantity,
                 unit_vnd=variant.price_vnd,
                 variant_revision=variant.revision,
+                variant_id=variant.id,
                 stock=[],
             )
         if stock is not None:
@@ -324,48 +357,10 @@ def create_quote(
             raise HTTPException(404, detail={"code": "checkout_not_found"})
         cart = locked_cart(db, checkout)
         check_revision(cart, data.revision)
-        if db.get(Store, data.pickup_store_id) is None:
-            raise HTTPException(422, detail={"code": "unknown_store"})
+        routes = delivery_routes(db, data.delivery_locality)
         snapshot = cart_view(db, cart)
-        if not snapshot.lines:
-            raise conflict("cart_empty", revision=cart.revision)
         now = snapshot.server_time
-        today = now.astimezone(local_time).date()
-        rate = latest_rate(db, today) if data.locale == "en" else None
-        if data.locale == "en" and rate is None:
-            raise HTTPException(
-                503,
-                detail={"code": "exchange_rate_unavailable"},
-                headers={"Retry-After": "60"},
-            )
-
-        allocations = []
-        for item in snapshot.lines:
-            remaining = item.quantity
-            unit_minor = charge_minor(item.unit_vnd, rate)
-            for stock in sorted(
-                item.stock,
-                key=lambda stock: (
-                    stock.store_id != data.pickup_store_id,
-                    stock.store_id,
-                ),
-            ):
-                quantity = min(remaining, stock.available)
-                if quantity:
-                    allocations.append(
-                        Allocation(
-                            sku=item.sku,
-                            store_id=stock.store_id,
-                            quantity=quantity,
-                            unit_minor=unit_minor,
-                        )
-                    )
-                    remaining -= quantity
-            if remaining:
-                raise conflict(
-                    "stock_unavailable", sku=item.sku, revision=cart.revision
-                )
-
+        rate = quote_rate(db, data.locale, now)
         quote = Quote(
             checkout_id=cart.checkout_id,
             cart_revision=cart.revision,
@@ -375,26 +370,161 @@ def create_quote(
         )
         db.add(quote)
         db.flush()
-        view = QuoteView(
-            quote_id=quote.id,
-            checkout_id=checkout.id,
-            cart_revision=cart.revision,
-            server_time=now,
-            expires_at=quote.expires_at,
-            currency="USD" if data.locale == "en" else "VND",
-            rate_id=quote.rate_id,
-            rate_stale=rate is not None and rate.effective_on < today,
-            pickup_store_id=data.pickup_store_id,
-            transfer_days=(3, 5)
-            if any(item.store_id != data.pickup_store_id for item in allocations)
-            else None,
-            allocations=allocations,
-            total_minor=sum(item.quantity * item.unit_minor for item in allocations),
-        )
+        view = quote_view(data, snapshot, quote, rate, routes, now)
+        slot = None
+        if data.pickup_slot_id is not None:
+            slot = db.get(PickupSlot, data.pickup_slot_id)
+            if slot is None or slot.store_id != data.pickup_store_id or slot.closed:
+                raise conflict("slot_unavailable", revision=cart.revision)
+            if slot.starts_at < now + timedelta(days=1):
+                raise conflict("slot_unavailable", revision=cart.revision)
+        if (
+            data.pickup_store_id is not None
+            and db.get(Store, data.pickup_store_id) is None
+        ):
+            raise HTTPException(422, detail={"code": "unknown_store"})
         quote.snapshot = {
             "principal": str(checkout.user_id or checkout.guest_id),
             "request": data.model_dump(mode="json"),
             "cart": snapshot.model_dump(mode="json"),
             "quote": view.model_dump(mode="json"),
+            "slot_window": [slot.starts_at.isoformat(), slot.ends_at.isoformat()]
+            if slot
+            else None,
         }
         return view
+
+
+def delivery_routes(db: Database, locality: str | None) -> list[DeliveryCoverage]:
+    if locality is None:
+        return []
+    parent = db.scalar(
+        select(DeliveryLocality)
+        .where(DeliveryLocality.code == locality)
+        .with_for_update(read=True)
+    )
+    if parent is None:
+        return []
+    return list(
+        db.scalars(
+            select(DeliveryCoverage)
+            .where(DeliveryCoverage.locality == locality, DeliveryCoverage.active)
+            .order_by(DeliveryCoverage.store_id)
+            .with_for_update(read=True)
+        )
+    )
+
+
+def quote_rate(db: Database, locale: str, now: datetime) -> ExchangeRate | None:
+    if locale == "vi":
+        return None
+    rate = latest_rate(db, now.astimezone(local_time).date())
+    if rate is None:
+        raise HTTPException(
+            503,
+            detail={"code": "exchange_rate_unavailable"},
+            headers={"Retry-After": "60"},
+        )
+    return rate
+
+
+def quote_view(
+    data: QuoteRequest,
+    cart: CartView,
+    quote: Quote,
+    rate: ExchangeRate | None,
+    routes: list[DeliveryCoverage],
+    now: datetime,
+) -> QuoteView:
+    if not cart.lines:
+        raise conflict("cart_empty", revision=cart.revision)
+    today = now.astimezone(local_time).date()
+    preferred_stores = None
+    if data.delivery_locality is not None:
+        if not routes:
+            raise conflict("delivery_unserved", revision=cart.revision)
+        preferred_stores = [
+            route.store_id
+            for route in sorted(
+                routes, key=lambda row: (row.fee_vnd, row.lead_days, row.store_id)
+            )
+        ]
+        for store_id in preferred_stores:
+            if all(
+                any(
+                    stock.store_id == store_id and stock.available >= item.quantity
+                    for stock in item.stock
+                )
+                for item in cart.lines
+            ):
+                preferred_stores = [store_id]
+                break
+    allocations = []
+    for item in cart.lines:
+        remaining = item.quantity
+        unit_minor = charge_minor(item.unit_vnd, rate)
+        if preferred_stores is None:
+            rows = sorted(
+                item.stock,
+                key=lambda stock: (
+                    stock.store_id != data.pickup_store_id,
+                    stock.store_id,
+                ),
+            )
+        else:
+            stock_by_store = {stock.store_id: stock for stock in item.stock}
+            rows = [
+                stock_by_store[store]
+                for store in preferred_stores
+                if store in stock_by_store
+            ]
+        for stock in rows:
+            quantity = min(remaining, stock.available)
+            if quantity:
+                allocations.append(
+                    Allocation(
+                        sku=item.sku,
+                        store_id=stock.store_id,
+                        quantity=quantity,
+                        unit_minor=unit_minor,
+                        variant_id=item.variant_id,
+                    )
+                )
+                remaining -= quantity
+        if remaining:
+            raise conflict("stock_unavailable", sku=item.sku, revision=cart.revision)
+    origins = {item.store_id for item in allocations}
+    selected_routes = [
+        DeliveryRoute(
+            store_id=route.store_id,
+            fee_vnd=route.fee_vnd,
+            promised_on=today + timedelta(days=route.lead_days),
+            coverage_revision=route.revision,
+        )
+        for route in routes
+        if route.store_id in origins
+    ]
+    fee_minor = charge_minor(
+        max((route.fee_vnd for route in selected_routes), default=0), rate
+    )
+    transfer = data.pickup_store_id is not None and origins != {data.pickup_store_id}
+    if transfer and data.pickup_slot_id is not None:
+        raise conflict("transfer_slot_unavailable", revision=cart.revision)
+    return QuoteView(
+        quote_id=quote.id,
+        checkout_id=data.checkout_id,
+        cart_revision=cart.revision,
+        server_time=now,
+        expires_at=quote.expires_at,
+        currency="USD" if data.locale == "en" else "VND",
+        rate_id=rate.id if rate is not None else None,
+        rate_stale=rate is not None and rate.effective_on < today,
+        pickup_store_id=data.pickup_store_id,
+        pickup_slot_id=data.pickup_slot_id,
+        delivery_routes=selected_routes,
+        fee_minor=fee_minor,
+        transfer_days=(3, 5) if transfer else None,
+        allocations=allocations,
+        total_minor=sum(item.quantity * item.unit_minor for item in allocations)
+        + fee_minor,
+    )

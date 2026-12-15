@@ -1,20 +1,37 @@
 import os
 from collections.abc import Iterator
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import timedelta
 from decimal import Decimal
 from threading import Barrier
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from tori.auth import passwords, session_cookie
 from tori.db import database_engine
 from tori.main import app
-from tori.models import Bike, Inventory, Quote, Store, User, Variant
+from tori.models import (
+    Appointment,
+    Bike,
+    CaptureDecision,
+    DeliveryCoverage,
+    DeliveryLocality,
+    Hold,
+    Inventory,
+    Order,
+    OutboxJob,
+    PickupSlot,
+    Quote,
+    StockMovement,
+    Store,
+    User,
+    Variant,
+)
+from tori.orders import close_without_capture, decide_capture, expire_due
 from tori.rates import RateObservation, database_time, local_time, refresh_rate
 
 pytestmark = pytest.mark.skipif(
@@ -234,3 +251,371 @@ def test_pickup_quote_rate_outage_and_immutable_rounding(
         assert list(
             db.scalars(select(Inventory.held).where(Inventory.variant_id == variant_id))
         ) == [0, 0]
+
+
+def pickup_slot(store: int) -> int:
+    with Session(database_engine()) as db, db.begin():
+        start = database_time(db) + timedelta(days=2)
+        slot = PickupSlot(
+            store_id=store,
+            starts_at=start,
+            ends_at=start + timedelta(hours=1),
+            capacity=1,
+        )
+        db.add(slot)
+        db.flush()
+        return slot.id
+
+
+def pay_request(
+    client: TestClient, sku: str, quantity: int, **destination: int | str
+) -> dict[str, str | int]:
+    cart = client.get("/api/cart").json()
+    cart = client.put(
+        f"/api/cart/lines/{sku}",
+        headers=headers,
+        json={"revision": cart["revision"], "quantity": quantity},
+    ).json()
+    response = client.post(
+        "/api/quotes",
+        headers=headers,
+        json={
+            "checkout_id": cart["checkout_id"],
+            "revision": cart["revision"],
+            "locale": "vi",
+            **destination,
+        },
+    )
+    assert response.status_code == 201, response.text
+    return {
+        "checkout_id": str(cart["checkout_id"]),
+        "revision": int(cart["revision"]),
+        "quote_id": str(response.json()["quote_id"]),
+        "email": "buyer@example.test",
+        "name": "Buyer",
+        "phone": "000123",
+    }
+
+
+def make_overdue(order_id: UUID) -> None:
+    with Session(database_engine()) as db, db.begin():
+        order = db.get(Order, order_id)
+        assert order is not None
+        order.deadline = database_time(db) - timedelta(seconds=1)
+
+
+@pytest.mark.parametrize("quantity", [1, 2])
+def test_two_buyers_race_real_inventory(
+    checkout_data: tuple[TestClient, str, list[int]],
+    quantity: int,
+) -> None:
+    first, sku, stores = checkout_data
+    destination = {"pickup_store_id": stores[0]}
+    if quantity == 1:
+        destination["pickup_slot_id"] = pickup_slot(stores[0])
+    both = Barrier(2)
+
+    def pay_in_tab(client: TestClient, body: dict[str, str | int]) -> int:
+        both.wait(timeout=5)
+        response = client.post(
+            "/api/orders", headers={**headers, "Idempotency-Key": "pay-race"}, json=body
+        )
+        return int(response.status_code)
+
+    with (
+        TestClient(app, base_url=origin) as second,
+        ThreadPoolExecutor(max_workers=2) as pool,
+    ):
+        first_body = pay_request(first, sku, quantity, **destination)
+        second_body = pay_request(second, sku, quantity, **destination)
+        results = [
+            pool.submit(pay_in_tab, client, body)
+            for client, body in [(first, first_body), (second, second_body)]
+        ]
+        assert sorted(result.result() for result in results) == [201, 409]
+    with Session(database_engine()) as db:
+        stocks = list(
+            db.scalars(
+                select(Inventory)
+                .join(Variant, Variant.id == Inventory.variant_id)
+                .where(Variant.sku == sku)
+                .order_by(Inventory.store_id)
+            )
+        )
+        assert [(stock.on_hand, stock.held) for stock in stocks] == [
+            (1, 1),
+            (1, quantity - 1),
+        ]
+
+
+def test_expiry_races_confirmation_and_kept_fence(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    client, sku, stores = checkout_data
+    slot_id = pickup_slot(stores[0])
+    body = pay_request(
+        client, sku, 1, pickup_store_id=stores[0], pickup_slot_id=slot_id
+    )
+    key = {**headers, "Idempotency-Key": "first"}
+    response = client.post("/api/orders", headers=key, json=body)
+    assert response.status_code == 201, response.text
+    order_id = UUID(response.json()["order_id"])
+    make_overdue(order_id)
+    engine = database_engine()
+    both = Barrier(2)
+    intent_id = f"capture-{sku}"
+
+    def sweep() -> int:
+        both.wait(timeout=5)
+        return expire_due(engine)
+
+    def confirm() -> str:
+        with Session(engine) as db, db.begin():
+            both.wait(timeout=5)
+            return decide_capture(db, order_id, intent_id, 6_500_125, "VND")
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        swept = pool.submit(sweep)
+        confirmed = pool.submit(confirm)
+        assert confirmed.result() == "sale"
+        assert swept.result() in (0, 1)
+
+    with Session(engine) as db, db.begin():
+        assert decide_capture(db, order_id, intent_id, 6_500_125, "VND") == "sale"
+        assert (
+            decide_capture(db, order_id, f"extra-{sku}", 6_500_125, "VND") == "reversal"
+        )
+        assert (
+            db.scalar(select(Hold.state).where(Hold.order_id == order_id)) == "released"
+        )
+        assert (
+            db.scalar(select(Appointment.state).where(Appointment.order_id == order_id))
+            == "booked"
+        )
+        operations = list(
+            db.scalars(
+                select(StockMovement.operation).where(
+                    StockMovement.order_id == order_id
+                )
+            )
+        )
+        assert sorted(operations) == ["consume", "hold", "release"]
+        assert (
+            db.scalar(
+                select(OutboxJob.operation_key).where(
+                    OutboxJob.order_id == order_id, OutboxJob.kind == "confirm_order"
+                )
+            )
+            is not None
+        )
+    assert client.post("/api/orders", headers=key, json=body).json()["state"] == "kept"
+    rejected = client.post(
+        "/api/orders", headers={**headers, "Idempotency-Key": "second"}, json=body
+    )
+    assert rejected.status_code == 409
+    assert rejected.json()["detail"]["code"] == "checkout_kept"
+
+
+def test_expired_attempt_fences_replacement_until_verified(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    client, sku, stores = checkout_data
+    body = pay_request(client, sku, 2, pickup_store_id=stores[0])
+    first = {**headers, "Idempotency-Key": "first"}
+    second = {**headers, "Idempotency-Key": "second"}
+    response = client.post("/api/orders", headers=first, json=body)
+    assert response.status_code == 201, response.text
+    order_id = UUID(response.json()["order_id"])
+    make_overdue(order_id)
+    fresh = pay_request_after_sweep(client, body, stores[0])
+    retry = client.post("/api/orders", headers=first, json=body)
+    assert retry.json()["state"] == "checking"
+    assert retry.json()["order_id"] == str(order_id)
+    blocked = client.post("/api/orders", headers=second, json=fresh)
+    assert blocked.json()["detail"]["code"] == "payment_unresolved"
+
+    engine = database_engine()
+    with Session(engine) as db, db.begin():
+        close_without_capture(db, order_id)
+    replacement = client.post("/api/orders", headers=second, json=fresh)
+    assert replacement.status_code == 201, replacement.text
+    with Session(engine) as db, db.begin():
+        assert (
+            decide_capture(db, order_id, f"old-{sku}", 13_000_250, "VND") == "reversal"
+        )
+        assert (
+            decide_capture(
+                db,
+                UUID(replacement.json()["order_id"]),
+                f"new-{sku}",
+                13_000_250,
+                "VND",
+            )
+            == "sale"
+        )
+
+
+def pay_request_after_sweep(
+    client: TestClient,
+    body: dict[str, str | int],
+    store_id: int,
+) -> dict[str, str | int]:
+    assert expire_due(database_engine()) == 1
+    quote = client.post(
+        "/api/quotes",
+        headers=headers,
+        json={
+            "checkout_id": body["checkout_id"],
+            "revision": body["revision"],
+            "locale": "vi",
+            "pickup_store_id": store_id,
+        },
+    )
+    assert quote.status_code == 201, quote.text
+    return {**body, "quote_id": str(quote.json()["quote_id"])}
+
+
+def test_late_delivery_coverage_removed_reverses_entire_capture(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    client, sku, stores = checkout_data
+    engine = database_engine()
+    with Session(engine) as db, db.begin():
+        db.add(DeliveryLocality(code=sku))
+        db.flush()
+        db.add(
+            DeliveryCoverage(
+                locality=sku, store_id=stores[1], fee_vnd=150_000, lead_days=2
+            )
+        )
+    body = pay_request(
+        client, sku, 1, delivery_locality=sku, delivery_address="Example address"
+    )
+    response = client.post(
+        "/api/orders", headers={**headers, "Idempotency-Key": "delivery"}, json=body
+    )
+    assert response.status_code == 201, response.text
+    order_id = UUID(response.json()["order_id"])
+    make_overdue(order_id)
+    with Session(engine) as db, db.begin():
+        db.get(DeliveryLocality, sku, with_for_update=True)
+        coverage = db.get(DeliveryCoverage, (sku, stores[1]), with_for_update=True)
+        assert coverage is not None
+        coverage.active = False
+    intent_id = f"route-{sku}"
+    with Session(engine) as db, db.begin():
+        assert decide_capture(db, order_id, intent_id, 6_650_125, "VND") == "reversal"
+    with Session(engine) as db, db.begin():
+        assert decide_capture(db, order_id, intent_id, 6_650_125, "VND") == "reversal"
+        decision = db.get(CaptureDecision, intent_id)
+        assert decision is not None and decision.amount_minor == 6_650_125
+        stocks = list(
+            db.scalars(
+                select(Inventory)
+                .join(Variant, Variant.id == Inventory.variant_id)
+                .where(Variant.sku == sku)
+            )
+        )
+        assert [(row.on_hand, row.held) for row in stocks] == [(1, 0), (1, 0)]
+
+
+def test_late_split_capture_respects_other_buyers_hold(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    client, sku, stores = checkout_data
+    body = pay_request(client, sku, 2, pickup_store_id=stores[0])
+    response = client.post(
+        "/api/orders", headers={**headers, "Idempotency-Key": "original"}, json=body
+    )
+    assert response.status_code == 201, response.text
+    order_id = UUID(response.json()["order_id"])
+    make_overdue(order_id)
+    engine = database_engine()
+    assert expire_due(engine) == 1
+    with TestClient(app, base_url=origin) as other:
+        slot = pickup_slot(stores[1])
+        second = pay_request(
+            other, sku, 1, pickup_store_id=stores[1], pickup_slot_id=slot
+        )
+        response = other.post(
+            "/api/orders", headers={**headers, "Idempotency-Key": "other"}, json=second
+        )
+        assert response.status_code == 201, response.text
+    with Session(engine) as db, db.begin():
+        assert (
+            decide_capture(db, order_id, f"late-{sku}", 13_000_250, "VND") == "reversal"
+        )
+        stocks = list(
+            db.scalars(
+                select(Inventory)
+                .join(Variant, Variant.id == Inventory.variant_id)
+                .where(Variant.sku == sku)
+                .order_by(Inventory.store_id)
+            )
+        )
+        assert [(row.on_hand, row.held) for row in stocks] == [(1, 0), (1, 1)]
+
+
+def test_confirmation_samples_database_time_after_waiting_for_slot(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    client, sku, stores = checkout_data
+    slot_id = pickup_slot(stores[0])
+    body = pay_request(
+        client, sku, 1, pickup_store_id=stores[0], pickup_slot_id=slot_id
+    )
+    response = client.post(
+        "/api/orders", headers={**headers, "Idempotency-Key": "wait"}, json=body
+    )
+    assert response.status_code == 201, response.text
+    order_id = UUID(response.json()["order_id"])
+    engine = database_engine()
+    with Session(engine) as db, db.begin():
+        order = db.get(Order, order_id)
+        assert order is not None
+        deadline = database_time(db) + timedelta(seconds=2)
+        order.deadline = deadline
+
+    backend_pid: Future[int] = Future()
+
+    def confirm() -> str:
+        with Session(engine) as db, db.begin():
+            pid = db.scalar(select(func.pg_backend_pid()))
+            assert isinstance(pid, int)
+            backend_pid.set_result(pid)
+            return decide_capture(db, order_id, f"wait-{sku}", 6_500_125, "VND")
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with Session(engine) as blocker, blocker.begin():
+            blocker.get(PickupSlot, slot_id, with_for_update=True)
+            result = pool.submit(confirm)
+            pid = backend_pid.result(timeout=5)
+            while database_time(blocker) < deadline:
+                blocker.execute(text("SELECT pg_stat_clear_snapshot()"))
+                waiting = blocker.scalar(
+                    text(
+                        "SELECT wait_event_type FROM pg_stat_activity WHERE pid = :pid"
+                    ),
+                    {"pid": pid},
+                )
+                if waiting == "Lock":
+                    break
+                blocker.execute(text("SELECT pg_sleep(0.01)"))
+            else:
+                pytest.fail("Confirmation did not reach the locked slot before expiry")
+            blocker.execute(
+                text(
+                    "SELECT pg_sleep(greatest(0, extract(epoch FROM :deadline - clock_timestamp())) + 0.02)"
+                ),
+                {"deadline": deadline},
+            )
+        assert result.result(timeout=5) == "sale"
+
+    with Session(engine) as db:
+        assert (
+            db.scalar(select(Hold.state).where(Hold.order_id == order_id)) == "released"
+        )
+        assert (
+            db.scalar(select(Appointment.state).where(Appointment.order_id == order_id))
+            == "booked"
+        )

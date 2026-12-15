@@ -1,0 +1,601 @@
+import hashlib
+from collections import Counter
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
+from pydantic import BaseModel, Field
+from sqlalchemy import Connection, Engine, func, or_, select
+from sqlalchemy.orm import Session
+
+from tori.auth import require_origin
+from tori.checkout import (
+    CartRevision,
+    CartView,
+    QuoteRequest,
+    QuoteView,
+    active_checkout,
+    cart_view,
+    check_revision,
+    conflict,
+    delivery_routes,
+    locked_cart,
+    quote_rate,
+    quote_view,
+)
+from tori.db import Database
+from tori.models import (
+    Appointment,
+    Bike,
+    CaptureDecision,
+    CartLine,
+    Checkout,
+    Hold,
+    HoldLine,
+    Inventory,
+    Order,
+    OutboxJob,
+    PickupSlot,
+    Quote,
+    StockMovement,
+    Variant,
+)
+from tori.rates import database_time, local_time
+
+router = APIRouter()
+hold_duration = timedelta(minutes=30)
+IdempotencyKey = Annotated[
+    str, Header(alias="Idempotency-Key", min_length=1, max_length=128)
+]
+
+
+class PayRequest(CartRevision):
+    checkout_id: UUID
+    quote_id: UUID
+    email: str = Field(
+        min_length=3, max_length=254, pattern=r"^[^\s@]+@[^\s@]+\.[^\s@]+$"
+    )
+    name: str = Field(min_length=1, max_length=150)
+    phone: str = Field(min_length=1, max_length=40)
+
+
+class PayView(BaseModel):
+    order_id: UUID
+    state: str
+    deadline: datetime
+    server_time: datetime
+
+
+def view(order: Order, now: datetime) -> PayView:
+    state = order.state
+    if state == "pending" and now >= order.deadline:
+        state = "checking"
+    return PayView(
+        order_id=order.id, state=state, deadline=order.deadline, server_time=now
+    )
+
+
+def lock_inventory(
+    db: Session, variant_ids: set[int]
+) -> dict[tuple[int, int], Inventory]:
+    return {
+        (stock.store_id, stock.variant_id): stock
+        for stock in db.scalars(
+            select(Inventory)
+            .where(Inventory.variant_id.in_(variant_ids))
+            .order_by(Inventory.store_id, Inventory.variant_id)
+            .with_for_update()
+        )
+    }
+
+
+def lock_variants(db: Session, variant_ids: set[int]) -> None:
+    list(
+        db.scalars(
+            select(Variant.id)
+            .where(Variant.id.in_(variant_ids))
+            .order_by(Variant.id)
+            .with_for_update(read=True)
+        )
+    )
+    list(
+        db.scalars(
+            select(Bike.id)
+            .where(
+                Bike.id.in_(select(Variant.bike_id).where(Variant.id.in_(variant_ids)))
+            )
+            .order_by(Bike.id)
+            .with_for_update(read=True)
+        )
+    )
+
+
+def move(
+    db: Session,
+    order: Order,
+    stock: Inventory,
+    operation: str,
+    physical: int,
+    held: int,
+) -> None:
+    stock.on_hand += physical
+    stock.held += held
+    stock.revision += 1
+    db.add(
+        StockMovement(
+            order_id=order.id,
+            operation=operation,
+            store_id=stock.store_id,
+            variant_id=stock.variant_id,
+            physical_delta=physical,
+            held_delta=held,
+        )
+    )
+
+
+def queue(
+    db: Session, order: Order, kind: str, suffix: str = "", **payload: str | int
+) -> None:
+    db.add(
+        OutboxJob(
+            operation_key=f"{kind}:{order.id}{suffix}",
+            kind=kind,
+            order_id=order.id,
+            payload=payload,
+        )
+    )
+
+
+def slot_window(slot: PickupSlot) -> list[str]:
+    return [slot.starts_at.isoformat(), slot.ends_at.isoformat()]
+
+
+def slot_available(
+    db: Session,
+    slot: PickupSlot,
+    now: datetime,
+    store_id: int | None,
+    *,
+    exclude: UUID | None = None,
+) -> bool:
+    if (
+        slot.closed
+        or slot.store_id != store_id
+        or slot.starts_at < now + timedelta(days=1)
+    ):
+        return False
+    query = (
+        select(func.count())
+        .select_from(Appointment)
+        .where(
+            Appointment.slot_id == slot.id, Appointment.state.in_(("held", "booked"))
+        )
+    )
+    if exclude is not None:
+        query = query.where(Appointment.order_id != exclude)
+    return (db.scalar(query) or 0) < slot.capacity
+
+
+def same_cart(previous: CartView, current: CartView) -> bool:
+    omit = {"stock"}
+    for before, after in zip(previous.lines, current.lines, strict=False):
+        if before.model_dump(exclude=omit) != after.model_dump(exclude=omit):
+            return False
+        if [(s.store_id, s.available) for s in before.stock] != [
+            (s.store_id, s.available) for s in after.stock
+        ]:
+            return False
+    return len(previous.lines) == len(current.lines)
+
+
+def start_order(
+    db: Database, checkout: Checkout, data: PayRequest, key: str
+) -> PayView:
+    principal = checkout.user_id or checkout.guest_id
+    assert principal is not None
+    digest = hashlib.sha256(data.model_dump_json().encode()).hexdigest()
+    existing = db.scalar(
+        select(Order).where(Order.checkout_id == checkout.id, Order.request_key == key)
+    )
+    if existing is not None:
+        if existing.request_digest != digest:
+            raise conflict("idempotency_conflict")
+        return view(existing, database_time(db))
+    if (
+        db.scalar(
+            select(Order.id).where(
+                Order.principal == principal, Order.request_key == key
+            )
+        )
+        is not None
+    ):
+        raise conflict("idempotency_conflict")
+    blocking = db.scalar(
+        select(Order).where(
+            Order.checkout_id == checkout.id,
+            Order.state.in_(("pending", "checking", "kept")),
+        )
+    )
+    if blocking is not None:
+        raise conflict(
+            "checkout_kept" if blocking.state == "kept" else "payment_unresolved",
+            order_id=str(blocking.id),
+            state=view(blocking, database_time(db)).state,
+        )
+
+    cart = locked_cart(db, checkout)
+    check_revision(cart, data.revision)
+    quote = db.get(Quote, data.quote_id)
+    if quote is None or quote.checkout_id != checkout.id:
+        raise HTTPException(404, detail={"code": "quote_not_found"})
+    if quote.cart_revision != cart.revision or quote.snapshot["principal"] != str(
+        principal
+    ):
+        raise conflict("quote_changed", revision=cart.revision)
+
+    terms = QuoteRequest.model_validate(quote.snapshot["request"])
+    offered = QuoteView.model_validate(quote.snapshot["quote"])
+    if any(item.variant_id is None for item in offered.allocations):
+        raise conflict("quote_changed", revision=cart.revision)
+    routes = delivery_routes(db, terms.delivery_locality)
+    variant_ids = set(
+        db.scalars(
+            select(CartLine.variant_id).where(CartLine.checkout_id == cart.checkout_id)
+        )
+    )
+    lock_variants(db, variant_ids)
+    inventory = lock_inventory(db, variant_ids)
+    slot = (
+        db.get(PickupSlot, terms.pickup_slot_id, with_for_update=True)
+        if terms.pickup_slot_id is not None
+        else None
+    )
+    current = cart_view(db, cart)
+    now = current.server_time
+    if now >= quote.expires_at:
+        raise conflict("quote_expired", revision=cart.revision)
+    rate = quote_rate(db, terms.locale, now)
+    latest = quote_view(terms, current, quote, rate, routes, now)
+    if offered.model_dump(exclude={"server_time", "rate_stale"}) != latest.model_dump(
+        exclude={"server_time", "rate_stale"}
+    ) or not same_cart(CartView.model_validate(quote.snapshot["cart"]), current):
+        raise conflict("quote_changed", revision=cart.revision)
+
+    if (
+        terms.pickup_store_id is not None
+        and latest.transfer_days is None
+        and (
+            slot is None
+            or not slot_available(db, slot, now, terms.pickup_store_id)
+            or slot_window(slot) != quote.snapshot.get("slot_window")
+        )
+    ):
+        raise conflict("slot_unavailable", revision=cart.revision)
+    if latest.total_minor <= 0:
+        raise conflict("charge_unavailable", revision=cart.revision)
+
+    order = Order(
+        checkout_id=checkout.id,
+        quote_id=quote.id,
+        principal=principal,
+        request_key=key,
+        request_digest=digest,
+        state="pending",
+        deadline=now + hold_duration,
+        currency=latest.currency,
+        total_minor=latest.total_minor,
+        snapshot={
+            **quote.snapshot,
+            "contact": data.model_dump(mode="json", include={"email", "name", "phone"}),
+        },
+    )
+    db.add(order)
+    db.flush()
+    counts: Counter[tuple[int, int]] = Counter()
+    for allocation in latest.allocations:
+        assert allocation.variant_id is not None
+        counts[allocation.store_id, allocation.variant_id] += allocation.quantity
+    for store in sorted({store for store, _ in counts}):
+        db.add(Hold(order_id=order.id, store_id=store, state="active"))
+    db.flush()
+    for (store, variant), quantity in sorted(counts.items()):
+        move(db, order, inventory[store, variant], "hold", 0, quantity)
+        db.add(
+            HoldLine(
+                order_id=order.id, store_id=store, variant_id=variant, quantity=quantity
+            )
+        )
+    if slot is not None:
+        db.add(Appointment(order_id=order.id, slot_id=slot.id, state="held"))
+    queue(db, order, "create_session")
+    return view(order, now)
+
+
+@router.post("/orders", status_code=201, dependencies=[Depends(require_origin)])
+def pay(
+    data: PayRequest,
+    request: Request,
+    response: Response,
+    db: Database,
+    key: IdempotencyKey,
+) -> PayView:
+    # Use independent transactions and drop every purchase lock before re-sweeping.
+    bind = db.get_bind()
+    expire_due(bind, checkout_id=data.checkout_id, quote_id=data.quote_id, limit=None)
+    for retry in (True, False):
+        try:
+            with db.begin():
+                checkout = active_checkout(request, response, db)
+                if checkout.id != data.checkout_id:
+                    raise HTTPException(404, detail={"code": "checkout_not_found"})
+                return start_order(db, checkout, data, key)
+        except HTTPException as error:
+            if (
+                not retry
+                or error.status_code != 409
+                or not expire_due(
+                    bind,
+                    checkout_id=data.checkout_id,
+                    quote_id=data.quote_id,
+                    limit=None,
+                )
+            ):
+                raise
+    raise AssertionError("Pay retry must return or raise")
+
+
+def locked_order(db: Session, order_id: UUID) -> Order | None:
+    checkout_id = db.scalar(select(Order.checkout_id).where(Order.id == order_id))
+    if checkout_id is None:
+        return None
+    db.get(Checkout, checkout_id, with_for_update=True)
+    return db.get(Order, order_id, with_for_update=True)
+
+
+@dataclass
+class LockedReservations:
+    holds: list[Hold]
+    lines: list[HoldLine]
+    inventory: dict[tuple[int, int], Inventory]
+    appointment: Appointment | None
+    slot: PickupSlot | None
+    route_available: bool
+
+
+def lock_reservations(
+    db: Session, order: Order, *, verify_route: bool = False
+) -> LockedReservations:
+    holds = list(
+        db.scalars(
+            select(Hold)
+            .where(Hold.order_id == order.id)
+            .order_by(Hold.store_id)
+            .with_for_update()
+        )
+    )
+    lines = list(
+        db.scalars(
+            select(HoldLine)
+            .where(HoldLine.order_id == order.id)
+            .order_by(HoldLine.store_id, HoldLine.variant_id)
+            .with_for_update()
+        )
+    )
+    appointment = db.get(Appointment, order.id, with_for_update=True)
+    available = True
+    if verify_route:
+        terms = QuoteRequest.model_validate(order.snapshot["request"])
+        offer = QuoteView.model_validate(order.snapshot["quote"])
+        routes = {
+            row.store_id: row for row in delivery_routes(db, terms.delivery_locality)
+        }
+        available = all(
+            (row := routes.get(route.store_id)) is not None
+            and row.revision == route.coverage_revision
+            and row.fee_vnd == route.fee_vnd
+            for route in offer.delivery_routes
+        )
+    variant_ids = {line.variant_id for line in lines}
+    lock_variants(db, variant_ids)
+    inventory = lock_inventory(db, variant_ids)
+    slot = (
+        db.get(PickupSlot, appointment.slot_id, with_for_update=True)
+        if appointment
+        else None
+    )
+    return LockedReservations(holds, lines, inventory, appointment, slot, available)
+
+
+def release(db: Session, order: Order, locked: LockedReservations) -> None:
+    active = {hold.store_id for hold in locked.holds if hold.state == "active"}
+    for line in locked.lines:
+        if line.store_id in active:
+            stock = locked.inventory[line.store_id, line.variant_id]
+            move(db, order, stock, "release", 0, -line.quantity)
+    for hold in locked.holds:
+        if hold.store_id in active:
+            hold.state = "released"
+    if locked.appointment is not None and locked.appointment.state == "held":
+        locked.appointment.state = "released"
+
+
+def expire_due(
+    bind: Engine | Connection,
+    *,
+    checkout_id: UUID | None = None,
+    quote_id: UUID | None = None,
+    limit: int | None = 100,
+) -> int:
+    engine = bind.engine
+    with Session(engine) as db:
+        query = select(Order.id).where(
+            Order.state == "pending", Order.deadline <= func.clock_timestamp()
+        )
+        if checkout_id is not None:
+            cart_variants = select(CartLine.variant_id).where(
+                CartLine.checkout_id == checkout_id
+            )
+            blockers = [
+                Order.checkout_id == checkout_id,
+                select(HoldLine.order_id)
+                .where(
+                    HoldLine.order_id == Order.id,
+                    HoldLine.variant_id.in_(cart_variants),
+                )
+                .exists(),
+            ]
+            if quote_id is not None:
+                slot_id = db.scalar(
+                    select(
+                        Quote.snapshot["request"]["pickup_slot_id"].as_integer()
+                    ).where(Quote.id == quote_id, Quote.checkout_id == checkout_id)
+                )
+                if slot_id is not None:
+                    blockers.append(
+                        select(Appointment.order_id)
+                        .where(
+                            Appointment.order_id == Order.id,
+                            Appointment.slot_id == slot_id,
+                        )
+                        .exists()
+                    )
+            query = query.where(or_(*blockers))
+        candidates = list(
+            db.scalars(query.order_by(Order.deadline, Order.id).limit(limit))
+        )
+    expired = 0
+    for order_id in candidates:
+        with Session(engine) as db, db.begin():
+            order = locked_order(db, order_id)
+            if order is not None and order.state == "pending":
+                locked = lock_reservations(db, order)
+                if database_time(db) >= order.deadline:
+                    release(db, order, locked)
+                    order.state = "checking"
+                    queue(db, order, "expire_session")
+                    expired += 1
+    return expired
+
+
+def close_without_capture(
+    db: Session, order_id: UUID, *, abandon: bool = False
+) -> None:
+    """Call with verified no-capture evidence, or preserve the fence on abandonment."""
+    order = locked_order(db, order_id)
+    if order is None or order.state not in ("pending", "checking"):
+        return
+    locked = lock_reservations(db, order)
+    release(db, order, locked)
+    if abandon:
+        order.abandoned = True
+        if order.state == "pending":
+            queue(db, order, "expire_session")
+        order.state = "checking"
+    else:
+        order.state = "closed"
+
+
+def decide_capture(
+    db: Session, order_id: UUID, intent_id: str, amount_minor: int, currency: str
+) -> str:
+    """Apply a trusted capture observation in the caller's transaction."""
+    order = locked_order(db, order_id)
+    if (
+        order is None
+        or currency != order.currency
+        or amount_minor != order.total_minor
+        or amount_minor <= 0
+    ):
+        raise ValueError("Capture does not match order")
+    previous = db.get(CaptureDecision, intent_id)
+    if previous is not None:
+        if previous.order_id != order.id:
+            raise ValueError("Capture belongs to another order")
+        return previous.outcome
+    keep = False
+    if order.state in ("pending", "checking"):
+        locked = lock_reservations(db, order, verify_route=True)
+        now = database_time(db)
+        priority = (
+            order.state == "pending"
+            and now < order.deadline
+            and all(hold.state == "active" for hold in locked.holds)
+        )
+        if not priority:
+            release(db, order, locked)
+        offer = QuoteView.model_validate(order.snapshot["quote"])
+        keep = not order.abandoned and bool(locked.lines)
+        if locked.appointment is not None:
+            slot = locked.slot
+            keep = (
+                keep
+                and slot is not None
+                and slot_window(slot) == order.snapshot.get("slot_window")
+            )
+            if keep and slot is not None:
+                if priority:
+                    keep = (
+                        not slot.closed
+                        and slot.store_id == offer.pickup_store_id
+                        and slot.starts_at > now
+                        and locked.appointment.state == "held"
+                    )
+                else:
+                    keep = slot_available(
+                        db, slot, now, offer.pickup_store_id, exclude=order.id
+                    )
+        if not priority:
+            today = now.astimezone(local_time).date()
+            keep = (
+                keep
+                and locked.route_available
+                and all(route.promised_on >= today for route in offer.delivery_routes)
+            )
+            keep = keep and all(
+                (stock := locked.inventory[line.store_id, line.variant_id]).on_hand
+                - stock.held
+                >= line.quantity
+                for line in locked.lines
+            )
+        if keep:
+            for line in locked.lines:
+                stock = locked.inventory[line.store_id, line.variant_id]
+                move(
+                    db,
+                    order,
+                    stock,
+                    "consume",
+                    -line.quantity,
+                    -line.quantity if priority else 0,
+                )
+            if priority:
+                for hold in locked.holds:
+                    hold.state = "consumed"
+            if locked.appointment is not None:
+                locked.appointment.state = "booked"
+            order.state = "kept"
+            queue(db, order, "confirm_order")
+        else:
+            release(db, order, locked)
+            order.state = "closed"
+    outcome = "sale" if keep else "reversal"
+    db.add(
+        CaptureDecision(
+            intent_id=intent_id,
+            order_id=order.id,
+            outcome=outcome,
+            amount_minor=amount_minor,
+        )
+    )
+    if not keep:
+        queue(
+            db,
+            order,
+            "reverse_capture",
+            f":{intent_id}",
+            intent_id=intent_id,
+            amount_minor=amount_minor,
+        )
+    return outcome
