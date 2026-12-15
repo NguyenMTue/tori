@@ -41,14 +41,17 @@ from tori.models import Session as LoginSession
 from tori.rates import charge_minor, database_time, latest_rate, local_time
 from tori.workshop import (
     CartServiceView,
+    FittedReturnTerms,
     ServiceOffer,
     ServiceSelection,
     day_key,
+    earliest_pickup,
     fits,
     load_days,
     no_show_fee,
     on_grid,
     services_by_code,
+    slot_available,
 )
 
 router = APIRouter()
@@ -70,6 +73,7 @@ class CartItem(BaseModel):
     variant_revision: int
     variant_id: int = 0
     weight_grams: int | None = None
+    includes_bike: bool = True
     stock: list[StoreStock]
 
 
@@ -313,6 +317,15 @@ def cart_view(db: Database, cart: Cart) -> CartView:
                 variant_revision=variant.revision,
                 variant_id=variant.id,
                 weight_grams=variant.weight_grams,
+                includes_bike=bike.category
+                not in {
+                    "accessories",
+                    "helmets",
+                    "parts",
+                    "tools-care",
+                    "wearables",
+                    "electronics",
+                },
                 stock=[],
             )
         if stock is not None:
@@ -552,9 +565,15 @@ def create_quote(
         slot = None
         if data.pickup_slot_id is not None:
             slot = db.get(PickupSlot, data.pickup_slot_id)
-            if slot is None or slot.store_id != data.pickup_store_id or slot.closed:
-                raise conflict("slot_unavailable", revision=cart.revision)
-            if slot.starts_at < now + timedelta(days=1):
+            earliest = earliest_pickup(
+                now,
+                now,
+                any(item.includes_bike for item in snapshot.lines),
+                [service.ends_at for service in services if service.goods_skus],
+            )
+            if slot is None or not slot_available(
+                db, slot, now, earliest, data.pickup_store_id
+            ):
                 raise conflict("slot_unavailable", revision=cart.revision)
         if (
             data.pickup_store_id is not None
@@ -653,6 +672,7 @@ def service_offers(
                 net_minor=gross,
                 no_show_fee_minor=fee,
                 no_show_refund_minor=gross - fee,
+                fitted_return_terms=FittedReturnTerms() if row.goods_skus else None,
             )
         )
     return offers

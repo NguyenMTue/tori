@@ -4,12 +4,64 @@ from itertools import pairwise
 from uuid import UUID, uuid4
 
 from pydantic import AwareDatetime, BaseModel, Field
-from sqlalchemy import select, tuple_
+from sqlalchemy import func, select, tuple_
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from tori.models import Booking, BookingUnit, OrderUnit, Service, WorkshopDay
+from tori.models import (
+    Appointment,
+    Booking,
+    BookingUnit,
+    OrderUnit,
+    PickupSlot,
+    Service,
+    WorkshopDay,
+)
 from tori.rates import local_time
+
+
+class FittedReturnTerms(BaseModel):
+    revision: int = 1
+    notice_en: str = "Accessories fitted by our workshop cannot be returned for a change of mind. You can still report faulty, wrong or incorrectly matched goods."
+    notice_vi: str = "Phụ kiện do xưởng lắp không được trả vì đổi ý. Bạn vẫn có thể báo hàng lỗi, giao sai hoặc không tương thích như đã tư vấn."
+
+
+def earliest_pickup(
+    now: datetime, lead_from: datetime, includes_bike: bool, work_ends: list[datetime]
+) -> datetime:
+    lead = lead_from + timedelta(hours=24) if includes_bike else now
+    return max(now, lead, *work_ends) if work_ends else max(now, lead)
+
+
+def occupied(db: Session, slot_id: int, *, exclude: UUID | None = None) -> int:
+    query = (
+        select(func.count())
+        .select_from(Appointment)
+        .where(
+            Appointment.slot_id == slot_id, Appointment.state.in_(("held", "booked"))
+        )
+    )
+    if exclude is not None:
+        query = query.where(Appointment.order_id != exclude)
+    return db.scalar(query) or 0
+
+
+def slot_available(
+    db: Session,
+    slot: PickupSlot,
+    now: datetime,
+    earliest: datetime,
+    store_id: int | None,
+    *,
+    exclude: UUID | None = None,
+) -> bool:
+    return (
+        not slot.closed
+        and slot.store_id == store_id
+        and slot.starts_at > now
+        and slot.starts_at >= earliest
+        and occupied(db, slot.id, exclude=exclude) < slot.capacity
+    )
 
 
 class ServiceSelection(BaseModel):
@@ -33,6 +85,7 @@ class ServiceOffer(CartServiceView):
     net_minor: int
     no_show_fee_minor: int
     no_show_refund_minor: int
+    fitted_return_terms: FittedReturnTerms | None = None
 
 
 def pinned_fit_valid(db: Session, pin: str) -> bool:
@@ -172,6 +225,11 @@ def reserve(
                 "no_show_grace_minutes": 15,
                 "no_show_percent": 30,
                 "customer_move_hours": 24,
+                **(
+                    {"fitted_return_terms": offer.fitted_return_terms.model_dump()}
+                    if offer.fitted_return_terms is not None
+                    else {}
+                ),
             },
         )
         for offer in offers

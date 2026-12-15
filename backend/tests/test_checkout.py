@@ -2124,16 +2124,25 @@ def pay_mixed_workshop(
         },
     )
     assert quote.status_code == 201, quote.text
+    body = {
+        "checkout_id": cart["checkout_id"],
+        "revision": cart["revision"],
+        "quote_id": quote.json()["quote_id"],
+        "email": "service@example.test",
+        "name": "Buyer",
+        "phone": "000123",
+    }
+    pay_headers = {**headers, "Idempotency-Key": uuid4().hex}
+    missing = client.post("/api/orders", headers=pay_headers, json=body)
+    assert missing.json()["detail"]["code"] == "fitted_return_terms_required"
     paid = client.post(
         "/api/orders",
-        headers={**headers, "Idempotency-Key": uuid4().hex},
+        headers=pay_headers,
         json={
-            "checkout_id": cart["checkout_id"],
-            "revision": cart["revision"],
-            "quote_id": quote.json()["quote_id"],
-            "email": "service@example.test",
-            "name": "Buyer",
-            "phone": "000123",
+            **body,
+            "fitted_return_terms_revision": quote.json()["services"][0][
+                "fitted_return_terms"
+            ]["revision"],
         },
     )
     assert paid.status_code == 201, paid.text
@@ -2281,9 +2290,9 @@ def test_no_show_correction_reserves_only_delta_during_refund_send(
             raise AssertionError("No event requested")
 
     with (
-        TestClient(app, base_url=origin) as staff,
-        TestClient(app, base_url=origin) as admin,
-        TestClient(app, base_url=origin) as other,
+        TestClient(app, base_url=origin, client=(uuid4().hex, 50000)) as staff,
+        TestClient(app, base_url=origin, client=(uuid4().hex, 50000)) as admin,
+        TestClient(app, base_url=origin, client=(uuid4().hex, 50000)) as other,
     ):
         staff_login(staff, stores[0])
         staff_login(other, stores[1])
@@ -2386,3 +2395,127 @@ def test_last_unsent_store_refunds_freight_with_booking_still_live(
             )
             == 1
         )
+
+
+@pytest.mark.parametrize("category, expected", [("accessories", 201), ("city", 409)])
+def test_local_pickup_lead_by_goods(
+    checkout_data: tuple[TestClient, str, list[int]], category: str, expected: int
+) -> None:
+    client, sku, stores = checkout_data
+    with Session(database_engine()) as db, db.begin():
+        bike = db.scalar(select(Bike).where(Bike.slug == sku))
+        assert bike is not None
+        bike.category = category
+        start = database_time(db) + timedelta(hours=2)
+        slot = PickupSlot(
+            store_id=stores[0],
+            starts_at=start,
+            ends_at=start + timedelta(hours=1),
+            capacity=1,
+        )
+        db.add(slot)
+        db.flush()
+        slot_id = slot.id
+    cart = client.get("/api/cart").json()
+    cart = client.put(
+        f"/api/cart/lines/{sku}",
+        headers=headers,
+        json={"revision": cart["revision"], "quantity": 1},
+    ).json()
+    quote = client.post(
+        "/api/quotes",
+        headers=headers,
+        json={
+            "checkout_id": cart["checkout_id"],
+            "revision": cart["revision"],
+            "locale": "vi",
+            "pickup_store_id": stores[0],
+            "pickup_slot_id": slot_id,
+        },
+    )
+    assert quote.status_code == expected, quote.text
+    if expected == 201:
+        paid = client.post(
+            "/api/orders",
+            headers={**headers, "Idempotency-Key": "near-slot"},
+            json={
+                "checkout_id": cart["checkout_id"],
+                "revision": cart["revision"],
+                "quote_id": quote.json()["quote_id"],
+                "email": "pickup@example.test",
+                "name": "Buyer",
+                "phone": "000123",
+            },
+        )
+        assert paid.status_code == 201, paid.text
+        order_id = UUID(paid.json()["order_id"])
+        make_overdue(order_id)
+        with Session(database_engine()) as db, db.begin():
+            assert (
+                decide_capture(
+                    db, order_id, uuid4().hex, quote.json()["total_minor"], "VND"
+                )
+                == "sale"
+            )
+
+
+@pytest.mark.parametrize("recorded_fitted", [False, True])
+def test_return_uses_recorded_fitting(
+    checkout_data: tuple[TestClient, str, list[int]], recorded_fitted: bool
+) -> None:
+    client, _, _ = checkout_data
+    order_id, _, amount = pay_mixed_workshop(checkout_data)
+    with Session(database_engine()) as db, db.begin():
+        assert decide_capture(db, order_id, uuid4().hex, amount, "VND") == "sale"
+        booking = db.scalar(select(Booking).where(Booking.order_id == order_id))
+        assert booking is not None
+        booking_id = booking.id
+    path = f"/api/orders/{order_id}"
+    staff_path = f"/api/admin/bookings/{booking_id}"
+    unit_id = client.get(path).json()["units"][0]["id"]
+    with TestClient(app, base_url=origin, client=(uuid4().hex, 50000)) as admin:
+        staff_login(admin, None)
+        booking_data = client.get(f"/api/bookings/{booking_id}").json()
+        checked_in = admin.post(
+            f"{staff_path}/check-in",
+            headers=headers,
+            json={
+                "revision": booking_data["revision"],
+            },
+        )
+        assert checked_in.status_code == 200, checked_in.text
+        completed = admin.post(
+            f"{staff_path}/complete",
+            headers=headers,
+            json={
+                "revision": checked_in.json()["revision"],
+                "fitted_unit_ids": [unit_id] if recorded_fitted else [],
+            },
+        )
+        assert completed.status_code == 200, completed.text
+        assert (
+            admin.post(
+                f"/api/admin/orders/{order_id}/collect", headers=headers
+            ).status_code
+            == 200
+        )
+
+    def request_return(issue: str) -> Any:
+        return client.post(
+            f"{path}/returns",
+            headers={**headers, "Idempotency-Key": issue},
+            json={
+                "unit_ids": [unit_id],
+                "reason": "Customer report",
+                "issue": issue,
+            },
+        )
+
+    change_of_mind = request_return("change_of_mind")
+    assert change_of_mind.status_code == (409 if recorded_fitted else 201)
+    if recorded_fitted:
+        assert (
+            change_of_mind.json()["detail"]["code"]
+            == "fitted_change_of_mind_unavailable"
+        )
+        assert request_return("wrong_fit").status_code == 201

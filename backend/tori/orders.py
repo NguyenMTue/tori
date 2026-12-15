@@ -60,11 +60,13 @@ from tori.rates import database_time, local_time
 from tori.stripe_request import session_request
 from tori.workshop import (
     day_key,
+    earliest_pickup,
     fits,
     goods_ready,
     lock_days,
     pinned_fit_valid,
     reserve,
+    slot_available,
 )
 
 router = APIRouter()
@@ -82,6 +84,7 @@ class PayRequest(CartRevision):
     )
     name: str = Field(min_length=1, max_length=150)
     phone: str = Field(min_length=1, max_length=40)
+    fitted_return_terms_revision: int | None = Field(default=None, gt=0)
 
 
 class PayView(BaseModel):
@@ -206,32 +209,6 @@ def slot_window(slot: PickupSlot) -> list[str]:
     return [slot.starts_at.isoformat(), slot.ends_at.isoformat()]
 
 
-def slot_available(
-    db: Session,
-    slot: PickupSlot,
-    now: datetime,
-    store_id: int | None,
-    *,
-    exclude: UUID | None = None,
-) -> bool:
-    if (
-        slot.closed
-        or slot.store_id != store_id
-        or slot.starts_at < now + timedelta(days=1)
-    ):
-        return False
-    query = (
-        select(func.count())
-        .select_from(Appointment)
-        .where(
-            Appointment.slot_id == slot.id, Appointment.state.in_(("held", "booked"))
-        )
-    )
-    if exclude is not None:
-        query = query.where(Appointment.order_id != exclude)
-    return (db.scalar(query) or 0) < slot.capacity
-
-
 def same_cart(previous: CartView, current: CartView) -> bool:
     omit = {"stock"}
     for before, after in zip(previous.lines, current.lines, strict=False):
@@ -349,7 +326,9 @@ def start_order(
 ) -> PayView:
     principal = checkout.user_id or checkout.guest_id
     assert principal is not None
-    digest = hashlib.sha256(data.model_dump_json().encode()).hexdigest()
+    digest = hashlib.sha256(
+        data.model_dump_json(exclude_none=True).encode()
+    ).hexdigest()
     existing = db.scalar(
         select(Order).where(Order.checkout_id == checkout.id, Order.request_key == key)
     )
@@ -435,12 +414,24 @@ def start_order(
     ) or not same_cart(CartView.model_validate(quote.snapshot["cart"]), current):
         raise conflict("quote_changed", revision=cart.revision)
 
+    if any(
+        service.fitted_return_terms is not None
+        and service.fitted_return_terms.revision != data.fitted_return_terms_revision
+        for service in services
+    ):
+        raise conflict("fitted_return_terms_required", revision=cart.revision)
+    earliest = earliest_pickup(
+        now,
+        now,
+        any(item.includes_bike for item in current.lines),
+        [service.ends_at for service in services if service.goods_skus],
+    )
     if (
         terms.pickup_store_id is not None
         and latest.transfer_days is None
         and (
             slot is None
-            or not slot_available(db, slot, now, terms.pickup_store_id)
+            or not slot_available(db, slot, now, earliest, terms.pickup_store_id)
             or slot_window(slot) != quote.snapshot.get("slot_window")
         )
     ):
@@ -460,6 +451,7 @@ def start_order(
         total_minor=latest.total_minor,
         snapshot={
             **quote.snapshot,
+            "reserved_at": now.isoformat(),
             "contact": data.model_dump(mode="json", include={"email", "name", "phone"}),
         },
     )
@@ -884,17 +876,27 @@ def decide_capture(
                 and slot_window(slot) == order.snapshot.get("slot_window")
             )
             if keep and slot is not None:
-                if priority:
-                    keep = (
-                        not slot.closed
-                        and slot.store_id == offer.pickup_store_id
-                        and slot.starts_at > now
-                        and locked.appointment.state == "held"
-                    )
-                else:
-                    keep = slot_available(
-                        db, slot, now, offer.pickup_store_id, exclude=order.id
-                    )
+                cart = CartView.model_validate(order.snapshot["cart"])
+                dependent = {
+                    service.id for service in offer.services if service.goods_skus
+                }
+                earliest = earliest_pickup(
+                    now,
+                    datetime.fromisoformat(order.snapshot["reserved_at"])
+                    if priority and "reserved_at" in order.snapshot
+                    else cart.server_time
+                    if priority
+                    else now,
+                    any(item.includes_bike for item in cart.lines),
+                    [
+                        booking.ends_at
+                        for booking in locked.bookings
+                        if booking.cart_service_id in dependent
+                    ],
+                )
+                keep = slot_available(
+                    db, slot, now, earliest, offer.pickup_store_id, exclude=order.id
+                )
         if not priority:
             today = now.astimezone(local_time).date()
             keep = (

@@ -655,6 +655,7 @@ class ReturnClaim(Base):
     order_id: Mapped[UUID] = mapped_column(ForeignKey("orders.id"), index=True)
     status: Mapped[str] = mapped_column(Text)
     reason: Mapped[str] = mapped_column(Text)
+    issue: Mapped[str | None] = mapped_column(Text)
     requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     cutoff_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     condition: Mapped[str | None] = mapped_column(Text)
