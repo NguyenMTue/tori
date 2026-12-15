@@ -57,7 +57,7 @@ export function Viewer({ media, name, locale }: { media?: BikeMedia; name: strin
   return <section className="viewer" aria-label={vi ? "Hình ảnh xe" : "Bike media"}>
     <div className="stage">
       <Poster path={poster} name={name} locale={locale} eager />
-      {mode === "model" && media && createElement("model-viewer", {
+      {mode === "model" && media?.glb_path && createElement("model-viewer", {
         src: media.glb_path, alt: name, "camera-controls": true, "disable-zoom": true,
         "touch-action": "pan-y", "interaction-prompt": "none", "shadow-intensity": "1",
         "camera-orbit": `${(angle === 0 ? 72 : 90) + rotation}deg ${angle === 0 ? 78 : 90}deg auto`,
@@ -66,7 +66,7 @@ export function Viewer({ media, name, locale }: { media?: BikeMedia; name: strin
         onerror: () => { setLoaded(false); setMode("error"); },
         className: loaded ? "model loaded" : "model",
       })}
-      {media && (mode === "poster" || mode === "error") && <button className="inverse stage-action" onClick={() => void open()}>
+      {media?.glb_path && (mode === "poster" || mode === "error") && <button className="inverse stage-action" onClick={() => void open()}>
         {vi ? "Mở mô hình 3D" : "Open 3D viewer"}
       </button>}
     </div>

@@ -19,7 +19,6 @@ from tori.discounts import (
     normalize_code,
 )
 from tori.models import (
-    Bike,
     Cart,
     CartLine,
     Checkout,
@@ -29,6 +28,7 @@ from tori.models import (
     GuestSession,
     Inventory,
     PickupSlot,
+    Product,
     Quote,
     ShippingWeightBand,
     Store,
@@ -50,8 +50,9 @@ class StoreStock(BaseModel):
 
 class CartItem(BaseModel):
     sku: str
-    size: str
-    finish: str
+    size: str | None
+    finish: str | None
+    options: dict[str, str]
     quantity: int
     unit_vnd: int
     variant_revision: int
@@ -272,20 +273,21 @@ def check_revision(cart: Cart, expected: int) -> None:
 
 def cart_view(db: Database, cart: Cart) -> CartView:
     rows = db.execute(
-        select(CartLine, Variant, Bike, Inventory)
+        select(CartLine, Variant, Product, Inventory)
         .join(Variant, CartLine.variant_id == Variant.id)
-        .join(Bike, Variant.bike_id == Bike.id)
+        .join(Product, Variant.product_id == Product.id)
         .outerjoin(Inventory, Inventory.variant_id == Variant.id)
         .where(CartLine.checkout_id == cart.checkout_id)
         .order_by(Variant.sku, Inventory.store_id)
     )
     items: dict[str, CartItem] = {}
-    for line, variant, bike, stock in rows:
+    for line, variant, product, stock in rows:
         if variant.sku not in items:
             items[variant.sku] = CartItem(
                 sku=variant.sku,
                 size=variant.size,
                 finish=variant.finish,
+                options=variant.options,
                 quantity=line.quantity,
                 unit_vnd=variant.price_vnd,
                 variant_revision=variant.revision,
@@ -296,7 +298,7 @@ def cart_view(db: Database, cart: Cart) -> CartView:
         if stock is not None:
             available = (
                 stock.on_hand - stock.held
-                if bike.published and not variant.archived
+                if product.lifecycle == "active" and not variant.archived
                 else 0
             )
             items[variant.sku].stock.append(
@@ -339,7 +341,7 @@ def edit_line(
             raise HTTPException(404, detail={"code": "unknown_sku"})
         line = db.get(CartLine, (cart.checkout_id, variant.id))
         if quantity:
-            bike = db.get(Bike, variant.bike_id)
+            product = db.get(Product, variant.product_id)
             stock = (
                 db.scalar(
                     select(func.sum(Inventory.on_hand - Inventory.held)).where(
@@ -350,8 +352,8 @@ def edit_line(
             )
             if (
                 variant.archived
-                or bike is None
-                or not bike.published
+                or product is None
+                or product.lifecycle != "active"
                 or quantity > stock
             ):
                 raise conflict("stock_unavailable", sku=sku, revision=cart.revision)

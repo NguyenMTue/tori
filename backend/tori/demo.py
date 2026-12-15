@@ -3,7 +3,15 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from tori.db import database_engine
-from tori.models import Bike, BikeTranslation, Inventory, Store, Variant
+from tori.models import (
+    Bike,
+    Inventory,
+    Product,
+    ProductFinish,
+    ProductTranslation,
+    Store,
+    Variant,
+)
 
 demo_bikes = (
     ("city", "Phố Mây", "Cloud Lane", 6_500_000),
@@ -31,24 +39,37 @@ def seed_demo(db: Session) -> int:
         )
         if bike_id is None:
             continue
+        product = Product(
+            bike_id=bike_id,
+            slug=f"demo-{category}",
+            kind="bike",
+            category=category,
+            lifecycle="active",
+        )
+        db.add(product)
+        db.flush()
         db.add_all(
             [
-                BikeTranslation(
-                    bike_id=bike_id,
+                ProductTranslation(
+                    product_id=product.id,
                     locale="vi",
                     name=name_vi,
                     description="Xe đạp minh họa.",
                 ),
-                BikeTranslation(
-                    bike_id=bike_id,
+                ProductTranslation(
+                    product_id=product.id,
                     locale="en",
                     name=name_en,
                     description="Demo bicycle.",
                 ),
             ]
         )
+        db.add(ProductFinish(product_id=product.id, name="standard"))
+        db.flush()
         variant = Variant(
             bike_id=bike_id,
+            product_id=product.id,
+            options={"size": "M", "finish": "standard"},
             sku=f"DEMO-{category.upper()}-M",
             size="M",
             finish="standard",

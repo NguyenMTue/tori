@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from tori.auth import passwords
 from tori.db import database_engine
 from tori.main import app
-from tori.models import Bike, Inventory, Store, User, Variant
+from tori.models import Bike, Inventory, Product, ProductFinish, Store, User, Variant
 
 pytestmark = pytest.mark.skipif(
     "TORI_TEST_DATABASE_URL" not in os.environ,
@@ -31,7 +31,20 @@ def workspace(monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[str, str, str]]
         db.add(bike)
         db.flush()
         # The legacy catalogue can already hold a product with no fit or media data.
-        variant = Variant(bike_id=bike.id, sku=slug, size="", finish="", price_vnd=1)
+        product = Product(bike_id=bike.id, slug=slug, kind="bike", category="demo")
+        db.add(product)
+        db.flush()
+        db.add(ProductFinish(product_id=product.id, name=""))
+        db.flush()
+        variant = Variant(
+            bike_id=bike.id,
+            product_id=product.id,
+            sku=slug,
+            size="",
+            finish="",
+            options={"size": "", "finish": ""},
+            price_vnd=1,
+        )
         db.add(variant)
         db.flush()
         db.add_all(

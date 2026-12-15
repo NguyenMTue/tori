@@ -14,6 +14,7 @@ from uuid import UUID, uuid4
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from tori.aftercare import return_cutoff
@@ -24,7 +25,6 @@ from tori.main import app
 from tori.models import (
     Appointment,
     Bike,
-    BikeTranslation,
     CaptureDecision,
     DeliveryCoverage,
     DeliveryLocality,
@@ -33,11 +33,17 @@ from tori.models import (
     EventInbox,
     ExchangeRate,
     Hold,
+    HoldLine,
     Inventory,
     Order,
+    OrderLine,
     OutboxJob,
     Payment,
     PickupSlot,
+    Product,
+    ProductFinish,
+    ProductMedia,
+    ProductTranslation,
     Quote,
     Refund,
     RefundAttempt,
@@ -79,7 +85,16 @@ def checkout_data(
         bike = Bike(slug=sku, category="city", published=True)
         db.add(bike)
         db.flush()
+        product = Product(
+            slug=sku, bike_id=bike.id, category="city", kind="bike", lifecycle="active"
+        )
+        db.add(product)
+        db.flush()
+        db.add(ProductFinish(product_id=product.id, name="black"))
+        db.flush()
         variant = Variant(
+            product_id=product.id,
+            options={"size": "M", "finish": "black"},
             sku=sku,
             bike_id=bike.id,
             size="M",
@@ -234,11 +249,11 @@ def test_pickup_quote_rate_outage_and_immutable_rounding(
     }
     with Session(engine) as db:
         today = database_time(db).astimezone(local_time).date()
-        bike_id = db.scalar(select(Bike.id).where(Bike.slug == sku))
-        assert bike_id is not None
+        product_id = db.scalar(select(Product.id).where(Product.slug == sku))
+        assert product_id is not None
         db.add(
-            BikeTranslation(
-                bike_id=bike_id,
+            ProductTranslation(
+                product_id=product_id,
                 locale="en",
                 name="Quote bike",
                 description="Local fixture",
@@ -351,6 +366,120 @@ def pay_request(
         "name": "Buyer",
         "phone": "000123",
     }
+
+
+def test_pay_pins_the_reviewed_photo_and_finishes_can_share_a_model(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    client, sku, stores = checkout_data
+    with Session(database_engine()) as db, db.begin():
+        product = db.scalar(select(Product).where(Product.slug == sku))
+        assert product is not None
+        product_id, bike_id = product.id, product.bike_id
+        finish = db.get(ProductFinish, (product_id, "black"))
+        assert finish is not None
+        with pytest.raises(IntegrityError), db.begin_nested():
+            finish.paint_hex = "#INVALID"
+            db.flush()
+        finish.paint_hex = "#262626"
+        db.add_all(
+            [
+                ProductFinish(product_id=product_id, name="red", paint_hex="#b61425"),
+                ProductTranslation(
+                    product_id=product_id,
+                    locale="vi",
+                    name="Fixture",
+                    description="Photo test",
+                ),
+            ]
+        )
+        photo = ProductMedia(
+            product_id=product_id,
+            finish_name="black",
+            version="v1",
+            poster_path="/fixture/black-v1.webp",
+            angle_paths=[],
+            rights_record="fixture",
+            photo_reviewed_at=database_time(db),
+        )
+        db.add(photo)
+        db.flush()
+        photo_id = photo.id
+        with pytest.raises(IntegrityError), db.begin_nested():
+            db.add(
+                ProductMedia(
+                    product_id=product_id,
+                    finish_name="black",
+                    version="no-still",
+                    poster_path=" ",
+                    angle_paths=[],
+                    rights_record="fixture",
+                )
+            )
+            db.flush()
+    detail = client.get(f"/api/bikes/{sku}").json()
+    assert detail["media"]["id"] == photo_id
+    assert detail["media"]["glb_path"] is None
+    assert detail["variants"][0]["paint_hex"] == "#262626"
+
+    body = pay_request(
+        client, sku, 1, pickup_store_id=stores[0], pickup_slot_id=pickup_slot(stores[0])
+    )
+    response = client.post(
+        "/api/orders", headers={**headers, "Idempotency-Key": "photo-v1"}, json=body
+    )
+    assert response.status_code == 201, response.text
+    order_id = UUID(response.json()["order_id"])
+
+    with Session(database_engine()) as db, db.begin():
+        now = database_time(db)
+        db.add_all(
+            [
+                ProductMedia(
+                    product_id=product_id,
+                    finish_name=finish_name,
+                    version=version,
+                    poster_path=f"/fixture/{finish_name}-{version}.webp",
+                    angle_paths=[],
+                    glb_path="/fixture/shared.glb",
+                    rights_record="fixture",
+                    photo_reviewed_at=now,
+                    reviewed_at=now,
+                )
+                for finish_name, version in (("black", "v2"), ("red", "v1"))
+            ]
+        )
+        db.add(
+            Variant(
+                product_id=product_id,
+                bike_id=bike_id,
+                sku=f"{sku}-red",
+                size="M",
+                finish="red",
+                options={"size": "M", "finish": "red"},
+                price_vnd=6_500_125,
+            )
+        )
+    variants = client.get(f"/api/bikes/{sku}").json()["variants"]
+    versions = {item["finish"]: item["media"] for item in variants}
+    assert versions["black"]["version"] == "v2"
+    assert versions["red"]["version"] == "v1"
+    assert (
+        versions["black"]["glb_path"]
+        == versions["red"]["glb_path"]
+        == "/fixture/shared.glb"
+    )
+
+    with Session(database_engine()) as db:
+        line = db.scalar(select(OrderLine).where(OrderLine.order_id == order_id))
+        assert line is not None and line.media_id == photo_id
+        assert line.options == {"size": "M", "finish": "black"}
+        previous = db.get(ProductMedia, line.media_id)
+        assert previous is not None and previous.poster_path == "/fixture/black-v1.webp"
+        hold_variant = db.scalar(
+            select(HoldLine.variant_id).join(Hold).where(Hold.order_id == order_id)
+        )
+        assert hold_variant == line.variant_id
 
 
 def make_overdue(order_id: UUID) -> None:

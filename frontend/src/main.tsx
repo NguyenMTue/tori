@@ -170,11 +170,11 @@ function BikePage({ locale, currency }: Display) {
   if (result.status !== "ready") return <p role="status">{copy[result.status]}</p>;
   const bike = result.data;
   const variant = bike.variants.find((item) => item.sku === sku) ?? bike.variants.find((item) => item.available > 0) ?? bike.variants[0];
-  const media = bike.media ?? (bike.demo ? pilotMedia(bike.slug) : undefined);
+  const media = variant?.media ?? (bike.demo && variant?.finish === "standard" ? pilotMedia(bike.slug) : undefined);
   return <>
     <Link className="back-link" to="/bikes">← {copy.bikes}</Link>
     <article className="detail">
-      <Viewer key={bike.slug} media={media} name={bike.name} locale={locale} />
+      <Viewer key={media?.id ?? variant?.sku ?? bike.slug} media={media} name={bike.name} locale={locale} />
       <div className="buy-panel">
         <div className="eyebrow">{categoryName(bike.category, locale)}{bike.demo && ` · ${copy.demo}`}</div>
         <h1>{bike.name}</h1>

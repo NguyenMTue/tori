@@ -7,7 +7,8 @@ from sqlalchemy.orm import Session
 
 from tori.auth import current_user, require_origin
 from tori.db import Database
-from tori.models import Bike, BikeTranslation, Inventory, Store, User, Variant
+from tori.models import Inventory, ProductTranslation, Store, User, Variant
+from tori.models import Product as CatalogueProduct
 
 router = APIRouter(prefix="/admin")
 Locale = Literal["vi", "en"]
@@ -65,24 +66,33 @@ class Product(BaseModel):
 @router.get("/products")
 def products(db: Database, user: Operator, locale: Locale = "vi") -> list[ProductCard]:
     translations = (
-        select(BikeTranslation.name)
-        .where(BikeTranslation.bike_id == Bike.id, BikeTranslation.locale == locale)
+        select(ProductTranslation.name)
+        .where(
+            ProductTranslation.product_id == CatalogueProduct.id,
+            ProductTranslation.locale == locale,
+        )
         .scalar_subquery()
     )
-    rows = db.execute(select(Bike, translations).order_by(Bike.slug))
+    rows = db.execute(
+        select(CatalogueProduct, translations).order_by(CatalogueProduct.slug)
+    )
     return [
         ProductCard(
             slug=bike.slug,
             name=name or bike.slug,
             category=bike.category,
-            published=bike.published,
+            published=bike.lifecycle == "active",
         )
         for bike, name in rows
     ]
 
 
-def product_view(db: Session, bike: Bike, user: User, locale: Locale) -> Product:
-    copy = db.scalars(select(BikeTranslation).where(BikeTranslation.bike_id == bike.id))
+def product_view(
+    db: Session, bike: CatalogueProduct, user: User, locale: Locale
+) -> Product:
+    copy = db.scalars(
+        select(ProductTranslation).where(ProductTranslation.product_id == bike.id)
+    )
     stock = (
         select(
             Variant.sku,
@@ -92,7 +102,7 @@ def product_view(db: Session, bike: Bike, user: User, locale: Locale) -> Product
         .select_from(Inventory)
         .join(Variant, Inventory.variant_id == Variant.id)
         .join(Store, Inventory.store_id == Store.id)
-        .where(Variant.bike_id == bike.id, Variant.archived.is_(False))
+        .where(Variant.product_id == bike.id, Variant.archived.is_(False))
         .order_by(Variant.sku, Store.code)
     )
     if user.role == "staff":
@@ -100,7 +110,7 @@ def product_view(db: Session, bike: Bike, user: User, locale: Locale) -> Product
     return Product(
         slug=bike.slug,
         category=bike.category,
-        published=bike.published,
+        published=bike.lifecycle == "active",
         revision=bike.revision,
         translations={row.locale: Copy.model_validate(row) for row in copy},
         stock=[
@@ -112,7 +122,7 @@ def product_view(db: Session, bike: Bike, user: User, locale: Locale) -> Product
 
 @router.get("/products/{slug}")
 def product(slug: str, db: Database, user: Operator, locale: Locale = "vi") -> Product:
-    bike = db.scalar(select(Bike).where(Bike.slug == slug))
+    bike = db.scalar(select(CatalogueProduct).where(CatalogueProduct.slug == slug))
     if bike is None:
         raise HTTPException(404, "Product not found")
     return product_view(db, bike, user, locale)
@@ -128,16 +138,20 @@ def edit_product(
 ) -> Product:
     if user.role != "admin":
         raise HTTPException(403, "Administrator access required")
-    bike = db.scalar(select(Bike).where(Bike.slug == slug).with_for_update())
+    bike = db.scalar(
+        select(CatalogueProduct).where(CatalogueProduct.slug == slug).with_for_update()
+    )
     if bike is None:
         raise HTTPException(404, "Product not found")
     if bike.revision != data.revision:
         raise HTTPException(409, "Product was changed")
     for language, text in (("vi", data.vi), ("en", data.en)):
-        row = db.get(BikeTranslation, (bike.id, language))
+        row = db.get(ProductTranslation, (bike.id, language))
         if row is None:
             db.add(
-                BikeTranslation(bike_id=bike.id, locale=language, **text.model_dump())
+                ProductTranslation(
+                    product_id=bike.id, locale=language, **text.model_dump()
+                )
             )
         else:
             row.name = text.name

@@ -1,17 +1,19 @@
 from datetime import date
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, cast
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 
 from tori.db import Database
 from tori.models import (
     Bike,
-    BikeMedia,
-    BikeTranslation,
     ExchangeRate,
     Inventory,
+    Product,
+    ProductFinish,
+    ProductMedia,
+    ProductTranslation,
     Variant,
 )
 from tori.rates import charge_minor, database_time, latest_rate, local_time
@@ -43,6 +45,8 @@ class VariantView(BaseModel):
     sku: str
     size: str
     finish: str
+    paint_hex: str | None
+    media: "MediaView | None"
     price_vnd: int
     price_usd_minor: int | None
     available: int
@@ -52,11 +56,13 @@ class VariantView(BaseModel):
 class MediaView(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
-    glb_path: str
+    id: int
+    version: str
+    glb_path: str | None
     poster_path: str
     angle_paths: list[str]
     usdz_path: str | None
-    reference_size: str
+    reference_size: str | None
 
 
 class BikeDetail(BaseModel):
@@ -82,6 +88,35 @@ availability = (
 )
 quantity = func.coalesce(availability.c.quantity, 0)
 visible_variants = Variant.archived.is_(False)
+variant_media_id = (
+    select(ProductMedia.id)
+    .where(
+        ProductMedia.product_id == Variant.product_id,
+        or_(
+            ProductMedia.finish_name == Variant.finish_name,
+            ProductMedia.finish_name.is_(None),
+        ),
+        ProductMedia.photo_reviewed_at.is_not(None),
+    )
+    .order_by(ProductMedia.finish_name.is_not(None).desc(), ProductMedia.id.desc())
+    .limit(1)
+    .correlate(Variant)
+    .scalar_subquery()
+)
+
+
+def media_view(row: ProductMedia | None) -> MediaView | None:
+    if row is None:
+        return None
+    return MediaView(
+        id=row.id,
+        version=row.version,
+        poster_path=row.poster_path,
+        angle_paths=row.angle_paths,
+        reference_size=row.reference_size,
+        glb_path=row.glb_path if row.reviewed_at is not None else None,
+        usdz_path=row.usdz_path if row.reviewed_at is not None else None,
+    )
 
 
 def catalogue_rate(db: Database, locale: Language) -> ExchangeRate | None:
@@ -110,19 +145,28 @@ def list_bikes(
         raise HTTPException(422, "Minimum price exceeds maximum price")
     query = (
         select(
-            Bike, BikeTranslation.name, func.min(Variant.price_vnd), func.sum(quantity)
+            Product,
+            Bike.demo,
+            ProductTranslation.name,
+            func.min(Variant.price_vnd),
+            func.sum(quantity),
         )
-        .join(BikeTranslation, BikeTranslation.bike_id == Bike.id)
-        .join(Variant, Variant.bike_id == Bike.id)
+        .join(Bike, Product.bike_id == Bike.id)
+        .join(ProductTranslation, ProductTranslation.product_id == Product.id)
+        .join(Variant, Variant.product_id == Product.id)
         .outerjoin(availability, availability.c.variant_id == Variant.id)
-        .where(Bike.published, BikeTranslation.locale == locale, visible_variants)
-        .group_by(Bike.id, BikeTranslation.name)
-        .order_by(Bike.slug)
+        .where(
+            Product.lifecycle == "active",
+            ProductTranslation.locale == locale,
+            visible_variants,
+        )
+        .group_by(Product.id, Bike.demo, ProductTranslation.name)
+        .order_by(Product.slug)
         .limit(limit)
         .offset(offset)
     )
     if category is not None:
-        query = query.where(Bike.category == category)
+        query = query.where(Product.category == category)
     if size is not None:
         query = query.where(Variant.size == size)
     if min_price_vnd is not None:
@@ -135,62 +179,75 @@ def list_bikes(
     rate_view = RateView.model_validate(rate) if rate else None
     return [
         BikeCard(
-            slug=bike.slug,
-            category=bike.category,
+            slug=product.slug,
+            category=product.category,
             name=name,
-            demo=bike.demo,
-            revision=bike.revision,
+            demo=demo,
+            revision=product.revision,
             from_price_vnd=price,
             from_price_usd_minor=charge_minor(price, rate) if rate else None,
             usd_rate=rate_view,
             available=stock,
         )
-        for bike, name, price, stock in db.execute(query)
+        for product, demo, name, price, stock in db.execute(query)
     ]
 
 
 @router.get("/bikes/{slug}")
 def bike_detail(slug: str, db: Database, locale: Language = "vi") -> BikeDetail:
     result = db.execute(
-        select(Bike, BikeTranslation)
-        .join(BikeTranslation)
-        .where(Bike.published, Bike.slug == slug, BikeTranslation.locale == locale)
+        select(Product, Bike.demo, ProductTranslation)
+        .join(Bike, Product.bike_id == Bike.id)
+        .join(ProductTranslation, ProductTranslation.product_id == Product.id)
+        .where(
+            Product.lifecycle == "active",
+            Product.slug == slug,
+            ProductTranslation.locale == locale,
+        )
     ).one_or_none()
     if result is None:
         raise HTTPException(404, "Bike not found")
-    bike, translation = result
+    product, demo, translation = result
     rate = catalogue_rate(db, locale)
-    variants = db.execute(
-        select(Variant, quantity)
+    rows = db.execute(
+        select(Variant, quantity, ProductFinish.paint_hex, ProductMedia)
         .outerjoin(availability, availability.c.variant_id == Variant.id)
-        .where(Variant.bike_id == bike.id, visible_variants)
+        .outerjoin(
+            ProductFinish,
+            (ProductFinish.product_id == Variant.product_id)
+            & (ProductFinish.name == Variant.finish_name),
+        )
+        .outerjoin(ProductMedia, ProductMedia.id == variant_media_id)
+        .where(Variant.product_id == product.id, visible_variants)
         .order_by(Variant.sku)
     )
-    media = db.scalar(
-        select(BikeMedia).where(
-            BikeMedia.bike_id == bike.id, BikeMedia.reviewed_at.is_not(None)
+    variants = [
+        VariantView(
+            sku=variant.sku,
+            size=cast(str, variant.size),
+            finish=cast(str, variant.finish),
+            paint_hex=paint_hex,
+            price_vnd=variant.price_vnd,
+            price_usd_minor=charge_minor(variant.price_vnd, rate) if rate else None,
+            available=stock,
+            revision=variant.revision,
+            media=media_view(media),
         )
+        for variant, stock, paint_hex, media in rows
+    ]
+    display_variant = next(
+        (item for item in variants if item.available > 0),
+        variants[0] if variants else None,
     )
     return BikeDetail(
-        slug=bike.slug,
-        category=bike.category,
+        slug=product.slug,
+        category=product.category,
         name=translation.name,
         description=translation.description,
-        demo=bike.demo,
-        revision=bike.revision,
-        specs=bike.specs,
+        demo=demo,
+        revision=product.revision,
+        specs=product.specs,
         usd_rate=RateView.model_validate(rate) if rate else None,
-        media=MediaView.model_validate(media) if media else None,
-        variants=[
-            VariantView(
-                sku=variant.sku,
-                size=variant.size,
-                finish=variant.finish,
-                price_vnd=variant.price_vnd,
-                price_usd_minor=charge_minor(variant.price_vnd, rate) if rate else None,
-                available=stock,
-                revision=variant.revision,
-            )
-            for variant, stock in variants
-        ],
+        media=display_variant.media if display_variant else None,
+        variants=variants,
     )

@@ -3,9 +3,11 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID, uuid4
 
+from pydantic import JsonValue
 from sqlalchemy import (
     BigInteger,
     CheckConstraint,
+    Computed,
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
@@ -88,12 +90,48 @@ class Bike(Base):
     revision: Mapped[int] = mapped_column(server_default="1")
 
 
-class BikeTranslation(Base):
-    __tablename__ = "bike_translations"
+class Product(Base):
+    __tablename__ = "products"
+    __table_args__ = (
+        UniqueConstraint("id", "bike_key"),
+        CheckConstraint(
+            "kind IN ('bike', 'accessory', 'helmet', 'part', 'tool', 'wear', 'electronics')",
+            name="kind",
+        ),
+        CheckConstraint(
+            "(kind = 'bike') = (bike_id IS NOT NULL)", name="bike_identity"
+        ),
+        CheckConstraint(
+            "lifecycle IN ('draft', 'active', 'archived')", name="lifecycle"
+        ),
+        CheckConstraint("jsonb_typeof(specs) = 'object'", name="specs_object"),
+        CheckConstraint("revision > 0", name="revision"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    slug: Mapped[str] = mapped_column(Text, unique=True)
+    kind: Mapped[str] = mapped_column(Text)
+    category: Mapped[str] = mapped_column(Text)
+    bike_id: Mapped[int | None] = mapped_column(
+        ForeignKey("bikes.id", ondelete="CASCADE"), unique=True
+    )
+    # The non-null key lets the composite foreign key check every variant.
+    bike_key: Mapped[int] = mapped_column(
+        BigInteger, Computed("coalesce(bike_id::bigint, -2147483649)")
+    )
+    specs: Mapped[dict[str, JsonValue]] = mapped_column(
+        JSONB, server_default=text("'{}'")
+    )
+    lifecycle: Mapped[str] = mapped_column(Text, server_default="draft")
+    revision: Mapped[int] = mapped_column(server_default="1")
+
+
+class ProductTranslation(Base):
+    __tablename__ = "product_translations"
     __table_args__ = (CheckConstraint("locale IN ('vi', 'en')", name="locale"),)
 
-    bike_id: Mapped[int] = mapped_column(
-        ForeignKey("bikes.id", ondelete="CASCADE"), primary_key=True
+    product_id: Mapped[int] = mapped_column(
+        ForeignKey("products.id", ondelete="CASCADE"), primary_key=True
     )
     locale: Mapped[str] = mapped_column(Text, primary_key=True)
     name: Mapped[str] = mapped_column(Text)
@@ -103,8 +141,8 @@ class BikeTranslation(Base):
 class SizeRule(Base):
     __tablename__ = "size_rules"
 
-    bike_id: Mapped[int] = mapped_column(
-        ForeignKey("bikes.id", ondelete="CASCADE"), primary_key=True
+    product_id: Mapped[int] = mapped_column(
+        ForeignKey("products.id", ondelete="CASCADE"), primary_key=True
     )
     size: Mapped[str] = mapped_column(Text, primary_key=True)
     source_url: Mapped[str] = mapped_column(Text)
@@ -115,39 +153,98 @@ class SizeRule(Base):
     bounds: Mapped[dict[str, Any]] = mapped_column(JSONB)
 
 
+class ProductFinish(Base):
+    __tablename__ = "product_finishes"
+    __table_args__ = (
+        CheckConstraint(
+            "paint_hex IS NULL OR paint_hex ~ '^#[0-9A-Fa-f]{6}$'", name="paint_hex"
+        ),
+    )
+
+    product_id: Mapped[int] = mapped_column(
+        ForeignKey("products.id", ondelete="CASCADE"), primary_key=True
+    )
+    name: Mapped[str] = mapped_column(Text, primary_key=True)
+    paint_hex: Mapped[str | None] = mapped_column(Text)
+
+
 class Variant(Base):
     __tablename__ = "variants"
     __table_args__ = (
+        ForeignKeyConstraint(
+            ["product_id", "bike_key"], ["products.id", "products.bike_key"]
+        ),
+        ForeignKeyConstraint(
+            ["product_id", "finish_name"],
+            ["product_finishes.product_id", "product_finishes.name"],
+        ),
         UniqueConstraint("bike_id", "size", "finish"),
+        UniqueConstraint("product_id", "options"),
+        CheckConstraint(
+            "(bike_id IS NULL AND size IS NULL AND finish IS NULL) OR "
+            "(bike_id IS NOT NULL AND size IS NOT NULL AND finish IS NOT NULL "
+            "AND options = jsonb_build_object('size', size, 'finish', finish))",
+            name="bike_options",
+        ),
+        CheckConstraint(
+            "jsonb_typeof(options) = 'object' AND "
+            """NOT jsonb_path_exists(options, '$.* ? (@.type() != "string")')""",
+            name="option_map",
+        ),
         CheckConstraint("price_vnd > 0", name="price_vnd"),
         CheckConstraint("weight_grams > 0", name="weight_grams"),
         CheckConstraint("revision > 0", name="revision"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    bike_id: Mapped[int] = mapped_column(ForeignKey("bikes.id"))
+    product_id: Mapped[int] = mapped_column(index=True)
+    bike_id: Mapped[int | None] = mapped_column(ForeignKey("bikes.id"))
+    bike_key: Mapped[int] = mapped_column(
+        BigInteger, Computed("coalesce(bike_id::bigint, -2147483649)")
+    )
     sku: Mapped[str] = mapped_column(Text, unique=True)
-    size: Mapped[str] = mapped_column(Text)
-    finish: Mapped[str] = mapped_column(Text)
+    size: Mapped[str | None] = mapped_column(Text)
+    finish: Mapped[str | None] = mapped_column(Text)
+    options: Mapped[dict[str, str]] = mapped_column(JSONB)
+    finish_name: Mapped[str | None] = mapped_column(
+        Text, Computed("options ->> 'finish'")
+    )
     price_vnd: Mapped[int] = mapped_column(BigInteger)
     weight_grams: Mapped[int | None] = mapped_column(BigInteger)
     archived: Mapped[bool] = mapped_column(server_default=text("false"))
     revision: Mapped[int] = mapped_column(server_default="1")
 
 
-class BikeMedia(Base):
-    __tablename__ = "bike_media"
-
-    bike_id: Mapped[int] = mapped_column(
-        ForeignKey("bikes.id", ondelete="CASCADE"), primary_key=True
+class ProductMedia(Base):
+    __tablename__ = "product_media"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["product_id", "finish_name"],
+            ["product_finishes.product_id", "product_finishes.name"],
+        ),
+        UniqueConstraint(
+            "product_id", "finish_name", "version", postgresql_nulls_not_distinct=True
+        ),
+        CheckConstraint(
+            "reviewed_at IS NULL OR (glb_path IS NOT NULL AND photo_reviewed_at IS NOT NULL)",
+            name="reviewed_model",
+        ),
+        CheckConstraint("btrim(poster_path) <> ''", name="still_required"),
     )
-    glb_path: Mapped[str] = mapped_column(Text, unique=True)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    product_id: Mapped[int] = mapped_column(
+        ForeignKey("products.id", ondelete="CASCADE")
+    )
+    finish_name: Mapped[str | None] = mapped_column(Text)
+    glb_path: Mapped[str | None] = mapped_column(Text)
     poster_path: Mapped[str] = mapped_column(Text)
     angle_paths: Mapped[list[str]] = mapped_column(JSONB)
     usdz_path: Mapped[str | None] = mapped_column(Text)
-    reference_size: Mapped[str] = mapped_column(Text)
+    reference_size: Mapped[str | None] = mapped_column(Text)
     version: Mapped[str] = mapped_column(Text)
     rights_record: Mapped[str] = mapped_column(Text)
+    photo_reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
@@ -476,8 +573,10 @@ class OrderLine(Base):
     variant_id: Mapped[int] = mapped_column(ForeignKey("variants.id"))
     sku: Mapped[str] = mapped_column(Text)
     name: Mapped[str] = mapped_column(Text)
-    size: Mapped[str] = mapped_column(Text)
-    finish: Mapped[str] = mapped_column(Text)
+    size: Mapped[str | None] = mapped_column(Text)
+    finish: Mapped[str | None] = mapped_column(Text)
+    options: Mapped[dict[str, str]] = mapped_column(JSONB)
+    media_id: Mapped[int | None] = mapped_column(ForeignKey("product_media.id"))
     quantity: Mapped[int]
     unit_minor: Mapped[int] = mapped_column(BigInteger)
 

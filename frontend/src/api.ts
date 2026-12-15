@@ -18,7 +18,9 @@ export interface BikeCard {
 }
 
 export interface BikeMedia {
-  glb_path: string;
+  id?: number;
+  version?: string;
+  glb_path: string | null;
   poster_path: string;
   angle_paths: string[];
   reference_size: string | null;
@@ -37,6 +39,8 @@ export interface BikeDetail {
     sku: string;
     size: string;
     finish: string;
+    paint_hex: string | null;
+    media: BikeMedia | null;
     price_vnd: number;
     price_usd_minor: number | null;
     available: number;

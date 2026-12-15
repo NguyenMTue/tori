@@ -11,6 +11,7 @@ from sqlalchemy import Connection, Engine, func, or_, select
 from sqlalchemy.orm import Session
 
 from tori.auth import require_origin
+from tori.catalogue import variant_media_id
 from tori.checkout import (
     CartRevision,
     CartView,
@@ -30,8 +31,6 @@ from tori.db import Database
 from tori.discounts import load_discounts
 from tori.models import (
     Appointment,
-    Bike,
-    BikeTranslation,
     CaptureDecision,
     CartLine,
     Checkout,
@@ -44,6 +43,8 @@ from tori.models import (
     OutboxJob,
     Payment,
     PickupSlot,
+    Product,
+    ProductTranslation,
     Quote,
     Refund,
     Shipment,
@@ -112,11 +113,13 @@ def lock_variants(db: Session, variant_ids: set[int]) -> None:
     )
     list(
         db.scalars(
-            select(Bike.id)
+            select(Product.id)
             .where(
-                Bike.id.in_(select(Variant.bike_id).where(Variant.id.in_(variant_ids)))
+                Product.id.in_(
+                    select(Variant.product_id).where(Variant.id.in_(variant_ids))
+                )
             )
-            .order_by(Bike.id)
+            .order_by(Product.id)
             .with_for_update(read=True)
         )
     )
@@ -259,18 +262,18 @@ def snapshot_fulfilment(
             )
             if origin != offer.pickup_store_id
         }
-    labels = dict(
-        db.execute(
-            select(Variant.id, BikeTranslation.name)
-            .join(BikeTranslation, Variant.bike_id == BikeTranslation.bike_id)
-            .where(
-                BikeTranslation.locale == locale,
-                Variant.id.in_([item.variant_id for item in cart.lines]),
+    labels_and_media = {
+        variant_id: (name, media_id)
+        for variant_id, name, media_id in db.execute(
+            select(Variant.id, ProductTranslation.name, variant_media_id)
+            .outerjoin(
+                ProductTranslation,
+                (Variant.product_id == ProductTranslation.product_id)
+                & (ProductTranslation.locale == locale),
             )
+            .where(Variant.id.in_([item.variant_id for item in cart.lines]))
         )
-        .tuples()
-        .all()
-    )
+    }
     prices = {
         allocation.variant_id: allocation.unit_minor for allocation in offer.allocations
     }
@@ -279,9 +282,11 @@ def snapshot_fulfilment(
             order_id=order.id,
             variant_id=item.variant_id,
             sku=item.sku,
-            name=labels.get(item.variant_id, item.sku),
+            name=labels_and_media[item.variant_id][0] or item.sku,
+            media_id=labels_and_media[item.variant_id][1],
             size=item.size,
             finish=item.finish,
+            options=item.options,
             quantity=item.quantity,
             unit_minor=prices[item.variant_id],
         )
