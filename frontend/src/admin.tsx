@@ -128,7 +128,7 @@ function ProductEditor({ locale, role }: { locale: Locale; role: string }) {
 
 export function Admin({ locale }: { locale: Locale }) {
   const vi = locale === "vi";
-  const [light, setLight] = useState(() => localStorage.getItem("tori-admin-theme") === "light");
+  const [light, setLight] = useState(() => localStorage.getItem("tori-admin-theme") !== "dark");
   const [profile, setProfile] = useState<Profile | null>();
   const [error, setError] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -182,7 +182,7 @@ export function Admin({ locale }: { locale: Locale }) {
         {allowed && <Link to="/admin/products">{vi ? "Sản phẩm" : "Products"}</Link>}
         <Link to="/">{vi ? "Cửa hàng" : "View shop"} ↗</Link>
       </nav>
-      <button aria-pressed={light} onClick={() => setLight(!light)}>{vi ? "Giao diện sáng" : "Light theme"}</button>
+      <button aria-pressed={!light} onClick={() => setLight(!light)}>{vi ? "Giao diện tối" : "Dark theme"}</button>
     </aside>
     <main className="admin-main">
       {profile && <div className="admin-account">

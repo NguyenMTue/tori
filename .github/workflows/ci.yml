@@ -53,3 +53,4 @@ jobs:
           node-version: "24"
       - run: npm exec --yes --package=pnpm@11.8.0 -- pnpm install --frozen-lockfile
       - run: npm exec --yes --package=pnpm@11.8.0 -- pnpm build
+      - run: npm exec --yes --package=pnpm@11.8.0 -- pnpm test
