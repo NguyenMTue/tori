@@ -1,0 +1,45 @@
+import { useEffect, useRef, useState } from "react";
+import type { Locale } from "./api";
+import { BirdMark } from "./bird-mark";
+
+const mediaQuery = "(pointer: fine) and (hover: hover) and (prefers-reduced-motion: no-preference)";
+
+export function BirdControls({ locale }: { locale: Locale }) {
+  const vi = locale === "vi";
+  const layer = useRef<HTMLDivElement>(null);
+  const [on, setOn] = useState(() => localStorage.getItem("tori-pointer") !== "off");
+  const [ready, setReady] = useState(false);
+
+  useEffect(() => {
+    localStorage.setItem("tori-pointer", on ? "on" : "off");
+    let dispose: (() => void) | undefined;
+    let cancelled = false;
+    const frame = requestAnimationFrame(() => {
+      const timerLayer = layer.current;
+      if (!timerLayer) return;
+      void import("./bird-motion").then(({ installBird }) => {
+        if (cancelled) return;
+        dispose = installBird(timerLayer, matchMedia(mediaQuery), on, setReady);
+      }).catch(() => setReady(false));
+    });
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(frame);
+      dispose?.();
+    };
+  }, [on]);
+
+  return <>
+    {ready && <button className="bird-toggle" type="button" aria-pressed={on} onClick={() => setOn(!on)}>
+      {vi ? "Con trỏ Tori" : "Tori pointer"}
+    </button>}
+    <button className="chat-button" type="button" aria-label={vi ? "Trò chuyện với Tori" : "Chat with Tori"}>
+      <BirdMark />
+    </button>
+    <div className="pointer-layer" ref={layer} aria-hidden="true">
+      <div className="pointer-dot" />
+      <div className="pointer-outline" />
+      <div className="pointer-bird"><BirdMark /></div>
+    </div>
+  </>;
+}

@@ -1,7 +1,7 @@
-import { Link } from "react-router";
+import { BrandLink } from "./bird-mark";
 
 export function SiteFooter({ admin = false }: { admin?: boolean }) {
   return <footer className="site-footer">
-    <Link className="wordmark" to={admin ? "/admin" : "/"}>Tori</Link>
+    <BrandLink to={admin ? "/admin" : "/"} logo={false} />
   </footer>;
 }

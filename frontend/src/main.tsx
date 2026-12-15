@@ -8,7 +8,10 @@ import type { BikeCard, BikeDetail, Currency, Locale, UsdRate } from "./api";
 import { pilotMedia, Poster, Viewer } from "./media";
 import { FitFinder } from "./fit";
 import { Admin } from "./admin";
+import { BirdControls } from "./bird-controls";
+import { BrandLink } from "./bird-mark";
 import { SiteFooter } from "./site-footer";
+import { ComingSoon, ShopMenu, comingSoon } from "./shop-menu";
 import "./tokens.css";
 
 const messages = {
@@ -310,7 +313,7 @@ function App() {
   return (
     <>
       <header className="site-header">
-        <nav aria-label={copy.bikes}><Link className="wordmark" to="/">Tori</Link><Link to="/bikes">{copy.bikes}</Link><Link to="/compare">{locale === "vi" ? "So sánh" : "Compare"}</Link><Link to="/fit">{locale === "vi" ? "Tìm cỡ xe" : "Find my fit"}</Link></nav>
+        <div className="shop-navigation"><BrandLink to="/" /><ShopMenu locale={locale} /></div>
         <div className="settings">
           <label>
             {copy.language}
@@ -325,6 +328,7 @@ function App() {
             </Switch.Root>
             {copy.dark}
           </label>
+          <BirdControls locale={locale} />
         </div>
       </header>
       <main>
@@ -334,6 +338,7 @@ function App() {
           <Route path="/bikes/:slug" element={<BikePage locale={locale} currency={currency} />} />
           <Route path="/compare" element={<Comparison locale={locale} currency={currency} />} />
           <Route path="/fit" element={<FitFinder locale={locale} />} />
+          {comingSoon.map(([path, name]) => <Route key={path} path={path} element={<ComingSoon title={name[locale]} locale={locale} />} />)}
           <Route path="*" element={<h1>{copy.unknown}</h1>} />
         </Routes>
       </main>

@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { Link, Navigate, Route, Routes, useParams } from "react-router";
+import { BirdControls } from "./bird-controls";
+import { BrandLink } from "./bird-mark";
 import { SiteFooter } from "./site-footer";
 import type { Locale } from "./api";
 
@@ -178,12 +180,13 @@ export function Admin({ locale }: { locale: Locale }) {
   const allowed = profile?.role === "admin" || profile?.role === "staff";
   return <div className="admin-shell" data-admin-theme={light ? "light" : "dark"}>
     <aside className="admin-sidebar">
-      <Link className="wordmark" to="/admin">Tori</Link>
+      <BrandLink to="/admin" />
       <nav aria-label={vi ? "Quản trị" : "Administration"}>
         {allowed && <Link to="/admin/products">{vi ? "Sản phẩm" : "Products"}</Link>}
         <Link to="/">{vi ? "Cửa hàng" : "View shop"} ↗</Link>
       </nav>
       <button aria-pressed={!light} onClick={() => setLight(!light)}>{vi ? "Giao diện tối" : "Dark theme"}</button>
+      <div className="admin-appearance"><BirdControls locale={locale} /></div>
     </aside>
     <main className="admin-main">
       {profile && <div className="admin-account">
