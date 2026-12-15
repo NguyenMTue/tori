@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client";
 import { BrowserRouter, Link, Route, Routes, useParams, useSearchParams } from "react-router";
 
 import { formatPrice, getBike, getBikes } from "./api";
-import type { BikeCard, Currency, Locale } from "./api";
+import type { BikeCard, BikeDetail, Currency, Locale } from "./api";
 import { pilotMedia, Poster, Viewer } from "./media";
 import "./tokens.css";
 
@@ -107,7 +107,10 @@ function CatalogueBike({ bike, locale, currency }: Display & { bike: BikeCard })
     </Link>
     <strong><Price value={bike.from_price_vnd} locale={locale} currency={currency} /></strong>
     <small>{messages[locale].stock(bike.available)}</small>
-    {media && <button onClick={() => setAlternate(!alternate)} aria-pressed={alternate}>{vi ? "Đổi góc nhìn" : "Change angle"}</button>}
+    <div className="card-actions">
+      {media && <button onClick={() => setAlternate(!alternate)} aria-pressed={alternate}>{vi ? "Đổi góc nhìn" : "Change angle"}</button>}
+      <Link to={`/compare?bike=${encodeURIComponent(bike.slug)}`}>{vi ? "So sánh" : "Compare"}</Link>
+    </div>
   </li>;
 }
 
@@ -188,6 +191,86 @@ function BikePage({ locale, currency }: Display) {
   </>;
 }
 
+function specValue(value: unknown, locale: Locale): string | undefined {
+  if (typeof value === "string") return value.trim() || undefined;
+  if (typeof value === "number") return new Intl.NumberFormat(locale === "vi" ? "vi-VN" : "en-US").format(value);
+  if (typeof value === "boolean") return value ? (locale === "vi" ? "Có" : "Yes") : (locale === "vi" ? "Không" : "No");
+  if (Array.isArray(value) && value.length) {
+    const members = value.map((item) => specValue(item, locale));
+    if (members.every((item) => item !== undefined)) return members.join(", ");
+  }
+}
+
+function Comparison({ locale, currency }: Display) {
+  const vi = locale === "vi";
+  const copy = messages[locale];
+  const [params, setParams] = useSearchParams();
+  const slugs = [...new Set(params.getAll("bike").filter(Boolean))].slice(0, 3);
+  const selection = JSON.stringify(slugs);
+  const catalogue = useResource(useCallback((signal) => getBikes(locale, signal), [locale]));
+  const details = useResource(useCallback(async (signal) => {
+    const requested = JSON.parse(selection) as string[];
+    return Promise.all(requested.map(async (slug) => {
+      try {
+        return { slug, bike: await getBike(slug, locale, signal) };
+      } catch {
+        return { slug, bike: undefined };
+      }
+    }));
+  }, [selection, locale]));
+  const title = vi ? "So sánh xe đạp." : "Compare bikes.";
+  const unknown = vi ? "Chưa rõ" : "Unknown";
+  const columns = details.status === "ready" ? details.data : [];
+  const facts = [...new Set(columns.flatMap(({ bike }) => Object.keys(bike?.specs ?? {})))].sort();
+  const rows: { label: string; value: (bike: BikeDetail) => string | undefined }[] = [
+    { label: vi ? "Loại xe" : "Category", value: (bike) => categoryName(bike.category, locale) },
+    { label: vi ? "Giá từ" : "Price from", value: ({ variants }) => variants.length
+      ? currency === "VND" ? formatPrice(Math.min(...variants.map(({ price_vnd }) => price_vnd)), locale, currency) : copy.usdUnavailable
+      : undefined },
+    { label: vi ? "Cỡ xe" : "Sizes", value: ({ variants }) => [...new Set(variants.map(({ size }) => size))].join(", ") || undefined },
+    { label: vi ? "Tồn kho" : "Stock", value: ({ variants }) => variants.length
+      ? copy.stock(variants.reduce((total, variant) => total + variant.available, 0)) : undefined },
+    ...facts.map((label) => ({ label, value: (bike: BikeDetail) => specValue(bike.specs[label], locale) })),
+  ];
+  function update(index: number, slug: string) {
+    const next = [...slugs];
+    next[index] = slug;
+    setParams({ bike: next.filter(Boolean) });
+  }
+  return <>
+    <h1>{title}</h1>
+    <p>{vi ? "Chọn tối đa ba xe để đối chiếu giá, cỡ và thông số." : "Choose up to three bikes to compare price, sizes and specifications."}</p>
+    {catalogue.status === "ready" ? <div className="compare-selectors">
+      {Array.from({ length: 3 }, (_, index) => <label key={index}>
+        {vi ? `Xe ${index + 1}` : `Bike ${index + 1}`}
+        <select aria-label={vi ? `Xe ${index + 1}` : `Bike ${index + 1}`} value={slugs[index] ?? ""} onChange={(event) => update(index, event.target.value)}>
+          <option value="">{vi ? "Chọn xe" : "Choose a bike"}</option>
+          {slugs[index] && !catalogue.data.some(({ slug }) => slug === slugs[index])
+            && <option value={slugs[index]}>{vi ? "Xe không có sẵn" : "Bike unavailable"}</option>}
+          {catalogue.data.map(({ slug, name }) =>
+            <option key={slug} value={slug} disabled={slug !== slugs[index] && slugs.includes(slug)}>{name}</option>)}
+        </select>
+      </label>)}
+    </div> : <p role="status">{copy[catalogue.status]}</p>}
+    {slugs.length > 0 && details.status === "loading" && <p role="status">{copy.loading}</p>}
+    {!!columns.length && <div className="comparison" tabIndex={0} role="region" aria-label={title}>
+      <table>
+        <thead><tr><th scope="col">{vi ? "Thông tin" : "Details"}</th>
+          {columns.map(({ slug, bike }) => <th scope="col" key={slug}>
+            {bike ? <Link className="card-link" to={`/bikes/${encodeURIComponent(slug)}`}>
+              <Poster path={(bike.media ?? (bike.demo ? pilotMedia(slug) : undefined))?.poster_path} name="" locale={locale} />{bike.name}
+            </Link> : (vi ? "Xe không có sẵn" : "Bike unavailable")}
+          </th>)}
+        </tr></thead>
+        <tbody>{rows.map(({ label, value }, index) => <tr key={index}>
+          <th scope="row">{label}</th>
+          {columns.map(({ slug, bike }) => <td key={slug}>{(bike && value(bike)) ?? unknown}</td>)}
+        </tr>)}</tbody>
+      </table>
+    </div>}
+  </>;
+}
+
 function App() {
   const [locale, setLocale] = useState<Locale>(
     () => localStorage.getItem("tori-locale") === "en" ? "en" : "vi",
@@ -208,7 +291,7 @@ function App() {
   return (
     <>
       <header>
-        <nav aria-label={copy.bikes}><Link className="wordmark" to="/">Tori</Link><Link to="/bikes">{copy.bikes}</Link><Link to="/fit">{locale === "vi" ? "Tìm cỡ xe" : "Find my fit"}</Link></nav>
+        <nav aria-label={copy.bikes}><Link className="wordmark" to="/">Tori</Link><Link to="/bikes">{copy.bikes}</Link><Link to="/compare">{locale === "vi" ? "So sánh" : "Compare"}</Link><Link to="/fit">{locale === "vi" ? "Tìm cỡ xe" : "Find my fit"}</Link></nav>
         <div className="settings">
           <label>
             {copy.language}
@@ -230,6 +313,7 @@ function App() {
           <Route index element={<Home locale={locale} currency={currency} />} />
           <Route path="/bikes" element={<Catalogue locale={locale} currency={currency} />} />
           <Route path="/bikes/:slug" element={<BikePage locale={locale} currency={currency} />} />
+          <Route path="/compare" element={<Comparison locale={locale} currency={currency} />} />
           <Route path="/fit" element={<h1>{locale === "vi" ? "Công cụ chọn cỡ xe sắp ra mắt" : "Fit finder coming soon"}</h1>} />
           <Route path="*" element={<h1>{copy.unknown}</h1>} />
         </Routes>
