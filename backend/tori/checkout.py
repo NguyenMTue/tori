@@ -4,11 +4,20 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Request, Response
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import ColumnElement, func, or_, select
 
 from tori.auth import require_origin, session_cookie, session_lifetime, token_hash
 from tori.db import Database
+from tori.discounts import (
+    AppliedCode,
+    DiscountTerms,
+    allocate_discount,
+    check_charge,
+    discount_total,
+    load_discounts,
+    normalize_code,
+)
 from tori.models import (
     Bike,
     Cart,
@@ -72,6 +81,18 @@ class QuoteRequest(CartRevision):
     delivery_locality: str | None = Field(default=None, min_length=1, max_length=128)
     delivery_address: str | None = Field(default=None, min_length=1, max_length=500)
 
+    discount_codes: list[Annotated[str, Field(max_length=80)]] = Field(
+        default_factory=list, max_length=3
+    )
+
+    @field_validator("discount_codes")
+    @classmethod
+    def valid_codes(cls, values: list[str]) -> list[str]:
+        normalized = [normalize_code(value) for value in values]
+        if len(normalized) != len(set(normalized)):
+            raise ValueError("Duplicate discount codes")
+        return sorted(normalized)
+
     @model_validator(mode="after")
     def destination(self) -> "QuoteRequest":
         if self.pickup_store_id is not None:
@@ -92,6 +113,8 @@ class Allocation(BaseModel):
     quantity: int
     unit_minor: int
     variant_id: int | None = None
+    unit_discount_minor: int = 0
+    extra_discount_units: int = 0
 
 
 class DeliveryRoute(BaseModel):
@@ -114,6 +137,9 @@ class QuoteView(BaseModel):
     pickup_slot_id: int | None = None
     delivery_routes: list[DeliveryRoute] = Field(default_factory=list)
     fee_minor: int = 0
+    discount_policy_revision: int | None = None
+    discount_minor: int = 0
+    discounts: list[AppliedCode] = Field(default_factory=list)
     transfer_days: tuple[int, int] | None
     allocations: list[Allocation]
     total_minor: int
@@ -366,6 +392,7 @@ def create_quote(
         cart = locked_cart(db, checkout)
         check_revision(cart, data.revision)
         routes = delivery_routes(db, data.delivery_locality)
+        discounts = load_discounts(db, data.discount_codes)
         snapshot = cart_view(db, cart)
         now = snapshot.server_time
         rate = quote_rate(db, data.locale, now)
@@ -378,7 +405,7 @@ def create_quote(
         )
         db.add(quote)
         db.flush()
-        view = quote_view(data, snapshot, quote, rate, routes, now)
+        view = quote_view(data, snapshot, quote, rate, routes, discounts, now)
         slot = None
         if data.pickup_slot_id is not None:
             slot = db.get(PickupSlot, data.pickup_slot_id)
@@ -450,6 +477,7 @@ def quote_view(
     quote: Quote,
     rate: ExchangeRate | None,
     routes: list[DeliveryCoverage],
+    discounts: DiscountTerms,
     now: datetime,
 ) -> QuoteView:
     if not cart.lines:
@@ -527,6 +555,21 @@ def quote_view(
     transfer = data.pickup_store_id is not None and origins != {data.pickup_store_id}
     if transfer and data.pickup_slot_id is not None:
         raise conflict("transfer_slot_unavailable", revision=cart.revision)
+    gross_minor = sum(item.quantity * item.unit_minor for item in allocations)
+    gross_vnd = sum(item.quantity * item.unit_vnd for item in cart.lines)
+    saving, applied = discount_total(discounts, now, gross_vnd, gross_minor, rate)
+    shares = allocate_discount(
+        [(item.unit_minor, item.quantity) for item in allocations], saving
+    )
+    for allocation, (base, extra) in zip(allocations, shares, strict=True):
+        allocation.unit_discount_minor = base
+        allocation.extra_discount_units = extra
+    total = gross_minor - saving + fee_minor
+    check_charge(
+        total,
+        "USD" if data.locale == "en" else "VND",
+        len(positive_lines(allocations)) + int(fee_minor > 0),
+    )
     return QuoteView(
         quote_id=quote.id,
         checkout_id=data.checkout_id,
@@ -542,6 +585,22 @@ def quote_view(
         fee_minor=fee_minor,
         transfer_days=(3, 5) if transfer else None,
         allocations=allocations,
-        total_minor=sum(item.quantity * item.unit_minor for item in allocations)
-        + fee_minor,
+        discount_policy_revision=discounts.policy.revision,
+        discount_minor=saving,
+        discounts=applied,
+        total_minor=total,
     )
+
+
+def positive_lines(allocations: list[Allocation]) -> dict[tuple[str, int], int]:
+    grouped: dict[tuple[str, int], int] = {}
+    for item in allocations:
+        net = item.unit_minor - item.unit_discount_minor
+        for price, count in (
+            (net, item.quantity - item.extra_discount_units),
+            (net - 1, item.extra_discount_units),
+        ):
+            if price > 0 and count:
+                key = (item.sku, price)
+                grouped[key] = grouped.get(key, 0) + count
+    return grouped

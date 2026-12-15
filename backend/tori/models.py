@@ -478,6 +478,10 @@ class OrderUnit(Base):
     __tablename__ = "order_units"
     __table_args__ = (
         UniqueConstraint("line_id", "ordinal"),
+        CheckConstraint(
+            "discount_minor >= 0 AND net_minor >= 0 AND discount_minor + net_minor = gross_minor",
+            name="net_amount",
+        ),
         CheckConstraint("ordinal > 0 AND gross_minor >= 0", name="amounts"),
         CheckConstraint(
             "(shipment_id IS NULL) <> (pickup_store_id IS NULL) AND "
@@ -497,6 +501,8 @@ class OrderUnit(Base):
         ForeignKey("transfers.id"), index=True
     )
     gross_minor: Mapped[int] = mapped_column(BigInteger)
+    discount_minor: Mapped[int] = mapped_column(BigInteger)
+    net_minor: Mapped[int] = mapped_column(BigInteger)
 
 
 class OrderHistory(Base):
@@ -507,3 +513,49 @@ class OrderHistory(Base):
     operation: Mapped[str] = mapped_column(Text)
     actor_id: Mapped[UUID] = mapped_column(Uuid)
     recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class DiscountPolicy(Base):
+    __tablename__ = "discount_policy"
+    __table_args__ = (
+        CheckConstraint(
+            "id = 1 AND cap_bps BETWEEN 0 AND 10000 AND revision > 0", name="singleton"
+        ),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    cap_bps: Mapped[int]
+    revision: Mapped[int] = mapped_column(server_default="1")
+
+
+class DiscountCode(Base):
+    __tablename__ = "discount_codes"
+    __table_args__ = (
+        CheckConstraint(
+            "(kind = 'percent' AND value BETWEEN 1 AND 10000) OR "
+            "(kind = 'fixed' AND value > 0)",
+            name="value",
+        ),
+        CheckConstraint("ends_at IS NULL OR starts_at < ends_at", name="window"),
+    )
+    code: Mapped[str] = mapped_column(Text, primary_key=True)
+    kind: Mapped[str] = mapped_column(Text)
+    value: Mapped[int] = mapped_column(BigInteger)
+    stackable: Mapped[bool]
+    active: Mapped[bool]
+    starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revision: Mapped[int] = mapped_column(server_default="1")
+
+
+class Payment(Base):
+    __tablename__ = "payments"
+    __table_args__ = (
+        CheckConstraint("expected_minor >= 0", name="nonnegative_amount"),
+        CheckConstraint(
+            "(expected_minor = 0) = (state = 'no_charge')", name="no_charge_amount"
+        ),
+    )
+    order_id: Mapped[UUID] = mapped_column(ForeignKey("orders.id"), primary_key=True)
+    currency: Mapped[str] = mapped_column(Text)
+    expected_minor: Mapped[int] = mapped_column(BigInteger)
+    state: Mapped[str] = mapped_column(Text)

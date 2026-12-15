@@ -26,6 +26,7 @@ from tori.checkout import (
     quote_view,
 )
 from tori.db import Database
+from tori.discounts import load_discounts
 from tori.models import (
     Appointment,
     Bike,
@@ -40,6 +41,7 @@ from tori.models import (
     OrderLine,
     OrderUnit,
     OutboxJob,
+    Payment,
     PickupSlot,
     Quote,
     Shipment,
@@ -271,6 +273,11 @@ def snapshot_fulfilment(
                 pickup_store_id=offer.pickup_store_id,
                 transfer_id=transfer.id if transfer else None,
                 gross_minor=allocation.unit_minor,
+                discount_minor=allocation.unit_discount_minor
+                + int(ordinal - first < allocation.extra_discount_units),
+                net_minor=allocation.unit_minor
+                - allocation.unit_discount_minor
+                - int(ordinal - first < allocation.extra_discount_units),
             )
             for ordinal in range(first, ordinals[variant_id] + 1)
         )
@@ -336,6 +343,7 @@ def start_order(
     if any(item.variant_id is None for item in offered.allocations):
         raise conflict("quote_changed", revision=cart.revision)
     routes = delivery_routes(db, terms.delivery_locality)
+    discounts = load_discounts(db, terms.discount_codes)
     variant_ids = set(
         db.scalars(
             select(CartLine.variant_id).where(CartLine.checkout_id == cart.checkout_id)
@@ -353,7 +361,7 @@ def start_order(
     if now >= quote.expires_at:
         raise conflict("quote_expired", revision=cart.revision)
     rate = quote_rate(db, terms.locale, now)
-    latest = quote_view(terms, current, quote, rate, routes, now)
+    latest = quote_view(terms, current, quote, rate, routes, discounts, now)
     if offered.model_dump(exclude={"server_time", "rate_stale"}) != latest.model_dump(
         exclude={"server_time", "rate_stale"}
     ) or not same_cart(CartView.model_validate(quote.snapshot["cart"]), current):
@@ -369,8 +377,6 @@ def start_order(
         )
     ):
         raise conflict("slot_unavailable", revision=cart.revision)
-    if latest.total_minor <= 0:
-        raise conflict("charge_unavailable", revision=cart.revision)
 
     order = Order(
         checkout_id=checkout.id,
@@ -403,10 +409,45 @@ def start_order(
                 order_id=order.id, store_id=store, variant_id=variant, quantity=quantity
             )
         )
+    no_charge = latest.total_minor == 0
+    db.add(
+        Payment(
+            order_id=order.id,
+            currency=latest.currency,
+            expected_minor=latest.total_minor,
+            state="no_charge" if no_charge else "pending",
+        )
+    )
+    appointment = None
     if slot is not None:
-        db.add(Appointment(order_id=order.id, slot_id=slot.id, state="held"))
+        appointment = Appointment(order_id=order.id, slot_id=slot.id, state="held")
+        db.add(appointment)
     snapshot_fulfilment(db, order, current, latest, terms.locale)
-    queue(db, order, "create_session")
+    if no_charge:
+        for (store, variant), quantity in sorted(counts.items()):
+            move(db, order, inventory[store, variant], "consume", -quantity, -quantity)
+            hold = db.get(Hold, (order.id, store))
+            assert hold is not None
+            hold.state = "consumed"
+        if appointment is not None:
+            appointment.state = "booked"
+        order.state = "kept"
+        shipments = list(
+            db.scalars(select(Shipment).where(Shipment.order_id == order.id))
+        )
+        transfers = list(
+            db.scalars(select(Transfer).where(Transfer.order_id == order.id))
+        )
+        accept_fulfilment(order, shipments, transfers)
+        db.add(
+            OutboxJob(
+                operation_key=f"confirm_order:{checkout.id}",
+                kind="confirm_order",
+                order_id=order.id,
+            )
+        )
+    else:
+        queue(db, order, "create_session")
     return view(order, now)
 
 
@@ -611,6 +652,7 @@ def close_without_capture(
     order = locked_order(db, order_id)
     if order is None or order.state not in ("pending", "checking"):
         return
+    payment = db.get(Payment, order.id, with_for_update=True)
     locked = lock_reservations(db, order)
     release(db, order, locked)
     if abandon:
@@ -620,6 +662,8 @@ def close_without_capture(
         order.state = "checking"
     else:
         order.state = "closed"
+        if payment is not None:
+            payment.state = "closed"
 
 
 def decide_capture(
@@ -641,6 +685,7 @@ def decide_capture(
         return previous.outcome
     keep = False
     if order.state in ("pending", "checking"):
+        payment = db.get(Payment, order.id, with_for_update=True)
         locked = lock_reservations(db, order, verify_route=True)
         now = database_time(db)
         priority = (
@@ -701,11 +746,15 @@ def decide_capture(
             if locked.appointment is not None:
                 locked.appointment.state = "booked"
             order.state = "kept"
+            if payment is not None:
+                payment.state = "captured"
             accept_fulfilment(order, locked.shipments, locked.transfers)
             queue(db, order, "confirm_order")
         else:
             release(db, order, locked)
             order.state = "closed"
+            if payment is not None:
+                payment.state = "reversal_due"
     outcome = "sale" if keep else "reversal"
     db.add(
         CaptureDecision(

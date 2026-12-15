@@ -1,7 +1,7 @@
 import os
 from collections.abc import Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from threading import Barrier
 from uuid import UUID, uuid4
@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from tori.auth import passwords, session_cookie
 from tori.db import database_engine
+from tori.discounts import DiscountTerms, allocate_discount, discount_total
 from tori.main import app
 from tori.models import (
     Appointment,
@@ -20,10 +21,14 @@ from tori.models import (
     CaptureDecision,
     DeliveryCoverage,
     DeliveryLocality,
+    DiscountCode,
+    DiscountPolicy,
+    ExchangeRate,
     Hold,
     Inventory,
     Order,
     OutboxJob,
+    Payment,
     PickupSlot,
     Quote,
     StockMovement,
@@ -268,7 +273,10 @@ def pickup_slot(store: int) -> int:
 
 
 def pay_request(
-    client: TestClient, sku: str, quantity: int, **destination: int | str
+    client: TestClient,
+    sku: str,
+    quantity: int,
+    **destination: int | str | list[str],
 ) -> dict[str, str | int]:
     cart = client.get("/api/cart").json()
     cart = client.put(
@@ -880,3 +888,248 @@ def test_shipping_calendar_edit_forces_requote(
             json=body,
         )
         assert rejected.json()["detail"]["code"] == "quote_changed"
+
+
+def set_price(sku: str, price: int) -> None:
+    with Session(database_engine()) as db, db.begin():
+        variant = db.scalar(select(Variant).where(Variant.sku == sku))
+        assert variant is not None
+        variant.price_vnd = price
+        variant.revision += 1
+
+
+def add_code(
+    sku: str, *, kind: str = "percent", value: int = 10_000, stackable: bool = True
+) -> str:
+    code = f"D{uuid4().hex[:6]}-{sku[:16]}".upper()
+    with Session(database_engine()) as db, db.begin():
+        db.add(
+            DiscountCode(
+                code=code,
+                kind=kind,
+                value=value,
+                active=True,
+                stackable=stackable,
+                starts_at=database_time(db) - timedelta(days=1),
+            )
+        )
+    return code
+
+
+def test_discount_rounding_and_stable_unit_ties() -> None:
+    now = datetime.now(UTC)
+    policy = DiscountPolicy(cap_bps=3000, revision=1)
+    code = DiscountCode(
+        code="P50",
+        kind="percent",
+        value=5000,
+        active=True,
+        stackable=True,
+        starts_at=now,
+        revision=1,
+    )
+    rate = ExchangeRate(vnd_per_usd=Decimal(25000))
+    terms = DiscountTerms(policy, [code])
+    assert discount_total(terms, now, 1_000_005, 1_000_005, None)[0] == 300_001
+    assert discount_total(terms, now, 2_501_250, 10_005, rate)[0] == 3_001
+    assert discount_total(terms, now, 1, 0, rate)[0] == 0
+    assert allocate_discount([(0, 1)], 0) == [(0, 0)]
+    assert allocate_discount([(10, 1), (10, 1)], 5) == [(2, 1), (2, 0)]
+    policy.cap_bps = 0
+    assert discount_total(terms, now, 1_000_005, 1_000_005, None)[0] == 0
+
+
+def test_discount_stack_and_version_revalidated_on_pay(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    client, sku, stores = checkout_data
+    set_price(sku, 100_000)
+    slot = pickup_slot(stores[0])
+    first = add_code(sku, value=2000)
+    second = add_code(sku, value=1000)
+    fixed = add_code(sku, kind="fixed", value=20_000)
+    exclusive = add_code(sku, value=1000, stackable=False)
+    destination = {"pickup_store_id": stores[0], "pickup_slot_id": slot}
+    body = pay_request(
+        client, sku, 1, discount_codes=[first.lower(), second], **destination
+    )
+    with Session(database_engine()) as db:
+        quote = db.get(Quote, UUID(str(body["quote_id"])))
+        assert quote is not None
+        assert quote.snapshot["quote"]["discount_minor"] == 28_000
+    request = {
+        "checkout_id": body["checkout_id"],
+        "revision": body["revision"],
+        "locale": "vi",
+        **destination,
+    }
+    for codes, status in [
+        ([first, first.lower()], 422),
+        ([first, second, fixed, exclusive], 422),
+        ([first, exclusive], 409),
+    ]:
+        assert (
+            client.post(
+                "/api/quotes",
+                headers=headers,
+                json={**request, "discount_codes": codes},
+            ).status_code
+            == status
+        )
+    capped = client.post(
+        "/api/quotes",
+        headers=headers,
+        json={**request, "discount_codes": [fixed, second, first]},
+    )
+    assert capped.status_code == 201, capped.text
+    assert capped.json()["discount_minor"] == 30_000
+    assert [row["kind"] for row in capped.json()["discounts"]] == [
+        "percent",
+        "percent",
+        "fixed",
+    ]
+    with TestClient(app, base_url=origin) as admin:
+        staff_login(admin, None)
+        with Session(database_engine()) as db:
+            row = db.get(DiscountCode, first)
+            assert row is not None
+            edit = {
+                "kind": row.kind,
+                "value": 2100,
+                "revision": row.revision,
+                "stackable": True,
+                "active": True,
+                "starts_at": row.starts_at.isoformat(),
+            }
+        assert (
+            admin.put(
+                f"/api/admin/discount-codes/{first}", headers=headers, json=edit
+            ).status_code
+            == 200
+        )
+    stale = client.post(
+        "/api/orders",
+        headers={**headers, "Idempotency-Key": "stale-discount"},
+        json=body,
+    )
+    assert (
+        stale.status_code == 409 and stale.json()["detail"]["code"] == "quote_changed"
+    )
+
+
+@pytest.fixture
+def full_cap(checkout_data: tuple[TestClient, str, list[int]]) -> Iterator[None]:
+    engine = database_engine()
+    with Session(engine) as db, db.begin():
+        policy = db.get(DiscountPolicy, 1, with_for_update=True)
+        assert policy is not None
+        old_cap = policy.cap_bps
+        policy.cap_bps = 10_000
+        policy.revision += 1
+    try:
+        yield
+    finally:
+        with Session(engine) as db, db.begin():
+            policy = db.get(DiscountPolicy, 1, with_for_update=True)
+            assert policy is not None
+            policy.cap_bps = old_cap
+            policy.revision += 1
+
+
+def test_zero_total_race_and_idempotent_pay_without_session(
+    checkout_data: tuple[TestClient, str, list[int]],
+    full_cap: None,
+) -> None:
+    first, sku, stores = checkout_data
+    code = add_code(sku)
+    engine = database_engine()
+    both = Barrier(2)
+    pay_headers = {**headers, "Idempotency-Key": "free"}
+
+    def buy(
+        client: TestClient, body: dict[str, str | int]
+    ) -> tuple[int, dict[str, str]]:
+        both.wait(timeout=5)
+        response = client.post("/api/orders", headers=pay_headers, json=body)
+        payload: dict[str, str] = response.json()
+        return int(response.status_code), payload
+
+    with (
+        TestClient(app, base_url=origin) as second,
+        ThreadPoolExecutor(max_workers=2) as pool,
+    ):
+        buyers = [
+            (
+                client,
+                pay_request(
+                    client, sku, 2, discount_codes=[code], pickup_store_id=stores[0]
+                ),
+            )
+            for client in (first, second)
+        ]
+        pending = [pool.submit(buy, client, body) for client, body in buyers]
+        outcomes = [result.result(timeout=10) for result in pending]
+        assert sorted(status for status, _ in outcomes) == [201, 409]
+        index = next(
+            index for index, (status, _) in enumerate(outcomes) if status == 201
+        )
+        buyer, body = buyers[index]
+        paid = outcomes[index][1]
+        assert paid["state"] == "kept"
+        assert (
+            buyer.post("/api/orders", headers=pay_headers, json=body).json()["order_id"]
+            == paid["order_id"]
+        )
+        detail = buyer.get(f"/api/orders/{paid['order_id']}").json()
+        assert detail["total_minor"] == 0 and detail["discount_minor"] == 13_000_250
+        assert [unit["net_minor"] for unit in detail["units"]] == [0, 0]
+        assert [row["status"] for row in detail["transfers"]] == ["allocated"]
+    oid = UUID(paid["order_id"])
+    with Session(engine) as db:
+        payment = db.get(Payment, oid)
+        assert payment is not None and payment.state == "no_charge"
+        assert db.scalars(
+            select(OutboxJob.kind).where(OutboxJob.order_id == oid)
+        ).all() == ["confirm_order"]
+        assert db.scalars(select(Hold.state).where(Hold.order_id == oid)).all() == [
+            "consumed",
+            "consumed",
+        ]
+
+
+def test_fee_only_quote_respects_charge_minimum(
+    checkout_data: tuple[TestClient, str, list[int]],
+    full_cap: None,
+) -> None:
+    client, sku, stores = checkout_data
+    code = add_code(sku)
+    engine = database_engine()
+    with Session(engine) as db, db.begin():
+        db.add(DeliveryLocality(code=sku))
+        db.flush()
+        db.add(
+            DeliveryCoverage(
+                locality=sku, store_id=stores[0], fee_vnd=10_000, lead_days=1
+            )
+        )
+    body = pay_request(
+        client,
+        sku,
+        1,
+        discount_codes=[code],
+        delivery_locality=sku,
+        delivery_address="Example address",
+    )
+    with Session(engine) as db, db.begin():
+        quote = db.get(Quote, UUID(str(body["quote_id"])))
+        assert quote is not None
+        assert quote.snapshot["quote"]["total_minor"] == 10_000
+        coverage = db.get(DeliveryCoverage, (sku, stores[0]))
+        assert coverage is not None
+        coverage.fee_vnd = 9999
+        coverage.revision += 1
+    response = client.post(
+        "/api/orders", headers={**headers, "Idempotency-Key": "minimum"}, json=body
+    )
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "charge_below_minimum"

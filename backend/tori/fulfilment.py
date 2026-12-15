@@ -59,6 +59,9 @@ class UnitView(BaseModel):
     shipment_id: UUID | None
     pickup_store_id: int | None
     transfer_id: UUID | None
+    gross_minor: int
+    discount_minor: int
+    net_minor: int
 
 
 class LineView(BaseModel):
@@ -86,6 +89,7 @@ class OrderDetail(BaseModel):
     currency: str
     total_minor: int
     fee_minor: int
+    discount_minor: int
     shipments: list[ShipmentView]
     transfers: list[TransferView]
     lines: list[LineView]
@@ -235,6 +239,7 @@ def get_order(
         )
         appointment = db.get(Appointment, order.id)
         now = database_time(db)
+        quote = QuoteView.model_validate(order.snapshot["quote"])
         return OrderDetail(
             id=order.id,
             state=view(order, now).state,
@@ -243,7 +248,8 @@ def get_order(
             deadline=order.deadline,
             currency=order.currency,
             total_minor=order.total_minor,
-            fee_minor=QuoteView.model_validate(order.snapshot["quote"]).fee_minor,
+            fee_minor=quote.fee_minor,
+            discount_minor=quote.discount_minor,
             shipments=[ShipmentView.model_validate(shipment) for shipment in shipments],
             transfers=[TransferView.model_validate(transfer) for transfer in transfers],
             appointment=BookingView(
