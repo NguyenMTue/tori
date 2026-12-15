@@ -25,3 +25,6 @@ build from `frontend/` with `pnpm build`.
 Run the database-backed tests only against a disposable migrated database by
 setting `TORI_TEST_DATABASE_URL` and running `uv run --locked pytest` in
 `backend/`. Google and Facebook sign-in tests inject local fake providers.
+
+To load six fictional demo bikes locally, run `uv run --locked python -m tori.demo`
+in `backend/` with `DATABASE_URL` exported. The API marks each demo bike.

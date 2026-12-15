@@ -1,9 +1,12 @@
 import os
+from collections.abc import Iterator
 from functools import cache
+from typing import Annotated
 
+from fastapi import Depends
 from sqlalchemy import MetaData, create_engine
 from sqlalchemy.engine import Engine
-from sqlalchemy.orm import DeclarativeBase
+from sqlalchemy.orm import DeclarativeBase, Session
 
 
 class Base(DeclarativeBase):
@@ -25,3 +28,11 @@ def database_engine() -> Engine:
 @cache
 def engine_for(url: str) -> Engine:
     return create_engine(url, pool_pre_ping=True)
+
+
+def db_session() -> Iterator[Session]:
+    with Session(database_engine()) as session:
+        yield session
+
+
+Database = Annotated[Session, Depends(db_session)]

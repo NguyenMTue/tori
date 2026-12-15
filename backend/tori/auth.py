@@ -1,7 +1,6 @@
 import hashlib
 import os
 import secrets
-from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal, Protocol
@@ -14,7 +13,7 @@ from sqlalchemy import case, delete, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from tori.db import database_engine
+from tori.db import Database
 from tori.models import Identity, LoginLimit, User
 from tori.models import Session as LoginSession
 
@@ -41,14 +40,6 @@ class LoginProvider(Protocol):
 
 def login_provider(provider: ProviderName) -> LoginProvider:
     raise HTTPException(503, f"{provider} login is unavailable")
-
-
-def db_session() -> Iterator[Session]:
-    with Session(database_engine()) as session:
-        yield session
-
-
-Database = Annotated[Session, Depends(db_session)]
 
 
 class Credentials(BaseModel):
