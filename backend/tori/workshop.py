@@ -153,6 +153,15 @@ def load_days(
 capacity_states = ("held", "booked", "checked_in", "completed", "no_show", "corrected")
 
 
+def within_day(day: WorkshopDay, start: datetime, end: datetime) -> bool:
+    midnight = datetime.combine(day.day, datetime.min.time(), local_time)
+    return any(
+        midnight + timedelta(minutes=opens) <= start
+        and end <= midnight + timedelta(minutes=closes)
+        for opens, closes in day.intervals
+    )
+
+
 def fits(
     db: Session,
     days: dict[tuple[int, date], WorkshopDay],
@@ -167,18 +176,13 @@ def fits(
     for offer in offers:
         key = day_key(offer.store_id, offer.starts_at)
         day = days.get(key)
-        midnight = datetime.combine(key[1], datetime.min.time(), local_time)
         start, end = offer.starts_at, offer.ends_at
         if (
             day is None
             or start <= now
             or not on_grid(start)
             or not on_grid(end)
-            or not any(
-                midnight + timedelta(minutes=opens) <= start
-                and end <= midnight + timedelta(minutes=closes)
-                for opens, closes in day.intervals
-            )
+            or not within_day(day, start, end)
         ):
             return False
         requests[key].append((start, end))

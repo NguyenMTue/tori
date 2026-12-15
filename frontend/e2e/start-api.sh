@@ -36,6 +36,6 @@ export DATABASE_URL="$TORI_E2E_DATABASE_URL"
 export TORI_REFRESH_RATES=0
 uv run --locked alembic upgrade head
 uv run --locked python -m tori.demo
-uv run --locked uvicorn tori.main:app --host 127.0.0.1 --port 18080 &
+uv run --locked uvicorn tori.main:app --host 127.0.0.1 --port "${TORI_E2E_API_PORT:-18080}" &
 api_pid=$!
 wait "$api_pid"

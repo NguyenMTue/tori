@@ -2519,3 +2519,105 @@ def test_return_uses_recorded_fitting(
             == "fitted_change_of_mind_unavailable"
         )
         assert request_return("wrong_fit").status_code == 201
+
+
+def test_guest_preview_and_workshop_availability_follow_store_calendar(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    client, _, stores = checkout_data
+    services = client.get("/api/services").json()
+    assert len(services["services"]) == 5
+    assert services["fitted_return_terms"]["revision"] == 1
+    with Session(database_engine()) as db:
+        today = database_time(db).astimezone(local_time).date()
+        day = max(
+            today, db.scalar(select(func.max(WorkshopDay.day))) or today
+        ) + timedelta(days=3)
+    admin_path = f"/api/admin/workshop/days/{stores[0]}/{day}"
+    calendar = {"revision": 0, "intervals": [[480, 540]]}
+    with (
+        TestClient(app, base_url=origin, client=(uuid4().hex, 50000)) as admin,
+        TestClient(app, base_url=origin, client=(uuid4().hex, 50000)) as staff,
+    ):
+        staff_login(admin, None)
+        staff_login(staff, stores[1])
+        assert staff.put(admin_path, headers=headers, json=calendar).status_code == 403
+        created = admin.put(admin_path, headers=headers, json=calendar)
+        assert created.status_code == 200, created.text
+        assert admin.put(admin_path, headers=headers, json=calendar).status_code == 409
+
+    def availability(store_id: int) -> Any:
+        return client.get(
+            "/api/workshop/availability",
+            params={
+                "store_id": store_id,
+                "day": day.isoformat(),
+                "service": "quick-check",
+            },
+        ).json()
+
+    starts = availability(stores[0])["starts_at"]
+    assert len(starts) == 3
+    assert availability(stores[1])["starts_at"] == []
+    cart = client.get("/api/cart").json()
+    edited = client.post(
+        "/api/cart/services",
+        headers=headers,
+        json={
+            "revision": cart["revision"],
+            "service": "quick-check",
+            "store_id": stores[0],
+            "starts_at": starts[0],
+        },
+    )
+    assert edited.status_code == 201, edited.text
+    body = {
+        "checkout_id": cart["checkout_id"],
+        "revision": edited.json()["revision"],
+        "locale": "vi",
+    }
+    with TestClient(app, base_url=origin) as stranger:
+        denied = stranger.post("/api/quotes/preview", headers=headers, json=body)
+        assert denied.status_code == 404
+        assert "set-cookie" not in denied.headers
+    stale = client.post(
+        "/api/quotes/preview",
+        headers=headers,
+        json={**body, "revision": cart["revision"]},
+    )
+    assert stale.status_code == 409
+    with Session(database_engine()) as db:
+
+        def quote_count() -> int:
+            return (
+                db.scalar(
+                    select(func.count())
+                    .select_from(Quote)
+                    .where(Quote.checkout_id == UUID(cart["checkout_id"]))
+                )
+                or 0
+            )
+
+        assert quote_count() == 0
+        preview = client.post("/api/quotes/preview", headers=headers, json=body)
+        assert preview.status_code == 200, preview.text
+        assert "quote_id" not in preview.json()
+        assert preview.json()["discount_applies_to"] == "goods"
+        assert preview.json()["total_minor"] == 190_000
+        assert quote_count() == 0
+    quote = client.post("/api/quotes", headers=headers, json=body)
+    assert quote.status_code == 201, quote.text
+    paid = client.post(
+        "/api/orders",
+        headers={**headers, "Idempotency-Key": "calendar-hold"},
+        json={
+            **body,
+            "quote_id": quote.json()["quote_id"],
+            "email": "pickup@example.test",
+            "name": "Buyer",
+            "phone": "000123",
+        },
+    )
+    assert paid.status_code == 201, paid.text
+    assert availability(stores[0])["starts_at"] == [starts[-1]]
+    assert availability(stores[1])["starts_at"] == []

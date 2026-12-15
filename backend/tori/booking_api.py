@@ -1,10 +1,12 @@
-from datetime import datetime, timedelta
-from typing import Literal
+from datetime import date, datetime, time, timedelta
+from itertools import pairwise
+from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, HTTPException, Path, Query, Request, Response
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert
 
 from tori.aftercare import capture_for_refund, reserve_refund
 from tori.checkout import CartRevision, conflict
@@ -25,16 +27,23 @@ from tori.models import (
     OrderUnit,
     PickupSlot,
     Refund,
+    Service,
     Shipment,
+    Store,
+    WorkshopDay,
 )
-from tori.rates import database_time
+from tori.rates import database_time, local_time
 from tori.workshop import (
+    FittedReturnTerms,
+    capacity_states,
     day_key,
     fits,
     goods_ready,
     lock_days,
+    minutes,
     no_show_fee,
     pinned_fit_valid,
+    within_day,
 )
 
 router = APIRouter()
@@ -42,6 +51,148 @@ CustomerAction = Literal["cancel", "reschedule"]
 StaffAction = Literal[
     "cancel", "reschedule", "check-in", "complete", "no-show", "correct"
 ]
+
+
+class ServiceView(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    code: str
+    name_en: str
+    name_vi: str
+    minutes: int
+    price_vnd: int
+    assessment: bool
+    revision: int
+
+
+class ServiceCatalogue(BaseModel):
+    services: list[ServiceView]
+    fitted_return_terms: FittedReturnTerms = Field(default_factory=FittedReturnTerms)
+
+
+Interval = tuple[int, int]
+
+
+class WorkshopDayEdit(BaseModel):
+    revision: int = Field(ge=0)
+    intervals: list[Interval] = Field(max_length=48)
+
+
+class WorkshopAvailability(BaseModel):
+    store_id: int
+    day: date
+    revision: int
+    service: str
+    service_revision: int
+    server_time: datetime
+    starts_at: list[datetime]
+
+
+@router.get("/services")
+def list_services(db: Database) -> ServiceCatalogue:
+    return ServiceCatalogue(
+        services=[
+            ServiceView.model_validate(service)
+            for service in db.scalars(select(Service).order_by(Service.code))
+        ]
+    )
+
+
+def day_bookings(db: Database, store_id: int, day: date) -> list[Booking]:
+    return list(
+        db.scalars(
+            select(Booking).where(
+                Booking.store_id == store_id,
+                Booking.day == day,
+                Booking.state.in_(capacity_states),
+            )
+        )
+    )
+
+
+@router.get("/workshop/availability")
+def workshop_availability(
+    store_id: Annotated[int, Query(gt=0, le=2_147_483_647)],
+    day: date,
+    service: Annotated[str, Query(min_length=1, max_length=80)],
+    response: Response,
+    db: Database,
+) -> WorkshopAvailability:
+    response.headers["Cache-Control"] = "no-store"
+    if db.get(Store, store_id) is None:
+        raise HTTPException(404, detail={"code": "unknown_store"})
+    option = db.get(Service, service)
+    if option is None:
+        raise HTTPException(404, detail={"code": "service_unavailable"})
+    calendar = db.get(WorkshopDay, (store_id, day))
+    now = database_time(db)
+    starts = []
+    if calendar is not None:
+        booked = day_bookings(db, store_id, day)
+        midnight = datetime.combine(day, time.min, local_time)
+        duration = timedelta(minutes=option.minutes)
+        used = sum(minutes(booking.starts_at, booking.ends_at) for booking in booked)
+        if used + option.minutes <= 240:
+            for opens, closes in calendar.intervals:
+                for offset in range(opens, closes - option.minutes + 1, 15):
+                    start = midnight + timedelta(minutes=offset)
+                    end = start + duration
+                    if start > now and all(
+                        end <= booking.starts_at or start >= booking.ends_at
+                        for booking in booked
+                    ):
+                        starts.append(start)
+    return WorkshopAvailability(
+        store_id=store_id,
+        day=day,
+        revision=calendar.revision if calendar else 0,
+        service=service,
+        service_revision=option.revision,
+        server_time=now,
+        starts_at=starts,
+    )
+
+
+@router.put("/admin/workshop/days/{store_id}/{day}", dependencies=mutation)
+def edit_workshop_day(
+    store_id: Annotated[int, Path(gt=0, le=2_147_483_647)],
+    day: date,
+    data: WorkshopDayEdit,
+    request: Request,
+    response: Response,
+    db: Database,
+) -> WorkshopDayEdit:
+    response.headers["Cache-Control"] = "no-store"
+    with db.begin():
+        staff_user(request, db, admin_only=True)
+        if db.get(Store, store_id) is None:
+            raise HTTPException(404, detail={"code": "unknown_store"})
+        intervals = sorted(data.intervals)
+        if any(
+            not 0 <= opens < closes <= 1440 or opens % 15 or closes % 15
+            for opens, closes in intervals
+        ) or any(end > start for (_, end), (start, _) in pairwise(intervals)):
+            raise HTTPException(422, detail={"code": "invalid_workshop_intervals"})
+        if data.revision == 0:
+            created = db.scalar(
+                insert(WorkshopDay)
+                .values(store_id=store_id, day=day, intervals=intervals)
+                .on_conflict_do_nothing()
+                .returning(WorkshopDay.revision)
+            )
+            if created is not None:
+                return WorkshopDayEdit(revision=created, intervals=intervals)
+        calendar = db.get(WorkshopDay, (store_id, day), with_for_update=True)
+        revision = calendar.revision if calendar else 0
+        if calendar is None or revision != data.revision:
+            raise conflict("workshop_day_changed", revision=revision)
+        calendar.intervals = [list(interval) for interval in intervals]
+        if any(
+            not within_day(calendar, booking.starts_at, booking.ends_at)
+            for booking in day_bookings(db, store_id, day)
+        ):
+            raise conflict("workshop_day_has_bookings", revision=revision)
+        calendar.revision += 1
+        return WorkshopDayEdit(revision=calendar.revision, intervals=intervals)
 
 
 class BookingAction(CartRevision):

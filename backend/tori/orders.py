@@ -14,6 +14,7 @@ from tori.auth import require_origin
 from tori.checkout import (
     CartRevision,
     CartView,
+    CheckoutOffer,
     QuoteRequest,
     QuoteView,
     active_checkout,
@@ -225,7 +226,7 @@ def same_cart(previous: CartView, current: CartView) -> bool:
 
 
 def snapshot_fulfilment(
-    db: Session, order: Order, cart: CartView, offer: QuoteView, locale: str
+    db: Session, order: Order, cart: CartView, offer: CheckoutOffer, locale: str
 ) -> dict[str, str]:
     shipments = {
         route.store_id: Shipment(
@@ -404,11 +405,9 @@ def start_order(
     services = service_offers(db, current, terms, rate)
     if not fits(db, days, services, now):
         raise conflict("workshop_unavailable", revision=cart.revision)
-    latest = quote_view(
-        terms, current, quote, rate, routes, bands, discounts, now, services
-    )
+    latest = quote_view(terms, current, rate, routes, bands, discounts, now, services)
     if offered.model_dump(
-        exclude={"server_time", "rate_stale", "fulfilment"}
+        exclude={"server_time", "rate_stale", "fulfilment", "quote_id", "expires_at"}
     ) != latest.model_dump(
         exclude={"server_time", "rate_stale", "fulfilment"}
     ) or not same_cart(CartView.model_validate(quote.snapshot["cart"]), current):
@@ -537,7 +536,7 @@ def start_order(
                 order_id=order.id,
                 payload={
                     "idempotency_key": f"tori-session:{order.id}",
-                    "request": session_request(order.id, latest, labels),
+                    "request": session_request(order.id, offered, labels),
                 },
             )
         )
