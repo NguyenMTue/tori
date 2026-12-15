@@ -1,12 +1,19 @@
 export type Locale = "vi" | "en";
 export type Currency = "VND" | "USD";
 
+export interface UsdRate {
+  source: string;
+  effective_on: string;
+}
+
 export interface BikeCard {
   slug: string;
   category: string;
   name: string;
   demo: boolean;
   from_price_vnd: number;
+  from_price_usd_minor: number | null;
+  usd_rate: UsdRate | null;
   available: number;
 }
 
@@ -25,11 +32,13 @@ export interface BikeDetail {
   specs: Record<string, unknown>;
   media: BikeMedia | null;
   demo: boolean;
+  usd_rate: UsdRate | null;
   variants: {
     sku: string;
     size: string;
     finish: string;
     price_vnd: number;
+    price_usd_minor: number | null;
     available: number;
   }[];
 }

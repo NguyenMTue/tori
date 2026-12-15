@@ -1,0 +1,591 @@
+from datetime import date, datetime
+from typing import Literal
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert
+
+from tori.auth import require_origin
+from tori.checkout import QuoteView, conflict, lock_guest, lock_login_user
+from tori.db import Database
+from tori.models import (
+    Appointment,
+    DeliveryCoverage,
+    DeliveryLocality,
+    Order,
+    OrderHistory,
+    OrderLine,
+    OrderUnit,
+    PickupSlot,
+    Shipment,
+    Store,
+    Transfer,
+    User,
+)
+from tori.orders import expire_due, locked_order, queue, view
+from tori.rates import database_time
+
+router = APIRouter()
+mutation = [Depends(require_origin)]
+
+
+class ShipmentView(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: UUID
+    store_id: int
+    status: str
+    promised_on: date
+    tracking: str | None
+    shipped_at: datetime | None
+    delivered_at: datetime | None
+
+
+class TransferView(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: UUID
+    source_store_id: int
+    destination_store_id: int
+    status: str
+    sent_at: datetime | None
+    received_at: datetime | None
+
+
+class UnitView(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: UUID
+    line_id: UUID
+    shipment_id: UUID | None
+    pickup_store_id: int | None
+    transfer_id: UUID | None
+    gross_minor: int
+    discount_minor: int
+    net_minor: int
+
+
+class LineView(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: UUID
+    sku: str
+    name: str
+    size: str
+    finish: str
+    quantity: int
+    unit_minor: int
+
+
+class BookingView(BaseModel):
+    slot_id: int
+    state: str
+
+
+class OrderDetail(BaseModel):
+    id: UUID
+    state: str
+    revision: int
+    server_time: datetime
+    deadline: datetime
+    currency: str
+    total_minor: int
+    fee_minor: int
+    discount_minor: int
+    shipments: list[ShipmentView]
+    transfers: list[TransferView]
+    lines: list[LineView]
+    units: list[UnitView]
+    appointment: BookingView | None
+    can_book: bool
+
+
+class SlotRequest(BaseModel):
+    slot_id: int = Field(gt=0, le=2_147_483_647)
+    revision: int = Field(gt=0)
+
+
+class SlotEdit(BaseModel):
+    store_id: int = Field(gt=0, le=2_147_483_647)
+    starts_at: datetime
+    ends_at: datetime
+    capacity: int = Field(ge=0, le=2_147_483_647)
+    closed: bool = False
+
+
+class SlotUpdate(SlotEdit):
+    revision: int = Field(gt=0)
+
+
+class SlotView(SlotUpdate):
+    id: int
+    available: int
+
+
+class ZoneEdit(BaseModel):
+    fee_vnd: int = Field(ge=0, le=9_223_372_036_854_775_807)
+    lead_days: int = Field(ge=0, le=365)
+    service_days: set[Literal[0, 1, 2, 3, 4, 5, 6]] = Field(min_length=1)
+    revision: int = Field(ge=0)
+    active: bool
+
+
+class ZoneView(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    locality: str
+    store_id: int
+    fee_vnd: int
+    lead_days: int
+    service_days: list[int]
+    revision: int
+
+
+class DispatchRequest(BaseModel):
+    tracking: str = Field(min_length=1, max_length=180)
+
+
+def owner_order(db: Database, order_id: UUID, request: Request) -> Order:
+    user = lock_login_user(request, db)
+    guest = lock_guest(request, db)
+    principals = {guest.id} if guest else set()
+    if user is not None and user.role == "customer":
+        principals.add(user.id)
+    if not principals:
+        raise HTTPException(401, detail={"code": "customer_session_required"})
+    order = locked_order(db, order_id)
+    if order is None or order.principal not in principals:
+        raise HTTPException(404, detail={"code": "order_not_found"})
+    return order
+
+
+def staff_user(request: Request, db: Database, *, admin_only: bool = False) -> User:
+    user = lock_login_user(request, db)
+    if user is None or not (
+        user.role == "admin" or user.role == "staff" and not admin_only
+    ):
+        raise HTTPException(403, detail={"code": "staff_access_required"})
+    return user
+
+
+def require_store(actor: User, store_id: int) -> None:
+    if actor.role != "admin" and actor.store_id != store_id:
+        raise HTTPException(404, detail={"code": "fulfilment_not_found"})
+
+
+def staff_order(db: Database, order_id: UUID) -> Order:
+    order = locked_order(db, order_id)
+    if order is None:
+        raise HTTPException(404, detail={"code": "order_not_found"})
+    return order
+
+
+def require_accepted(order: Order) -> None:
+    if order.state != "kept":
+        raise conflict("order_not_accepted")
+
+
+def pickup_store(order: Order) -> int | None:
+    return QuoteView.model_validate(order.snapshot["quote"]).pickup_store_id
+
+
+def order_transfers(db: Database, order: Order) -> list[Transfer]:
+    return list(
+        db.scalars(
+            select(Transfer)
+            .where(Transfer.order_id == order.id)
+            .order_by(Transfer.id)
+            .with_for_update()
+        )
+    )
+
+
+def ready_to_book(transfers: list[Transfer], appointment: Appointment | None) -> bool:
+    return (
+        bool(transfers)
+        and all(transfer.status == "arrived" for transfer in transfers)
+        and (appointment is None or appointment.state == "released")
+    )
+
+
+def record(
+    db: Database, order: Order, operation: str, actor: UUID, now: datetime
+) -> None:
+    order.revision += 1
+    db.add(
+        OrderHistory(
+            order_id=order.id, operation=operation, actor_id=actor, recorded_at=now
+        )
+    )
+
+
+@router.get("/orders/{order_id}")
+def get_order(
+    order_id: UUID, request: Request, response: Response, db: Database
+) -> OrderDetail:
+    response.headers["Cache-Control"] = "no-store"
+    with db.begin():
+        order = owner_order(db, order_id, request)
+        transfers = order_transfers(db, order)
+        shipments = db.scalars(
+            select(Shipment).where(Shipment.order_id == order.id).order_by(Shipment.id)
+        )
+        lines = db.scalars(
+            select(OrderLine)
+            .where(OrderLine.order_id == order.id)
+            .order_by(OrderLine.id)
+        ).all()
+        units = db.scalars(
+            select(OrderUnit)
+            .where(OrderUnit.line_id.in_([line.id for line in lines]))
+            .order_by(OrderUnit.line_id, OrderUnit.ordinal)
+        )
+        appointment = db.get(Appointment, order.id)
+        now = database_time(db)
+        quote = QuoteView.model_validate(order.snapshot["quote"])
+        return OrderDetail(
+            id=order.id,
+            state=view(order, now).state,
+            revision=order.revision,
+            server_time=now,
+            deadline=order.deadline,
+            currency=order.currency,
+            total_minor=order.total_minor,
+            fee_minor=quote.fee_minor,
+            discount_minor=quote.discount_minor,
+            shipments=[ShipmentView.model_validate(shipment) for shipment in shipments],
+            transfers=[TransferView.model_validate(transfer) for transfer in transfers],
+            appointment=BookingView(
+                slot_id=appointment.slot_id, state=appointment.state
+            )
+            if appointment
+            else None,
+            lines=[LineView.model_validate(line) for line in lines],
+            units=[UnitView.model_validate(unit) for unit in units],
+            can_book=order.state == "kept" and ready_to_book(transfers, appointment),
+        )
+
+
+def occupied(db: Database, slot_id: int) -> int:
+    return (
+        db.scalar(
+            select(func.count())
+            .select_from(Appointment)
+            .where(
+                Appointment.slot_id == slot_id,
+                Appointment.state.in_(("held", "booked")),
+            )
+        )
+        or 0
+    )
+
+
+@router.post("/orders/{order_id}/appointments", dependencies=mutation)
+def book_appointment(
+    order_id: UUID,
+    data: SlotRequest,
+    request: Request,
+    response: Response,
+    db: Database,
+) -> BookingView:
+    response.headers["Cache-Control"] = "no-store"
+    expire_due(db.get_bind())
+    with db.begin():
+        order = owner_order(db, order_id, request)
+        if order.state != "kept":
+            raise conflict("order_not_accepted")
+        transfers = order_transfers(db, order)
+        appointment = db.get(Appointment, order.id, with_for_update=True)
+        if (
+            appointment is not None
+            and appointment.state == "booked"
+            and appointment.slot_id == data.slot_id
+        ):
+            return BookingView(slot_id=appointment.slot_id, state=appointment.state)
+        if order.revision != data.revision:
+            raise conflict("order_changed", revision=order.revision)
+        if not ready_to_book(transfers, appointment):
+            raise conflict("pickup_not_ready")
+        slot = db.get(PickupSlot, data.slot_id, with_for_update=True)
+        now = database_time(db)
+        if (
+            slot is None
+            or slot.store_id != pickup_store(order)
+            or slot.closed
+            or slot.starts_at <= now
+            or occupied(db, slot.id) >= slot.capacity
+        ):
+            raise conflict("slot_unavailable", revision=order.revision)
+        if appointment is None:
+            db.add(Appointment(order_id=order.id, slot_id=slot.id, state="booked"))
+        else:
+            appointment.slot_id = slot.id
+            appointment.state = "booked"
+        record(db, order, f"book:{order.revision}", order.principal, now)
+        return BookingView(slot_id=slot.id, state="booked")
+
+
+@router.get("/zones")
+def zones(db: Database) -> list[ZoneView]:
+    rows = db.scalars(
+        select(DeliveryCoverage)
+        .where(DeliveryCoverage.active)
+        .order_by(DeliveryCoverage.locality, DeliveryCoverage.store_id)
+    )
+    return [ZoneView.model_validate(row) for row in rows]
+
+
+@router.get("/pickup-slots")
+def pickup_slots(store_id: int, db: Database) -> list[SlotView]:
+    if store_id < 1 or store_id > 2_147_483_647:
+        raise HTTPException(422, detail={"code": "unknown_store"})
+    rows = db.scalars(
+        select(PickupSlot)
+        .where(
+            PickupSlot.store_id == store_id,
+            PickupSlot.starts_at > func.clock_timestamp(),
+            ~PickupSlot.closed,
+        )
+        .order_by(PickupSlot.starts_at, PickupSlot.id)
+    )
+    return [
+        SlotView(
+            id=slot.id,
+            revision=slot.revision,
+            store_id=slot.store_id,
+            starts_at=slot.starts_at,
+            ends_at=slot.ends_at,
+            closed=slot.closed,
+            capacity=slot.capacity,
+            available=max(0, slot.capacity - occupied(db, slot.id)),
+        )
+        for slot in rows
+    ]
+
+
+def validate_slot(db: Database, data: SlotEdit) -> None:
+    if (
+        data.starts_at.utcoffset() is None
+        or data.ends_at.utcoffset() is None
+        or data.starts_at >= data.ends_at
+    ):
+        raise HTTPException(422, detail={"code": "invalid_slot_window"})
+    if db.get(Store, data.store_id) is None:
+        raise HTTPException(422, detail={"code": "unknown_store"})
+
+
+@router.post("/admin/pickup-slots", status_code=201, dependencies=mutation)
+def add_slot(data: SlotEdit, request: Request, db: Database) -> SlotView:
+    with db.begin():
+        staff_user(request, db, admin_only=True)
+        validate_slot(db, data)
+        slot = PickupSlot(**data.model_dump())
+        db.add(slot)
+        db.flush()
+        return SlotView(
+            id=slot.id,
+            revision=slot.revision,
+            **data.model_dump(),
+            available=data.capacity,
+        )
+
+
+@router.put("/admin/zones/{locality}/{store_id}", dependencies=mutation)
+def update_coverage(
+    locality: str, store_id: int, data: ZoneEdit, request: Request, db: Database
+) -> ZoneView:
+    if (
+        not locality.strip()
+        or len(locality) > 128
+        or not 1 <= store_id <= 2_147_483_647
+    ):
+        raise HTTPException(422, detail={"code": "invalid_zone"})
+    with db.begin():
+        staff_user(request, db, admin_only=True)
+        if db.get(Store, store_id) is None:
+            raise HTTPException(422, detail={"code": "unknown_store"})
+        if data.revision == 0:
+            db.execute(
+                insert(DeliveryLocality).values(code=locality).on_conflict_do_nothing()
+            )
+        parent = db.get(DeliveryLocality, locality, with_for_update=True)
+        if parent is None:
+            raise HTTPException(404, detail={"code": "zone_not_found"})
+        route = db.get(DeliveryCoverage, (locality, store_id), with_for_update=True)
+        revision = route.revision if route is not None else 0
+        if data.revision != revision:
+            raise conflict("zone_changed", revision=revision)
+        if route is None:
+            route = DeliveryCoverage(locality=locality, store_id=store_id)
+            db.add(route)
+        route.revision = revision + 1
+        route.fee_vnd = data.fee_vnd
+        route.lead_days = data.lead_days
+        route.service_days = sorted(data.service_days)
+        route.active = data.active
+        return ZoneView.model_validate(route)
+
+
+@router.put("/admin/pickup-slots/{slot_id}", dependencies=mutation)
+def update_slot(
+    slot_id: int, data: SlotUpdate, request: Request, db: Database
+) -> SlotView:
+    expire_due(db.get_bind())
+    with db.begin():
+        staff_user(request, db, admin_only=True)
+        validate_slot(db, data)
+        if not 1 <= slot_id <= 2_147_483_647:
+            raise HTTPException(422, detail={"code": "invalid_slot_id"})
+        slot = db.get(PickupSlot, slot_id, with_for_update=True)
+        if slot is None:
+            raise HTTPException(404, detail={"code": "slot_not_found"})
+        if slot.revision != data.revision:
+            raise conflict("slot_changed", revision=slot.revision)
+        count = occupied(db, slot.id)
+        if (
+            count > data.capacity
+            or count
+            and (
+                data.closed
+                or data.store_id != slot.store_id
+                or data.starts_at != slot.starts_at
+                or data.ends_at != slot.ends_at
+            )
+        ):
+            raise conflict("slot_in_use")
+        terms = data.model_dump(exclude={"revision"})
+        for field, value in terms.items():
+            setattr(slot, field, value)
+        return SlotView(
+            id=slot.id, **data.model_dump(), available=data.capacity - count
+        )
+
+
+def locked_shipment(
+    db: Database, order_id: UUID, shipment_id: UUID, actor: User
+) -> Shipment:
+    shipment = db.get(Shipment, shipment_id, with_for_update=True)
+    if shipment is None or shipment.order_id != order_id:
+        raise HTTPException(404, detail={"code": "fulfilment_not_found"})
+    require_store(actor, shipment.store_id)
+    return shipment
+
+
+@router.post(
+    "/admin/orders/{order_id}/shipments/{shipment_id}/dispatch", dependencies=mutation
+)
+def dispatch(
+    order_id: UUID,
+    shipment_id: UUID,
+    data: DispatchRequest,
+    request: Request,
+    response: Response,
+    db: Database,
+) -> ShipmentView:
+    response.headers["Cache-Control"] = "no-store"
+    with db.begin():
+        actor = staff_user(request, db)
+        order = staff_order(db, order_id)
+        shipment = locked_shipment(db, order_id, shipment_id, actor)
+        require_accepted(order)
+        if shipment.shipped_at is not None and shipment.tracking == data.tracking:
+            return ShipmentView.model_validate(shipment)
+        if shipment.status != "preparing":
+            raise conflict("shipment_not_dispatchable", revision=order.revision)
+        now = database_time(db)
+        shipment.status = "shipped"
+        shipment.tracking = data.tracking
+        shipment.shipped_at = now
+        record(db, order, f"dispatch:{shipment.id}", actor.id, now)
+        return ShipmentView.model_validate(shipment)
+
+
+@router.post(
+    "/admin/orders/{order_id}/shipments/{shipment_id}/deliver", dependencies=mutation
+)
+def deliver(
+    order_id: UUID,
+    shipment_id: UUID,
+    request: Request,
+    response: Response,
+    db: Database,
+) -> ShipmentView:
+    response.headers["Cache-Control"] = "no-store"
+    with db.begin():
+        actor = staff_user(request, db)
+        order = staff_order(db, order_id)
+        shipment = locked_shipment(db, order_id, shipment_id, actor)
+        require_accepted(order)
+        if shipment.status == "delivered":
+            return ShipmentView.model_validate(shipment)
+        if shipment.status != "shipped":
+            raise conflict("shipment_not_deliverable", revision=order.revision)
+        now = database_time(db)
+        shipment.status = "delivered"
+        shipment.delivered_at = now
+        record(db, order, f"deliver:{shipment.id}", actor.id, now)
+        return ShipmentView.model_validate(shipment)
+
+
+@router.post(
+    "/admin/orders/{order_id}/transfers/{transfer_id}/{action}", dependencies=mutation
+)
+def transfer_action(
+    order_id: UUID,
+    transfer_id: UUID,
+    action: Literal["dispatch", "receive"],
+    request: Request,
+    response: Response,
+    db: Database,
+) -> TransferView:
+    response.headers["Cache-Control"] = "no-store"
+    with db.begin():
+        actor = staff_user(request, db)
+        order = staff_order(db, order_id)
+        transfers = order_transfers(db, order)
+        transfer = next((row for row in transfers if row.id == transfer_id), None)
+        if transfer is None:
+            raise HTTPException(404, detail={"code": "fulfilment_not_found"})
+        now = database_time(db)
+        if action == "dispatch":
+            require_store(actor, transfer.source_store_id)
+            require_accepted(order)
+            if transfer.sent_at is None:
+                if transfer.status != "allocated":
+                    raise conflict("transfer_not_dispatchable")
+                transfer.sent_at = now
+                transfer.status = "in_transit"
+                record(db, order, f"transfer_dispatch:{transfer.id}", actor.id, now)
+        else:
+            require_store(actor, transfer.destination_store_id)
+            require_accepted(order)
+            if transfer.received_at is None:
+                if transfer.status != "in_transit":
+                    raise conflict("transfer_not_receivable")
+                transfer.received_at = now
+                transfer.received_by = actor.id
+                transfer.status = "arrived"
+                record(db, order, f"transfer_receive:{transfer.id}", actor.id, now)
+                if all(row.status == "arrived" for row in transfers):
+                    queue(db, order, "invite_pickup")
+        return TransferView.model_validate(transfer)
+
+
+@router.post("/admin/orders/{order_id}/collect", dependencies=mutation)
+def collect(
+    order_id: UUID, request: Request, response: Response, db: Database
+) -> BookingView:
+    response.headers["Cache-Control"] = "no-store"
+    with db.begin():
+        actor = staff_user(request, db)
+        order = staff_order(db, order_id)
+        store_id = pickup_store(order)
+        if store_id is None:
+            raise HTTPException(404, detail={"code": "fulfilment_not_found"})
+        require_store(actor, store_id)
+        require_accepted(order)
+        appointment = db.get(Appointment, order.id, with_for_update=True)
+        if appointment is None or appointment.state not in ("booked", "collected"):
+            raise conflict("pickup_not_ready")
+        if appointment.state == "booked":
+            db.get(PickupSlot, appointment.slot_id, with_for_update=True)
+            appointment.state = "collected"
+            record(db, order, "collect", actor.id, database_time(db))
+        return BookingView(slot_id=appointment.slot_id, state=appointment.state)

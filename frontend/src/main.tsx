@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client";
 import { BrowserRouter, Link, Route, Routes, useMatch, useParams, useSearchParams } from "react-router";
 
 import { formatPrice, getBike, getBikes } from "./api";
-import type { BikeCard, BikeDetail, Currency, Locale } from "./api";
+import type { BikeCard, BikeDetail, Currency, Locale, UsdRate } from "./api";
 import { pilotMedia, Poster, Viewer } from "./media";
 import { FitFinder } from "./fit";
 import { Admin } from "./admin";
@@ -47,10 +47,16 @@ function useResource<T>(load: (signal: AbortSignal) => Promise<T>) {
 
 type Display = { locale: Locale; currency: Currency };
 
-function Price({ value, locale, currency }: Display & { value: number }) {
-  return currency === "VND"
-    ? formatPrice(value, locale, currency)
-    : messages[locale].usdUnavailable;
+function shopPrice(vnd: number, usd: number | null, { locale, currency }: Display) {
+  const value = currency === "VND" ? vnd : usd;
+  return value == null ? messages[locale].usdUnavailable : formatPrice(value, locale, currency);
+}
+
+function RateCredit({ rate }: { rate?: UsdRate | null }) {
+  if (!rate) return null;
+  return <p><small>{rate.source === "ExchangeRate-API"
+    ? <a href="https://www.exchangerate-api.com">Rates By Exchange Rate API</a>
+    : rate.source} · <time dateTime={rate.effective_on}>{rate.effective_on}</time></small></p>;
 }
 
 const categories = {
@@ -107,7 +113,7 @@ function CatalogueBike({ bike, locale, currency }: Display & { bike: BikeCard })
       <span className="eyebrow">{categoryName(bike.category, locale)}</span>
       <h2>{bike.name}</h2>
     </Link>
-    <strong><Price value={bike.from_price_vnd} locale={locale} currency={currency} /></strong>
+    <strong>{shopPrice(bike.from_price_vnd, bike.from_price_usd_minor, { locale, currency })}</strong>
     <small>{messages[locale].stock(bike.available)}</small>
     <div className="card-actions">
       {media && <button onClick={() => setAlternate(!alternate)} aria-pressed={alternate}>{vi ? "Đổi góc nhìn" : "Change angle"}</button>}
@@ -150,6 +156,7 @@ function Catalogue({ locale, currency }: Display) {
       : result.data.length ? <ul className="cards catalogue">
         {result.data.map((bike) => <CatalogueBike key={bike.slug} bike={bike} locale={locale} currency={currency} />)}
       </ul> : <p>{copy.empty}</p>}
+    {currency === "USD" && result.status === "ready" && <RateCredit rate={result.data[0]?.usd_rate} />}
     <FitPrompt locale={locale}>{vi ? "Bạn cần giúp chọn cỡ xe?" : "Need help choosing which size to filter for?"}</FitPrompt>
   </>;
 }
@@ -173,7 +180,8 @@ function BikePage({ locale, currency }: Display) {
         <h1>{bike.name}</h1>
         <p>{bike.description}</p>
         {variant && <>
-          <p className="price"><Price value={variant.price_vnd} locale={locale} currency={currency} /></p>
+          <p className="price">{shopPrice(variant.price_vnd, variant.price_usd_minor, { locale, currency })}</p>
+          {currency === "USD" && <RateCredit rate={bike.usd_rate} />}
           <fieldset className="variants">
             <legend>{vi ? "Cỡ và màu" : "Size and finish"}</legend>
             <div className="toolbar">{bike.variants.map((choice) => <button key={choice.sku}
@@ -226,9 +234,12 @@ function Comparison({ locale, currency }: Display) {
   const facts = [...new Set(columns.flatMap(({ bike }) => Object.keys(bike?.specs ?? {})))].sort();
   const rows: { label: string; value: (bike: BikeDetail) => string | undefined }[] = [
     { label: vi ? "Loại xe" : "Category", value: (bike) => categoryName(bike.category, locale) },
-    { label: vi ? "Giá từ" : "Price from", value: ({ variants }) => variants.length
-      ? currency === "VND" ? formatPrice(Math.min(...variants.map(({ price_vnd }) => price_vnd)), locale, currency) : copy.usdUnavailable
-      : undefined },
+    { label: vi ? "Giá từ" : "Price from", value: ({ variants }) => {
+      const cheapest = variants.reduce<BikeDetail["variants"][number] | undefined>(
+        (lowest, variant) => !lowest || variant.price_vnd < lowest.price_vnd ? variant : lowest, undefined,
+      );
+      return cheapest && shopPrice(cheapest.price_vnd, cheapest.price_usd_minor, { locale, currency });
+    } },
     { label: vi ? "Cỡ xe" : "Sizes", value: ({ variants }) => [...new Set(variants.map(({ size }) => size))].join(", ") || undefined },
     { label: vi ? "Tồn kho" : "Stock", value: ({ variants }) => variants.length
       ? copy.stock(variants.reduce((total, variant) => total + variant.available, 0)) : undefined },
@@ -270,6 +281,7 @@ function Comparison({ locale, currency }: Display) {
         </tr>)}</tbody>
       </table>
     </div>}
+    {currency === "USD" && <RateCredit rate={columns.find(({ bike }) => bike?.usd_rate)?.bike?.usd_rate} />}
   </>;
 }
 

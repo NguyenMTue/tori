@@ -1,4 +1,5 @@
 from datetime import date, datetime
+from decimal import Decimal
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -7,7 +8,9 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
+    Numeric,
     Text,
     UniqueConstraint,
     Uuid,
@@ -168,3 +171,391 @@ class LoginLimit(Base):
     client: Mapped[str] = mapped_column(Text, primary_key=True)
     window_start: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
     attempts: Mapped[int]
+
+
+class GuestSession(Base):
+    __tablename__ = "guest_sessions"
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    token_hash: Mapped[bytes] = mapped_column(unique=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class Checkout(Base):
+    __tablename__ = "checkouts"
+    __table_args__ = (
+        CheckConstraint(
+            "(user_id IS NULL) <> (guest_id IS NULL)", name="one_principal"
+        ),
+        Index(
+            "uq_checkouts_current_user",
+            "user_id",
+            unique=True,
+            postgresql_where=text("is_current"),
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    user_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"), index=True)
+    guest_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("guest_sessions.id"), unique=True
+    )
+    is_current: Mapped[bool] = mapped_column(server_default=text("true"))
+
+
+class Cart(Base):
+    __tablename__ = "carts"
+    __table_args__ = (CheckConstraint("revision > 0", name="revision"),)
+
+    checkout_id: Mapped[UUID] = mapped_column(
+        ForeignKey("checkouts.id"), primary_key=True
+    )
+    revision: Mapped[int] = mapped_column(server_default="1")
+
+
+class CartLine(Base):
+    __tablename__ = "cart_lines"
+    __table_args__ = (CheckConstraint("quantity > 0", name="quantity"),)
+
+    checkout_id: Mapped[UUID] = mapped_column(
+        ForeignKey("carts.checkout_id", ondelete="CASCADE"), primary_key=True
+    )
+    variant_id: Mapped[int] = mapped_column(ForeignKey("variants.id"), primary_key=True)
+    quantity: Mapped[int]
+
+
+class ExchangeRate(Base):
+    __tablename__ = "exchange_rates"
+    __table_args__ = (
+        UniqueConstraint("source", "effective_on"),
+        CheckConstraint(
+            "vnd_per_usd > 0 AND vnd_per_usd < 'Infinity'::numeric",
+            name="positive_rate",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    source: Mapped[str] = mapped_column(Text)
+    effective_on: Mapped[date]
+    vnd_per_usd: Mapped[Decimal] = mapped_column(Numeric)
+    fetched_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.clock_timestamp()
+    )
+
+
+class Quote(Base):
+    __tablename__ = "quotes"
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    checkout_id: Mapped[UUID] = mapped_column(ForeignKey("checkouts.id"), index=True)
+    rate_id: Mapped[int | None] = mapped_column(ForeignKey("exchange_rates.id"))
+    cart_revision: Mapped[int]
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    snapshot: Mapped[dict[str, Any]] = mapped_column(JSONB)
+
+
+class DeliveryLocality(Base):
+    __tablename__ = "delivery_localities"
+    code: Mapped[str] = mapped_column(Text, primary_key=True)
+
+
+class DeliveryCoverage(Base):
+    __tablename__ = "delivery_coverage"
+    __table_args__ = (
+        CheckConstraint(
+            "fee_vnd >= 0 AND lead_days >= 0 AND revision > 0", name="terms"
+        ),
+    )
+    locality: Mapped[str] = mapped_column(
+        ForeignKey("delivery_localities.code"), primary_key=True
+    )
+    store_id: Mapped[int] = mapped_column(ForeignKey("stores.id"), primary_key=True)
+    fee_vnd: Mapped[int] = mapped_column(BigInteger)
+    lead_days: Mapped[int]
+    revision: Mapped[int] = mapped_column(server_default="1")
+    service_days: Mapped[list[int]] = mapped_column(
+        JSONB, server_default=text("'[0,1,2,3,4,5,6]'")
+    )
+    active: Mapped[bool] = mapped_column(server_default=text("true"))
+
+
+class PickupSlot(Base):
+    __tablename__ = "pickup_slots"
+    __table_args__ = (
+        CheckConstraint("starts_at < ends_at AND capacity >= 0", name="bounds"),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    store_id: Mapped[int] = mapped_column(ForeignKey("stores.id"), index=True)
+    starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    ends_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    capacity: Mapped[int]
+    revision: Mapped[int] = mapped_column(server_default="1")
+    closed: Mapped[bool] = mapped_column(server_default=text("false"))
+
+
+class Order(Base):
+    __tablename__ = "orders"
+    __table_args__ = (
+        UniqueConstraint("principal", "request_key"),
+        UniqueConstraint("checkout_id", "request_key"),
+        CheckConstraint(
+            "state IN ('pending', 'checking', 'kept', 'closed')", name="state"
+        ),
+        CheckConstraint(
+            "currency IN ('VND', 'USD') AND total_minor >= 0", name="money"
+        ),
+        Index(
+            "uq_orders_unresolved_checkout",
+            "checkout_id",
+            unique=True,
+            postgresql_where=text("state IN ('pending', 'checking')"),
+        ),
+        Index(
+            "uq_orders_kept_checkout",
+            "checkout_id",
+            unique=True,
+            postgresql_where=text("state = 'kept'"),
+        ),
+        Index(
+            "ix_orders_due",
+            "deadline",
+            "id",
+            postgresql_where=text("state = 'pending'"),
+        ),
+    )
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    checkout_id: Mapped[UUID] = mapped_column(ForeignKey("checkouts.id"), index=True)
+    quote_id: Mapped[UUID] = mapped_column(ForeignKey("quotes.id"))
+    principal: Mapped[UUID] = mapped_column(Uuid)
+    request_key: Mapped[str] = mapped_column(Text)
+    request_digest: Mapped[str] = mapped_column(Text)
+    state: Mapped[str] = mapped_column(Text)
+    abandoned: Mapped[bool] = mapped_column(server_default=text("false"))
+    revision: Mapped[int] = mapped_column(server_default="1")
+    deadline: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    currency: Mapped[str] = mapped_column(Text)
+    total_minor: Mapped[int] = mapped_column(BigInteger)
+    snapshot: Mapped[dict[str, Any]] = mapped_column(JSONB)
+
+
+class Hold(Base):
+    __tablename__ = "holds"
+    __table_args__ = (
+        CheckConstraint("state IN ('active', 'consumed', 'released')", name="state"),
+    )
+    order_id: Mapped[UUID] = mapped_column(ForeignKey("orders.id"), primary_key=True)
+    store_id: Mapped[int] = mapped_column(ForeignKey("stores.id"), primary_key=True)
+    state: Mapped[str] = mapped_column(Text)
+
+
+class HoldLine(Base):
+    __tablename__ = "hold_lines"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["order_id", "store_id"], ["holds.order_id", "holds.store_id"]
+        ),
+        ForeignKeyConstraint(
+            ["store_id", "variant_id"], ["inventory.store_id", "inventory.variant_id"]
+        ),
+        CheckConstraint("quantity > 0", name="quantity"),
+    )
+    order_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    store_id: Mapped[int] = mapped_column(primary_key=True)
+    variant_id: Mapped[int] = mapped_column(primary_key=True)
+    quantity: Mapped[int]
+
+
+class StockMovement(Base):
+    __tablename__ = "stock_movements"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["store_id", "variant_id"], ["inventory.store_id", "inventory.variant_id"]
+        ),
+        CheckConstraint("physical_delta <> 0 OR held_delta <> 0", name="nonzero_delta"),
+    )
+    order_id: Mapped[UUID] = mapped_column(ForeignKey("orders.id"), primary_key=True)
+    operation: Mapped[str] = mapped_column(Text, primary_key=True)
+    store_id: Mapped[int] = mapped_column(primary_key=True)
+    variant_id: Mapped[int] = mapped_column(primary_key=True)
+    physical_delta: Mapped[int]
+    held_delta: Mapped[int]
+
+
+class Appointment(Base):
+    __tablename__ = "appointments"
+    __table_args__ = (
+        CheckConstraint(
+            "state IN ('held', 'booked', 'collected', 'released')", name="state"
+        ),
+    )
+    order_id: Mapped[UUID] = mapped_column(ForeignKey("orders.id"), primary_key=True)
+    slot_id: Mapped[int] = mapped_column(ForeignKey("pickup_slots.id"), index=True)
+    state: Mapped[str] = mapped_column(Text)
+
+
+class CaptureDecision(Base):
+    __tablename__ = "capture_decisions"
+    __table_args__ = (
+        CheckConstraint(
+            "outcome IN ('sale', 'reversal') AND amount_minor > 0", name="outcome"
+        ),
+    )
+    intent_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    order_id: Mapped[UUID] = mapped_column(ForeignKey("orders.id"), index=True)
+    outcome: Mapped[str] = mapped_column(Text)
+    amount_minor: Mapped[int] = mapped_column(BigInteger)
+
+
+class OutboxJob(Base):
+    __tablename__ = "outbox_jobs"
+    operation_key: Mapped[str] = mapped_column(Text, primary_key=True)
+    kind: Mapped[str] = mapped_column(Text)
+    order_id: Mapped[UUID] = mapped_column(ForeignKey("orders.id"))
+    payload: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default=text("'{}'"))
+
+
+class Shipment(Base):
+    __tablename__ = "shipments"
+    __table_args__ = (
+        UniqueConstraint("order_id", "store_id"),
+        CheckConstraint(
+            "status IN ('reserved', 'preparing', 'shipped', 'delivered', 'cancelled')",
+            name="status",
+        ),
+    )
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    order_id: Mapped[UUID] = mapped_column(ForeignKey("orders.id"))
+    store_id: Mapped[int] = mapped_column(ForeignKey("stores.id"))
+    status: Mapped[str] = mapped_column(Text)
+    promised_on: Mapped[date]
+    coverage_revision: Mapped[int]
+    fee_vnd: Mapped[int] = mapped_column(BigInteger)
+    tracking: Mapped[str | None] = mapped_column(Text)
+    shipped_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class Transfer(Base):
+    __tablename__ = "transfers"
+    __table_args__ = (
+        UniqueConstraint("order_id", "source_store_id"),
+        CheckConstraint(
+            "source_store_id <> destination_store_id", name="distinct_stores"
+        ),
+        CheckConstraint(
+            "status IN ('reserved', 'allocated', 'in_transit', 'arrived', 'cancelled')",
+            name="status",
+        ),
+    )
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    order_id: Mapped[UUID] = mapped_column(ForeignKey("orders.id"))
+    source_store_id: Mapped[int] = mapped_column(ForeignKey("stores.id"))
+    destination_store_id: Mapped[int] = mapped_column(ForeignKey("stores.id"))
+    status: Mapped[str] = mapped_column(Text)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    received_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    received_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
+
+
+class OrderLine(Base):
+    __tablename__ = "order_lines"
+    __table_args__ = (
+        UniqueConstraint("order_id", "variant_id"),
+        CheckConstraint("quantity > 0 AND unit_minor >= 0", name="amounts"),
+    )
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    order_id: Mapped[UUID] = mapped_column(ForeignKey("orders.id"))
+    variant_id: Mapped[int] = mapped_column(ForeignKey("variants.id"))
+    sku: Mapped[str] = mapped_column(Text)
+    name: Mapped[str] = mapped_column(Text)
+    size: Mapped[str] = mapped_column(Text)
+    finish: Mapped[str] = mapped_column(Text)
+    quantity: Mapped[int]
+    unit_minor: Mapped[int] = mapped_column(BigInteger)
+
+
+class OrderUnit(Base):
+    __tablename__ = "order_units"
+    __table_args__ = (
+        UniqueConstraint("line_id", "ordinal"),
+        CheckConstraint(
+            "discount_minor >= 0 AND net_minor >= 0 AND discount_minor + net_minor = gross_minor",
+            name="net_amount",
+        ),
+        CheckConstraint("ordinal > 0 AND gross_minor >= 0", name="amounts"),
+        CheckConstraint(
+            "(shipment_id IS NULL) <> (pickup_store_id IS NULL) AND "
+            "(transfer_id IS NULL OR pickup_store_id IS NOT NULL)",
+            name="fulfilment_path",
+        ),
+    )
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    line_id: Mapped[UUID] = mapped_column(ForeignKey("order_lines.id"))
+    ordinal: Mapped[int]
+    source_store_id: Mapped[int] = mapped_column(ForeignKey("stores.id"))
+    shipment_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("shipments.id"), index=True
+    )
+    pickup_store_id: Mapped[int | None] = mapped_column(ForeignKey("stores.id"))
+    transfer_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("transfers.id"), index=True
+    )
+    gross_minor: Mapped[int] = mapped_column(BigInteger)
+    discount_minor: Mapped[int] = mapped_column(BigInteger)
+    net_minor: Mapped[int] = mapped_column(BigInteger)
+
+
+class OrderHistory(Base):
+    __tablename__ = "order_history"
+    __table_args__ = (UniqueConstraint("order_id", "operation"),)
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    order_id: Mapped[UUID] = mapped_column(ForeignKey("orders.id"))
+    operation: Mapped[str] = mapped_column(Text)
+    actor_id: Mapped[UUID] = mapped_column(Uuid)
+    recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class DiscountPolicy(Base):
+    __tablename__ = "discount_policy"
+    __table_args__ = (
+        CheckConstraint(
+            "id = 1 AND cap_bps BETWEEN 0 AND 10000 AND revision > 0", name="singleton"
+        ),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    cap_bps: Mapped[int]
+    revision: Mapped[int] = mapped_column(server_default="1")
+
+
+class DiscountCode(Base):
+    __tablename__ = "discount_codes"
+    __table_args__ = (
+        CheckConstraint(
+            "(kind = 'percent' AND value BETWEEN 1 AND 10000) OR "
+            "(kind = 'fixed' AND value > 0)",
+            name="value",
+        ),
+        CheckConstraint("ends_at IS NULL OR starts_at < ends_at", name="window"),
+    )
+    code: Mapped[str] = mapped_column(Text, primary_key=True)
+    kind: Mapped[str] = mapped_column(Text)
+    value: Mapped[int] = mapped_column(BigInteger)
+    stackable: Mapped[bool]
+    active: Mapped[bool]
+    starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revision: Mapped[int] = mapped_column(server_default="1")
+
+
+class Payment(Base):
+    __tablename__ = "payments"
+    __table_args__ = (
+        CheckConstraint("expected_minor >= 0", name="nonnegative_amount"),
+        CheckConstraint(
+            "(expected_minor = 0) = (state = 'no_charge')", name="no_charge_amount"
+        ),
+    )
+    order_id: Mapped[UUID] = mapped_column(ForeignKey("orders.id"), primary_key=True)
+    currency: Mapped[str] = mapped_column(Text)
+    expected_minor: Mapped[int] = mapped_column(BigInteger)
+    state: Mapped[str] = mapped_column(Text)

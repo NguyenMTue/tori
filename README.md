@@ -29,6 +29,10 @@ setting `TORI_TEST_DATABASE_URL` and running `uv run --locked pytest` in
 To load six fictional demo bikes locally, run `uv run --locked python -m tori.demo`
 in `backend/` with `DATABASE_URL` exported. The API marks each demo bike.
 
-The shop shell provides Vietnamese/VND and English/USD settings. USD prices
-require the exchange-rate service. The theme and language settings persist in
-the browser.
+The shop provides Vietnamese/VND and English/USD settings. Enable
+`TORI_REFRESH_RATES=1` on one backend process after migrating the database.
+It refreshes USD rates at startup and daily at 01:00 UTC. The storefront and
+checkout read the same PostgreSQL rates and keep using the last stored rate
+during an outage. The storefront shows the rate date and displays USD as
+unavailable before the first successful refresh. The theme and language
+settings persist in the browser.

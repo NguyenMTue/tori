@@ -1,3 +1,4 @@
+from datetime import date
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query
@@ -5,10 +6,25 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy import func, select
 
 from tori.db import Database
-from tori.models import Bike, BikeMedia, BikeTranslation, Inventory, Variant
+from tori.models import (
+    Bike,
+    BikeMedia,
+    BikeTranslation,
+    ExchangeRate,
+    Inventory,
+    Variant,
+)
+from tori.rates import charge_minor, database_time, latest_rate, local_time
 
 router = APIRouter()
 Language = Literal["vi", "en"]
+
+
+class RateView(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    source: str
+    effective_on: date
 
 
 class BikeCard(BaseModel):
@@ -18,6 +34,8 @@ class BikeCard(BaseModel):
     demo: bool
     revision: int
     from_price_vnd: int
+    from_price_usd_minor: int | None
+    usd_rate: RateView | None
     available: int
 
 
@@ -26,6 +44,7 @@ class VariantView(BaseModel):
     size: str
     finish: str
     price_vnd: int
+    price_usd_minor: int | None
     available: int
     revision: int
 
@@ -48,6 +67,7 @@ class BikeDetail(BaseModel):
     demo: bool
     revision: int
     specs: dict[str, Any]
+    usd_rate: RateView | None
     variants: list[VariantView]
     media: MediaView | None
 
@@ -62,6 +82,12 @@ availability = (
 )
 quantity = func.coalesce(availability.c.quantity, 0)
 visible_variants = Variant.archived.is_(False)
+
+
+def catalogue_rate(db: Database, locale: Language) -> ExchangeRate | None:
+    if locale == "en":
+        return latest_rate(db, database_time(db).astimezone(local_time).date())
+    return None
 
 
 @router.get("/bikes")
@@ -105,6 +131,8 @@ def list_bikes(
         query = query.where(Variant.price_vnd <= max_price_vnd)
     if in_stock:
         query = query.where(quantity > 0)
+    rate = catalogue_rate(db, locale)
+    rate_view = RateView.model_validate(rate) if rate else None
     return [
         BikeCard(
             slug=bike.slug,
@@ -113,6 +141,8 @@ def list_bikes(
             demo=bike.demo,
             revision=bike.revision,
             from_price_vnd=price,
+            from_price_usd_minor=charge_minor(price, rate) if rate else None,
+            usd_rate=rate_view,
             available=stock,
         )
         for bike, name, price, stock in db.execute(query)
@@ -129,6 +159,7 @@ def bike_detail(slug: str, db: Database, locale: Language = "vi") -> BikeDetail:
     if result is None:
         raise HTTPException(404, "Bike not found")
     bike, translation = result
+    rate = catalogue_rate(db, locale)
     variants = db.execute(
         select(Variant, quantity)
         .outerjoin(availability, availability.c.variant_id == Variant.id)
@@ -148,6 +179,7 @@ def bike_detail(slug: str, db: Database, locale: Language = "vi") -> BikeDetail:
         demo=bike.demo,
         revision=bike.revision,
         specs=bike.specs,
+        usd_rate=RateView.model_validate(rate) if rate else None,
         media=MediaView.model_validate(media) if media else None,
         variants=[
             VariantView(
@@ -155,6 +187,7 @@ def bike_detail(slug: str, db: Database, locale: Language = "vi") -> BikeDetail:
                 size=variant.size,
                 finish=variant.finish,
                 price_vnd=variant.price_vnd,
+                price_usd_minor=charge_minor(variant.price_vnd, rate) if rate else None,
                 available=stock,
                 revision=variant.revision,
             )

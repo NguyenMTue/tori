@@ -1,0 +1,606 @@
+import secrets
+from datetime import date, datetime, timedelta
+from typing import Annotated, Literal
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Path, Request, Response
+from pydantic import BaseModel, Field, field_validator, model_validator
+from sqlalchemy import ColumnElement, func, or_, select
+
+from tori.auth import require_origin, session_cookie, session_lifetime, token_hash
+from tori.db import Database
+from tori.discounts import (
+    AppliedCode,
+    DiscountTerms,
+    allocate_discount,
+    check_charge,
+    discount_total,
+    load_discounts,
+    normalize_code,
+)
+from tori.models import (
+    Bike,
+    Cart,
+    CartLine,
+    Checkout,
+    DeliveryCoverage,
+    DeliveryLocality,
+    ExchangeRate,
+    GuestSession,
+    Inventory,
+    PickupSlot,
+    Quote,
+    Store,
+    User,
+    Variant,
+)
+from tori.models import Session as LoginSession
+from tori.rates import charge_minor, database_time, latest_rate, local_time
+
+router = APIRouter()
+guest_cookie = "__Host-tori-guest"
+
+
+class StoreStock(BaseModel):
+    store_id: int
+    available: int
+    revision: int
+
+
+class CartItem(BaseModel):
+    sku: str
+    size: str
+    finish: str
+    quantity: int
+    unit_vnd: int
+    variant_revision: int
+    variant_id: int = 0
+    stock: list[StoreStock]
+
+
+class CartView(BaseModel):
+    checkout_id: UUID
+    revision: int
+    server_time: datetime
+    lines: list[CartItem]
+
+
+class CartRevision(BaseModel):
+    revision: int = Field(gt=0)
+
+
+class CartEdit(CartRevision):
+    quantity: int = Field(gt=0, le=2_147_483_647)
+
+
+class QuoteRequest(CartRevision):
+    checkout_id: UUID
+    locale: Literal["vi", "en"]
+    pickup_store_id: int | None = Field(default=None, gt=0, le=2_147_483_647)
+    pickup_slot_id: int | None = Field(default=None, gt=0, le=2_147_483_647)
+    delivery_locality: str | None = Field(default=None, min_length=1, max_length=128)
+    delivery_address: str | None = Field(default=None, min_length=1, max_length=500)
+
+    discount_codes: list[Annotated[str, Field(max_length=80)]] = Field(
+        default_factory=list, max_length=3
+    )
+
+    @field_validator("discount_codes")
+    @classmethod
+    def valid_codes(cls, values: list[str]) -> list[str]:
+        normalized = [normalize_code(value) for value in values]
+        if len(normalized) != len(set(normalized)):
+            raise ValueError("Duplicate discount codes")
+        return sorted(normalized)
+
+    @model_validator(mode="after")
+    def destination(self) -> "QuoteRequest":
+        if self.pickup_store_id is not None:
+            if self.delivery_locality is None and self.delivery_address is None:
+                return self
+        elif (
+            self.delivery_locality
+            and self.delivery_address
+            and self.pickup_slot_id is None
+        ):
+            return self
+        raise ValueError("Choose a pickup store or a delivery locality and address")
+
+
+class Allocation(BaseModel):
+    sku: str
+    store_id: int
+    quantity: int
+    unit_minor: int
+    variant_id: int | None = None
+    unit_discount_minor: int = 0
+    extra_discount_units: int = 0
+
+
+class DeliveryRoute(BaseModel):
+    store_id: int
+    fee_vnd: int
+    promised_on: date
+    coverage_revision: int
+
+
+class QuoteView(BaseModel):
+    quote_id: UUID
+    checkout_id: UUID
+    cart_revision: int
+    server_time: datetime
+    expires_at: datetime
+    currency: Literal["VND", "USD"]
+    rate_id: int | None
+    rate_stale: bool
+    pickup_store_id: int | None
+    pickup_slot_id: int | None = None
+    delivery_routes: list[DeliveryRoute] = Field(default_factory=list)
+    fee_minor: int = 0
+    discount_policy_revision: int | None = None
+    discount_minor: int = 0
+    discounts: list[AppliedCode] = Field(default_factory=list)
+    transfer_days: tuple[int, int] | None
+    allocations: list[Allocation]
+    total_minor: int
+
+
+Sku = Annotated[str, Path(min_length=1, max_length=128)]
+
+
+def conflict(code: str, **recovery: int | str) -> HTTPException:
+    return HTTPException(409, detail={"code": code, **recovery})
+
+
+def lock_login_user(request: Request, db: Database) -> User | None:
+    token = request.cookies.get(session_cookie)
+    if not token:
+        return None
+    user = db.scalar(
+        select(User)
+        .join(LoginSession, User.id == LoginSession.user_id)
+        .where(
+            LoginSession.token_hash == token_hash(token),
+            LoginSession.expires_at > func.clock_timestamp(),
+            LoginSession.role == User.role,
+            User.active,
+        )
+        .with_for_update(of=User)
+    )
+    if user is None:
+        raise HTTPException(401, detail={"code": "session_required"})
+    return user
+
+
+def lock_guest(request: Request, db: Database) -> GuestSession | None:
+    guest_token = request.cookies.get(guest_cookie)
+    if not guest_token:
+        return None
+    return db.scalar(
+        select(GuestSession)
+        .where(
+            GuestSession.token_hash == token_hash(guest_token),
+            GuestSession.expires_at > func.clock_timestamp(),
+        )
+        .with_for_update()
+    )
+
+
+def active_checkout(request: Request, response: Response, db: Database) -> Checkout:
+    response.headers["Cache-Control"] = "no-store"
+    user = lock_login_user(request, db)
+    if user is not None and user.role != "customer":
+        raise HTTPException(401, detail={"code": "customer_session_required"})
+    guest = lock_guest(request, db)
+
+    if user is None and guest is None:
+        guest_token = secrets.token_urlsafe(32)
+        guest = GuestSession(
+            token_hash=token_hash(guest_token),
+            expires_at=database_time(db) + session_lifetime,
+        )
+        db.add(guest)
+        db.flush()
+        response.set_cookie(
+            guest_cookie,
+            guest_token,
+            max_age=int(session_lifetime.total_seconds()),
+            secure=True,
+            httponly=True,
+            samesite="lax",
+        )
+
+    predicates: list[ColumnElement[bool]] = []
+    if user is not None:
+        predicates.append((Checkout.user_id == user.id) & Checkout.is_current)
+    if guest is not None:
+        predicates.append(Checkout.guest_id == guest.id)
+    checkouts = list(
+        db.scalars(
+            select(Checkout)
+            .where(or_(*predicates))
+            .order_by(Checkout.id)
+            .with_for_update()
+        )
+    )
+    guest_checkout = next((row for row in checkouts if row.guest_id is not None), None)
+    member_checkout = next((row for row in checkouts if row.user_id is not None), None)
+
+    if user is not None and guest_checkout is not None:
+        if member_checkout is not None:
+            member_checkout.is_current = False
+            db.flush()
+        guest_checkout.user_id = user.id
+        guest_checkout.guest_id = None
+        return guest_checkout
+
+    checkout = member_checkout or guest_checkout
+    if checkout is not None:
+        return checkout
+
+    checkout = Checkout(
+        user_id=user.id if user is not None else None,
+        guest_id=guest.id if user is None and guest is not None else None,
+    )
+    db.add(checkout)
+    db.flush()
+    db.add(Cart(checkout_id=checkout.id))
+    db.flush()
+    return checkout
+
+
+def locked_cart(db: Database, checkout: Checkout) -> Cart:
+    cart = db.get(Cart, checkout.id, with_for_update=True)
+    assert cart is not None
+    return cart
+
+
+def check_revision(cart: Cart, expected: int) -> None:
+    if cart.revision != expected:
+        raise conflict("cart_changed", revision=cart.revision)
+
+
+def cart_view(db: Database, cart: Cart) -> CartView:
+    rows = db.execute(
+        select(CartLine, Variant, Bike, Inventory)
+        .join(Variant, CartLine.variant_id == Variant.id)
+        .join(Bike, Variant.bike_id == Bike.id)
+        .outerjoin(Inventory, Inventory.variant_id == Variant.id)
+        .where(CartLine.checkout_id == cart.checkout_id)
+        .order_by(Variant.sku, Inventory.store_id)
+    )
+    items: dict[str, CartItem] = {}
+    for line, variant, bike, stock in rows:
+        if variant.sku not in items:
+            items[variant.sku] = CartItem(
+                sku=variant.sku,
+                size=variant.size,
+                finish=variant.finish,
+                quantity=line.quantity,
+                unit_vnd=variant.price_vnd,
+                variant_revision=variant.revision,
+                variant_id=variant.id,
+                stock=[],
+            )
+        if stock is not None:
+            available = (
+                stock.on_hand - stock.held
+                if bike.published and not variant.archived
+                else 0
+            )
+            items[variant.sku].stock.append(
+                StoreStock(
+                    store_id=stock.store_id,
+                    available=available,
+                    revision=stock.revision,
+                )
+            )
+    return CartView(
+        checkout_id=cart.checkout_id,
+        revision=cart.revision,
+        server_time=database_time(db),
+        lines=list(items.values()),
+    )
+
+
+@router.get("/cart")
+def get_cart(request: Request, response: Response, db: Database) -> CartView:
+    with db.begin():
+        checkout = active_checkout(request, response, db)
+        return cart_view(db, locked_cart(db, checkout))
+
+
+def edit_line(
+    sku: str,
+    revision: int,
+    quantity: int,
+    request: Request,
+    response: Response,
+    db: Database,
+) -> CartView:
+    with db.begin():
+        cart = locked_cart(db, active_checkout(request, response, db))
+        check_revision(cart, revision)
+        variant = db.scalar(
+            select(Variant).where(Variant.sku == sku).with_for_update(read=True)
+        )
+        if variant is None:
+            raise HTTPException(404, detail={"code": "unknown_sku"})
+        line = db.get(CartLine, (cart.checkout_id, variant.id))
+        if quantity:
+            bike = db.get(Bike, variant.bike_id)
+            stock = (
+                db.scalar(
+                    select(func.sum(Inventory.on_hand - Inventory.held)).where(
+                        Inventory.variant_id == variant.id
+                    )
+                )
+                or 0
+            )
+            if (
+                variant.archived
+                or bike is None
+                or not bike.published
+                or quantity > stock
+            ):
+                raise conflict("stock_unavailable", sku=sku, revision=cart.revision)
+            if line is None:
+                db.add(
+                    CartLine(
+                        checkout_id=cart.checkout_id,
+                        variant_id=variant.id,
+                        quantity=quantity,
+                    )
+                )
+                cart.revision += 1
+            elif line.quantity != quantity:
+                line.quantity = quantity
+                cart.revision += 1
+        elif line is not None:
+            db.delete(line)
+            cart.revision += 1
+        db.flush()
+        return cart_view(db, cart)
+
+
+@router.put("/cart/lines/{sku}", dependencies=[Depends(require_origin)])
+def set_line(
+    sku: Sku, data: CartEdit, request: Request, response: Response, db: Database
+) -> CartView:
+    return edit_line(sku, data.revision, data.quantity, request, response, db)
+
+
+@router.delete("/cart/lines/{sku}", dependencies=[Depends(require_origin)])
+def delete_line(
+    sku: Sku,
+    revision: Annotated[int, Field(gt=0)],
+    request: Request,
+    response: Response,
+    db: Database,
+) -> CartView:
+    return edit_line(sku, revision, 0, request, response, db)
+
+
+@router.post("/quotes", status_code=201, dependencies=[Depends(require_origin)])
+def create_quote(
+    data: QuoteRequest, request: Request, response: Response, db: Database
+) -> QuoteView:
+    with db.begin():
+        checkout = active_checkout(request, response, db)
+        if checkout.id != data.checkout_id:
+            raise HTTPException(404, detail={"code": "checkout_not_found"})
+        cart = locked_cart(db, checkout)
+        check_revision(cart, data.revision)
+        routes = delivery_routes(db, data.delivery_locality)
+        discounts = load_discounts(db, data.discount_codes)
+        snapshot = cart_view(db, cart)
+        now = snapshot.server_time
+        rate = quote_rate(db, data.locale, now)
+        quote = Quote(
+            checkout_id=cart.checkout_id,
+            cart_revision=cart.revision,
+            rate_id=rate.id if rate is not None else None,
+            expires_at=now + timedelta(minutes=10),
+            snapshot={},
+        )
+        db.add(quote)
+        db.flush()
+        view = quote_view(data, snapshot, quote, rate, routes, discounts, now)
+        slot = None
+        if data.pickup_slot_id is not None:
+            slot = db.get(PickupSlot, data.pickup_slot_id)
+            if slot is None or slot.store_id != data.pickup_store_id or slot.closed:
+                raise conflict("slot_unavailable", revision=cart.revision)
+            if slot.starts_at < now + timedelta(days=1):
+                raise conflict("slot_unavailable", revision=cart.revision)
+        if (
+            data.pickup_store_id is not None
+            and db.get(Store, data.pickup_store_id) is None
+        ):
+            raise HTTPException(422, detail={"code": "unknown_store"})
+        quote.snapshot = {
+            "principal": str(checkout.user_id or checkout.guest_id),
+            "request": data.model_dump(mode="json"),
+            "cart": snapshot.model_dump(mode="json"),
+            "quote": view.model_dump(mode="json"),
+            "slot_window": [slot.starts_at.isoformat(), slot.ends_at.isoformat()]
+            if slot
+            else None,
+        }
+        return view
+
+
+def delivery_routes(db: Database, locality: str | None) -> list[DeliveryCoverage]:
+    if locality is None:
+        return []
+    parent = db.scalar(
+        select(DeliveryLocality)
+        .where(DeliveryLocality.code == locality)
+        .with_for_update(read=True)
+    )
+    if parent is None:
+        return []
+    return list(
+        db.scalars(
+            select(DeliveryCoverage)
+            .where(DeliveryCoverage.locality == locality, DeliveryCoverage.active)
+            .order_by(DeliveryCoverage.store_id)
+            .with_for_update(read=True)
+        )
+    )
+
+
+def quote_rate(db: Database, locale: str, now: datetime) -> ExchangeRate | None:
+    if locale == "vi":
+        return None
+    rate = latest_rate(db, now.astimezone(local_time).date())
+    if rate is None:
+        raise HTTPException(
+            503,
+            detail={"code": "exchange_rate_unavailable"},
+            headers={"Retry-After": "60"},
+        )
+    return rate
+
+
+def promised_date(today: date, coverage: DeliveryCoverage) -> date:
+    earliest = today + timedelta(days=coverage.lead_days)
+    offset = min(
+        (weekday - earliest.weekday()) % 7 for weekday in coverage.service_days
+    )
+    return earliest + timedelta(days=offset)
+
+
+def quote_view(
+    data: QuoteRequest,
+    cart: CartView,
+    quote: Quote,
+    rate: ExchangeRate | None,
+    routes: list[DeliveryCoverage],
+    discounts: DiscountTerms,
+    now: datetime,
+) -> QuoteView:
+    if not cart.lines:
+        raise conflict("cart_empty", revision=cart.revision)
+    today = now.astimezone(local_time).date()
+    preferred_stores = None
+    if data.delivery_locality is not None:
+        if not routes:
+            raise conflict("delivery_unserved", revision=cart.revision)
+        preferred_stores = [
+            route.store_id
+            for route in sorted(
+                routes,
+                key=lambda row: (row.fee_vnd, promised_date(today, row), row.store_id),
+            )
+        ]
+        for store_id in preferred_stores:
+            if all(
+                any(
+                    stock.store_id == store_id and stock.available >= item.quantity
+                    for stock in item.stock
+                )
+                for item in cart.lines
+            ):
+                preferred_stores = [store_id]
+                break
+    allocations = []
+    for item in cart.lines:
+        remaining = item.quantity
+        unit_minor = charge_minor(item.unit_vnd, rate)
+        if preferred_stores is None:
+            rows = sorted(
+                item.stock,
+                key=lambda stock: (
+                    stock.store_id != data.pickup_store_id,
+                    stock.store_id,
+                ),
+            )
+        else:
+            stock_by_store = {stock.store_id: stock for stock in item.stock}
+            rows = [
+                stock_by_store[store]
+                for store in preferred_stores
+                if store in stock_by_store
+            ]
+        for stock in rows:
+            quantity = min(remaining, stock.available)
+            if quantity:
+                allocations.append(
+                    Allocation(
+                        sku=item.sku,
+                        store_id=stock.store_id,
+                        quantity=quantity,
+                        unit_minor=unit_minor,
+                        variant_id=item.variant_id,
+                    )
+                )
+                remaining -= quantity
+        if remaining:
+            raise conflict("stock_unavailable", sku=item.sku, revision=cart.revision)
+    origins = {item.store_id for item in allocations}
+    selected_routes = [
+        DeliveryRoute(
+            store_id=route.store_id,
+            fee_vnd=route.fee_vnd,
+            promised_on=promised_date(today, route),
+            coverage_revision=route.revision,
+        )
+        for route in routes
+        if route.store_id in origins
+    ]
+    fee_minor = charge_minor(
+        max((route.fee_vnd for route in selected_routes), default=0), rate
+    )
+    transfer = data.pickup_store_id is not None and origins != {data.pickup_store_id}
+    if transfer and data.pickup_slot_id is not None:
+        raise conflict("transfer_slot_unavailable", revision=cart.revision)
+    gross_minor = sum(item.quantity * item.unit_minor for item in allocations)
+    gross_vnd = sum(item.quantity * item.unit_vnd for item in cart.lines)
+    saving, applied = discount_total(discounts, now, gross_vnd, gross_minor, rate)
+    shares = allocate_discount(
+        [(item.unit_minor, item.quantity) for item in allocations], saving
+    )
+    for allocation, (base, extra) in zip(allocations, shares, strict=True):
+        allocation.unit_discount_minor = base
+        allocation.extra_discount_units = extra
+    total = gross_minor - saving + fee_minor
+    check_charge(
+        total,
+        "USD" if data.locale == "en" else "VND",
+        len(positive_lines(allocations)) + int(fee_minor > 0),
+    )
+    return QuoteView(
+        quote_id=quote.id,
+        checkout_id=data.checkout_id,
+        cart_revision=cart.revision,
+        server_time=now,
+        expires_at=quote.expires_at,
+        currency="USD" if data.locale == "en" else "VND",
+        rate_id=rate.id if rate is not None else None,
+        rate_stale=rate is not None and rate.effective_on < today,
+        pickup_store_id=data.pickup_store_id,
+        pickup_slot_id=data.pickup_slot_id,
+        delivery_routes=selected_routes,
+        fee_minor=fee_minor,
+        transfer_days=(3, 5) if transfer else None,
+        allocations=allocations,
+        discount_policy_revision=discounts.policy.revision,
+        discount_minor=saving,
+        discounts=applied,
+        total_minor=total,
+    )
+
+
+def positive_lines(allocations: list[Allocation]) -> dict[tuple[str, int], int]:
+    grouped: dict[tuple[str, int], int] = {}
+    for item in allocations:
+        net = item.unit_minor - item.unit_discount_minor
+        for price, count in (
+            (net, item.quantity - item.extra_discount_units),
+            (net - 1, item.extra_discount_units),
+        ):
+            if price > 0 and count:
+                key = (item.sku, price)
+                grouped[key] = grouped.get(key, 0) + count
+    return grouped

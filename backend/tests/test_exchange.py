@@ -1,18 +1,12 @@
 from datetime import date
 from decimal import Decimal
 from io import BytesIO
-from typing import NamedTuple
 
 import pytest
 
 from tori import exchange
 from tori.exchange import ExchangeRateApi
-
-
-class Observation(NamedTuple):
-    source: str
-    effective_on: date
-    vnd_per_usd: Decimal
+from tori.rates import RateObservation
 
 
 @pytest.mark.parametrize(
@@ -42,9 +36,9 @@ def test_provider_parses_published_contract(
     monkeypatch.setattr(exchange, "urlopen", fake_open)
     if expected is None:
         with pytest.raises(ValueError):
-            ExchangeRateApi(Observation).fetch()
+            ExchangeRateApi().fetch()
     else:
-        assert ExchangeRateApi(Observation).fetch() == Observation(
+        assert ExchangeRateApi().fetch() == RateObservation(
             "ExchangeRate-API", date(2026, 12, 15), expected
         )
 
@@ -55,4 +49,4 @@ def test_provider_exposes_network_failure(monkeypatch: pytest.MonkeyPatch) -> No
 
     monkeypatch.setattr(exchange, "urlopen", offline)
     with pytest.raises(OSError, match="offline"):
-        ExchangeRateApi(Observation).fetch()
+        ExchangeRateApi().fetch()

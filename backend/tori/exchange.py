@@ -1,19 +1,15 @@
 import json
-from collections.abc import Callable
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from decimal import Decimal
 from urllib.request import urlopen
 
+from tori.rates import RateObservation, RateProvider
 
-class ExchangeRateApi[Observation]:
+
+class ExchangeRateApi(RateProvider):
     url = "https://open.er-api.com/v6/latest/USD"
 
-    def __init__(
-        self, observation: Callable[[str, date, Decimal], Observation]
-    ) -> None:
-        self.observation = observation
-
-    def fetch(self) -> Observation:
+    def fetch(self) -> RateObservation:
         with urlopen(self.url, timeout=5) as response:
             payload = json.loads(response.read(65_536), parse_float=Decimal)
         try:
@@ -29,4 +25,4 @@ class ExchangeRateApi[Observation]:
             effective_on = datetime.fromtimestamp(timestamp, UTC).date()
         except (KeyError, TypeError, OverflowError) as error:
             raise ValueError("Invalid exchange-rate response") from error
-        return self.observation("ExchangeRate-API", effective_on, rate)
+        return RateObservation("ExchangeRate-API", effective_on, rate)
