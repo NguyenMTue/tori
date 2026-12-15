@@ -58,7 +58,14 @@ from tori.models import (
 )
 from tori.rates import database_time, local_time
 from tori.stripe_request import session_request
-from tori.workshop import day_key, fits, lock_days, reserve
+from tori.workshop import (
+    day_key,
+    fits,
+    goods_ready,
+    lock_days,
+    pinned_fit_valid,
+    reserve,
+)
 
 router = APIRouter()
 hold_duration = timedelta(minutes=30)
@@ -401,6 +408,11 @@ def start_order(
         if terms.pickup_slot_id is not None
         else None
     )
+    if any(
+        service.fit_pin is not None and not pinned_fit_valid(db, service.fit_pin)
+        for service in offered.services
+    ):
+        raise conflict("workshop_fit_unavailable", revision=cart.revision)
     days = lock_days(
         db,
         {day_key(service.store_id, service.starts_at) for service in offered.services},
@@ -495,13 +507,7 @@ def start_order(
             for sku in service.goods_skus:
                 units = units_by_sku.get(sku, [])
                 if not units or any(
-                    unit.source_store_id != booking.store_id
-                    or unit.transfer_id is not None
-                    or (
-                        unit.pickup_store_id is not None
-                        and unit.pickup_store_id != booking.store_id
-                    )
-                    for unit in units
+                    not goods_ready(unit, booking.store_id) for unit in units
                 ):
                     raise conflict("workshop_goods_unavailable", sku=sku)
                 db.add_all(
@@ -599,6 +605,7 @@ class LockedReservations:
     route_available: bool
     bookings: list[Booking]
     days: dict[tuple[int, date], WorkshopDay]
+    workshop_ready: bool
 
 
 def lock_reservations(
@@ -653,6 +660,17 @@ def lock_reservations(
             .with_for_update()
         )
     )
+    linked: list[tuple[BookingUnit, OrderUnit]] = []
+    if verify_route and bookings:
+        linked = list(
+            db.execute(
+                select(BookingUnit, OrderUnit)
+                .join(OrderUnit)
+                .where(BookingUnit.booking_id.in_([booking.id for booking in bookings]))
+                .order_by(OrderUnit.id, BookingUnit.booking_id)
+                .with_for_update(of=(BookingUnit, OrderUnit))
+            ).tuples()
+        )
     available = True
     if verify_route:
         terms = QuoteRequest.model_validate(order.snapshot["request"])
@@ -665,8 +683,17 @@ def lock_reservations(
             and row.revision == route.coverage_revision
             for route in offer.delivery_routes
         )
+    book_by_id = {booking.id: booking for booking in bookings}
+    workshop_ready = all(
+        goods_ready(unit, book_by_id[link.booking_id].store_id) for link, unit in linked
+    )
     variant_ids = {line.variant_id for line in lines}
     lock_variants(db, variant_ids)
+    if verify_route:
+        workshop_ready = workshop_ready and all(
+            booking.fit_pin is None or pinned_fit_valid(db, booking.fit_pin)
+            for booking in bookings
+        )
     inventory = lock_inventory(db, variant_ids)
     slot = (
         db.get(PickupSlot, appointment.slot_id, with_for_update=True)
@@ -685,6 +712,7 @@ def lock_reservations(
         available,
         bookings,
         days,
+        workshop_ready,
     )
 
 
@@ -838,6 +866,7 @@ def decide_capture(
         keep = (
             not order.abandoned
             and bool(locked.lines or locked.bookings)
+            and locked.workshop_ready
             and len(locked.bookings) == len(offer.services)
             and fits(
                 db,

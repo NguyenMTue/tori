@@ -25,6 +25,7 @@ from tori.models import (
     Appointment,
     Bike,
     BikeTranslation,
+    Booking,
     CaptureDecision,
     DeliveryCoverage,
     DeliveryLocality,
@@ -2034,3 +2035,119 @@ def test_service_only_checkout_races_for_last_workshop_capacity(
                 pool.submit(contender, second, second_body),
             ]
             assert sorted(result.result(timeout=10) for result in results) == [201, 409]
+
+
+@pytest.mark.parametrize(
+    "scenario", ["valid", "withdrawn", "equal", "expired", "goods_missing"]
+)
+def test_mixed_capture_rechecks_workshop_requirements(
+    checkout_data: tuple[TestClient, str, list[int]],
+    monkeypatch: pytest.MonkeyPatch,
+    scenario: str,
+) -> None:
+    client, sku, stores = checkout_data
+    with Session(database_engine()) as db, db.begin():
+        today = database_time(db).astimezone(local_time).date()
+        day = max(
+            today, db.scalar(select(func.max(WorkshopDay.day))) or today
+        ) + timedelta(days=3)
+        db.add(WorkshopDay(store_id=stores[0], day=day, intervals=[[480, 1020]]))
+        start = datetime.combine(day, datetime.min.time(), local_time) + timedelta(
+            hours=8
+        )
+        slot = PickupSlot(
+            store_id=stores[0],
+            starts_at=start + timedelta(hours=1),
+            ends_at=start + timedelta(hours=2),
+            capacity=1,
+        )
+        db.add(slot)
+        db.flush()
+        slot_id = slot.id
+    cart = client.get("/api/cart").json()
+    cart = client.put(
+        f"/api/cart/lines/{sku}",
+        headers=headers,
+        json={"revision": cart["revision"], "quantity": 1},
+    ).json()
+    edited = client.post(
+        "/api/cart/services",
+        headers=headers,
+        json={
+            "revision": cart["revision"],
+            "service": "quick-check",
+            "store_id": stores[0],
+            "starts_at": start.isoformat(),
+            "goods_skus": [sku],
+            "fit_pin": "reviewed-pair",
+        },
+    )
+    assert edited.status_code == 201, edited.text
+    cart = edited.json()
+    quote = client.post(
+        "/api/quotes",
+        headers=headers,
+        json={
+            "checkout_id": cart["checkout_id"],
+            "revision": cart["revision"],
+            "locale": "vi",
+            "pickup_store_id": stores[0],
+            "pickup_slot_id": slot_id,
+        },
+    )
+    assert quote.status_code == 201, quote.text
+    paid = client.post(
+        "/api/orders",
+        headers={**headers, "Idempotency-Key": uuid4().hex},
+        json={
+            "checkout_id": cart["checkout_id"],
+            "revision": cart["revision"],
+            "quote_id": quote.json()["quote_id"],
+            "email": "service@example.test",
+            "name": "Buyer",
+            "phone": "000123",
+        },
+    )
+    assert paid.status_code == 201, paid.text
+    order_id = UUID(paid.json()["order_id"])
+    if scenario == "withdrawn":
+        monkeypatch.setattr("tori.orders.pinned_fit_valid", lambda db, pin: False)
+    if scenario == "equal":
+        monkeypatch.setattr("tori.orders.database_time", lambda db: start)
+    if scenario == "expired":
+        make_overdue(order_id)
+    if scenario == "goods_missing":
+        with Session(database_engine()) as db, db.begin():
+            db.execute(
+                text(
+                    "UPDATE order_units SET disposition = 'cancelled' WHERE id IN (SELECT unit_id FROM booking_units JOIN bookings ON bookings.id = booking_units.booking_id WHERE order_id = :order)"
+                ),
+                {"order": order_id},
+            )
+    amount = quote.json()["total_minor"]
+    intent = uuid4().hex
+
+    def capture() -> str:
+        with Session(database_engine()) as db, db.begin():
+            return decide_capture(db, order_id, intent, amount, "VND")
+
+    if scenario == "expired":
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            sweep = pool.submit(expire_due, database_engine())
+            result = pool.submit(capture).result(timeout=10)
+            sweep.result(timeout=10)
+    else:
+        result = capture()
+    assert result == ("sale" if scenario in ("valid", "expired") else "reversal")
+    assert capture() == result
+    with Session(database_engine()) as db:
+        booking = db.scalar(select(Booking).where(Booking.order_id == order_id))
+        assert booking is not None
+        assert booking.state == ("booked" if result == "sale" else "expired")
+        appointment = db.get(Appointment, order_id)
+        assert appointment is not None
+        assert appointment.state == ("booked" if result == "sale" else "released")
+        refund = db.scalar(select(Refund).where(Refund.intent_id == intent))
+        assert (refund.amount_minor if refund else 0) == (
+            amount if result == "reversal" else 0
+        )

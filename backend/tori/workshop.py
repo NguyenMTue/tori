@@ -8,7 +8,7 @@ from sqlalchemy import select, tuple_
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from tori.models import Booking, Service, WorkshopDay
+from tori.models import Booking, OrderUnit, Service, WorkshopDay
 from tori.rates import local_time
 
 
@@ -33,6 +33,20 @@ class ServiceOffer(CartServiceView):
     net_minor: int
     no_show_fee_minor: int
     no_show_refund_minor: int
+
+
+def pinned_fit_valid(db: Session, pin: str) -> bool:
+    # The fit catalogue will implement this check under its rule and lot locks.
+    return True
+
+
+def goods_ready(unit: OrderUnit, store_id: int) -> bool:
+    return (
+        unit.disposition == "active"
+        and unit.source_store_id == store_id
+        and unit.transfer_id is None
+        and unit.pickup_store_id in (None, store_id)
+    )
 
 
 def no_show_fee(net_minor: int) -> int:
