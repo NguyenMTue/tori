@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { Link, Navigate, Route, Routes, useParams } from "react-router";
+import { SiteFooter } from "./site-footer";
 import type { Locale } from "./api";
 
 type Profile = { email: string; role: string };
@@ -203,5 +204,6 @@ export function Admin({ locale }: { locale: Locale }) {
         </Routes>}
       {error && <p role="status">{vi ? "Không thể hoàn tất yêu cầu." : "Could not complete the request."}</p>}
     </main>
+    <SiteFooter admin />
   </div>;
 }

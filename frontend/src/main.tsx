@@ -8,6 +8,7 @@ import type { BikeCard, BikeDetail, Currency, Locale, UsdRate } from "./api";
 import { pilotMedia, Poster, Viewer } from "./media";
 import { FitFinder } from "./fit";
 import { Admin } from "./admin";
+import { SiteFooter } from "./site-footer";
 import "./tokens.css";
 
 const messages = {
@@ -308,7 +309,7 @@ function App() {
 
   return (
     <>
-      <header>
+      <header className="site-header">
         <nav aria-label={copy.bikes}><Link className="wordmark" to="/">Tori</Link><Link to="/bikes">{copy.bikes}</Link><Link to="/compare">{locale === "vi" ? "So sánh" : "Compare"}</Link><Link to="/fit">{locale === "vi" ? "Tìm cỡ xe" : "Find my fit"}</Link></nav>
         <div className="settings">
           <label>
@@ -336,6 +337,7 @@ function App() {
           <Route path="*" element={<h1>{copy.unknown}</h1>} />
         </Routes>
       </main>
+      <SiteFooter />
     </>
   );
 }
