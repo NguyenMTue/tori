@@ -88,9 +88,9 @@ class ServiceOffer(CartServiceView):
     fitted_return_terms: FittedReturnTerms | None = None
 
 
-def pinned_fit_valid(db: Session, pin: str) -> bool:
-    # The fit catalogue will implement this check under its rule and lot locks.
-    return True
+def pinned_fit_valid(db: Session, pin: str | None) -> bool:
+    # A client-supplied pin is not evidence. Require a trusted lot-scoped rule.
+    return False
 
 
 def goods_ready(unit: OrderUnit, store_id: int) -> bool:

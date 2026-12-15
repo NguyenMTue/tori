@@ -8,6 +8,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import Connection, Engine, func, or_, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from tori.auth import require_origin
@@ -107,13 +108,13 @@ def view(order: Order, now: datetime) -> PayView:
 
 def lock_inventory(
     db: Session, variant_ids: set[int]
-) -> dict[tuple[int, int], Inventory]:
+) -> dict[tuple[int, int, str], Inventory]:
     return {
-        (stock.store_id, stock.variant_id): stock
+        (stock.store_id, stock.variant_id, stock.lot): stock
         for stock in db.scalars(
             select(Inventory)
             .where(Inventory.variant_id.in_(variant_ids))
-            .order_by(Inventory.store_id, Inventory.variant_id)
+            .order_by(Inventory.store_id, Inventory.variant_id, Inventory.lot)
             .with_for_update()
         )
     }
@@ -159,6 +160,7 @@ def move(
             operation=operation,
             store_id=stock.store_id,
             variant_id=stock.variant_id,
+            lot=stock.lot,
             physical_delta=physical,
             held_delta=held,
         )
@@ -187,13 +189,25 @@ def restore_stock(
     variants = {variant for _, variant, _ in items}
     lock_variants(db, variants)
     inventory = lock_inventory(db, variants)
-    quantities: Counter[tuple[int, int]] = Counter()
+    quantities: Counter[tuple[int, int, str]] = Counter()
     for unit, variant, store in items:
         assert unit.disposition in ("active", "awaiting_receipt")
         unit.disposition = "restored"
-        quantities[store, variant] += 1
+        quantities[store, variant, unit.lot] += 1
     for key, amount in sorted(quantities.items()):
-        move(db, order, inventory[key], operation, amount, 0)
+        stock = inventory.get(key)
+        if stock is None:
+            store_id, variant_id, lot = key
+            db.execute(
+                insert(Inventory)
+                .values(store_id=store_id, variant_id=variant_id, lot=lot)
+                .on_conflict_do_nothing(
+                    index_elements=["store_id", "variant_id", "lot"]
+                )
+            )
+            stock = db.get(Inventory, key, with_for_update=True)
+            assert stock is not None
+        move(db, order, stock, operation, amount, 0)
 
 
 def queue(
@@ -297,23 +311,27 @@ def snapshot_fulfilment(
         transfer = transfers.get(allocation.store_id)
         first = ordinals[variant_id] + 1
         ordinals[variant_id] += allocation.quantity
-        db.add_all(
-            OrderUnit(
-                line_id=line.id,
-                ordinal=ordinal,
-                source_store_id=allocation.store_id,
-                shipment_id=shipment.id if shipment else None,
-                pickup_store_id=offer.pickup_store_id,
-                transfer_id=transfer.id if transfer else None,
-                gross_minor=allocation.unit_minor,
-                discount_minor=allocation.unit_discount_minor
-                + int(ordinal - first < allocation.extra_discount_units),
-                net_minor=allocation.unit_minor
-                - allocation.unit_discount_minor
-                - int(ordinal - first < allocation.extra_discount_units),
-            )
-            for ordinal in range(first, ordinals[variant_id] + 1)
-        )
+        ordinal = first
+        for lot, quantity in allocation.lot_quantities().items():
+            for _ in range(quantity):
+                discount = allocation.unit_discount_minor + int(
+                    ordinal - first < allocation.extra_discount_units
+                )
+                db.add(
+                    OrderUnit(
+                        line_id=line.id,
+                        ordinal=ordinal,
+                        source_store_id=allocation.store_id,
+                        lot=lot,
+                        shipment_id=shipment.id if shipment else None,
+                        pickup_store_id=offer.pickup_store_id,
+                        transfer_id=transfer.id if transfer else None,
+                        gross_minor=allocation.unit_minor,
+                        discount_minor=discount,
+                        net_minor=allocation.unit_minor - discount,
+                    )
+                )
+                ordinal += 1
     return {line.sku: line.name for line in lines.values()}
 
 
@@ -402,7 +420,7 @@ def start_order(
         db,
         {day_key(service.store_id, service.starts_at) for service in offered.services},
     )
-    current = cart_view(db, cart)
+    current = cart_view(db, cart, locked_stock=inventory)
     now = current.server_time
     if now >= quote.expires_at:
         raise conflict("quote_expired", revision=cart.revision)
@@ -411,11 +429,15 @@ def start_order(
     if not fits(db, days, services, now):
         raise conflict("workshop_unavailable", revision=cart.revision)
     latest = quote_view(terms, current, rate, routes, bands, discounts, now, services)
-    if offered.model_dump(
-        exclude={"server_time", "rate_stale", "fulfilment", "quote_id", "expires_at"}
-    ) != latest.model_dump(
-        exclude={"server_time", "rate_stale", "fulfilment"}
-    ) or not same_cart(CartView.model_validate(quote.snapshot["cart"]), current):
+    frozen_lots = quote.snapshot.get(
+        "stock_lots", [item.lot_quantities() for item in offered.allocations]
+    )
+    omit = {"server_time", "rate_stale", "fulfilment", "quote_id", "expires_at"}
+    if (
+        offered.model_dump(exclude=omit) != latest.model_dump(exclude=omit)
+        or frozen_lots != [item.lot_quantities() for item in latest.allocations]
+        or not same_cart(CartView.model_validate(quote.snapshot["cart"]), current)
+    ):
         raise conflict("quote_changed", revision=cart.revision)
 
     if any(
@@ -461,18 +483,23 @@ def start_order(
     )
     db.add(order)
     db.flush()
-    counts: Counter[tuple[int, int]] = Counter()
+    counts: Counter[tuple[int, int, str]] = Counter()
     for allocation in latest.allocations:
         assert allocation.variant_id is not None
-        counts[allocation.store_id, allocation.variant_id] += allocation.quantity
-    for store in sorted({store for store, _ in counts}):
+        for lot, quantity in allocation.lot_quantities().items():
+            counts[allocation.store_id, allocation.variant_id, lot] += quantity
+    for store in sorted({store for store, _, _ in counts}):
         db.add(Hold(order_id=order.id, store_id=store, state="active"))
     db.flush()
-    for (store, variant), quantity in sorted(counts.items()):
-        move(db, order, inventory[store, variant], "hold", 0, quantity)
+    for (store, variant, lot), quantity in sorted(counts.items()):
+        move(db, order, inventory[store, variant, lot], "hold", 0, quantity)
         db.add(
             HoldLine(
-                order_id=order.id, store_id=store, variant_id=variant, quantity=quantity
+                order_id=order.id,
+                store_id=store,
+                variant_id=variant,
+                lot=lot,
+                quantity=quantity,
             )
         )
     no_charge = latest.total_minor == 0
@@ -511,8 +538,9 @@ def start_order(
                     for unit in units
                 )
     if no_charge:
-        for (store, variant), quantity in sorted(counts.items()):
-            move(db, order, inventory[store, variant], "consume", -quantity, -quantity)
+        for stock_key, quantity in sorted(counts.items()):
+            move(db, order, inventory[stock_key], "consume", -quantity, -quantity)
+        for store in sorted({store for store, _, _ in counts}):
             hold = db.get(Hold, (order.id, store))
             assert hold is not None
             hold.state = "consumed"
@@ -593,7 +621,7 @@ def locked_order(db: Session, order_id: UUID) -> Order | None:
 class LockedReservations:
     holds: list[Hold]
     lines: list[HoldLine]
-    inventory: dict[tuple[int, int], Inventory]
+    inventory: dict[tuple[int, int, str], Inventory]
     appointment: Appointment | None
     shipments: list[Shipment]
     transfers: list[Transfer]
@@ -619,7 +647,7 @@ def lock_reservations(
         db.scalars(
             select(HoldLine)
             .where(HoldLine.order_id == order.id)
-            .order_by(HoldLine.store_id, HoldLine.variant_id)
+            .order_by(HoldLine.store_id, HoldLine.variant_id, HoldLine.lot)
             .with_for_update()
         )
     )
@@ -716,7 +744,7 @@ def release(db: Session, order: Order, locked: LockedReservations) -> None:
     active = {hold.store_id for hold in locked.holds if hold.state == "active"}
     for line in locked.lines:
         if line.store_id in active:
-            stock = locked.inventory[line.store_id, line.variant_id]
+            stock = locked.inventory[line.store_id, line.variant_id, line.lot]
             move(db, order, stock, "release", 0, -line.quantity)
     for hold in locked.holds:
         if hold.store_id in active:
@@ -909,14 +937,16 @@ def decide_capture(
                 and all(route.promised_on >= today for route in offer.delivery_routes)
             )
             keep = keep and all(
-                (stock := locked.inventory[line.store_id, line.variant_id]).on_hand
+                (
+                    stock := locked.inventory[line.store_id, line.variant_id, line.lot]
+                ).on_hand
                 - stock.held
                 >= line.quantity
                 for line in locked.lines
             )
         if keep:
             for line in locked.lines:
-                stock = locked.inventory[line.store_id, line.variant_id]
+                stock = locked.inventory[line.store_id, line.variant_id, line.lot]
                 move(
                     db,
                     order,

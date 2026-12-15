@@ -14,6 +14,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
+from httpx import Response as HTTPResponse
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -39,6 +40,7 @@ from tori.models import (
     Inventory,
     Order,
     OrderLine,
+    OrderUnit,
     OutboxJob,
     Payment,
     PickupSlot,
@@ -504,9 +506,22 @@ def test_two_buyers_race_real_inventory(
     quantity: int,
 ) -> None:
     first, sku, stores = checkout_data
-    destination = {"pickup_store_id": stores[0]}
     if quantity == 1:
-        destination["pickup_slot_id"] = pickup_slot(stores[0])
+        with Session(database_engine()) as db, db.begin():
+            variant_id = db.scalar(select(Variant.id).where(Variant.sku == sku))
+            assert variant_id is not None
+            stock = db.get(Inventory, (stores[0], variant_id, "unverified"))
+            assert stock is not None
+            stock.lot = "older-lot"
+            db.add(
+                Inventory(
+                    store_id=stores[0],
+                    variant_id=variant_id,
+                    lot="replacement-lot",
+                    on_hand=1,
+                )
+            )
+    destination = {"pickup_store_id": stores[0]}
     both = Barrier(2)
 
     def pay_in_tab(client: TestClient, body: dict[str, str | int]) -> int:
@@ -520,8 +535,13 @@ def test_two_buyers_race_real_inventory(
         TestClient(app, base_url=origin) as second,
         ThreadPoolExecutor(max_workers=2) as pool,
     ):
-        first_body = pay_request(first, sku, quantity, **destination)
-        second_body = pay_request(second, sku, quantity, **destination)
+        first_destination = destination.copy()
+        second_destination = destination.copy()
+        if quantity == 1:
+            first_destination["pickup_slot_id"] = pickup_slot(stores[0])
+            second_destination["pickup_slot_id"] = pickup_slot(stores[0])
+        first_body = pay_request(first, sku, quantity, **first_destination)
+        second_body = pay_request(second, sku, quantity, **second_destination)
         results = [
             pool.submit(pay_in_tab, client, body)
             for client, body in [(first, first_body), (second, second_body)]
@@ -533,13 +553,21 @@ def test_two_buyers_race_real_inventory(
                 select(Inventory)
                 .join(Variant, Variant.id == Inventory.variant_id)
                 .where(Variant.sku == sku)
-                .order_by(Inventory.store_id)
+                .order_by(Inventory.store_id, Inventory.lot)
             )
         )
-        assert [(stock.on_hand, stock.held) for stock in stocks] == [
-            (1, 1),
-            (1, quantity - 1),
-        ]
+        if quantity == 1:
+            assert [(stock.lot, stock.held) for stock in stocks] == [
+                ("older-lot", 1),
+                ("replacement-lot", 0),
+                ("unverified", 0),
+            ]
+            lot = db.scalar(
+                select(OrderUnit.lot).join(OrderLine).where(OrderLine.sku == sku)
+            )
+            assert lot == "older-lot"
+        else:
+            assert [(stock.on_hand, stock.held) for stock in stocks] == [(1, 1), (1, 1)]
 
 
 def test_expiry_races_confirmation_and_kept_fence(
@@ -716,6 +744,13 @@ def test_late_split_capture_respects_other_buyers_hold(
     checkout_data: tuple[TestClient, str, list[int]],
 ) -> None:
     client, sku, stores = checkout_data
+    engine = database_engine()
+    with Session(engine) as db, db.begin():
+        variant_id = db.scalar(select(Variant.id).where(Variant.sku == sku))
+        assert variant_id is not None
+        stock = db.get(Inventory, (stores[1], variant_id, "unverified"))
+        assert stock is not None
+        stock.lot = "older-lot"
     body = pay_request(client, sku, 2, pickup_store_id=stores[0])
     response = client.post(
         "/api/orders", headers={**headers, "Idempotency-Key": "original"}, json=body
@@ -723,8 +758,16 @@ def test_late_split_capture_respects_other_buyers_hold(
     assert response.status_code == 201, response.text
     order_id = UUID(response.json()["order_id"])
     make_overdue(order_id)
-    engine = database_engine()
     assert expire_due(engine) == 1
+    with Session(engine) as db, db.begin():
+        db.add(
+            Inventory(
+                store_id=stores[1],
+                variant_id=variant_id,
+                lot="replacement-lot",
+                on_hand=1,
+            )
+        )
     with TestClient(app, base_url=origin) as other:
         slot = pickup_slot(stores[1])
         second = pay_request(
@@ -743,10 +786,14 @@ def test_late_split_capture_respects_other_buyers_hold(
                 select(Inventory)
                 .join(Variant, Variant.id == Inventory.variant_id)
                 .where(Variant.sku == sku)
-                .order_by(Inventory.store_id)
+                .order_by(Inventory.store_id, Inventory.lot)
             )
         )
-        assert [(row.on_hand, row.held) for row in stocks] == [(1, 0), (1, 1)]
+        assert [(row.lot, row.on_hand, row.held) for row in stocks] == [
+            ("unverified", 1, 0),
+            ("older-lot", 1, 1),
+            ("replacement-lot", 1, 0),
+        ]
 
 
 def test_confirmation_samples_database_time_after_waiting_for_slot(
@@ -1997,6 +2044,12 @@ def test_cancelled_transfer_credits_destination_only_after_receipt(
 ) -> None:
     client, sku, stores = checkout_data
     engine = database_engine()
+    with Session(engine) as db, db.begin():
+        variant_id = db.scalar(select(Variant.id).where(Variant.sku == sku))
+        assert variant_id is not None
+        source = db.get(Inventory, (stores[1], variant_id, "unverified"))
+        assert source is not None
+        source.lot = "older-lot"
     body = pay_request(client, sku, 2, pickup_store_id=stores[0])
     paid = client.post(
         "/api/orders", headers={**headers, "Idempotency-Key": "transfer"}, json=body
@@ -2034,9 +2087,13 @@ def test_cancelled_transfer_credits_destination_only_after_receipt(
             select(Inventory)
             .join(Variant, Variant.id == Inventory.variant_id)
             .where(Variant.sku == sku)
-            .order_by(Inventory.store_id)
+            .order_by(Inventory.store_id, Inventory.lot)
         ).all()
-        assert [row.on_hand for row in stocks] == [2, 0]
+        assert [(row.store_id, row.lot, row.on_hand) for row in stocks] == [
+            (stores[0], "older-lot", 1),
+            (stores[0], "unverified", 1),
+            (stores[1], "older-lot", 0),
+        ]
         assert (
             db.scalar(
                 select(OutboxJob.operation_key).where(
@@ -2289,9 +2346,9 @@ def test_service_only_checkout_races_for_last_workshop_capacity(
             assert sorted(result.result(timeout=10) for result in results) == [201, 409]
 
 
-def pay_mixed_workshop(
-    checkout_data: tuple[TestClient, str, list[int]], *, accessory: bool = False
-) -> tuple[UUID, datetime, int]:
+def quote_mixed_workshop(
+    checkout_data: tuple[TestClient, str, list[int]], *, pin: str | None = None
+) -> tuple[dict[str, Any], HTTPResponse, datetime]:
     client, sku, stores = checkout_data
     with Session(database_engine()) as db, db.begin():
         today = database_time(db).astimezone(local_time).date()
@@ -2326,7 +2383,7 @@ def pay_mixed_workshop(
             "store_id": stores[0],
             "starts_at": start.isoformat(),
             "goods_skus": [sku],
-            "fit_pin": "reviewed-pair",
+            "fit_pin": pin,
         },
     )
     assert edited.status_code == 201, edited.text
@@ -2342,6 +2399,46 @@ def pay_mixed_workshop(
             "pickup_slot_id": slot_id,
         },
     )
+    return cart, quote, start
+
+
+def test_untrusted_fit_pin_cannot_be_quoted_but_goods_can_sell_loose(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    client, _, stores = checkout_data
+    cart, quote, _ = quote_mixed_workshop(checkout_data, pin="untrusted")
+    assert quote.status_code == 409
+    assert quote.json()["detail"]["code"] == "workshop_fit_unavailable"
+    removed = client.request(
+        "DELETE",
+        f"/api/cart/services/{cart['services'][0]['id']}",
+        headers=headers,
+        json={"revision": cart["revision"]},
+    )
+    assert removed.status_code == 200, removed.text
+    cart = removed.json()
+    quote = client.post(
+        "/api/quotes",
+        headers=headers,
+        json={
+            "checkout_id": cart["checkout_id"],
+            "revision": cart["revision"],
+            "locale": "vi",
+            "pickup_store_id": stores[0],
+            "pickup_slot_id": pickup_slot(stores[0]),
+        },
+    )
+    assert quote.status_code == 201, quote.text
+
+
+def pay_mixed_workshop(
+    checkout_data: tuple[TestClient, str, list[int]],
+    *,
+    accessory: bool = False,
+    pin: str | None = None,
+) -> tuple[UUID, datetime, int]:
+    client, _, _ = checkout_data
+    cart, quote, start = quote_mixed_workshop(checkout_data, pin=pin)
     assert quote.status_code == 201, quote.text
     body = {
         "checkout_id": cart["checkout_id"],
@@ -2374,9 +2471,15 @@ def test_mixed_capture_rechecks_workshop_requirements(
     monkeypatch: pytest.MonkeyPatch,
     scenario: str,
 ) -> None:
-    order_id, start, amount = pay_mixed_workshop(checkout_data)
-    if scenario == "withdrawn":
-        monkeypatch.setattr("tori.orders.pinned_fit_valid", lambda db, pin: False)
+    with monkeypatch.context() as before_capture:
+        if scenario == "withdrawn":
+            before_capture.setattr(
+                "tori.checkout.pinned_fit_valid", lambda db, pin: True
+            )
+            before_capture.setattr("tori.orders.pinned_fit_valid", lambda db, pin: True)
+        order_id, start, amount = pay_mixed_workshop(
+            checkout_data, pin="fixture-fit" if scenario == "withdrawn" else None
+        )
     if scenario == "equal":
         monkeypatch.setattr("tori.orders.database_time", lambda db: start)
     if scenario == "expired":
@@ -2694,12 +2797,20 @@ def test_return_uses_recorded_fitting(
     recorded_fitted: bool,
     issue: str,
     expected: int,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     client, sku, _ = checkout_data
     with Session(database_engine()) as db:
         kind = db.scalar(select(Product.kind).where(Product.slug == sku))
+    if recorded_fitted:
+        for module in ("checkout", "orders", "booking_api"):
+            monkeypatch.setattr(
+                f"tori.{module}.pinned_fit_valid", lambda db, pin: pin == "fixture-fit"
+            )
     order_id, _, amount = pay_mixed_workshop(
-        checkout_data, accessory=kind == "accessory"
+        checkout_data,
+        accessory=kind == "accessory",
+        pin="fixture-fit" if recorded_fitted else None,
     )
     with Session(database_engine()) as db, db.begin():
         assert decide_capture(db, order_id, uuid4().hex, amount, "VND") == "sale"
@@ -2720,6 +2831,17 @@ def test_return_uses_recorded_fitting(
             },
         )
         assert checked_in.status_code == 200, checked_in.text
+        if not recorded_fitted:
+            unsupported = admin.post(
+                f"{staff_path}/complete",
+                headers=headers,
+                json={
+                    "revision": checked_in.json()["revision"],
+                    "fitted_unit_ids": [unit_id],
+                },
+            )
+            assert unsupported.status_code == 409
+            assert unsupported.json()["detail"]["code"] == "workshop_fit_unavailable"
         completed = admin.post(
             f"{staff_path}/complete",
             headers=headers,

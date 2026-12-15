@@ -4,7 +4,7 @@ from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Request, Response
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, PrivateAttr, field_validator, model_validator
 from sqlalchemy import ColumnElement, func, or_, select
 
 from tori.auth import require_origin, session_cookie, session_lifetime, token_hash
@@ -36,6 +36,7 @@ from tori.models import (
     Store,
     User,
     Variant,
+    unverified_lot,
 )
 from tori.models import Session as LoginSession
 from tori.rates import charge_minor, database_time, latest_rate, local_time
@@ -63,6 +64,7 @@ class StoreStock(BaseModel):
     store_id: int
     available: int
     revision: int
+    _lots: dict[str, int] = PrivateAttr(default_factory=dict)
 
 
 class CartItem(BaseModel):
@@ -142,6 +144,10 @@ class Allocation(BaseModel):
     variant_id: int | None = None
     unit_discount_minor: int = 0
     extra_discount_units: int = 0
+    _lots: dict[str, int] = PrivateAttr(default_factory=dict)
+
+    def lot_quantities(self) -> dict[str, int]:
+        return self._lots or {unverified_lot: self.quantity}
 
 
 class DeliveryRoute(BaseModel):
@@ -314,14 +320,19 @@ def check_revision(cart: Cart, expected: int) -> None:
         raise conflict("cart_changed", revision=cart.revision)
 
 
-def cart_view(db: Database, cart: Cart) -> CartView:
+def cart_view(
+    db: Database,
+    cart: Cart,
+    *,
+    locked_stock: dict[tuple[int, int, str], Inventory] | None = None,
+) -> CartView:
     rows = db.execute(
         select(CartLine, Variant, Product, Inventory)
         .join(Variant, CartLine.variant_id == Variant.id)
         .join(Product, Variant.product_id == Product.id)
         .outerjoin(Inventory, Inventory.variant_id == Variant.id)
         .where(CartLine.checkout_id == cart.checkout_id)
-        .order_by(Variant.sku, Inventory.store_id)
+        .order_by(Variant.sku, Inventory.store_id, Inventory.lot)
     )
     items: dict[str, CartItem] = {}
     for line, variant, product, stock in rows:
@@ -339,19 +350,24 @@ def cart_view(db: Database, cart: Cart) -> CartView:
                 includes_bike=product.kind == "bike",
                 stock=[],
             )
-        if stock is not None:
+        if stock is not None and (
+            locked_stock is None
+            or (stock.store_id, stock.variant_id, stock.lot) in locked_stock
+        ):
             available = (
                 stock.on_hand - stock.held
                 if product.lifecycle == "active" and not variant.archived
                 else 0
             )
-            items[variant.sku].stock.append(
-                StoreStock(
-                    store_id=stock.store_id,
-                    available=available,
-                    revision=stock.revision,
+            stores = items[variant.sku].stock
+            if not stores or stores[-1].store_id != stock.store_id:
+                stores.append(
+                    StoreStock(store_id=stock.store_id, available=0, revision=0)
                 )
-            )
+            store = stores[-1]
+            store.available += available
+            store.revision += stock.revision
+            store._lots[stock.lot] = available
     return CartView(
         checkout_id=cart.checkout_id,
         revision=cart.revision,
@@ -661,6 +677,7 @@ def create_quote(
             "request": data.model_dump(mode="json"),
             "cart": snapshot.model_dump(mode="json"),
             "quote": view.model_dump(mode="json"),
+            "stock_lots": [item.lot_quantities() for item in offer.allocations],
             "slot_window": [slot.starts_at.isoformat(), slot.ends_at.isoformat()]
             if slot
             else None,
@@ -845,15 +862,20 @@ def quote_view(
         for stock in rows:
             quantity = min(remaining, stock.available)
             if quantity:
-                allocations.append(
-                    Allocation(
-                        sku=item.sku,
-                        store_id=stock.store_id,
-                        quantity=quantity,
-                        unit_minor=unit_minor,
-                        variant_id=item.variant_id,
-                    )
+                allocation = Allocation(
+                    sku=item.sku,
+                    store_id=stock.store_id,
+                    quantity=quantity,
+                    unit_minor=unit_minor,
+                    variant_id=item.variant_id,
                 )
+                unassigned = quantity
+                for lot, available in stock._lots.items():
+                    count = min(available, unassigned)
+                    if count:
+                        allocation._lots[lot] = count
+                        unassigned -= count
+                allocations.append(allocation)
                 remaining -= quantity
         if remaining:
             raise conflict("stock_unavailable", sku=item.sku, revision=cart.revision)

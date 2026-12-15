@@ -2,7 +2,7 @@ from typing import Annotated, Literal, cast
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, StringConstraints
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from tori.auth import current_user, require_origin
@@ -113,12 +113,13 @@ def product_view(
         select(
             Variant.sku,
             Store.name_vi if locale == "vi" else Store.name_en,
-            Inventory.on_hand - Inventory.held,
+            func.sum(Inventory.on_hand - Inventory.held),
         )
         .select_from(Inventory)
         .join(Variant, Inventory.variant_id == Variant.id)
         .join(Store, Inventory.store_id == Store.id)
         .where(Variant.product_id == bike.id, Variant.archived.is_(False))
+        .group_by(Variant.sku, Store.id)
         .order_by(Variant.sku, Store.code)
     )
     if user.role == "staff":

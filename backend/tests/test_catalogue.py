@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from tori.db import database_engine
 from tori.demo import seed_demo
 from tori.main import app
-from tori.models import Bike, Inventory, Store, Variant
+from tori.models import Bike, Inventory, Store, Variant, unverified_lot
 
 pytestmark = pytest.mark.skipif(
     "TORI_TEST_DATABASE_URL" not in os.environ,
@@ -58,7 +58,7 @@ def test_catalogue_demo_translations_and_filters(
         bike = db.scalar(select(Bike).where(Bike.slug == "demo-city"))
         store = db.scalar(select(Store).where(Store.code == "hcmc"))
         assert variant is not None and bike is not None and store is not None
-        inventory = db.get(Inventory, (store.id, variant.id))
+        inventory = db.get(Inventory, (store.id, variant.id, unverified_lot))
         assert inventory is not None
         inventory.held = 1
         db.commit()

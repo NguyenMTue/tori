@@ -358,6 +358,8 @@ def change_booking(
             fitted = set(data.fitted_unit_ids)
             if not fitted.issubset({unit.id for _, unit in links}):
                 raise conflict("fitted_units_not_in_booking")
+            if fitted and not pinned_fit_valid(db, booking.fit_pin):
+                raise conflict("workshop_fit_unavailable")
             for link, unit in links:
                 link.fitted = unit.id in fitted
             booking.state = "completed"

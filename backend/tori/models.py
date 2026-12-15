@@ -251,16 +251,23 @@ class ProductMedia(Base):
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+unverified_lot = "unverified"
+
+
 class Inventory(Base):
     __tablename__ = "inventory"
     __table_args__ = (
         CheckConstraint("held >= 0 AND held <= on_hand", name="held_within_stock"),
         CheckConstraint("revision > 0", name="revision"),
+        CheckConstraint("length(btrim(lot)) > 0", name="lot"),
     )
 
     store_id: Mapped[int] = mapped_column(ForeignKey("stores.id"), primary_key=True)
     variant_id: Mapped[int] = mapped_column(
         ForeignKey("variants.id"), primary_key=True, index=True
+    )
+    lot: Mapped[str] = mapped_column(
+        Text, primary_key=True, server_default=unverified_lot
     )
     on_hand: Mapped[int] = mapped_column(server_default="0")
     held: Mapped[int] = mapped_column(server_default="0")
@@ -457,13 +464,17 @@ class HoldLine(Base):
             ["order_id", "store_id"], ["holds.order_id", "holds.store_id"]
         ),
         ForeignKeyConstraint(
-            ["store_id", "variant_id"], ["inventory.store_id", "inventory.variant_id"]
+            ["store_id", "variant_id", "lot"],
+            ["inventory.store_id", "inventory.variant_id", "inventory.lot"],
         ),
         CheckConstraint("quantity > 0", name="quantity"),
     )
     order_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
     store_id: Mapped[int] = mapped_column(primary_key=True)
     variant_id: Mapped[int] = mapped_column(primary_key=True)
+    lot: Mapped[str] = mapped_column(
+        Text, primary_key=True, server_default=unverified_lot
+    )
     quantity: Mapped[int]
 
 
@@ -471,7 +482,8 @@ class StockMovement(Base):
     __tablename__ = "stock_movements"
     __table_args__ = (
         ForeignKeyConstraint(
-            ["store_id", "variant_id"], ["inventory.store_id", "inventory.variant_id"]
+            ["store_id", "variant_id", "lot"],
+            ["inventory.store_id", "inventory.variant_id", "inventory.lot"],
         ),
         CheckConstraint("physical_delta <> 0 OR held_delta <> 0", name="nonzero_delta"),
     )
@@ -479,6 +491,9 @@ class StockMovement(Base):
     operation: Mapped[str] = mapped_column(Text, primary_key=True)
     store_id: Mapped[int] = mapped_column(primary_key=True)
     variant_id: Mapped[int] = mapped_column(primary_key=True)
+    lot: Mapped[str] = mapped_column(
+        Text, primary_key=True, server_default=unverified_lot
+    )
     physical_delta: Mapped[int]
     held_delta: Mapped[int]
 
@@ -603,6 +618,7 @@ class OrderUnit(Base):
     line_id: Mapped[UUID] = mapped_column(ForeignKey("order_lines.id"))
     ordinal: Mapped[int]
     source_store_id: Mapped[int] = mapped_column(ForeignKey("stores.id"))
+    lot: Mapped[str] = mapped_column(Text, server_default=unverified_lot)
     shipment_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("shipments.id"), index=True
     )
