@@ -50,6 +50,7 @@ from tori.models import (
     Variant,
 )
 from tori.rates import database_time, local_time
+from tori.stripe_request import session_request
 
 router = APIRouter()
 hold_duration = timedelta(minutes=30)
@@ -199,7 +200,7 @@ def same_cart(previous: CartView, current: CartView) -> bool:
 
 def snapshot_fulfilment(
     db: Session, order: Order, cart: CartView, offer: QuoteView, locale: str
-) -> None:
+) -> dict[str, str]:
     shipments = {
         route.store_id: Shipment(
             order_id=order.id,
@@ -281,6 +282,7 @@ def snapshot_fulfilment(
             )
             for ordinal in range(first, ordinals[variant_id] + 1)
         )
+    return {line.sku: line.name for line in lines.values()}
 
 
 def accept_fulfilment(
@@ -422,7 +424,7 @@ def start_order(
     if slot is not None:
         appointment = Appointment(order_id=order.id, slot_id=slot.id, state="held")
         db.add(appointment)
-    snapshot_fulfilment(db, order, current, latest, terms.locale)
+    labels = snapshot_fulfilment(db, order, current, latest, terms.locale)
     if no_charge:
         for (store, variant), quantity in sorted(counts.items()):
             move(db, order, inventory[store, variant], "consume", -quantity, -quantity)
@@ -447,7 +449,17 @@ def start_order(
             )
         )
     else:
-        queue(db, order, "create_session")
+        db.add(
+            OutboxJob(
+                operation_key=f"create_session:{order.id}",
+                kind="create_session",
+                order_id=order.id,
+                payload={
+                    "idempotency_key": f"tori-session:{order.id}",
+                    "request": session_request(order.id, latest, labels),
+                },
+            )
+        )
     return view(order, now)
 
 

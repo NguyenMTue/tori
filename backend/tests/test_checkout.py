@@ -1133,3 +1133,46 @@ def test_fee_only_quote_respects_charge_minimum(
     )
     assert response.status_code == 409
     assert response.json()["detail"]["code"] == "charge_below_minimum"
+
+
+def test_session_request_is_frozen_with_opaque_metadata_and_total(
+    checkout_data: tuple[TestClient, str, list[int]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, sku, stores = checkout_data
+    code = add_code(sku, value=2000)
+    body = pay_request(client, sku, 2, discount_codes=[code], pickup_store_id=stores[0])
+    pay_headers = {**headers, "Idempotency-Key": "frozen"}
+    paid = client.post("/api/orders", headers=pay_headers, json=body)
+    assert paid.status_code == 201, paid.text
+    order_id = UUID(paid.json()["order_id"])
+    with Session(database_engine()) as db:
+        job = db.get(OutboxJob, f"create_session:{order_id}")
+        assert job is not None
+        saved = job.payload
+        request = saved["request"]
+        assert saved["idempotency_key"] == f"tori-session:{order_id}"
+        assert request["metadata"] == request["payment_intent_data"]["metadata"]
+        assert request["metadata"] == {
+            "order_id": str(order_id),
+            "attempt_id": str(order_id),
+            "checkout_id": body["checkout_id"],
+        }
+        assert request["return_url"] == f"{origin}/orders/{order_id}"
+        assert request["mode"] == "payment" and request["ui_mode"] == "elements"
+        assert (
+            request["payment_method_types"] == ["card"] and "expires_at" not in request
+        )
+        assert len(request["line_items"]) == 1
+        item = request["line_items"][0]
+        assert item["quantity"] == 2 and item["price_data"]["unit_amount"] == 5_200_100
+    monkeypatch.setenv("APP_ORIGIN", "https://changed.example.test")
+    replay = client.post(
+        "/api/orders",
+        headers={**pay_headers, "Origin": "https://changed.example.test"},
+        json=body,
+    )
+    assert replay.status_code == 201 and replay.json()["order_id"] == str(order_id)
+    with Session(database_engine()) as db:
+        job = db.get(OutboxJob, f"create_session:{order_id}")
+        assert job is not None and job.payload == saved
