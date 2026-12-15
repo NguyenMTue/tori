@@ -76,6 +76,14 @@ main:has(.ride-bench) { max-width: none; padding-inline: 0; }
 }
 .bench-stage[data-intro="true"] .eyebrow { color: inherit; }
 @keyframes bench-type { to { color: var(--text); } }
+:root:not([data-theme="dark"]) .bench-stage[data-intro="true"] .bench-intro {
+  animation-name: bench-type-light;
+}
+/* Both text colors clear the contrast threshold at this point in the stage fade. */
+@keyframes bench-type-light {
+  from { color: var(--bench-lit); animation-timing-function: steps(1, end); }
+  56%, to { color: var(--text); }
+}
 .bench-plane {
   position: absolute;
   z-index: 2;
