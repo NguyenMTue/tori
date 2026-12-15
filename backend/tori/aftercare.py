@@ -40,6 +40,7 @@ from tori.orders import (
     restore_stock,
 )
 from tori.rates import database_time, local_time
+from tori.workshop import has_dependent_work
 
 router = APIRouter()
 
@@ -92,8 +93,10 @@ def reserve_refund(
     operation: str,
     units: list[OrderUnit],
     delivery_fee: int = 0,
+    *,
+    service_amount: int = 0,
 ) -> Refund | None:
-    amount = sum(unit.net_minor for unit in units) + delivery_fee
+    amount = sum(unit.net_minor for unit in units) + delivery_fee + service_amount
     if amount == 0:
         return None
     if capture is None:
@@ -202,6 +205,8 @@ def cancel_order(
             or any(unit.disposition != "active" for unit, _ in units)
         ):
             raise conflict("pickup_not_cancellable", revision=order.revision)
+        if has_dependent_work(db, {unit.id for unit, _ in units}):
+            raise conflict("goods_needed_by_booking")
         transfer_by_id = {transfer.id: transfer for transfer in transfers}
         restored: list[tuple[OrderUnit, int, int]] = []
         for unit, variant in units:

@@ -2037,14 +2037,9 @@ def test_service_only_checkout_races_for_last_workshop_capacity(
             assert sorted(result.result(timeout=10) for result in results) == [201, 409]
 
 
-@pytest.mark.parametrize(
-    "scenario", ["valid", "withdrawn", "equal", "expired", "goods_missing"]
-)
-def test_mixed_capture_rechecks_workshop_requirements(
+def pay_mixed_workshop(
     checkout_data: tuple[TestClient, str, list[int]],
-    monkeypatch: pytest.MonkeyPatch,
-    scenario: str,
-) -> None:
+) -> tuple[UUID, datetime, int]:
     client, sku, stores = checkout_data
     with Session(database_engine()) as db, db.begin():
         today = database_time(db).astimezone(local_time).date()
@@ -2110,6 +2105,18 @@ def test_mixed_capture_rechecks_workshop_requirements(
     )
     assert paid.status_code == 201, paid.text
     order_id = UUID(paid.json()["order_id"])
+    return order_id, start, int(quote.json()["total_minor"])
+
+
+@pytest.mark.parametrize(
+    "scenario", ["valid", "withdrawn", "equal", "expired", "goods_missing"]
+)
+def test_mixed_capture_rechecks_workshop_requirements(
+    checkout_data: tuple[TestClient, str, list[int]],
+    monkeypatch: pytest.MonkeyPatch,
+    scenario: str,
+) -> None:
+    order_id, start, amount = pay_mixed_workshop(checkout_data)
     if scenario == "withdrawn":
         monkeypatch.setattr("tori.orders.pinned_fit_valid", lambda db, pin: False)
     if scenario == "equal":
@@ -2124,7 +2131,6 @@ def test_mixed_capture_rechecks_workshop_requirements(
                 ),
                 {"order": order_id},
             )
-    amount = quote.json()["total_minor"]
     intent = uuid4().hex
 
     def capture() -> str:
@@ -2151,3 +2157,58 @@ def test_mixed_capture_rechecks_workshop_requirements(
         assert (refund.amount_minor if refund else 0) == (
             amount if result == "reversal" else 0
         )
+
+
+def test_booking_move_cancel_and_dependent_pickup(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    client, _, _ = checkout_data
+    order_id, start, amount = pay_mixed_workshop(checkout_data)
+    with Session(database_engine()) as db, db.begin():
+        assert decide_capture(db, order_id, uuid4().hex, amount, "VND") == "sale"
+        booking = db.scalar(select(Booking).where(Booking.order_id == order_id))
+        assert booking is not None
+        booking_id = booking.id
+    path = f"/api/bookings/{booking_id}"
+    booking_data = client.get(path).json()
+    cancel_path = f"/api/orders/{order_id}/cancel"
+
+    def cancel_goods(key: str) -> Any:
+        order = client.get(f"/api/orders/{order_id}").json()
+        return client.post(
+            cancel_path,
+            headers={**headers, "Idempotency-Key": key},
+            json={"revision": order["revision"]},
+        )
+
+    assert (
+        cancel_goods("before-booking").json()["detail"]["code"]
+        == "goods_needed_by_booking"
+    )
+    with TestClient(app, base_url=origin) as another:
+        another.get("/api/cart")
+        assert another.get(path).status_code == 404
+    moved = client.post(
+        f"{path}/reschedule",
+        headers=headers,
+        json={
+            "revision": booking_data["revision"],
+            "starts_at": (start + timedelta(minutes=30)).isoformat(),
+        },
+    )
+    assert moved.status_code == 200, moved.text
+    assert (
+        client.post(
+            f"{path}/cancel",
+            headers=headers,
+            json={"revision": booking_data["revision"]},
+        ).status_code
+        == 409
+    )
+    cancelled = client.post(
+        f"{path}/cancel", headers=headers, json={"revision": moved.json()["revision"]}
+    )
+    assert cancelled.status_code == 200, cancelled.text
+    assert cancelled.json()["state"] == "cancelled_by_customer"
+    assert cancelled.json()["refund_minor"] == 190000
+    assert cancel_goods("after-booking").status_code == 200

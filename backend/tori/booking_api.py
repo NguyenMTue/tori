@@ -1,0 +1,252 @@
+from datetime import datetime, timedelta
+from typing import Literal
+from uuid import UUID
+
+from fastapi import APIRouter, HTTPException, Request, Response
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+from sqlalchemy import select
+
+from tori.aftercare import capture_for_refund, reserve_refund
+from tori.checkout import CartRevision, conflict
+from tori.db import Database
+from tori.fulfilment import (
+    mutation,
+    owner_order,
+    record,
+    require_accepted,
+    require_store,
+    staff_order,
+    staff_user,
+)
+from tori.models import (
+    Appointment,
+    Booking,
+    BookingUnit,
+    OrderUnit,
+    PickupSlot,
+    Shipment,
+)
+from tori.rates import database_time
+from tori.workshop import (
+    day_key,
+    fits,
+    goods_ready,
+    lock_days,
+    no_show_fee,
+    pinned_fit_valid,
+)
+
+router = APIRouter()
+CustomerAction = Literal["cancel", "reschedule"]
+StaffAction = Literal["cancel", "reschedule", "check-in", "complete"]
+
+
+class BookingAction(CartRevision):
+    starts_at: AwareDatetime | None = None
+    reason: str | None = Field(default=None, min_length=1, max_length=1000)
+    fitted_unit_ids: list[UUID] = Field(default_factory=list, max_length=100)
+
+
+class BookingDetail(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: UUID
+    order_id: UUID
+    service_code: str
+    name: str
+    store_id: int
+    starts_at: datetime
+    ends_at: datetime
+    state: str
+    revision: int
+    gross_minor: int
+    discount_minor: int
+    net_minor: int
+    checked_in_at: datetime | None
+    completed_at: datetime | None
+    reason: str | None
+    no_show_fee_minor: int = 0
+    no_show_refund_minor: int = 0
+    refund_minor: int = 0
+    unit_ids: list[UUID] = Field(default_factory=list)
+    fitted_unit_ids: list[UUID] = Field(default_factory=list)
+
+
+def booking_detail(
+    db: Database, booking: Booking, refund_minor: int = 0
+) -> BookingDetail:
+    detail = BookingDetail.model_validate(booking)
+    detail.no_show_fee_minor = no_show_fee(booking.net_minor)
+    detail.no_show_refund_minor = booking.net_minor - detail.no_show_fee_minor
+    detail.refund_minor = refund_minor
+    for link in db.scalars(
+        select(BookingUnit)
+        .where(BookingUnit.booking_id == booking.id)
+        .order_by(BookingUnit.unit_id)
+    ):
+        detail.unit_ids.append(link.unit_id)
+        if link.fitted:
+            detail.fitted_unit_ids.append(link.unit_id)
+    return detail
+
+
+def order_for_booking(db: Database, booking_id: UUID) -> UUID:
+    order_id = db.scalar(select(Booking.order_id).where(Booking.id == booking_id))
+    if order_id is None:
+        raise HTTPException(404, detail={"code": "booking_not_found"})
+    return order_id
+
+
+@router.get("/bookings/{booking_id}")
+def get_booking(
+    booking_id: UUID, request: Request, response: Response, db: Database
+) -> BookingDetail:
+    response.headers["Cache-Control"] = "no-store"
+    with db.begin():
+        owner_order(db, order_for_booking(db, booking_id), request)
+        booking = db.get(Booking, booking_id)
+        assert booking is not None
+        return booking_detail(db, booking)
+
+
+def change_booking(
+    booking_id: UUID,
+    action: CustomerAction | StaffAction,
+    data: BookingAction,
+    request: Request,
+    response: Response,
+    db: Database,
+    *,
+    staff: bool,
+) -> BookingDetail:
+    response.headers["Cache-Control"] = "no-store"
+    with db.begin():
+        actor = staff_user(request, db) if staff else None
+        order_id = order_for_booking(db, booking_id)
+        order = (
+            staff_order(db, order_id) if staff else owner_order(db, order_id, request)
+        )
+        require_accepted(order)
+        capture = capture_for_refund(db, order)
+        booking = db.get(Booking, booking_id, with_for_update=True)
+        assert booking is not None
+        if actor is not None:
+            require_store(actor, booking.store_id)
+        if booking.revision != data.revision:
+            raise conflict("booking_changed", revision=booking.revision)
+
+        links = list(
+            db.execute(
+                select(BookingUnit, OrderUnit)
+                .join(OrderUnit)
+                .where(BookingUnit.booking_id == booking.id)
+                .order_by(OrderUnit.id)
+                .with_for_update(of=(BookingUnit, OrderUnit))
+            ).tuples()
+        )
+        keys = {(booking.store_id, booking.day)}
+        if data.starts_at is not None:
+            keys.add(day_key(booking.store_id, data.starts_at))
+        slot = None
+        if links and action == "reschedule":
+            appointment = db.get(Appointment, order.id, with_for_update=True)
+            if appointment and appointment.state == "booked":
+                slot = db.get(PickupSlot, appointment.slot_id, with_for_update=True)
+        if links and action in ("reschedule", "check-in", "complete"):
+            if any(not goods_ready(unit, booking.store_id) for _, unit in links):
+                raise conflict("workshop_goods_unavailable")
+            shipment_ids = {
+                unit.shipment_id for _, unit in links if unit.shipment_id is not None
+            }
+            if db.scalar(
+                select(Shipment.id)
+                .where(Shipment.id.in_(shipment_ids), Shipment.shipped_at.is_not(None))
+                .limit(1)
+            ):
+                raise conflict("workshop_goods_unavailable")
+            if booking.fit_pin is not None and not pinned_fit_valid(
+                db, booking.fit_pin
+            ):
+                raise conflict("workshop_fit_unavailable")
+        days = lock_days(db, keys)
+        now = database_time(db)
+        refund_minor = 0
+        if action == "cancel":
+            if booking.state != "booked" or now >= booking.starts_at:
+                raise conflict("booking_not_cancellable")
+            booking.state = "cancelled_by_shop" if staff else "cancelled_by_customer"
+            refund_minor = booking.net_minor
+        elif action == "reschedule":
+            if booking.state != "booked" or now >= booking.starts_at:
+                raise conflict("booking_not_movable")
+            if not staff and now > booking.starts_at - timedelta(hours=24):
+                raise conflict("staff_reschedule_required")
+            if data.starts_at is None:
+                raise HTTPException(422, detail={"code": "booking_start_required"})
+            duration = booking.ends_at - booking.starts_at
+            booking.starts_at = data.starts_at
+            booking.ends_at = data.starts_at + duration
+            booking.day = day_key(booking.store_id, data.starts_at)[1]
+            with db.no_autoflush:
+                if not fits(db, days, [booking], now, exclude={booking.id}):
+                    raise conflict("workshop_unavailable")
+            if slot is not None and slot.starts_at < booking.ends_at:
+                raise conflict("workshop_finishes_after_pickup")
+        elif action == "check-in":
+            if booking.state != "booked":
+                raise conflict("booking_not_confirmed")
+            booking.state = "checked_in"
+            booking.checked_in_at = now
+        elif action == "complete":
+            if booking.state != "checked_in":
+                raise conflict("booking_not_checked_in")
+            fitted = set(data.fitted_unit_ids)
+            if not fitted.issubset({unit.id for _, unit in links}):
+                raise conflict("fitted_units_not_in_booking")
+            for link, unit in links:
+                link.fitted = unit.id in fitted
+            booking.state = "completed"
+            booking.completed_at = now
+
+        if refund_minor:
+            reserve_refund(
+                db,
+                order,
+                capture,
+                f"booking:{booking.id}:cancel",
+                [],
+                service_amount=refund_minor,
+            )
+        booking.reason = data.reason.strip() if data.reason else None
+        booking.revision += 1
+        record(
+            db,
+            order,
+            f"booking:{booking.id}:{action}:{booking.revision}",
+            actor.id if actor else order.principal,
+            now,
+        )
+        return booking_detail(db, booking, refund_minor)
+
+
+@router.post("/bookings/{booking_id}/{action}", dependencies=mutation)
+def customer_booking_action(
+    booking_id: UUID,
+    action: CustomerAction,
+    data: BookingAction,
+    request: Request,
+    response: Response,
+    db: Database,
+) -> BookingDetail:
+    return change_booking(booking_id, action, data, request, response, db, staff=False)
+
+
+@router.post("/admin/bookings/{booking_id}/{action}", dependencies=mutation)
+def staff_booking_action(
+    booking_id: UUID,
+    action: StaffAction,
+    data: BookingAction,
+    request: Request,
+    response: Response,
+    db: Database,
+) -> BookingDetail:
+    return change_booking(booking_id, action, data, request, response, db, staff=True)

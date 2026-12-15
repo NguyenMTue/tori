@@ -8,7 +8,7 @@ from sqlalchemy import select, tuple_
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from tori.models import Booking, OrderUnit, Service, WorkshopDay
+from tori.models import Booking, BookingUnit, OrderUnit, Service, WorkshopDay
 from tori.rates import local_time
 
 
@@ -187,3 +187,18 @@ def services_by_code(
     if lock:
         query = query.with_for_update(read=True)
     return {service.code: service for service in db.scalars(query)}
+
+
+def has_dependent_work(db: Session, unit_ids: set[UUID]) -> bool:
+    return (
+        db.scalar(
+            select(Booking.id)
+            .join(BookingUnit)
+            .where(
+                BookingUnit.unit_id.in_(unit_ids),
+                Booking.state.in_(("held", "booked", "checked_in")),
+            )
+            .limit(1)
+        )
+        is not None
+    )

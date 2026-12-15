@@ -28,6 +28,7 @@ from tori.models import (
 )
 from tori.orders import expire_due, lock_units, locked_order, queue, restore_stock, view
 from tori.rates import database_time
+from tori.workshop import has_dependent_work
 
 router = APIRouter()
 mutation = [Depends(require_origin)]
@@ -598,6 +599,15 @@ def dispatch(
             return ShipmentView.model_validate(shipment)
         if shipment.status != "preparing":
             raise conflict("shipment_not_dispatchable", revision=order.revision)
+        if has_dependent_work(
+            db,
+            set(
+                db.scalars(
+                    select(OrderUnit.id).where(OrderUnit.shipment_id == shipment.id)
+                )
+            ),
+        ):
+            raise conflict("goods_needed_by_booking")
         now = database_time(db)
         shipment.status = "shipped"
         shipment.tracking = data.tracking
@@ -703,6 +713,8 @@ def collect(
         if appointment is None or appointment.state not in ("booked", "collected"):
             raise conflict("pickup_not_ready")
         if appointment.state == "booked":
+            if has_dependent_work(db, {unit.id for unit, _ in lock_units(db, order)}):
+                raise conflict("goods_needed_by_booking")
             db.get(PickupSlot, appointment.slot_id, with_for_update=True)
             appointment.state = "collected"
             record(db, order, "collect", actor.id, database_time(db))
