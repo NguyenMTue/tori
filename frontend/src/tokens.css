@@ -5,31 +5,31 @@
 
 :root, .admin-shell[data-admin-theme="light"] {
   color-scheme: light;
-  --surface: #f7f6f3;
-  --text: #222322;
-  --muted: #565650;
-  --panel: #fffdf9;
-  --header: #fffdf9;
-  --stage: #eceae6;
-  --inverse: #874027;
+  --surface: #f6f8f9;
+  --text: #20282d;
+  --muted: #4e5b63;
+  --panel: #ffffff;
+  --header: #ffffff;
+  --stage: #e7ecee;
+  --inverse: #50591b;
   --on-inverse: #ffffff;
-  --border: #77736a;
-  --line: #d4cfc6;
+  --border: #65737a;
+  --line: #cbd4d8;
   --radius: 1rem;
 }
 
 :root[data-theme="dark"], .admin-shell[data-admin-theme="dark"] {
   color-scheme: dark;
-  --surface: #181919;
-  --text: #faf8f2;
-  --muted: #c8c6bd;
-  --panel: #232525;
-  --header: #232525;
-  --stage: #555650;
-  --inverse: #f8b38d;
-  --on-inverse: #321a12;
-  --border: #a09d94;
-  --line: #4e514c;
+  --surface: #171c20;
+  --text: #f5f8f9;
+  --muted: #c0ccd2;
+  --panel: #222a30;
+  --header: #222a30;
+  --stage: #48545b;
+  --inverse: #d5e67d;
+  --on-inverse: #252c0b;
+  --border: #9bafb9;
+  --line: #4a5c66;
 }
 
 body {
