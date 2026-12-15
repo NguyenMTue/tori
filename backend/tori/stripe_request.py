@@ -36,6 +36,18 @@ def session_request(
         }
         for (sku, amount), quantity in sorted(amounts.items())
     ]
+    lines.extend(
+        {
+            "price_data": {
+                "currency": currency,
+                "unit_amount": service.net_minor,
+                "product_data": {"name": service.name},
+            },
+            "quantity": 1,
+        }
+        for service in quote.services
+        if service.net_minor > 0
+    )
     if quote.fee_minor:
         lines.append(
             {

@@ -8,10 +8,12 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 
 from tori.auth import require_origin
-from tori.checkout import QuoteView, conflict, lock_guest, lock_login_user
+from tori.checkout import CartView, QuoteView, conflict, lock_guest, lock_login_user
 from tori.db import Database
 from tori.models import (
     Appointment,
+    Booking,
+    BookingUnit,
     DeliveryCoverage,
     DeliveryLocality,
     Order,
@@ -28,6 +30,7 @@ from tori.models import (
 )
 from tori.orders import expire_due, lock_units, locked_order, queue, restore_stock, view
 from tori.rates import database_time
+from tori.workshop import earliest_pickup, has_dependent_work, occupied, slot_available
 
 router = APIRouter()
 mutation = [Depends(require_origin)]
@@ -72,8 +75,8 @@ class LineView(BaseModel):
     id: UUID
     sku: str
     name: str
-    size: str
-    finish: str
+    size: str | None
+    finish: str | None
     quantity: int
     unit_minor: int
 
@@ -304,20 +307,6 @@ def get_order(
         )
 
 
-def occupied(db: Database, slot_id: int) -> int:
-    return (
-        db.scalar(
-            select(func.count())
-            .select_from(Appointment)
-            .where(
-                Appointment.slot_id == slot_id,
-                Appointment.state.in_(("held", "booked")),
-            )
-        )
-        or 0
-    )
-
-
 @router.post("/orders/{order_id}/appointments", dependencies=mutation)
 def book_appointment(
     order_id: UUID,
@@ -348,12 +337,29 @@ def book_appointment(
             raise conflict("pickup_not_ready")
         slot = db.get(PickupSlot, data.slot_id, with_for_update=True)
         now = database_time(db)
-        if (
-            slot is None
-            or slot.store_id != pickup_store(order)
-            or slot.closed
-            or slot.starts_at <= now
-            or occupied(db, slot.id) >= slot.capacity
+        cart = CartView.model_validate(order.snapshot["cart"])
+        work = db.execute(
+            select(Booking.ends_at, Booking.completed_at)
+            .where(
+                Booking.order_id == order.id,
+                Booking.state.in_(("booked", "checked_in", "completed")),
+            )
+            .where(
+                select(BookingUnit.booking_id)
+                .where(BookingUnit.booking_id == Booking.id)
+                .exists()
+            )
+        )
+        earliest = earliest_pickup(
+            now,
+            datetime.fromisoformat(order.snapshot["reserved_at"])
+            if "reserved_at" in order.snapshot
+            else cart.server_time,
+            any(item.includes_bike for item in cart.lines),
+            [completed or ends for ends, completed in work],
+        )
+        if slot is None or not slot_available(
+            db, slot, now, earliest, pickup_store(order)
         ):
             raise conflict("slot_unavailable", revision=order.revision)
         if appointment is None:
@@ -598,6 +604,15 @@ def dispatch(
             return ShipmentView.model_validate(shipment)
         if shipment.status != "preparing":
             raise conflict("shipment_not_dispatchable", revision=order.revision)
+        if has_dependent_work(
+            db,
+            set(
+                db.scalars(
+                    select(OrderUnit.id).where(OrderUnit.shipment_id == shipment.id)
+                )
+            ),
+        ):
+            raise conflict("goods_needed_by_booking")
         now = database_time(db)
         shipment.status = "shipped"
         shipment.tracking = data.tracking
@@ -703,6 +718,8 @@ def collect(
         if appointment is None or appointment.state not in ("booked", "collected"):
             raise conflict("pickup_not_ready")
         if appointment.state == "booked":
+            if has_dependent_work(db, {unit.id for unit, _ in lock_units(db, order)}):
+                raise conflict("goods_needed_by_booking")
             db.get(PickupSlot, appointment.slot_id, with_for_update=True)
             appointment.state = "collected"
             record(db, order, "collect", actor.id, database_time(db))

@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from tori.db import Database
 from tori.fulfilment import owner_order
-from tori.models import EventInbox, Hold, Order, OutboxJob, Payment
+from tori.models import Booking, EventInbox, Hold, Order, OutboxJob, Payment
 from tori.orders import (
     close_without_capture,
     decide_capture,
@@ -538,10 +538,14 @@ def can_resume(db: Session, order: Order, payment: Payment) -> bool:
             .with_for_update()
         )
     )
+    bookings = list(
+        db.scalars(select(Booking.state).where(Booking.order_id == order.id))
+    )
     return (
         payment.provider_session_id is not None
         and order.state == "pending"
-        and bool(states)
+        and bool(states or bookings)
+        and all(state == "held" for state in bookings)
         and all(state == "active" for state in states)
         and database_time(db) < order.deadline
     )

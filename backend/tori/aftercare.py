@@ -20,18 +20,23 @@ from tori.fulfilment import (
 )
 from tori.models import (
     Appointment,
+    Booking,
+    BookingUnit,
     CaptureDecision,
     Order,
     OrderAction,
     OrderHistory,
+    OrderLine,
     OrderUnit,
     Payment,
     PickupSlot,
+    Product,
     Refund,
     RefundUnit,
     ReturnClaim,
     Shipment,
     Transfer,
+    Variant,
 )
 from tori.orders import (
     IdempotencyKey,
@@ -40,6 +45,7 @@ from tori.orders import (
     restore_stock,
 )
 from tori.rates import database_time, local_time
+from tori.workshop import has_dependent_work
 
 router = APIRouter()
 
@@ -49,20 +55,35 @@ class CancelRequest(BaseModel):
     shipment_ids: list[UUID] = Field(default_factory=list, max_length=2)
 
 
+ReturnIssue = Literal["change_of_mind", "faulty", "wrong", "wrong_fit"]
+
+
 class ReturnRequest(BaseModel):
     unit_ids: list[UUID] = Field(min_length=1, max_length=100)
     reason: str = Field(min_length=1, max_length=1000)
+    issue: ReturnIssue | None = None
 
 
 class ClaimUpdate(BaseModel):
     action: Literal["approve", "reject", "receive", "settle"]
     condition: Literal["saleable", "damaged"] | None = None
-    verified_issue: Literal["unused", "faulty", "wrong", "ineligible"] | None = None
+    verified_issue: (
+        Literal["unused", "faulty", "wrong", "wrong_fit", "ineligible"] | None
+    ) = None
     reason: str = Field(min_length=1, max_length=1000)
 
 
 def action_digest(action: str, data: BaseModel) -> str:
-    return hashlib.sha256((action + data.model_dump_json()).encode()).hexdigest()
+    return hashlib.sha256(
+        (
+            action
+            + data.model_dump_json(
+                exclude={"issue"}
+                if isinstance(data, ReturnRequest) and data.issue is None
+                else None
+            )
+        ).encode()
+    ).hexdigest()
 
 
 def replay(
@@ -92,8 +113,11 @@ def reserve_refund(
     operation: str,
     units: list[OrderUnit],
     delivery_fee: int = 0,
+    *,
+    service_amount: int = 0,
+    booking_id: UUID | None = None,
 ) -> Refund | None:
-    amount = sum(unit.net_minor for unit in units) + delivery_fee
+    amount = sum(unit.net_minor for unit in units) + delivery_fee + service_amount
     if amount == 0:
         return None
     if capture is None:
@@ -114,6 +138,7 @@ def reserve_refund(
         amount_minor=amount,
         operation=operation,
         includes_delivery_fee=delivery_fee > 0,
+        booking_id=booking_id,
     )
     db.add(refund)
     db.flush()
@@ -202,6 +227,8 @@ def cancel_order(
             or any(unit.disposition != "active" for unit, _ in units)
         ):
             raise conflict("pickup_not_cancellable", revision=order.revision)
+        if has_dependent_work(db, {unit.id for unit, _ in units}):
+            raise conflict("goods_needed_by_booking")
         transfer_by_id = {transfer.id: transfer for transfer in transfers}
         restored: list[tuple[OrderUnit, int, int]] = []
         for unit, variant in units:
@@ -279,6 +306,27 @@ def return_cutoff(received: datetime) -> datetime:
     ).astimezone(UTC)
 
 
+def fitted_with_terms(db: Session, ids: set[UUID]) -> set[UUID]:
+    return set(
+        db.scalars(
+            select(BookingUnit.unit_id)
+            .join(Booking, Booking.id == BookingUnit.booking_id)
+            .join(OrderUnit, OrderUnit.id == BookingUnit.unit_id)
+            .join(OrderLine, OrderLine.id == OrderUnit.line_id)
+            .join(Variant, Variant.id == OrderLine.variant_id)
+            .join(Product, Product.id == Variant.product_id)
+            .where(
+                BookingUnit.unit_id.in_(ids),
+                Product.kind == "accessory",
+                BookingUnit.fitted,
+                Booking.state == "completed",
+                Booking.completed_at.is_not(None),
+                Booking.policy.has_key("fitted_return_terms"),
+            )
+        )
+    )
+
+
 @router.post("/orders/{order_id}/returns", status_code=201, dependencies=mutation)
 def request_returns(
     order_id: UUID,
@@ -320,6 +368,9 @@ def request_returns(
             raise conflict("return_already_requested")
         now = database_time(db)
         claims = []
+        voluntary = data.issue in (None, "change_of_mind")
+        if data.issue == "change_of_mind" and fitted_with_terms(db, ids):
+            raise conflict("fitted_change_of_mind_unavailable")
         for unit in units:
             received = (
                 delivered.get(unit.shipment_id)
@@ -329,7 +380,7 @@ def request_returns(
             if (
                 unit.disposition != "active"
                 or received is None
-                or now >= return_cutoff(received)
+                or (voluntary and now >= return_cutoff(received))
             ):
                 raise conflict("return_window_unavailable")
             claims.append(
@@ -338,6 +389,7 @@ def request_returns(
                     order_id=order.id,
                     status="requested",
                     reason=data.reason,
+                    issue=data.issue,
                     requested_at=now,
                     cutoff_at=return_cutoff(received),
                 )
@@ -412,6 +464,15 @@ def update_claim(
         if data.action == "settle" and claim.verified_issue == "ineligible":
             next_status = "rejected"
             unit.disposition = "quarantined"
+        elif (
+            data.action == "settle"
+            and claim.verified_issue == "unused"
+            and (
+                claim.requested_at >= claim.cutoff_at
+                or fitted_with_terms(db, {unit.id})
+            )
+        ):
+            raise conflict("voluntary_return_unavailable")
         elif data.action == "settle":
             refund = reserve_refund(
                 db, order, capture, f"{order.id}:{operation}", [unit]

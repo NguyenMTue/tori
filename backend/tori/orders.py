@@ -1,7 +1,7 @@
 import hashlib
 from collections import Counter
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Annotated
 from uuid import UUID
 
@@ -15,6 +15,7 @@ from tori.catalogue import variant_media_id
 from tori.checkout import (
     CartRevision,
     CartView,
+    CheckoutOffer,
     QuoteRequest,
     QuoteView,
     active_checkout,
@@ -25,14 +26,18 @@ from tori.checkout import (
     locked_cart,
     quote_rate,
     quote_view,
+    service_offers,
     shipping_bands,
 )
 from tori.db import Database
 from tori.discounts import load_discounts
 from tori.models import (
     Appointment,
+    Booking,
+    BookingUnit,
     CaptureDecision,
     CartLine,
+    CartService,
     Checkout,
     Hold,
     HoldLine,
@@ -51,9 +56,20 @@ from tori.models import (
     StockMovement,
     Transfer,
     Variant,
+    WorkshopDay,
 )
 from tori.rates import database_time, local_time
 from tori.stripe_request import session_request
+from tori.workshop import (
+    day_key,
+    earliest_pickup,
+    fits,
+    goods_ready,
+    lock_days,
+    pinned_fit_valid,
+    reserve,
+    slot_available,
+)
 
 router = APIRouter()
 hold_duration = timedelta(minutes=30)
@@ -70,6 +86,7 @@ class PayRequest(CartRevision):
     )
     name: str = Field(min_length=1, max_length=150)
     phone: str = Field(min_length=1, max_length=40)
+    fitted_return_terms_revision: int | None = Field(default=None, gt=0)
 
 
 class PayView(BaseModel):
@@ -196,32 +213,6 @@ def slot_window(slot: PickupSlot) -> list[str]:
     return [slot.starts_at.isoformat(), slot.ends_at.isoformat()]
 
 
-def slot_available(
-    db: Session,
-    slot: PickupSlot,
-    now: datetime,
-    store_id: int | None,
-    *,
-    exclude: UUID | None = None,
-) -> bool:
-    if (
-        slot.closed
-        or slot.store_id != store_id
-        or slot.starts_at < now + timedelta(days=1)
-    ):
-        return False
-    query = (
-        select(func.count())
-        .select_from(Appointment)
-        .where(
-            Appointment.slot_id == slot.id, Appointment.state.in_(("held", "booked"))
-        )
-    )
-    if exclude is not None:
-        query = query.where(Appointment.order_id != exclude)
-    return (db.scalar(query) or 0) < slot.capacity
-
-
 def same_cart(previous: CartView, current: CartView) -> bool:
     omit = {"stock"}
     for before, after in zip(previous.lines, current.lines, strict=False):
@@ -231,11 +222,14 @@ def same_cart(previous: CartView, current: CartView) -> bool:
             (s.store_id, s.available) for s in after.stock
         ]:
             return False
-    return len(previous.lines) == len(current.lines)
+    return (
+        len(previous.lines) == len(current.lines)
+        and previous.services == current.services
+    )
 
 
 def snapshot_fulfilment(
-    db: Session, order: Order, cart: CartView, offer: QuoteView, locale: str
+    db: Session, order: Order, cart: CartView, offer: CheckoutOffer, locale: str
 ) -> dict[str, str]:
     shipments = {
         route.store_id: Shipment(
@@ -338,7 +332,9 @@ def start_order(
 ) -> PayView:
     principal = checkout.user_id or checkout.guest_id
     assert principal is not None
-    digest = hashlib.sha256(data.model_dump_json().encode()).hexdigest()
+    digest = hashlib.sha256(
+        data.model_dump_json(exclude_none=True).encode()
+    ).hexdigest()
     existing = db.scalar(
         select(Order).where(Order.checkout_id == checkout.id, Order.request_key == key)
     )
@@ -397,23 +393,49 @@ def start_order(
         if terms.pickup_slot_id is not None
         else None
     )
+    if any(
+        service.fit_pin is not None and not pinned_fit_valid(db, service.fit_pin)
+        for service in offered.services
+    ):
+        raise conflict("workshop_fit_unavailable", revision=cart.revision)
+    days = lock_days(
+        db,
+        {day_key(service.store_id, service.starts_at) for service in offered.services},
+    )
     current = cart_view(db, cart)
     now = current.server_time
     if now >= quote.expires_at:
         raise conflict("quote_expired", revision=cart.revision)
     rate = quote_rate(db, terms.locale, now)
-    latest = quote_view(terms, current, quote, rate, routes, bands, discounts, now)
-    if offered.model_dump(exclude={"server_time", "rate_stale"}) != latest.model_dump(
-        exclude={"server_time", "rate_stale"}
+    services = service_offers(db, current, terms, rate)
+    if not fits(db, days, services, now):
+        raise conflict("workshop_unavailable", revision=cart.revision)
+    latest = quote_view(terms, current, rate, routes, bands, discounts, now, services)
+    if offered.model_dump(
+        exclude={"server_time", "rate_stale", "fulfilment", "quote_id", "expires_at"}
+    ) != latest.model_dump(
+        exclude={"server_time", "rate_stale", "fulfilment"}
     ) or not same_cart(CartView.model_validate(quote.snapshot["cart"]), current):
         raise conflict("quote_changed", revision=cart.revision)
 
+    if any(
+        service.fitted_return_terms is not None
+        and service.fitted_return_terms.revision != data.fitted_return_terms_revision
+        for service in services
+    ):
+        raise conflict("fitted_return_terms_required", revision=cart.revision)
+    earliest = earliest_pickup(
+        now,
+        now,
+        any(item.includes_bike for item in current.lines),
+        [service.ends_at for service in services if service.goods_skus],
+    )
     if (
         terms.pickup_store_id is not None
         and latest.transfer_days is None
         and (
             slot is None
-            or not slot_available(db, slot, now, terms.pickup_store_id)
+            or not slot_available(db, slot, now, earliest, terms.pickup_store_id)
             or slot_window(slot) != quote.snapshot.get("slot_window")
         )
     ):
@@ -426,11 +448,14 @@ def start_order(
         request_key=key,
         request_digest=digest,
         state="pending",
-        deadline=now + hold_duration,
+        deadline=min(
+            [now + hold_duration, *(service.starts_at for service in services)]
+        ),
         currency=latest.currency,
         total_minor=latest.total_minor,
         snapshot={
             **quote.snapshot,
+            "reserved_at": now.isoformat(),
             "contact": data.model_dump(mode="json", include={"email", "name", "phone"}),
         },
     )
@@ -464,6 +489,27 @@ def start_order(
         appointment = Appointment(order_id=order.id, slot_id=slot.id, state="held")
         db.add(appointment)
     labels = snapshot_fulfilment(db, order, current, latest, terms.locale)
+    bookings = reserve(db, order.id, services, "booked" if no_charge else "held")
+    if any(service.goods_skus for service in services):
+        db.flush()
+        units_by_sku: dict[str, list[OrderUnit]] = {}
+        for unit, sku in db.execute(
+            select(OrderUnit, OrderLine.sku)
+            .join(OrderLine)
+            .where(OrderLine.order_id == order.id)
+        ):
+            units_by_sku.setdefault(sku, []).append(unit)
+        for booking, service in zip(bookings, services, strict=True):
+            for sku in service.goods_skus:
+                units = units_by_sku.get(sku, [])
+                if not units or any(
+                    not goods_ready(unit, booking.store_id) for unit in units
+                ):
+                    raise conflict("workshop_goods_unavailable", sku=sku)
+                db.add_all(
+                    BookingUnit(booking_id=booking.id, unit_id=unit.id)
+                    for unit in units
+                )
     if no_charge:
         for (store, variant), quantity in sorted(counts.items()):
             move(db, order, inventory[store, variant], "consume", -quantity, -quantity)
@@ -495,7 +541,7 @@ def start_order(
                 order_id=order.id,
                 payload={
                     "idempotency_key": f"tori-session:{order.id}",
-                    "request": session_request(order.id, latest, labels),
+                    "request": session_request(order.id, offered, labels),
                 },
             )
         )
@@ -553,6 +599,9 @@ class LockedReservations:
     transfers: list[Transfer]
     slot: PickupSlot | None
     route_available: bool
+    bookings: list[Booking]
+    days: dict[tuple[int, date], WorkshopDay]
+    workshop_ready: bool
 
 
 def lock_reservations(
@@ -599,6 +648,25 @@ def lock_reservations(
         else []
     )
     appointment = db.get(Appointment, order.id, with_for_update=True)
+    bookings = list(
+        db.scalars(
+            select(Booking)
+            .where(Booking.order_id == order.id)
+            .order_by(Booking.id)
+            .with_for_update()
+        )
+    )
+    linked: list[tuple[BookingUnit, OrderUnit]] = []
+    if verify_route and bookings:
+        linked = list(
+            db.execute(
+                select(BookingUnit, OrderUnit)
+                .join(OrderUnit)
+                .where(BookingUnit.booking_id.in_([booking.id for booking in bookings]))
+                .order_by(OrderUnit.id, BookingUnit.booking_id)
+                .with_for_update(of=(BookingUnit, OrderUnit))
+            ).tuples()
+        )
     available = True
     if verify_route:
         terms = QuoteRequest.model_validate(order.snapshot["request"])
@@ -611,16 +679,36 @@ def lock_reservations(
             and row.revision == route.coverage_revision
             for route in offer.delivery_routes
         )
+    book_by_id = {booking.id: booking for booking in bookings}
+    workshop_ready = all(
+        goods_ready(unit, book_by_id[link.booking_id].store_id) for link, unit in linked
+    )
     variant_ids = {line.variant_id for line in lines}
     lock_variants(db, variant_ids)
+    if verify_route:
+        workshop_ready = workshop_ready and all(
+            booking.fit_pin is None or pinned_fit_valid(db, booking.fit_pin)
+            for booking in bookings
+        )
     inventory = lock_inventory(db, variant_ids)
     slot = (
         db.get(PickupSlot, appointment.slot_id, with_for_update=True)
         if appointment
         else None
     )
+    days = lock_days(db, {(booking.store_id, booking.day) for booking in bookings})
     return LockedReservations(
-        holds, lines, inventory, appointment, shipments, transfers, slot, available
+        holds,
+        lines,
+        inventory,
+        appointment,
+        shipments,
+        transfers,
+        slot,
+        available,
+        bookings,
+        days,
+        workshop_ready,
     )
 
 
@@ -635,6 +723,10 @@ def release(db: Session, order: Order, locked: LockedReservations) -> None:
             hold.state = "released"
     if locked.appointment is not None and locked.appointment.state == "held":
         locked.appointment.state = "released"
+    for booking in locked.bookings:
+        if booking.state == "held":
+            booking.state = "expired"
+            booking.revision += 1
 
 
 def expire_due(
@@ -677,6 +769,17 @@ def expire_due(
                         )
                         .exists()
                     )
+            cart_workshop_stores = select(CartService.store_id).where(
+                CartService.checkout_id == checkout_id
+            )
+            blockers.append(
+                select(Booking.id)
+                .where(
+                    Booking.order_id == Order.id,
+                    Booking.store_id.in_(cart_workshop_stores),
+                )
+                .exists()
+            )
             query = query.where(or_(*blockers))
         candidates = list(
             db.scalars(query.order_by(Order.deadline, Order.id).limit(limit))
@@ -751,11 +854,24 @@ def decide_capture(
             order.state == "pending"
             and now < order.deadline
             and all(hold.state == "active" for hold in locked.holds)
+            and all(booking.state == "held" for booking in locked.bookings)
         )
         if not priority:
             release(db, order, locked)
         offer = QuoteView.model_validate(order.snapshot["quote"])
-        keep = not order.abandoned and bool(locked.lines)
+        keep = (
+            not order.abandoned
+            and bool(locked.lines or locked.bookings)
+            and locked.workshop_ready
+            and len(locked.bookings) == len(offer.services)
+            and fits(
+                db,
+                locked.days,
+                locked.bookings,
+                now,
+                exclude={booking.id for booking in locked.bookings},
+            )
+        )
         if locked.appointment is not None:
             slot = locked.slot
             keep = (
@@ -764,17 +880,27 @@ def decide_capture(
                 and slot_window(slot) == order.snapshot.get("slot_window")
             )
             if keep and slot is not None:
-                if priority:
-                    keep = (
-                        not slot.closed
-                        and slot.store_id == offer.pickup_store_id
-                        and slot.starts_at > now
-                        and locked.appointment.state == "held"
-                    )
-                else:
-                    keep = slot_available(
-                        db, slot, now, offer.pickup_store_id, exclude=order.id
-                    )
+                cart = CartView.model_validate(order.snapshot["cart"])
+                dependent = {
+                    service.id for service in offer.services if service.goods_skus
+                }
+                earliest = earliest_pickup(
+                    now,
+                    datetime.fromisoformat(order.snapshot["reserved_at"])
+                    if priority and "reserved_at" in order.snapshot
+                    else cart.server_time
+                    if priority
+                    else now,
+                    any(item.includes_bike for item in cart.lines),
+                    [
+                        booking.ends_at
+                        for booking in locked.bookings
+                        if booking.cart_service_id in dependent
+                    ],
+                )
+                keep = slot_available(
+                    db, slot, now, earliest, offer.pickup_store_id, exclude=order.id
+                )
         if not priority:
             today = now.astimezone(local_time).date()
             keep = (
@@ -804,6 +930,9 @@ def decide_capture(
                     hold.state = "consumed"
             if locked.appointment is not None:
                 locked.appointment.state = "booked"
+            for booking in locked.bookings:
+                booking.state = "booked"
+                booking.revision += 1
             order.state = "kept"
             if payment is not None:
                 payment.state = "captured"

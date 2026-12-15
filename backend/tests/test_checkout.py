@@ -8,7 +8,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
-from threading import Barrier
+from threading import Barrier, Event
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -26,6 +26,7 @@ from tori.main import app
 from tori.models import (
     Appointment,
     Bike,
+    Booking,
     CaptureDecision,
     DeliveryCoverage,
     DeliveryLocality,
@@ -54,6 +55,7 @@ from tori.models import (
     Store,
     User,
     Variant,
+    WorkshopDay,
 )
 from tori.orders import close_without_capture, decide_capture, expire_due
 from tori.payments import (
@@ -78,29 +80,34 @@ headers = {"Origin": origin}
 
 @pytest.fixture
 def checkout_data(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
 ) -> Iterator[tuple[TestClient, str, list[int]]]:
     monkeypatch.setenv("DATABASE_URL", os.environ["TORI_TEST_DATABASE_URL"])
     monkeypatch.setenv("APP_ORIGIN", origin)
     sku = uuid4().hex
     with Session(database_engine()) as db:
-        bike = Bike(slug=sku, category="city", published=True)
-        db.add(bike)
-        db.flush()
+        kind = getattr(request, "param", "bike")
+        bike_id = None
+        if kind == "bike":
+            bike = Bike(slug=sku, category="city", published=True)
+            db.add(bike)
+            db.flush()
+            bike_id = bike.id
         product = Product(
-            slug=sku, bike_id=bike.id, category="city", kind="bike", lifecycle="active"
+            slug=sku, bike_id=bike_id, category="city", kind=kind, lifecycle="active"
         )
         db.add(product)
         db.flush()
-        db.add(ProductFinish(product_id=product.id, name="black"))
-        db.flush()
+        if bike_id is not None:
+            db.add(ProductFinish(product_id=product.id, name="black"))
+            db.flush()
         variant = Variant(
             product_id=product.id,
-            options={"size": "M", "finish": "black"},
+            options={"size": "M", "finish": "black"} if bike_id is not None else {},
             sku=sku,
-            bike_id=bike.id,
-            size="M",
-            finish="black",
+            bike_id=bike_id,
+            size="M" if bike_id is not None else None,
+            finish="black" if bike_id is not None else None,
             price_vnd=6_500_125,
             weight_grams=5000,
         )
@@ -1684,6 +1691,8 @@ def create_paid_split_delivery(
     client: TestClient,
     sku: str,
     stores: list[int],
+    *,
+    workshop: bool = False,
 ) -> UUID:
     engine = database_engine()
     with Session(engine) as db, db.begin():
@@ -1698,6 +1707,28 @@ def create_paid_split_delivery(
                 DeliveryCoverage(locality=sku, store_id=stores[1], lead_days=2),
             ]
         )
+    if workshop:
+        with Session(engine) as db, db.begin():
+            today = database_time(db).astimezone(local_time).date()
+            day = max(
+                today, db.scalar(select(func.max(WorkshopDay.day))) or today
+            ) + timedelta(days=3)
+            db.add(WorkshopDay(store_id=stores[0], day=day, intervals=[[480, 1020]]))
+            start = datetime.combine(day, datetime.min.time(), local_time) + timedelta(
+                hours=8
+            )
+        cart = client.get("/api/cart").json()
+        edited = client.post(
+            "/api/cart/services",
+            headers=headers,
+            json={
+                "revision": cart["revision"],
+                "service": "quick-check",
+                "store_id": stores[0],
+                "starts_at": start.isoformat(),
+            },
+        )
+        assert edited.status_code == 201, edited.text
     body = pay_request(
         client, sku, 2, delivery_locality=sku, delivery_address="Example address"
     )
@@ -1707,7 +1738,16 @@ def create_paid_split_delivery(
     assert response.status_code == 201, response.text
     order_id = UUID(response.json()["order_id"])
     with Session(engine) as db, db.begin():
-        assert decide_capture(db, order_id, f"split-{sku}", 13_150_250, "VND") == "sale"
+        assert (
+            decide_capture(
+                db,
+                order_id,
+                f"split-{sku}",
+                (13_340_250 if workshop else 13_150_250),
+                "VND",
+            )
+            == "sale"
+        )
     return order_id
 
 
@@ -2167,3 +2207,642 @@ def test_imported_delivery_weights_and_manual_weight_survive_rerun(
         delivery = quote_delivery(known_sku)
         assert delivery.status_code == 201
         assert delivery.json()["shipping_weight_grams"] == expected
+
+
+def test_service_only_checkout_races_for_last_workshop_capacity(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    client, _, stores = checkout_data
+    with Session(database_engine()) as db, db.begin():
+        previous = db.scalar(select(func.max(WorkshopDay.day)))
+        today = database_time(db).astimezone(local_time).date()
+        day = max(today, previous or today) + timedelta(days=3)
+        db.add(WorkshopDay(store_id=stores[0], day=day, intervals=[[480, 1020]]))
+    start = datetime.combine(day, datetime.min.time(), local_time)
+
+    def quote_services(
+        buyer: TestClient, services: list[tuple[str, int]]
+    ) -> dict[str, Any]:
+        cart = buyer.get("/api/cart").json()
+        for service, minute in services:
+            edited = buyer.post(
+                "/api/cart/services",
+                headers=headers,
+                json={
+                    "revision": cart["revision"],
+                    "service": service,
+                    "store_id": stores[0],
+                    "starts_at": (start + timedelta(minutes=minute)).isoformat(),
+                },
+            )
+            assert edited.status_code == 201, edited.text
+            cart = edited.json()
+        result = buyer.post(
+            "/api/quotes",
+            headers=headers,
+            json={
+                "checkout_id": cart["checkout_id"],
+                "revision": cart["revision"],
+                "locale": "vi",
+            },
+        )
+        assert result.status_code == 201, result.text
+        assert result.json()["allocations"] == []
+        assert result.json()["fee_minor"] == 0
+        return {
+            "checkout_id": cart["checkout_id"],
+            "revision": cart["revision"],
+            "quote_id": result.json()["quote_id"],
+            "email": "service@example.test",
+            "name": "Buyer",
+            "phone": "000123",
+        }
+
+    def pay_services(buyer: TestClient, body: dict[str, Any]) -> Any:
+        return buyer.post(
+            "/api/orders",
+            headers={**headers, "Idempotency-Key": uuid4().hex},
+            json=body,
+        )
+
+    initial = quote_services(
+        client, [("build-check", 480), ("ride-ready", 570), ("fit-basics", 645)]
+    )
+    assert pay_services(client, initial).status_code == 201
+    with (
+        TestClient(app, base_url=origin) as first,
+        TestClient(app, base_url=origin) as second,
+    ):
+        first_body = quote_services(first, [("quick-check", 690)])
+        second_body = quote_services(second, [("quick-check", 720)])
+        race = Barrier(2)
+
+        def contender(buyer: TestClient, body: dict[str, Any]) -> int:
+            race.wait(timeout=5)
+            return int(pay_services(buyer, body).status_code)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = [
+                pool.submit(contender, first, first_body),
+                pool.submit(contender, second, second_body),
+            ]
+            assert sorted(result.result(timeout=10) for result in results) == [201, 409]
+
+
+def pay_mixed_workshop(
+    checkout_data: tuple[TestClient, str, list[int]], *, accessory: bool = False
+) -> tuple[UUID, datetime, int]:
+    client, sku, stores = checkout_data
+    with Session(database_engine()) as db, db.begin():
+        today = database_time(db).astimezone(local_time).date()
+        day = max(
+            today, db.scalar(select(func.max(WorkshopDay.day))) or today
+        ) + timedelta(days=3)
+        db.add(WorkshopDay(store_id=stores[0], day=day, intervals=[[480, 1020]]))
+        start = datetime.combine(day, datetime.min.time(), local_time) + timedelta(
+            hours=8
+        )
+        slot = PickupSlot(
+            store_id=stores[0],
+            starts_at=start + timedelta(hours=1),
+            ends_at=start + timedelta(hours=2),
+            capacity=1,
+        )
+        db.add(slot)
+        db.flush()
+        slot_id = slot.id
+    cart = client.get("/api/cart").json()
+    cart = client.put(
+        f"/api/cart/lines/{sku}",
+        headers=headers,
+        json={"revision": cart["revision"], "quantity": 1},
+    ).json()
+    edited = client.post(
+        "/api/cart/services",
+        headers=headers,
+        json={
+            "revision": cart["revision"],
+            "service": "quick-check",
+            "store_id": stores[0],
+            "starts_at": start.isoformat(),
+            "goods_skus": [sku],
+            "fit_pin": "reviewed-pair",
+        },
+    )
+    assert edited.status_code == 201, edited.text
+    cart = edited.json()
+    quote = client.post(
+        "/api/quotes",
+        headers=headers,
+        json={
+            "checkout_id": cart["checkout_id"],
+            "revision": cart["revision"],
+            "locale": "vi",
+            "pickup_store_id": stores[0],
+            "pickup_slot_id": slot_id,
+        },
+    )
+    assert quote.status_code == 201, quote.text
+    body = {
+        "checkout_id": cart["checkout_id"],
+        "revision": cart["revision"],
+        "quote_id": quote.json()["quote_id"],
+        "email": "service@example.test",
+        "name": "Buyer",
+        "phone": "000123",
+    }
+    pay_headers = {**headers, "Idempotency-Key": uuid4().hex}
+    terms = quote.json()["services"][0]["fitted_return_terms"]
+    if accessory:
+        assert terms is not None
+        missing = client.post("/api/orders", headers=pay_headers, json=body)
+        assert missing.json()["detail"]["code"] == "fitted_return_terms_required"
+        body["fitted_return_terms_revision"] = terms["revision"]
+    else:
+        assert terms is None
+    paid = client.post("/api/orders", headers=pay_headers, json=body)
+    assert paid.status_code == 201, paid.text
+    order_id = UUID(paid.json()["order_id"])
+    return order_id, start, int(quote.json()["total_minor"])
+
+
+@pytest.mark.parametrize(
+    "scenario", ["valid", "withdrawn", "equal", "expired", "goods_missing"]
+)
+def test_mixed_capture_rechecks_workshop_requirements(
+    checkout_data: tuple[TestClient, str, list[int]],
+    monkeypatch: pytest.MonkeyPatch,
+    scenario: str,
+) -> None:
+    order_id, start, amount = pay_mixed_workshop(checkout_data)
+    if scenario == "withdrawn":
+        monkeypatch.setattr("tori.orders.pinned_fit_valid", lambda db, pin: False)
+    if scenario == "equal":
+        monkeypatch.setattr("tori.orders.database_time", lambda db: start)
+    if scenario == "expired":
+        make_overdue(order_id)
+    if scenario == "goods_missing":
+        with Session(database_engine()) as db, db.begin():
+            db.execute(
+                text(
+                    "UPDATE order_units SET disposition = 'cancelled' WHERE id IN (SELECT unit_id FROM booking_units JOIN bookings ON bookings.id = booking_units.booking_id WHERE order_id = :order)"
+                ),
+                {"order": order_id},
+            )
+    intent = uuid4().hex
+
+    def capture() -> str:
+        with Session(database_engine()) as db, db.begin():
+            return decide_capture(db, order_id, intent, amount, "VND")
+
+    if scenario == "expired":
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            sweep = pool.submit(expire_due, database_engine())
+            result = pool.submit(capture).result(timeout=10)
+            sweep.result(timeout=10)
+    else:
+        result = capture()
+    assert result == ("sale" if scenario in ("valid", "expired") else "reversal")
+    assert capture() == result
+    with Session(database_engine()) as db:
+        booking = db.scalar(select(Booking).where(Booking.order_id == order_id))
+        assert booking is not None
+        assert booking.state == ("booked" if result == "sale" else "expired")
+        appointment = db.get(Appointment, order_id)
+        assert appointment is not None
+        assert appointment.state == ("booked" if result == "sale" else "released")
+        refund = db.scalar(select(Refund).where(Refund.intent_id == intent))
+        assert (refund.amount_minor if refund else 0) == (
+            amount if result == "reversal" else 0
+        )
+
+
+def test_booking_move_cancel_and_dependent_pickup(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    client, _, _ = checkout_data
+    order_id, start, amount = pay_mixed_workshop(checkout_data)
+    with Session(database_engine()) as db, db.begin():
+        assert decide_capture(db, order_id, uuid4().hex, amount, "VND") == "sale"
+        booking = db.scalar(select(Booking).where(Booking.order_id == order_id))
+        assert booking is not None
+        booking_id = booking.id
+    path = f"/api/bookings/{booking_id}"
+    booking_data = client.get(path).json()
+    cancel_path = f"/api/orders/{order_id}/cancel"
+
+    def cancel_goods(key: str) -> Any:
+        order = client.get(f"/api/orders/{order_id}").json()
+        return client.post(
+            cancel_path,
+            headers={**headers, "Idempotency-Key": key},
+            json={"revision": order["revision"]},
+        )
+
+    assert (
+        cancel_goods("before-booking").json()["detail"]["code"]
+        == "goods_needed_by_booking"
+    )
+    with TestClient(app, base_url=origin) as another:
+        another.get("/api/cart")
+        assert another.get(path).status_code == 404
+    moved = client.post(
+        f"{path}/reschedule",
+        headers=headers,
+        json={
+            "revision": booking_data["revision"],
+            "starts_at": (start + timedelta(minutes=30)).isoformat(),
+        },
+    )
+    assert moved.status_code == 200, moved.text
+    assert (
+        client.post(
+            f"{path}/cancel",
+            headers=headers,
+            json={"revision": booking_data["revision"]},
+        ).status_code
+        == 409
+    )
+    cancelled = client.post(
+        f"{path}/cancel", headers=headers, json={"revision": moved.json()["revision"]}
+    )
+    assert cancelled.status_code == 200, cancelled.text
+    assert cancelled.json()["state"] == "cancelled_by_customer"
+    assert cancelled.json()["refund_minor"] == 190000
+    assert cancel_goods("after-booking").status_code == 200
+
+
+def test_no_show_correction_reserves_only_delta_during_refund_send(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    client, _, stores = checkout_data
+    order_id, _, amount = pay_mixed_workshop(checkout_data)
+    intent = uuid4().hex
+    engine = database_engine()
+    with Session(engine) as db, db.begin():
+        assert decide_capture(db, order_id, intent, amount, "VND") == "sale"
+        booking = db.scalar(select(Booking).where(Booking.order_id == order_id))
+        assert booking is not None
+        booking_id = booking.id
+        booking.starts_at = database_time(db) - timedelta(minutes=14)
+        booking.ends_at = booking.starts_at + timedelta(minutes=30)
+        booking.net_minor = booking.gross_minor = 5
+        revision = booking.revision
+    path = f"/api/admin/bookings/{booking_id}"
+    payload = {"revision": revision, "reason": "Customer absent"}
+    sent, release = Event(), Event()
+
+    class PendingRefund:
+        def check_charge(self, intent_id: str) -> ChargeSnapshot:
+            return ChargeSnapshot(intent_id, "VND", amount, False, ())
+
+        def submit(self, intent_id: str, amount_minor: int, key: str) -> ProviderRefund:
+            assert amount_minor == 3
+            sent.set()
+            assert release.wait(10)
+            return ProviderRefund(uuid4().hex, key, amount_minor, "pending")
+
+        def refund_event_intent(self, kind: str, object_id: str) -> str:
+            raise AssertionError("No event requested")
+
+    with (
+        TestClient(app, base_url=origin, client=(uuid4().hex, 50000)) as staff,
+        TestClient(app, base_url=origin, client=(uuid4().hex, 50000)) as admin,
+        TestClient(app, base_url=origin, client=(uuid4().hex, 50000)) as other,
+    ):
+        staff_login(staff, stores[0])
+        staff_login(other, stores[1])
+        staff_login(admin, None)
+        assert (
+            other.post(f"{path}/no-show", headers=headers, json=payload).status_code
+            == 404
+        )
+        assert (
+            staff.post(f"{path}/no-show", headers=headers, json=payload).status_code
+            == 409
+        )
+        with Session(engine) as db, db.begin():
+            booking = db.get(Booking, booking_id)
+            assert booking is not None
+            booking.starts_at -= timedelta(minutes=1)
+        assert (
+            staff.post(
+                f"{path}/no-show", headers=headers, json={**payload, "reason": " "}
+            ).status_code
+            == 422
+        )
+        marked = staff.post(f"{path}/no-show", headers=headers, json=payload)
+        assert marked.status_code == 200, marked.text
+        assert marked.json()["refund_minor"] == 3
+        with Session(engine) as db:
+            refund_id = db.scalar(
+                select(Refund.id).where(Refund.booking_id == booking_id)
+            )
+            assert refund_id is not None
+        correction = {"revision": marked.json()["revision"], "reason": "Shop error"}
+        assert (
+            staff.post(f"{path}/correct", headers=headers, json=correction).status_code
+            == 403
+        )
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            in_flight = pool.submit(submit_refund, engine, PendingRefund(), refund_id)
+            try:
+                assert sent.wait(5)
+                result = admin.post(f"{path}/correct", headers=headers, json=correction)
+                assert result.status_code == 200, result.text
+                assert result.json()["refund_minor"] == 2
+            finally:
+                release.set()
+            in_flight.result(timeout=10)
+        assert (
+            staff.post(
+                f"{path}/no-show",
+                headers=headers,
+                json={**payload, "revision": result.json()["revision"]},
+            ).status_code
+            == 409
+        )
+    with Session(engine) as db:
+        amounts = sorted(
+            db.scalars(
+                select(Refund.amount_minor).where(Refund.booking_id == booking_id)
+            )
+        )
+        assert amounts == [2, 3]
+    assert client.get(f"/api/bookings/{booking_id}").json()["state"] == "corrected"
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_last_unsent_store_refunds_freight_with_booking_still_live(
+    checkout_data: tuple[TestClient, str, list[int]], reverse: bool
+) -> None:
+    client, sku, stores = checkout_data
+    order_id = create_paid_split_delivery(client, sku, stores, workshop=True)
+    path = f"/api/orders/{order_id}"
+    order = client.get(path).json()
+    shipments = sorted(
+        order["shipments"], key=lambda shipment: shipment["store_id"], reverse=reverse
+    )
+    revision = order["revision"]
+    for ordinal, shipment in enumerate(shipments):
+        result = client.post(
+            f"{path}/cancel",
+            headers={**headers, "Idempotency-Key": uuid4().hex},
+            json={
+                "revision": revision,
+                "shipment_ids": [shipment["id"]],
+            },
+        )
+        assert result.status_code == 200, result.text
+        assert result.json()["refund_minor"] == (
+            6_500_125 if ordinal == 0 else 6_650_125
+        )
+        revision = result.json()["revision"]
+    with Session(database_engine()) as db:
+        assert (
+            db.scalar(select(Booking.state).where(Booking.order_id == order_id))
+            == "booked"
+        )
+        assert (
+            db.scalar(
+                select(func.count())
+                .select_from(Refund)
+                .where(Refund.order_id == order_id, Refund.includes_delivery_fee)
+            )
+            == 1
+        )
+
+
+@pytest.mark.parametrize(
+    "checkout_data, expected",
+    [("accessory", 201), ("bike", 409)],
+    indirect=["checkout_data"],
+)
+def test_local_pickup_lead_by_goods(
+    checkout_data: tuple[TestClient, str, list[int]], expected: int
+) -> None:
+    client, sku, stores = checkout_data
+    with Session(database_engine()) as db, db.begin():
+        start = database_time(db) + timedelta(hours=2)
+        slot = PickupSlot(
+            store_id=stores[0],
+            starts_at=start,
+            ends_at=start + timedelta(hours=1),
+            capacity=1,
+        )
+        db.add(slot)
+        db.flush()
+        slot_id = slot.id
+    cart = client.get("/api/cart").json()
+    cart = client.put(
+        f"/api/cart/lines/{sku}",
+        headers=headers,
+        json={"revision": cart["revision"], "quantity": 1},
+    ).json()
+    quote = client.post(
+        "/api/quotes",
+        headers=headers,
+        json={
+            "checkout_id": cart["checkout_id"],
+            "revision": cart["revision"],
+            "locale": "vi",
+            "pickup_store_id": stores[0],
+            "pickup_slot_id": slot_id,
+        },
+    )
+    assert quote.status_code == expected, quote.text
+    if expected == 201:
+        paid = client.post(
+            "/api/orders",
+            headers={**headers, "Idempotency-Key": "near-slot"},
+            json={
+                "checkout_id": cart["checkout_id"],
+                "revision": cart["revision"],
+                "quote_id": quote.json()["quote_id"],
+                "email": "pickup@example.test",
+                "name": "Buyer",
+                "phone": "000123",
+            },
+        )
+        assert paid.status_code == 201, paid.text
+        order_id = UUID(paid.json()["order_id"])
+        make_overdue(order_id)
+        with Session(database_engine()) as db, db.begin():
+            assert (
+                decide_capture(
+                    db, order_id, uuid4().hex, quote.json()["total_minor"], "VND"
+                )
+                == "sale"
+            )
+
+
+@pytest.mark.parametrize(
+    "checkout_data, recorded_fitted, issue, expected",
+    [
+        ("accessory", False, "change_of_mind", 201),
+        ("accessory", True, "change_of_mind", 409),
+        ("accessory", True, "faulty", 201),
+        ("accessory", True, "wrong", 201),
+        ("accessory", True, "wrong_fit", 201),
+        ("bike", True, "change_of_mind", 201),
+        ("part", True, "change_of_mind", 201),
+    ],
+    indirect=["checkout_data"],
+)
+def test_return_uses_recorded_fitting(
+    checkout_data: tuple[TestClient, str, list[int]],
+    recorded_fitted: bool,
+    issue: str,
+    expected: int,
+) -> None:
+    client, sku, _ = checkout_data
+    with Session(database_engine()) as db:
+        kind = db.scalar(select(Product.kind).where(Product.slug == sku))
+    order_id, _, amount = pay_mixed_workshop(
+        checkout_data, accessory=kind == "accessory"
+    )
+    with Session(database_engine()) as db, db.begin():
+        assert decide_capture(db, order_id, uuid4().hex, amount, "VND") == "sale"
+        booking = db.scalar(select(Booking).where(Booking.order_id == order_id))
+        assert booking is not None
+        booking_id = booking.id
+    path = f"/api/orders/{order_id}"
+    staff_path = f"/api/admin/bookings/{booking_id}"
+    unit_id = client.get(path).json()["units"][0]["id"]
+    with TestClient(app, base_url=origin, client=(uuid4().hex, 50000)) as admin:
+        staff_login(admin, None)
+        booking_data = client.get(f"/api/bookings/{booking_id}").json()
+        checked_in = admin.post(
+            f"{staff_path}/check-in",
+            headers=headers,
+            json={
+                "revision": booking_data["revision"],
+            },
+        )
+        assert checked_in.status_code == 200, checked_in.text
+        completed = admin.post(
+            f"{staff_path}/complete",
+            headers=headers,
+            json={
+                "revision": checked_in.json()["revision"],
+                "fitted_unit_ids": [unit_id] if recorded_fitted else [],
+            },
+        )
+        assert completed.status_code == 200, completed.text
+        assert (
+            admin.post(
+                f"/api/admin/orders/{order_id}/collect", headers=headers
+            ).status_code
+            == 200
+        )
+
+    claim = client.post(
+        f"{path}/returns",
+        headers={**headers, "Idempotency-Key": issue},
+        json={"unit_ids": [unit_id], "reason": "Customer report", "issue": issue},
+    )
+    assert claim.status_code == expected, claim.text
+    if expected == 409:
+        assert claim.json()["detail"]["code"] == "fitted_change_of_mind_unavailable"
+
+
+def test_guest_preview_and_workshop_availability_follow_store_calendar(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    client, _, stores = checkout_data
+    services = client.get("/api/services").json()
+    assert len(services["services"]) == 5
+    assert services["fitted_return_terms"]["revision"] == 1
+    with Session(database_engine()) as db:
+        today = database_time(db).astimezone(local_time).date()
+        day = max(
+            today, db.scalar(select(func.max(WorkshopDay.day))) or today
+        ) + timedelta(days=3)
+    admin_path = f"/api/admin/workshop/days/{stores[0]}/{day}"
+    calendar = {"revision": 0, "intervals": [[480, 540]]}
+    with (
+        TestClient(app, base_url=origin, client=(uuid4().hex, 50000)) as admin,
+        TestClient(app, base_url=origin, client=(uuid4().hex, 50000)) as staff,
+    ):
+        staff_login(admin, None)
+        staff_login(staff, stores[1])
+        assert staff.put(admin_path, headers=headers, json=calendar).status_code == 403
+        created = admin.put(admin_path, headers=headers, json=calendar)
+        assert created.status_code == 200, created.text
+        assert admin.put(admin_path, headers=headers, json=calendar).status_code == 409
+
+    def availability(store_id: int) -> Any:
+        return client.get(
+            "/api/workshop/availability",
+            params={
+                "store_id": store_id,
+                "day": day.isoformat(),
+                "service": "quick-check",
+            },
+        ).json()
+
+    starts = availability(stores[0])["starts_at"]
+    assert len(starts) == 3
+    assert availability(stores[1])["starts_at"] == []
+    cart = client.get("/api/cart").json()
+    edited = client.post(
+        "/api/cart/services",
+        headers=headers,
+        json={
+            "revision": cart["revision"],
+            "service": "quick-check",
+            "store_id": stores[0],
+            "starts_at": starts[0],
+        },
+    )
+    assert edited.status_code == 201, edited.text
+    body = {
+        "checkout_id": cart["checkout_id"],
+        "revision": edited.json()["revision"],
+        "locale": "vi",
+    }
+    with TestClient(app, base_url=origin) as stranger:
+        denied = stranger.post("/api/quotes/preview", headers=headers, json=body)
+        assert denied.status_code == 404
+        assert "set-cookie" not in denied.headers
+    stale = client.post(
+        "/api/quotes/preview",
+        headers=headers,
+        json={**body, "revision": cart["revision"]},
+    )
+    assert stale.status_code == 409
+    with Session(database_engine()) as db:
+
+        def quote_count() -> int:
+            return (
+                db.scalar(
+                    select(func.count())
+                    .select_from(Quote)
+                    .where(Quote.checkout_id == UUID(cart["checkout_id"]))
+                )
+                or 0
+            )
+
+        assert quote_count() == 0
+        preview = client.post("/api/quotes/preview", headers=headers, json=body)
+        assert preview.status_code == 200, preview.text
+        assert "quote_id" not in preview.json()
+        assert preview.json()["discount_applies_to"] == "goods"
+        assert preview.json()["total_minor"] == 190_000
+        assert quote_count() == 0
+    quote = client.post("/api/quotes", headers=headers, json=body)
+    assert quote.status_code == 201, quote.text
+    paid = client.post(
+        "/api/orders",
+        headers={**headers, "Idempotency-Key": "calendar-hold"},
+        json={
+            **body,
+            "quote_id": quote.json()["quote_id"],
+            "email": "pickup@example.test",
+            "name": "Buyer",
+            "phone": "000123",
+        },
+    )
+    assert paid.status_code == 201, paid.text
+    assert availability(stores[0])["starts_at"] == [starts[-1]]
+    assert availability(stores[1])["starts_at"] == []

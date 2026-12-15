@@ -8,6 +8,7 @@ from fastapi import FastAPI
 from tori.admin import router as admin_router
 from tori.aftercare import router as aftercare_router
 from tori.auth import router as auth_router
+from tori.booking_api import router as booking_router
 from tori.catalogue import router as catalogue_router
 from tori.checkout import router as checkout_router
 from tori.db import database_engine
@@ -47,6 +48,7 @@ app.include_router(fulfilment_router, prefix="/api")
 app.include_router(pricing_router, prefix="/api")
 app.include_router(payments_router, prefix="/api")
 app.include_router(aftercare_router, prefix="/api")
+app.include_router(booking_router, prefix="/api")
 
 
 @app.get("/api/health")

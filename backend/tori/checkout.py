@@ -1,7 +1,7 @@
 import secrets
 from datetime import date, datetime, timedelta
 from typing import Annotated, Literal
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Request, Response
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -21,6 +21,7 @@ from tori.discounts import (
 from tori.models import (
     Cart,
     CartLine,
+    CartService,
     Checkout,
     DeliveryCoverage,
     DeliveryLocality,
@@ -30,6 +31,7 @@ from tori.models import (
     PickupSlot,
     Product,
     Quote,
+    Service,
     ShippingWeightBand,
     Store,
     User,
@@ -37,6 +39,21 @@ from tori.models import (
 )
 from tori.models import Session as LoginSession
 from tori.rates import charge_minor, database_time, latest_rate, local_time
+from tori.workshop import (
+    CartServiceView,
+    FittedReturnTerms,
+    ServiceOffer,
+    ServiceSelection,
+    day_key,
+    earliest_pickup,
+    fits,
+    load_days,
+    no_show_fee,
+    on_grid,
+    pinned_fit_valid,
+    services_by_code,
+    slot_available,
+)
 
 router = APIRouter()
 guest_cookie = "__Host-tori-guest"
@@ -58,6 +75,7 @@ class CartItem(BaseModel):
     variant_revision: int
     variant_id: int = 0
     weight_grams: int | None = None
+    includes_bike: bool = True
     stock: list[StoreStock]
 
 
@@ -66,6 +84,7 @@ class CartView(BaseModel):
     revision: int
     server_time: datetime
     lines: list[CartItem]
+    services: list[CartServiceView] = Field(default_factory=list)
 
 
 class CartRevision(BaseModel):
@@ -102,8 +121,13 @@ class QuoteRequest(CartRevision):
             if self.delivery_locality is None and self.delivery_address is None:
                 return self
         elif (
-            self.delivery_locality
-            and self.delivery_address
+            (
+                self.delivery_locality
+                and self.delivery_address
+                and self.pickup_slot_id is None
+            )
+            or self.delivery_locality is None
+            and self.delivery_address is None
             and self.pickup_slot_id is None
         ):
             return self
@@ -133,12 +157,10 @@ class WeightBandView(BaseModel):
     revision: int
 
 
-class QuoteView(BaseModel):
-    quote_id: UUID
+class CheckoutOffer(BaseModel):
     checkout_id: UUID
     cart_revision: int
     server_time: datetime
-    expires_at: datetime
     currency: Literal["VND", "USD"]
     rate_id: int | None
     rate_stale: bool
@@ -154,6 +176,19 @@ class QuoteView(BaseModel):
     transfer_days: tuple[int, int] | None
     allocations: list[Allocation]
     total_minor: int
+    services: list[ServiceOffer] = Field(default_factory=list)
+    discount_applies_to: Literal["goods"] = "goods"
+    fulfilment: Literal["pickup", "delivery", "service"] | None = None
+
+
+class QuoteView(CheckoutOffer):
+    quote_id: UUID
+    expires_at: datetime
+
+
+class PreviewView(CheckoutOffer):
+    first_pickup_slot_id: int | None = None
+    pickup_earliest_at: datetime | None = None
 
 
 Sku = Annotated[str, Path(min_length=1, max_length=128)]
@@ -197,7 +232,9 @@ def lock_guest(request: Request, db: Database) -> GuestSession | None:
     )
 
 
-def active_checkout(request: Request, response: Response, db: Database) -> Checkout:
+def active_checkout(
+    request: Request, response: Response, db: Database, *, create: bool = True
+) -> Checkout:
     response.headers["Cache-Control"] = "no-store"
     user = lock_login_user(request, db)
     if user is not None and user.role != "customer":
@@ -205,6 +242,8 @@ def active_checkout(request: Request, response: Response, db: Database) -> Check
     guest = lock_guest(request, db)
 
     if user is None and guest is None:
+        if not create:
+            raise HTTPException(404, detail={"code": "checkout_not_found"})
         guest_token = secrets.token_urlsafe(32)
         guest = GuestSession(
             token_hash=token_hash(guest_token),
@@ -238,6 +277,8 @@ def active_checkout(request: Request, response: Response, db: Database) -> Check
     member_checkout = next((row for row in checkouts if row.user_id is not None), None)
 
     if user is not None and guest_checkout is not None:
+        if not create:
+            return guest_checkout
         if member_checkout is not None:
             member_checkout.is_current = False
             db.flush()
@@ -249,6 +290,8 @@ def active_checkout(request: Request, response: Response, db: Database) -> Check
     if checkout is not None:
         return checkout
 
+    if not create:
+        raise HTTPException(404, detail={"code": "checkout_not_found"})
     checkout = Checkout(
         user_id=user.id if user is not None else None,
         guest_id=guest.id if user is None and guest is not None else None,
@@ -293,6 +336,7 @@ def cart_view(db: Database, cart: Cart) -> CartView:
                 variant_revision=variant.revision,
                 variant_id=variant.id,
                 weight_grams=variant.weight_grams,
+                includes_bike=product.kind == "bike",
                 stock=[],
             )
         if stock is not None:
@@ -313,6 +357,21 @@ def cart_view(db: Database, cart: Cart) -> CartView:
         revision=cart.revision,
         server_time=database_time(db),
         lines=list(items.values()),
+        services=[
+            CartServiceView(
+                id=line.id,
+                service=line.service_code,
+                store_id=line.store_id,
+                starts_at=line.starts_at,
+                goods_skus=line.goods_skus,
+                fit_pin=line.fit_pin,
+            )
+            for line in db.scalars(
+                select(CartService)
+                .where(CartService.checkout_id == cart.checkout_id)
+                .order_by(CartService.id)
+            )
+        ],
     )
 
 
@@ -396,44 +455,207 @@ def delete_line(
     return edit_line(sku, revision, 0, request, response, db)
 
 
+class ServiceEdit(ServiceSelection, CartRevision):
+    pass
+
+
+def edit_service(
+    db: Database,
+    request: Request,
+    response: Response,
+    revision: int,
+    service_id: UUID | None,
+    data: ServiceEdit | None,
+) -> CartView:
+    with db.begin():
+        cart = locked_cart(db, active_checkout(request, response, db))
+        check_revision(cart, revision)
+        row = db.get(CartService, service_id) if service_id else None
+        if service_id is not None and (
+            row is None or row.checkout_id != cart.checkout_id
+        ):
+            raise HTTPException(404, detail={"code": "cart_service_not_found"})
+        if data is None:
+            assert row is not None
+            db.delete(row)
+        else:
+            service = db.get(Service, data.service)
+            if (
+                service is None
+                or service.assessment
+                or db.get(Store, data.store_id) is None
+            ):
+                raise HTTPException(422, detail={"code": "invalid_service_or_store"})
+            if (
+                not on_grid(data.starts_at)
+                or data.starts_at <= database_time(db)
+                or any(not sku or len(sku) > 128 for sku in data.goods_skus)
+                or len(set(data.goods_skus)) != len(data.goods_skus)
+                or (data.fit_pin is not None and not data.goods_skus)
+            ):
+                raise HTTPException(422, detail={"code": "invalid_service_selection"})
+            if row is None:
+                count = db.scalar(
+                    select(func.count())
+                    .select_from(CartService)
+                    .where(CartService.checkout_id == cart.checkout_id)
+                )
+                if count is not None and count >= 100:
+                    raise conflict("too_many_services")
+                row = CartService(id=uuid4(), checkout_id=cart.checkout_id)
+                db.add(row)
+            row.service_code = data.service
+            row.store_id = data.store_id
+            row.starts_at = data.starts_at
+            row.goods_skus = sorted(data.goods_skus)
+            row.fit_pin = data.fit_pin
+        cart.revision += 1
+        db.flush()
+        return cart_view(db, cart)
+
+
+@router.post("/cart/services", status_code=201, dependencies=[Depends(require_origin)])
+def add_cart_service(
+    data: ServiceEdit, request: Request, response: Response, db: Database
+) -> CartView:
+    return edit_service(db, request, response, data.revision, None, data)
+
+
+@router.put("/cart/services/{service_id}", dependencies=[Depends(require_origin)])
+def update_cart_service(
+    service_id: UUID,
+    data: ServiceEdit,
+    request: Request,
+    response: Response,
+    db: Database,
+) -> CartView:
+    return edit_service(db, request, response, data.revision, service_id, data)
+
+
+@router.delete("/cart/services/{service_id}", dependencies=[Depends(require_origin)])
+def remove_cart_service(
+    service_id: UUID,
+    data: CartRevision,
+    request: Request,
+    response: Response,
+    db: Database,
+) -> CartView:
+    return edit_service(db, request, response, data.revision, service_id, None)
+
+
+def project_checkout(
+    data: QuoteRequest,
+    request: Request,
+    response: Response,
+    db: Database,
+    *,
+    preview: bool,
+) -> tuple[Checkout, CartView, CheckoutOffer, PickupSlot | None, datetime | None]:
+    checkout = active_checkout(request, response, db, create=not preview)
+    if checkout.id != data.checkout_id:
+        raise HTTPException(404, detail={"code": "checkout_not_found"})
+    cart = locked_cart(db, checkout)
+    check_revision(cart, data.revision)
+    snapshot = cart_view(db, cart)
+    now = snapshot.server_time
+    rate = quote_rate(db, data.locale, now)
+    services = service_offers(db, snapshot, data, rate)
+    keys = {day_key(service.store_id, service.starts_at) for service in services}
+    if any(
+        service.fit_pin is not None and not pinned_fit_valid(db, service.fit_pin)
+        for service in services
+    ):
+        raise conflict("workshop_fit_unavailable", revision=cart.revision)
+    if services and not fits(db, load_days(db, keys), services, now):
+        raise conflict("workshop_unavailable", revision=cart.revision)
+    offer = quote_view(
+        data,
+        snapshot,
+        rate,
+        delivery_routes(db, data.delivery_locality),
+        shipping_bands(db, data.delivery_locality),
+        load_discounts(db, data.discount_codes),
+        now,
+        services,
+    )
+    slot = None
+    earliest = None
+    if data.pickup_store_id is not None:
+        if db.get(Store, data.pickup_store_id) is None:
+            raise HTTPException(422, detail={"code": "unknown_store"})
+        if offer.transfer_days is None:
+            earliest = earliest_pickup(
+                now,
+                now,
+                any(item.includes_bike for item in snapshot.lines),
+                [service.ends_at for service in services if service.goods_skus],
+            )
+            if data.pickup_slot_id is not None:
+                slot = db.get(PickupSlot, data.pickup_slot_id)
+                if slot is None or not slot_available(
+                    db, slot, now, earliest, data.pickup_store_id
+                ):
+                    raise conflict("slot_unavailable", revision=cart.revision)
+    return checkout, snapshot, offer, slot, earliest
+
+
+@router.post("/quotes/preview", dependencies=[Depends(require_origin)])
+def preview_quote(
+    data: QuoteRequest, request: Request, response: Response, db: Database
+) -> PreviewView:
+    with db.begin():
+        _, snapshot, offer, _, earliest = project_checkout(
+            data, request, response, db, preview=True
+        )
+        first_slot = None
+        if earliest is not None:
+            now = snapshot.server_time
+            slots = db.scalars(
+                select(PickupSlot)
+                .where(
+                    PickupSlot.store_id == data.pickup_store_id,
+                    PickupSlot.starts_at >= earliest,
+                    PickupSlot.starts_at > now,
+                    ~PickupSlot.closed,
+                    PickupSlot.capacity > 0,
+                )
+                .order_by(PickupSlot.starts_at, PickupSlot.id)
+            )
+            first_slot = next(
+                (
+                    slot.id
+                    for slot in slots
+                    if slot_available(db, slot, now, earliest, data.pickup_store_id)
+                ),
+                None,
+            )
+        return PreviewView(
+            **offer.model_dump(),
+            first_pickup_slot_id=first_slot,
+            pickup_earliest_at=earliest,
+        )
+
+
 @router.post("/quotes", status_code=201, dependencies=[Depends(require_origin)])
 def create_quote(
     data: QuoteRequest, request: Request, response: Response, db: Database
 ) -> QuoteView:
     with db.begin():
-        checkout = active_checkout(request, response, db)
-        if checkout.id != data.checkout_id:
-            raise HTTPException(404, detail={"code": "checkout_not_found"})
-        cart = locked_cart(db, checkout)
-        check_revision(cart, data.revision)
-        routes = delivery_routes(db, data.delivery_locality)
-        bands = shipping_bands(db, data.delivery_locality)
-        discounts = load_discounts(db, data.discount_codes)
-        snapshot = cart_view(db, cart)
-        now = snapshot.server_time
-        rate = quote_rate(db, data.locale, now)
+        checkout, snapshot, offer, slot, _ = project_checkout(
+            data, request, response, db, preview=False
+        )
         quote = Quote(
-            checkout_id=cart.checkout_id,
-            cart_revision=cart.revision,
-            rate_id=rate.id if rate is not None else None,
-            expires_at=now + timedelta(minutes=10),
+            checkout_id=snapshot.checkout_id,
+            cart_revision=snapshot.revision,
+            rate_id=offer.rate_id,
+            expires_at=snapshot.server_time + timedelta(minutes=10),
             snapshot={},
         )
         db.add(quote)
         db.flush()
-        view = quote_view(data, snapshot, quote, rate, routes, bands, discounts, now)
-        slot = None
-        if data.pickup_slot_id is not None:
-            slot = db.get(PickupSlot, data.pickup_slot_id)
-            if slot is None or slot.store_id != data.pickup_store_id or slot.closed:
-                raise conflict("slot_unavailable", revision=cart.revision)
-            if slot.starts_at < now + timedelta(days=1):
-                raise conflict("slot_unavailable", revision=cart.revision)
-        if (
-            data.pickup_store_id is not None
-            and db.get(Store, data.pickup_store_id) is None
-        ):
-            raise HTTPException(422, detail={"code": "unknown_store"})
+        view = QuoteView(
+            **offer.model_dump(), quote_id=quote.id, expires_at=quote.expires_at
+        )
         quote.snapshot = {
             "principal": str(checkout.user_id or checkout.guest_id),
             "request": data.model_dump(mode="json"),
@@ -500,18 +722,81 @@ def promised_date(today: date, coverage: DeliveryCoverage) -> date:
     return earliest + timedelta(days=offset)
 
 
+def service_offers(
+    db: Database,
+    cart: CartView,
+    data: QuoteRequest,
+    rate: ExchangeRate | None,
+    *,
+    lock: bool = False,
+) -> list[ServiceOffer]:
+    services = services_by_code(db, {row.service for row in cart.services}, lock=lock)
+    workshop_skus = {sku for row in cart.services for sku in row.goods_skus}
+    accessory_skus = set()
+    if workshop_skus:
+        accessory_skus = set(
+            db.scalars(
+                select(Variant.sku)
+                .join(Product, Product.id == Variant.product_id)
+                .where(
+                    Variant.id.in_(
+                        item.variant_id
+                        for item in cart.lines
+                        if item.sku in workshop_skus
+                    ),
+                    Product.kind == "accessory",
+                )
+            )
+        )
+    offers = []
+    for row in cart.services:
+        service = services.get(row.service)
+        if service is None or service.assessment:
+            raise conflict("service_unavailable", revision=cart.revision)
+        gross = charge_minor(service.price_vnd, rate)
+        fee = no_show_fee(gross)
+        offers.append(
+            ServiceOffer(
+                **row.model_dump(),
+                service_revision=service.revision,
+                name=service.name_vi if data.locale == "vi" else service.name_en,
+                ends_at=row.starts_at + timedelta(minutes=service.minutes),
+                gross_minor=gross,
+                net_minor=gross,
+                no_show_fee_minor=fee,
+                no_show_refund_minor=gross - fee,
+                fitted_return_terms=(
+                    FittedReturnTerms()
+                    if accessory_skus.intersection(row.goods_skus)
+                    else None
+                ),
+            )
+        )
+    return offers
+
+
 def quote_view(
     data: QuoteRequest,
     cart: CartView,
-    quote: Quote,
     rate: ExchangeRate | None,
     routes: list[DeliveryCoverage],
     bands: list[ShippingWeightBand],
     discounts: DiscountTerms,
     now: datetime,
-) -> QuoteView:
-    if not cart.lines:
+    services: list[ServiceOffer],
+) -> CheckoutOffer:
+    if not cart.lines and not services:
         raise conflict("cart_empty", revision=cart.revision)
+    physical_destination = (
+        data.pickup_store_id is not None or data.delivery_locality is not None
+    )
+    if bool(cart.lines) != physical_destination:
+        raise conflict(
+            "physical_destination_required"
+            if cart.lines
+            else "physical_destination_unused",
+            revision=cart.revision,
+        )
     today = now.astimezone(local_time).date()
     preferred_stores = None
     if data.delivery_locality is not None:
@@ -572,6 +857,17 @@ def quote_view(
                 remaining -= quantity
         if remaining:
             raise conflict("stock_unavailable", sku=item.sku, revision=cart.revision)
+    for service in services:
+        for sku in service.goods_skus:
+            matching = [line for line in allocations if line.sku == sku]
+            if (
+                not matching
+                or any(line.store_id != service.store_id for line in matching)
+                or data.pickup_store_id not in (None, service.store_id)
+            ):
+                raise conflict(
+                    "workshop_goods_unavailable", sku=sku, revision=cart.revision
+                )
     origins = {item.store_id for item in allocations}
     selected_routes = [
         DeliveryRoute(
@@ -616,18 +912,18 @@ def quote_view(
     for allocation, (base, extra) in zip(allocations, shares, strict=True):
         allocation.unit_discount_minor = base
         allocation.extra_discount_units = extra
-    total = gross_minor - saving + fee_minor
+    total = gross_minor - saving + fee_minor + sum(row.net_minor for row in services)
     check_charge(
         total,
         "USD" if data.locale == "en" else "VND",
-        len(positive_lines(allocations)) + int(fee_minor > 0),
+        len(positive_lines(allocations))
+        + int(fee_minor > 0)
+        + sum(row.net_minor > 0 for row in services),
     )
-    return QuoteView(
-        quote_id=quote.id,
+    return CheckoutOffer(
         checkout_id=data.checkout_id,
         cart_revision=cart.revision,
         server_time=now,
-        expires_at=quote.expires_at,
         currency="USD" if data.locale == "en" else "VND",
         rate_id=rate.id if rate is not None else None,
         rate_stale=rate is not None and rate.effective_on < today,
@@ -643,6 +939,12 @@ def quote_view(
         discount_minor=saving,
         discounts=applied,
         total_minor=total,
+        services=services,
+        fulfilment="pickup"
+        if data.pickup_store_id is not None
+        else "delivery"
+        if physical_destination
+        else "service",
     )
 
 
