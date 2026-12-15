@@ -8,10 +8,14 @@ export function BirdControls({ locale }: { locale: Locale }) {
   const vi = locale === "vi";
   const layer = useRef<HTMLDivElement>(null);
   const [on, setOn] = useState(() => localStorage.getItem("tori-pointer") !== "off");
+  const enabled = useRef(on);
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
     localStorage.setItem("tori-pointer", on ? "on" : "off");
+  }, [on]);
+
+  useEffect(() => {
     let dispose: (() => void) | undefined;
     let cancelled = false;
     const frame = requestAnimationFrame(() => {
@@ -19,7 +23,7 @@ export function BirdControls({ locale }: { locale: Locale }) {
       if (!timerLayer) return;
       void import("./bird-motion").then(({ installBird }) => {
         if (cancelled) return;
-        dispose = installBird(timerLayer, matchMedia(mediaQuery), on, setReady);
+        dispose = installBird(timerLayer, matchMedia(mediaQuery), () => enabled.current, setReady);
       }).catch(() => setReady(false));
     });
     return () => {
@@ -27,10 +31,10 @@ export function BirdControls({ locale }: { locale: Locale }) {
       cancelAnimationFrame(frame);
       dispose?.();
     };
-  }, [on]);
+  }, []);
 
   return <>
-    {ready && <button className="bird-toggle" type="button" aria-pressed={on} onClick={() => setOn(!on)}>
+    {ready && <button className="bird-toggle" type="button" aria-pressed={on} onClick={() => { enabled.current = !on; setOn(!on); }}>
       {vi ? "Con trỏ Tori" : "Tori pointer"}
     </button>}
     <button className="chat-button" type="button" aria-label={vi ? "Trò chuyện với Tori" : "Chat with Tori"}>

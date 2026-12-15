@@ -83,7 +83,7 @@ function painter(svg: SVGSVGElement, probe: SVGPathElement) {
   };
 }
 
-export function installBird(layer: HTMLDivElement, eligible: MediaQueryList, on: boolean, ready: (value: boolean) => void) {
+export function installBird(layer: HTMLDivElement, eligible: MediaQueryList, isEnabled: () => boolean, ready: (value: boolean) => void) {
   const dot = layer.querySelector<HTMLElement>(".pointer-dot")!;
   const outline = layer.querySelector<HTMLElement>(".pointer-outline")!;
   const bird = layer.querySelector<HTMLElement>(".pointer-bird")!;
@@ -128,7 +128,7 @@ export function installBird(layer: HTMLDivElement, eligible: MediaQueryList, on:
   function animate(now: number) {
     try {
       const hit = document.elementFromPoint(x, y);
-      if (!hit || hit.closest(`${editable}, iframe`)) {
+      if (!isEnabled() || !hit || hit.closest(`${editable}, iframe`)) {
         reset();
         return;
       }
@@ -165,7 +165,7 @@ export function installBird(layer: HTMLDivElement, eligible: MediaQueryList, on:
 
   function move(event: PointerEvent) {
     try {
-      if (!on || !eligible.matches || event.pointerType !== "mouse") {
+      if (!isEnabled() || !eligible.matches || event.pointerType !== "mouse") {
         reset();
         return;
       }

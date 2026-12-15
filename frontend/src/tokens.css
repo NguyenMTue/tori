@@ -3,7 +3,7 @@
 @import "@fontsource/be-vietnam-pro/600.css";
 @import "@fontsource/be-vietnam-pro/700.css";
 
-:root, .admin-shell[data-admin-theme="light"] {
+:root {
   color-scheme: light;
   --surface: #f6f8f9;
   --text: #20282d;
@@ -18,7 +18,7 @@
   --radius: 1rem;
 }
 
-:root[data-theme="dark"], .admin-shell[data-admin-theme="dark"] {
+:root[data-theme="dark"] {
   color-scheme: dark;
   --surface: #171c20;
   --text: #f5f8f9;

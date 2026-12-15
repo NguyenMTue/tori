@@ -3,6 +3,9 @@ import { defineConfig } from "vite";
 
 export default defineConfig({
   plugins: [react()],
+  build: {
+    assetsInlineLimit: (filePath) => /\.woff2?$/.test(filePath) ? false : undefined,
+  },
   server: {
     proxy: { "/api": "http://127.0.0.1:8000" },
   },

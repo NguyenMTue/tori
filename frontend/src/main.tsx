@@ -12,6 +12,7 @@ import { BirdControls } from "./bird-controls";
 import { BrandLink } from "./bird-mark";
 import { SiteFooter } from "./site-footer";
 import { ComingSoon, ShopMenu, comingSoon } from "./shop-menu";
+import { useTheme } from "./use-theme";
 import "./tokens.css";
 
 const messages = {
@@ -295,7 +296,7 @@ function App() {
   const [locale, setLocale] = useState<Locale>(
     () => localStorage.getItem("tori-locale") === "en" ? "en" : "vi",
   );
-  const [dark, setDark] = useState(() => localStorage.getItem("tori-theme") === "dark");
+  const { dark, setDark } = useTheme(!!admin);
   const currency = locale === "vi" ? "VND" : "USD";
   const copy = messages[locale];
 
@@ -303,12 +304,7 @@ function App() {
     document.documentElement.lang = locale;
     localStorage.setItem("tori-locale", locale);
   }, [locale]);
-  useEffect(() => {
-    document.documentElement.dataset.theme = dark ? "dark" : "light";
-    localStorage.setItem("tori-theme", dark ? "dark" : "light");
-  }, [dark]);
-
-  if (admin) return <Admin locale={locale} />;
+  if (admin) return <Admin locale={locale} dark={dark} setDark={setDark} />;
 
   return (
     <>

@@ -129,9 +129,8 @@ function ProductEditor({ locale, role }: { locale: Locale; role: string }) {
   </>;
 }
 
-export function Admin({ locale }: { locale: Locale }) {
+export function Admin({ locale, dark, setDark }: { locale: Locale; dark: boolean; setDark: (dark: boolean) => void }) {
   const vi = locale === "vi";
-  const [light, setLight] = useState(() => localStorage.getItem("tori-admin-theme") !== "dark");
   const [profile, setProfile] = useState<Profile | null>();
   const [error, setError] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -146,7 +145,6 @@ export function Admin({ locale }: { locale: Locale }) {
     });
     return () => controller.abort();
   }, []);
-  useEffect(() => localStorage.setItem("tori-admin-theme", light ? "light" : "dark"), [light]);
 
   async function signIn(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -178,7 +176,7 @@ export function Admin({ locale }: { locale: Locale }) {
   }
 
   const allowed = profile?.role === "admin" || profile?.role === "staff";
-  return <div className="admin-shell" data-admin-theme={light ? "light" : "dark"}>
+  return <div className="admin-shell" data-admin-theme={dark ? "dark" : "light"}>
     <aside className="admin-sidebar">
       <BrandLink to="/admin" />
       <nav aria-label={vi ? "Quản trị" : "Administration"}>
@@ -186,7 +184,7 @@ export function Admin({ locale }: { locale: Locale }) {
         <Link to="/">{vi ? "Cửa hàng" : "View shop"} ↗</Link>
       </nav>
       <div className="admin-appearance">
-        <button aria-pressed={!light} onClick={() => setLight(!light)}>{vi ? "Giao diện tối" : "Dark theme"}</button>
+        <button aria-pressed={dark} onClick={() => setDark(!dark)}>{vi ? "Giao diện tối" : "Dark theme"}</button>
         <BirdControls locale={locale} />
       </div>
     </aside>
