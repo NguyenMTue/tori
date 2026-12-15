@@ -7,6 +7,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
 from threading import Barrier
 from typing import Any
 from uuid import UUID, uuid4
@@ -64,6 +65,7 @@ from tori.payments import (
     verify_test_event,
 )
 from tori.rates import RateObservation, database_time, local_time, refresh_rate
+from tori.real_catalogue import seed_real_catalogue
 from tori.refunds import ChargeSnapshot, ProviderRefund, submit_refund
 
 pytestmark = pytest.mark.skipif(
@@ -2082,3 +2084,86 @@ def test_delivery_uses_frozen_weight_band_and_missing_weight_is_pickup_only(
         "/api/quotes", headers=headers, json={**quote, "pickup_store_id": stores[0]}
     )
     assert pickup.status_code == 201 and pickup.json()["fee_minor"] == 0
+
+
+def test_imported_delivery_weights_and_manual_weight_survive_rerun(
+    checkout_data: tuple[TestClient, str, list[int]], tmp_path: Path
+) -> None:
+    _, locality, stores = checkout_data
+    snapshot = tmp_path / "catalogue.json"
+    source = {
+        "url": "https://supplier.example.test/sensor",
+        "accessed_on": "2026-12-15",
+    }
+    item = {
+        "department": "electronics",
+        "brand": "Test",
+        "name": "Sensor",
+        "category": "sensor",
+        "description": {"vi": "Cảm biến.", "en": "Sensor."},
+        "colors": None,
+        "sizes": None,
+        "specs": None,
+        "price": {"vnd": 100_000},
+        "official_logo": None,
+        "missing": ["official_logo"],
+        "sources": {"identity": source, "weight": source},
+    }
+    known, unknown = f"{locality}-known", f"{locality}-unknown"
+    snapshot.write_text(
+        json.dumps(
+            [
+                {**item, "id": known, "weight": {"kg": 0.007}},
+                {**item, "id": unknown, "weight": {"g": 7, "qualifier": "from"}},
+            ]
+        )
+    )
+    known_sku = f"TORI-{known.upper()}-1"
+    unknown_sku = f"TORI-{unknown.upper()}-1"
+    with Session(database_engine()) as db, db.begin():
+        db.add(DeliveryLocality(code=locality))
+        db.flush()
+        db.add(DeliveryCoverage(locality=locality, store_id=stores[0], lead_days=1))
+        db.add(
+            ShippingWeightBand(locality=locality, max_weight_grams=100, fee_vnd=20_000)
+        )
+        assert seed_real_catalogue(db, snapshot) == 2
+
+    def quote_delivery(sku: str) -> Any:
+        with TestClient(app, base_url=origin) as guest:
+            cart = guest.get("/api/cart").json()
+            updated = guest.put(
+                f"/api/cart/lines/{sku}",
+                headers=headers,
+                json={"revision": cart["revision"], "quantity": 1},
+            )
+            assert updated.status_code == 200
+            return guest.post(
+                "/api/quotes",
+                headers=headers,
+                json={
+                    "checkout_id": cart["checkout_id"],
+                    "revision": updated.json()["revision"],
+                    "locale": "vi",
+                    "delivery_locality": locality,
+                    "delivery_address": "Example address",
+                },
+            )
+
+    delivery = quote_delivery(known_sku)
+    assert delivery.status_code == 201
+    assert delivery.json()["shipping_weight_grams"] == 7
+    unavailable = quote_delivery(unknown_sku)
+    assert unavailable.status_code == 409
+    assert unavailable.json()["detail"]["code"] == "delivery_weight_missing"
+
+    for previous, expected in ((None, 7), (12, 12)):
+        with Session(database_engine()) as db, db.begin():
+            variant = db.scalar(select(Variant).where(Variant.sku == known_sku))
+            assert variant is not None
+            variant.weight_grams = previous
+            db.flush()
+            assert seed_real_catalogue(db, snapshot) == 0
+        delivery = quote_delivery(known_sku)
+        assert delivery.status_code == 201
+        assert delivery.json()["shipping_weight_grams"] == expected

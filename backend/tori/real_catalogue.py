@@ -1,12 +1,14 @@
 """Import the dated real catalogue snapshot into the shop."""
 
 import argparse
+from datetime import date
+from decimal import Decimal
 from itertools import product as combinations
 from pathlib import Path
 from typing import Annotated
 
 from pydantic import BaseModel, Field, JsonValue, StringConstraints, TypeAdapter
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -51,6 +53,37 @@ class Item(BaseModel):
     missing: list[str]
 
 
+def sourced_weight_grams(item: Item, record: dict[str, JsonValue]) -> int | None:
+    # An exact product-level mass applies to the single, unoptioned add-on.
+    if item.department == "bikes" or isinstance(item.sizes, list) or item.colors:
+        return None
+    sources = record.get("sources")
+    weight = record.get("weight")
+    if "weight" in item.missing or not isinstance(sources, dict):
+        return None
+    source = sources.get("weight")
+    if not isinstance(source, dict) or source != sources.get("identity"):
+        return None
+    url, accessed = source.get("url"), source.get("accessed_on")
+    if not isinstance(url, str) or not url.startswith(("https://", "http://")):
+        return None
+    if not isinstance(accessed, str):
+        return None
+    try:
+        date.fromisoformat(accessed)
+    except ValueError:
+        return None
+    if not isinstance(weight, dict) or len(weight) != 1:
+        return None
+    unit, amount = next(iter(weight.items()))
+    if unit not in {"g", "kg"} or type(amount) not in (int, float):
+        return None
+    grams = Decimal(str(amount)) * (1000 if unit == "kg" else 1)
+    if not grams.is_finite() or not 0 < grams <= 2**63 - 1:
+        return None
+    return int(grams) if grams == grams.to_integral_value() else None
+
+
 def seed_real_catalogue(db: Session, snapshot: Path) -> int:
     records = TypeAdapter(list[dict[str, JsonValue]]).validate_json(
         snapshot.read_bytes()
@@ -62,9 +95,26 @@ def seed_real_catalogue(db: Session, snapshot: Path) -> int:
     for record in records:
         item = Item.model_validate(record)
         kind = KINDS[item.department]
+        grams = sourced_weight_grams(item, record)
+        sku_prefix = f"TORI-{item.id.upper()}"
         # Serialize the importer on the product identity, including items without Bike rows.
-        existing = db.scalar(select(Product.id).where(Product.slug == item.id))
+        existing = db.scalar(select(Product).where(Product.slug == item.id))
         if existing is not None:
+            if (
+                grams is not None
+                and existing.kind == kind
+                and existing.provenance == record
+            ):
+                db.execute(
+                    update(Variant)
+                    .where(
+                        Variant.product_id == existing.id,
+                        Variant.sku == f"{sku_prefix}-1",
+                        Variant.options == {},
+                        Variant.weight_grams.is_(None),
+                    )
+                    .values(weight_grams=grams, revision=Variant.revision + 1)
+                )
             continue
         bike_id = None
         specs = item.specs or {}
@@ -128,11 +178,12 @@ def seed_real_catalogue(db: Session, snapshot: Path) -> int:
             variant = Variant(
                 product_id=product_id,
                 bike_id=bike_id,
-                sku=f"TORI-{item.id.upper()}-{number}",
+                sku=f"{sku_prefix}-{number}",
                 size=size if bike_id is not None else None,
                 finish=finish if bike_id is not None else None,
                 options=options,
                 price_vnd=item.price.vnd if item.price is not None else None,
+                weight_grams=grams,
             )
             db.add(variant)
             db.flush()

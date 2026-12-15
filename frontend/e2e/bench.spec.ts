@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+test.use({ launchOptions: { args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] } });
 
 for (const colorScheme of ["light", "dark"] as const) {
   test.describe(colorScheme, () => {
@@ -67,7 +68,7 @@ for (const colorScheme of ["light", "dark"] as const) {
       }
     });
 
-    test("keeps the headline clear during accessory reveals", async ({ page, isMobile }) => {
+    test("keeps the headline clear during live accessory reveals", async ({ page }) => {
       let releaseFonts: () => void = () => {};
       const fontsReady = new Promise<void>((resolve) => { releaseFonts = resolve; });
       await page.route("**/manrope-*.woff2", async (route) => {
@@ -81,7 +82,12 @@ for (const colorScheme of ["light", "dark"] as const) {
         releaseFonts();
       }
       await expect(page.getByRole("heading", { name: "Lắp theo ý bạn." })).toHaveCSS("opacity", "1");
-      if (isMobile) await page.getByRole("button", { name: "Mở 3D" }).click();
+      // Software rendering may exceed the automatic startup budget.
+      const open = page.getByRole("button", { name: "Mở 3D" });
+      const rotate = page.getByRole("button", { name: "Xoay xe 30°" });
+      await expect(open.or(rotate)).toBeVisible();
+      if (await open.isVisible()) await open.click();
+      await expect(rotate).toBeVisible({ timeout: 12_000 });
       await expect(page.locator('.bench-stage[data-mode="live"] .bench-canvas')).toHaveAttribute("data-opening", "false");
       for (const language of ["vi", "en"]) {
         await page.locator(".site-header select").selectOption(language);
@@ -130,6 +136,16 @@ for (const colorScheme of ["light", "dark"] as const) {
       await page.getByRole("button", { name: "Đầu xe", exact: true }).click();
       await expect(page.getByTestId("bench-verdict")).toContainText("Vừa");
       await expect(page.getByRole("img", { name: "Xe Tori City" })).toBeVisible();
+      for (const language of ["vi", "en"]) {
+        await page.locator(".site-header select").selectOption(language);
+        await expect(page.locator("#bench-heading")).toHaveCSS("opacity", "1");
+        const gap = await page.evaluate(() => {
+          const bottom = document.querySelector("#bench-heading")!.getBoundingClientRect().bottom;
+          return Math.min(...Array.from(document.querySelectorAll(".bench-point button"),
+            (point) => point.getBoundingClientRect().top - bottom));
+        });
+        expect(gap, language).toBeGreaterThanOrEqual(8);
+      }
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(await page.evaluate(() => innerWidth));
     });
   });
