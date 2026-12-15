@@ -1,7 +1,7 @@
 import secrets
 from datetime import date, datetime, timedelta
 from typing import Annotated, Literal
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Request, Response
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -22,6 +22,7 @@ from tori.models import (
     Bike,
     Cart,
     CartLine,
+    CartService,
     Checkout,
     DeliveryCoverage,
     DeliveryLocality,
@@ -30,6 +31,7 @@ from tori.models import (
     Inventory,
     PickupSlot,
     Quote,
+    Service,
     ShippingWeightBand,
     Store,
     User,
@@ -37,6 +39,17 @@ from tori.models import (
 )
 from tori.models import Session as LoginSession
 from tori.rates import charge_minor, database_time, latest_rate, local_time
+from tori.workshop import (
+    CartServiceView,
+    ServiceOffer,
+    ServiceSelection,
+    day_key,
+    fits,
+    load_days,
+    no_show_fee,
+    on_grid,
+    services_by_code,
+)
 
 router = APIRouter()
 guest_cookie = "__Host-tori-guest"
@@ -65,6 +78,7 @@ class CartView(BaseModel):
     revision: int
     server_time: datetime
     lines: list[CartItem]
+    services: list[CartServiceView] = Field(default_factory=list)
 
 
 class CartRevision(BaseModel):
@@ -101,8 +115,13 @@ class QuoteRequest(CartRevision):
             if self.delivery_locality is None and self.delivery_address is None:
                 return self
         elif (
-            self.delivery_locality
-            and self.delivery_address
+            (
+                self.delivery_locality
+                and self.delivery_address
+                and self.pickup_slot_id is None
+            )
+            or self.delivery_locality is None
+            and self.delivery_address is None
             and self.pickup_slot_id is None
         ):
             return self
@@ -153,6 +172,9 @@ class QuoteView(BaseModel):
     transfer_days: tuple[int, int] | None
     allocations: list[Allocation]
     total_minor: int
+    services: list[ServiceOffer] = Field(default_factory=list)
+    discount_applies_to: Literal["goods"] = "goods"
+    fulfilment: Literal["pickup", "delivery", "service"] | None = None
 
 
 Sku = Annotated[str, Path(min_length=1, max_length=128)]
@@ -311,6 +333,21 @@ def cart_view(db: Database, cart: Cart) -> CartView:
         revision=cart.revision,
         server_time=database_time(db),
         lines=list(items.values()),
+        services=[
+            CartServiceView(
+                id=line.id,
+                service=line.service_code,
+                store_id=line.store_id,
+                starts_at=line.starts_at,
+                goods_skus=line.goods_skus,
+                fit_pin=line.fit_pin,
+            )
+            for line in db.scalars(
+                select(CartService)
+                .where(CartService.checkout_id == cart.checkout_id)
+                .order_by(CartService.id)
+            )
+        ],
     )
 
 
@@ -392,6 +429,94 @@ def delete_line(
     return edit_line(sku, revision, 0, request, response, db)
 
 
+class ServiceEdit(ServiceSelection, CartRevision):
+    pass
+
+
+def edit_service(
+    db: Database,
+    request: Request,
+    response: Response,
+    revision: int,
+    service_id: UUID | None,
+    data: ServiceEdit | None,
+) -> CartView:
+    with db.begin():
+        cart = locked_cart(db, active_checkout(request, response, db))
+        check_revision(cart, revision)
+        row = db.get(CartService, service_id) if service_id else None
+        if service_id is not None and (
+            row is None or row.checkout_id != cart.checkout_id
+        ):
+            raise HTTPException(404, detail={"code": "cart_service_not_found"})
+        if data is None:
+            assert row is not None
+            db.delete(row)
+        else:
+            service = db.get(Service, data.service)
+            if (
+                service is None
+                or service.assessment
+                or db.get(Store, data.store_id) is None
+            ):
+                raise HTTPException(422, detail={"code": "invalid_service_or_store"})
+            if (
+                not on_grid(data.starts_at)
+                or data.starts_at <= database_time(db)
+                or any(not sku or len(sku) > 128 for sku in data.goods_skus)
+                or len(set(data.goods_skus)) != len(data.goods_skus)
+                or (data.fit_pin is not None and not data.goods_skus)
+            ):
+                raise HTTPException(422, detail={"code": "invalid_service_selection"})
+            if row is None:
+                count = db.scalar(
+                    select(func.count())
+                    .select_from(CartService)
+                    .where(CartService.checkout_id == cart.checkout_id)
+                )
+                if count is not None and count >= 100:
+                    raise conflict("too_many_services")
+                row = CartService(id=uuid4(), checkout_id=cart.checkout_id)
+                db.add(row)
+            row.service_code = data.service
+            row.store_id = data.store_id
+            row.starts_at = data.starts_at
+            row.goods_skus = sorted(data.goods_skus)
+            row.fit_pin = data.fit_pin
+        cart.revision += 1
+        db.flush()
+        return cart_view(db, cart)
+
+
+@router.post("/cart/services", status_code=201, dependencies=[Depends(require_origin)])
+def add_cart_service(
+    data: ServiceEdit, request: Request, response: Response, db: Database
+) -> CartView:
+    return edit_service(db, request, response, data.revision, None, data)
+
+
+@router.put("/cart/services/{service_id}", dependencies=[Depends(require_origin)])
+def update_cart_service(
+    service_id: UUID,
+    data: ServiceEdit,
+    request: Request,
+    response: Response,
+    db: Database,
+) -> CartView:
+    return edit_service(db, request, response, data.revision, service_id, data)
+
+
+@router.delete("/cart/services/{service_id}", dependencies=[Depends(require_origin)])
+def remove_cart_service(
+    service_id: UUID,
+    data: CartRevision,
+    request: Request,
+    response: Response,
+    db: Database,
+) -> CartView:
+    return edit_service(db, request, response, data.revision, service_id, None)
+
+
 @router.post("/quotes", status_code=201, dependencies=[Depends(require_origin)])
 def create_quote(
     data: QuoteRequest, request: Request, response: Response, db: Database
@@ -417,7 +542,13 @@ def create_quote(
         )
         db.add(quote)
         db.flush()
-        view = quote_view(data, snapshot, quote, rate, routes, bands, discounts, now)
+        services = service_offers(db, snapshot, data, rate)
+        keys = {day_key(service.store_id, service.starts_at) for service in services}
+        if services and not fits(db, load_days(db, keys), services, now):
+            raise conflict("workshop_unavailable", revision=cart.revision)
+        view = quote_view(
+            data, snapshot, quote, rate, routes, bands, discounts, now, services
+        )
         slot = None
         if data.pickup_slot_id is not None:
             slot = db.get(PickupSlot, data.pickup_slot_id)
@@ -496,6 +627,37 @@ def promised_date(today: date, coverage: DeliveryCoverage) -> date:
     return earliest + timedelta(days=offset)
 
 
+def service_offers(
+    db: Database,
+    cart: CartView,
+    data: QuoteRequest,
+    rate: ExchangeRate | None,
+    *,
+    lock: bool = False,
+) -> list[ServiceOffer]:
+    services = services_by_code(db, {row.service for row in cart.services}, lock=lock)
+    offers = []
+    for row in cart.services:
+        service = services.get(row.service)
+        if service is None or service.assessment:
+            raise conflict("service_unavailable", revision=cart.revision)
+        gross = charge_minor(service.price_vnd, rate)
+        fee = no_show_fee(gross)
+        offers.append(
+            ServiceOffer(
+                **row.model_dump(),
+                service_revision=service.revision,
+                name=service.name_vi if data.locale == "vi" else service.name_en,
+                ends_at=row.starts_at + timedelta(minutes=service.minutes),
+                gross_minor=gross,
+                net_minor=gross,
+                no_show_fee_minor=fee,
+                no_show_refund_minor=gross - fee,
+            )
+        )
+    return offers
+
+
 def quote_view(
     data: QuoteRequest,
     cart: CartView,
@@ -505,9 +667,20 @@ def quote_view(
     bands: list[ShippingWeightBand],
     discounts: DiscountTerms,
     now: datetime,
+    services: list[ServiceOffer],
 ) -> QuoteView:
-    if not cart.lines:
+    if not cart.lines and not services:
         raise conflict("cart_empty", revision=cart.revision)
+    physical_destination = (
+        data.pickup_store_id is not None or data.delivery_locality is not None
+    )
+    if bool(cart.lines) != physical_destination:
+        raise conflict(
+            "physical_destination_required"
+            if cart.lines
+            else "physical_destination_unused",
+            revision=cart.revision,
+        )
     today = now.astimezone(local_time).date()
     preferred_stores = None
     if data.delivery_locality is not None:
@@ -609,11 +782,13 @@ def quote_view(
     for allocation, (base, extra) in zip(allocations, shares, strict=True):
         allocation.unit_discount_minor = base
         allocation.extra_discount_units = extra
-    total = gross_minor - saving + fee_minor
+    total = gross_minor - saving + fee_minor + sum(row.net_minor for row in services)
     check_charge(
         total,
         "USD" if data.locale == "en" else "VND",
-        len(positive_lines(allocations)) + int(fee_minor > 0),
+        len(positive_lines(allocations))
+        + int(fee_minor > 0)
+        + sum(row.net_minor > 0 for row in services),
     )
     return QuoteView(
         quote_id=quote.id,
@@ -636,6 +811,12 @@ def quote_view(
         discount_minor=saving,
         discounts=applied,
         total_minor=total,
+        services=services,
+        fulfilment="pickup"
+        if data.pickup_store_id is not None
+        else "delivery"
+        if physical_destination
+        else "service",
     )
 
 

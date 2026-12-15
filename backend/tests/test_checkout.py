@@ -47,6 +47,7 @@ from tori.models import (
     Store,
     User,
     Variant,
+    WorkshopDay,
 )
 from tori.orders import close_without_capture, decide_capture, expire_due
 from tori.payments import (
@@ -1953,3 +1954,83 @@ def test_delivery_uses_frozen_weight_band_and_missing_weight_is_pickup_only(
         "/api/quotes", headers=headers, json={**quote, "pickup_store_id": stores[0]}
     )
     assert pickup.status_code == 201 and pickup.json()["fee_minor"] == 0
+
+
+def test_service_only_checkout_races_for_last_workshop_capacity(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    client, _, stores = checkout_data
+    with Session(database_engine()) as db, db.begin():
+        previous = db.scalar(select(func.max(WorkshopDay.day)))
+        today = database_time(db).astimezone(local_time).date()
+        day = max(today, previous or today) + timedelta(days=3)
+        db.add(WorkshopDay(store_id=stores[0], day=day, intervals=[[480, 1020]]))
+    start = datetime.combine(day, datetime.min.time(), local_time)
+
+    def quote_services(
+        buyer: TestClient, services: list[tuple[str, int]]
+    ) -> dict[str, Any]:
+        cart = buyer.get("/api/cart").json()
+        for service, minute in services:
+            edited = buyer.post(
+                "/api/cart/services",
+                headers=headers,
+                json={
+                    "revision": cart["revision"],
+                    "service": service,
+                    "store_id": stores[0],
+                    "starts_at": (start + timedelta(minutes=minute)).isoformat(),
+                },
+            )
+            assert edited.status_code == 201, edited.text
+            cart = edited.json()
+        result = buyer.post(
+            "/api/quotes",
+            headers=headers,
+            json={
+                "checkout_id": cart["checkout_id"],
+                "revision": cart["revision"],
+                "locale": "vi",
+            },
+        )
+        assert result.status_code == 201, result.text
+        assert result.json()["allocations"] == []
+        assert result.json()["fee_minor"] == 0
+        return {
+            "checkout_id": cart["checkout_id"],
+            "revision": cart["revision"],
+            "quote_id": result.json()["quote_id"],
+            "email": "service@example.test",
+            "name": "Buyer",
+            "phone": "000123",
+        }
+
+    def pay_services(buyer: TestClient, body: dict[str, Any]) -> Any:
+        return buyer.post(
+            "/api/orders",
+            headers={**headers, "Idempotency-Key": uuid4().hex},
+            json=body,
+        )
+
+    initial = quote_services(
+        client, [("build-check", 480), ("ride-ready", 570), ("fit-basics", 645)]
+    )
+    assert pay_services(client, initial).status_code == 201
+    with (
+        TestClient(app, base_url=origin) as first,
+        TestClient(app, base_url=origin) as second,
+    ):
+        first_body = quote_services(first, [("quick-check", 690)])
+        second_body = quote_services(second, [("quick-check", 720)])
+        race = Barrier(2)
+
+        def contender(buyer: TestClient, body: dict[str, Any]) -> int:
+            race.wait(timeout=5)
+            return int(pay_services(buyer, body).status_code)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = [
+                pool.submit(contender, first, first_body),
+                pool.submit(contender, second, second_body),
+            ]
+            assert sorted(result.result(timeout=10) for result in results) == [201, 409]

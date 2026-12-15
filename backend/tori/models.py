@@ -680,3 +680,86 @@ class ShippingWeightBand(Base):
     max_weight_grams: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     fee_vnd: Mapped[int] = mapped_column(BigInteger)
     revision: Mapped[int] = mapped_column(server_default="1")
+
+
+class Service(Base):
+    __tablename__ = "services"
+
+    code: Mapped[str] = mapped_column(Text, primary_key=True)
+    name_en: Mapped[str] = mapped_column(Text)
+    name_vi: Mapped[str] = mapped_column(Text)
+    minutes: Mapped[int]
+    price_vnd: Mapped[int] = mapped_column(BigInteger)
+    assessment: Mapped[bool]
+    revision: Mapped[int] = mapped_column(server_default="1")
+
+
+class WorkshopDay(Base):
+    __tablename__ = "workshop_days"
+
+    store_id: Mapped[int] = mapped_column(ForeignKey("stores.id"), primary_key=True)
+    day: Mapped[date] = mapped_column(primary_key=True)
+    intervals: Mapped[list[list[int]]] = mapped_column(JSONB)
+    revision: Mapped[int] = mapped_column(server_default="1")
+
+
+class CartService(Base):
+    __tablename__ = "cart_services"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    checkout_id: Mapped[UUID] = mapped_column(
+        ForeignKey("carts.checkout_id"), index=True
+    )
+    service_code: Mapped[str] = mapped_column(ForeignKey("services.code"))
+    store_id: Mapped[int] = mapped_column(ForeignKey("stores.id"))
+    starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    goods_skus: Mapped[list[str]] = mapped_column(JSONB, server_default=text("'[]'"))
+    fit_pin: Mapped[str | None] = mapped_column(Text)
+
+
+class Booking(Base):
+    __tablename__ = "bookings"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["store_id", "day"], ["workshop_days.store_id", "workshop_days.day"]
+        ),
+        Index(None, "store_id", "day"),
+        CheckConstraint("starts_at < ends_at", name="interval"),
+        CheckConstraint(
+            "gross_minor >= discount_minor AND discount_minor >= 0 AND net_minor = gross_minor - discount_minor",
+            name="price",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    order_id: Mapped[UUID] = mapped_column(ForeignKey("orders.id"), index=True)
+    cart_service_id: Mapped[UUID]
+    service_code: Mapped[str] = mapped_column(ForeignKey("services.code"))
+    service_revision: Mapped[int]
+    name: Mapped[str] = mapped_column(Text)
+    store_id: Mapped[int]
+    day: Mapped[date]
+    starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    ends_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    state: Mapped[str] = mapped_column(Text)
+    revision: Mapped[int] = mapped_column(server_default="1")
+    gross_minor: Mapped[int] = mapped_column(BigInteger)
+    discount_minor: Mapped[int] = mapped_column(BigInteger)
+    net_minor: Mapped[int] = mapped_column(BigInteger)
+    fit_pin: Mapped[str | None] = mapped_column(Text)
+    policy: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    checked_in_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    reason: Mapped[str | None] = mapped_column(Text)
+
+
+class BookingUnit(Base):
+    __tablename__ = "booking_units"
+
+    booking_id: Mapped[UUID] = mapped_column(
+        ForeignKey("bookings.id"), primary_key=True
+    )
+    unit_id: Mapped[UUID] = mapped_column(
+        ForeignKey("order_units.id"), primary_key=True, index=True
+    )
+    fitted: Mapped[bool] = mapped_column(server_default=text("false"))
