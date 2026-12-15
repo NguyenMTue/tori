@@ -1,0 +1,436 @@
+import hashlib
+from datetime import UTC, datetime, time, timedelta
+from typing import Literal
+from uuid import UUID
+
+from fastapi import APIRouter, HTTPException, Request, Response
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from tori.checkout import QuoteView, conflict
+from tori.db import Database
+from tori.fulfilment import (
+    mutation,
+    owner_order,
+    pickup_store,
+    record,
+    require_store,
+    staff_user,
+)
+from tori.models import (
+    Appointment,
+    CaptureDecision,
+    Order,
+    OrderAction,
+    OrderHistory,
+    OrderUnit,
+    Payment,
+    PickupSlot,
+    Refund,
+    RefundUnit,
+    ReturnClaim,
+    Shipment,
+    Transfer,
+)
+from tori.orders import (
+    IdempotencyKey,
+    lock_units,
+    locked_order,
+    restore_stock,
+)
+from tori.rates import database_time, local_time
+
+router = APIRouter()
+
+
+class CancelRequest(BaseModel):
+    revision: int = Field(gt=0)
+    shipment_ids: list[UUID] = Field(default_factory=list, max_length=2)
+
+
+class ReturnRequest(BaseModel):
+    unit_ids: list[UUID] = Field(min_length=1, max_length=100)
+    reason: str = Field(min_length=1, max_length=1000)
+
+
+class ClaimUpdate(BaseModel):
+    action: Literal["approve", "reject", "receive", "settle"]
+    condition: Literal["saleable", "damaged"] | None = None
+    verified_issue: Literal["unused", "faulty", "wrong", "ineligible"] | None = None
+    reason: str = Field(min_length=1, max_length=1000)
+
+
+def action_digest(action: str, data: BaseModel) -> str:
+    return hashlib.sha256((action + data.model_dump_json()).encode()).hexdigest()
+
+
+def replay(
+    db: Session, order: Order, key: str, digest: str
+) -> dict[str, object] | None:
+    action = db.get(OrderAction, (order.id, key))
+    if action is None:
+        return None
+    if action.digest != digest:
+        raise conflict("idempotency_conflict")
+    return action.response
+
+
+def capture_for_refund(db: Session, order: Order) -> CaptureDecision | None:
+    db.get(Payment, order.id, with_for_update=True)
+    return db.scalar(
+        select(CaptureDecision)
+        .where(CaptureDecision.order_id == order.id, CaptureDecision.outcome == "sale")
+        .with_for_update()
+    )
+
+
+def reserve_refund(
+    db: Session,
+    order: Order,
+    capture: CaptureDecision | None,
+    operation: str,
+    units: list[OrderUnit],
+    delivery_fee: int = 0,
+) -> Refund | None:
+    amount = sum(unit.net_minor for unit in units) + delivery_fee
+    if amount == 0:
+        return None
+    if capture is None:
+        raise conflict("payment_not_captured")
+    reserved = (
+        db.scalar(
+            select(func.sum(Refund.amount_minor)).where(
+                Refund.intent_id == capture.intent_id
+            )
+        )
+        or 0
+    )
+    if reserved + amount > capture.amount_minor:
+        raise conflict("refund_balance_unavailable")
+    refund = Refund(
+        order_id=order.id,
+        intent_id=capture.intent_id,
+        amount_minor=amount,
+        operation=operation,
+        includes_delivery_fee=delivery_fee > 0,
+    )
+    db.add(refund)
+    db.flush()
+    db.add_all(
+        RefundUnit(unit_id=unit.id, refund_id=refund.id)
+        for unit in units
+        if unit.net_minor
+    )
+    return refund
+
+
+def lock_fulfilments(
+    db: Session, order: Order
+) -> tuple[list[Shipment], list[Transfer]]:
+    shipments = list(
+        db.scalars(
+            select(Shipment)
+            .where(Shipment.order_id == order.id)
+            .order_by(Shipment.id)
+            .with_for_update()
+        )
+    )
+    transfers = list(
+        db.scalars(
+            select(Transfer)
+            .where(Transfer.order_id == order.id)
+            .order_by(Transfer.id)
+            .with_for_update()
+        )
+    )
+    return shipments, transfers
+
+
+def cancel_order(
+    order_id: UUID,
+    data: CancelRequest,
+    request: Request,
+    response: Response,
+    db: Database,
+    key: IdempotencyKey,
+) -> dict[str, object]:
+    response.headers["Cache-Control"] = "no-store"
+    with db.begin():
+        order = owner_order(db, order_id, request)
+        digest = action_digest("cancel", data)
+        prior = replay(db, order, key, digest)
+        if prior is not None:
+            return prior
+        if order.revision != data.revision:
+            raise conflict("order_changed", revision=order.revision)
+        if order.state != "kept":
+            raise conflict("order_not_accepted")
+        capture = capture_for_refund(db, order)
+        shipments, transfers = lock_fulfilments(db, order)
+        units = lock_units(db, order)
+        appointment = db.get(Appointment, order.id, with_for_update=True)
+        selected = set(data.shipment_ids)
+        fee = 0
+        if shipments:
+            chosen = [shipment for shipment in shipments if shipment.id in selected]
+            if (
+                not chosen
+                or len(chosen) != len(data.shipment_ids)
+                or any(
+                    shipment.shipped_at is not None or shipment.status != "preparing"
+                    for shipment in chosen
+                )
+            ):
+                raise conflict("shipment_not_cancellable", revision=order.revision)
+            units = [
+                (unit, variant)
+                for unit, variant in units
+                if unit.shipment_id in selected
+            ]
+            for shipment in chosen:
+                shipment.status = "cancelled"
+            if all(
+                shipment.status == "cancelled" and shipment.shipped_at is None
+                for shipment in shipments
+            ):
+                fee = QuoteView.model_validate(order.snapshot["quote"]).fee_minor
+        elif (
+            selected
+            or (appointment is not None and appointment.state == "collected")
+            or not units
+            or any(unit.disposition != "active" for unit, _ in units)
+        ):
+            raise conflict("pickup_not_cancellable", revision=order.revision)
+        transfer_by_id = {transfer.id: transfer for transfer in transfers}
+        restored: list[tuple[OrderUnit, int, int]] = []
+        for unit, variant in units:
+            transfer = (
+                transfer_by_id.get(unit.transfer_id) if unit.transfer_id else None
+            )
+            if transfer is not None and transfer.status == "in_transit":
+                unit.disposition = "awaiting_receipt"
+            else:
+                store = (
+                    transfer.destination_store_id
+                    if transfer is not None and transfer.status == "arrived"
+                    else unit.source_store_id
+                )
+                restored.append((unit, variant, store))
+        operation = f"cancel:{order.revision}"
+        refund = reserve_refund(
+            db,
+            order,
+            capture,
+            f"{order.id}:{operation}",
+            [unit for unit, _ in units],
+            fee,
+        )
+        restore_stock(db, order, operation, restored)
+        for transfer in transfers:
+            if transfer.status == "allocated":
+                transfer.status = "cancelled"
+        if appointment is not None and appointment.state == "booked":
+            db.get(PickupSlot, appointment.slot_id, with_for_update=True)
+            appointment.state = "released"
+        record(db, order, operation, order.principal, database_time(db))
+        result: dict[str, object] = {
+            "revision": order.revision,
+            "refund_minor": refund.amount_minor if refund else 0,
+            "refund_pending": refund is not None,
+        }
+        db.add(OrderAction(order_id=order.id, key=key, digest=digest, response=result))
+        return result
+
+
+router.add_api_route(
+    "/orders/{order_id}/cancel", cancel_order, methods=["POST"], dependencies=mutation
+)
+
+
+class RevisionRequest(BaseModel):
+    revision: int = Field(gt=0)
+
+
+@router.post("/orders/{order_id}/shipments/{shipment_id}/cancel", dependencies=mutation)
+def cancel_shipment(
+    order_id: UUID,
+    shipment_id: UUID,
+    data: RevisionRequest,
+    request: Request,
+    response: Response,
+    db: Database,
+    key: IdempotencyKey,
+) -> dict[str, object]:
+    return cancel_order(
+        order_id,
+        CancelRequest(revision=data.revision, shipment_ids=[shipment_id]),
+        request,
+        response,
+        db,
+        key,
+    )
+
+
+def return_cutoff(received: datetime) -> datetime:
+    local_day = received.astimezone(local_time).date()
+    return datetime.combine(
+        local_day + timedelta(days=8), time.min, local_time
+    ).astimezone(UTC)
+
+
+@router.post("/orders/{order_id}/returns", status_code=201, dependencies=mutation)
+def request_returns(
+    order_id: UUID,
+    data: ReturnRequest,
+    request: Request,
+    response: Response,
+    db: Database,
+    key: IdempotencyKey,
+) -> dict[str, object]:
+    response.headers["Cache-Control"] = "no-store"
+    with db.begin():
+        order = owner_order(db, order_id, request)
+        digest = action_digest("return", data)
+        prior = replay(db, order, key, digest)
+        if prior is not None:
+            return prior
+        shipments, _ = lock_fulfilments(db, order)
+        delivered = {shipment.id: shipment.delivered_at for shipment in shipments}
+        collected = db.scalar(
+            select(OrderHistory.recorded_at).where(
+                OrderHistory.order_id == order.id, OrderHistory.operation == "collect"
+            )
+        )
+        ids = set(data.unit_ids)
+        units = [unit for unit, _ in lock_units(db, order) if unit.id in ids]
+        if order.state != "kept" or len(units) != len(data.unit_ids):
+            raise conflict("units_not_returnable")
+        existing = db.scalar(
+            select(ReturnClaim.id)
+            .where(
+                ReturnClaim.unit_id.in_(ids),
+                ReturnClaim.status.in_(
+                    ("requested", "approved", "received", "completed")
+                ),
+            )
+            .limit(1)
+        )
+        if existing is not None:
+            raise conflict("return_already_requested")
+        now = database_time(db)
+        claims = []
+        for unit in units:
+            received = (
+                delivered.get(unit.shipment_id)
+                if unit.shipment_id is not None
+                else collected
+            )
+            if (
+                unit.disposition != "active"
+                or received is None
+                or now >= return_cutoff(received)
+            ):
+                raise conflict("return_window_unavailable")
+            claims.append(
+                ReturnClaim(
+                    unit_id=unit.id,
+                    order_id=order.id,
+                    status="requested",
+                    reason=data.reason,
+                    requested_at=now,
+                    cutoff_at=return_cutoff(received),
+                )
+            )
+        db.add_all(claims)
+        db.flush()
+        result: dict[str, object] = {"claim_ids": [str(claim.id) for claim in claims]}
+        db.add(OrderAction(order_id=order.id, key=key, digest=digest, response=result))
+        record(db, order, f"returns:{claims[0].id}", order.principal, now)
+        return result
+
+
+@router.post("/admin/orders/{order_id}/returns/{claim_id}", dependencies=mutation)
+def update_claim(
+    order_id: UUID,
+    claim_id: UUID,
+    data: ClaimUpdate,
+    request: Request,
+    response: Response,
+    db: Database,
+    key: IdempotencyKey,
+) -> dict[str, object]:
+    response.headers["Cache-Control"] = "no-store"
+    with db.begin():
+        actor = staff_user(request, db, admin_only=data.action != "receive")
+        order = locked_order(db, order_id)
+        if order is None:
+            raise HTTPException(404, detail={"code": "order_not_found"})
+        capture = capture_for_refund(db, order)
+        lock_fulfilments(db, order)
+        claim = db.get(ReturnClaim, claim_id, with_for_update=True)
+        if claim is None or claim.order_id != order_id:
+            raise HTTPException(404, detail={"code": "return_not_found"})
+        selected = next(
+            (
+                (unit, variant)
+                for unit, variant in lock_units(db, order)
+                if unit.id == claim.unit_id
+            ),
+            None,
+        )
+        assert selected is not None
+        unit, variant = selected
+        store = (
+            pickup_store(order) if unit.shipment_id is None else unit.source_store_id
+        )
+        assert store is not None
+        require_store(actor, store)
+        scoped_key = f"staff:{key}"
+        digest = action_digest(f"{actor.id}:{claim_id}", data)
+        prior = replay(db, order, scoped_key, digest)
+        if prior is not None:
+            return prior
+        expected, next_status = {
+            "approve": ("requested", "approved"),
+            "reject": ("requested", "rejected"),
+            "receive": ("approved", "received"),
+            "settle": ("received", "completed"),
+        }[data.action]
+        if claim.status != expected:
+            raise conflict("return_transition_unavailable")
+        operation = f"return:{data.action}:{claim.id}"
+        amount = 0
+        if data.action == "receive":
+            if data.condition is None:
+                raise HTTPException(422, detail={"code": "condition_required"})
+            if data.verified_issue is None:
+                raise HTTPException(422, detail={"code": "verified_issue_required"})
+            claim.condition = data.condition
+            claim.verified_issue = data.verified_issue
+            claim.inspection_reason = data.reason
+        if data.action == "settle" and claim.verified_issue == "ineligible":
+            next_status = "rejected"
+            unit.disposition = "quarantined"
+        elif data.action == "settle":
+            refund = reserve_refund(
+                db, order, capture, f"{order.id}:{operation}", [unit]
+            )
+            amount = refund.amount_minor if refund else 0
+            if claim.condition == "saleable":
+                restore_stock(db, order, operation, [(unit, variant, store)])
+            else:
+                unit.disposition = "quarantined"
+        claim.status = next_status
+        if data.action == "reject":
+            claim.inspection_reason = data.reason
+        record(db, order, operation, actor.id, database_time(db))
+        result: dict[str, object] = {"status": next_status}
+        if actor.role == "admin":
+            result["refund_minor"] = amount
+        db.add(
+            OrderAction(
+                order_id=order.id, key=scoped_key, digest=digest, response=result
+            )
+        )
+        return result

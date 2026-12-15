@@ -19,12 +19,14 @@ from tori.models import (
     OrderLine,
     OrderUnit,
     PickupSlot,
+    Refund,
     Shipment,
+    ShippingWeightBand,
     Store,
     Transfer,
     User,
 )
-from tori.orders import expire_due, locked_order, queue, view
+from tori.orders import expire_due, lock_units, locked_order, queue, restore_stock, view
 from tori.rates import database_time
 
 router = APIRouter()
@@ -62,6 +64,7 @@ class UnitView(BaseModel):
     gross_minor: int
     discount_minor: int
     net_minor: int
+    disposition: str
 
 
 class LineView(BaseModel):
@@ -80,6 +83,13 @@ class BookingView(BaseModel):
     state: str
 
 
+class RefundView(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    amount_minor: int
+    status: str
+    includes_delivery_fee: bool
+
+
 class OrderDetail(BaseModel):
     id: UUID
     state: str
@@ -90,6 +100,7 @@ class OrderDetail(BaseModel):
     total_minor: int
     fee_minor: int
     discount_minor: int
+    refunds: list["RefundView"]
     shipments: list[ShipmentView]
     transfers: list[TransferView]
     lines: list[LineView]
@@ -121,7 +132,6 @@ class SlotView(SlotUpdate):
 
 
 class ZoneEdit(BaseModel):
-    fee_vnd: int = Field(ge=0, le=9_223_372_036_854_775_807)
     lead_days: int = Field(ge=0, le=365)
     service_days: set[Literal[0, 1, 2, 3, 4, 5, 6]] = Field(min_length=1)
     revision: int = Field(ge=0)
@@ -132,10 +142,19 @@ class ZoneView(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     locality: str
     store_id: int
-    fee_vnd: int
     lead_days: int
     service_days: list[int]
     revision: int
+
+
+class WeightBandEdit(BaseModel):
+    fee_vnd: int = Field(ge=0, le=9_223_372_036_854_775_807)
+    revision: int = Field(ge=0)
+
+
+class PublicWeightBand(WeightBandEdit):
+    model_config = ConfigDict(from_attributes=True)
+    max_weight_grams: int
 
 
 class DispatchRequest(BaseModel):
@@ -197,6 +216,18 @@ def order_transfers(db: Database, order: Order) -> list[Transfer]:
     )
 
 
+def pickup_units_active(db: Database, order: Order) -> bool:
+    return (
+        db.scalar(
+            select(OrderUnit.id)
+            .join(OrderLine, OrderLine.id == OrderUnit.line_id)
+            .where(OrderLine.order_id == order.id, OrderUnit.disposition != "active")
+            .limit(1)
+        )
+        is None
+    )
+
+
 def ready_to_book(transfers: list[Transfer], appointment: Appointment | None) -> bool:
     return (
         bool(transfers)
@@ -250,6 +281,14 @@ def get_order(
             total_minor=order.total_minor,
             fee_minor=quote.fee_minor,
             discount_minor=quote.discount_minor,
+            refunds=[
+                RefundView.model_validate(refund)
+                for refund in db.scalars(
+                    select(Refund)
+                    .where(Refund.order_id == order.id)
+                    .order_by(Refund.id)
+                )
+            ],
             shipments=[ShipmentView.model_validate(shipment) for shipment in shipments],
             transfers=[TransferView.model_validate(transfer) for transfer in transfers],
             appointment=BookingView(
@@ -259,7 +298,9 @@ def get_order(
             else None,
             lines=[LineView.model_validate(line) for line in lines],
             units=[UnitView.model_validate(unit) for unit in units],
-            can_book=order.state == "kept" and ready_to_book(transfers, appointment),
+            can_book=order.state == "kept"
+            and ready_to_book(transfers, appointment)
+            and pickup_units_active(db, order),
         )
 
 
@@ -301,7 +342,9 @@ def book_appointment(
             return BookingView(slot_id=appointment.slot_id, state=appointment.state)
         if order.revision != data.revision:
             raise conflict("order_changed", revision=order.revision)
-        if not ready_to_book(transfers, appointment):
+        if not ready_to_book(transfers, appointment) or not pickup_units_active(
+            db, order
+        ):
             raise conflict("pickup_not_ready")
         slot = db.get(PickupSlot, data.slot_id, with_for_update=True)
         now = database_time(db)
@@ -416,11 +459,77 @@ def update_coverage(
             route = DeliveryCoverage(locality=locality, store_id=store_id)
             db.add(route)
         route.revision = revision + 1
-        route.fee_vnd = data.fee_vnd
         route.lead_days = data.lead_days
         route.service_days = sorted(data.service_days)
         route.active = data.active
         return ZoneView.model_validate(route)
+
+
+@router.get("/zones/{locality}/weight-bands")
+def get_weight_bands(locality: str, db: Database) -> list[PublicWeightBand]:
+    rows = db.scalars(
+        select(ShippingWeightBand)
+        .where(ShippingWeightBand.locality == locality)
+        .order_by(ShippingWeightBand.max_weight_grams)
+    )
+    return [PublicWeightBand.model_validate(row) for row in rows]
+
+
+@router.put(
+    "/admin/zones/{locality}/weight-bands/{max_weight_grams}", dependencies=mutation
+)
+def update_weight_band(
+    locality: str,
+    max_weight_grams: int,
+    data: WeightBandEdit,
+    request: Request,
+    db: Database,
+) -> PublicWeightBand:
+    if not 1 <= max_weight_grams <= 9_223_372_036_854_775_807:
+        raise HTTPException(422, detail={"code": "invalid_weight_band"})
+    with db.begin():
+        staff_user(request, db, admin_only=True)
+        if db.get(DeliveryLocality, locality, with_for_update=True) is None:
+            raise HTTPException(404, detail={"code": "zone_not_found"})
+        band = db.get(
+            ShippingWeightBand, (locality, max_weight_grams), with_for_update=True
+        )
+        revision = band.revision if band is not None else 0
+        if revision != data.revision:
+            raise conflict("weight_band_changed", revision=revision)
+        if band is None:
+            band = ShippingWeightBand(
+                locality=locality, max_weight_grams=max_weight_grams
+            )
+            db.add(band)
+        band.fee_vnd = data.fee_vnd
+        band.revision = revision + 1
+        return PublicWeightBand.model_validate(band)
+
+
+@router.delete(
+    "/admin/zones/{locality}/weight-bands/{max_weight_grams}",
+    status_code=204,
+    dependencies=mutation,
+)
+def remove_weight_band(
+    locality: str, max_weight_grams: int, revision: int, request: Request, db: Database
+) -> Response:
+    if not 1 <= max_weight_grams <= 9_223_372_036_854_775_807:
+        raise HTTPException(422, detail={"code": "invalid_weight_band"})
+    with db.begin():
+        staff_user(request, db, admin_only=True)
+        if db.get(DeliveryLocality, locality, with_for_update=True) is None:
+            raise HTTPException(404, detail={"code": "zone_not_found"})
+        band = db.get(
+            ShippingWeightBand, (locality, max_weight_grams), with_for_update=True
+        )
+        if band is None:
+            raise HTTPException(404, detail={"code": "weight_band_not_found"})
+        if band.revision != revision:
+            raise conflict("weight_band_changed", revision=band.revision)
+        db.delete(band)
+    return Response(status_code=204)
 
 
 @router.put("/admin/pickup-slots/{slot_id}", dependencies=mutation)
@@ -563,7 +672,16 @@ def transfer_action(
                 transfer.received_by = actor.id
                 transfer.status = "arrived"
                 record(db, order, f"transfer_receive:{transfer.id}", actor.id, now)
-                if all(row.status == "arrived" for row in transfers):
+                deferred = [
+                    (unit, variant, transfer.destination_store_id)
+                    for unit, variant in lock_units(db, order)
+                    if unit.transfer_id == transfer.id
+                    and unit.disposition == "awaiting_receipt"
+                ]
+                restore_stock(db, order, f"cancelled_arrival:{transfer.id}", deferred)
+                if all(
+                    row.status == "arrived" for row in transfers
+                ) and pickup_units_active(db, order):
                     queue(db, order, "invite_pickup")
         return TransferView.model_validate(transfer)
 
