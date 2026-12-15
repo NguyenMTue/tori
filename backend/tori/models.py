@@ -779,3 +779,16 @@ class ShippingWeightBand(Base):
     max_weight_grams: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     fee_vnd: Mapped[int] = mapped_column(BigInteger)
     revision: Mapped[int] = mapped_column(server_default="1")
+
+
+class HardwareFitEvidence(Base):
+    __tablename__ = "hardware_fit_evidence"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    host_variant_id: Mapped[int] = mapped_column(ForeignKey("variants.id"), index=True)
+    attachment_variant_id: Mapped[int] = mapped_column(ForeignKey("variants.id"))
+    host_revision: Mapped[int]
+    attachment_revision: Mapped[int]
+    interface: Mapped[str] = mapped_column(Text)
+    evidence: Mapped[dict[str, JsonValue]] = mapped_column(JSONB)
+    withdrawn_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

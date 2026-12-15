@@ -14,6 +14,7 @@ from tori.db import database_engine
 from tori.exchange import ExchangeRateApi
 from tori.fit import router as fit_router
 from tori.fulfilment import router as fulfilment_router
+from tori.hardware_fit import router as hardware_fit_router
 from tori.orders import router as orders_router
 from tori.payments import router as payments_router
 from tori.pricing_api import router as pricing_router
@@ -39,6 +40,7 @@ app.include_router(auth_router, prefix="/api")
 app.include_router(admin_router, prefix="/api")
 app.include_router(catalogue_router, prefix="/api")
 app.include_router(fit_router, prefix="/api")
+app.include_router(hardware_fit_router, prefix="/api")
 app.include_router(checkout_router, prefix="/api")
 app.include_router(orders_router, prefix="/api")
 app.include_router(fulfilment_router, prefix="/api")
