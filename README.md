@@ -28,3 +28,7 @@ setting `TORI_TEST_DATABASE_URL` and running `uv run --locked pytest` in
 
 To load six fictional demo bikes locally, run `uv run --locked python -m tori.demo`
 in `backend/` with `DATABASE_URL` exported. The API marks each demo bike.
+
+The shop shell provides Vietnamese/VND and English/USD settings. USD prices
+require the exchange-rate service. The theme and language settings persist in
+the browser.
