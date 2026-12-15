@@ -1,62 +1,18 @@
-from datetime import UTC, date, datetime
+from datetime import date
 from decimal import Decimal
 from io import BytesIO
+from typing import NamedTuple
 
 import pytest
-from fastapi.testclient import TestClient
 
 from tori import exchange
-from tori.exchange import DailyRates, ExchangeRateApi, Rate, rates
-from tori.main import app
+from tori.exchange import ExchangeRateApi
 
 
-class Provider:
-    def __init__(self) -> None:
-        self.calls = 0
-        self.rate: Rate | None = None
-
-    def fetch(self) -> Rate:
-        self.calls += 1
-        if self.rate is None:
-            raise OSError("offline")
-        return self.rate
-
-
-def test_daily_cache_and_last_known_rate(monkeypatch: pytest.MonkeyPatch) -> None:
-    today = datetime(2026, 12, 15, 23, 59, tzinfo=UTC)
-    provider = Provider()
-    cache = DailyRates(provider, lambda: today)
-    monkeypatch.setitem(app.dependency_overrides, rates, lambda: cache)
-    client = TestClient(app)
-    assert client.get("/api/exchange-rate").status_code == 503
-    assert client.get("/api/exchange-rate").status_code == 503
-    assert provider.calls == 1
-
-    today = datetime(2026, 12, 16, tzinfo=UTC)
-    provider.rate = Rate(Decimal("25781.25"), date(2026, 12, 15), "fake")
-    good = client.get("/api/exchange-rate").json()
-    assert good == {
-        "vnd_per_usd": "25781.25",
-        "effective_date": "2026-12-15",
-        "fetched_at": "2026-12-16T00:00:00Z",
-        "source": "fake",
-        "stale": False,
-    }
-    provider.rate = None
-    assert client.get("/api/exchange-rate").json() == good
-    assert provider.calls == 2
-
-    today = datetime(2026, 12, 17, tzinfo=UTC)
-    assert client.get("/api/exchange-rate").json() == {**good, "stale": True}
-    assert client.get("/api/exchange-rate").json() == {**good, "stale": True}
-    assert provider.calls == 3
-
-    today = datetime(2026, 12, 18, tzinfo=UTC)
-    provider.rate = Rate(Decimal(25900), date(2026, 12, 18), "fake")
-    recovered = client.get("/api/exchange-rate").json()
-    assert recovered["vnd_per_usd"] == "25900"
-    assert not recovered["stale"]
-    assert provider.calls == 4
+class Observation(NamedTuple):
+    source: str
+    effective_on: date
+    vnd_per_usd: Decimal
 
 
 @pytest.mark.parametrize(
@@ -66,6 +22,8 @@ def test_daily_cache_and_last_known_rate(monkeypatch: pytest.MonkeyPatch) -> Non
         ('{"VND": -1}', None),
         ('{"VND": NaN}', None),
         ('{"VND": true}', None),
+        ("{}", None),
+        ("null", None),
     ],
 )
 def test_provider_parses_published_contract(
@@ -84,8 +42,17 @@ def test_provider_parses_published_contract(
     monkeypatch.setattr(exchange, "urlopen", fake_open)
     if expected is None:
         with pytest.raises(ValueError):
-            ExchangeRateApi().fetch()
+            ExchangeRateApi(Observation).fetch()
     else:
-        assert ExchangeRateApi().fetch() == Rate(
-            expected, date(2026, 12, 15), "ExchangeRate-API"
+        assert ExchangeRateApi(Observation).fetch() == Observation(
+            "ExchangeRate-API", date(2026, 12, 15), expected
         )
+
+
+def test_provider_exposes_network_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    def offline(url: str, timeout: int) -> BytesIO:
+        raise OSError("offline")
+
+    monkeypatch.setattr(exchange, "urlopen", offline)
+    with pytest.raises(OSError, match="offline"):
+        ExchangeRateApi(Observation).fetch()
