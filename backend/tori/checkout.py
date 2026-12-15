@@ -126,36 +126,46 @@ def conflict(code: str, **recovery: int | str) -> HTTPException:
     return HTTPException(409, detail={"code": code, **recovery})
 
 
+def lock_login_user(request: Request, db: Database) -> User | None:
+    token = request.cookies.get(session_cookie)
+    if not token:
+        return None
+    user = db.scalar(
+        select(User)
+        .join(LoginSession, User.id == LoginSession.user_id)
+        .where(
+            LoginSession.token_hash == token_hash(token),
+            LoginSession.expires_at > func.clock_timestamp(),
+            LoginSession.role == User.role,
+            User.active,
+        )
+        .with_for_update(of=User)
+    )
+    if user is None:
+        raise HTTPException(401, detail={"code": "session_required"})
+    return user
+
+
+def lock_guest(request: Request, db: Database) -> GuestSession | None:
+    guest_token = request.cookies.get(guest_cookie)
+    if not guest_token:
+        return None
+    return db.scalar(
+        select(GuestSession)
+        .where(
+            GuestSession.token_hash == token_hash(guest_token),
+            GuestSession.expires_at > func.clock_timestamp(),
+        )
+        .with_for_update()
+    )
+
+
 def active_checkout(request: Request, response: Response, db: Database) -> Checkout:
     response.headers["Cache-Control"] = "no-store"
-    token = request.cookies.get(session_cookie)
-    user = None
-    if token:
-        user = db.scalar(
-            select(User)
-            .join(LoginSession, User.id == LoginSession.user_id)
-            .where(
-                LoginSession.token_hash == token_hash(token),
-                LoginSession.expires_at > func.clock_timestamp(),
-                LoginSession.role == User.role,
-                User.active,
-            )
-            .with_for_update(of=User)
-        )
-        if user is None or user.role != "customer":
-            raise HTTPException(401, detail={"code": "customer_session_required"})
-
-    guest_token = request.cookies.get(guest_cookie)
-    guest = None
-    if guest_token:
-        guest = db.scalar(
-            select(GuestSession)
-            .where(
-                GuestSession.token_hash == token_hash(guest_token),
-                GuestSession.expires_at > func.clock_timestamp(),
-            )
-            .with_for_update()
-        )
+    user = lock_login_user(request, db)
+    if user is not None and user.role != "customer":
+        raise HTTPException(401, detail={"code": "customer_session_required"})
+    guest = lock_guest(request, db)
 
     if user is None and guest is None:
         guest_token = secrets.token_urlsafe(32)
@@ -190,15 +200,13 @@ def active_checkout(request: Request, response: Response, db: Database) -> Check
     guest_checkout = next((row for row in checkouts if row.guest_id is not None), None)
     member_checkout = next((row for row in checkouts if row.user_id is not None), None)
 
-    if user is not None and guest is not None:
-        response.delete_cookie(guest_cookie, secure=True, httponly=True, samesite="lax")
-        if guest_checkout is not None:
-            if member_checkout is not None:
-                member_checkout.is_current = False
-                db.flush()
-            guest_checkout.user_id = user.id
-            guest_checkout.guest_id = None
-            return guest_checkout
+    if user is not None and guest_checkout is not None:
+        if member_checkout is not None:
+            member_checkout.is_current = False
+            db.flush()
+        guest_checkout.user_id = user.id
+        guest_checkout.guest_id = None
+        return guest_checkout
 
     checkout = member_checkout or guest_checkout
     if checkout is not None:
@@ -428,6 +436,14 @@ def quote_rate(db: Database, locale: str, now: datetime) -> ExchangeRate | None:
     return rate
 
 
+def promised_date(today: date, coverage: DeliveryCoverage) -> date:
+    earliest = today + timedelta(days=coverage.lead_days)
+    offset = min(
+        (weekday - earliest.weekday()) % 7 for weekday in coverage.service_days
+    )
+    return earliest + timedelta(days=offset)
+
+
 def quote_view(
     data: QuoteRequest,
     cart: CartView,
@@ -446,7 +462,8 @@ def quote_view(
         preferred_stores = [
             route.store_id
             for route in sorted(
-                routes, key=lambda row: (row.fee_vnd, row.lead_days, row.store_id)
+                routes,
+                key=lambda row: (row.fee_vnd, promised_date(today, row), row.store_id),
             )
         ]
         for store_id in preferred_stores:
@@ -498,7 +515,7 @@ def quote_view(
         DeliveryRoute(
             store_id=route.store_id,
             fee_vnd=route.fee_vnd,
-            promised_on=today + timedelta(days=route.lead_days),
+            promised_on=promised_date(today, route),
             coverage_revision=route.revision,
         )
         for route in routes

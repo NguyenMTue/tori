@@ -619,3 +619,264 @@ def test_confirmation_samples_database_time_after_waiting_for_slot(
             db.scalar(select(Appointment.state).where(Appointment.order_id == order_id))
             == "booked"
         )
+
+
+def staff_login(client: TestClient, store: int | None) -> None:
+    email = f"{uuid4().hex}@example.test"
+    with Session(database_engine()) as db, db.begin():
+        db.add(
+            User(
+                email=email,
+                password_hash=passwords.hash("local-test"),
+                role="staff" if store is not None else "admin",
+                store_id=store,
+            )
+        )
+    response = client.post(
+        "/api/auth/login",
+        headers=headers,
+        json={"email": email, "password": "local-test"},
+    )
+    assert response.status_code == 200, response.text
+
+
+def test_split_delivery_one_higher_fee_and_store_scoped_dispatch(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    client, sku, stores = checkout_data
+    engine = database_engine()
+    with Session(engine) as db, db.begin():
+        db.add(DeliveryLocality(code=sku))
+        db.flush()
+        db.add_all(
+            [
+                DeliveryCoverage(
+                    locality=sku, store_id=stores[0], fee_vnd=100_000, lead_days=1
+                ),
+                DeliveryCoverage(
+                    locality=sku, store_id=stores[1], fee_vnd=150_000, lead_days=2
+                ),
+            ]
+        )
+    body = pay_request(
+        client, sku, 2, delivery_locality=sku, delivery_address="Example address"
+    )
+    response = client.post(
+        "/api/orders", headers={**headers, "Idempotency-Key": "delivery"}, json=body
+    )
+    assert response.status_code == 201, response.text
+    order_id = UUID(response.json()["order_id"])
+    path = f"/api/orders/{order_id}"
+    before = client.get(path).json()
+    assert len(before["shipments"]) == 2
+    assert len(before["lines"]) == 1 and before["lines"][0]["quantity"] == 2
+    assert {unit["shipment_id"] for unit in before["units"]} == {
+        row["id"] for row in before["shipments"]
+    }
+    assert before["fee_minor"] == 150_000
+    assert before["total_minor"] == 13_150_250
+    assert before["transfers"] == []
+    with TestClient(app, base_url=origin) as other:
+        other.get("/api/cart")
+        assert other.get(path).status_code == 404
+    with Session(engine) as db, db.begin():
+        assert (
+            decide_capture(db, order_id, f"delivery-{sku}", 13_150_250, "VND") == "sale"
+        )
+    shipments = {row["store_id"]: row for row in client.get(path).json()["shipments"]}
+    assert {row["status"] for row in shipments.values()} == {"preparing"}
+    with TestClient(app, base_url=origin) as staff:
+        staff_login(staff, stores[0])
+        assert staff.get(path).status_code == 401
+        for store in stores:
+            shipment_path = (
+                f"/api/admin/orders/{order_id}/shipments/{shipments[store]['id']}"
+            )
+            response = staff.post(
+                f"{shipment_path}/dispatch",
+                headers=headers,
+                json={"tracking": "TEST-1"},
+            )
+            assert response.status_code == (200 if store == stores[0] else 404)
+            if store == stores[0]:
+                assert "total_minor" not in response.json()
+                delivered = staff.post(f"{shipment_path}/deliver", headers=headers)
+                assert delivered.status_code == 200
+                assert delivered.json()["delivered_at"] is not None
+    statuses = {
+        row["store_id"]: row["status"] for row in client.get(path).json()["shipments"]
+    }
+    assert statuses == {stores[0]: "delivered", stores[1]: "preparing"}
+
+
+def test_transfer_invites_once_and_reserves_booking_only_after_arrival(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    client, sku, stores = checkout_data
+    engine = database_engine()
+    body = pay_request(client, sku, 2, pickup_store_id=stores[0])
+    response = client.post(
+        "/api/orders", headers={**headers, "Idempotency-Key": "pickup"}, json=body
+    )
+    assert response.status_code == 201, response.text
+    order_id = UUID(response.json()["order_id"])
+    with Session(engine) as db, db.begin():
+        assert (
+            decide_capture(db, order_id, f"pickup-{sku}", 13_000_250, "VND") == "sale"
+        )
+    slot_id = pickup_slot(stores[0])
+    path = f"/api/orders/{order_id}"
+    detail = client.get(path).json()
+    assert len(detail["transfers"]) == 1 and not detail["shipments"]
+    assert sum(unit["transfer_id"] is not None for unit in detail["units"]) == 1
+    assert detail["appointment"] is None and not detail["can_book"]
+    booking = {"slot_id": slot_id, "revision": detail["revision"]}
+    response = client.post(f"{path}/appointments", headers=headers, json=booking)
+    assert response.json()["detail"]["code"] == "pickup_not_ready"
+    transfer = detail["transfers"][0]
+    action = f"/api/admin/orders/{order_id}/transfers/{transfer['id']}"
+    with (
+        TestClient(app, base_url=origin) as source,
+        TestClient(app, base_url=origin) as destination,
+    ):
+        staff_login(source, stores[1])
+        staff_login(destination, stores[0])
+        assert (
+            destination.post(f"{action}/dispatch", headers=headers).status_code == 404
+        )
+        assert (
+            source.post(f"{action}/dispatch", headers=headers).json()["status"]
+            == "in_transit"
+        )
+        assert source.post(f"{action}/receive", headers=headers).status_code == 404
+        received = destination.post(f"{action}/receive", headers=headers)
+        assert received.status_code == 200 and received.json()["status"] == "arrived"
+        assert (
+            destination.post(f"{action}/receive", headers=headers).json()
+            == received.json()
+        )
+        after = client.get(path).json()
+        assert after["can_book"] and after["appointment"] is None
+        booking["revision"] = after["revision"]
+        response = client.post(f"{path}/appointments", headers=headers, json=booking)
+        assert response.json() == {"slot_id": slot_id, "state": "booked"}
+        assert (
+            client.post(f"{path}/appointments", headers=headers, json=booking).json()
+            == response.json()
+        )
+        assert (
+            destination.post(
+                f"/api/admin/orders/{order_id}/collect", headers=headers
+            ).json()["state"]
+            == "collected"
+        )
+    with Session(engine) as db:
+        invites = db.scalars(
+            select(OutboxJob.operation_key).where(
+                OutboxJob.order_id == order_id, OutboxJob.kind == "invite_pickup"
+            )
+        ).all()
+        assert len(invites) == 1
+        stocks = db.scalars(
+            select(Inventory)
+            .join(Variant, Variant.id == Inventory.variant_id)
+            .where(Variant.sku == sku)
+        ).all()
+        assert [(stock.on_hand, stock.held) for stock in stocks] == [(0, 0), (0, 0)]
+
+
+def test_local_pickup_booking_races_slot_closure(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    client, sku, stores = checkout_data
+    engine = database_engine()
+    slot_id = pickup_slot(stores[0])
+    body = pay_request(
+        client, sku, 1, pickup_store_id=stores[0], pickup_slot_id=slot_id
+    )
+    with Session(engine) as db:
+        slot = db.get(PickupSlot, slot_id)
+        assert slot is not None
+        edit = {
+            "store_id": stores[0],
+            "starts_at": slot.starts_at.isoformat(),
+            "ends_at": slot.ends_at.isoformat(),
+            "capacity": 0,
+            "closed": True,
+            "revision": slot.revision,
+        }
+    both = Barrier(2)
+    with (
+        TestClient(app, base_url=origin) as admin,
+        ThreadPoolExecutor(max_workers=2) as pool,
+    ):
+        staff_login(admin, None)
+
+        def close_slot() -> int:
+            both.wait(timeout=5)
+            response = admin.put(
+                f"/api/admin/pickup-slots/{slot_id}", headers=headers, json=edit
+            )
+            return int(response.status_code)
+
+        def start_pay() -> tuple[int, str | None]:
+            both.wait(timeout=5)
+            response = client.post(
+                "/api/orders", headers={**headers, "Idempotency-Key": "slot"}, json=body
+            )
+            return int(response.status_code), response.json().get("order_id")
+
+        payment = pool.submit(start_pay)
+        closure = pool.submit(close_slot)
+        status, order_id = payment.result(timeout=10)
+        assert (status, closure.result(timeout=10)) in ((201, 409), (409, 200))
+        if order_id is not None:
+            with Session(engine) as db, db.begin():
+                assert (
+                    decide_capture(db, UUID(order_id), f"local-{sku}", 6_500_125, "VND")
+                    == "sale"
+                )
+            denied = admin.put(
+                f"/api/admin/pickup-slots/{slot_id}", headers=headers, json=edit
+            )
+            assert denied.status_code == 409
+
+
+def test_shipping_calendar_edit_forces_requote(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    client, sku, stores = checkout_data
+    with Session(database_engine()) as db:
+        today = database_time(db).astimezone(local_time).date()
+    weekday = (today.weekday() + 3) % 7
+    with TestClient(app, base_url=origin) as admin:
+        staff_login(admin, None)
+        path = f"/api/admin/zones/{sku}/{stores[1]}"
+        terms = {
+            "fee_vnd": 100_000,
+            "lead_days": 1,
+            "service_days": [weekday],
+            "revision": 0,
+            "active": True,
+        }
+        assert admin.put(path, headers=headers, json=terms).json()["revision"] == 1
+        body = pay_request(
+            client, sku, 1, delivery_locality=sku, delivery_address="Example address"
+        )
+        with Session(database_engine()) as db:
+            saved = db.get(Quote, UUID(str(body["quote_id"])))
+            assert saved is not None
+            assert (
+                saved.snapshot["quote"]["delivery_routes"][0]["promised_on"]
+                == (today + timedelta(days=3)).isoformat()
+            )
+        changed = admin.put(
+            path, headers=headers, json={**terms, "revision": 1, "fee_vnd": 150_000}
+        )
+        assert changed.json()["revision"] == 2
+        rejected = client.post(
+            "/api/orders",
+            headers={**headers, "Idempotency-Key": "zone-change"},
+            json=body,
+        )
+        assert rejected.json()["detail"]["code"] == "quote_changed"

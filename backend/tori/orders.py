@@ -29,6 +29,7 @@ from tori.db import Database
 from tori.models import (
     Appointment,
     Bike,
+    BikeTranslation,
     CaptureDecision,
     CartLine,
     Checkout,
@@ -36,10 +37,14 @@ from tori.models import (
     HoldLine,
     Inventory,
     Order,
+    OrderLine,
+    OrderUnit,
     OutboxJob,
     PickupSlot,
     Quote,
+    Shipment,
     StockMovement,
+    Transfer,
     Variant,
 )
 from tori.rates import database_time, local_time
@@ -190,6 +195,97 @@ def same_cart(previous: CartView, current: CartView) -> bool:
     return len(previous.lines) == len(current.lines)
 
 
+def snapshot_fulfilment(
+    db: Session, order: Order, cart: CartView, offer: QuoteView, locale: str
+) -> None:
+    shipments = {
+        route.store_id: Shipment(
+            order_id=order.id,
+            store_id=route.store_id,
+            status="reserved",
+            promised_on=route.promised_on,
+            fee_vnd=route.fee_vnd,
+            coverage_revision=route.coverage_revision,
+        )
+        for route in offer.delivery_routes
+    }
+    transfers = {}
+    if offer.pickup_store_id is not None:
+        transfers = {
+            origin: Transfer(
+                order_id=order.id,
+                source_store_id=origin,
+                destination_store_id=offer.pickup_store_id,
+                status="reserved",
+            )
+            for origin in sorted(
+                {allocation.store_id for allocation in offer.allocations}
+            )
+            if origin != offer.pickup_store_id
+        }
+    labels = dict(
+        db.execute(
+            select(Variant.id, BikeTranslation.name)
+            .join(BikeTranslation, Variant.bike_id == BikeTranslation.bike_id)
+            .where(
+                BikeTranslation.locale == locale,
+                Variant.id.in_([item.variant_id for item in cart.lines]),
+            )
+        )
+        .tuples()
+        .all()
+    )
+    prices = {
+        allocation.variant_id: allocation.unit_minor for allocation in offer.allocations
+    }
+    lines = {
+        item.variant_id: OrderLine(
+            order_id=order.id,
+            variant_id=item.variant_id,
+            sku=item.sku,
+            name=labels.get(item.variant_id, item.sku),
+            size=item.size,
+            finish=item.finish,
+            quantity=item.quantity,
+            unit_minor=prices[item.variant_id],
+        )
+        for item in cart.lines
+    }
+    db.add_all([*shipments.values(), *transfers.values(), *lines.values()])
+    db.flush()
+    ordinals: Counter[int] = Counter()
+    for allocation in offer.allocations:
+        variant_id = allocation.variant_id
+        assert variant_id is not None
+        line = lines[variant_id]
+        shipment = shipments.get(allocation.store_id)
+        transfer = transfers.get(allocation.store_id)
+        first = ordinals[variant_id] + 1
+        ordinals[variant_id] += allocation.quantity
+        db.add_all(
+            OrderUnit(
+                line_id=line.id,
+                ordinal=ordinal,
+                source_store_id=allocation.store_id,
+                shipment_id=shipment.id if shipment else None,
+                pickup_store_id=offer.pickup_store_id,
+                transfer_id=transfer.id if transfer else None,
+                gross_minor=allocation.unit_minor,
+            )
+            for ordinal in range(first, ordinals[variant_id] + 1)
+        )
+
+
+def accept_fulfilment(
+    order: Order, shipments: list[Shipment], transfers: list[Transfer]
+) -> None:
+    for shipment in shipments:
+        shipment.status = "preparing"
+    for transfer in transfers:
+        transfer.status = "allocated"
+    order.revision += 1
+
+
 def start_order(
     db: Database, checkout: Checkout, data: PayRequest, key: str
 ) -> PayView:
@@ -309,6 +405,7 @@ def start_order(
         )
     if slot is not None:
         db.add(Appointment(order_id=order.id, slot_id=slot.id, state="held"))
+    snapshot_fulfilment(db, order, current, latest, terms.locale)
     queue(db, order, "create_session")
     return view(order, now)
 
@@ -360,6 +457,8 @@ class LockedReservations:
     lines: list[HoldLine]
     inventory: dict[tuple[int, int], Inventory]
     appointment: Appointment | None
+    shipments: list[Shipment]
+    transfers: list[Transfer]
     slot: PickupSlot | None
     route_available: bool
 
@@ -383,6 +482,30 @@ def lock_reservations(
             .with_for_update()
         )
     )
+    shipments = (
+        list(
+            db.scalars(
+                select(Shipment)
+                .where(Shipment.order_id == order.id)
+                .order_by(Shipment.id)
+                .with_for_update()
+            )
+        )
+        if verify_route
+        else []
+    )
+    transfers = (
+        list(
+            db.scalars(
+                select(Transfer)
+                .where(Transfer.order_id == order.id)
+                .order_by(Transfer.id)
+                .with_for_update()
+            )
+        )
+        if verify_route
+        else []
+    )
     appointment = db.get(Appointment, order.id, with_for_update=True)
     available = True
     if verify_route:
@@ -405,7 +528,9 @@ def lock_reservations(
         if appointment
         else None
     )
-    return LockedReservations(holds, lines, inventory, appointment, slot, available)
+    return LockedReservations(
+        holds, lines, inventory, appointment, shipments, transfers, slot, available
+    )
 
 
 def release(db: Session, order: Order, locked: LockedReservations) -> None:
@@ -576,6 +701,7 @@ def decide_capture(
             if locked.appointment is not None:
                 locked.appointment.state = "booked"
             order.state = "kept"
+            accept_fulfilment(order, locked.shipments, locked.transfers)
             queue(db, order, "confirm_order")
         else:
             release(db, order, locked)
