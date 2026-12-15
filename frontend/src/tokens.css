@@ -16,6 +16,13 @@
   --border: #65737a;
   --line: #cbd4d8;
   --radius: 1rem;
+  --bench-night: #10161f;
+  --bench-deep: #344b62;
+  --bench-halo: #f9f7ed;
+  --bench-beam: #ffffff8c;
+  --bench-lit: #f5f8f9;
+  --bench-shadow: #20282d39;
+  --bench-scrim: #151c2277;
 }
 
 :root[data-theme="dark"] {
@@ -30,6 +37,9 @@
   --on-inverse: #252c0b;
   --border: #9bafb9;
   --line: #4a5c66;
+  --bench-shadow: #10151880;
+  --bench-halo: #64747b;
+  --bench-beam: #78929f2e;
 }
 
 body {
@@ -271,6 +281,7 @@ details[open] > summary.button::after { content: "−"; }
 .chat-button { width: 2.75rem; min-height: 2.75rem; padding: .25rem; }
 .chat-button .bird-mark { width: 1.9rem; height: 1.9rem; }
 .bird-toggle { min-height: 2.25rem; padding: .25rem .65rem; }
+.bird-toggle[aria-pressed] { background: transparent; color: var(--muted); border-color: var(--line); }
 .admin-appearance { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
 
 .pointer-layer, .pointer-layer * { pointer-events: none !important; }

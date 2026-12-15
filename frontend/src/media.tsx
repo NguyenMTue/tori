@@ -27,8 +27,10 @@ export function Poster({ path, name, locale, eager = false }: {
     width="1440" height="900" alt={name} loading={eager ? "eager" : "lazy"} fetchPriority={eager ? "high" : "auto"} />;
 }
 
-export function Viewer({ media, name, locale }: { media?: BikeMedia; name: string; locale: Locale }) {
-  const [angle, setAngle] = useState(0);
+export function Viewer({ media, name, locale, initialAngle = 0, transitionName }: {
+  media?: BikeMedia; name: string; locale: Locale; initialAngle?: number; transitionName?: string;
+}) {
+  const [angle, setAngle] = useState(initialAngle);
   const [mode, setMode] = useState<"poster" | "loading" | "model" | "error">("poster");
   const [loaded, setLoaded] = useState(false);
   const [rotation, setRotation] = useState(0);
@@ -55,8 +57,10 @@ export function Viewer({ media, name, locale }: { media?: BikeMedia; name: strin
   }
 
   return <section className="viewer" aria-label={vi ? "Hình ảnh xe" : "Bike media"}>
-    <div className="stage">
-      <Poster path={poster} name={name} locale={locale} eager />
+    <div className="stage product-stage">
+      <div className="product-still" style={{ viewTransitionName: transitionName }}>
+        <Poster path={poster} name={name} locale={locale} eager />
+      </div>
       {mode === "model" && media?.glb_path && createElement("model-viewer", {
         src: media.glb_path, alt: name, "camera-controls": true, "disable-zoom": true,
         "touch-action": "pan-y", "interaction-prompt": "none", "shadow-intensity": "1",
