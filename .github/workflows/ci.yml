@@ -8,6 +8,21 @@ permissions:
 jobs:
   backend:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18.4
+        env:
+          POSTGRES_DB: tori
+          POSTGRES_USER: tori
+          POSTGRES_PASSWORD: ci-placeholder
+        ports: [5432:5432]
+        options: >-
+          --health-cmd "pg_isready -U tori -d tori"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 15
+    env:
+      DATABASE_URL: postgresql+psycopg://tori:ci-placeholder@127.0.0.1:5432/tori
     defaults:
       run:
         working-directory: backend
@@ -19,7 +34,11 @@ jobs:
       - run: uv python install 3.12
       - run: uv run --locked --python 3.12 ruff check .
       - run: uv run --locked ruff format --check .
-      - run: uv run --locked mypy tori tests
+      - run: uv run --locked mypy tori tests migrations
+      - run: uv run --locked alembic upgrade head
+      - run: uv run --locked alembic check
+      - run: uv run --locked alembic downgrade base
+      - run: uv run --locked alembic upgrade head
       - run: uv run --locked pytest
   frontend:
     runs-on: ubuntu-latest
