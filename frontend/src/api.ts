@@ -10,10 +10,20 @@ export interface BikeCard {
   available: number;
 }
 
+export interface BikeMedia {
+  glb_path: string;
+  poster_path: string;
+  angle_paths: string[];
+  reference_size: string | null;
+}
+
 export interface BikeDetail {
   slug: string;
   name: string;
   description: string;
+  category: string;
+  specs: Record<string, unknown>;
+  media: BikeMedia | null;
   demo: boolean;
   variants: {
     sku: string;
@@ -24,8 +34,8 @@ export interface BikeDetail {
   }[];
 }
 
-async function request<T>(path: string, locale: Locale, signal: AbortSignal): Promise<T> {
-  const query = new URLSearchParams({ locale });
+async function request<T>(path: string, locale: Locale, signal: AbortSignal, filters?: Record<string, string>): Promise<T> {
+  const query = new URLSearchParams({ ...filters, locale });
   const response = await fetch(`/api${path}?${query}`, {
     credentials: "same-origin",
     headers: { Accept: "application/json" },
@@ -35,8 +45,8 @@ async function request<T>(path: string, locale: Locale, signal: AbortSignal): Pr
   return response.json() as Promise<T>;
 }
 
-export const getBikes = (locale: Locale, signal: AbortSignal) =>
-  request<BikeCard[]>("/bikes", locale, signal);
+export const getBikes = (locale: Locale, signal: AbortSignal, filters?: Record<string, string>) =>
+  request<BikeCard[]>("/bikes", locale, signal, { limit: "100", ...filters });
 
 export const getBike = (slug: string, locale: Locale, signal: AbortSignal) =>
   request<BikeDetail>(`/bikes/${encodeURIComponent(slug)}`, locale, signal);

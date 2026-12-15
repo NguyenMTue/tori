@@ -1,0 +1,83 @@
+import { createElement, useState } from "react";
+import type { BikeMedia, Locale } from "./api";
+
+const pilots: Record<string, string> = {
+  "demo-road": "road", "demo-city": "city", "demo-mountain": "mtb", "demo-gravel": "gravel",
+};
+
+export function pilotMedia(slug: string): BikeMedia | undefined {
+  const pilot = pilots[slug];
+  if (!pilot) return;
+  return {
+    glb_path: `/pilot/${pilot}.glb`,
+    poster_path: `/pilot/${pilot}-poster.webp`,
+    angle_paths: [`/pilot/${pilot}-side.webp`],
+    reference_size: null,
+  };
+}
+
+export function Poster({ path, name, locale, eager = false }: {
+  path?: string; name: string; locale: Locale; eager?: boolean;
+}) {
+  if (!path) return <div className="no-photo">{locale === "vi" ? "Chưa có ảnh xe" : "Photo unavailable"}</div>;
+  const srcSet = path.startsWith("/pilot/")
+    ? `${path.replace(".webp", "-640.webp")} 640w, ${path} 1440w`
+    : undefined;
+  return <img className="poster" src={path} srcSet={srcSet} sizes="(max-width: 700px) 95vw, 60vw"
+    width="1440" height="900" alt={name} loading={eager ? "eager" : "lazy"} fetchPriority={eager ? "high" : "auto"} />;
+}
+
+export function Viewer({ media, name, locale }: { media?: BikeMedia; name: string; locale: Locale }) {
+  const [angle, setAngle] = useState(0);
+  const [mode, setMode] = useState<"poster" | "loading" | "model" | "error">("poster");
+  const [loaded, setLoaded] = useState(false);
+  const [rotation, setRotation] = useState(0);
+  const vi = locale === "vi";
+  const angles = media ? [media.poster_path, ...media.angle_paths] : [];
+  const poster = angles[angle];
+
+  async function open() {
+    setMode("loading");
+    setRotation(0);
+    try {
+      await import("@google/model-viewer");
+      setMode((current) => current === "loading" ? "model" : current);
+    } catch {
+      setMode((current) => current === "loading" ? "error" : current);
+    }
+  }
+
+  function still(index: number) {
+    setAngle(index);
+    setRotation(0);
+    setLoaded(false);
+    setMode("poster");
+  }
+
+  return <section className="viewer" aria-label={vi ? "Hình ảnh xe" : "Bike media"}>
+    <div className="stage">
+      <Poster path={poster} name={name} locale={locale} eager />
+      {mode === "model" && media && createElement("model-viewer", {
+        src: media.glb_path, alt: name, "camera-controls": true, "disable-zoom": true,
+        "touch-action": "pan-y", "interaction-prompt": "none", "shadow-intensity": "1",
+        "camera-orbit": `${(angle === 0 ? 72 : 90) + rotation}deg ${angle === 0 ? 78 : 90}deg auto`,
+        "interpolation-decay": matchMedia("(prefers-reduced-motion: reduce)").matches ? "0" : "50",
+        onload: () => setLoaded(true),
+        onerror: () => { setLoaded(false); setMode("error"); },
+        className: loaded ? "model loaded" : "model",
+      })}
+      {media && (mode === "poster" || mode === "error") && <button className="inverse stage-action" onClick={() => void open()}>
+        {vi ? "Mở mô hình 3D" : "Open 3D viewer"}
+      </button>}
+    </div>
+    {media && <div className="toolbar media-controls">
+      {angles.map((path, index) => <button key={path} onClick={() => still(index)} aria-pressed={mode === "poster" && angle === index}>
+        {index === 0 ? (vi ? "Góc chính" : "Main view") : index === 1 ? (vi ? "Góc ngang" : "Side view") : `${vi ? "Góc" : "View"} ${index + 1}`}
+      </button>)}
+      {loaded && <button onClick={() => setRotation(rotation + 45)}>{vi ? "Xoay 45°" : "Rotate 45°"}</button>}
+      {media.reference_size && <small>{vi ? "Cỡ mô hình" : "Model size"} {media.reference_size}</small>}
+    </div>}
+    {(mode === "loading" || mode === "model" && !loaded) && <p role="status">{vi ? "Đang tải mô hình…" : "Loading 3D model…"}</p>}
+    {mode === "error" && <p role="status">{vi ? "Không tải được mô hình 3D. Bạn vẫn có thể xem ảnh xe." : "The 3D model could not load. You can still browse the photos."}</p>}
+  </section>;
+}

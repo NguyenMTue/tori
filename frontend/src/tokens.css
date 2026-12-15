@@ -1,19 +1,32 @@
 :root {
   color-scheme: light;
-  --surface: #fff;
-  --text: #202020;
+  --surface: #f7f6f3;
+  --text: #222321;
   --border: #767676;
   --control: #ddd;
   --thumb: #202020;
+  --panel: #fff;
+  --muted: #5b5b56;
+  --line: #d7d5ce;
+  --stage: #efede7;
+  --inverse: #282a27;
+  --on-inverse: #fff;
+  --radius: 1rem;
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
   --surface: #171717;
-  --text: #f4f4f4;
+  --text: #f4f4ef;
   --border: #858585;
   --control: #474747;
   --thumb: #f4f4f4;
+  --panel: #202020;
+  --muted: #bdbdb7;
+  --line: #464641;
+  --stage: #33332e;
+  --inverse: #f4f4ef;
+  --on-inverse: #222321;
 }
 
 body {
@@ -73,17 +86,92 @@ select {
   margin-inline-start: auto;
 }
 
-.inventory {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
-  gap: 1rem;
-  padding: 0;
-  list-style: none;
-}
 
-.inventory li {
-  display: grid;
-  gap: 0.25rem;
-  padding: 1rem;
-  border: 1px solid var(--border);
+
+* { box-sizing: border-box; }
+header, main { max-width: 88rem; padding-inline: clamp(1rem, 4vw, 4rem); }
+header { min-height: 4.65rem; border-color: var(--line); }
+header nav { gap: clamp(.75rem, 2vw, 1.6rem); }
+header nav a, .back-link { text-decoration: none; }
+header nav a:hover, .back-link:hover { text-decoration: underline; }
+.wordmark { font-size: 2rem; font-weight: 850; letter-spacing: -.08em; padding-right: .4rem; }
+.settings { font-size: .8rem; }
+.settings select, input { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: .4rem; }
+main { padding-block: clamp(1.25rem, 4vw, 3.5rem) 4rem; }
+h1, h2, p { margin-top: 0; }
+h1 { font-size: clamp(2.6rem, 6.6vw, 6rem); line-height: 1.02; letter-spacing: -.068em; margin-bottom: 1rem; }
+h2 { line-height: 1.1; letter-spacing: -.035em; }
+button, .button {
+  font: inherit;
+  font-weight: 650;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.75rem;
+  padding: .55rem .85rem;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: .55rem;
+  text-decoration: none;
+  cursor: pointer;
+}
+button:hover, .button:hover { border-color: var(--text); }
+.inverse, button[aria-pressed="true"] { background: var(--inverse); color: var(--on-inverse); border-color: var(--inverse); }
+:focus-visible { outline: 2px solid var(--text); outline-offset: 3px; }
+.toolbar { display: flex; flex-wrap: wrap; gap: .45rem; align-items: center; }
+.hero, .detail { display: grid; gap: clamp(1rem, 3vw, 2.75rem); align-items: start; }
+.hero { grid-template-columns: minmax(0, .83fr) minmax(0, 1.17fr); align-items: center; }
+.hero-copy > p { color: var(--muted); max-width: 34ch; font-size: 1.08rem; }
+.fit-prompt { display: flex; align-items: center; gap: .75rem; padding: .8rem .95rem; margin-top: 1rem; background: var(--panel); border: 1px solid var(--line); border-radius: .7rem; text-decoration: none; }
+.fit-prompt strong { font-weight: 850; letter-spacing: -.045em; }
+.fit-prompt span[aria-hidden] { margin-inline-start: auto; }
+.fit-prompt:hover { border-color: var(--text); }
+.stage { position: relative; overflow: hidden; border-radius: var(--radius); background: var(--stage); }
+.poster, .no-photo { display: block; width: 100%; height: auto; aspect-ratio: 8 / 5; object-fit: cover; }
+.no-photo { display: grid; place-items: center; text-align: center; background: var(--stage); color: var(--muted); }
+.stage-action { position: absolute; inset-inline-end: .9rem; inset-block-end: .9rem; }
+.model { position: absolute; inset: 0; width: 100%; height: 100%; visibility: hidden; }
+.model.loaded { visibility: visible; background: var(--stage); }
+.collections { margin-top: clamp(1.5rem, 4vw, 3.5rem); }
+.cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(.65rem, 1.8vw, 1.3rem); }
+.catalogue { list-style: none; margin: 1.25rem 0; padding: 0; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: clamp(.5rem, 1.4vw, 1rem); min-width: 0; }
+.card .poster, .card .no-photo { border-radius: .55rem; }
+.card-link, .collection { display: block; text-decoration: none; }
+.collection > strong { display: flex; justify-content: space-between; padding: .65rem 0 .1rem; }
+.collection:hover, .card:focus-within { border-color: var(--text); }
+.card h2 { font-size: clamp(1.15rem, 2.5vw, 1.65rem); margin: .15rem 0 .5rem; }
+.card small { color: var(--muted); display: block; }
+.card button { margin-top: .55rem; }
+.eyebrow { font-size: .75rem; font-weight: 730; text-transform: uppercase; letter-spacing: .09em; }
+.card .eyebrow { display: block; margin-top: .6rem; color: var(--muted); }
+.filters { margin-top: .75rem; }
+.filters .toolbar { margin-top: .6rem; gap: .8rem; }
+.filters input:not([type="checkbox"]) { width: 8rem; padding: .35rem; }
+summary { cursor: pointer; }
+.back-link { display: inline-block; margin-bottom: 1rem; }
+.detail { grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); }
+.media-controls { margin-top: .55rem; }
+.buy-panel { padding: clamp(1rem, 2.7vw, 2rem); border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
+.buy-panel h1 { font-size: clamp(2.4rem, 5.5vw, 5rem); margin-top: .5rem; }
+.price { font-size: 1.3rem; font-weight: 750; }
+.variants { padding: 0; border: 0; margin: 0 0 .75rem; }
+.variants legend { margin-bottom: .4rem; }
+.purchase p { margin: .65rem 0 0; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (prefers-reduced-motion: no-preference) {
+  .hero-stage .poster { animation: reveal-poster .4s ease-out; }
+  @keyframes reveal-poster { from { opacity: .65; } }
+}
+@media (max-width: 700px) {
+  .hero, .detail { grid-template-columns: minmax(0, 1fr); }
+  .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  header { padding-block: .55rem; row-gap: .2rem; }
+  .settings { column-gap: .55rem; }
+  .buy-panel h1, .buy-panel > p { margin-bottom: .65rem; }
+  .stage-action { inset-block-end: .45rem; inset-inline-end: .45rem; }
+  .settings label { gap: .25rem; }
+  .settings select { max-width: 9rem; }
+  .card button { min-height: 2.75rem; font-size: .82rem; padding-inline: .55rem; }
 }
