@@ -1,0 +1,19 @@
+# Tori
+
+Tori is a bilingual bicycle shop built with FastAPI, PostgreSQL and React.
+
+Use Python 3.12, uv, Node.js 24, pnpm 11 and Docker Compose.
+
+```sh
+cp .env.example .env
+docker compose up -d --wait
+(cd backend && uv run --locked uvicorn tori.main:app --reload)
+```
+
+In another terminal, run `cd frontend && pnpm install --frozen-lockfile && pnpm dev`.
+Vite proxies `/api` to FastAPI. The health endpoint is `/api/health`.
+
+Run backend checks from `backend/` with `uv run --locked ruff check .`,
+`uv run --locked ruff format --check .`, `uv run --locked mypy tori tests`
+and `uv run --locked pytest`. Run the frontend type check and production
+build from `frontend/` with `pnpm build`.

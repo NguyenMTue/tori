@@ -1,0 +1,14 @@
+[project]
+name = "tori"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = ["fastapi==0.145.0", "uvicorn==0.51.0"]
+
+[dependency-groups]
+dev = ["httpx==0.28.1", "mypy==2.3.0", "pytest==9.1.1", "ruff==0.16.5"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+
+[tool.mypy]
+strict = true
