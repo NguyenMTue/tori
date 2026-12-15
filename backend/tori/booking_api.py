@@ -4,7 +4,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from tori.aftercare import capture_for_refund, reserve_refund
 from tori.checkout import CartRevision, conflict
@@ -24,6 +24,7 @@ from tori.models import (
     BookingUnit,
     OrderUnit,
     PickupSlot,
+    Refund,
     Shipment,
 )
 from tori.rates import database_time
@@ -38,7 +39,9 @@ from tori.workshop import (
 
 router = APIRouter()
 CustomerAction = Literal["cancel", "reschedule"]
-StaffAction = Literal["cancel", "reschedule", "check-in", "complete"]
+StaffAction = Literal[
+    "cancel", "reschedule", "check-in", "complete", "no-show", "correct"
+]
 
 
 class BookingAction(CartRevision):
@@ -120,7 +123,9 @@ def change_booking(
 ) -> BookingDetail:
     response.headers["Cache-Control"] = "no-store"
     with db.begin():
-        actor = staff_user(request, db) if staff else None
+        actor = (
+            staff_user(request, db, admin_only=action == "correct") if staff else None
+        )
         order_id = order_for_booking(db, booking_id)
         order = (
             staff_order(db, order_id) if staff else owner_order(db, order_id, request)
@@ -169,12 +174,12 @@ def change_booking(
                 raise conflict("workshop_fit_unavailable")
         days = lock_days(db, keys)
         now = database_time(db)
-        refund_minor = 0
+        entitlement = 0
         if action == "cancel":
             if booking.state != "booked" or now >= booking.starts_at:
                 raise conflict("booking_not_cancellable")
             booking.state = "cancelled_by_shop" if staff else "cancelled_by_customer"
-            refund_minor = booking.net_minor
+            entitlement = booking.net_minor
         elif action == "reschedule":
             if booking.state != "booked" or now >= booking.starts_at:
                 raise conflict("booking_not_movable")
@@ -207,14 +212,43 @@ def change_booking(
             booking.state = "completed"
             booking.completed_at = now
 
+        elif action == "no-show":
+            if not data.reason or not data.reason.strip():
+                raise HTTPException(422, detail={"code": "booking_reason_required"})
+            if (
+                booking.state != "booked"
+                or booking.checked_in_at is not None
+                or now < booking.starts_at + timedelta(minutes=15)
+            ):
+                raise conflict("booking_no_show_unavailable")
+            booking.state = "no_show"
+            entitlement = booking.net_minor - no_show_fee(booking.net_minor)
+        elif action == "correct":
+            if not data.reason or not data.reason.strip():
+                raise HTTPException(422, detail={"code": "booking_reason_required"})
+            if booking.state != "no_show":
+                raise conflict("booking_correction_unavailable")
+            booking.state = "corrected"
+            entitlement = booking.net_minor
+
+        reserved = (
+            db.scalar(
+                select(func.sum(Refund.amount_minor)).where(
+                    Refund.booking_id == booking.id
+                )
+            )
+            or 0
+        )
+        refund_minor = max(0, entitlement - int(reserved))
         if refund_minor:
             reserve_refund(
                 db,
                 order,
                 capture,
-                f"booking:{booking.id}:cancel",
+                f"booking:{booking.id}:{action}",
                 [],
                 service_amount=refund_minor,
+                booking_id=booking.id,
             )
         booking.reason = data.reason.strip() if data.reason else None
         booking.revision += 1

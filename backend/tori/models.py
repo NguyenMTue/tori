@@ -607,6 +607,9 @@ class Refund(Base):
     )
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
     order_id: Mapped[UUID] = mapped_column(ForeignKey("orders.id"), index=True)
+    booking_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("bookings.id"), index=True
+    )
     intent_id: Mapped[str] = mapped_column(
         ForeignKey("capture_decisions.intent_id"), index=True
     )

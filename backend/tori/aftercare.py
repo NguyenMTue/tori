@@ -95,6 +95,7 @@ def reserve_refund(
     delivery_fee: int = 0,
     *,
     service_amount: int = 0,
+    booking_id: UUID | None = None,
 ) -> Refund | None:
     amount = sum(unit.net_minor for unit in units) + delivery_fee + service_amount
     if amount == 0:
@@ -117,6 +118,7 @@ def reserve_refund(
         amount_minor=amount,
         operation=operation,
         includes_delivery_fee=delivery_fee > 0,
+        booking_id=booking_id,
     )
     db.add(refund)
     db.flush()

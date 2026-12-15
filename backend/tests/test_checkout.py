@@ -7,7 +7,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from threading import Barrier
+from threading import Barrier, Event
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -1555,6 +1555,8 @@ def create_paid_split_delivery(
     client: TestClient,
     sku: str,
     stores: list[int],
+    *,
+    workshop: bool = False,
 ) -> UUID:
     engine = database_engine()
     with Session(engine) as db, db.begin():
@@ -1569,6 +1571,28 @@ def create_paid_split_delivery(
                 DeliveryCoverage(locality=sku, store_id=stores[1], lead_days=2),
             ]
         )
+    if workshop:
+        with Session(engine) as db, db.begin():
+            today = database_time(db).astimezone(local_time).date()
+            day = max(
+                today, db.scalar(select(func.max(WorkshopDay.day))) or today
+            ) + timedelta(days=3)
+            db.add(WorkshopDay(store_id=stores[0], day=day, intervals=[[480, 1020]]))
+            start = datetime.combine(day, datetime.min.time(), local_time) + timedelta(
+                hours=8
+            )
+        cart = client.get("/api/cart").json()
+        edited = client.post(
+            "/api/cart/services",
+            headers=headers,
+            json={
+                "revision": cart["revision"],
+                "service": "quick-check",
+                "store_id": stores[0],
+                "starts_at": start.isoformat(),
+            },
+        )
+        assert edited.status_code == 201, edited.text
     body = pay_request(
         client, sku, 2, delivery_locality=sku, delivery_address="Example address"
     )
@@ -1578,7 +1602,16 @@ def create_paid_split_delivery(
     assert response.status_code == 201, response.text
     order_id = UUID(response.json()["order_id"])
     with Session(engine) as db, db.begin():
-        assert decide_capture(db, order_id, f"split-{sku}", 13_150_250, "VND") == "sale"
+        assert (
+            decide_capture(
+                db,
+                order_id,
+                f"split-{sku}",
+                (13_340_250 if workshop else 13_150_250),
+                "VND",
+            )
+            == "sale"
+        )
     return order_id
 
 
@@ -2212,3 +2245,144 @@ def test_booking_move_cancel_and_dependent_pickup(
     assert cancelled.json()["state"] == "cancelled_by_customer"
     assert cancelled.json()["refund_minor"] == 190000
     assert cancel_goods("after-booking").status_code == 200
+
+
+def test_no_show_correction_reserves_only_delta_during_refund_send(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    client, _, stores = checkout_data
+    order_id, _, amount = pay_mixed_workshop(checkout_data)
+    intent = uuid4().hex
+    engine = database_engine()
+    with Session(engine) as db, db.begin():
+        assert decide_capture(db, order_id, intent, amount, "VND") == "sale"
+        booking = db.scalar(select(Booking).where(Booking.order_id == order_id))
+        assert booking is not None
+        booking_id = booking.id
+        booking.starts_at = database_time(db) - timedelta(minutes=14)
+        booking.ends_at = booking.starts_at + timedelta(minutes=30)
+        booking.net_minor = booking.gross_minor = 5
+        revision = booking.revision
+    path = f"/api/admin/bookings/{booking_id}"
+    payload = {"revision": revision, "reason": "Customer absent"}
+    sent, release = Event(), Event()
+
+    class PendingRefund:
+        def check_charge(self, intent_id: str) -> ChargeSnapshot:
+            return ChargeSnapshot(intent_id, "VND", amount, False, ())
+
+        def submit(self, intent_id: str, amount_minor: int, key: str) -> ProviderRefund:
+            assert amount_minor == 3
+            sent.set()
+            assert release.wait(10)
+            return ProviderRefund(uuid4().hex, key, amount_minor, "pending")
+
+        def refund_event_intent(self, kind: str, object_id: str) -> str:
+            raise AssertionError("No event requested")
+
+    with (
+        TestClient(app, base_url=origin) as staff,
+        TestClient(app, base_url=origin) as admin,
+        TestClient(app, base_url=origin) as other,
+    ):
+        staff_login(staff, stores[0])
+        staff_login(other, stores[1])
+        staff_login(admin, None)
+        assert (
+            other.post(f"{path}/no-show", headers=headers, json=payload).status_code
+            == 404
+        )
+        assert (
+            staff.post(f"{path}/no-show", headers=headers, json=payload).status_code
+            == 409
+        )
+        with Session(engine) as db, db.begin():
+            booking = db.get(Booking, booking_id)
+            assert booking is not None
+            booking.starts_at -= timedelta(minutes=1)
+        assert (
+            staff.post(
+                f"{path}/no-show", headers=headers, json={**payload, "reason": " "}
+            ).status_code
+            == 422
+        )
+        marked = staff.post(f"{path}/no-show", headers=headers, json=payload)
+        assert marked.status_code == 200, marked.text
+        assert marked.json()["refund_minor"] == 3
+        with Session(engine) as db:
+            refund_id = db.scalar(
+                select(Refund.id).where(Refund.booking_id == booking_id)
+            )
+            assert refund_id is not None
+        correction = {"revision": marked.json()["revision"], "reason": "Shop error"}
+        assert (
+            staff.post(f"{path}/correct", headers=headers, json=correction).status_code
+            == 403
+        )
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            in_flight = pool.submit(submit_refund, engine, PendingRefund(), refund_id)
+            try:
+                assert sent.wait(5)
+                result = admin.post(f"{path}/correct", headers=headers, json=correction)
+                assert result.status_code == 200, result.text
+                assert result.json()["refund_minor"] == 2
+            finally:
+                release.set()
+            in_flight.result(timeout=10)
+        assert (
+            staff.post(
+                f"{path}/no-show",
+                headers=headers,
+                json={**payload, "revision": result.json()["revision"]},
+            ).status_code
+            == 409
+        )
+    with Session(engine) as db:
+        amounts = sorted(
+            db.scalars(
+                select(Refund.amount_minor).where(Refund.booking_id == booking_id)
+            )
+        )
+        assert amounts == [2, 3]
+    assert client.get(f"/api/bookings/{booking_id}").json()["state"] == "corrected"
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_last_unsent_store_refunds_freight_with_booking_still_live(
+    checkout_data: tuple[TestClient, str, list[int]], reverse: bool
+) -> None:
+    client, sku, stores = checkout_data
+    order_id = create_paid_split_delivery(client, sku, stores, workshop=True)
+    path = f"/api/orders/{order_id}"
+    order = client.get(path).json()
+    shipments = sorted(
+        order["shipments"], key=lambda shipment: shipment["store_id"], reverse=reverse
+    )
+    revision = order["revision"]
+    for ordinal, shipment in enumerate(shipments):
+        result = client.post(
+            f"{path}/cancel",
+            headers={**headers, "Idempotency-Key": uuid4().hex},
+            json={
+                "revision": revision,
+                "shipment_ids": [shipment["id"]],
+            },
+        )
+        assert result.status_code == 200, result.text
+        assert result.json()["refund_minor"] == (
+            6_500_125 if ordinal == 0 else 6_650_125
+        )
+        revision = result.json()["revision"]
+    with Session(database_engine()) as db:
+        assert (
+            db.scalar(select(Booking.state).where(Booking.order_id == order_id))
+            == "booked"
+        )
+        assert (
+            db.scalar(
+                select(func.count())
+                .select_from(Refund)
+                .where(Refund.order_id == order_id, Refund.includes_delivery_fee)
+            )
+            == 1
+        )
