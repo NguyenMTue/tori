@@ -1,4 +1,5 @@
 from datetime import date, datetime
+from decimal import Decimal
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -8,6 +9,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Index,
+    Numeric,
     Text,
     UniqueConstraint,
     Uuid,
@@ -168,3 +170,84 @@ class LoginLimit(Base):
     client: Mapped[str] = mapped_column(Text, primary_key=True)
     window_start: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
     attempts: Mapped[int]
+
+
+class GuestSession(Base):
+    __tablename__ = "guest_sessions"
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    token_hash: Mapped[bytes] = mapped_column(unique=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class Checkout(Base):
+    __tablename__ = "checkouts"
+    __table_args__ = (
+        CheckConstraint(
+            "(user_id IS NULL) <> (guest_id IS NULL)", name="one_principal"
+        ),
+        Index(
+            "uq_checkouts_current_user",
+            "user_id",
+            unique=True,
+            postgresql_where=text("is_current"),
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    user_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"), index=True)
+    guest_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("guest_sessions.id"), unique=True
+    )
+    is_current: Mapped[bool] = mapped_column(server_default=text("true"))
+
+
+class Cart(Base):
+    __tablename__ = "carts"
+    __table_args__ = (CheckConstraint("revision > 0", name="revision"),)
+
+    checkout_id: Mapped[UUID] = mapped_column(
+        ForeignKey("checkouts.id"), primary_key=True
+    )
+    revision: Mapped[int] = mapped_column(server_default="1")
+
+
+class CartLine(Base):
+    __tablename__ = "cart_lines"
+    __table_args__ = (CheckConstraint("quantity > 0", name="quantity"),)
+
+    checkout_id: Mapped[UUID] = mapped_column(
+        ForeignKey("carts.checkout_id", ondelete="CASCADE"), primary_key=True
+    )
+    variant_id: Mapped[int] = mapped_column(ForeignKey("variants.id"), primary_key=True)
+    quantity: Mapped[int]
+
+
+class ExchangeRate(Base):
+    __tablename__ = "exchange_rates"
+    __table_args__ = (
+        UniqueConstraint("source", "effective_on"),
+        CheckConstraint(
+            "vnd_per_usd > 0 AND vnd_per_usd < 'Infinity'::numeric",
+            name="positive_rate",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    source: Mapped[str] = mapped_column(Text)
+    effective_on: Mapped[date]
+    vnd_per_usd: Mapped[Decimal] = mapped_column(Numeric)
+    fetched_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.clock_timestamp()
+    )
+
+
+class Quote(Base):
+    __tablename__ = "quotes"
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    checkout_id: Mapped[UUID] = mapped_column(ForeignKey("checkouts.id"), index=True)
+    rate_id: Mapped[int | None] = mapped_column(ForeignKey("exchange_rates.id"))
+    cart_revision: Mapped[int]
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    snapshot: Mapped[dict[str, Any]] = mapped_column(JSONB)

@@ -1,0 +1,74 @@
+from dataclasses import dataclass
+from datetime import date, datetime
+from decimal import ROUND_HALF_UP, Decimal
+from typing import Protocol
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import Engine, func, select
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.orm import Session
+
+from tori.models import ExchangeRate
+
+local_time = ZoneInfo("Asia/Ho_Chi_Minh")
+
+
+@dataclass(frozen=True)
+class RateObservation:
+    source: str
+    effective_on: date
+    vnd_per_usd: Decimal
+
+
+class RateProvider(Protocol):
+    def fetch(self) -> RateObservation: ...
+
+
+def database_time(db: Session) -> datetime:
+    now = db.scalar(select(func.clock_timestamp()))
+    assert isinstance(now, datetime)
+    return now
+
+
+def latest_rate(db: Session, today: date) -> ExchangeRate | None:
+    return db.scalar(
+        select(ExchangeRate)
+        .where(ExchangeRate.effective_on <= today)
+        .order_by(
+            ExchangeRate.effective_on.desc(),
+            ExchangeRate.fetched_at.desc(),
+            ExchangeRate.id.desc(),
+        )
+        .limit(1)
+    )
+
+
+def refresh_rate(engine: Engine, adapter: RateProvider) -> bool:
+    """Daily worker entry point. A failed refresh keeps the previous rate."""
+    try:
+        observation = adapter.fetch()
+    except (OSError, ValueError):
+        return False
+    rate = observation.vnd_per_usd
+    if not observation.source.strip() or not rate.is_finite() or rate <= 0:
+        return False
+    with Session(engine) as db, db.begin():
+        if observation.effective_on > database_time(db).astimezone(local_time).date():
+            return False
+        db.execute(
+            insert(ExchangeRate)
+            .values(
+                source=observation.source,
+                effective_on=observation.effective_on,
+                vnd_per_usd=rate,
+            )
+            .on_conflict_do_nothing(index_elements=["source", "effective_on"])
+        )
+    return True
+
+
+def charge_minor(vnd: int, rate: ExchangeRate | None) -> int:
+    if rate is None:
+        return vnd
+    cents = Decimal(vnd) * 100 / rate.vnd_per_usd
+    return int(cents.to_integral_value(rounding=ROUND_HALF_UP))
