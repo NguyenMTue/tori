@@ -1,4 +1,5 @@
 import os
+from functools import cache
 
 from sqlalchemy import MetaData, create_engine
 from sqlalchemy.engine import Engine
@@ -18,4 +19,9 @@ class Base(DeclarativeBase):
 
 
 def database_engine() -> Engine:
-    return create_engine(os.environ["DATABASE_URL"], pool_pre_ping=True)
+    return engine_for(os.environ["DATABASE_URL"])
+
+
+@cache
+def engine_for(url: str) -> Engine:
+    return create_engine(url, pool_pre_ping=True)

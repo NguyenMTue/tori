@@ -21,3 +21,7 @@ Run backend checks from `backend/` with `uv run --locked ruff check .`,
 `uv run --locked ruff format --check .`, `uv run --locked mypy tori tests migrations`
 and `uv run --locked pytest`. Run the frontend type check and production
 build from `frontend/` with `pnpm build`.
+
+Run the database-backed tests only against a disposable migrated database by
+setting `TORI_TEST_DATABASE_URL` and running `uv run --locked pytest` in
+`backend/`. Google and Facebook sign-in tests inject local fake providers.

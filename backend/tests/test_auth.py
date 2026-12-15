@@ -1,0 +1,153 @@
+import os
+from collections.abc import Iterator
+from uuid import uuid4
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import delete, select
+from sqlalchemy.orm import Session
+
+from tori.auth import VerifiedIdentity, login_provider, passwords
+from tori.db import database_engine
+from tori.main import app
+from tori.models import User
+
+pytestmark = pytest.mark.skipif(
+    "TORI_TEST_DATABASE_URL" not in os.environ,
+    reason="Set TORI_TEST_DATABASE_URL to a migrated disposable PostgreSQL database",
+)
+origin = "https://tori.test"
+
+
+@pytest.fixture
+def account(monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[str, TestClient]]:
+    monkeypatch.setenv("DATABASE_URL", os.environ["TORI_TEST_DATABASE_URL"])
+    monkeypatch.setenv("APP_ORIGIN", origin)
+    unique = uuid4().hex
+    email = f"{unique}@example.test"
+    engine = database_engine()
+    with Session(engine) as db:
+        db.add(User(email=email, password_hash=passwords.hash("test-password")))
+        db.commit()
+    try:
+        with TestClient(app, base_url=origin, client=(unique, 5000)) as client:
+            yield email, client
+    finally:
+        app.dependency_overrides.clear()
+        with Session(engine) as db:
+            db.execute(delete(User).where(User.email.in_([email, f"new-{email}"])))
+            db.commit()
+
+
+def test_password_login_rotation_logout_and_origin(
+    account: tuple[str, TestClient],
+) -> None:
+    email, client = account
+    data = {"email": email.upper(), "password": "test-password"}
+    assert client.post("/api/auth/login", json=data).status_code == 403
+    assert (
+        client.post(
+            "/api/auth/login",
+            json={**data, "password": "wrong"},
+            headers={"Origin": origin},
+        ).status_code
+        == 401
+    )
+    response = client.post("/api/auth/login", json=data, headers={"Origin": origin})
+    assert response.status_code == 200
+    assert "HttpOnly" in response.headers["set-cookie"]
+    assert "Secure" in response.headers["set-cookie"]
+    old_cookie = client.cookies.get("__Host-tori")
+    assert client.get("/api/me").json() == {"email": email, "role": "customer"}
+    assert (
+        client.post(
+            "/api/auth/login", json=data, headers={"Origin": origin}
+        ).status_code
+        == 200
+    )
+    assert client.cookies.get("__Host-tori") != old_cookie
+    assert (
+        client.get(
+            "/api/me", headers={"Cookie": f"__Host-tori={old_cookie}"}
+        ).status_code
+        == 401
+    )
+    assert client.post("/api/logout", headers={"Origin": origin}).status_code == 204
+    assert client.get("/api/me").status_code == 401
+
+
+def test_role_changes_revoke_existing_sessions(account: tuple[str, TestClient]) -> None:
+    email, client = account
+    assert (
+        client.post(
+            "/api/auth/login",
+            json={"email": email, "password": "test-password"},
+            headers={"Origin": origin},
+        ).status_code
+        == 200
+    )
+    with Session(database_engine()) as db:
+        user = db.scalar(select(User).where(User.email == email))
+        assert user is not None
+        user.role = "admin"
+        db.flush()
+        user.role = "customer"
+        db.commit()
+    assert client.get("/api/me").status_code == 401
+
+
+@pytest.mark.parametrize("provider", ["google", "facebook"])
+def test_oauth_state_verified_email_and_linking(
+    account: tuple[str, TestClient], provider: str
+) -> None:
+    email, client = account
+
+    class FakeProvider:
+        state = ""
+        verifier = ""
+
+        def authorization_url(self, state: str, verifier: str) -> str:
+            self.state, self.verifier = state, verifier
+            return f"https://provider.example.test/?state={state}"
+
+        def exchange(self, code: str, verifier: str) -> VerifiedIdentity:
+            assert verifier == self.verifier
+            if code == "missing":
+                return VerifiedIdentity("unverified", None, False)
+            if code == "existing":
+                return VerifiedIdentity("collision", email, True)
+            assert code == "new"
+            return VerifiedIdentity("fake-subject", f"new-{email}", True)
+
+    adapter = FakeProvider()
+    app.dependency_overrides[login_provider] = lambda: adapter
+    path = f"/api/auth/{provider}"
+    assert client.get(f"{path}/start", follow_redirects=False).status_code == 303
+    assert (
+        client.get(
+            f"{path}/callback", params={"state": "wrong", "code": "new"}
+        ).status_code
+        == 400
+    )
+    assert (
+        client.get(f"{path}/callback", params={"state": adapter.state}).status_code
+        == 400
+    )
+    for code, status in [("missing", 400), ("existing", 409), ("new", 303)]:
+        assert (
+            client.get(
+                f"{path}/callback",
+                params={"state": adapter.state, "code": code},
+                follow_redirects=False,
+            ).status_code
+            == status
+        )
+    assert client.get("/api/me").json() == {"email": f"new-{email}", "role": "customer"}
+    assert (
+        client.get(
+            f"{path}/callback",
+            params={"state": adapter.state, "code": "new"},
+            follow_redirects=False,
+        ).status_code
+        == 400
+    )

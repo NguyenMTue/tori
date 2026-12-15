@@ -160,3 +160,11 @@ class Inventory(Base):
     on_hand: Mapped[int] = mapped_column(server_default="0")
     held: Mapped[int] = mapped_column(server_default="0")
     revision: Mapped[int] = mapped_column(server_default="1")
+
+
+class LoginLimit(Base):
+    __tablename__ = "login_limits"
+
+    client: Mapped[str] = mapped_column(Text, primary_key=True)
+    window_start: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    attempts: Mapped[int]

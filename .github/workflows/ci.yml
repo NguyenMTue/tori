@@ -23,6 +23,7 @@ jobs:
           --health-retries 15
     env:
       DATABASE_URL: postgresql+psycopg://tori:ci-placeholder@127.0.0.1:5432/tori
+      TORI_TEST_DATABASE_URL: postgresql+psycopg://tori:ci-placeholder@127.0.0.1:5432/tori
     defaults:
       run:
         working-directory: backend
