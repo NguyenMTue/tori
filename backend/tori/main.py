@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager, suppress
 from fastapi import FastAPI
 
 from tori.admin import router as admin_router
+from tori.aftercare import router as aftercare_router
 from tori.auth import router as auth_router
 from tori.catalogue import router as catalogue_router
 from tori.checkout import router as checkout_router
@@ -14,6 +15,7 @@ from tori.exchange import ExchangeRateApi
 from tori.fit import router as fit_router
 from tori.fulfilment import router as fulfilment_router
 from tori.orders import router as orders_router
+from tori.payments import router as payments_router
 from tori.pricing_api import router as pricing_router
 from tori.rates import refresh_daily
 
@@ -41,6 +43,8 @@ app.include_router(checkout_router, prefix="/api")
 app.include_router(orders_router, prefix="/api")
 app.include_router(fulfilment_router, prefix="/api")
 app.include_router(pricing_router, prefix="/api")
+app.include_router(payments_router, prefix="/api")
+app.include_router(aftercare_router, prefix="/api")
 
 
 @app.get("/api/health")

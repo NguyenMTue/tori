@@ -24,6 +24,7 @@ from tori.checkout import (
     locked_cart,
     quote_rate,
     quote_view,
+    shipping_bands,
 )
 from tori.db import Database
 from tori.discounts import load_discounts
@@ -44,6 +45,7 @@ from tori.models import (
     Payment,
     PickupSlot,
     Quote,
+    Refund,
     Shipment,
     StockMovement,
     Transfer,
@@ -141,6 +143,37 @@ def move(
             held_delta=held,
         )
     )
+
+
+def lock_units(db: Session, order: Order) -> list[tuple[OrderUnit, int]]:
+    return list(
+        db.execute(
+            select(OrderUnit, OrderLine.variant_id)
+            .join(OrderLine, OrderLine.id == OrderUnit.line_id)
+            .where(OrderLine.order_id == order.id)
+            .order_by(OrderUnit.id)
+            .with_for_update(of=OrderUnit)
+        )
+        .tuples()
+        .all()
+    )
+
+
+def restore_stock(
+    db: Session, order: Order, operation: str, items: list[tuple[OrderUnit, int, int]]
+) -> None:
+    if not items:
+        return
+    variants = {variant for _, variant, _ in items}
+    lock_variants(db, variants)
+    inventory = lock_inventory(db, variants)
+    quantities: Counter[tuple[int, int]] = Counter()
+    for unit, variant, store in items:
+        assert unit.disposition in ("active", "awaiting_receipt")
+        unit.disposition = "restored"
+        quantities[store, variant] += 1
+    for key, amount in sorted(quantities.items()):
+        move(db, order, inventory[key], operation, amount, 0)
 
 
 def queue(
@@ -345,6 +378,7 @@ def start_order(
     if any(item.variant_id is None for item in offered.allocations):
         raise conflict("quote_changed", revision=cart.revision)
     routes = delivery_routes(db, terms.delivery_locality)
+    bands = shipping_bands(db, terms.delivery_locality)
     discounts = load_discounts(db, terms.discount_codes)
     variant_ids = set(
         db.scalars(
@@ -363,7 +397,7 @@ def start_order(
     if now >= quote.expires_at:
         raise conflict("quote_expired", revision=cart.revision)
     rate = quote_rate(db, terms.locale, now)
-    latest = quote_view(terms, current, quote, rate, routes, discounts, now)
+    latest = quote_view(terms, current, quote, rate, routes, bands, discounts, now)
     if offered.model_dump(exclude={"server_time", "rate_stale"}) != latest.model_dump(
         exclude={"server_time", "rate_stale"}
     ) or not same_cart(CartView.model_validate(quote.snapshot["cart"]), current):
@@ -570,7 +604,6 @@ def lock_reservations(
         available = all(
             (row := routes.get(route.store_id)) is not None
             and row.revision == route.coverage_revision
-            and row.fee_vnd == route.fee_vnd
             for route in offer.delivery_routes
         )
     variant_ids = {line.variant_id for line in lines}
@@ -655,6 +688,15 @@ def expire_due(
                     queue(db, order, "expire_session")
                     expired += 1
     return expired
+
+
+def observe_expired_session(db: Session, order_id: UUID) -> None:
+    order = locked_order(db, order_id)
+    if order is None or order.state != "pending":
+        return
+    locked = lock_reservations(db, order)
+    release(db, order, locked)
+    order.state = "checking"
 
 
 def close_without_capture(
@@ -777,6 +819,19 @@ def decide_capture(
         )
     )
     if not keep:
+        db.flush()
+        db.add(
+            Refund(
+                order_id=order.id,
+                intent_id=intent_id,
+                operation=f"reversal:{intent_id}",
+                amount_minor=amount_minor,
+                includes_delivery_fee=QuoteView.model_validate(
+                    order.snapshot["quote"]
+                ).fee_minor
+                > 0,
+            )
+        )
         queue(
             db,
             order,

@@ -30,6 +30,7 @@ from tori.models import (
     Inventory,
     PickupSlot,
     Quote,
+    ShippingWeightBand,
     Store,
     User,
     Variant,
@@ -55,6 +56,7 @@ class CartItem(BaseModel):
     unit_vnd: int
     variant_revision: int
     variant_id: int = 0
+    weight_grams: int | None = None
     stock: list[StoreStock]
 
 
@@ -124,6 +126,12 @@ class DeliveryRoute(BaseModel):
     coverage_revision: int
 
 
+class WeightBandView(BaseModel):
+    max_weight_grams: int
+    fee_vnd: int
+    revision: int
+
+
 class QuoteView(BaseModel):
     quote_id: UUID
     checkout_id: UUID
@@ -137,6 +145,8 @@ class QuoteView(BaseModel):
     pickup_slot_id: int | None = None
     delivery_routes: list[DeliveryRoute] = Field(default_factory=list)
     fee_minor: int = 0
+    shipping_weight_grams: int | None = None
+    weight_band: WeightBandView | None = None
     discount_policy_revision: int | None = None
     discount_minor: int = 0
     discounts: list[AppliedCode] = Field(default_factory=list)
@@ -280,6 +290,7 @@ def cart_view(db: Database, cart: Cart) -> CartView:
                 unit_vnd=variant.price_vnd,
                 variant_revision=variant.revision,
                 variant_id=variant.id,
+                weight_grams=variant.weight_grams,
                 stock=[],
             )
         if stock is not None:
@@ -392,6 +403,7 @@ def create_quote(
         cart = locked_cart(db, checkout)
         check_revision(cart, data.revision)
         routes = delivery_routes(db, data.delivery_locality)
+        bands = shipping_bands(db, data.delivery_locality)
         discounts = load_discounts(db, data.discount_codes)
         snapshot = cart_view(db, cart)
         now = snapshot.server_time
@@ -405,7 +417,7 @@ def create_quote(
         )
         db.add(quote)
         db.flush()
-        view = quote_view(data, snapshot, quote, rate, routes, discounts, now)
+        view = quote_view(data, snapshot, quote, rate, routes, bands, discounts, now)
         slot = None
         if data.pickup_slot_id is not None:
             slot = db.get(PickupSlot, data.pickup_slot_id)
@@ -450,6 +462,19 @@ def delivery_routes(db: Database, locality: str | None) -> list[DeliveryCoverage
     )
 
 
+def shipping_bands(db: Database, locality: str | None) -> list[ShippingWeightBand]:
+    if locality is None:
+        return []
+    return list(
+        db.scalars(
+            select(ShippingWeightBand)
+            .where(ShippingWeightBand.locality == locality)
+            .order_by(ShippingWeightBand.max_weight_grams)
+            .with_for_update(read=True)
+        )
+    )
+
+
 def quote_rate(db: Database, locale: str, now: datetime) -> ExchangeRate | None:
     if locale == "vi":
         return None
@@ -477,6 +502,7 @@ def quote_view(
     quote: Quote,
     rate: ExchangeRate | None,
     routes: list[DeliveryCoverage],
+    bands: list[ShippingWeightBand],
     discounts: DiscountTerms,
     now: datetime,
 ) -> QuoteView:
@@ -491,7 +517,7 @@ def quote_view(
             route.store_id
             for route in sorted(
                 routes,
-                key=lambda row: (row.fee_vnd, promised_date(today, row), row.store_id),
+                key=lambda row: (promised_date(today, row), row.store_id),
             )
         ]
         for store_id in preferred_stores:
@@ -542,16 +568,35 @@ def quote_view(
     selected_routes = [
         DeliveryRoute(
             store_id=route.store_id,
-            fee_vnd=route.fee_vnd,
+            fee_vnd=0,
             promised_on=promised_date(today, route),
             coverage_revision=route.revision,
         )
         for route in routes
         if route.store_id in origins
     ]
-    fee_minor = charge_minor(
-        max((route.fee_vnd for route in selected_routes), default=0), rate
-    )
+    weight_grams = None
+    weight_band = None
+    fee_minor = 0
+    if data.delivery_locality is not None:
+        weight_grams = 0
+        for item in cart.lines:
+            if item.weight_grams is None:
+                raise conflict(
+                    "delivery_weight_missing", sku=item.sku, revision=cart.revision
+                )
+            weight_grams += item.weight_grams * item.quantity
+        band = next(
+            (row for row in bands if weight_grams <= row.max_weight_grams), None
+        )
+        if band is None:
+            raise conflict("delivery_weight_unserved", revision=cart.revision)
+        weight_band = WeightBandView(
+            max_weight_grams=band.max_weight_grams,
+            fee_vnd=band.fee_vnd,
+            revision=band.revision,
+        )
+        fee_minor = charge_minor(band.fee_vnd, rate)
     transfer = data.pickup_store_id is not None and origins != {data.pickup_store_id}
     if transfer and data.pickup_slot_id is not None:
         raise conflict("transfer_slot_unavailable", revision=cart.revision)
@@ -583,6 +628,8 @@ def quote_view(
         pickup_slot_id=data.pickup_slot_id,
         delivery_routes=selected_routes,
         fee_minor=fee_minor,
+        shipping_weight_grams=weight_grams,
+        weight_band=weight_band,
         transfer_days=(3, 5) if transfer else None,
         allocations=allocations,
         discount_policy_revision=discounts.policy.revision,
