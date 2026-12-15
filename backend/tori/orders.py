@@ -657,6 +657,15 @@ def expire_due(
     return expired
 
 
+def observe_expired_session(db: Session, order_id: UUID) -> None:
+    order = locked_order(db, order_id)
+    if order is None or order.state != "pending":
+        return
+    locked = lock_reservations(db, order)
+    release(db, order, locked)
+    order.state = "checking"
+
+
 def close_without_capture(
     db: Session, order_id: UUID, *, abandon: bool = False
 ) -> None:

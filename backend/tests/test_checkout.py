@@ -1,9 +1,14 @@
+import hashlib
+import hmac
+import json
 import os
 from collections.abc import Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from threading import Barrier
+from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
@@ -23,6 +28,7 @@ from tori.models import (
     DeliveryLocality,
     DiscountCode,
     DiscountPolicy,
+    EventInbox,
     ExchangeRate,
     Hold,
     Inventory,
@@ -37,6 +43,14 @@ from tori.models import (
     Variant,
 )
 from tori.orders import close_without_capture, decide_capture, expire_due
+from tori.payments import (
+    ProviderEvent,
+    SessionObservation,
+    payment_adapter,
+    payment_tick,
+    run_one,
+    verify_test_event,
+)
 from tori.rates import RateObservation, database_time, local_time, refresh_rate
 
 pytestmark = pytest.mark.skipif(
@@ -1176,3 +1190,325 @@ def test_session_request_is_frozen_with_opaque_metadata_and_total(
     with Session(database_engine()) as db:
         job = db.get(OutboxJob, f"create_session:{order_id}")
         assert job is not None and job.payload == saved
+
+
+class FakeStripe:
+    signing_key = b"local-test-fixture-signature"
+
+    def __init__(self) -> None:
+        self.sessions: dict[str, SessionObservation] = {}
+        self.requests: dict[str, dict[str, Any]] = {}
+        self.creates: dict[UUID, int] = {}
+        self.lose_response_for: UUID | None = None
+
+    def verify(self, body: bytes, signature: str, now: datetime) -> ProviderEvent:
+        return verify_test_event(body, signature, now, self.signing_key)
+
+    def create(self, request: dict[str, Any], key: str) -> SessionObservation:
+        refs = request["metadata"]
+        order_id = UUID(refs["order_id"])
+        self.creates[order_id] = self.creates.get(order_id, 0) + 1
+        if key in self.requests:
+            assert self.requests[key] == request
+            existing = self.find(order_id)
+            assert existing is not None
+            return existing
+        self.requests[key] = request
+        session_id = f"cs_test_{order_id.hex}"
+        result = SessionObservation(
+            session_id=session_id,
+            order_id=order_id,
+            checkout_id=UUID(refs["checkout_id"]),
+            attempt_id=UUID(refs["attempt_id"]),
+            currency=request["currency"].upper(),
+            amount_minor=sum(
+                line["quantity"] * line["price_data"]["unit_amount"]
+                for line in request["line_items"]
+            ),
+            status="open",
+            client_secret=f"{session_id}_fixture",
+        )
+        self.sessions[session_id] = result
+        if self.lose_response_for == order_id:
+            raise TimeoutError("Fixture lost the response after commit")
+        return result
+
+    def find(self, order_id: UUID) -> SessionObservation | None:
+        return next(
+            (value for value in self.sessions.values() if value.order_id == order_id),
+            None,
+        )
+
+    def retrieve(self, session_id: str) -> SessionObservation:
+        return self.sessions[session_id]
+
+    def expire(self, session_id: str) -> None:
+        session = self.retrieve(session_id)
+        if session.status == "open":
+            self.sessions[session_id] = replace(
+                session,
+                status="expired",
+                client_secret=None,
+                definitive_no_capture=True,
+            )
+
+    def observe_event(self, event: ProviderEvent) -> SessionObservation:
+        return self.retrieve(event.object_id)
+
+    def fixture(
+        self, session_id: str, kind: str, event_id: str, *, live: bool = False
+    ) -> tuple[bytes, dict[str, str]]:
+        body = json.dumps(
+            {
+                "id": event_id,
+                "type": kind,
+                "object": "event",
+                "livemode": live,
+                "data": {"object": {"id": session_id}},
+            }
+        ).encode()
+        now = int(datetime.now(UTC).timestamp())
+        signed = f"{now}.".encode() + body
+        mac = hmac.new(self.signing_key, signed, hashlib.sha256).hexdigest()
+        return body, {
+            "Stripe-Signature": f"t={now},v1={mac}",
+            "Content-Type": "application/json",
+        }
+
+
+@pytest.fixture
+def stripe_fake() -> Iterator[FakeStripe]:
+    fake = FakeStripe()
+    app.dependency_overrides[payment_adapter] = lambda: fake
+    try:
+        yield fake
+    finally:
+        app.dependency_overrides.pop(payment_adapter, None)
+
+
+def test_signed_inbox_duplicate_reordered_and_mismatched_events(
+    checkout_data: tuple[TestClient, str, list[int]],
+    stripe_fake: FakeStripe,
+) -> None:
+    client, sku, stores = checkout_data
+    body = pay_request(client, sku, 2, pickup_store_id=stores[0])
+    response = client.post(
+        "/api/orders", headers={**headers, "Idempotency-Key": "signed"}, json=body
+    )
+    assert response.status_code == 201, response.text
+    order_id = UUID(response.json()["order_id"])
+    engine = database_engine()
+    payment_tick(engine, stripe_fake)
+    session = stripe_fake.find(order_id)
+    assert session is not None
+    resume = client.get(f"/api/orders/{order_id}/session")
+    assert resume.json() == {"state": "open", "client_secret": session.client_secret}
+    assert resume.headers["cache-control"] == "no-store"
+    with TestClient(app, base_url=origin) as other:
+        other.get("/api/cart")
+        assert other.get(f"/api/orders/{order_id}/session").status_code == 404
+
+    path = "/api/webhooks/stripe"
+    kind = "checkout.session.completed"
+    event_id = f"evt_paid_{sku}"
+    raw, signature = stripe_fake.fixture(session.session_id, kind, event_id)
+    assert client.post(path, content=raw + b" ", headers=signature).status_code == 400
+    live_raw, live_signature = stripe_fake.fixture(
+        session.session_id, kind, event_id, live=True
+    )
+    assert (
+        client.post(path, content=live_raw, headers=live_signature).status_code == 400
+    )
+    both = Barrier(2)
+
+    def deliver_fixture() -> int:
+        with TestClient(app, base_url=origin) as webhook_client:
+            both.wait(timeout=5)
+            delivered = webhook_client.post(path, content=raw, headers=signature)
+            return int(delivered.status_code)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        deliveries = [pool.submit(deliver_fixture) for _ in range(2)]
+        assert [delivery.result(timeout=10) for delivery in deliveries] == [204, 204]
+    with Session(engine) as db:
+        event = db.get(EventInbox, event_id)
+        assert (
+            event is not None
+            and event.status == "pending"
+            and event.lease_generation == 0
+        )
+    intent_id = f"pi_test_{sku}"
+    stripe_fake.sessions[session.session_id] = replace(
+        session, status="paid", intent_id=intent_id, client_secret=None
+    )
+    assert run_one(engine, stripe_fake, inbox=True)
+
+    stale_raw, stale_signature = stripe_fake.fixture(
+        session.session_id, "checkout.session.expired", f"evt_old_{sku}"
+    )
+    assert (
+        client.post(path, content=stale_raw, headers=stale_signature).status_code == 204
+    )
+    assert run_one(engine, stripe_fake, inbox=True)
+
+    invalid_raw, invalid_signature = stripe_fake.fixture(
+        session.session_id, kind, f"evt_mismatch_{sku}"
+    )
+    stripe_fake.sessions[session.session_id] = replace(session, amount_minor=1)
+    assert (
+        client.post(path, content=invalid_raw, headers=invalid_signature).status_code
+        == 204
+    )
+    assert run_one(engine, stripe_fake, inbox=True)
+    with Session(engine) as db:
+        event = db.get(EventInbox, f"evt_mismatch_{sku}")
+        assert event is not None and event.status == "quarantined"
+        decision = db.get(CaptureDecision, intent_id)
+        assert decision is not None and decision.outcome == "sale"
+        assert db.scalars(
+            select(OutboxJob.kind).where(
+                OutboxJob.order_id == order_id, OutboxJob.kind == "confirm_order"
+            )
+        ).all() == ["confirm_order"]
+
+
+def test_lost_response_recovers_session_and_never_replays_creation_after_expiry(
+    checkout_data: tuple[TestClient, str, list[int]],
+    stripe_fake: FakeStripe,
+) -> None:
+    client, sku, stores = checkout_data
+    body = pay_request(client, sku, 2, pickup_store_id=stores[0])
+    response = client.post(
+        "/api/orders", headers={**headers, "Idempotency-Key": "ambiguous"}, json=body
+    )
+    assert response.status_code == 201, response.text
+    order_id = UUID(response.json()["order_id"])
+    engine = database_engine()
+    stripe_fake.lose_response_for = order_id
+    # Simulate a worker restart between the Pay commit and the provider send.
+    payment_tick(engine, stripe_fake)
+    session = stripe_fake.find(order_id)
+    assert session is not None
+    assert stripe_fake.creates[order_id] == 1
+    with Session(engine) as db, db.begin():
+        payment = db.get(Payment, order_id)
+        assert payment is not None and payment.first_sent_at is not None
+        job = db.get(OutboxJob, f"create_session:{order_id}")
+        assert job is not None and job.lease_generation == 1
+        job.next_run_at = database_time(db)
+    make_overdue(order_id)
+    payment_tick(engine, stripe_fake)
+    assert stripe_fake.creates[order_id] == 1
+    assert stripe_fake.retrieve(session.session_id).status == "expired"
+    with Session(engine) as db:
+        payment = db.get(Payment, order_id)
+        assert (
+            payment is not None
+            and payment.state == "closed"
+            and payment.provider_session_id == session.session_id
+        )
+    resume = client.get(f"/api/orders/{order_id}/session")
+    assert resume.json() == {"state": "closed", "client_secret": None}
+
+
+def test_expiry_of_unstarted_job_never_calls_provider(
+    checkout_data: tuple[TestClient, str, list[int]],
+    stripe_fake: FakeStripe,
+) -> None:
+    client, sku, stores = checkout_data
+    body = pay_request(client, sku, 2, pickup_store_id=stores[0])
+    response = client.post(
+        "/api/orders", headers={**headers, "Idempotency-Key": "never-send"}, json=body
+    )
+    assert response.status_code == 201, response.text
+    order_id = UUID(response.json()["order_id"])
+    make_overdue(order_id)
+    engine = database_engine()
+    payment_tick(engine, stripe_fake)
+    assert order_id not in stripe_fake.creates
+    with Session(engine) as db:
+        payment = db.get(Payment, order_id)
+        assert (
+            payment is not None
+            and payment.state == "closed"
+            and payment.first_sent_at is None
+        )
+
+
+def test_expiry_event_does_not_clear_fence_and_lost_lease_rolls_back_sale(
+    checkout_data: tuple[TestClient, str, list[int]],
+    stripe_fake: FakeStripe,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, sku, stores = checkout_data
+    body = pay_request(client, sku, 2, pickup_store_id=stores[0])
+    response = client.post(
+        "/api/orders", headers={**headers, "Idempotency-Key": "lease"}, json=body
+    )
+    assert response.status_code == 201, response.text
+    order_id = UUID(response.json()["order_id"])
+    engine = database_engine()
+    payment_tick(engine, stripe_fake)
+    session = stripe_fake.find(order_id)
+    assert session is not None
+    stripe_fake.sessions[session.session_id] = replace(
+        session, status="expired", client_secret=None
+    )
+    raw, signature = stripe_fake.fixture(
+        session.session_id, "checkout.session.expired", f"evt_expiry_{sku}"
+    )
+    assert (
+        client.post("/api/webhooks/stripe", content=raw, headers=signature).status_code
+        == 204
+    )
+    assert run_one(engine, stripe_fake, inbox=True)
+    with Session(engine) as db:
+        order = db.get(Order, order_id)
+        assert order is not None and order.state == "checking"
+        assert db.scalars(
+            select(Hold.state).where(Hold.order_id == order_id)
+        ).all() == ["released", "released"]
+    blocked = client.post(
+        "/api/orders", headers={**headers, "Idempotency-Key": "replacement"}, json=body
+    )
+    assert blocked.json()["detail"]["code"] == "payment_unresolved"
+
+    intent_id = f"pi_late_{sku}"
+    event_id = f"evt_late_{sku}"
+    stripe_fake.sessions[session.session_id] = replace(
+        session, status="paid", intent_id=intent_id
+    )
+    raw, signature = stripe_fake.fixture(
+        session.session_id, "checkout.session.completed", event_id
+    )
+    assert (
+        client.post("/api/webhooks/stripe", content=raw, headers=signature).status_code
+        == 204
+    )
+    original_observer = stripe_fake.observe_event
+
+    def lease_lost(event: ProviderEvent) -> SessionObservation:
+        with Session(engine) as db, db.begin():
+            inbox = db.get(EventInbox, event.id, with_for_update=True)
+            assert inbox is not None and inbox.status == "leased"
+            inbox.lease_generation += 1
+            inbox.status = "pending"
+        return original_observer(event)
+
+    with monkeypatch.context() as patches:
+        patches.setattr(stripe_fake, "observe_event", lease_lost)
+        assert run_one(engine, stripe_fake, inbox=True)
+    with Session(engine) as db:
+        assert db.get(CaptureDecision, intent_id) is None
+        order = db.get(Order, order_id)
+        assert order is not None and order.state == "checking"
+    assert run_one(engine, stripe_fake, inbox=True)
+    with Session(engine) as db:
+        decision = db.get(CaptureDecision, intent_id)
+        order = db.get(Order, order_id)
+        assert decision is not None and decision.outcome == "sale"
+        assert order is not None and order.state == "kept"
+        inbox = db.get(EventInbox, event_id)
+        assert (
+            inbox is not None and inbox.status == "done" and inbox.lease_generation == 3
+        )

@@ -412,6 +412,12 @@ class OutboxJob(Base):
     kind: Mapped[str] = mapped_column(Text)
     order_id: Mapped[UUID] = mapped_column(ForeignKey("orders.id"))
     payload: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default=text("'{}'"))
+    status: Mapped[str] = mapped_column(Text, server_default="pending")
+    lease_generation: Mapped[int] = mapped_column(server_default="0")
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    next_run_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.clock_timestamp()
+    )
 
 
 class Shipment(Base):
@@ -559,3 +565,25 @@ class Payment(Base):
     currency: Mapped[str] = mapped_column(Text)
     expected_minor: Mapped[int] = mapped_column(BigInteger)
     state: Mapped[str] = mapped_column(Text)
+
+    provider_session_id: Mapped[str | None] = mapped_column(Text, unique=True)
+    provider_intent_id: Mapped[str | None] = mapped_column(Text, unique=True)
+    first_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class EventInbox(Base):
+    __tablename__ = "event_inbox"
+    __table_args__ = (Index("ix_event_inbox_ready", "status", "next_run_at"),)
+    event_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    object_id: Mapped[str] = mapped_column(Text)
+    kind: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(Text, server_default="pending")
+    lease_generation: Mapped[int] = mapped_column(server_default="0")
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    next_run_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.clock_timestamp()
+    )
+    received_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.clock_timestamp()
+    )
