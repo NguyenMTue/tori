@@ -21,6 +21,7 @@ from tori.models import (
     PickupSlot,
     Refund,
     Shipment,
+    ShippingWeightBand,
     Store,
     Transfer,
     User,
@@ -131,7 +132,6 @@ class SlotView(SlotUpdate):
 
 
 class ZoneEdit(BaseModel):
-    fee_vnd: int = Field(ge=0, le=9_223_372_036_854_775_807)
     lead_days: int = Field(ge=0, le=365)
     service_days: set[Literal[0, 1, 2, 3, 4, 5, 6]] = Field(min_length=1)
     revision: int = Field(ge=0)
@@ -142,10 +142,19 @@ class ZoneView(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     locality: str
     store_id: int
-    fee_vnd: int
     lead_days: int
     service_days: list[int]
     revision: int
+
+
+class WeightBandEdit(BaseModel):
+    fee_vnd: int = Field(ge=0, le=9_223_372_036_854_775_807)
+    revision: int = Field(ge=0)
+
+
+class PublicWeightBand(WeightBandEdit):
+    model_config = ConfigDict(from_attributes=True)
+    max_weight_grams: int
 
 
 class DispatchRequest(BaseModel):
@@ -450,11 +459,77 @@ def update_coverage(
             route = DeliveryCoverage(locality=locality, store_id=store_id)
             db.add(route)
         route.revision = revision + 1
-        route.fee_vnd = data.fee_vnd
         route.lead_days = data.lead_days
         route.service_days = sorted(data.service_days)
         route.active = data.active
         return ZoneView.model_validate(route)
+
+
+@router.get("/zones/{locality}/weight-bands")
+def get_weight_bands(locality: str, db: Database) -> list[PublicWeightBand]:
+    rows = db.scalars(
+        select(ShippingWeightBand)
+        .where(ShippingWeightBand.locality == locality)
+        .order_by(ShippingWeightBand.max_weight_grams)
+    )
+    return [PublicWeightBand.model_validate(row) for row in rows]
+
+
+@router.put(
+    "/admin/zones/{locality}/weight-bands/{max_weight_grams}", dependencies=mutation
+)
+def update_weight_band(
+    locality: str,
+    max_weight_grams: int,
+    data: WeightBandEdit,
+    request: Request,
+    db: Database,
+) -> PublicWeightBand:
+    if not 1 <= max_weight_grams <= 9_223_372_036_854_775_807:
+        raise HTTPException(422, detail={"code": "invalid_weight_band"})
+    with db.begin():
+        staff_user(request, db, admin_only=True)
+        if db.get(DeliveryLocality, locality, with_for_update=True) is None:
+            raise HTTPException(404, detail={"code": "zone_not_found"})
+        band = db.get(
+            ShippingWeightBand, (locality, max_weight_grams), with_for_update=True
+        )
+        revision = band.revision if band is not None else 0
+        if revision != data.revision:
+            raise conflict("weight_band_changed", revision=revision)
+        if band is None:
+            band = ShippingWeightBand(
+                locality=locality, max_weight_grams=max_weight_grams
+            )
+            db.add(band)
+        band.fee_vnd = data.fee_vnd
+        band.revision = revision + 1
+        return PublicWeightBand.model_validate(band)
+
+
+@router.delete(
+    "/admin/zones/{locality}/weight-bands/{max_weight_grams}",
+    status_code=204,
+    dependencies=mutation,
+)
+def remove_weight_band(
+    locality: str, max_weight_grams: int, revision: int, request: Request, db: Database
+) -> Response:
+    if not 1 <= max_weight_grams <= 9_223_372_036_854_775_807:
+        raise HTTPException(422, detail={"code": "invalid_weight_band"})
+    with db.begin():
+        staff_user(request, db, admin_only=True)
+        if db.get(DeliveryLocality, locality, with_for_update=True) is None:
+            raise HTTPException(404, detail={"code": "zone_not_found"})
+        band = db.get(
+            ShippingWeightBand, (locality, max_weight_grams), with_for_update=True
+        )
+        if band is None:
+            raise HTTPException(404, detail={"code": "weight_band_not_found"})
+        if band.revision != revision:
+            raise conflict("weight_band_changed", revision=band.revision)
+        db.delete(band)
+    return Response(status_code=204)
 
 
 @router.put("/admin/pickup-slots/{slot_id}", dependencies=mutation)

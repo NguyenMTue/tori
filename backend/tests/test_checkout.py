@@ -41,6 +41,7 @@ from tori.models import (
     Refund,
     RefundAttempt,
     Shipment,
+    ShippingWeightBand,
     StockMovement,
     Store,
     User,
@@ -78,7 +79,12 @@ def checkout_data(
         db.add(bike)
         db.flush()
         variant = Variant(
-            sku=sku, bike_id=bike.id, size="M", finish="black", price_vnd=6_500_125
+            sku=sku,
+            bike_id=bike.id,
+            size="M",
+            finish="black",
+            price_vnd=6_500_125,
+            weight_grams=5000,
         )
         db.add(variant)
         db.flush()
@@ -511,10 +517,9 @@ def test_late_delivery_coverage_removed_reverses_entire_capture(
         db.add(DeliveryLocality(code=sku))
         db.flush()
         db.add(
-            DeliveryCoverage(
-                locality=sku, store_id=stores[1], fee_vnd=150_000, lead_days=2
-            )
+            ShippingWeightBand(locality=sku, max_weight_grams=10_000, fee_vnd=150000)
         )
+        db.add(DeliveryCoverage(locality=sku, store_id=stores[1], lead_days=2))
     body = pay_request(
         client, sku, 1, delivery_locality=sku, delivery_address="Example address"
     )
@@ -667,7 +672,7 @@ def staff_login(client: TestClient, store: int | None) -> None:
     assert response.status_code == 200, response.text
 
 
-def test_split_delivery_one_higher_fee_and_store_scoped_dispatch(
+def test_split_delivery_one_weight_fee_and_store_scoped_dispatch(
     checkout_data: tuple[TestClient, str, list[int]],
 ) -> None:
     client, sku, stores = checkout_data
@@ -675,14 +680,13 @@ def test_split_delivery_one_higher_fee_and_store_scoped_dispatch(
     with Session(engine) as db, db.begin():
         db.add(DeliveryLocality(code=sku))
         db.flush()
+        db.add(
+            ShippingWeightBand(locality=sku, max_weight_grams=10_000, fee_vnd=150000)
+        )
         db.add_all(
             [
-                DeliveryCoverage(
-                    locality=sku, store_id=stores[0], fee_vnd=100_000, lead_days=1
-                ),
-                DeliveryCoverage(
-                    locality=sku, store_id=stores[1], fee_vnd=150_000, lead_days=2
-                ),
+                DeliveryCoverage(locality=sku, store_id=stores[0], lead_days=1),
+                DeliveryCoverage(locality=sku, store_id=stores[1], lead_days=2),
             ]
         )
     body = pay_request(
@@ -880,13 +884,19 @@ def test_shipping_calendar_edit_forces_requote(
         staff_login(admin, None)
         path = f"/api/admin/zones/{sku}/{stores[1]}"
         terms = {
-            "fee_vnd": 100_000,
             "lead_days": 1,
             "service_days": [weekday],
             "revision": 0,
             "active": True,
         }
         assert admin.put(path, headers=headers, json=terms).json()["revision"] == 1
+        band = f"/api/admin/zones/{sku}/weight-bands/5000"
+        assert (
+            admin.put(
+                band, headers=headers, json={"revision": 0, "fee_vnd": 100_000}
+            ).status_code
+            == 200
+        )
         body = pay_request(
             client, sku, 1, delivery_locality=sku, delivery_address="Example address"
         )
@@ -898,7 +908,7 @@ def test_shipping_calendar_edit_forces_requote(
                 == (today + timedelta(days=3)).isoformat()
             )
         changed = admin.put(
-            path, headers=headers, json={**terms, "revision": 1, "fee_vnd": 150_000}
+            path, headers=headers, json={**terms, "revision": 1, "lead_days": 4}
         )
         assert changed.json()["revision"] == 2
         rejected = client.post(
@@ -1126,11 +1136,8 @@ def test_fee_only_quote_respects_charge_minimum(
     with Session(engine) as db, db.begin():
         db.add(DeliveryLocality(code=sku))
         db.flush()
-        db.add(
-            DeliveryCoverage(
-                locality=sku, store_id=stores[0], fee_vnd=10_000, lead_days=1
-            )
-        )
+        db.add(ShippingWeightBand(locality=sku, max_weight_grams=10_000, fee_vnd=10000))
+        db.add(DeliveryCoverage(locality=sku, store_id=stores[0], lead_days=1))
     body = pay_request(
         client,
         sku,
@@ -1143,10 +1150,10 @@ def test_fee_only_quote_respects_charge_minimum(
         quote = db.get(Quote, UUID(str(body["quote_id"])))
         assert quote is not None
         assert quote.snapshot["quote"]["total_minor"] == 10_000
-        coverage = db.get(DeliveryCoverage, (sku, stores[0]))
-        assert coverage is not None
-        coverage.fee_vnd = 9999
-        coverage.revision += 1
+        band = db.get(ShippingWeightBand, (sku, 10_000))
+        assert band is not None
+        band.fee_vnd = 9999
+        band.revision += 1
     response = client.post(
         "/api/orders", headers={**headers, "Idempotency-Key": "minimum"}, json=body
     )
@@ -1528,14 +1535,13 @@ def create_paid_split_delivery(
     with Session(engine) as db, db.begin():
         db.add(DeliveryLocality(code=sku))
         db.flush()
+        db.add(
+            ShippingWeightBand(locality=sku, max_weight_grams=10_000, fee_vnd=150000)
+        )
         db.add_all(
             [
-                DeliveryCoverage(
-                    locality=sku, store_id=stores[0], fee_vnd=100_000, lead_days=1
-                ),
-                DeliveryCoverage(
-                    locality=sku, store_id=stores[1], fee_vnd=150_000, lead_days=2
-                ),
+                DeliveryCoverage(locality=sku, store_id=stores[0], lead_days=1),
+                DeliveryCoverage(locality=sku, store_id=stores[1], lead_days=2),
             ]
         )
     body = pay_request(
@@ -1845,3 +1851,82 @@ def test_cancelled_transfer_credits_destination_only_after_receipt(
             )
             is None
         )
+
+
+def test_delivery_uses_frozen_weight_band_and_missing_weight_is_pickup_only(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    client, sku, stores = checkout_data
+    engine = database_engine()
+    with Session(engine) as db, db.begin():
+        db.add(DeliveryLocality(code=sku))
+        db.flush()
+        db.add_all(
+            [
+                DeliveryCoverage(locality=sku, store_id=stores[0], lead_days=1),
+                DeliveryCoverage(locality=sku, store_id=stores[1], lead_days=2),
+            ]
+        )
+        db.add_all(
+            [
+                ShippingWeightBand(locality=sku, max_weight_grams=5000, fee_vnd=75_000),
+                ShippingWeightBand(
+                    locality=sku, max_weight_grams=10_000, fee_vnd=140_000
+                ),
+            ]
+        )
+    body = pay_request(
+        client, sku, 2, delivery_locality=sku, delivery_address="Example address"
+    )
+    with Session(engine) as db:
+        saved = db.get(Quote, UUID(str(body["quote_id"])))
+        assert saved is not None
+        offer = saved.snapshot["quote"]
+        assert offer["shipping_weight_grams"] == 10_000
+        assert offer["weight_band"] == {
+            "max_weight_grams": 10_000,
+            "fee_vnd": 140_000,
+            "revision": 1,
+        }
+        assert offer["total_minor"] == 13_140_250
+        assert len(offer["delivery_routes"]) == 2
+    with Session(engine) as db, db.begin():
+        db.get(DeliveryLocality, sku, with_for_update=True)
+        band = db.get(ShippingWeightBand, (sku, 10_000), with_for_update=True)
+        assert band is not None
+        band.fee_vnd = 145_000
+        band.revision += 1
+    stale = client.post(
+        "/api/orders", headers={**headers, "Idempotency-Key": "old-band"}, json=body
+    )
+    assert (
+        stale.status_code == 409 and stale.json()["detail"]["code"] == "quote_changed"
+    )
+    with Session(engine) as db, db.begin():
+        variant = db.scalar(select(Variant).where(Variant.sku == sku))
+        assert variant is not None
+        variant.weight_grams = None
+        variant.revision += 1
+    quote = {
+        "checkout_id": body["checkout_id"],
+        "revision": body["revision"],
+        "locale": "vi",
+    }
+    delivery = client.post(
+        "/api/quotes",
+        headers=headers,
+        json={
+            **quote,
+            "delivery_locality": sku,
+            "delivery_address": "Example address",
+        },
+    )
+    assert (
+        delivery.status_code == 409
+        and delivery.json()["detail"]["code"] == "delivery_weight_missing"
+    )
+    assert delivery.json()["detail"]["sku"] == sku
+    pickup = client.post(
+        "/api/quotes", headers=headers, json={**quote, "pickup_store_id": stores[0]}
+    )
+    assert pickup.status_code == 201 and pickup.json()["fee_minor"] == 0

@@ -120,6 +120,7 @@ class Variant(Base):
     __table_args__ = (
         UniqueConstraint("bike_id", "size", "finish"),
         CheckConstraint("price_vnd > 0", name="price_vnd"),
+        CheckConstraint("weight_grams > 0", name="weight_grams"),
         CheckConstraint("revision > 0", name="revision"),
     )
 
@@ -129,6 +130,7 @@ class Variant(Base):
     size: Mapped[str] = mapped_column(Text)
     finish: Mapped[str] = mapped_column(Text)
     price_vnd: Mapped[int] = mapped_column(BigInteger)
+    weight_grams: Mapped[int | None] = mapped_column(BigInteger)
     archived: Mapped[bool] = mapped_column(server_default=text("false"))
     revision: Mapped[int] = mapped_column(server_default="1")
 
@@ -270,7 +272,7 @@ class DeliveryCoverage(Base):
         ForeignKey("delivery_localities.code"), primary_key=True
     )
     store_id: Mapped[int] = mapped_column(ForeignKey("stores.id"), primary_key=True)
-    fee_vnd: Mapped[int] = mapped_column(BigInteger)
+    fee_vnd: Mapped[int] = mapped_column(BigInteger, server_default="0")
     lead_days: Mapped[int]
     revision: Mapped[int] = mapped_column(server_default="1")
     service_days: Mapped[list[int]] = mapped_column(
@@ -663,3 +665,18 @@ class OrderAction(Base):
     key: Mapped[str] = mapped_column(Text, primary_key=True)
     digest: Mapped[str] = mapped_column(Text)
     response: Mapped[dict[str, Any]] = mapped_column(JSONB)
+
+
+class ShippingWeightBand(Base):
+    __tablename__ = "shipping_weight_bands"
+    __table_args__ = (
+        CheckConstraint(
+            "max_weight_grams > 0 AND fee_vnd >= 0 AND revision > 0", name="terms"
+        ),
+    )
+    locality: Mapped[str] = mapped_column(
+        ForeignKey("delivery_localities.code"), primary_key=True
+    )
+    max_weight_grams: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    fee_vnd: Mapped[int] = mapped_column(BigInteger)
+    revision: Mapped[int] = mapped_column(server_default="1")

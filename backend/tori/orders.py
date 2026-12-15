@@ -24,6 +24,7 @@ from tori.checkout import (
     locked_cart,
     quote_rate,
     quote_view,
+    shipping_bands,
 )
 from tori.db import Database
 from tori.discounts import load_discounts
@@ -377,6 +378,7 @@ def start_order(
     if any(item.variant_id is None for item in offered.allocations):
         raise conflict("quote_changed", revision=cart.revision)
     routes = delivery_routes(db, terms.delivery_locality)
+    bands = shipping_bands(db, terms.delivery_locality)
     discounts = load_discounts(db, terms.discount_codes)
     variant_ids = set(
         db.scalars(
@@ -395,7 +397,7 @@ def start_order(
     if now >= quote.expires_at:
         raise conflict("quote_expired", revision=cart.revision)
     rate = quote_rate(db, terms.locale, now)
-    latest = quote_view(terms, current, quote, rate, routes, discounts, now)
+    latest = quote_view(terms, current, quote, rate, routes, bands, discounts, now)
     if offered.model_dump(exclude={"server_time", "rate_stale"}) != latest.model_dump(
         exclude={"server_time", "rate_stale"}
     ) or not same_cart(CartView.model_validate(quote.snapshot["cart"]), current):
@@ -602,7 +604,6 @@ def lock_reservations(
         available = all(
             (row := routes.get(route.store_id)) is not None
             and row.revision == route.coverage_revision
-            and row.fee_vnd == route.fee_vnd
             for route in offer.delivery_routes
         )
     variant_ids = {line.variant_id for line in lines}
