@@ -67,7 +67,9 @@ main:has(.ride-bench) { max-width: none; padding-inline: 0; }
   font-size: clamp(3rem, 7vw, 7rem);
   line-height: .95;
   letter-spacing: -.075em;
+  word-spacing: .06em;
 }
+.bench-intro h1[data-ready="false"] { opacity: 0; }
 .bench-stage[data-intro="true"] .bench-intro {
   color: var(--bench-lit);
   animation: bench-type 2.3s cubic-bezier(.45, 0, .31, 1) both;
@@ -78,9 +80,10 @@ main:has(.ride-bench) { max-width: none; padding-inline: 0; }
   position: absolute;
   z-index: 2;
   inset: 22% 0 3%;
-  --bell-x: 57.12%; --bell-y: 14.59%;
-  --lamp-x: 58.22%; --lamp-y: 16.95%;
-  --bottle-x: 52.83%; --bottle-y: 55.34%;
+  container-type: size;
+  --bell-x: 57.12%; --bell-y: 14.59cqh;
+  --lamp-x: 58.22%; --lamp-y: 16.95cqh;
+  --bottle-x: 52.83%; --bottle-y: 55.34cqh;
 }
 .bench-canvas, .bench-still { position: absolute; inset: 0; width: 100%; height: 100%; }
 .bench-canvas { visibility: hidden; }
@@ -99,15 +102,16 @@ main:has(.ride-bench) { max-width: none; padding-inline: 0; }
   transform: skewX(-15deg);
 }
 .bench-point {
+  --dy: max(var(--label-offset), calc(var(--label-floor, 0px) - var(--y)));
   position: absolute;
   left: var(--x);
   top: var(--y);
   width: 0;
   height: 0;
 }
-.bench-point[data-mount="bell"] { --x: var(--bell-x); --y: var(--bell-y); --dx: 1.65rem; --dy: -1.7rem; }
-.bench-point[data-mount="lamp"] { --x: var(--lamp-x); --y: var(--lamp-y); --dx: 2.25rem; --dy: 1.45rem; }
-.bench-point[data-mount="bottle"] { --x: var(--bottle-x); --y: var(--bottle-y); --dx: -1.65rem; --dy: .1rem; }
+.bench-point[data-mount="bell"] { --x: var(--bell-x); --y: var(--bell-y); --dx: 1.65rem; --label-offset: -.5rem; }
+.bench-point[data-mount="lamp"] { --x: var(--lamp-x); --y: var(--lamp-y); --dx: 2.25rem; --label-offset: 1.45rem; }
+.bench-point[data-mount="bottle"] { --x: var(--bottle-x); --y: var(--bottle-y); --dx: -1.65rem; --label-offset: .1rem; }
 .bench-point button {
   position: absolute;
   left: var(--dx);
@@ -278,9 +282,9 @@ main:has(.ride-bench) { max-width: none; padding-inline: 0; }
   .bench-intro { inset-block-start: 1.65rem; }
   .bench-intro h1 { font-size: clamp(2.5rem, 10vw, 4.3rem); }
   .bench-plane { inset: 25% 0 8%; --bell-x: 63.67%; --lamp-x: 65.77%; --bottle-x: 55.43%; }
-  .bench-point[data-mount="bell"] { --dx: .9rem; --dy: -1.55rem; }
-  .bench-point[data-mount="lamp"] { --dx: 1.15rem; --dy: 1.6rem; }
-  .bench-point[data-mount="bottle"] { --dx: -.9rem; --dy: 1.05rem; }
+  .bench-point[data-mount="bell"] { --dx: .9rem; --label-offset: 0rem; }
+  .bench-point[data-mount="lamp"] { --dx: 1.15rem; --label-offset: 2.75rem; }
+  .bench-point[data-mount="bottle"] { --dx: -.9rem; --label-offset: 1.05rem; }
   .bench-point button { min-height: 2.75rem; padding-inline: .45rem; font-size: .64rem; }
   .bench-shadow { inset: 65% 7% 10%; }
   .bench-items { grid-template-columns: repeat(2, minmax(0, 1fr)); }

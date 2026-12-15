@@ -39,6 +39,23 @@ export async function openScene(host, options) {
     return group;
   };
   const frame = fitSize(bike, 2.6);
+  const { min, max } = new Box3().setFromObject(frame);
+  // Local bounds avoid treating the wide handlebars as wide tire edges.
+  const sections = Array.from({ length: 32 }, () => new Box3());
+  const vertex = new Vector3();
+  frame.traverse((node) => {
+    if (!node.isMesh) return;
+    const positions = node.geometry.attributes.position;
+    for (let i = 0; i < positions.count; i++) {
+      vertex.fromBufferAttribute(positions, i).applyMatrix4(node.matrixWorld);
+      const x = Math.min(7, Math.floor(8 * (vertex.x - min.x) / (max.x - min.x)));
+      const y = Math.min(3, Math.floor(4 * (vertex.y - min.y) / (max.y - min.y)));
+      sections[8 * y + x].expandByPoint(vertex);
+    }
+  });
+  const frameCorners = sections.filter((section) => !section.isEmpty()).flatMap(({ min, max }) =>
+    [min.x, max.x].flatMap((x) => [min.y, max.y].flatMap((y) =>
+      [min.z, max.z].map((z) => new Vector3(x, y, z)))));
   // The bike, bell and lamp are all authored in metres.
   for (const item of [bell, lamp]) item.scale.setScalar(bike.scale.x);
   const mesh = (geometry, color, metalness = .35) =>
@@ -86,6 +103,7 @@ export async function openScene(host, options) {
   let start = performance.now();
   const openingLength = options.startedAt === undefined ? 0 : Math.max(0, Math.min(1500, options.startedAt + 2300 - start));
   const point = new Vector3();
+  const cameraAxis = new Vector3();
   let pending = 0;
   let angle = 0;
   let lastMounted = new Set();
@@ -126,11 +144,28 @@ export async function openScene(host, options) {
     camera.aspect = width / height;
     root.rotation.y = angle + .11 - sweep * .79 + close * .16;
     const pivot = new Vector3(.35 * sweep, .08 - .13 * sweep, 0);
-    if (close) pivot.lerp(point.copy(target).applyEuler(root.rotation), .72 * close);
+    if (close) {
+      point.copy(target).applyEuler(root.rotation);
+      point.y = pivot.y;
+      pivot.lerp(point, .32 * close);
+    }
     const base = Math.max(3.35, 5.48 / camera.aspect);
     camera.position.set(pivot.x + .05 + sweep * .94, pivot.y + .43 - sweep * .91,
       base * (1 - sweep * .22 - close * .18));
     camera.lookAt(pivot);
+    if (close) {
+      // Bound the 3D bicycle in the camera's view throughout the item reveal.
+      const halfHeight = Math.tan(camera.fov * Math.PI / 360) * .94;
+      const halfWidth = halfHeight * camera.aspect;
+      const viewRotation = camera.quaternion.clone().invert();
+      const desiredDistance = cameraAxis.subVectors(camera.position, pivot).length();
+      let distance = desiredDistance;
+      for (const corner of frameCorners) {
+        point.copy(corner).applyEuler(root.rotation).sub(pivot).applyQuaternion(viewRotation);
+        distance = Math.max(distance, point.z + Math.max(Math.abs(point.x) / halfWidth, Math.abs(point.y) / halfHeight));
+      }
+      camera.position.addScaledVector(cameraAxis.normalize(), distance - desiredDistance);
+    }
     camera.updateProjectionMatrix();
     ambient.intensity = 1.87 - 1.25 * sweep;
     key.intensity = 3.83 - 3.43 * sweep;

@@ -34,12 +34,39 @@ export function RideBench({ locale }: { locale: Locale }) {
   const [sceneStatus, setSceneStatus] = useState<SceneStatus>("still");
   const [opening, setOpening] = useState(() => !matchMedia(phone).matches && !matchMedia(motionPreference).matches);
   const [intro, setIntro] = useState(opening);
+  const [titleReady, setTitleReady] = useState<Locale>();
   const canvas = useRef<HTMLDivElement>(null);
   const stage = useRef<HTMLDivElement>(null);
+  const headline = useRef<HTMLHeadingElement>(null);
   const scene = useRef<BenchScene>(null);
   const sceneState = useRef({ mounted, focus, reduced: matchMedia(motionPreference).matches });
   const rotateButton = useRef<HTMLButtonElement>(null);
   const requested = useRef(false);
+
+  useEffect(() => {
+    const heading = headline.current;
+    if (!heading) return;
+    const { fontWeight, fontFamily } = getComputedStyle(heading);
+    let active = true;
+    const reveal = () => { if (active) setTitleReady(locale); };
+    void document.fonts.load(fontWeight + " 1em " + fontFamily, heading.textContent).then(reveal, reveal);
+    return () => { active = false; };
+  }, [locale]);
+
+  useEffect(() => {
+    const heading = headline.current;
+    const plane = stage.current;
+    if (!heading || !plane) return;
+    const update = () => {
+      const floor = heading.getBoundingClientRect().bottom - plane.getBoundingClientRect().top;
+      plane.style.setProperty("--label-floor", floor + 30 + "px");
+    };
+    const observer = new ResizeObserver(update);
+    observer.observe(heading);
+    observer.observe(plane);
+    update();
+    return () => observer.disconnect();
+  }, []);
 
   useEffect(() => {
     const abort = new AbortController();
@@ -89,7 +116,7 @@ export function RideBench({ locale }: { locale: Locale }) {
         current: () => sceneState.current,
         anchor(id, x, y) {
           plane.style.setProperty("--" + id + "-x", x + "%");
-          plane.style.setProperty("--" + id + "-y", y + "%");
+          plane.style.setProperty("--" + id + "-y", y + "cqh");
         },
         lost,
       }).then((opened) => {
@@ -139,7 +166,7 @@ export function RideBench({ locale }: { locale: Locale }) {
         <div className="bench-inner">
           <div className="bench-intro">
             <p className="eyebrow">{vi ? "Bàn lắp" : "Ride Bench"} <span>·</span> Tori City</p>
-            <h1 id="bench-heading">{vi ? "Lắp theo ý bạn." : "Build it your way."}</h1>
+            <h1 id="bench-heading" ref={headline} data-ready={titleReady === locale}>{vi ? "Lắp theo ý bạn." : "Build it your way."}</h1>
           </div>
           <div ref={stage} className="bench-plane">
             <div className="bench-shadow" />

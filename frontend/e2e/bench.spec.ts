@@ -67,6 +67,53 @@ for (const colorScheme of ["light", "dark"] as const) {
       }
     });
 
+    test("keeps the headline clear during accessory reveals", async ({ page, isMobile }) => {
+      let releaseFonts: () => void = () => {};
+      const fontsReady = new Promise<void>((resolve) => { releaseFonts = resolve; });
+      await page.route("**/manrope-*.woff2", async (route) => {
+        await fontsReady;
+        await route.continue();
+      });
+      try {
+        await page.goto("/", { waitUntil: "domcontentloaded" });
+        await expect(page.getByRole("heading", { name: "Lắp theo ý bạn." })).toHaveCSS("opacity", "0");
+      } finally {
+        releaseFonts();
+      }
+      await expect(page.getByRole("heading", { name: "Lắp theo ý bạn." })).toHaveCSS("opacity", "1");
+      if (isMobile) await page.getByRole("button", { name: "Mở 3D" }).click();
+      await expect(page.locator('.bench-stage[data-mode="live"] .bench-canvas')).toHaveAttribute("data-opening", "false");
+      for (const language of ["vi", "en"]) {
+        await page.locator(".site-header select").selectOption(language);
+        await expect(page.locator("#bench-heading")).toHaveCSS("opacity", "1");
+        const clearance = await page.evaluate(async () => {
+          const heading = document.querySelector("#bench-heading")!;
+          const points = Array.from(document.querySelectorAll<HTMLButtonElement>(".bench-point button"));
+          const items = Array.from(document.querySelectorAll<HTMLButtonElement>(".bench-items button[aria-pressed]"));
+          const minGap = () => {
+            const bottom = heading.getBoundingClientRect().bottom;
+            return Math.min(...points.map((point) => point.getBoundingClientRect().top - bottom));
+          };
+          let gap = minGap();
+          for (const item of items) {
+            item.click();
+            await new Promise<void>((resolve) => {
+              const start = performance.now();
+              const frame = () => {
+                gap = Math.min(gap, minGap());
+                if (performance.now() - start < 1300) requestAnimationFrame(frame);
+                else resolve();
+              };
+              requestAnimationFrame(frame);
+            });
+            item.click();
+          }
+          return gap;
+        });
+        expect(clearance, language).toBeGreaterThanOrEqual(8);
+      }
+    });
+
     test("preserves the bench with reduced motion and unavailable WebGL", async ({ page }) => {
       await page.emulateMedia({ reducedMotion: "reduce" });
       await page.addInitScript(() => {
