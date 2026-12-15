@@ -54,3 +54,44 @@ jobs:
       - run: npm exec --yes --package=pnpm@11.8.0 -- pnpm install --frozen-lockfile
       - run: npm exec --yes --package=pnpm@11.8.0 -- pnpm build
       - run: npm exec --yes --package=pnpm@11.8.0 -- pnpm test
+
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:18.4
+        env:
+          POSTGRES_DB: tori
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: [5432:5432]
+        options: >-
+          --health-cmd "pg_isready -U postgres -d tori"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 15
+    env:
+      TORI_E2E_DATABASE_URL: postgresql+psycopg://postgres@127.0.0.1:5432/tori
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.13"
+      - run: uv python install 3.12
+      - run: npm exec --yes --package=pnpm@11.8.0 -- pnpm install --frozen-lockfile
+      - uses: actions/cache@v5
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ hashFiles('frontend/pnpm-lock.yaml') }}
+      - run: npm exec --yes --package=pnpm@11.8.0 -- pnpm test:e2e
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-traces
+          path: frontend/test-results/**/trace.zip

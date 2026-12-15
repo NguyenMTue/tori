@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+container=""
+api_pid=""
+cleanup() {
+  if [[ -n "$api_pid" ]]; then
+    kill "$api_pid" 2>/dev/null || true
+  fi
+  if [[ -n "$container" ]]; then
+    docker stop "$container" >/dev/null
+  fi
+}
+trap cleanup EXIT
+trap 'exit 0' INT TERM
+
+if [[ -z "${TORI_E2E_DATABASE_URL:-}" ]]; then
+  container=$(docker run --rm --detach --publish 127.0.0.1::5432 \
+    --env POSTGRES_HOST_AUTH_METHOD=trust --env POSTGRES_DB=tori postgres:18.4)
+  for attempt in {1..30}; do
+    if docker exec "$container" pg_isready -q -h 127.0.0.1 -U postgres -d tori; then
+      break
+    fi
+    if [[ "$attempt" == 30 ]]; then
+      docker logs "$container" >&2
+      exit 1
+    fi
+    sleep 1
+  done
+  address=$(docker port "$container" 5432/tcp)
+  TORI_E2E_DATABASE_URL="postgresql+psycopg://postgres@$address/tori"
+fi
+
+cd "$(dirname "$0")/../../backend"
+export DATABASE_URL="$TORI_E2E_DATABASE_URL"
+export TORI_REFRESH_RATES=0
+uv run --locked alembic upgrade head
+uv run --locked python -m tori.demo
+uv run --locked uvicorn tori.main:app --host 127.0.0.1 --port 18080 &
+api_pid=$!
+wait "$api_pid"
