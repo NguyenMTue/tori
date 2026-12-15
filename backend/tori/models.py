@@ -509,6 +509,7 @@ class OrderUnit(Base):
     gross_minor: Mapped[int] = mapped_column(BigInteger)
     discount_minor: Mapped[int] = mapped_column(BigInteger)
     net_minor: Mapped[int] = mapped_column(BigInteger)
+    disposition: Mapped[str] = mapped_column(Text, server_default="active")
 
 
 class OrderHistory(Base):
@@ -570,6 +571,8 @@ class Payment(Base):
     provider_intent_id: Mapped[str | None] = mapped_column(Text, unique=True)
     first_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    refund_generation: Mapped[int] = mapped_column(server_default="0")
+    refund_lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class EventInbox(Base):
@@ -587,3 +590,76 @@ class EventInbox(Base):
     received_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.clock_timestamp()
     )
+
+
+class Refund(Base):
+    __tablename__ = "refunds"
+    __table_args__ = (
+        CheckConstraint("amount_minor > 0", name="positive_amount"),
+        Index(
+            "uq_refunds_delivery_fee",
+            "intent_id",
+            unique=True,
+            postgresql_where=text("includes_delivery_fee"),
+        ),
+    )
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    order_id: Mapped[UUID] = mapped_column(ForeignKey("orders.id"), index=True)
+    intent_id: Mapped[str] = mapped_column(
+        ForeignKey("capture_decisions.intent_id"), index=True
+    )
+    operation: Mapped[str] = mapped_column(Text, unique=True)
+    amount_minor: Mapped[int] = mapped_column(BigInteger)
+    includes_delivery_fee: Mapped[bool] = mapped_column(server_default=text("false"))
+    status: Mapped[str] = mapped_column(Text, server_default="due")
+
+
+class RefundUnit(Base):
+    __tablename__ = "refund_units"
+    unit_id: Mapped[UUID] = mapped_column(
+        ForeignKey("order_units.id"), primary_key=True
+    )
+    refund_id: Mapped[UUID] = mapped_column(ForeignKey("refunds.id"), index=True)
+
+
+class RefundAttempt(Base):
+    __tablename__ = "refund_attempts"
+    __table_args__ = (UniqueConstraint("refund_id", "generation"),)
+    key: Mapped[str] = mapped_column(Text, primary_key=True)
+    refund_id: Mapped[UUID] = mapped_column(ForeignKey("refunds.id"))
+    generation: Mapped[int]
+    first_sent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    provider_refund_id: Mapped[str | None] = mapped_column(Text, unique=True)
+    status: Mapped[str] = mapped_column(Text)
+
+
+class ReturnClaim(Base):
+    __tablename__ = "return_claims"
+    __table_args__ = (
+        Index(
+            "uq_return_claims_active_unit",
+            "unit_id",
+            unique=True,
+            postgresql_where=text(
+                "status IN ('requested', 'approved', 'received', 'completed')"
+            ),
+        ),
+    )
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    unit_id: Mapped[UUID] = mapped_column(ForeignKey("order_units.id"))
+    order_id: Mapped[UUID] = mapped_column(ForeignKey("orders.id"), index=True)
+    status: Mapped[str] = mapped_column(Text)
+    reason: Mapped[str] = mapped_column(Text)
+    requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    cutoff_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    condition: Mapped[str | None] = mapped_column(Text)
+    verified_issue: Mapped[str | None] = mapped_column(Text)
+    inspection_reason: Mapped[str | None] = mapped_column(Text)
+
+
+class OrderAction(Base):
+    __tablename__ = "order_actions"
+    order_id: Mapped[UUID] = mapped_column(ForeignKey("orders.id"), primary_key=True)
+    key: Mapped[str] = mapped_column(Text, primary_key=True)
+    digest: Mapped[str] = mapped_column(Text)
+    response: Mapped[dict[str, Any]] = mapped_column(JSONB)

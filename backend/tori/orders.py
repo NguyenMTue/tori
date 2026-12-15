@@ -44,6 +44,7 @@ from tori.models import (
     Payment,
     PickupSlot,
     Quote,
+    Refund,
     Shipment,
     StockMovement,
     Transfer,
@@ -141,6 +142,37 @@ def move(
             held_delta=held,
         )
     )
+
+
+def lock_units(db: Session, order: Order) -> list[tuple[OrderUnit, int]]:
+    return list(
+        db.execute(
+            select(OrderUnit, OrderLine.variant_id)
+            .join(OrderLine, OrderLine.id == OrderUnit.line_id)
+            .where(OrderLine.order_id == order.id)
+            .order_by(OrderUnit.id)
+            .with_for_update(of=OrderUnit)
+        )
+        .tuples()
+        .all()
+    )
+
+
+def restore_stock(
+    db: Session, order: Order, operation: str, items: list[tuple[OrderUnit, int, int]]
+) -> None:
+    if not items:
+        return
+    variants = {variant for _, variant, _ in items}
+    lock_variants(db, variants)
+    inventory = lock_inventory(db, variants)
+    quantities: Counter[tuple[int, int]] = Counter()
+    for unit, variant, store in items:
+        assert unit.disposition in ("active", "awaiting_receipt")
+        unit.disposition = "restored"
+        quantities[store, variant] += 1
+    for key, amount in sorted(quantities.items()):
+        move(db, order, inventory[key], operation, amount, 0)
 
 
 def queue(
@@ -786,6 +818,19 @@ def decide_capture(
         )
     )
     if not keep:
+        db.flush()
+        db.add(
+            Refund(
+                order_id=order.id,
+                intent_id=intent_id,
+                operation=f"reversal:{intent_id}",
+                amount_minor=amount_minor,
+                includes_delivery_fee=QuoteView.model_validate(
+                    order.snapshot["quote"]
+                ).fee_minor
+                > 0,
+            )
+        )
         queue(
             db,
             order,

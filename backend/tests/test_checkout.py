@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
+from tori.aftercare import return_cutoff
 from tori.auth import passwords, session_cookie
 from tori.db import database_engine
 from tori.discounts import DiscountTerms, allocate_discount, discount_total
@@ -37,6 +38,9 @@ from tori.models import (
     Payment,
     PickupSlot,
     Quote,
+    Refund,
+    RefundAttempt,
+    Shipment,
     StockMovement,
     Store,
     User,
@@ -52,6 +56,7 @@ from tori.payments import (
     verify_test_event,
 )
 from tori.rates import RateObservation, database_time, local_time, refresh_rate
+from tori.refunds import ChargeSnapshot, ProviderRefund, submit_refund
 
 pytestmark = pytest.mark.skipif(
     "TORI_TEST_DATABASE_URL" not in os.environ,
@@ -1511,4 +1516,332 @@ def test_expiry_event_does_not_clear_fence_and_lost_lease_rolls_back_sale(
         inbox = db.get(EventInbox, event_id)
         assert (
             inbox is not None and inbox.status == "done" and inbox.lease_generation == 3
+        )
+
+
+def create_paid_split_delivery(
+    client: TestClient,
+    sku: str,
+    stores: list[int],
+) -> UUID:
+    engine = database_engine()
+    with Session(engine) as db, db.begin():
+        db.add(DeliveryLocality(code=sku))
+        db.flush()
+        db.add_all(
+            [
+                DeliveryCoverage(
+                    locality=sku, store_id=stores[0], fee_vnd=100_000, lead_days=1
+                ),
+                DeliveryCoverage(
+                    locality=sku, store_id=stores[1], fee_vnd=150_000, lead_days=2
+                ),
+            ]
+        )
+    body = pay_request(
+        client, sku, 2, delivery_locality=sku, delivery_address="Example address"
+    )
+    response = client.post(
+        "/api/orders", headers={**headers, "Idempotency-Key": "split"}, json=body
+    )
+    assert response.status_code == 201, response.text
+    order_id = UUID(response.json()["order_id"])
+    with Session(engine) as db, db.begin():
+        assert decide_capture(db, order_id, f"split-{sku}", 13_150_250, "VND") == "sale"
+    return order_id
+
+
+def test_dispatch_and_cancel_race_is_all_or_nothing(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    client, sku, stores = checkout_data
+    order_id = create_paid_split_delivery(client, sku, stores)
+    path = f"/api/orders/{order_id}"
+    detail = client.get(path).json()
+    shipments = [item["id"] for item in detail["shipments"]]
+    both = Barrier(2)
+    with (
+        TestClient(app, base_url=origin) as staff,
+        ThreadPoolExecutor(max_workers=2) as pool,
+    ):
+        staff_login(staff, None)
+
+        def dispatch_shipment() -> int:
+            both.wait(timeout=5)
+            res = staff.post(
+                f"/api/admin/orders/{order_id}/shipments/{shipments[0]}/dispatch",
+                headers=headers,
+                json={"tracking": "TEST"},
+            )
+            return int(res.status_code)
+
+        def cancel_shipments() -> int:
+            both.wait(timeout=5)
+            res = client.post(
+                f"{path}/cancel",
+                headers={**headers, "Idempotency-Key": "race"},
+                json={"revision": detail["revision"], "shipment_ids": shipments},
+            )
+            return int(res.status_code)
+
+        dispatch_result, cancel_result = (
+            pool.submit(dispatch_shipment),
+            pool.submit(cancel_shipments),
+        )
+        assert sorted(
+            [dispatch_result.result(timeout=10), cancel_result.result(timeout=10)]
+        ) == [200, 409]
+    with Session(database_engine()) as db:
+        statuses = set(
+            db.scalars(select(Shipment.status).where(Shipment.order_id == order_id))
+        )
+        refunds = db.scalars(
+            select(Refund.amount_minor).where(Refund.order_id == order_id)
+        ).all()
+        if statuses == {"cancelled"}:
+            assert refunds == [13_150_250]
+        else:
+            assert statuses == {"shipped", "preparing"} and not refunds
+
+
+def test_split_cancellation_refunds_delivery_once_and_checks_first_and_retried_send(
+    checkout_data: tuple[TestClient, str, list[int]],
+    stripe_fake: FakeStripe,
+) -> None:
+    client, sku, stores = checkout_data
+    order_id = create_paid_split_delivery(client, sku, stores)
+    path = f"/api/orders/{order_id}"
+    detail = client.get(path).json()
+    body = {
+        "revision": detail["revision"],
+        "shipment_ids": [detail["shipments"][0]["id"]],
+    }
+    first = {**headers, "Idempotency-Key": "partial"}
+    result = client.post(f"{path}/cancel", headers=first, json=body)
+    assert result.json()["refund_minor"] == 6_500_125, result.text
+    assert (
+        client.post(f"{path}/cancel", headers=first, json=body).json() == result.json()
+    )
+    second = client.post(
+        f"{path}/cancel",
+        headers={**headers, "Idempotency-Key": "last"},
+        json={
+            "revision": result.json()["revision"],
+            "shipment_ids": [detail["shipments"][1]["id"]],
+        },
+    )
+    assert second.json()["refund_minor"] == 6_650_125, second.text
+    engine = database_engine()
+    with Session(engine) as db:
+        refund = db.scalar(
+            select(Refund).where(
+                Refund.order_id == order_id, Refund.includes_delivery_fee
+            )
+        )
+        assert refund is not None
+        refund_id = refund.id
+
+    class FixtureRefunds:
+        calls: list[str]
+        dispute = True
+        external = False
+        fail = True
+        seen: list[ProviderRefund]
+
+        def __init__(self) -> None:
+            self.calls = []
+            self.seen = []
+
+        def refund_event_intent(self, kind: str, object_id: str) -> str:
+            assert kind == "refund.updated" and object_id == "refund-1"
+            return f"split-{sku}"
+
+        def check_charge(self, intent_id: str) -> ChargeSnapshot:
+            self.calls.append("check")
+            external = (
+                (ProviderRefund("outside", None, 100, "succeeded"),)
+                if self.external
+                else ()
+            )
+            return ChargeSnapshot(
+                intent_id, "VND", 13_150_250, self.dispute, (*self.seen, *external)
+            )
+
+        def submit(self, intent_id: str, amount_minor: int, key: str) -> ProviderRefund:
+            assert self.calls[-1] == "check" and intent_id == f"split-{sku}"
+            self.calls.append("submit")
+            obs = ProviderRefund(
+                f"refund-{len(self.seen)}",
+                key,
+                amount_minor,
+                "failed" if self.fail else "succeeded",
+            )
+            self.seen.append(obs)
+            return obs
+
+    fake = FixtureRefunds()
+    submit_refund(engine, fake, refund_id)
+    assert fake.calls == ["check"]
+    fake.dispute = False
+    fake.external = True
+    submit_refund(engine, fake, refund_id)
+    assert fake.calls == ["check", "check"]
+    fake.external = False
+    submit_refund(engine, fake, refund_id)
+    fake.dispute = True
+    submit_refund(engine, fake, refund_id)
+    fake.dispute = False
+    fake.fail = False
+    submit_refund(engine, fake, refund_id)
+    assert fake.calls == [
+        "check",
+        "check",
+        "check",
+        "submit",
+        "check",
+        "check",
+        "submit",
+    ]
+    with Session(engine) as db:
+        attempts = db.scalars(
+            select(RefundAttempt)
+            .where(RefundAttempt.refund_id == refund_id)
+            .order_by(RefundAttempt.generation)
+        ).all()
+        assert [attempt.status for attempt in attempts] == ["failed", "succeeded"]
+        settled = db.get(Refund, refund_id)
+        assert settled is not None and settled.status == "succeeded"
+
+    event_id = f"evt_refund_{sku}"
+    raw, signature = stripe_fake.fixture("refund-1", "refund.updated", event_id)
+    assert (
+        client.post("/api/webhooks/stripe", content=raw, headers=signature).status_code
+        == 204
+    )
+    assert run_one(engine, stripe_fake, inbox=True, refunds=fake)
+    with Session(engine) as db:
+        event = db.get(EventInbox, event_id)
+        assert event is not None and event.status == "done"
+
+
+def test_return_cutoff_is_end_of_seventh_local_calendar_day() -> None:
+    delivered = datetime(2026, 12, 20, 3, tzinfo=UTC)
+    cutoff = return_cutoff(delivered)
+    assert cutoff == datetime(2026, 12, 27, 17, tzinfo=UTC)
+    last = cutoff - timedelta(microseconds=1)
+    assert last.astimezone(local_time).isoformat() == "2026-12-27T23:59:59.999999+07:00"
+    assert cutoff.astimezone(local_time).isoformat() == "2026-12-28T00:00:00+07:00"
+
+
+def test_return_one_unit_uses_original_net_without_shipping(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    client, sku, stores = checkout_data
+    order_id = create_paid_split_delivery(client, sku, stores)
+    path = f"/api/orders/{order_id}"
+    detail = client.get(path).json()
+    shipment = detail["shipments"][0]["id"]
+    unit = next(row["id"] for row in detail["units"] if row["shipment_id"] == shipment)
+    with TestClient(app, base_url=origin) as admin:
+        staff_login(admin, None)
+        admin_path = f"/api/admin/orders/{order_id}"
+        assert (
+            admin.post(
+                f"{admin_path}/shipments/{shipment}/dispatch",
+                headers=headers,
+                json={"tracking": "TEST"},
+            ).status_code
+            == 200
+        )
+        assert (
+            admin.post(
+                f"{admin_path}/shipments/{shipment}/deliver", headers=headers
+            ).status_code
+            == 200
+        )
+        request_body = {"unit_ids": [unit], "reason": "Size"}
+        accepted = client.post(
+            f"{path}/returns",
+            headers={**headers, "Idempotency-Key": "claim"},
+            json=request_body,
+        )
+        assert accepted.status_code == 201, accepted.text
+        duplicate = client.post(
+            f"{path}/returns",
+            headers={**headers, "Idempotency-Key": "other-claim"},
+            json=request_body,
+        )
+        assert duplicate.status_code == 409
+        claim_id = accepted.json()["claim_ids"][0]
+        claim = f"{admin_path}/returns/{claim_id}"
+        for action in ("approve", "receive", "settle"):
+            updated = admin.post(
+                claim,
+                headers={**headers, "Idempotency-Key": action},
+                json={
+                    "action": action,
+                    "condition": "saleable",
+                    "verified_issue": "unused",
+                    "reason": "Unused and intact",
+                },
+            )
+            assert updated.status_code == 200, updated.text
+        assert updated.json()["refund_minor"] == 6_500_125
+    with Session(database_engine()) as db:
+        refund = db.scalar(select(Refund).where(Refund.order_id == order_id))
+        assert refund is not None and not refund.includes_delivery_fee
+
+
+def test_cancelled_transfer_credits_destination_only_after_receipt(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    client, sku, stores = checkout_data
+    engine = database_engine()
+    body = pay_request(client, sku, 2, pickup_store_id=stores[0])
+    paid = client.post(
+        "/api/orders", headers={**headers, "Idempotency-Key": "transfer"}, json=body
+    )
+    order_id = UUID(paid.json()["order_id"])
+    with Session(engine) as db, db.begin():
+        assert (
+            decide_capture(db, order_id, f"transfer-{sku}", 13_000_250, "VND") == "sale"
+        )
+    path = f"/api/orders/{order_id}"
+    detail = client.get(path).json()
+    transfer_id = detail["transfers"][0]["id"]
+    action = f"/api/admin/orders/{order_id}/transfers/{transfer_id}"
+    with TestClient(app, base_url=origin) as admin:
+        staff_login(admin, None)
+        assert admin.post(f"{action}/dispatch", headers=headers).status_code == 200
+        detail = client.get(path).json()
+        cancelled = client.post(
+            f"{path}/cancel",
+            headers={**headers, "Idempotency-Key": "cancel-transit"},
+            json={"revision": detail["revision"]},
+        )
+        assert cancelled.json()["refund_minor"] == 13_000_250, cancelled.text
+        assert {row["disposition"] for row in client.get(path).json()["units"]} == {
+            "restored",
+            "awaiting_receipt",
+        }
+        for _ in range(2):
+            assert admin.post(f"{action}/receive", headers=headers).status_code == 200
+    detail = client.get(path).json()
+    assert not detail["can_book"]
+    assert {row["disposition"] for row in detail["units"]} == {"restored"}
+    with Session(engine) as db:
+        stocks = db.scalars(
+            select(Inventory)
+            .join(Variant, Variant.id == Inventory.variant_id)
+            .where(Variant.sku == sku)
+            .order_by(Inventory.store_id)
+        ).all()
+        assert [row.on_hand for row in stocks] == [2, 0]
+        assert (
+            db.scalar(
+                select(OutboxJob.operation_key).where(
+                    OutboxJob.order_id == order_id, OutboxJob.kind == "invite_pickup"
+                )
+            )
+            is None
         )

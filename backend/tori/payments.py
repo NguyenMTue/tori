@@ -24,6 +24,7 @@ from tori.orders import (
     observe_expired_session,
 )
 from tori.rates import database_time
+from tori.refunds import RefundEventAdapter, observe_charge, refund_tick
 
 router = APIRouter()
 lease_time = timedelta(minutes=1)
@@ -402,13 +403,35 @@ def event_observation(
     return result
 
 
-def run_one(engine: Engine, adapter: PaymentAdapter, *, inbox: bool = False) -> bool:
+def run_one(
+    engine: Engine,
+    adapter: PaymentAdapter,
+    *,
+    inbox: bool = False,
+    refunds: RefundEventAdapter | None = None,
+) -> bool:
     work = claim_work(engine, inbox=inbox)
     if work is None:
         return False
     try:
         if work.event is None:
             process_job(engine, adapter, work)
+        elif work.event.kind.startswith(
+            ("refund.", "charge.refund", "charge.dispute.")
+        ):
+            if refunds is None:
+                with Session(engine) as db, db.begin():
+                    finish_work(db, work, "pending")
+            else:
+                intent_id = refunds.refund_event_intent(
+                    work.event.kind, work.event.object_id
+                )
+                snapshot = refunds.check_charge(intent_id)
+                if snapshot.intent_id != intent_id:
+                    raise ObservationMismatch("Refund event refers to another charge")
+                with Session(engine) as db, db.begin():
+                    observe_charge(db, snapshot)
+                    finish_work(db, work, "done")
         else:
             result = event_observation(adapter, work.event)
             with Session(engine) as db, db.begin():
@@ -424,8 +447,8 @@ def run_one(engine: Engine, adapter: PaymentAdapter, *, inbox: bool = False) -> 
                 finish_work(db, work, "done")
         except LostLease:
             pass
-    except (ObservationMismatch, IntegrityError, OSError, LookupError) as error:
-        terminal = isinstance(error, ObservationMismatch | IntegrityError)
+    except (ValueError, IntegrityError, OSError, LookupError) as error:
+        terminal = isinstance(error, ValueError | IntegrityError)
         with Session(engine) as db, db.begin():
             try:
                 finish_work(db, work, "quarantined" if terminal else "pending")
@@ -434,11 +457,19 @@ def run_one(engine: Engine, adapter: PaymentAdapter, *, inbox: bool = False) -> 
     return True
 
 
-def payment_tick(engine: Engine, adapter: PaymentAdapter, *, limit: int = 100) -> None:
+def payment_tick(
+    engine: Engine,
+    adapter: PaymentAdapter,
+    *,
+    limit: int = 100,
+    refunds: RefundEventAdapter | None = None,
+) -> None:
     expire_due(engine, limit=limit)
+    if refunds is not None:
+        refund_tick(engine, refunds, limit=limit)
     for inbox in (False, True):
         for _ in range(limit):
-            if not run_one(engine, adapter, inbox=inbox):
+            if not run_one(engine, adapter, inbox=inbox, refunds=refunds):
                 break
     with Session(engine) as db:
         candidates = (

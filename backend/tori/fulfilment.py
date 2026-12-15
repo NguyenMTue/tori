@@ -19,12 +19,13 @@ from tori.models import (
     OrderLine,
     OrderUnit,
     PickupSlot,
+    Refund,
     Shipment,
     Store,
     Transfer,
     User,
 )
-from tori.orders import expire_due, locked_order, queue, view
+from tori.orders import expire_due, lock_units, locked_order, queue, restore_stock, view
 from tori.rates import database_time
 
 router = APIRouter()
@@ -62,6 +63,7 @@ class UnitView(BaseModel):
     gross_minor: int
     discount_minor: int
     net_minor: int
+    disposition: str
 
 
 class LineView(BaseModel):
@@ -80,6 +82,13 @@ class BookingView(BaseModel):
     state: str
 
 
+class RefundView(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    amount_minor: int
+    status: str
+    includes_delivery_fee: bool
+
+
 class OrderDetail(BaseModel):
     id: UUID
     state: str
@@ -90,6 +99,7 @@ class OrderDetail(BaseModel):
     total_minor: int
     fee_minor: int
     discount_minor: int
+    refunds: list["RefundView"]
     shipments: list[ShipmentView]
     transfers: list[TransferView]
     lines: list[LineView]
@@ -197,6 +207,18 @@ def order_transfers(db: Database, order: Order) -> list[Transfer]:
     )
 
 
+def pickup_units_active(db: Database, order: Order) -> bool:
+    return (
+        db.scalar(
+            select(OrderUnit.id)
+            .join(OrderLine, OrderLine.id == OrderUnit.line_id)
+            .where(OrderLine.order_id == order.id, OrderUnit.disposition != "active")
+            .limit(1)
+        )
+        is None
+    )
+
+
 def ready_to_book(transfers: list[Transfer], appointment: Appointment | None) -> bool:
     return (
         bool(transfers)
@@ -250,6 +272,14 @@ def get_order(
             total_minor=order.total_minor,
             fee_minor=quote.fee_minor,
             discount_minor=quote.discount_minor,
+            refunds=[
+                RefundView.model_validate(refund)
+                for refund in db.scalars(
+                    select(Refund)
+                    .where(Refund.order_id == order.id)
+                    .order_by(Refund.id)
+                )
+            ],
             shipments=[ShipmentView.model_validate(shipment) for shipment in shipments],
             transfers=[TransferView.model_validate(transfer) for transfer in transfers],
             appointment=BookingView(
@@ -259,7 +289,9 @@ def get_order(
             else None,
             lines=[LineView.model_validate(line) for line in lines],
             units=[UnitView.model_validate(unit) for unit in units],
-            can_book=order.state == "kept" and ready_to_book(transfers, appointment),
+            can_book=order.state == "kept"
+            and ready_to_book(transfers, appointment)
+            and pickup_units_active(db, order),
         )
 
 
@@ -301,7 +333,9 @@ def book_appointment(
             return BookingView(slot_id=appointment.slot_id, state=appointment.state)
         if order.revision != data.revision:
             raise conflict("order_changed", revision=order.revision)
-        if not ready_to_book(transfers, appointment):
+        if not ready_to_book(transfers, appointment) or not pickup_units_active(
+            db, order
+        ):
             raise conflict("pickup_not_ready")
         slot = db.get(PickupSlot, data.slot_id, with_for_update=True)
         now = database_time(db)
@@ -563,7 +597,16 @@ def transfer_action(
                 transfer.received_by = actor.id
                 transfer.status = "arrived"
                 record(db, order, f"transfer_receive:{transfer.id}", actor.id, now)
-                if all(row.status == "arrived" for row in transfers):
+                deferred = [
+                    (unit, variant, transfer.destination_store_id)
+                    for unit, variant in lock_units(db, order)
+                    if unit.transfer_id == transfer.id
+                    and unit.disposition == "awaiting_receipt"
+                ]
+                restore_stock(db, order, f"cancelled_arrival:{transfer.id}", deferred)
+                if all(
+                    row.status == "arrived" for row in transfers
+                ) and pickup_units_active(db, order):
                     queue(db, order, "invite_pickup")
         return TransferView.model_validate(transfer)
 
