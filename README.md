@@ -36,3 +36,20 @@ checkout read the same PostgreSQL rates and keep using the last stored rate
 during an outage. The storefront shows the rate date and displays USD as
 unavailable before the first successful refresh. The theme and language
 settings persist in the browser.
+
+## Browser tests
+
+With Docker, Python 3.12 and uv available, run this from `frontend/` after
+installing its locked dependencies.
+
+```sh
+pnpm test:e2e
+```
+
+The command installs Playwright's Chromium, builds the app, and starts a
+disposable PostgreSQL container. It migrates and seeds the real API, then
+runs the desktop and touch-phone projects. The container is removed at the
+end. To use an existing disposable test database, set
+`TORI_E2E_DATABASE_URL` before the run. Traces for failed tests are in
+`frontend/test-results/` and can be opened with
+`pnpm exec playwright show-trace <path-to-trace.zip>`.

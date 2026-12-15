@@ -8,6 +8,11 @@ import type { BikeCard, BikeDetail, Currency, Locale, UsdRate } from "./api";
 import { pilotMedia, Poster, Viewer } from "./media";
 import { FitFinder } from "./fit";
 import { Admin } from "./admin";
+import { BirdControls } from "./bird-controls";
+import { BrandLink } from "./bird-mark";
+import { SiteFooter } from "./site-footer";
+import { ComingSoon, ShopMenu, comingSoon } from "./shop-menu";
+import { useTheme } from "./use-theme";
 import "./tokens.css";
 
 const messages = {
@@ -291,7 +296,7 @@ function App() {
   const [locale, setLocale] = useState<Locale>(
     () => localStorage.getItem("tori-locale") === "en" ? "en" : "vi",
   );
-  const [dark, setDark] = useState(() => localStorage.getItem("tori-theme") === "dark");
+  const { dark, setDark } = useTheme(!!admin);
   const currency = locale === "vi" ? "VND" : "USD";
   const copy = messages[locale];
 
@@ -299,21 +304,16 @@ function App() {
     document.documentElement.lang = locale;
     localStorage.setItem("tori-locale", locale);
   }, [locale]);
-  useEffect(() => {
-    document.documentElement.dataset.theme = dark ? "dark" : "light";
-    localStorage.setItem("tori-theme", dark ? "dark" : "light");
-  }, [dark]);
-
-  if (admin) return <Admin locale={locale} />;
+  if (admin) return <Admin locale={locale} dark={dark} setDark={setDark} />;
 
   return (
     <>
-      <header>
-        <nav aria-label={copy.bikes}><Link className="wordmark" to="/">Tori</Link><Link to="/bikes">{copy.bikes}</Link><Link to="/compare">{locale === "vi" ? "So sánh" : "Compare"}</Link><Link to="/fit">{locale === "vi" ? "Tìm cỡ xe" : "Find my fit"}</Link></nav>
+      <header className="site-header">
+        <div className="shop-navigation"><BrandLink to="/" /><ShopMenu locale={locale} /></div>
         <div className="settings">
           <label>
-            {copy.language}
-            <select value={locale} onChange={(event) => setLocale(event.target.value === "en" ? "en" : "vi")}>
+            <span className="settings-label">{copy.language}</span>
+            <select aria-label={copy.language} value={locale} onChange={(event) => setLocale(event.target.value === "en" ? "en" : "vi")}>
               <option value="vi">Tiếng Việt · VND</option>
               <option value="en">English · USD</option>
             </select>
@@ -324,6 +324,7 @@ function App() {
             </Switch.Root>
             {copy.dark}
           </label>
+          <BirdControls locale={locale} />
         </div>
       </header>
       <main>
@@ -333,9 +334,11 @@ function App() {
           <Route path="/bikes/:slug" element={<BikePage locale={locale} currency={currency} />} />
           <Route path="/compare" element={<Comparison locale={locale} currency={currency} />} />
           <Route path="/fit" element={<FitFinder locale={locale} />} />
+          {comingSoon.map(([path, name]) => <Route key={path} path={path} element={<ComingSoon title={name[locale]} locale={locale} />} />)}
           <Route path="*" element={<h1>{copy.unknown}</h1>} />
         </Routes>
       </main>
+      <SiteFooter />
     </>
   );
 }

@@ -1,6 +1,9 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { Link, Navigate, Route, Routes, useParams } from "react-router";
+import { BirdControls } from "./bird-controls";
+import { BrandLink } from "./bird-mark";
+import { SiteFooter } from "./site-footer";
 import type { Locale } from "./api";
 
 type Profile = { email: string; role: string };
@@ -126,9 +129,8 @@ function ProductEditor({ locale, role }: { locale: Locale; role: string }) {
   </>;
 }
 
-export function Admin({ locale }: { locale: Locale }) {
+export function Admin({ locale, dark, setDark }: { locale: Locale; dark: boolean; setDark: (dark: boolean) => void }) {
   const vi = locale === "vi";
-  const [light, setLight] = useState(() => localStorage.getItem("tori-admin-theme") === "light");
   const [profile, setProfile] = useState<Profile | null>();
   const [error, setError] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -143,7 +145,6 @@ export function Admin({ locale }: { locale: Locale }) {
     });
     return () => controller.abort();
   }, []);
-  useEffect(() => localStorage.setItem("tori-admin-theme", light ? "light" : "dark"), [light]);
 
   async function signIn(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -175,14 +176,17 @@ export function Admin({ locale }: { locale: Locale }) {
   }
 
   const allowed = profile?.role === "admin" || profile?.role === "staff";
-  return <div className="admin-shell" data-admin-theme={light ? "light" : "dark"}>
+  return <div className="admin-shell" data-admin-theme={dark ? "dark" : "light"}>
     <aside className="admin-sidebar">
-      <Link className="wordmark" to="/admin">Tori</Link>
+      <BrandLink to="/admin" />
       <nav aria-label={vi ? "Quản trị" : "Administration"}>
         {allowed && <Link to="/admin/products">{vi ? "Sản phẩm" : "Products"}</Link>}
         <Link to="/">{vi ? "Cửa hàng" : "View shop"} ↗</Link>
       </nav>
-      <button aria-pressed={light} onClick={() => setLight(!light)}>{vi ? "Giao diện sáng" : "Light theme"}</button>
+      <div className="admin-appearance">
+        <button aria-pressed={dark} onClick={() => setDark(!dark)}>{vi ? "Giao diện tối" : "Dark theme"}</button>
+        <BirdControls locale={locale} />
+      </div>
     </aside>
     <main className="admin-main">
       {profile && <div className="admin-account">
@@ -203,5 +207,6 @@ export function Admin({ locale }: { locale: Locale }) {
         </Routes>}
       {error && <p role="status">{vi ? "Không thể hoàn tất yêu cầu." : "Could not complete the request."}</p>}
     </main>
+    <SiteFooter admin />
   </div>;
 }
