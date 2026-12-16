@@ -2644,10 +2644,11 @@ def pay_mixed_workshop(
     pin: str | None = None,
     host_sku: str | None = None,
     delivery: bool = False,
+    quantity: int = 1,
 ) -> tuple[UUID, datetime, int]:
     client, _, _ = checkout_data
     cart, quote, start = quote_mixed_workshop(
-        checkout_data, pin=pin, host_sku=host_sku, delivery=delivery
+        checkout_data, pin=pin, host_sku=host_sku, delivery=delivery, quantity=quantity
     )
     assert quote.status_code == 201, quote.text
     body = {
@@ -3832,6 +3833,246 @@ def test_return_uses_recorded_fitting(
     assert claim.status_code == expected, claim.text
     if expected == 409:
         assert claim.json()["detail"]["code"] == "fitted_change_of_mind_unavailable"
+
+
+@pytest.mark.parametrize("checkout_data", ["accessory"], indirect=True)
+@pytest.mark.parametrize(
+    "outcome",
+    ["cancel", "clear_and_cancel", "collect_intake", "collect_unused", "collect_fault"],
+)
+def test_halted_fitted_accessory_aftercare(
+    checkout_data: tuple[TestClient, str, list[int]], outcome: str
+) -> None:
+    buyer, sku, stores = checkout_data
+    pin, host_sku = measured_fit(sku, stores[0])
+    engine = database_engine()
+    with Session(engine) as db, db.begin():
+        evidence = db.get(HardwareFitEvidence, int(pin))
+        assert evidence is not None
+        host_stock = (stores[0], evidence.host_variant_id, evidence.host_lot)
+        accessory_stock = (
+            stores[0],
+            evidence.attachment_variant_id,
+            evidence.attachment_lot,
+        )
+        stock = db.get(Inventory, accessory_stock)
+        assert stock is not None
+        stock.on_hand = 3
+        replacement = db.get(
+            Inventory, (stores[0], evidence.attachment_variant_id, "replacement")
+        )
+        assert replacement is not None
+        replacement.on_hand = 0
+    order_id, _, amount = pay_mixed_workshop(
+        checkout_data, accessory=True, pin=pin, host_sku=host_sku, quantity=2
+    )
+    path = f"/api/orders/{order_id}"
+    admin_path = f"/api/admin/orders/{order_id}"
+    with Session(engine) as db, db.begin():
+        assert decide_capture(db, order_id, uuid4().hex, amount, "VND") == "sale"
+        booking = db.scalar(select(Booking).where(Booking.order_id == order_id))
+        assert booking is not None
+        assert "fitted_return_terms" in booking.policy
+        booking_id = booking.id
+    booking_path = f"/api/admin/bookings/{booking_id}"
+    remedy_path = f"{booking_path}/record-fit-remedy"
+    booking_data = buyer.get(f"/api/bookings/{booking_id}").json()
+    detail = buyer.get(path).json()
+    units = detail["units"]
+    accessory_line = next(line["id"] for line in detail["lines"] if line["sku"] == sku)
+    pair = set(booking_data["unit_ids"])
+    fitted_id = next(
+        unit["id"]
+        for unit in units
+        if unit["line_id"] == accessory_line and unit["id"] in pair
+    )
+    loose_id = next(unit["id"] for unit in units if unit["id"] not in pair)
+    with (
+        TestClient(app, base_url=origin, client=(uuid4().hex, 50000)) as admin,
+        TestClient(app, base_url=origin, client=(uuid4().hex, 50000)) as loose,
+    ):
+        staff_login(admin, None)
+        checked_in = admin.post(
+            f"{booking_path}/check-in",
+            headers=headers,
+            json={"revision": booking_data["revision"]},
+        )
+        assert checked_in.status_code == 200, checked_in.text
+        withdrawn = admin.post(
+            f"/api/admin/fit-rules/{pin}/withdraw",
+            headers=headers,
+            json={"reason": "Unsafe fit"},
+        )
+        assert withdrawn.status_code == 200, withdrawn.text
+        booking_data = buyer.get(f"/api/bookings/{booking_id}").json()
+        halted = admin.post(
+            remedy_path,
+            headers=headers,
+            json={
+                "revision": booking_data["revision"],
+                "reason": "Halted with accessory mounted",
+                "fitted_unit_ids": [fitted_id],
+            },
+        )
+        assert halted.status_code == 200, halted.text
+        assert halted.json()["completed_at"] is None
+        assert halted.json()["fitted_unit_ids"] == [fitted_id]
+        if outcome != "cancel":
+            cleared = admin.post(
+                remedy_path,
+                headers=headers,
+                json={
+                    "revision": halted.json()["revision"],
+                    "reason": "Safe for handover while assembled",
+                    "confirmed_safe_clearance": True,
+                },
+            )
+            assert cleared.status_code == 200, cleared.text
+        if outcome.endswith("cancel"):
+            cancel_headers = {**headers, "Idempotency-Key": "cancel-mounted"}
+            cancel_body = {"revision": buyer.get(path).json()["revision"]}
+            cancelled = buyer.post(
+                f"{path}/cancel", headers=cancel_headers, json=cancel_body
+            )
+            assert cancelled.status_code == 200, cancelled.text
+            assert (
+                cancelled.json()["refund_minor"] == amount - booking_data["net_minor"]
+            )
+            assert (
+                buyer.post(
+                    f"{path}/cancel", headers=cancel_headers, json=cancel_body
+                ).json()
+                == cancelled.json()
+            )
+            if outcome == "cancel":
+                removed = admin.post(
+                    remedy_path,
+                    headers=headers,
+                    json={
+                        "revision": halted.json()["revision"],
+                        "reason": "Goods removed from the order",
+                    },
+                )
+                assert removed.status_code == 200, removed.text
+                assert (
+                    removed.json()["fit_notice"]["resolution"]["kind"]
+                    == "goods_removed_from_order"
+                )
+            detail = buyer.get(path).json()
+            assert sorted(row["amount_minor"] for row in detail["refunds"]) == sorted(
+                [booking_data["net_minor"], cancelled.json()["refund_minor"]]
+            )
+            assert {row["id"]: row["disposition"] for row in detail["units"]} == {
+                **dict.fromkeys(pair, "quarantined"),
+                loose_id: "restored",
+            }
+            with Session(engine) as db:
+                host = db.get(Inventory, host_stock)
+                accessory = db.get(Inventory, accessory_stock)
+                assert host is not None and host.on_hand == 1
+                assert accessory is not None and accessory.on_hand == 2
+            loose_order = loose.post(
+                "/api/orders",
+                headers={**headers, "Idempotency-Key": "loose"},
+                json=pay_request(
+                    loose,
+                    sku,
+                    1,
+                    pickup_store_id=stores[0],
+                    pickup_slot_id=pickup_slot(stores[0]),
+                ),
+            )
+            assert loose_order.status_code == 201, loose_order.text
+            loose_order_id = UUID(loose_order.json()["order_id"])
+            with Session(engine) as db, db.begin():
+                order = db.get(Order, loose_order_id)
+                assert order is not None
+                assert (
+                    decide_capture(
+                        db, loose_order_id, uuid4().hex, order.total_minor, "VND"
+                    )
+                    == "sale"
+                )
+                assert (
+                    db.scalar(
+                        select(OrderUnit.lot)
+                        .join(OrderLine)
+                        .where(OrderLine.order_id == loose_order_id)
+                    )
+                    == accessory_stock[2]
+                )
+            loose_path = f"/api/orders/{loose_order_id}"
+            loose_cancel = loose.post(
+                f"{loose_path}/cancel",
+                headers={**headers, "Idempotency-Key": "cancel"},
+                json={"revision": loose.get(loose_path).json()["revision"]},
+            )
+            assert loose_cancel.status_code == 200, loose_cancel.text
+            assert loose.get(loose_path).json()["units"][0]["disposition"] == "restored"
+            return
+
+        collected = admin.post(f"{admin_path}/collect", headers=headers)
+        assert collected.status_code == 200, collected.text
+        if outcome == "collect_intake":
+            rejected = buyer.post(
+                f"{path}/returns",
+                headers={**headers, "Idempotency-Key": "fitted-voluntary"},
+                json={
+                    "unit_ids": [fitted_id],
+                    "reason": "Changed mind",
+                    "issue": "change_of_mind",
+                },
+            )
+            assert rejected.status_code == 409, rejected.text
+            assert (
+                rejected.json()["detail"]["code"] == "fitted_change_of_mind_unavailable"
+            )
+            return
+        fitted_issue = {"issue": "wrong_fit"} if outcome == "collect_fault" else {}
+        for unit_id, issue, verified in (
+            (fitted_id, fitted_issue, "wrong_fit" if fitted_issue else "unused"),
+            (loose_id, {"issue": "change_of_mind"}, "unused"),
+        ):
+            claim = buyer.post(
+                f"{path}/returns",
+                headers={**headers, "Idempotency-Key": unit_id},
+                json={"unit_ids": [unit_id], "reason": "Customer report", **issue},
+            )
+            assert claim.status_code == 201, claim.text
+            claim_path = f"{admin_path}/returns/{claim.json()['claim_ids'][0]}"
+            for action in ("approve", "receive"):
+                updated = admin.post(
+                    claim_path,
+                    headers={**headers, "Idempotency-Key": f"{unit_id}-{action}"},
+                    json={
+                        "action": action,
+                        "condition": "saleable",
+                        "verified_issue": verified,
+                        "reason": "Inspected",
+                    },
+                )
+                assert updated.status_code == 200, updated.text
+            settled = admin.post(
+                claim_path,
+                headers={**headers, "Idempotency-Key": f"{unit_id}-settle"},
+                json={"action": "settle", "reason": "Inspection recorded"},
+            )
+            if outcome == "collect_unused" and unit_id == fitted_id:
+                assert settled.status_code == 409, settled.text
+                assert (
+                    settled.json()["detail"]["code"] == "voluntary_return_unavailable"
+                )
+            else:
+                assert settled.status_code == 200, settled.text
+                assert settled.json()["refund_minor"] > 0
+                current = next(
+                    row
+                    for row in buyer.get(path).json()["units"]
+                    if row["id"] == unit_id
+                )
+                assert current["disposition"] == (
+                    "quarantined" if unit_id == fitted_id else "restored"
+                )
 
 
 def test_guest_preview_and_workshop_availability_follow_store_calendar(

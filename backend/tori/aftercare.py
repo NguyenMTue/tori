@@ -319,8 +319,6 @@ def fitted_with_terms(db: Session, ids: set[UUID]) -> set[UUID]:
                 BookingUnit.unit_id.in_(ids),
                 Product.kind == "accessory",
                 BookingUnit.fitted,
-                Booking.state == "completed",
-                Booking.completed_at.is_not(None),
                 Booking.policy.has_key("fitted_return_terms"),
             )
         )

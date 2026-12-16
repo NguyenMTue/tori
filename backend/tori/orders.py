@@ -7,7 +7,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import Connection, Engine, func, or_, select
+from sqlalchemy import Connection, Engine, String, and_, cast, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -43,6 +43,7 @@ from tori.models import (
     CartLine,
     CartService,
     Checkout,
+    HardwareFitEvidence,
     Hold,
     HoldLine,
     Inventory,
@@ -189,14 +190,50 @@ def restore_stock(
 ) -> None:
     if not items:
         return
-    variants = {variant for _, variant, _ in items}
-    lock_variants(db, variants)
-    inventory = lock_inventory(db, variants)
+    mounted = set(
+        db.scalars(
+            select(BookingUnit.unit_id)
+            .join(Booking, Booking.id == BookingUnit.booking_id)
+            .join(
+                HardwareFitEvidence,
+                cast(HardwareFitEvidence.id, String) == Booking.fit_pin,
+            )
+            .join(OrderUnit, OrderUnit.id == BookingUnit.unit_id)
+            .join(OrderLine, OrderLine.id == OrderUnit.line_id)
+            .where(
+                Booking.order_id == order.id,
+                BookingUnit.unit_id.in_({unit.id for unit, _, _ in items}),
+                HardwareFitEvidence.withdrawn_at.is_not(None),
+                Booking.id.in_(
+                    select(BookingUnit.booking_id).where(BookingUnit.fitted)
+                ),
+                or_(
+                    and_(
+                        OrderLine.variant_id == HardwareFitEvidence.host_variant_id,
+                        OrderUnit.lot == HardwareFitEvidence.host_lot,
+                    ),
+                    and_(
+                        OrderLine.variant_id
+                        == HardwareFitEvidence.attachment_variant_id,
+                        OrderUnit.lot == HardwareFitEvidence.attachment_lot,
+                    ),
+                ),
+            )
+        )
+    )
     quantities: Counter[tuple[int, int, str]] = Counter()
     for unit, variant, store in items:
         assert unit.disposition in ("active", "awaiting_receipt")
+        if unit.id in mounted:
+            unit.disposition = "quarantined"
+            continue
         unit.disposition = "restored"
         quantities[store, variant, unit.lot] += 1
+    if not quantities:
+        return
+    variants = {variant for _, variant, _ in quantities}
+    lock_variants(db, variants)
+    inventory = lock_inventory(db, variants)
     for key, amount in sorted(quantities.items()):
         stock = inventory.get(key)
         if stock is None:

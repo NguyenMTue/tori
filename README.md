@@ -57,6 +57,15 @@ clearing the handover stop. For mounted goods, staff must inspect them and
 explicitly record `confirmed_safe_clearance: true` with the result before
 handover. Loose consent does not change a completed service or a recorded no-show.
 
+Cancelling the purchase still reserves the goods refund, but quarantines the
+linked host and attachment when fitting was recorded against withdrawn evidence.
+Loose units, including others from the same lot, still return to stock normally.
+Handover clearance or recording removal does not certify disassembly or release
+quarantined stock. There is no per-unit release action for this quarantine.
+Actually fitted accessories with frozen fitted-return terms remain ineligible
+for voluntary returns after clearance and collection. Faulty, wrong and wrongly
+fitted goods remain eligible for claims and refunds.
+
 ## Browser tests
 
 With Docker, Python 3.12 and uv available, run this from `frontend/` after
