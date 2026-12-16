@@ -17,7 +17,21 @@ test("finds a bike from home, filters the catalogue and compares two bikes", asy
   }
   await expect(page.getByRole("heading", { name: "Khám phá xe đạp." })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Phố Mây" })).toBeVisible();
-  await page.getByRole("button", { name: "Đường trường", exact: true }).click();
+  const filtersTrigger = page.getByRole("button", { name: /^Bộ lọc/ });
+  const filtersSheet = page.getByRole("dialog", { name: "Bộ lọc" });
+  if (isMobile) {
+    await filtersTrigger.click();
+    await expect(filtersSheet).toBeVisible();
+  }
+  const filters = isMobile ? filtersSheet : page;
+  await filters.getByRole("button", { name: "Đường trường", exact: true }).click();
+  await filters.getByRole("checkbox", { name: "Còn hàng" }).check();
+  if (isMobile) {
+    await filters.getByRole("button", { name: "Xem xe" }).click();
+    await expect(filtersSheet).toBeHidden();
+    await expect(filtersTrigger).toHaveAccessibleName("Bộ lọc (2)");
+    await expect(filtersTrigger).toBeFocused();
+  }
   await expect(page.getByRole("heading", { name: "Gió Sớm" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Phố Mây" })).toHaveCount(0);
   await page.getByRole("link", { name: /Gió Sớm/ }).click();
@@ -145,7 +159,7 @@ for (const [group, pages] of Object.entries(publicPageGroups)) {
 }
 
 for (const theme of ["light", "dark"] as const) {
-  test(`keeps the bike list and detail keyboard-accessible in ${theme}`, async ({ page, viewport }) => {
+  test(`keeps the bike list and detail keyboard-accessible in ${theme}`, async ({ page, viewport, isMobile }) => {
     await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
     const screenshotDir = process.env.TORI_PAIR_SCREENSHOTS;
     async function checkLayout(name: string) {
@@ -163,6 +177,12 @@ for (const theme of ["light", "dark"] as const) {
     await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
     await expect(page.getByRole("heading", { name: "Phố Mây" })).toBeVisible();
     await checkLayout("list");
+    const filtersTrigger = page.getByRole("button", { name: /^Bộ lọc/ });
+    if (isMobile) {
+      await filtersTrigger.focus();
+      await page.keyboard.press("Enter");
+      await expect(page.getByRole("dialog", { name: "Bộ lọc" })).toBeVisible();
+    }
     const road = page.getByRole("button", { name: "Đường trường", exact: true });
     await road.focus();
     await page.keyboard.press("Space");
@@ -171,6 +191,10 @@ for (const theme of ["light", "dark"] as const) {
     await all.focus();
     await page.keyboard.press("Space");
     await expect(all).toHaveAttribute("aria-pressed", "true");
+    if (isMobile) {
+      await page.keyboard.press("Escape");
+      await expect(filtersTrigger).toBeFocused();
+    }
     await expect(page.getByRole("heading", { name: "Phố Mây" })).toBeVisible();
 
     const bike = page.getByRole("link", { name: /Gió Sớm/ });
@@ -181,12 +205,19 @@ for (const theme of ["light", "dark"] as const) {
     await checkLayout("detail");
     const mainView = page.getByRole("button", { name: "Góc chính" });
     const sideView = page.getByRole("button", { name: "Góc ngang" });
-    await sideView.focus();
+    await mainView.focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(sideView).toBeFocused();
     await page.keyboard.press("Space");
     await expect(sideView).toHaveAttribute("aria-pressed", "true");
     await mainView.focus();
     await page.keyboard.press("Space");
     await expect(mainView).toHaveAttribute("aria-pressed", "true");
+    const buy = page.getByRole("button", { name: "Mua xe" });
+    await buy.focus();
+    await page.keyboard.press("Enter");
+    await expect(buy).toHaveAttribute("aria-expanded", "true");
+    await expect(page.getByText("Tính năng mua trực tuyến chưa mở.")).toBeVisible();
     await expect(page.getByRole("img", { name: "Gió Sớm" })).toBeVisible();
   });
 }

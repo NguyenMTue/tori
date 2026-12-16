@@ -9,6 +9,9 @@ using `shadcn@4.24.1`. These sources use the MIT license.
 | Switch | https://ui.shadcn.com/r/styles/base-nova/switch.json | MIT | 2026-12-16 |
 | Input | https://ui.shadcn.com/r/styles/base-nova/input.json | MIT | 2026-12-16 |
 | Native Select | https://ui.shadcn.com/r/styles/base-nova/native-select.json | MIT | 2026-12-16 |
+| Toggle | https://ui.shadcn.com/r/styles/base-nova/toggle.json | MIT | 2026-12-16 |
+| Toggle Group | https://ui.shadcn.com/r/styles/base-nova/toggle-group.json | MIT | 2026-12-16 |
+| Sheet | https://ui.shadcn.com/r/styles/base-nova/sheet.json | MIT | 2026-12-16 |
 
 The locally adapted styling uses Tori's Mineral / Citrus tokens.
 [Upstream license](https://github.com/shadcn-ui/ui/blob/main/LICENSE.md)

@@ -1,5 +1,5 @@
 import { Menu } from "@base-ui/react/menu";
-import { StrictMode, useCallback, useEffect, useState } from "react";
+import { StrictMode, useCallback, useEffect, useId, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Link, Route, Routes, useMatch, useLocation, useParams, useSearchParams } from "react-router";
 
@@ -17,6 +17,7 @@ import { RideBench } from "./ride-bench";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
 import { NativeSelect, NativeSelectOption } from "./components/ui/native-select";
+import { Sheet, SheetClose, SheetContent, SheetFooter, SheetHeader, SheetTitle, SheetTrigger } from "./components/ui/sheet";
 import { Switch } from "./components/ui/switch";
 import "./tokens.css";
 import "./bench.css";
@@ -100,7 +101,8 @@ function CatalogueBike({ bike, locale, currency }: Display & { bike: BikeCard })
     <strong>{shopPrice(bike.from_price_vnd, bike.from_price_usd_minor, { locale, currency })}</strong>
     <small>{messages[locale].stock(bike.available)}</small>
     <div className="card-actions">
-      {media && <Button variant="outline" onClick={() => setAlternate(!alternate)} aria-pressed={alternate}>{vi ? "Đổi góc nhìn" : "Change angle"}</Button>}
+      {media && <Button variant="outline" onClick={() => setAlternate(!alternate)} aria-pressed={alternate}
+        aria-label={vi ? "Đổi góc nhìn" : "Change angle"}>{vi ? "Góc nhìn" : "Angle"}</Button>}
       <Link to={`/compare?bike=${encodeURIComponent(bike.slug)}`}>{vi ? "So sánh" : "Compare"}</Link>
     </div>
   </li>;
@@ -120,22 +122,38 @@ function Catalogue({ locale, currency }: Display) {
     ...(price ? { max_price_vnd: price } : {}),
     ...(inStock ? { in_stock: "true" } : {}),
   }), [locale, category, size, price, inStock]));
+  const filtersLabel = vi ? "Bộ lọc" : "Filters";
+  const activeCount = Number(Boolean(category)) + Number(Boolean(size.trim())) + Number(Boolean(price)) + Number(inStock);
+  const categoryButtons = <div className="toolbar" role="group" aria-label={vi ? "Loại xe" : "Bike category"}>
+    {["", ...Object.keys(categories)].map((key) => <Button variant="outline" key={key} aria-pressed={category === key}
+      onClick={() => setParams(key ? { category: key } : {})}>
+      {key ? categoryName(key, locale) : vi ? "Tất cả" : "All bikes"}
+    </Button>)}
+  </div>;
+  const filterFields = <div className="catalogue-filter-fields">
+    <label>{vi ? "Cỡ xe" : "Size"} <Input value={size} maxLength={30} onChange={(event) => setSize(event.target.value)} /></label>
+    <label>{vi ? "Giá tối đa (VND)" : "Maximum price (VND)"} <Input value={price} inputMode="numeric" maxLength={15} onChange={(event) => setPrice(event.target.value.replace(/\D/g, ""))} /></label>
+    <label><input type="checkbox" checked={inStock} onChange={(event) => setInStock(event.target.checked)} /> {vi ? "Còn hàng" : "In stock"}</label>
+  </div>;
   return <>
     <h1 className="page-title">{vi ? "Khám phá xe đạp." : "Shop bikes."}</h1>
-    <div className="toolbar" aria-label={vi ? "Loại xe" : "Bike category"}>
-      {["", ...Object.keys(categories)].map((key) => <Button variant="outline" key={key} aria-pressed={category === key}
-        onClick={() => setParams(key ? { category: key } : {})}>
-        {key ? categoryName(key, locale) : vi ? "Tất cả" : "All bikes"}
-      </Button>)}
+    <div className="catalogue-desktop-filters">
+      {categoryButtons}
+      {filterFields}
     </div>
-    <details className="filters">
-      <summary>{vi ? "Bộ lọc" : "Filters"}</summary>
-      <div className="toolbar">
-        <label>{vi ? "Cỡ xe" : "Size"} <Input value={size} maxLength={30} onChange={(event) => setSize(event.target.value)} /></label>
-        <label>{vi ? "Giá tối đa (VND)" : "Maximum price (VND)"} <Input value={price} inputMode="numeric" maxLength={15} onChange={(event) => setPrice(event.target.value.replace(/\D/g, ""))} /></label>
-        <label><input type="checkbox" checked={inStock} onChange={(event) => setInStock(event.target.checked)} /> {vi ? "Còn hàng" : "In stock"}</label>
-      </div>
-    </details>
+    <div className="catalogue-mobile-filters">
+      <Sheet>
+        <SheetTrigger render={<Button variant="outline" />}>
+          {filtersLabel}{activeCount > 0 && ` (${activeCount})`}
+        </SheetTrigger>
+        <SheetContent side="bottom" className="catalogue-filter-sheet">
+          <SheetHeader><SheetTitle>{filtersLabel}</SheetTitle></SheetHeader>
+          {categoryButtons}
+          {filterFields}
+          <SheetFooter><SheetClose render={<Button />}>{vi ? "Xem xe" : "Show bikes"}</SheetClose></SheetFooter>
+        </SheetContent>
+      </Sheet>
+    </div>
     {result.status !== "ready" ? <p role="status">{copy[result.status]}</p>
       : result.data.length ? <ul className="cards catalogue">
         {result.data.map((bike) => <CatalogueBike key={bike.slug} bike={bike} locale={locale} currency={currency} />)}
@@ -153,6 +171,8 @@ function BikePage({ locale, currency }: Display) {
   const vi = locale === "vi";
   const result = useResource(useCallback((signal) => getBike(slug, locale, signal), [slug, locale]));
   const [sku, setSku] = useState("");
+  const [purchaseSku, setPurchaseSku] = useState("");
+  const purchaseNote = useId();
   const { state } = useLocation();
   const angle = state?.angle === 1 ? 1 : 0;
   const pilot = pilotMedia(slug);
@@ -184,10 +204,15 @@ function BikePage({ locale, currency }: Display) {
             </Button>)}</div>
           </fieldset>
           <p role="status">{copy.stock(variant.available)}</p>
-          {variant.purchasable && <details className="purchase">
-            <summary className="button inverse">{vi ? "Mua xe" : "Buy bike"}</summary>
-            <p>{vi ? "Tính năng mua trực tuyến chưa mở." : "Online purchasing is coming soon."}</p>
-          </details>}
+          {variant.purchasable && <div className="purchase">
+            <Button className="w-full" aria-expanded={purchaseSku === variant.sku} aria-controls={purchaseNote}
+              onClick={() => setPurchaseSku(purchaseSku === variant.sku ? "" : variant.sku)}>
+              {vi ? "Mua xe" : "Buy bike"}
+            </Button>
+            <p id={purchaseNote} hidden={purchaseSku !== variant.sku}>
+              {vi ? "Tính năng mua trực tuyến chưa mở." : "Online purchasing is coming soon."}
+            </p>
+          </div>}
         </>}
         <FitPrompt locale={locale}>{vi ? "Bạn cần giúp chọn cỡ xe?" : "Need help choosing a size?"}</FitPrompt>
       </div>
@@ -303,10 +328,10 @@ function App() {
         <div className="settings">
           <label>
             <span className="settings-label">{copy.language}</span>
-            <select aria-label={copy.language} value={locale} onChange={(event) => setLocale(event.target.value === "en" ? "en" : "vi")}>
-              <option value="vi">Tiếng Việt · VND</option>
-              <option value="en">English · USD</option>
-            </select>
+            <NativeSelect aria-label={copy.language} value={locale} onChange={(event) => setLocale(event.target.value === "en" ? "en" : "vi")}>
+              <NativeSelectOption value="vi">Tiếng Việt · VND</NativeSelectOption>
+              <NativeSelectOption value="en">English · USD</NativeSelectOption>
+            </NativeSelect>
           </label>
           <label className="theme">
             <Switch aria-label={copy.dark} checked={dark} onCheckedChange={setDark} />

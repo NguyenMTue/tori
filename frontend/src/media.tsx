@@ -1,6 +1,7 @@
 import { createElement, useState } from "react";
 import type { BikeMedia, Locale } from "./api";
 import { Button } from "./components/ui/button";
+import { ToggleGroup, ToggleGroupItem } from "./components/ui/toggle-group";
 
 const pilots: Record<string, string> = {
   "demo-road": "road", "demo-city": "city", "demo-mountain": "mtb", "demo-gravel": "gravel",
@@ -71,14 +72,18 @@ export function Viewer({ media, name, locale, initialAngle = 0, transitionName }
         onerror: () => { setLoaded(false); setMode("error"); },
         className: loaded ? "model loaded" : "model",
       })}
-      {media?.glb_path && (mode === "poster" || mode === "error") && <Button className="stage-action" onClick={() => void open()}>
+      {media?.glb_path && (mode === "poster" || mode === "error") && <Button variant="outline" className="stage-action" onClick={() => void open()}>
         {vi ? "Mở mô hình 3D" : "Open 3D viewer"}
       </Button>}
     </div>
     {media && <div className="toolbar media-controls">
-      {angles.map((path, index) => <Button variant="outline" key={path} onClick={() => still(index)} aria-pressed={mode === "poster" && angle === index}>
-        {index === 0 ? (vi ? "Góc chính" : "Main view") : index === 1 ? (vi ? "Góc ngang" : "Side view") : `${vi ? "Góc" : "View"} ${index + 1}`}
-      </Button>)}
+      {angles.length > 1 && <ToggleGroup aria-label={vi ? "Góc nhìn" : "Photo views"}
+        value={mode === "poster" ? [String(angle)] : []}
+        onValueChange={([value]) => { if (value !== undefined) still(Number(value)); }}>
+        {angles.map((path, index) => <ToggleGroupItem key={path} value={String(index)}>
+          {index === 0 ? (vi ? "Góc chính" : "Main view") : index === 1 ? (vi ? "Góc ngang" : "Side view") : `${vi ? "Góc" : "View"} ${index + 1}`}
+        </ToggleGroupItem>)}
+      </ToggleGroup>}
       {loaded && <Button variant="outline" onClick={() => setRotation(rotation + 45)}>{vi ? "Xoay 45°" : "Rotate 45°"}</Button>}
       {media.reference_size && <small>{vi ? "Cỡ mô hình" : "Model size"} {media.reference_size}</small>}
     </div>}
