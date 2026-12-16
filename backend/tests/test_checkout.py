@@ -10,6 +10,7 @@ from decimal import Decimal
 from pathlib import Path
 from threading import Barrier, Event
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 from uuid import UUID, uuid4
 
 import pytest
@@ -23,6 +24,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from tori.account_mail import FakeMailtrap, deliver_mail
 from tori.aftercare import return_cutoff
 from tori.auth import passwords, session_cookie
 from tori.db import database_engine
@@ -1339,6 +1341,136 @@ def test_zero_total_race_and_idempotent_pay_without_session(
             "consumed",
             "consumed",
         ]
+
+
+def test_guest_recovery_and_explicit_claim(
+    checkout_data: tuple[TestClient, str, list[int]],
+    full_cap: None,
+) -> None:
+    buyer, sku, stores = checkout_data
+    data = pay_request(
+        buyer, sku, 2, discount_codes=[add_code(sku)], pickup_store_id=stores[0]
+    )
+    email = f"{uuid4().hex}@example.test"
+    data["email"] = email
+    response = buyer.post(
+        "/api/orders", headers={**headers, "Idempotency-Key": "claimable"}, json=data
+    )
+    assert response.status_code == 201 and response.json()["state"] == "kept", (
+        response.text
+    )
+    order_id = response.json()["order_id"]
+    order_path = f"/api/orders/{order_id}"
+    request = {"email": email, "order_id": order_id}
+    engine = database_engine()
+    other_email = f"{uuid4().hex}@example.test"
+    password = "sample password for test"
+    with Session(engine) as db, db.begin():
+        db.add_all(
+            User(email=address, password_hash=passwords.hash(password))
+            for address in (email, other_email)
+        )
+
+    def delivered_token(purpose: str) -> dict[str, str]:
+        mail = FakeMailtrap()
+        while deliver_mail(engine, mail):
+            pass
+        (message,) = [
+            message
+            for message in mail.messages
+            if message.recipient == email and message.purpose == purpose
+        ]
+        if purpose == "access":
+            assert any(
+                item.link == f"{origin}/orders/{order_id}"
+                and item.purpose == "confirm_order"
+                and item.recipient == email
+                for item in mail.messages
+            )
+        return {"token": parse_qs(urlsplit(message.link).fragment)["token"][0]}
+
+    with (
+        TestClient(app, base_url=origin, client=("guest-claim-browser", 5000)) as guest,
+        TestClient(app, base_url=origin, client=("claim-owner-browser", 5000)) as owner,
+        TestClient(
+            app, base_url=origin, client=("wrong-claim-browser", 5000)
+        ) as stranger,
+    ):
+        assert buyer.get(order_path).status_code == 200
+        assert guest.get(order_path).status_code == 401
+        assert (
+            guest.post(
+                "/api/order-access",
+                headers=headers,
+                json={**request, "email": other_email},
+            ).status_code
+            == 202
+        )
+        assert (
+            guest.post("/api/order-access", headers=headers, json=request).status_code
+            == 202
+        )
+        access = delivered_token("access")
+        assert guest.get("/api/order-access/redeem").status_code == 405
+        redeemed = guest.post("/api/order-access/redeem", headers=headers, json=access)
+        assert redeemed.json() == {"order_id": order_id}
+        assert (
+            "HttpOnly" in redeemed.headers["set-cookie"]
+            and "Secure" in redeemed.headers["set-cookie"]
+        )
+        assert guest.get(order_path).status_code == 200
+        assert (
+            guest.post(
+                "/api/order-access/redeem", headers=headers, json=access
+            ).status_code
+            == 400
+        )
+        assert guest.get(f"/api/orders/{uuid4()}").status_code == 404
+        assert (
+            owner.post(
+                "/api/auth/login",
+                headers=headers,
+                json={"email": email, "password": password},
+            ).status_code
+            == 200
+        )
+        assert (
+            stranger.post(
+                "/api/auth/login",
+                headers=headers,
+                json={"email": other_email, "password": password},
+            ).status_code
+            == 200
+        )
+        assert owner.get(order_path).status_code == 404
+        assert owner.get("/api/me/orders").json() == []
+        assert (
+            owner.post("/api/order-claims", headers=headers, json=access).status_code
+            == 400
+        )
+        assert (
+            owner.post(
+                "/api/order-claims/request", headers=headers, json=request
+            ).status_code
+            == 202
+        )
+        proof = delivered_token("claim")
+        assert (
+            stranger.post("/api/order-claims", headers=headers, json=proof).status_code
+            == 400
+        )
+        assert owner.post("/api/order-claims", headers=headers, json=proof).json() == {
+            "order_id": order_id
+        }
+        assert (
+            owner.post("/api/order-claims", headers=headers, json=proof).status_code
+            == 400
+        )
+        assert owner.get(order_path).status_code == 200
+        assert owner.get("/api/me/orders").json()[0]["order_id"] == order_id
+        assert stranger.get(order_path).status_code == 404
+        assert guest.get(order_path).status_code == 404
+        assert buyer.get(order_path).status_code == 404
 
 
 def test_fee_only_quote_respects_charge_minimum(

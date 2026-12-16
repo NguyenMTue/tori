@@ -182,7 +182,7 @@ def cancel_order(
 ) -> dict[str, object]:
     response.headers["Cache-Control"] = "no-store"
     with db.begin():
-        order = owner_order(db, order_id, request)
+        order = owner_order(db, order_id, request, allow_grant=True)
         digest = action_digest("cancel", data)
         prior = replay(db, order, key, digest)
         if prior is not None:
@@ -336,7 +336,7 @@ def request_returns(
 ) -> dict[str, object]:
     response.headers["Cache-Control"] = "no-store"
     with db.begin():
-        order = owner_order(db, order_id, request)
+        order = owner_order(db, order_id, request, allow_grant=True)
         digest = action_digest("return", data)
         prior = replay(db, order, key, digest)
         if prior is not None:

@@ -282,7 +282,7 @@ def get_booking(
 ) -> BookingDetail:
     response.headers["Cache-Control"] = "no-store"
     with db.begin():
-        owner_order(db, order_for_booking(db, booking_id), request)
+        owner_order(db, order_for_booking(db, booking_id), request, allow_grant=True)
         booking = db.get(Booking, booking_id)
         assert booking is not None
         return booking_detail(db, booking)
@@ -305,7 +305,11 @@ def change_booking(
         )
         order_id = order_for_booking(db, booking_id)
         order = (
-            staff_order(db, order_id) if staff else owner_order(db, order_id, request)
+            staff_order(db, order_id)
+            if staff
+            else owner_order(
+                db, order_id, request, allow_grant=action != "accept-loose"
+            )
         )
         require_accepted(order)
         capture = capture_for_refund(db, order)

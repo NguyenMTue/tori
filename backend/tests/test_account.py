@@ -1,0 +1,169 @@
+import os
+from datetime import timedelta
+from urllib.parse import parse_qs, urlsplit
+from uuid import uuid4
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from tori.account_mail import FakeMailtrap, deliver_mail
+from tori.auth import session_cookie, token_hash
+from tori.db import database_engine
+from tori.main import app
+from tori.models import MailProof, MailProofToken, OutboxJob
+from tori.rates import database_time
+
+pytestmark = pytest.mark.skipif(
+    "TORI_TEST_DATABASE_URL" not in os.environ,
+    reason="Set TORI_TEST_DATABASE_URL to a migrated disposable PostgreSQL database",
+)
+
+
+def test_signup_requires_mailbox_proof(monkeypatch: pytest.MonkeyPatch) -> None:
+    origin = "https://tori.test"
+    monkeypatch.setenv("APP_ORIGIN", origin)
+    monkeypatch.setenv("DATABASE_URL", os.environ["TORI_TEST_DATABASE_URL"])
+    email = f"{uuid4().hex}@example.test"
+    headers = {"Origin": origin}
+    password = "first password only known to the mailbox owner"
+    with TestClient(app, base_url=origin, client=(email, 5000)) as client:
+        assert (
+            client.post("/api/auth/email/signup", json={"email": email}).status_code
+            == 403
+        )
+        requested = client.post(
+            "/api/auth/email/signup", json={"email": email}, headers={"Origin": origin}
+        )
+        assert requested.status_code == 202
+        assert requested.json() == {"accepted": True}
+        assert requested.headers["Cache-Control"] == "no-store"
+        assert client.get("/api/me").status_code == 401
+        assert (
+            client.post(
+                "/api/auth/login",
+                json={"email": email, "password": password},
+                headers=headers,
+            ).status_code
+            == 401
+        )
+
+        mail = FakeMailtrap()
+        while deliver_mail(database_engine(), mail):
+            pass
+        (message,) = [
+            message for message in mail.messages if message.recipient == email
+        ]
+        link = urlsplit(message.link)
+        assert link.path == "/account/verify" and not link.query
+        token = parse_qs(link.fragment)["token"][0]
+        with Session(database_engine()) as db:
+            proof = db.get(MailProofToken, token_hash(token))
+            assert proof is not None
+            job = db.get(OutboxJob, f"send_mail_proof:{proof.proof_id}")
+            assert job is not None and job.payload == {"proof_id": str(proof.proof_id)}
+
+        assert (
+            client.get("/api/auth/email/verify", params={"token": token}).status_code
+            == 405
+        )
+        data = {"token": token, "password": password}
+        assert (
+            client.post("/api/auth/email/reset", json=data, headers=headers).status_code
+            == 400
+        )
+        assert (
+            client.post(
+                "/api/auth/email/verify", json=data, headers=headers
+            ).status_code
+            == 204
+        )
+        assert (
+            client.post(
+                "/api/auth/email/verify", json=data, headers=headers
+            ).status_code
+            == 400
+        )
+        login = {"email": email, "password": password}
+        assert (
+            client.post("/api/auth/login", json=login, headers=headers).status_code
+            == 200
+        )
+        assert client.get("/api/me").json() == {"email": email, "role": "customer"}
+
+        old_cookie = client.cookies.get(session_cookie)
+        assert (
+            client.post(
+                "/api/auth/email/forgot", json={"email": email}, headers=headers
+            ).status_code
+            == 202
+        )
+        mail.messages.clear()
+        while deliver_mail(database_engine(), mail):
+            pass
+        (reset_message,) = [
+            message for message in mail.messages if message.recipient == email
+        ]
+        assert reset_message.purpose == "reset"
+        reset_token = parse_qs(urlsplit(reset_message.link).fragment)["token"][0]
+        new_password = "a brand new password"
+        reset_body = {"token": reset_token, "password": new_password}
+        invalid = client.post(
+            "/api/auth/email/reset",
+            json={**reset_body, "password": "not echoed"},
+            headers=headers,
+        )
+        assert (
+            invalid.status_code == 422
+            and reset_token not in invalid.text
+            and "not echoed" not in invalid.text
+        )
+        assert (
+            client.post(
+                "/api/auth/email/reset", json=reset_body, headers=headers
+            ).status_code
+            == 204
+        )
+        assert (
+            client.get(
+                "/api/me", headers={"Cookie": f"{session_cookie}={old_cookie}"}
+            ).status_code
+            == 401
+        )
+        assert (
+            client.post("/api/auth/login", json=login, headers=headers).status_code
+            == 401
+        )
+        assert (
+            client.post(
+                "/api/auth/login",
+                json={**login, "password": new_password},
+                headers=headers,
+            ).status_code
+            == 200
+        )
+
+
+def test_expired_mail_is_not_sent(monkeypatch: pytest.MonkeyPatch) -> None:
+    origin = "https://tori.test"
+    monkeypatch.setenv("APP_ORIGIN", origin)
+    monkeypatch.setenv("DATABASE_URL", os.environ["TORI_TEST_DATABASE_URL"])
+    email = f"{uuid4().hex}@example.test"
+    with TestClient(app, base_url=origin, client=(email, 5000)) as client:
+        assert (
+            client.post(
+                "/api/auth/email/signup",
+                json={"email": email},
+                headers={"Origin": origin},
+            ).status_code
+            == 202
+        )
+    with Session(database_engine()) as db, db.begin():
+        proof = db.scalar(select(MailProof).where(MailProof.email == email))
+        assert proof is not None
+        proof.expires_at = database_time(db) - timedelta(seconds=1)
+    mail = FakeMailtrap()
+    while deliver_mail(database_engine(), mail):
+        pass
+    assert not any(message.recipient == email for message in mail.messages)
