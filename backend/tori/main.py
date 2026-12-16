@@ -3,8 +3,13 @@ import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, Response
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from starlette.middleware.base import RequestResponseEndpoint
 
+from tori.account import router as account_router
 from tori.admin import router as admin_router
 from tori.aftercare import router as aftercare_router
 from tori.auth import router as auth_router
@@ -17,6 +22,7 @@ from tori.fit import router as fit_router
 from tori.fit_withdrawal import router as fit_withdrawal_router
 from tori.fulfilment import router as fulfilment_router
 from tori.hardware_fit import router as hardware_fit_router
+from tori.order_access import router as order_access_router
 from tori.orders import router as orders_router
 from tori.payments import router as payments_router
 from tori.pricing_api import router as pricing_router
@@ -39,6 +45,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(title="Tori", lifespan=lifespan)
 app.include_router(auth_router, prefix="/api")
+app.include_router(account_router, prefix="/api")
+app.include_router(order_access_router, prefix="/api")
 app.include_router(admin_router, prefix="/api")
 app.include_router(catalogue_router, prefix="/api")
 app.include_router(fit_router, prefix="/api")
@@ -51,6 +59,44 @@ app.include_router(pricing_router, prefix="/api")
 app.include_router(payments_router, prefix="/api")
 app.include_router(aftercare_router, prefix="/api")
 app.include_router(booking_router, prefix="/api")
+
+
+@app.middleware("http")
+async def private_response(
+    request: Request, call_next: RequestResponseEndpoint
+) -> Response:
+    response = await call_next(request)
+    if request.url.path.startswith(
+        (
+            "/api/auth/",
+            "/api/me",
+            "/api/logout",
+            "/api/orders",
+            "/api/bookings/",
+            "/api/order-access",
+            "/api/order-claims",
+        )
+    ):
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["Referrer-Policy"] = "no-referrer"
+    return response
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(request: Request, error: RequestValidationError) -> Response:
+    if request.url.path.startswith(
+        ("/api/auth/", "/api/order-access", "/api/order-claims")
+    ):
+        return JSONResponse(
+            status_code=422,
+            content={
+                "detail": [
+                    {key: issue[key] for key in ("type", "loc", "msg")}
+                    for issue in error.errors()
+                ]
+            },
+        )
+    return await request_validation_exception_handler(request, error)
 
 
 @app.get("/api/health")

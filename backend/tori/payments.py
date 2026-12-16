@@ -557,7 +557,7 @@ def resume_session(
 ) -> ResumeView:
     response.headers["Cache-Control"] = "no-store"
     with db.begin():
-        order = owner_order(db, order_id, request)
+        order = owner_order(db, order_id, request, allow_grant=True)
         payment = db.get(Payment, order.id, with_for_update=True)
         if payment is None or not can_resume(db, order, payment):
             return ResumeView(
@@ -570,7 +570,7 @@ def resume_session(
     try:
         result = adapter.retrieve(session_id)
         with db.begin():
-            order = owner_order(db, order_id, request)
+            order = owner_order(db, order_id, request, allow_grant=True)
             apply_observation(db, result, order.id)
             payment = db.get(Payment, order.id, with_for_update=True)
             assert payment is not None

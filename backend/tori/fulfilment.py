@@ -19,6 +19,7 @@ from tori.models import (
     FitNotice,
     HardwareFitEvidence,
     Order,
+    OrderClaim,
     OrderHistory,
     OrderLine,
     OrderUnit,
@@ -30,6 +31,7 @@ from tori.models import (
     Transfer,
     User,
 )
+from tori.order_access import grant_cookie, has_grant
 from tori.orders import expire_due, lock_units, locked_order, queue, restore_stock, view
 from tori.rates import database_time
 from tori.workshop import earliest_pickup, has_dependent_work, occupied, slot_available
@@ -166,18 +168,31 @@ class DispatchRequest(BaseModel):
     tracking: str = Field(min_length=1, max_length=180)
 
 
-def owner_order(db: Database, order_id: UUID, request: Request) -> Order:
+def owner_order(
+    db: Database, order_id: UUID, request: Request, *, allow_grant: bool = False
+) -> Order:
     user = lock_login_user(request, db)
     guest = lock_guest(request, db)
     principals = {guest.id} if guest else set()
     if user is not None and user.role == "customer":
         principals.add(user.id)
-    if not principals:
+    if not principals and not (allow_grant and request.cookies.get(grant_cookie)):
         raise HTTPException(401, detail={"code": "customer_session_required"})
     order = locked_order(db, order_id)
-    if order is None or order.principal not in principals:
-        raise HTTPException(404, detail={"code": "order_not_found"})
-    return order
+    if order is not None:
+        claim = db.get(OrderClaim, order.id)
+        if claim is not None:
+            if (
+                user is not None
+                and user.role == "customer"
+                and user.id == claim.user_id
+            ):
+                return order
+        elif order.principal in principals or (
+            allow_grant and has_grant(db, request, order.id)
+        ):
+            return order
+    raise HTTPException(404, detail={"code": "order_not_found"})
 
 
 def staff_user(request: Request, db: Database, *, admin_only: bool = False) -> User:
@@ -286,7 +301,7 @@ def get_order(
 ) -> OrderDetail:
     response.headers["Cache-Control"] = "no-store"
     with db.begin():
-        order = owner_order(db, order_id, request)
+        order = owner_order(db, order_id, request, allow_grant=True)
         transfers = order_transfers(db, order)
         shipments = db.scalars(
             select(Shipment).where(Shipment.order_id == order.id).order_by(Shipment.id)
@@ -348,7 +363,7 @@ def book_appointment(
     response.headers["Cache-Control"] = "no-store"
     expire_due(db.get_bind())
     with db.begin():
-        order = owner_order(db, order_id, request)
+        order = owner_order(db, order_id, request, allow_grant=True)
         if order.state != "kept":
             raise conflict("order_not_accepted")
         transfers = order_transfers(db, order)

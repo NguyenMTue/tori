@@ -1,0 +1,195 @@
+import secrets
+from datetime import datetime, timedelta
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import BaseModel
+from sqlalchemy import delete, func, or_, select
+
+from tori.account import Mailbox, TokenBody, invalid_proof, lock_proof, proof_query
+from tori.account_mail import queue_proof
+from tori.auth import rate_limit, require_origin, token_hash
+from tori.checkout import lock_login_user
+from tori.db import Database
+from tori.models import GuestSession, Order, OrderAccessGrant, OrderClaim, User
+from tori.orders import locked_order
+from tori.rates import database_time
+
+router = APIRouter()
+mutation = [Depends(require_origin)]
+grant_cookie = "__Host-tori-order"
+grant_lifetime = timedelta(hours=2)
+
+
+class OrderMailbox(Mailbox):
+    order_id: UUID
+
+
+class OrderReference(BaseModel):
+    order_id: UUID
+
+
+class AccountOrder(OrderReference):
+    state: str
+    currency: str
+    total_minor: int
+    deadline: datetime
+
+
+def customer(request: Request, db: Database) -> User:
+    user = lock_login_user(request, db)
+    if user is None or user.role != "customer":
+        raise HTTPException(401, detail={"code": "customer_session_required"})
+    return user
+
+
+def guest_order(db: Database, order: Order | None, email: str) -> Order | None:
+    if order is None or db.get(OrderClaim, order.id) is not None:
+        return None
+    if db.get(GuestSession, order.principal) is None:
+        return None
+    contact = order.snapshot.get("contact")
+    stored_email = contact.get("email") if isinstance(contact, dict) else None
+    if not isinstance(stored_email, str) or stored_email.strip().lower() != email:
+        return None
+    return order
+
+
+@router.post("/order-access", status_code=202, dependencies=mutation)
+def request_access(data: OrderMailbox, request: Request, db: Database) -> Response:
+    rate_limit(db, request)
+    with db.begin():
+        order = guest_order(db, db.get(Order, data.order_id), data.email)
+        if order is not None:
+            queue_proof(db, "access", data.email, order_id=order.id)
+    return Response(status_code=202)
+
+
+def clear_grant(db: Database, request: Request) -> None:
+    token = request.cookies.get(grant_cookie)
+    if token:
+        db.execute(
+            delete(OrderAccessGrant).where(
+                OrderAccessGrant.token_hash == token_hash(token)
+            )
+        )
+
+
+def has_grant(db: Database, request: Request, order_id: UUID) -> bool:
+    token = request.cookies.get(grant_cookie)
+    if not token:
+        return False
+    return (
+        db.scalar(
+            select(OrderAccessGrant.token_hash)
+            .where(
+                OrderAccessGrant.token_hash == token_hash(token),
+                OrderAccessGrant.order_id == order_id,
+                OrderAccessGrant.expires_at > func.clock_timestamp(),
+            )
+            .with_for_update()
+        )
+        is not None
+    )
+
+
+@router.post("/order-access/redeem", dependencies=mutation)
+def redeem(
+    data: TokenBody, request: Request, response: Response, db: Database
+) -> OrderReference:
+    rate_limit(db, request)
+    with db.begin():
+        candidate = db.scalar(proof_query(data, "access"))
+        if candidate is None or candidate.order_id is None:
+            raise invalid_proof()
+        order = guest_order(db, locked_order(db, candidate.order_id), candidate.email)
+        if order is None:
+            raise invalid_proof()
+        proof = lock_proof(db, data, "access")
+        now = database_time(db)
+        proof.used_at = now
+        clear_grant(db, request)
+        token = secrets.token_urlsafe(32)
+        db.add(
+            OrderAccessGrant(
+                token_hash=token_hash(token),
+                order_id=order.id,
+                expires_at=now + grant_lifetime,
+            )
+        )
+        response.set_cookie(
+            grant_cookie,
+            token,
+            max_age=int(grant_lifetime.total_seconds()),
+            secure=True,
+            httponly=True,
+            samesite="lax",
+        )
+        return OrderReference(order_id=order.id)
+
+
+@router.delete("/order-access", status_code=204, dependencies=mutation)
+def revoke(request: Request, db: Database) -> Response:
+    with db.begin():
+        clear_grant(db, request)
+    response = Response(status_code=204)
+    response.delete_cookie(grant_cookie, secure=True, httponly=True, samesite="lax")
+    return response
+
+
+@router.post("/order-claims/request", status_code=202, dependencies=mutation)
+def request_claim(data: OrderMailbox, request: Request, db: Database) -> Response:
+    rate_limit(db, request)
+    with db.begin():
+        user = customer(request, db)
+        order = guest_order(db, db.get(Order, data.order_id), data.email)
+        if order is not None and order.state == "kept":
+            queue_proof(db, "claim", data.email, order_id=order.id, user_id=user.id)
+    return Response(status_code=202)
+
+
+@router.post("/order-claims", dependencies=mutation)
+def claim(data: TokenBody, request: Request, db: Database) -> OrderReference:
+    rate_limit(db, request)
+    with db.begin():
+        user = customer(request, db)
+        candidate = db.scalar(proof_query(data, "claim"))
+        if (
+            candidate is None
+            or candidate.order_id is None
+            or candidate.user_id != user.id
+        ):
+            raise invalid_proof()
+        order = guest_order(db, locked_order(db, candidate.order_id), candidate.email)
+        if order is None or order.state != "kept":
+            raise invalid_proof()
+        proof = lock_proof(db, data, "claim")
+        proof.used_at = database_time(db)
+        db.add(OrderClaim(order_id=order.id, user_id=user.id))
+        db.execute(
+            delete(OrderAccessGrant).where(OrderAccessGrant.order_id == order.id)
+        )
+        return OrderReference(order_id=order.id)
+
+
+@router.get("/me/orders")
+def account_orders(request: Request, db: Database) -> list[AccountOrder]:
+    user = customer(request, db)
+    orders = db.scalars(
+        select(Order)
+        .outerjoin(OrderClaim)
+        .where(
+            or_(Order.principal == user.id, OrderClaim.user_id == user.id),
+        )
+        .order_by(Order.deadline.desc(), Order.id)
+    )
+    return [
+        AccountOrder(
+            order_id=order.id,
+            state=order.state,
+            currency=order.currency,
+            total_minor=order.total_minor,
+            deadline=order.deadline,
+        )
+        for order in orders
+    ]
