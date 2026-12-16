@@ -1,0 +1,33 @@
+.assistant {
+  display: grid;
+  grid-template-columns: minmax(18rem, 2fr) minmax(0, 3fr);
+  gap: clamp(1.5rem, 6vw, 6rem);
+  overflow-wrap: anywhere;
+}
+.assistant h1 { font-size: clamp(2.5rem, 4vw, 4.2rem); line-height: 1.13; margin: 1rem 0 1.75rem; }
+.guide-label, .handoff label { display: flex; gap: .65rem; align-items: center; }
+.guide-label { font-weight: 700; color: var(--inverse); }
+.assistant form, .assistant form label, .handoff, .bike-answer { display: grid; gap: .85rem; }
+.assistant form label { gap: .35rem; font-weight: 600; min-width: 0; }
+.assistant small { color: var(--muted); line-height: 1.55; }
+.assistant details, .handoff { border-top: 1px solid var(--line); margin-top: 1.25rem; padding-top: 1.25rem; }
+.assistant summary { cursor: pointer; font-weight: 600; }
+.assistant details form { padding-top: 1rem; }
+.bike-answers { min-width: 0; }
+.guide-intro, .bike-answers article { background: var(--panel); border-radius: var(--radius); overflow: hidden; margin-bottom: 1rem; }
+.guide-intro { display: grid; justify-items: center; align-content: center; min-height: clamp(19rem, 58vh, 42rem); padding: 2rem; background: var(--stage); }
+.guide-intro .bird-mark { width: 8rem; height: auto; color: var(--inverse); }
+.guide-intro p { font: 700 clamp(1.2rem, 2vw, 1.8rem)/1.4 "Manrope Variable", sans-serif; max-width: 28ch; text-align: center; }
+.bike-answer { padding: clamp(1rem, 3vw, 2rem); }
+.bike-answer :is(h2, p) { margin: 0; }
+.bike-answer strong { font-size: 1.4rem; font-variant-numeric: tabular-nums; }
+.bike-answers .poster { width: 100%; height: auto; display: block; }
+@media (max-width: 720px) {
+  .assistant { grid-template-columns: minmax(0, 1fr); }
+  .guide-intro { min-height: 0; }
+  .guide-intro .bird-mark { width: 4rem; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .bike-answers article { animation: answer-in .4s ease-out; }
+  @keyframes answer-in { from { transform: translateY(1rem); opacity: .3; } }
+}

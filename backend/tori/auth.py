@@ -14,7 +14,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from tori.db import Database
-from tori.models import Identity, LoginLimit, User
+from tori.models import CartProposal, GuestSession, Identity, LoginLimit, User
 from tori.models import Session as LoginSession
 
 router = APIRouter()
@@ -84,6 +84,15 @@ def token_hash(token: str) -> bytes:
 
 
 def issue_session(db: Session, req: Request, res: Response, user: User) -> Profile:
+    guest = req.cookies.get("__Host-tori-guest")
+    if guest:
+        guest_id = db.scalar(
+            select(GuestSession.id)
+            .where(GuestSession.token_hash == token_hash(guest))
+            .with_for_update()
+        )
+        if guest_id is not None:
+            db.execute(delete(CartProposal).where(CartProposal.principal == guest_id))
     old_token = req.cookies.get(session_cookie)
     if old_token:
         db.execute(

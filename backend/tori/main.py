@@ -12,6 +12,7 @@ from starlette.middleware.base import RequestResponseEndpoint
 from tori.account import router as account_router
 from tori.admin import router as admin_router
 from tori.aftercare import router as aftercare_router
+from tori.assistant import router as assistant_router
 from tori.auth import router as auth_router
 from tori.booking_api import router as booking_router
 from tori.catalogue import router as catalogue_router
@@ -63,6 +64,7 @@ app.include_router(aftercare_router, prefix="/api")
 app.include_router(booking_router, prefix="/api")
 app.include_router(staff_desk_router, prefix="/api")
 app.include_router(staff_operations_router, prefix="/api")
+app.include_router(assistant_router, prefix="/api")
 
 
 @app.middleware("http")
@@ -79,6 +81,8 @@ async def private_response(
             "/api/bookings/",
             "/api/order-access",
             "/api/order-claims",
+            "/api/chat",
+            "/api/recommendations",
         )
     ):
         response.headers["Cache-Control"] = "no-store"
@@ -89,7 +93,7 @@ async def private_response(
 @app.exception_handler(RequestValidationError)
 async def validation_error(request: Request, error: RequestValidationError) -> Response:
     if request.url.path.startswith(
-        ("/api/auth/", "/api/order-access", "/api/order-claims")
+        ("/api/auth/", "/api/order-access", "/api/order-claims", "/api/chat")
     ):
         return JSONResponse(
             status_code=422,
