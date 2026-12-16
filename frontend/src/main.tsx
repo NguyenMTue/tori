@@ -16,6 +16,7 @@ import { useTheme } from "./use-theme";
 import { RideBench } from "./ride-bench";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
+import { NativeSelect, NativeSelectOption } from "./components/ui/native-select";
 import { Switch } from "./components/ui/switch";
 import "./tokens.css";
 import "./bench.css";
@@ -250,13 +251,13 @@ function Comparison({ locale, currency }: Display) {
     {catalogue.status === "ready" ? <div className="compare-selectors">
       {Array.from({ length: 3 }, (_, index) => <label key={index}>
         {vi ? `Xe ${index + 1}` : `Bike ${index + 1}`}
-        <select aria-label={vi ? `Xe ${index + 1}` : `Bike ${index + 1}`} value={slugs[index] ?? ""} onChange={(event) => update(index, event.target.value)}>
-          <option value="">{vi ? "Chọn xe" : "Choose a bike"}</option>
+        <NativeSelect className="w-full" value={slugs[index] ?? ""} onChange={(event) => update(index, event.target.value)}>
+          <NativeSelectOption value="">{vi ? "Chọn xe" : "Choose a bike"}</NativeSelectOption>
           {slugs[index] && !catalogue.data.some(({ slug }) => slug === slugs[index])
-            && <option value={slugs[index]}>{vi ? "Xe không có sẵn" : "Bike unavailable"}</option>}
+            && <NativeSelectOption value={slugs[index]}>{vi ? "Xe không có sẵn" : "Bike unavailable"}</NativeSelectOption>}
           {catalogue.data.map(({ slug, name }) =>
-            <option key={slug} value={slug} disabled={slug !== slugs[index] && slugs.includes(slug)}>{name}</option>)}
-        </select>
+            <NativeSelectOption key={slug} value={slug} disabled={slug !== slugs[index] && slugs.includes(slug)}>{name}</NativeSelectOption>)}
+        </NativeSelect>
       </label>)}
     </div> : <p role="status">{copy[catalogue.status]}</p>}
     {slugs.length > 0 && details.status === "loading" && <p role="status">{copy.loading}</p>}

@@ -24,7 +24,12 @@ test("finds a bike from home, filters the catalogue and compares two bikes", asy
   await expect(page.getByRole("heading", { name: "Gió Sớm", level: 1 })).toBeVisible();
   await page.goBack();
   await page.getByRole("link", { name: "So sánh", exact: true }).click();
-  await page.getByRole("combobox", { name: "Xe 2" }).selectOption({ label: "Phố Mây" });
+  const secondBike = page.getByRole("combobox", { name: "Xe 2" });
+  await expect(secondBike.getByRole("option", { name: "Gió Sớm" })).toBeDisabled();
+  await secondBike.focus();
+  await expect(secondBike).toBeFocused();
+  await secondBike.selectOption({ label: "Phố Mây" });
+  await expect(page).toHaveURL(/bike=demo-road&bike=demo-city/);
   await expect(page.getByRole("columnheader", { name: "Gió Sớm" })).toBeVisible();
   await expect(page.getByRole("columnheader", { name: "Phố Mây" })).toBeVisible();
   await expect(page.getByRole("row", { name: /Giá.*23.*6/ })).toBeVisible();
@@ -82,40 +87,53 @@ test("shows the admin sign-in to a logged-out visitor", async ({ page }) => {
   await expect(page.getByText("Gió Sớm")).toHaveCount(0);
 });
 
-test("keeps every public page within the viewport and free of browser errors", async ({ page }) => {
-  const errors: string[] = [];
-  page.on("pageerror", (error) => errors.push(error.message));
-  page.on("console", (message) => {
-    if (message.type() === "error") errors.push(message.text());
-  });
-  const pages = [
+const publicPageGroups = {
+  "home and catalogue": [
     ["/", "Lắp theo ý bạn."],
     ["/bikes", "Khám phá xe đạp."],
+    ["/missing", "Không tìm thấy trang."],
+  ],
+  "road, city and mountain bikes": [
     ["/bikes/demo-road", "Gió Sớm"],
     ["/bikes/demo-city", "Phố Mây"],
     ["/bikes/demo-mountain", "Dốc Nắng"],
+  ],
+  "gravel, hybrid and folding bikes": [
     ["/bikes/demo-gravel", "Đường Đá"],
     ["/bikes/demo-hybrid", "Sông Xanh"],
     ["/bikes/demo-folding", "Cánh Nhỏ"],
+  ],
+  "comparison, fit and riding gear": [
     ["/compare?bike=demo-road&bike=demo-city", "So sánh xe đạp."],
     ["/fit", "Tìm cỡ xe."],
     ["/riding-gear", "Đồ đi xe"],
+  ],
+  "parts, workshop and stores": [
     ["/parts-tools", "Phụ tùng & dụng cụ"],
     ["/workshop", "Xưởng"],
     ["/stores", "Cửa hàng"],
-    ["/missing", "Không tìm thấy trang."],
-  ];
-  for (const [path, name] of pages) {
-    await page.goto(path);
-    await expect(page.getByRole("heading", { name, exact: true, level: 1 })).toBeVisible();
-    const fits = await page.evaluate(async () => {
-      await document.fonts.ready;
-      return document.documentElement.scrollWidth <= innerWidth;
+  ],
+};
+
+for (const [group, pages] of Object.entries(publicPageGroups)) {
+  test(`keeps public pages within the viewport and free of browser errors in ${group}`, async ({ page }) => {
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    page.on("console", (message) => {
+      if (message.type() === "error") errors.push(message.text());
     });
-    expect(fits, path).toBe(true);
-  }
-  expect(errors).toEqual([]);
-});
+    for (const [path, name] of pages) {
+      await page.goto(path);
+      await expect(page.getByRole("heading", { name, exact: true, level: 1 })).toBeVisible();
+      const fits = await page.evaluate(async () => {
+        await document.fonts.ready;
+        return document.documentElement.scrollWidth <= innerWidth;
+      });
+      expect(fits, path).toBe(true);
+    }
+    expect(errors).toEqual([]);
+  });
+}
 
 for (const theme of ["light", "dark"] as const) {
   test(`keeps the bike list and detail keyboard-accessible in ${theme}`, async ({ page, viewport }) => {

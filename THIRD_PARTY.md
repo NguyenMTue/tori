@@ -8,6 +8,7 @@ using `shadcn@4.24.1`. These sources use the MIT license.
 | Button | https://ui.shadcn.com/r/styles/base-nova/button.json | MIT | 2026-12-16 |
 | Switch | https://ui.shadcn.com/r/styles/base-nova/switch.json | MIT | 2026-12-16 |
 | Input | https://ui.shadcn.com/r/styles/base-nova/input.json | MIT | 2026-12-16 |
+| Native Select | https://ui.shadcn.com/r/styles/base-nova/native-select.json | MIT | 2026-12-16 |
 
 The locally adapted styling uses Tori's Mineral / Citrus tokens.
 [Upstream license](https://github.com/shadcn-ui/ui/blob/main/LICENSE.md)
