@@ -1863,6 +1863,12 @@ def test_repair_quote_requires_fresh_exact_consent_and_releases_future_work(
         approved = buyer.post(f"{public}/consent", json=accept, headers=headers)
         assert approved.status_code == 200, approved.text
         assert approved.json()["work_state"] == "booked"
+        assert "held_parts" not in approved.json()
+        assert "consumed_parts" not in buyer.get(f"{public}/quote").json()
+        assert other.get(f"{private}/quote").status_code == 404
+        first_stock = staff.get(f"{private}/quote").json()
+        assert first_stock["held_parts"] == [part]
+        assert first_stock["consumed_parts"] == []
         assert (
             buyer.post(f"{public}/consent", json=accept, headers=headers).json()
             == approved.json()
@@ -1936,6 +1942,13 @@ def test_repair_quote_requires_fresh_exact_consent_and_releases_future_work(
             tested = db.get(Inventory, (stores[0], variant_id, "tested-attachment"))
             assert work is not None and tested is not None and tested.held == 1
             past = database_time(db).astimezone(local_time).date() - timedelta(days=40)
+            earliest = db.scalar(
+                select(func.min(WorkshopDay.day)).where(
+                    WorkshopDay.store_id == work.store_id
+                )
+            )
+            if earliest is not None:
+                past = min(past, earliest - timedelta(days=1))
             db.add(
                 WorkshopDay(store_id=work.store_id, day=past, intervals=[[480, 570]])
             )
@@ -1959,6 +1972,8 @@ def test_repair_quote_requires_fresh_exact_consent_and_releases_future_work(
             f"{private}/repair-work", headers=headers, json=record_work
         )
         assert reported.status_code == 200, reported.text
+        assert reported.json()["held_parts"] == []
+        assert reported.json()["consumed_parts"] == [part]
         assert (
             staff.post(
                 f"{private}/repair-work", headers=headers, json=record_work
@@ -1974,12 +1989,32 @@ def test_repair_quote_requires_fresh_exact_consent_and_releases_future_work(
         )
         assert approved.status_code == 200, approved.text
         assert approved.json()["minutes_remaining"] == 35
+        resumed = staff.get(f"{private}/quote")
+        assert resumed.status_code == 200, resumed.text
+        assert resumed.json()["held_parts"] == []
+        assert resumed.json()["consumed_parts"] == [part]
         with Session(database_engine()) as db, db.begin():
             tested = db.get(Inventory, (stores[0], variant_id, "tested-attachment"))
             consumed = db.get(Booking, work_id)
             assert tested is not None and tested.held == 0 and tested.on_hand == 0
             assert consumed is not None and consumed.state == "completed"
             assert consumed.ends_at - consumed.starts_at == timedelta(minutes=25)
+            resumed_quote = db.get(RepairQuote, (UUID(booking_id), 5))
+            assert resumed_quote is not None and resumed_quote.work_booking_id
+            resumed_work = db.get(Booking, resumed_quote.work_booking_id)
+            assert resumed_work is not None
+            resumed_work.day = consumed.day
+            resumed_work.starts_at = consumed.starts_at + timedelta(minutes=30)
+            resumed_work.ends_at = resumed_work.starts_at + timedelta(minutes=45)
+        report = {**record_work, "version": 5, "minutes_worked": 15}
+        duplicate = staff.post(f"{private}/repair-work", headers=headers, json=report)
+        assert duplicate.json()["detail"]["code"] == "repair_work_invalid"
+        elapsed = staff.post(
+            f"{private}/repair-work", headers=headers, json={**report, "used_parts": []}
+        )
+        assert elapsed.status_code == 200, elapsed.text
+        assert elapsed.json()["minutes_remaining"] == 20
+        assert elapsed.json()["consumed_parts"] == [part]
 
 
 def create_paid_split_delivery(

@@ -38,11 +38,15 @@ Decision = Literal["accepted", "refused"]
 PartKey = tuple[int, str]
 
 
-class Part(BaseModel):
+class PartQuantity(BaseModel):
     variant_id: PositiveId
     lot: Annotated[
         str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)
     ]
+    quantity: int = Field(ge=1)
+
+
+class Part(PartQuantity):
     quantity: int = Field(ge=1, le=100)
 
 
@@ -92,6 +96,11 @@ class QuoteView(BaseModel):
     work_state: str | None
     minutes_remaining: int
     settlement: Literal["in_store"] = "in_store"
+
+
+class StaffQuoteView(QuoteView):
+    held_parts: list[PartQuantity]
+    consumed_parts: list[PartQuantity]
 
 
 def assessment_access(
@@ -242,6 +251,42 @@ def movements(
     return list(db.scalars(query))
 
 
+def held_parts(rows: list[RepairStockMovement]) -> Counter[PartKey]:
+    counts: Counter[PartKey] = Counter()
+    for row in rows:
+        counts[row.variant_id, row.lot] += row.held_delta
+    return counts
+
+
+def consumed_parts(rows: list[RepairStockMovement]) -> Counter[PartKey]:
+    counts: Counter[PartKey] = Counter()
+    for row in rows:
+        counts[row.variant_id, row.lot] -= row.physical_delta
+    return counts
+
+
+def quantities(counts: Counter[PartKey]) -> list[PartQuantity]:
+    return [
+        PartQuantity(variant_id=variant, lot=lot, quantity=count)
+        for (variant, lot), count in sorted(counts.items())
+        if count > 0
+    ]
+
+
+def staff_quote_view(
+    db: Database, booking: Booking, quotes: list[RepairQuote]
+) -> StaffQuoteView:
+    view = quote_view(db, quotes)
+    rows = movements(db, booking)
+    return StaffQuoteView(
+        **view.model_dump(),
+        held_parts=quantities(
+            held_parts([row for row in rows if row.version == view.version])
+        ),
+        consumed_parts=quantities(consumed_parts(rows)),
+    )
+
+
 def move_parts(
     db: Database,
     booking: Booking,
@@ -286,9 +331,7 @@ def release_work(
     actor: UUID,
     report: WorkReport | None = None,
 ) -> None:
-    held: Counter[PartKey] = Counter()
-    for movement in movements(db, booking, quote.version):
-        held[movement.variant_id, movement.lot] += movement.held_delta
+    held = held_parts(movements(db, booking, quote.version))
     stock = lock_inventory(db, {variant for variant, _ in held})
     lock_days(db, {(work.store_id, work.day)})
     now = database_time(db)
@@ -336,7 +379,7 @@ def issue_quote(
     request: Request,
     response: Response,
     db: Database,
-) -> QuoteView:
+) -> StaffQuoteView:
     response.headers["Cache-Control"] = "no-store"
     with db.begin():
         actor = staff_user(request, db)
@@ -373,7 +416,7 @@ def issue_quote(
             )
             for ordinal, line in enumerate(data.lines)
         )
-        return quote_view(db, [quote, *quotes])
+        return staff_quote_view(db, booking, [quote, *quotes])
 
 
 def read_quote(
@@ -385,6 +428,7 @@ def read_quote(
         booking = assessment_access(db, booking_id, request, staff=staff)
         if actor:
             require_store(actor, booking.store_id)
+            return staff_quote_view(db, booking, history(db, booking))
         return quote_view(db, history(db, booking))
 
 
@@ -395,7 +439,7 @@ def get_quote(
     return read_quote(booking_id, request, response, db, staff=False)
 
 
-@router.get("/admin/bookings/{booking_id}/quote")
+@router.get("/admin/bookings/{booking_id}/quote", response_model=StaffQuoteView)
 def get_staff_quote(
     booking_id: UUID, request: Request, response: Response, db: Database
 ) -> QuoteView:
@@ -441,10 +485,7 @@ def reserve_work(
     if not complete_scope(quote, lines, remaining) or quote.starts_at is None:
         raise conflict("repair_scope_incomplete")
     parts = quote_parts(lines)
-    consumed: Counter[PartKey] = Counter()
-    for movement in movements(db, booking):
-        if movement.physical_delta:
-            consumed[movement.variant_id, movement.lot] -= movement.physical_delta
+    consumed = consumed_parts(movements(db, booking))
     if consumed - parts:
         raise conflict("repair_scope_excludes_used_parts")
     needed = parts - consumed
@@ -528,7 +569,7 @@ def report_work(
     request: Request,
     response: Response,
     db: Database,
-) -> QuoteView:
+) -> StaffQuoteView:
     response.headers["Cache-Control"] = "no-store"
     with db.begin():
         actor = staff_user(request, db)
@@ -544,4 +585,4 @@ def report_work(
         if work is None or work.state != "booked":
             raise conflict("repair_work_not_active")
         release_work(db, booking, quote, work, actor.id, data)
-        return quote_view(db, quotes)
+        return staff_quote_view(db, booking, quotes)
