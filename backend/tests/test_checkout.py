@@ -2223,24 +2223,39 @@ def test_imported_delivery_weights_and_manual_weight_survive_rerun(
         "sources": {"identity": source, "weight": source},
     }
     known, unknown = f"{locality}-known", f"{locality}-unknown"
+    bike = f"{locality}-bike"
     snapshot.write_text(
         json.dumps(
             [
                 {**item, "id": known, "weight": {"kg": 0.007}},
                 {**item, "id": unknown, "weight": {"g": 7, "qualifier": "from"}},
+                {**item, "id": bike, "department": "bikes", "sizes": ["M", "L"]},
             ]
         )
     )
     known_sku = f"TORI-{known.upper()}-1"
     unknown_sku = f"TORI-{unknown.upper()}-1"
+    bike_sku = f"TORI-{bike.upper()}-1"
+    weights = tmp_path / "weights.csv"
+    weights.write_text(
+        "sku,variant_size,finish,status,source_grams,applicable_size,url,"
+        "access_date,quoted_figure,source_level,weight_basis,notes\n"
+        f"{bike_sku},M,,exact,12000,M,{source['url']},2026-12-15,"
+        "12 kg in M,maker,bare,\n"
+        f"TORI-{bike.upper()}-2,L,,other_size,12000,M,{source['url']},2026-12-15,"
+        "12 kg in M,maker,bare,\n"
+        f"{unknown_sku},,,exact,9,,{source['url']},2026-12-15,9 g,maker,bare,\n"
+    )
     with Session(database_engine()) as db, db.begin():
         db.add(DeliveryLocality(code=locality))
         db.flush()
         db.add(DeliveryCoverage(locality=locality, store_id=stores[0], lead_days=1))
         db.add(
-            ShippingWeightBand(locality=locality, max_weight_grams=100, fee_vnd=20_000)
+            ShippingWeightBand(
+                locality=locality, max_weight_grams=15_000, fee_vnd=20_000
+            )
         )
-        assert seed_real_catalogue(db, snapshot) == 2
+        assert seed_real_catalogue(db, snapshot) == 3
 
     def quote_delivery(sku: str) -> Any:
         with TestClient(app, base_url=origin) as guest:
@@ -2269,6 +2284,37 @@ def test_imported_delivery_weights_and_manual_weight_survive_rerun(
     unavailable = quote_delivery(unknown_sku)
     assert unavailable.status_code == 409
     assert unavailable.json()["detail"]["code"] == "delivery_weight_missing"
+
+    with Session(database_engine()) as db, db.begin():
+        assert seed_real_catalogue(db, snapshot, weights) == 0
+    for sku, grams in ((bike_sku, 12_000), (unknown_sku, 9)):
+        delivery = quote_delivery(sku)
+        assert delivery.status_code == 201
+        assert delivery.json()["shipping_weight_grams"] == grams
+    assert quote_delivery(f"TORI-{bike.upper()}-2").status_code == 409
+
+    with Session(database_engine()) as db, db.begin():
+        variant = db.scalar(select(Variant).where(Variant.sku == bike_sku))
+        assert variant is not None
+        variant.weight_grams = 13_000
+        db.flush()
+        assert seed_real_catalogue(db, snapshot, weights) == 0
+        product = db.get(Product, variant.product_id)
+        assert product is not None
+        assert product.provenance["variant_weight_sources"] == {
+            bike_sku: {
+                "variant_size": "M",
+                "finish": "",
+                "source_grams": 12_000,
+                "applicable_size": "M",
+                "url": source["url"],
+                "access_date": "2026-12-15",
+                "quoted_figure": "12 kg in M",
+                "source_level": "maker",
+                "weight_basis": "bare",
+            }
+        }
+    assert quote_delivery(bike_sku).json()["shipping_weight_grams"] == 13_000
 
     for previous, expected in ((None, 7), (12, 12)):
         with Session(database_engine()) as db, db.begin():

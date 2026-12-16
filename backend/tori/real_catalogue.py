@@ -1,14 +1,16 @@
 """Import the dated real catalogue snapshot into the shop."""
 
 import argparse
+import csv
 from datetime import date
 from decimal import Decimal
 from itertools import product as combinations
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field, JsonValue, StringConstraints, TypeAdapter
-from sqlalchemy import select, update
+from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -53,6 +55,43 @@ class Item(BaseModel):
     missing: list[str]
 
 
+class VariantWeightSource(BaseModel):
+    variant_size: str
+    finish: str
+    source_grams: Annotated[int, Field(gt=0, le=2**63 - 1)]
+    applicable_size: str
+    url: Annotated[str, StringConstraints(pattern=r"^https?://[^/\s]+")]
+    access_date: date
+    quoted_figure: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1)
+    ]
+    source_level: Literal["maker", "maker_archive", "dealer", "measured_review"]
+    weight_basis: Literal["bare", "shipping"]
+
+
+def read_variant_weights(path: Path) -> dict[str, VariantWeightSource]:
+    weights: dict[str, VariantWeightSource] = {}
+    with path.open(newline="", encoding="utf-8") as handle:
+        rows = csv.DictReader(handle)
+        required = {"sku", "status", *VariantWeightSource.model_fields}
+        if not required.issubset(rows.fieldnames or ()):
+            raise ValueError("Weight evidence CSV is missing required columns")
+        for row in rows:
+            if row["status"] != "exact":
+                continue
+            source = VariantWeightSource.model_validate(row)
+            sku = row["sku"]
+            if not sku or sku in weights:
+                raise ValueError(f"Missing or duplicate weight evidence SKU: {sku}")
+            if (
+                source.applicable_size != source.variant_size
+                or not urlsplit(source.url).hostname
+            ):
+                raise ValueError(f"Invalid exact weight source for {sku}")
+            weights[sku] = source
+    return weights
+
+
 def sourced_weight_grams(item: Item, record: dict[str, JsonValue]) -> int | None:
     # An exact product-level mass applies to the single, unoptioned add-on.
     if item.department == "bikes" or isinstance(item.sizes, list) or item.colors:
@@ -84,16 +123,22 @@ def sourced_weight_grams(item: Item, record: dict[str, JsonValue]) -> int | None
     return int(grams) if grams == grams.to_integral_value() else None
 
 
-def seed_real_catalogue(db: Session, snapshot: Path) -> int:
+def seed_real_catalogue(
+    db: Session, snapshot: Path, weights_csv: Path | None = None
+) -> int:
     records = TypeAdapter(list[dict[str, JsonValue]]).validate_json(
         snapshot.read_bytes()
     )
     stores = db.scalars(select(Store.id).where(Store.code.in_(["hcmc", "hanoi"]))).all()
     if len(stores) != 2:
         raise RuntimeError("Apply the store migration before importing the catalogue")
+    weights = read_variant_weights(weights_csv) if weights_csv is not None else {}
+    snapshots: dict[str, dict[str, JsonValue]] = {}
+    legacy_weights: dict[str, tuple[int, int]] = {}
     added = 0
     for record in records:
         item = Item.model_validate(record)
+        snapshots[item.id] = record
         kind = KINDS[item.department]
         grams = sourced_weight_grams(item, record)
         sku_prefix = f"TORI-{item.id.upper()}"
@@ -103,18 +148,14 @@ def seed_real_catalogue(db: Session, snapshot: Path) -> int:
             if (
                 grams is not None
                 and existing.kind == kind
-                and existing.provenance == record
+                and {
+                    key: value
+                    for key, value in existing.provenance.items()
+                    if key != "variant_weight_sources"
+                }
+                == record
             ):
-                db.execute(
-                    update(Variant)
-                    .where(
-                        Variant.product_id == existing.id,
-                        Variant.sku == f"{sku_prefix}-1",
-                        Variant.options == {},
-                        Variant.weight_grams.is_(None),
-                    )
-                    .values(weight_grams=grams, revision=Variant.revision + 1)
-                )
+                legacy_weights[f"{sku_prefix}-1"] = (existing.id, grams)
             continue
         bike_id = None
         specs = item.specs or {}
@@ -192,12 +233,84 @@ def seed_real_catalogue(db: Session, snapshot: Path) -> int:
                 for store in stores
             )
         added += 1
+    if weights or legacy_weights:
+        backfill_variant_weights(db, snapshots, weights, legacy_weights)
     return added
+
+
+def backfill_variant_weights(
+    db: Session,
+    snapshots: dict[str, dict[str, JsonValue]],
+    weights: dict[str, VariantWeightSource],
+    legacy_weights: dict[str, tuple[int, int]],
+) -> None:
+    # Checkout also locks variants before products, each in ID order.
+    variants = {
+        variant.sku: variant
+        for variant in db.scalars(
+            select(Variant)
+            .where(Variant.sku.in_(weights.keys() | legacy_weights.keys()))
+            .order_by(Variant.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    }
+    missing = weights.keys() - variants.keys()
+    if missing:
+        raise ValueError(
+            f"Weight evidence SKUs are absent from the catalogue: {sorted(missing)}"
+        )
+    products = {
+        product.id: product
+        for product in db.scalars(
+            select(Product)
+            .where(Product.id.in_({variants[sku].product_id for sku in weights}))
+            .order_by(Product.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    }
+    for sku, (product_id, grams) in legacy_weights.items():
+        variant = variants.get(sku)
+        if (
+            variant is not None
+            and variant.product_id == product_id
+            and not variant.options
+            and variant.weight_grams is None
+        ):
+            variant.weight_grams = grams
+            variant.revision += 1
+    for sku, source in weights.items():
+        variant = variants[sku]
+        product = products[variant.product_id]
+        provenance = dict(product.provenance)
+        sources = provenance.pop("variant_weight_sources", {})
+        if provenance != snapshots.get(product.slug) or not isinstance(sources, dict):
+            raise ValueError(f"Weight evidence catalogue snapshot differs for {sku}")
+        options = {
+            key: value
+            for key, value in (("size", source.variant_size), ("finish", source.finish))
+            if value or product.kind == "bike"
+        }
+        if variant.options != options:
+            raise ValueError(f"Weight evidence options differ for {sku}")
+        if variant.weight_grams is None:
+            variant.weight_grams = source.source_grams
+            variant.revision += 1
+            product.provenance = {
+                **provenance,
+                "variant_weight_sources": {
+                    **sources,
+                    sku: source.model_dump(mode="json"),
+                },
+            }
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("snapshot", type=Path)
+    parser.add_argument("--weights", type=Path, help="Verified variant evidence CSV")
+    args = parser.parse_args()
     with Session(database_engine()) as session, session.begin():
-        count = seed_real_catalogue(session, parser.parse_args().snapshot)
+        count = seed_real_catalogue(session, args.snapshot, args.weights)
     print(f"Added {count} real products.")
