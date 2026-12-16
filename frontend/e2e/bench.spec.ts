@@ -151,6 +151,27 @@ for (const colorScheme of ["light", "dark"] as const) {
   });
 }
 
+test("unlocks the mount buttons when the opening misses its next frame", async ({ page, isMobile }) => {
+  test.skip(isMobile, "Phones start on the still without the opening animation");
+  await page.addInitScript(() => {
+    const setTimer = window.setTimeout.bind(window);
+    window.setTimeout = (callback, delay, ...args) =>
+      setTimer(callback, delay === 2450 ? 30_000 : delay, ...args);
+    const requestFrame = window.requestAnimationFrame.bind(window);
+    window.requestAnimationFrame = (callback) => requestFrame(function waitForOpening(timestamp) {
+      if (document.querySelector('.bench-canvas[data-opening="true"]')) requestFrame(waitForOpening);
+      else callback(timestamp);
+    });
+  });
+  await page.goto("/", { waitUntil: "domcontentloaded" });
+  await expect(page.getByRole("button", { name: "Xoay xe 30°" })).toBeVisible({ timeout: 12_000 });
+  const handlebar = page.getByRole("button", { name: "Ghi đông", exact: true });
+  await expect(handlebar).toBeVisible();
+  await handlebar.focus();
+  await page.keyboard.press("Enter");
+  await expect(handlebar).toHaveAttribute("aria-pressed", "true");
+});
+
 test("keeps the light opening headline at 3:1 in rendered frames", async ({ page, isMobile }, testInfo) => {
   test.skip(isMobile, "Phones start on the still without the opening animation");
   test.setTimeout(90_000);

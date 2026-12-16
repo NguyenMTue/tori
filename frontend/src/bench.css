@@ -101,7 +101,6 @@ main:has(.ride-bench) { max-width: none; padding-inline: 0; }
 .bench-stage[data-mode="live"] .bench-canvas { visibility: visible; opacity: var(--bench-dissolve, 1); }
 .bench-stage[data-mode="live"] .bench-still { opacity: 0; transition: opacity .27s ease-out; }
 .bench-stage[data-mode="live"] .bench-still-part { visibility: hidden; }
-.bench-stage[data-intro="true"]:is([data-mode="still"], [data-mode="loading"]) .bench-point,
 .bench-plane:has(.bench-canvas[data-opening="true"]) .bench-point { visibility: hidden; }
 .bench-shadow {
   position: absolute;

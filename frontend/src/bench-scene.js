@@ -100,8 +100,10 @@ export async function openScene(host, options) {
   ];
   root.add(frame, ...mounts.map(([, model]) => model));
 
-  let start = performance.now();
+  const start = performance.now();
+  const dissolveLength = 270;
   const openingLength = options.startedAt === undefined ? 0 : Math.max(0, Math.min(1500, options.startedAt + 2300 - start));
+  const openingEnd = start + Math.max(dissolveLength, openingLength);
   const point = new Vector3();
   const cameraAxis = new Vector3();
   let pending = 0;
@@ -116,14 +118,18 @@ export async function openScene(host, options) {
     return progress * progress * (3 - 2 * progress);
   };
   const queue = () => { if (!pending) pending = requestAnimationFrame(draw); };
-  function draw(now) {
+  function finishOpening() {
+    host.dataset.opening = "false";
+    host.style.setProperty("--bench-dissolve", "1");
+  }
+  function draw() {
     pending = 0;
+    const now = performance.now();
     const state = options.current();
     const age = now - start;
-    const dissolveLength = state.reduced ? 0 : 270;
     const sweepLength = Math.max(0, openingLength - dissolveLength);
     const progress = sweepLength && !state.reduced ? Math.max(0, Math.min(1, (age - dissolveLength) / sweepLength)) : 1;
-    const dissolve = dissolveLength ? ease(age / dissolveLength) : 1;
+    const dissolve = state.reduced ? 1 : ease(age / dissolveLength);
     const sweep = ease(progress / .36) * ease((1 - progress) / .64);
     host.style.setProperty("--bench-dissolve", String(dissolve));
     if (state.focus !== lastFocus) {
@@ -185,8 +191,10 @@ export async function openScene(host, options) {
       point.copy(origin).applyEuler(root.rotation).project(camera);
       options.anchor(id, (point.x + 1) * 50, (1 - point.y) * 50);
     }
-    const opening = String(options.startedAt !== undefined && (dissolve < 1 || progress < 1));
-    if (host.dataset.opening !== opening) host.dataset.opening = opening;
+    if (host.dataset.opening === "true" && (performance.now() >= openingEnd || (dissolve === 1 && progress === 1))) {
+      clearTimeout(openingTimer);
+      finishOpening();
+    }
     lastMounted = state.mounted;
     if (dissolve < 1 || progress < 1 || entries.size || focusAge < 1250) queue();
   }
@@ -202,13 +210,16 @@ export async function openScene(host, options) {
     canvas.onpointermove = (move) => { angle = startAngle + (move.clientX - startX) * .012; queue(); };
   });
   canvas.onlostpointercapture = () => { canvas.onpointermove = null; };
-  draw(start);
-  start = performance.now();
+  const opening = options.startedAt !== undefined && !options.current().reduced;
+  host.dataset.opening = String(opening);
+  const openingTimer = opening ? window.setTimeout(finishOpening, Math.ceil(openingEnd - performance.now())) : undefined;
+  draw();
   return {
     update: queue,
     rotate() { angle += Math.PI / 6; queue(); },
     dispose() {
       cancelAnimationFrame(pending);
+      clearTimeout(openingTimer);
       observer.disconnect();
       canvas.removeEventListener("webglcontextlost", lost);
       scene.traverse((node) => {
