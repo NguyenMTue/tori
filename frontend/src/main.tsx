@@ -14,6 +14,7 @@ import { SiteFooter } from "./site-footer";
 import { ComingSoon, ShopMenu, comingSoon, entries, gearEntries } from "./shop-menu";
 import { GearCatalogue, GearPage } from "./gear";
 import { AddToCart, CartPage, CartProvider, CartTray } from "./cart";
+import { CheckoutPage } from "./checkout";
 import { useTheme } from "./use-theme";
 import { RideBench } from "./ride-bench";
 import { Button } from "./components/ui/button";
@@ -355,6 +356,7 @@ function App() {
           {gearEntries.map(([path, name]) => <Route key={path} path={path} element={<GearCatalogue key={path} section={path} title={name[locale]} locale={locale} currency={currency} />} />)}
           <Route path="/gear/:slug" element={<GearPage locale={locale} currency={currency} />} />
           <Route path="/cart" element={<CartPage locale={locale} currency={currency} />} />
+          <Route path="/checkout" element={<CheckoutPage locale={locale} />} />
           {comingSoon.map(([path, name]) => <Route key={path} path={path} element={<ComingSoon title={name[locale]} locale={locale} />} />)}
           <Route path="*" element={<h1>{copy.unknown}</h1>} />
         </Routes>

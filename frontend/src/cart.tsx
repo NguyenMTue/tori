@@ -171,12 +171,13 @@ export function CartTray({ locale, currency }: Display) {
 }
 
 export function CartPage({ locale, currency }: Display) {
-  const { refresh } = useCart();
+  const { cart, busy, refresh } = useCart();
   const text = messages[locale];
   useEffect(() => { void refresh(); }, [refresh]);
   return <section className="cart-page">
     <h1>{text.title}</h1>
     <p>{text.noHold}</p>
     <CartContents locale={locale} currency={currency} />
+    {!busy && cart && (cart.lines.length > 0 || cart.services.length > 0) && <p><Link to="/checkout">{locale === "vi" ? "Tiếp tục thanh toán" : "Continue to checkout"}</Link></p>}
   </section>;
 }

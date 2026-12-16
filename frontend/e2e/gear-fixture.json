@@ -14,6 +14,20 @@
     "missing": []
   },
   {
+    "id": "e2e-checkout",
+    "department": "accessories",
+    "brand": "Test",
+    "name": "Checkout Bell",
+    "category": "bell",
+    "description": { "vi": "Chuông để kiểm thử thanh toán.", "en": "Bell for checkout tests." },
+    "colors": null,
+    "sizes": null,
+    "specs": null,
+    "price": { "vnd": 100000 },
+    "official_logo": null,
+    "missing": []
+  },
+  {
     "id": "e2e-tool",
     "department": "tools",
     "brand": "Test",

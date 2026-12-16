@@ -411,6 +411,22 @@ def zones(db: Database) -> list[ZoneView]:
     return [ZoneView.model_validate(row) for row in rows]
 
 
+class StoreView(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    code: str
+    name_vi: str
+    name_en: str
+
+
+@router.get("/stores")
+def stores(db: Database) -> list[StoreView]:
+    return [
+        StoreView.model_validate(store)
+        for store in db.scalars(select(Store).order_by(Store.id))
+    ]
+
+
 @router.get("/pickup-slots")
 def pickup_slots(store_id: int, db: Database) -> list[SlotView]:
     if store_id < 1 or store_id > 2_147_483_647:
