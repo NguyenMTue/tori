@@ -12,6 +12,7 @@ import { BirdControls } from "./bird-controls";
 import { BrandLink } from "./bird-mark";
 import { SiteFooter } from "./site-footer";
 import { ComingSoon, ShopMenu, comingSoon, entries } from "./shop-menu";
+import { Workshop, WorkshopBooking } from "./workshop";
 import { useTheme } from "./use-theme";
 import { RideBench } from "./ride-bench";
 import { Button } from "./components/ui/button";
@@ -359,7 +360,9 @@ function App() {
           <Route path="/bikes/:slug" element={<BikePage locale={locale} currency={currency} />} />
           <Route path="/compare" element={<Comparison locale={locale} currency={currency} />} />
           <Route path="/fit" element={<FitFinder locale={locale} />} />
-          {comingSoon.map(([path, name]) => <Route key={path} path={path} element={<ComingSoon title={name[locale]} locale={locale} />} />)}
+          <Route path="/workshop" element={<Workshop locale={locale} />} />
+          <Route path="/workshop/bookings/:id" element={<WorkshopBooking locale={locale} />} />
+          {comingSoon.filter(([path]) => path !== "workshop").map(([path, name]) => <Route key={path} path={path} element={<ComingSoon title={name[locale]} locale={locale} />} />)}
           <Route path="*" element={<h1>{copy.unknown}</h1>} />
         </Routes>
       </main>

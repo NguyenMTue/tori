@@ -58,6 +58,7 @@ from tori.models import (
     Quote,
     Refund,
     RefundAttempt,
+    RepairQuote,
     Shipment,
     ShippingWeightBand,
     StockMovement,
@@ -1739,6 +1740,246 @@ def test_expiry_event_does_not_clear_fence_and_lost_lease_rolls_back_sale(
         assert (
             inbox is not None and inbox.status == "done" and inbox.lease_generation == 3
         )
+
+
+def test_free_assessment_booking_replays_without_checkout_order(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    client, _, stores = checkout_data
+    with Session(database_engine()) as db, db.begin():
+        day = max(
+            database_time(db).astimezone(local_time).date(),
+            db.scalar(select(func.max(WorkshopDay.day))) or database_time(db).date(),
+        ) + timedelta(days=3)
+        db.add(WorkshopDay(store_id=stores[0], day=day, intervals=[[480, 540]]))
+    url = "/api/bookings/assessments"
+    availability = f"/api/workshop/availability?store_id={stores[0]}&day={day}&service=repair-assessment"
+    before = client.get(availability).json()
+    first, second, last = before["starts_at"]
+    body = {"store_id": stores[0], "starts_at": first, "service_revision": 1}
+    key = {**headers, "Idempotency-Key": "assessment-1"}
+    session = client.post("/api/bookings/assessment-session", headers=headers)
+    assert session.status_code == 204 and "HttpOnly" in session.headers["set-cookie"]
+    booked = client.post(url, json=body, headers=key)
+    assert booked.status_code == 201, booked.text
+    booking = booked.json()
+    assert booking["order_id"] is None and booking["net_minor"] == 0
+    assert booking["state"] == "booked"
+    assert client.post(url, json=body, headers=key).json() == booking
+    assert (
+        client.post(url, json={**body, "starts_at": second}, headers=key).status_code
+        == 409
+    )
+    assert client.get(availability).json()["starts_at"] == [last]
+    path = f"/api/bookings/{booking['id']}"
+    with TestClient(app, base_url=origin) as other:
+        other.get("/api/cart")
+        assert other.get(path).status_code == 404
+        overlap = other.post(url, json=body, headers=key)
+        assert overlap.json()["detail"]["code"] == "workshop_unavailable"
+    cancelled = client.post(f"{path}/cancel", json={"revision": 1}, headers=headers)
+    assert cancelled.json()["state"] == "cancelled_by_customer"
+    assert client.get(availability).json()["starts_at"] == before["starts_at"]
+
+
+def test_repair_quote_requires_fresh_exact_consent_and_releases_future_work(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    buyer, sku, stores = checkout_data
+    pin, _ = measured_fit(sku, stores[0])
+    with Session(database_engine()) as db, db.begin():
+        evidence = db.get(HardwareFitEvidence, int(pin))
+        assert evidence is not None
+        variant_id = evidence.attachment_variant_id
+        today = database_time(db).astimezone(local_time).date()
+        day = max(
+            today, db.scalar(select(func.max(WorkshopDay.day))) or today
+        ) + timedelta(days=3)
+        db.add(WorkshopDay(store_id=stores[0], day=day, intervals=[[480, 570]]))
+    start = datetime.combine(day, datetime.min.time(), local_time) + timedelta(hours=8)
+    buyer.get("/api/cart")
+    booked = buyer.post(
+        "/api/bookings/assessments",
+        headers={**headers, "Idempotency-Key": "repair-input"},
+        json={
+            "store_id": stores[0],
+            "starts_at": start.isoformat(),
+            "service_revision": 1,
+        },
+    )
+    assert booked.status_code == 201, booked.text
+    booking_id = booked.json()["id"]
+    public = f"/api/bookings/{booking_id}"
+    private = f"/api/admin/bookings/{booking_id}"
+    repair_start = (start + timedelta(minutes=30)).isoformat()
+    line = {
+        "kind": "labour",
+        "description": "Replace cable",
+        "amount_vnd": 150000,
+        "minutes": 60,
+    }
+    part = {"variant_id": variant_id, "lot": "tested-attachment", "quantity": 1}
+    part_line = {
+        "kind": "part",
+        "description": "Verified replacement",
+        "amount_vnd": 50000,
+        "part": part,
+        "fit_evidence_id": int(pin),
+    }
+    quote = {
+        "previous_version": 0,
+        "reason": "Cable binds",
+        "starts_at": repair_start,
+        "lines": [line, part_line],
+    }
+    accept = {"version": 1, "decision": "accepted"}
+    with (
+        TestClient(app, base_url=origin, client=(uuid4().hex, 50000)) as staff,
+        TestClient(app, base_url=origin, client=(uuid4().hex, 50000)) as other,
+    ):
+        staff_login(staff, stores[0])
+        staff_login(other, stores[1])
+        wrong_store = other.post(f"{private}/quotes", json=quote, headers=headers)
+        assert wrong_store.status_code == 404
+        assert (
+            staff.post(f"{private}/quotes", json=quote, headers=headers).status_code
+            == 409
+        )
+        assert (
+            staff.post(
+                f"{private}/check-in", json={"revision": 1}, headers=headers
+            ).status_code
+            == 200
+        )
+        assert (
+            staff.post(
+                f"{private}/complete", json={"revision": 2}, headers=headers
+            ).status_code
+            == 200
+        )
+        first = staff.post(f"{private}/quotes", json=quote, headers=headers)
+        assert first.status_code == 201, first.text
+        assert buyer.get(f"{public}/quote").json()["total_vnd"] == 200000
+        approved = buyer.post(f"{public}/consent", json=accept, headers=headers)
+        assert approved.status_code == 200, approved.text
+        assert approved.json()["work_state"] == "booked"
+        assert (
+            buyer.post(f"{public}/consent", json=accept, headers=headers).json()
+            == approved.json()
+        )
+        availability = f"/api/workshop/availability?store_id={stores[0]}&day={day}&service=repair-assessment"
+        assert buyer.get(availability).json()["starts_at"] == []
+        revised = staff.post(
+            f"{private}/quotes",
+            headers=headers,
+            json={
+                **quote,
+                "previous_version": 1,
+                "reason": "Additional adjustment",
+                "lines": [{**line, "amount_vnd": 175000}, part_line],
+            },
+        )
+        assert revised.status_code == 201, revised.text
+        assert revised.json()["delta_vnd"] == 25000
+        assert revised.json()["decision"] is None
+        assert len(buyer.get(availability).json()["starts_at"]) == 3
+        assert (
+            buyer.post(f"{public}/consent", json=accept, headers=headers).json()[
+                "detail"
+            ]["code"]
+            == "repair_quote_changed"
+        )
+        refused = buyer.post(
+            f"{public}/consent",
+            json={"version": 2, "decision": "refused"},
+            headers=headers,
+        )
+        assert refused.json()["decision"] == "refused"
+        assert (
+            buyer.post(
+                f"{public}/consent", json={**accept, "version": 2}, headers=headers
+            ).status_code
+            == 409
+        )
+        draft = staff.post(
+            f"{private}/quotes",
+            headers=headers,
+            json={**quote, "previous_version": 2, "reason": " "},
+        )
+        assert draft.json()["complete"] is False
+        assert (
+            buyer.post(
+                f"{public}/consent", json={**accept, "version": 3}, headers=headers
+            ).json()["detail"]["code"]
+            == "repair_scope_incomplete"
+        )
+        with Session(database_engine()) as db, db.begin():
+            tested = db.get(Inventory, (stores[0], variant_id, "tested-attachment"))
+            alternate = db.get(Inventory, (stores[0], variant_id, "replacement"))
+            assert tested is not None and tested.held == 0 and tested.on_hand == 1
+            assert (
+                alternate is not None and alternate.held == 0 and alternate.on_hand == 3
+            )
+        first_repair = staff.post(
+            f"{private}/quotes", headers=headers, json={**quote, "previous_version": 3}
+        )
+        assert first_repair.status_code == 201, first_repair.text
+        approved = buyer.post(
+            f"{public}/consent", json={**accept, "version": 4}, headers=headers
+        )
+        assert approved.status_code == 200, approved.text
+        with Session(database_engine()) as db, db.begin():
+            version = db.get(RepairQuote, (UUID(booking_id), 4))
+            assert version is not None and version.work_booking_id is not None
+            work_id = version.work_booking_id
+            work = db.get(Booking, work_id)
+            tested = db.get(Inventory, (stores[0], variant_id, "tested-attachment"))
+            assert work is not None and tested is not None and tested.held == 1
+            past = database_time(db).astimezone(local_time).date() - timedelta(days=40)
+            db.add(
+                WorkshopDay(store_id=work.store_id, day=past, intervals=[[480, 570]])
+            )
+            db.flush()
+            work.day = past
+            work.starts_at = datetime.combine(
+                past, datetime.min.time(), local_time
+            ) + timedelta(hours=8)
+            work.ends_at = work.starts_at + timedelta(minutes=60)
+        blocked = staff.post(
+            f"{private}/quotes", headers=headers, json={**quote, "previous_version": 4}
+        )
+        assert blocked.json()["detail"]["code"] == "repair_work_report_required"
+        record_work = {
+            "version": 4,
+            "minutes_worked": 25,
+            "used_parts": [part],
+            "finished": False,
+        }
+        reported = staff.post(
+            f"{private}/repair-work", headers=headers, json=record_work
+        )
+        assert reported.status_code == 200, reported.text
+        assert (
+            staff.post(
+                f"{private}/repair-work", headers=headers, json=record_work
+            ).status_code
+            == 409
+        )
+        amendment = staff.post(
+            f"{private}/quotes", headers=headers, json={**quote, "previous_version": 4}
+        )
+        assert amendment.status_code == 201, amendment.text
+        approved = buyer.post(
+            f"{public}/consent", json={**accept, "version": 5}, headers=headers
+        )
+        assert approved.status_code == 200, approved.text
+        assert approved.json()["minutes_remaining"] == 35
+        with Session(database_engine()) as db, db.begin():
+            tested = db.get(Inventory, (stores[0], variant_id, "tested-attachment"))
+            consumed = db.get(Booking, work_id)
+            assert tested is not None and tested.held == 0 and tested.on_hand == 0
+            assert consumed is not None and consumed.state == "completed"
+            assert consumed.ends_at - consumed.starts_at == timedelta(minutes=25)
 
 
 def create_paid_split_delivery(

@@ -239,6 +239,25 @@ def lock_guest(request: Request, db: Database) -> GuestSession | None:
     )
 
 
+def issue_guest(response: Response, db: Database) -> GuestSession:
+    guest_token = secrets.token_urlsafe(32)
+    guest = GuestSession(
+        token_hash=token_hash(guest_token),
+        expires_at=database_time(db) + session_lifetime,
+    )
+    db.add(guest)
+    db.flush()
+    response.set_cookie(
+        guest_cookie,
+        guest_token,
+        max_age=int(session_lifetime.total_seconds()),
+        secure=True,
+        httponly=True,
+        samesite="lax",
+    )
+    return guest
+
+
 def active_checkout(
     request: Request, response: Response, db: Database, *, create: bool = True
 ) -> Checkout:
@@ -251,21 +270,7 @@ def active_checkout(
     if user is None and guest is None:
         if not create:
             raise HTTPException(404, detail={"code": "checkout_not_found"})
-        guest_token = secrets.token_urlsafe(32)
-        guest = GuestSession(
-            token_hash=token_hash(guest_token),
-            expires_at=database_time(db) + session_lifetime,
-        )
-        db.add(guest)
-        db.flush()
-        response.set_cookie(
-            guest_cookie,
-            guest_token,
-            max_age=int(session_lifetime.total_seconds()),
-            secure=True,
-            httponly=True,
-            samesite="lax",
-        )
+        guest = issue_guest(response, db)
 
     predicates: list[ColumnElement[bool]] = []
     if user is not None:

@@ -5,6 +5,7 @@ import { BirdControls } from "./bird-controls";
 import { BrandLink } from "./bird-mark";
 import { SiteFooter } from "./site-footer";
 import type { Locale } from "./api";
+import { AssessmentDesk } from "./workshop";
 
 type Profile = { email: string; role: string };
 type Card = { slug: string; name: string; kind: string; category: string; published: boolean };
@@ -209,6 +210,7 @@ export function Admin({ locale, dark, setDark }: { locale: Locale; dark: boolean
       <BrandLink to="/admin" />
       <nav aria-label={vi ? "Quản trị" : "Administration"}>
         {allowed && <Link to="/admin/products">{vi ? "Sản phẩm" : "Products"}</Link>}
+        {allowed && <Link to="/admin/workshop/assessments">{vi ? "Lịch kiểm tra xe" : "Repair assessments"}</Link>}
         <Link to="/">{vi ? "Cửa hàng" : "View shop"} ↗</Link>
       </nav>
       <div className="admin-appearance">
@@ -231,6 +233,7 @@ export function Admin({ locale, dark, setDark }: { locale: Locale; dark: boolean
           <Route path="/admin" element={<Navigate to="/admin/products" replace />} />
           <Route path="/admin/products" element={<ProductList locale={locale} />} />
           <Route path="/admin/products/:slug" element={<ProductEditor locale={locale} role={profile.role} />} />
+          <Route path="/admin/workshop/assessments" element={<AssessmentDesk locale={locale} />} />
           <Route path="*" element={<Navigate to="/admin/products" replace />} />
         </Routes>}
       {error && <p role="status">{vi ? "Không thể hoàn tất yêu cầu." : "Could not complete the request."}</p>}
