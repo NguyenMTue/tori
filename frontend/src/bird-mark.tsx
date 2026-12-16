@@ -14,5 +14,5 @@ export function BirdMark({ logo = false }: { logo?: boolean }) {
 }
 
 export function BrandLink({ to, logo = true }: { to: string; logo?: boolean }) {
-  return <Link className="wordmark" to={to}><BirdMark logo={logo} />Tori</Link>;
+  return <Link className="wordmark" to={to} aria-label="Tori"><BirdMark logo={logo} /><span>Tori</span></Link>;
 }

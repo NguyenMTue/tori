@@ -15,6 +15,7 @@ import { ComingSoon, ShopMenu, comingSoon, entries, gearEntries } from "./shop-m
 import { GearCatalogue, GearPage } from "./gear";
 import { AddToCart, CartPage, CartProvider, CartTray } from "./cart";
 import { CheckoutPage } from "./checkout";
+import { CustomerOrder } from "./customer-order";
 import { useTheme } from "./use-theme";
 import { RideBench } from "./ride-bench";
 import { Button } from "./components/ui/button";
@@ -357,6 +358,8 @@ function App() {
           <Route path="/gear/:slug" element={<GearPage locale={locale} currency={currency} />} />
           <Route path="/cart" element={<CartPage locale={locale} currency={currency} />} />
           <Route path="/checkout" element={<CheckoutPage locale={locale} />} />
+          <Route path="/orders/:orderId/result" element={<CustomerOrder locale={locale} result />} />
+          <Route path="/orders/:orderId" element={<CustomerOrder locale={locale} />} />
           {comingSoon.map(([path, name]) => <Route key={path} path={path} element={<ComingSoon title={name[locale]} locale={locale} />} />)}
           <Route path="*" element={<h1>{copy.unknown}</h1>} />
         </Routes>

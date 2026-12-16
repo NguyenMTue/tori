@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
-import { Link } from "react-router";
+import { Link, useNavigate } from "react-router";
 import { formatPrice, ShopApiError, shopRequest } from "./api";
 import type { Currency, Locale } from "./api";
 import { useCart } from "./cart";
@@ -23,7 +23,7 @@ interface Offer {
 }
 interface Preview extends Offer { pickup_earliest_at: string | null; first_pickup_slot_id: number | null }
 interface Quote extends Offer { quote_id: string; checkout_id: string; cart_revision: number; expires_at: string }
-interface PayResult { order_id: string; state: string }
+interface PayResult { order_id: string }
 
 const messages = {
   vi: {
@@ -47,6 +47,7 @@ function timestamp(value: string, locale: Locale) {
 }
 
 export function CheckoutPage({ locale }: { locale: Locale }) {
+  const navigate = useNavigate();
   const { cart, refresh, notice } = useCart();
   const [step, setStep] = useState(0);
   const [contact, setContact] = useState({ name: "", email: "", phone: "" });
@@ -61,7 +62,6 @@ export function CheckoutPage({ locale }: { locale: Locale }) {
   const [slot, setSlot] = useState("");
   const [preview, setPreview] = useState<Preview>();
   const [quote, setQuote] = useState<Quote>();
-  const [result, setResult] = useState<PayResult>();
   const [consent, setConsent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -72,7 +72,7 @@ export function CheckoutPage({ locale }: { locale: Locale }) {
   const text = messages[locale];
 
   useEffect(() => { void refresh(); }, [refresh]);
-  useEffect(() => { if (step > 0 || result) heading.current?.focus(); }, [step, result]);
+  useEffect(() => { if (step > 0) heading.current?.focus(); }, [step]);
   useEffect(() => {
     let active = true;
     void Promise.all([shopRequest<Store[]>("/stores"), shopRequest<{ locality: string }[]>("/zones")]).then(([locations, zones]) => {
@@ -96,7 +96,7 @@ export function CheckoutPage({ locale }: { locale: Locale }) {
     if (!(caught instanceof ShopApiError)) return setError("error");
     const code = caught.code ?? "";
     if ((code === "checkout_kept" || code === "payment_unresolved") && caught.order) {
-      setResult({ order_id: caught.order.id, state: caught.order.state });
+      void navigate(`/orders/${caught.order.id}/result`, { replace: true });
     } else if (code === "cart_changed" || code === "quote_expired" || code === "quote_changed" || code === "slot_unavailable") {
       clearOffer();
       requestKey.current = undefined;
@@ -154,11 +154,13 @@ export function CheckoutPage({ locale }: { locale: Locale }) {
     setError(undefined);
     requestKey.current ??= crypto.randomUUID();
     try {
-      setResult(await shopRequest<PayResult>("/orders", "POST", {
+      const placed = await shopRequest<PayResult>("/orders", "POST", {
         checkout_id: quote.checkout_id, revision: quote.cart_revision, quote_id: quote.quote_id,
         name: contact.name.trim(), email: contact.email.trim(), phone: contact.phone.trim(),
         ...(terms ? { fitted_return_terms_revision: terms.revision } : {}),
-      }, { "Idempotency-Key": requestKey.current }));
+      }, { "Idempotency-Key": requestKey.current });
+      void refresh();
+      void navigate(`/orders/${placed.order_id}/result`, { replace: true });
     } catch (caught) {
       showError(caught);
     } finally {
@@ -174,12 +176,6 @@ export function CheckoutPage({ locale }: { locale: Locale }) {
     return location ? location[locale === "vi" ? "name_vi" : "name_en"] : String(id);
   };
   const money = (amount: number) => formatPrice(amount, locale, quote?.currency ?? "VND");
-  if (result) return <section className="checkout-page">
-    <h1 tabIndex={-1} ref={heading}>{result.state === "kept" ? text.kept : text.pending}</h1>
-    <p>{text.reference}: <strong>{result.order_id}</strong></p>
-    {result.state !== "kept" && <p>{text.unresolved}</p>}
-  </section>;
-
   return <section className="checkout-page">
     <Link to="/cart">← {text.cart}</Link>
     <h1>{text.checkout}</h1>
