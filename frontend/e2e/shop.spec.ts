@@ -116,3 +116,50 @@ test("keeps every public page within the viewport and free of browser errors", a
   }
   expect(errors).toEqual([]);
 });
+
+for (const theme of ["light", "dark"] as const) {
+  test(`keeps the bike list and detail keyboard-accessible in ${theme}`, async ({ page, viewport }) => {
+    await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
+    const screenshotDir = process.env.TORI_PAIR_SCREENSHOTS;
+    async function checkLayout(name: string) {
+      expect(await page.evaluate(async () => {
+        await document.fonts.ready;
+        return document.documentElement.scrollWidth <= innerWidth;
+      })).toBe(true);
+      if (screenshotDir) {
+        await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
+        await page.screenshot({ path: `${screenshotDir}/${name}-${viewport?.width}-${theme}.png`, animations: "disabled" });
+      }
+    }
+
+    await page.goto("/bikes");
+    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    await expect(page.getByRole("heading", { name: "Phố Mây" })).toBeVisible();
+    await checkLayout("list");
+    const road = page.getByRole("button", { name: "Đường trường", exact: true });
+    await road.focus();
+    await page.keyboard.press("Space");
+    await expect(road).toHaveAttribute("aria-pressed", "true");
+    const all = page.getByRole("button", { name: "Tất cả", exact: true });
+    await all.focus();
+    await page.keyboard.press("Space");
+    await expect(all).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByRole("heading", { name: "Phố Mây" })).toBeVisible();
+
+    const bike = page.getByRole("link", { name: /Gió Sớm/ });
+    await bike.focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("heading", { name: "Gió Sớm", level: 1 })).toBeVisible();
+    await expect(page.getByRole("img", { name: "Gió Sớm" })).toBeVisible();
+    await checkLayout("detail");
+    const mainView = page.getByRole("button", { name: "Góc chính" });
+    const sideView = page.getByRole("button", { name: "Góc ngang" });
+    await sideView.focus();
+    await page.keyboard.press("Space");
+    await expect(sideView).toHaveAttribute("aria-pressed", "true");
+    await mainView.focus();
+    await page.keyboard.press("Space");
+    await expect(mainView).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByRole("img", { name: "Gió Sớm" })).toBeVisible();
+  });
+}

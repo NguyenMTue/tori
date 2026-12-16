@@ -1,5 +1,6 @@
 import { createElement, useState } from "react";
 import type { BikeMedia, Locale } from "./api";
+import { Button } from "./components/ui/button";
 
 const pilots: Record<string, string> = {
   "demo-road": "road", "demo-city": "city", "demo-mountain": "mtb", "demo-gravel": "gravel",
@@ -70,15 +71,15 @@ export function Viewer({ media, name, locale, initialAngle = 0, transitionName }
         onerror: () => { setLoaded(false); setMode("error"); },
         className: loaded ? "model loaded" : "model",
       })}
-      {media?.glb_path && (mode === "poster" || mode === "error") && <button className="inverse stage-action" onClick={() => void open()}>
+      {media?.glb_path && (mode === "poster" || mode === "error") && <Button className="stage-action" onClick={() => void open()}>
         {vi ? "Mở mô hình 3D" : "Open 3D viewer"}
-      </button>}
+      </Button>}
     </div>
     {media && <div className="toolbar media-controls">
-      {angles.map((path, index) => <button key={path} onClick={() => still(index)} aria-pressed={mode === "poster" && angle === index}>
+      {angles.map((path, index) => <Button variant="outline" key={path} onClick={() => still(index)} aria-pressed={mode === "poster" && angle === index}>
         {index === 0 ? (vi ? "Góc chính" : "Main view") : index === 1 ? (vi ? "Góc ngang" : "Side view") : `${vi ? "Góc" : "View"} ${index + 1}`}
-      </button>)}
-      {loaded && <button onClick={() => setRotation(rotation + 45)}>{vi ? "Xoay 45°" : "Rotate 45°"}</button>}
+      </Button>)}
+      {loaded && <Button variant="outline" onClick={() => setRotation(rotation + 45)}>{vi ? "Xoay 45°" : "Rotate 45°"}</Button>}
       {media.reference_size && <small>{vi ? "Cỡ mô hình" : "Model size"} {media.reference_size}</small>}
     </div>}
     {(mode === "loading" || mode === "model" && !loaded) && <p role="status">{vi ? "Đang tải mô hình…" : "Loading 3D model…"}</p>}

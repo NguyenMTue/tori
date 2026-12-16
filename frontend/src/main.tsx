@@ -177,10 +177,10 @@ function BikePage({ locale, currency }: Display) {
           {currency === "USD" && <RateCredit rate={bike.usd_rate} />}
           <fieldset className="variants">
             <legend>{vi ? "Cỡ và màu" : "Size and finish"}</legend>
-            <div className="toolbar">{bike.variants.map((choice) => <button key={choice.sku}
+            <div className="toolbar">{bike.variants.map((choice) => <Button variant="outline" key={choice.sku}
               aria-pressed={variant.sku === choice.sku} onClick={() => setSku(choice.sku)}>
               {[choice.size, choice.finish === "standard" ? null : choice.finish].filter(Boolean).join(" · ") || choice.sku}
-            </button>)}</div>
+            </Button>)}</div>
           </fieldset>
           <p role="status">{copy.stock(variant.available)}</p>
           {variant.purchasable && <details className="purchase">
