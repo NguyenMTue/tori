@@ -36,6 +36,8 @@ from tori.models import (
     CaptureDecision,
     DeliveryCoverage,
     DeliveryLocality,
+    DeskRoleChange,
+    DeskStockMovement,
     DiscountCode,
     DiscountPolicy,
     EventInbox,
@@ -934,6 +936,18 @@ def test_split_delivery_one_weight_fee_and_store_scoped_dispatch(
     with TestClient(app, base_url=origin) as staff:
         staff_login(staff, stores[0])
         assert staff.get(path).status_code == 401
+        desk = staff.get(f"/api/admin/orders/{order_id}")
+        assert desk.status_code == 200 and desk.headers["cache-control"] == "no-store"
+        scoped = desk.json()
+        assert [row["store_id"] for row in scoped["shipments"]] == [stores[0]]
+        assert len(scoped["units"]) == 1
+        assert "total_minor" not in scoped and "net_minor" not in scoped["units"][0]
+        assert str(order_id) in {
+            row["id"] for row in staff.get("/api/admin/orders").json()
+        }
+        assert staff.get("/api/admin/revenue").status_code == 403
+        assert staff.get("/api/admin/users").status_code == 403
+        assert client.get(f"/api/admin/orders/{order_id}").status_code == 403
         for store in stores:
             shipment_path = (
                 f"/api/admin/orders/{order_id}/shipments/{shipments[store]['id']}"
@@ -953,6 +967,156 @@ def test_split_delivery_one_weight_fee_and_store_scoped_dispatch(
         row["store_id"]: row["status"] for row in client.get(path).json()["shipments"]
     }
     assert statuses == {stores[0]: "delivered", stores[1]: "preparing"}
+    with TestClient(app, base_url=origin, client=("127.0.0.40", 50000)) as admin:
+        staff_login(admin, None)
+        report = admin.get("/api/admin/revenue")
+        assert report.status_code == 200
+        assert (
+            next(row for row in report.json() if row["currency"] == "VND")[
+                "captured_sales_minor"
+            ]
+            >= 13_150_250
+        )
+
+
+def test_desk_stock_and_role_changes_persist_and_revoke_sessions(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    _, sku, stores = checkout_data
+    with (
+        TestClient(app, base_url=origin, client=("127.0.0.41", 50000)) as staff,
+        TestClient(app, base_url=origin, client=("127.0.0.42", 50000)) as admin,
+    ):
+        staff_login(staff, stores[0])
+        staff_login(admin, None)
+        email = staff.get("/api/me").json()["email"]
+        with Session(database_engine()) as db:
+            staff_id = db.scalar(select(User.id).where(User.email == email))
+        path = f"/api/admin/stock/{stores[0]}"
+        stock = {
+            "sku": sku,
+            "lot": "test-lot",
+            "action": "receive",
+            "delta": 3,
+            "revision": 0,
+            "reason": "Delivered",
+        }
+        assert staff.post(path, json=stock).status_code == 403
+        assert (
+            staff.post(
+                f"/api/admin/stock/{stores[1]}", headers=headers, json=stock
+            ).status_code
+            == 404
+        )
+        received = staff.post(path, headers=headers, json=stock)
+        assert received.status_code == 200, received.text
+        assert staff.post(path, headers=headers, json=stock).status_code == 409
+        day = "2030-01-03"
+        assert (
+            staff.get(f"/api/admin/pickup-calendar/{stores[1]}/{day}").status_code
+            == 404
+        )
+        assert (
+            staff.get(f"/api/admin/workshop-calendar/{stores[1]}/{day}").status_code
+            == 404
+        )
+        slot = {
+            "store_id": stores[0],
+            "starts_at": f"{day}T10:00:00+07:00",
+            "ends_at": f"{day}T11:00:00+07:00",
+            "capacity": 2,
+        }
+        assert (
+            staff.post(
+                "/api/admin/pickup-slots", headers=headers, json=slot
+            ).status_code
+            == 403
+        )
+        made = admin.post("/api/admin/pickup-slots", headers=headers, json=slot)
+        assert made.status_code == 201
+        slot_id = made.json()["id"]
+        slot_edit = {**slot, "revision": made.json()["revision"], "capacity": 3}
+        assert (
+            admin.put(
+                f"/api/admin/pickup-slots/{slot_id}", headers=headers, json=slot_edit
+            ).status_code
+            == 200
+        )
+        assert (
+            admin.put(
+                f"/api/admin/pickup-slots/{slot_id}", headers=headers, json=slot_edit
+            ).status_code
+            == 409
+        )
+        pickup = staff.get(f"/api/admin/pickup-calendar/{stores[0]}/{day}").json()
+        assert next(row for row in pickup if row["id"] == slot_id)["capacity"] == 3
+        hours = {"revision": 0, "intervals": [[540, 720]]}
+        assert (
+            staff.put(
+                f"/api/admin/workshop/days/{stores[0]}/{day}",
+                headers=headers,
+                json=hours,
+            ).status_code
+            == 403
+        )
+        assert (
+            admin.put(
+                f"/api/admin/workshop/days/{stores[0]}/{day}",
+                headers=headers,
+                json=hours,
+            ).status_code
+            == 200
+        )
+        assert staff.get(f"/api/admin/workshop-calendar/{stores[0]}/{day}").json()[
+            "intervals"
+        ] == [[540, 720]]
+        edit = {
+            **stock,
+            "action": "adjust",
+            "delta": -1,
+            "revision": received.json()["revision"],
+            "reason": "Recounted",
+        }
+        adjusted = staff.post(path, headers=headers, json=edit)
+        assert adjusted.status_code == 200 and adjusted.json()["on_hand"] == 2
+        assert (
+            staff.post(
+                path,
+                headers=headers,
+                json={**edit, "delta": -3, "revision": adjusted.json()["revision"]},
+            ).status_code
+            == 409
+        )
+        role_path = f"/api/admin/users/{staff_id}/role"
+        role = {
+            "role": "staff",
+            "store_id": stores[1],
+            "previous_role": "staff",
+            "previous_store_id": stores[0],
+            "reason": "Store assignment",
+        }
+        assert staff.put(role_path, headers=headers, json=role).status_code == 403
+        assert admin.put(role_path, headers=headers, json=role).status_code == 200
+        assert staff.get(path).status_code == 401
+        with Session(database_engine()) as db:
+            variant_id = db.scalar(select(Variant.id).where(Variant.sku == sku))
+            row = db.get(Inventory, (stores[0], variant_id, "test-lot"))
+            assert row is not None and row.on_hand == 2 and row.held == 0
+            audits = list(
+                db.scalars(
+                    select(DeskStockMovement)
+                    .where(DeskStockMovement.variant_id == variant_id)
+                    .order_by(DeskStockMovement.revision)
+                )
+            )
+            assert [(audit.delta, audit.actor_id) for audit in audits] == [
+                (3, staff_id),
+                (-1, staff_id),
+            ]
+            audit_role = db.scalar(
+                select(DeskRoleChange).where(DeskRoleChange.user_id == staff_id)
+            )
+            assert audit_role is not None and audit_role.store_id == stores[1]
 
 
 def test_transfer_invites_once_and_reserves_booking_only_after_arrival(

@@ -1,0 +1,53 @@
+import { expect, test } from "@playwright/test";
+
+const orderId = "fc9aa5b0-6da9-4daf-8a83-56dace17bf45";
+
+for (const colorScheme of ["light", "dark"] as const) {
+  test(`staff desk navigation and restrictions in ${colorScheme}`, async ({ page, baseURL }) => {
+    await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+    await page.route("**/*", async (route) => {
+      const url = new URL(route.request().url());
+      if (url.origin !== baseURL) return route.abort();
+      const path = url.pathname;
+      if (path === "/api/me") return route.fulfill({ json: { email: "staff@example.test", role: "staff" } });
+      if (path === "/api/admin/orders") return route.fulfill({ json: [{ id: orderId, state: "kept" }] });
+      if (path === `/api/admin/orders/${orderId}`) return route.fulfill({ json: { id: orderId, state: "kept", operator_store_id: 1, shipments: [], transfers: [], units: [], pickup: null, returns: [] } });
+      if (path === "/api/admin/desk-stores") return route.fulfill({ json: [{ id: 1, name_vi: "Hà Nội", name_en: "Hanoi" }] });
+      if (path === "/api/admin/stock/1" || path.startsWith("/api/admin/pickup-calendar/1/")) return route.fulfill({ json: [] });
+      if (path.startsWith("/api/admin/workshop-calendar/1/")) return route.fulfill({ json: { revision: 0, intervals: [], bookings: [] } });
+      return route.continue();
+    });
+    await page.goto("/admin");
+    const fitsViewport = async () => expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(await page.evaluate(() => innerWidth));
+    const order = page.getByRole("link", { name: new RegExp(orderId) });
+    await order.focus();
+    await order.press("Enter");
+    await expect(page.getByRole("heading", { name: "Chi tiết đơn hàng" })).toBeVisible();
+    await expect(page.getByText(orderId, { exact: false })).toBeVisible();
+    await fitsViewport();
+    await page.getByRole("link", { name: "Kho hàng" }).click();
+    await expect(page.getByRole("heading", { name: "Nhập lô mới" })).toBeVisible();
+    await fitsViewport();
+    await page.getByRole("link", { name: "Lịch nhận hàng" }).click();
+    await expect(page.getByText("Không có khung giờ.")).toBeVisible();
+    await page.getByRole("link", { name: "Lịch xưởng" }).click();
+    await expect(page.getByText("Không có lịch hẹn.")).toBeVisible();
+    await expect(page.getByRole("link", { name: "Doanh thu" })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Người dùng" })).toHaveCount(0);
+    await page.goto("/admin/revenue");
+    await expect(page.getByRole("heading", { name: "Bạn không có quyền truy cập" })).toBeVisible();
+    await fitsViewport();
+  });
+}
+
+test("admin can open role and currency revenue screens", async ({ page }) => {
+  await page.route("**/api/me", (route) => route.fulfill({ json: { email: "admin@example.test", role: "admin" } }));
+  await page.route("**/api/admin/desk-stores", (route) => route.fulfill({ json: [{ id: 1, name_vi: "Hà Nội", name_en: "Hanoi" }] }));
+  await page.route((url) => url.pathname === "/api/admin/users", (route) => route.fulfill({ json: [{ id: orderId, email: "employee@example.test", role: "staff", store_id: 1, active: true }] }));
+  await page.route("**/api/admin/revenue", (route) => route.fulfill({ json: [{ currency: "VND", captured_sales_minor: 120000, settled_sale_refunds_minor: 20000, net_minor: 100000 }] }));
+  await page.goto("/admin/users");
+  await expect(page.getByRole("button", { name: "Lưu vai trò" })).toBeVisible();
+  await page.getByRole("link", { name: "Doanh thu" }).click();
+  await expect(page.getByRole("heading", { name: "VND" })).toBeVisible();
+  await expect(page.getByText("Doanh thu ròng")).toBeVisible();
+});

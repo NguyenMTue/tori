@@ -5,6 +5,10 @@ import { BirdControls } from "./bird-controls";
 import { BrandLink } from "./bird-mark";
 import { SiteFooter } from "./site-footer";
 import type { Locale } from "./api";
+import { StaffOrder, StaffOrders } from "./staff-orders";
+import { StaffCalendar, StaffRevenue, StaffStock, StaffUsers } from "./staff-operations";
+import { request, RequestError, useAdminData } from "./staff-request";
+import "./staff-desk.css";
 
 type Profile = { email: string; role: string };
 type Card = { slug: string; name: string; kind: string; category: string; published: boolean };
@@ -16,36 +20,6 @@ type Product = Omit<Card, "name"> & {
   translations: Partial<Record<Locale, Translation>>;
   stock: { sku: string; store: string; available: number }[];
 };
-
-class RequestError extends Error {
-  constructor(readonly status: number) {
-    super(`HTTP ${status}`);
-  }
-}
-
-async function request<T>(path: string, options?: RequestInit): Promise<T> {
-  const response = await fetch(`/api${path}`, {
-    ...options,
-    headers: { Accept: "application/json", ...(options?.body ? { "Content-Type": "application/json" } : {}) },
-  });
-  if (!response.ok) throw new RequestError(response.status);
-  return response.status === 204 ? undefined as T : response.json() as Promise<T>;
-}
-
-function useAdminData<T>(path: string) {
-  const [data, setData] = useState<T>();
-  const [error, setError] = useState(false);
-  useEffect(() => {
-    const controller = new AbortController();
-    setData(undefined);
-    setError(false);
-    void request<T>(path, { signal: controller.signal }).then(setData, () => {
-      if (!controller.signal.aborted) setError(true);
-    });
-    return () => controller.abort();
-  }, [path]);
-  return { data, setData, error };
-}
 
 const kinds = {
   bike: ["Xe đạp", "Bikes"], accessory: ["Phụ kiện", "Accessories"],
@@ -208,6 +182,12 @@ export function Admin({ locale, dark, setDark }: { locale: Locale; dark: boolean
     <aside className="admin-sidebar">
       <BrandLink to="/admin" />
       <nav aria-label={vi ? "Quản trị" : "Administration"}>
+        {allowed && <Link to="/admin/orders">{vi ? "Đơn hàng" : "Orders"}</Link>}
+        {allowed && <Link to="/admin/stock">{vi ? "Kho hàng" : "Inventory"}</Link>}
+        {allowed && <Link to="/admin/pickup-calendar">{vi ? "Lịch nhận hàng" : "Pickup calendar"}</Link>}
+        {allowed && <Link to="/admin/workshop-calendar">{vi ? "Lịch xưởng" : "Workshop calendar"}</Link>}
+        {profile?.role === "admin" && <Link to="/admin/users">{vi ? "Người dùng" : "Users"}</Link>}
+        {profile?.role === "admin" && <Link to="/admin/revenue">{vi ? "Doanh thu" : "Revenue"}</Link>}
         {allowed && <Link to="/admin/products">{vi ? "Sản phẩm" : "Products"}</Link>}
         <Link to="/">{vi ? "Cửa hàng" : "View shop"} ↗</Link>
       </nav>
@@ -228,7 +208,14 @@ export function Admin({ locale, dark, setDark }: { locale: Locale; dark: boolean
           <label>{vi ? "Mật khẩu" : "Password"}<input name="password" type="password" autoComplete="current-password" required /></label>
           <button className="inverse" disabled={busy}>{vi ? "Đăng nhập" : "Sign in"}</button>
         </form> : !allowed ? <h1>{vi ? "Bạn không có quyền truy cập" : "Access denied"}</h1> : <Routes>
-          <Route path="/admin" element={<Navigate to="/admin/products" replace />} />
+          <Route path="/admin" element={<Navigate to="/admin/orders" replace />} />
+          <Route path="/admin/orders" element={<StaffOrders locale={locale} />} />
+          <Route path="/admin/orders/:orderId" element={<StaffOrder locale={locale} role={profile.role} />} />
+          <Route path="/admin/stock" element={<StaffStock locale={locale} />} />
+          <Route path="/admin/pickup-calendar" element={<StaffCalendar key="pickup" locale={locale} role={profile.role} mode="pickup" />} />
+          <Route path="/admin/workshop-calendar" element={<StaffCalendar key="workshop" locale={locale} role={profile.role} mode="workshop" />} />
+          <Route path="/admin/users" element={profile.role === "admin" ? <StaffUsers locale={locale} email={profile.email} /> : <h1>{vi ? "Bạn không có quyền truy cập" : "Access denied"}</h1>} />
+          <Route path="/admin/revenue" element={profile.role === "admin" ? <StaffRevenue locale={locale} /> : <h1>{vi ? "Bạn không có quyền truy cập" : "Access denied"}</h1>} />
           <Route path="/admin/products" element={<ProductList locale={locale} />} />
           <Route path="/admin/products/:slug" element={<ProductEditor locale={locale} role={profile.role} />} />
           <Route path="*" element={<Navigate to="/admin/products" replace />} />
