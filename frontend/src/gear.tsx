@@ -8,6 +8,7 @@ import { Input } from "./components/ui/input";
 import { NativeSelect, NativeSelectOption } from "./components/ui/native-select";
 import { Viewer } from "./media";
 import { gearEntries } from "./shop-menu";
+import { AddToCart } from "./cart";
 
 const sections = {
   "riding-gear": ["accessory", "helmet", "wear", "electronics"],
@@ -145,6 +146,7 @@ export function GearPage({ locale, currency }: Display) {
           </fieldset>}
           {product.variants.length === 1 && !!Object.keys(variant.options).length && <p>{Object.values(variant.options).join(" · ")}</p>}
           <p role="status">{variant.available > 0 ? text.stock(variant.available) : text.soldOut}</p>
+          {variant.purchasable && <AddToCart key={variant.sku} sku={variant.sku} locale={locale} loose />}
         </> : <p role="status">{text.noVariants}</p>}
       </div>
     </article>

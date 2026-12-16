@@ -16,6 +16,7 @@ export default defineConfig({
   webServer: [
     {
       command: "bash e2e/start-api.sh",
+      env: { APP_ORIGIN: "http://127.0.0.1:18765" },
       url: "http://127.0.0.1:18080/api/health",
       timeout: 120_000,
       gracefulShutdown: { signal: "SIGTERM", timeout: 5000 },

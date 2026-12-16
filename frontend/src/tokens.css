@@ -256,12 +256,23 @@ button:disabled { cursor: default; box-shadow: none; color: var(--muted); backgr
 .variants legend { margin-bottom: .4rem; }
 .price, .admin-stock { font-variant-numeric: tabular-nums; }
 .purchase p { margin: .65rem 0 0; }
+.cart-trigger .cart-trigger-icon { display: none; }
+.cart-tray[role="dialog"] { width: min(100%, 26rem); max-width: none; height: 100dvh; overflow: hidden; }
+.cart-tray-items { overflow-y: auto; padding-inline: 1rem; }
+.cart-tray [data-slot="sheet-header"] > button, .cart-tray [data-slot="sheet-footer"] > a { align-self: start; }
+.cart-page { max-width: 52rem; margin-inline: auto; }
+.cart-lines { display: grid; gap: .75rem; list-style: none; padding: 0; }
+.cart-lines .card { overflow-wrap: anywhere; }
+.cart-lines h2 { margin-top: 0; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 @media (prefers-reduced-motion: no-preference) {
   .hero-stage .poster { animation: reveal-poster .4s ease-out; }
   @keyframes reveal-poster { from { opacity: .65; } }
 }
 @media (max-width: 700px) {
+  .settings .cart-trigger { min-width: 2.5rem; padding-inline: .45rem; }
+  .cart-trigger .cart-trigger-icon { display: block; }
+  .cart-trigger-label { display: none; }
   .hero, .detail { grid-template-columns: minmax(0, 1fr); }
   .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .catalogue-desktop-filters { display: none; }

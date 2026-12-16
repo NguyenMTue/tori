@@ -1,5 +1,5 @@
 import { Menu } from "@base-ui/react/menu";
-import { StrictMode, useCallback, useEffect, useId, useState } from "react";
+import { StrictMode, useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Link, Route, Routes, useMatch, useLocation, useParams, useSearchParams } from "react-router";
 
@@ -13,6 +13,7 @@ import { BrandLink } from "./bird-mark";
 import { SiteFooter } from "./site-footer";
 import { ComingSoon, ShopMenu, comingSoon, entries, gearEntries } from "./shop-menu";
 import { GearCatalogue, GearPage } from "./gear";
+import { AddToCart, CartPage, CartProvider, CartTray } from "./cart";
 import { useTheme } from "./use-theme";
 import { RideBench } from "./ride-bench";
 import { Button } from "./components/ui/button";
@@ -172,8 +173,6 @@ function BikePage({ locale, currency }: Display) {
   const vi = locale === "vi";
   const result = useResource(useCallback((signal) => getBike(slug, locale, signal), [slug, locale]));
   const [sku, setSku] = useState("");
-  const [purchaseSku, setPurchaseSku] = useState("");
-  const purchaseNote = useId();
   const { state } = useLocation();
   const angle = state?.angle === 1 ? 1 : 0;
   const pilot = pilotMedia(slug);
@@ -205,15 +204,7 @@ function BikePage({ locale, currency }: Display) {
             </Button>)}</div>
           </fieldset>
           <p role="status">{copy.stock(variant.available)}</p>
-          {variant.purchasable && <div className="purchase">
-            <Button className="w-full" aria-expanded={purchaseSku === variant.sku} aria-controls={purchaseNote}
-              onClick={() => setPurchaseSku(purchaseSku === variant.sku ? "" : variant.sku)}>
-              {vi ? "Mua xe" : "Buy bike"}
-            </Button>
-            <p id={purchaseNote} hidden={purchaseSku !== variant.sku}>
-              {vi ? "Tính năng mua trực tuyến chưa mở." : "Online purchasing is coming soon."}
-            </p>
-          </div>}
+          {variant.purchasable && <AddToCart key={variant.sku} sku={variant.sku} locale={locale} />}
         </>}
         <FitPrompt locale={locale}>{vi ? "Bạn cần giúp chọn cỡ xe?" : "Need help choosing a size?"}</FitPrompt>
       </div>
@@ -339,6 +330,7 @@ function App() {
             {copy.dark}
           </label>
           <BirdControls locale={locale} />
+          <CartTray locale={locale} currency={currency} />
           <div className="phone-menu">
             <Menu.Root>
               <Menu.Trigger aria-label={locale === "vi" ? "Mở menu" : "Open menu"}>☰</Menu.Trigger>
@@ -362,6 +354,7 @@ function App() {
           <Route path="/fit" element={<FitFinder locale={locale} />} />
           {gearEntries.map(([path, name]) => <Route key={path} path={path} element={<GearCatalogue key={path} section={path} title={name[locale]} locale={locale} currency={currency} />} />)}
           <Route path="/gear/:slug" element={<GearPage locale={locale} currency={currency} />} />
+          <Route path="/cart" element={<CartPage locale={locale} currency={currency} />} />
           {comingSoon.map(([path, name]) => <Route key={path} path={path} element={<ComingSoon title={name[locale]} locale={locale} />} />)}
           <Route path="*" element={<h1>{copy.unknown}</h1>} />
         </Routes>
@@ -376,6 +369,6 @@ if (!root) throw new Error("Missing app root");
 
 createRoot(root).render(
   <StrictMode>
-    <BrowserRouter><App /></BrowserRouter>
+    <BrowserRouter><CartProvider><App /></CartProvider></BrowserRouter>
   </StrictMode>,
 );

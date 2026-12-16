@@ -79,6 +79,59 @@ export const getGear = (kind: GearKind, locale: Locale, signal: AbortSignal, fil
 export const getGearDetail = (slug: string, locale: Locale, signal: AbortSignal) =>
   request<GearDetail>(`/products/${encodeURIComponent(slug)}`, locale, signal);
 
+export interface CartLine {
+  sku: string;
+  product_slug: string | null;
+  name_vi: string | null;
+  name_en: string | null;
+  options: Record<string, string>;
+  quantity: number;
+  unit_vnd: number | null;
+  unit_usd_minor: number | null;
+  includes_bike: boolean;
+  stock: { store_id: number; available: number }[];
+}
+
+export interface Cart {
+  checkout_id: string;
+  revision: number;
+  usd_rate: UsdRate | null;
+  lines: CartLine[];
+  services: { id: string; service: string; store_id: number; starts_at: string }[];
+}
+
+export class ShopApiError extends Error {
+  constructor(readonly status: number, readonly code?: string) {
+    super(code ?? `HTTP ${status}`);
+  }
+}
+
+export async function shopRequest<T>(path: string, method = "GET", body?: unknown, headers?: Record<string, string>): Promise<T> {
+  const response = await fetch(`/api${path}`, {
+    method,
+    credentials: "same-origin",
+    headers: { Accept: "application/json", ...(body === undefined ? {} : { "Content-Type": "application/json" }), ...headers },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (!response.ok) {
+    const error = await response.json().catch(() => null);
+    throw new ShopApiError(response.status, typeof error?.detail?.code === "string" ? error.detail.code : undefined);
+  }
+  return response.json() as Promise<T>;
+}
+
+export const getCart = () => shopRequest<Cart>("/cart");
+
+export function changeCartLine(revision: number, sku: string, quantity: number) {
+  const path = `/cart/lines/${encodeURIComponent(sku)}`;
+  return quantity === 0
+    ? shopRequest<Cart>(`${path}?revision=${revision}`, "DELETE")
+    : shopRequest<Cart>(path, "PUT", { revision, quantity });
+}
+
+export const removeCartService = (revision: number, id: string) =>
+  shopRequest<Cart>(`/cart/services/${encodeURIComponent(id)}`, "DELETE", { revision });
+
 export function formatPrice(minorUnits: number, locale: Locale, currency: Currency) {
   const units = currency === "USD" ? minorUnits / 100 : minorUnits;
   return new Intl.NumberFormat(locale === "vi" ? "vi-VN" : "en-US", {
