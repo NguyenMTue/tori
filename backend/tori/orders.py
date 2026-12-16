@@ -20,10 +20,12 @@ from tori.checkout import (
     QuoteRequest,
     QuoteView,
     active_checkout,
+    bind_fit,
     cart_view,
     check_revision,
     conflict,
     delivery_routes,
+    fit_snapshot,
     locked_cart,
     quote_rate,
     quote_view,
@@ -32,6 +34,7 @@ from tori.checkout import (
 )
 from tori.db import Database
 from tori.discounts import load_discounts
+from tori.hardware_fit import fit_pairs
 from tori.models import (
     Appointment,
     Booking,
@@ -405,17 +408,21 @@ def start_order(
         )
     )
     lock_variants(db, variant_ids)
+    pairs = fit_pairs(
+        db,
+        {
+            service.fit_pin
+            for service in offered.services
+            if service.fit_pin is not None
+        },
+        variant_ids,
+    )
     inventory = lock_inventory(db, variant_ids)
     slot = (
         db.get(PickupSlot, terms.pickup_slot_id, with_for_update=True)
         if terms.pickup_slot_id is not None
         else None
     )
-    if any(
-        service.fit_pin is not None and not pinned_fit_valid(db, service.fit_pin)
-        for service in offered.services
-    ):
-        raise conflict("workshop_fit_unavailable", revision=cart.revision)
     days = lock_days(
         db,
         {day_key(service.store_id, service.starts_at) for service in offered.services},
@@ -426,6 +433,7 @@ def start_order(
         raise conflict("quote_expired", revision=cart.revision)
     rate = quote_rate(db, terms.locale, now)
     services = service_offers(db, current, terms, rate)
+    bind_fit(current, services, pairs)
     if not fits(db, days, services, now):
         raise conflict("workshop_unavailable", revision=cart.revision)
     latest = quote_view(terms, current, rate, routes, bands, discounts, now, services)
@@ -436,6 +444,7 @@ def start_order(
     if (
         offered.model_dump(exclude=omit) != latest.model_dump(exclude=omit)
         or frozen_lots != [item.lot_quantities() for item in latest.allocations]
+        or quote.snapshot.get("fit_pairs", {}) != fit_snapshot(services)
         or not same_cart(CartView.model_validate(quote.snapshot["cart"]), current)
     ):
         raise conflict("quote_changed", revision=cart.revision)
@@ -524,11 +533,24 @@ def start_order(
             select(OrderUnit, OrderLine.sku)
             .join(OrderLine)
             .where(OrderLine.order_id == order.id)
+            .order_by(OrderUnit.ordinal)
         ):
             units_by_sku.setdefault(sku, []).append(unit)
+        claimed_units: set[UUID] = set()
+        variant_by_sku = {item.sku: item.variant_id for item in current.lines}
         for booking, service in zip(bookings, services, strict=True):
             for sku in service.goods_skus:
                 units = units_by_sku.get(sku, [])
+                if service._fit_pair is not None:
+                    lot = service._fit_pair.units[variant_by_sku[sku]]
+                    units = [
+                        unit
+                        for unit in units
+                        if unit.lot == lot
+                        and unit.id not in claimed_units
+                        and goods_ready(unit, booking.store_id)
+                    ][:1]
+                    claimed_units.update(unit.id for unit in units)
                 if not units or any(
                     not goods_ready(unit, booking.store_id) for unit in units
                 ):
@@ -684,12 +706,13 @@ def lock_reservations(
             .with_for_update()
         )
     )
-    linked: list[tuple[BookingUnit, OrderUnit]] = []
+    linked: list[tuple[BookingUnit, OrderUnit, int]] = []
     if verify_route and bookings:
         linked = list(
             db.execute(
-                select(BookingUnit, OrderUnit)
-                .join(OrderUnit)
+                select(BookingUnit, OrderUnit, OrderLine.variant_id)
+                .join_from(BookingUnit, OrderUnit, BookingUnit.unit_id == OrderUnit.id)
+                .join_from(OrderUnit, OrderLine, OrderUnit.line_id == OrderLine.id)
                 .where(BookingUnit.booking_id.in_([booking.id for booking in bookings]))
                 .order_by(OrderUnit.id, BookingUnit.booking_id)
                 .with_for_update(of=(BookingUnit, OrderUnit))
@@ -709,13 +732,28 @@ def lock_reservations(
         )
     book_by_id = {booking.id: booking for booking in bookings}
     workshop_ready = all(
-        goods_ready(unit, book_by_id[link.booking_id].store_id) for link, unit in linked
+        goods_ready(unit, book_by_id[link.booking_id].store_id)
+        for link, unit, _ in linked
     )
     variant_ids = {line.variant_id for line in lines}
     lock_variants(db, variant_ids)
     if verify_route:
+        pairs = fit_pairs(
+            db,
+            {booking.fit_pin for booking in bookings if booking.fit_pin is not None},
+            variant_ids,
+        )
         workshop_ready = workshop_ready and all(
-            booking.fit_pin is None or pinned_fit_valid(db, booking.fit_pin)
+            booking.fit_pin is None
+            or pinned_fit_valid(
+                booking,
+                pairs.get(booking.fit_pin),
+                [
+                    (variant, unit)
+                    for link, unit, variant in linked
+                    if link.booking_id == booking.id
+                ],
+            )
             for booking in bookings
         )
     inventory = lock_inventory(db, variant_ids)

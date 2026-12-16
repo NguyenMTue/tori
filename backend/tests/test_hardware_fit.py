@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from tori.db import database_engine
 from tori.demo import seed_demo
 from tori.main import app
-from tori.models import HardwareFitEvidence, Variant
+from tori.models import HardwareFitEvidence, Inventory, Store, Variant
 
 
 @pytest.mark.skipif(
@@ -41,6 +41,20 @@ def test_fit_requires_current_interface_and_installation_evidence(
             select(Variant).where(Variant.sku == request["attachment_sku"])
         )
         assert host is not None and attachment is not None
+        assert result() == ("unknown", "exact_stock_lots_required")
+        request.update(host_lot="measured-host", attachment_lot="measured-attachment")
+        assert result() == ("unknown", "exact_stock_lots_required")
+        store = db.scalar(select(Store.id).order_by(Store.id).limit(1))
+        assert store is not None
+        db.add_all(
+            Inventory(store_id=store, variant_id=variant, lot=lot, on_hand=1)
+            for variant, lot in (
+                (host.id, request["host_lot"]),
+                (attachment.id, request["attachment_lot"]),
+                (attachment.id, "replacement"),
+            )
+        )
+        db.commit()
         assert result() == ("unknown", "no_evidence_for_current_revisions")
         source: dict[str, JsonValue] = {
             "kind": "measurement",
@@ -67,10 +81,19 @@ def test_fit_requires_current_interface_and_installation_evidence(
         db.add(row)
         db.commit()
         try:
+            assert result() == ("unknown", "no_evidence_for_current_revisions")
+            row.host_lot = request["host_lot"]
+            row.attachment_lot = request["attachment_lot"]
+            db.commit()
             assert result() == ("unknown", "installation_clearance_unverified")
             row.evidence = {**row.evidence, "installation_source": source}
             db.commit()
             assert result() == ("fits", "interface_and_installation_verified")
+            request["attachment_lot"] = "replacement"
+            assert result() == ("unknown", "no_evidence_for_current_revisions")
+            request["attachment_lot"] = "unverified"
+            assert result() == ("unknown", "exact_stock_lots_required")
+            request["attachment_lot"] = "measured-attachment"
             row.evidence = {**row.evidence, "curated_conflict": "Blocks brake cable"}
             db.commit()
             assert result() == ("does_not_fit", "Blocks brake cable")

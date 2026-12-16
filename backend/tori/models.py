@@ -806,12 +806,23 @@ class ShippingWeightBand(Base):
 
 class HardwareFitEvidence(Base):
     __tablename__ = "hardware_fit_evidence"
+    __table_args__ = (
+        CheckConstraint(
+            "(host_lot IS NULL AND attachment_lot IS NULL) OR "
+            "(host_lot IS NOT NULL AND attachment_lot IS NOT NULL AND "
+            "btrim(host_lot) NOT IN ('', 'unverified') AND "
+            "btrim(attachment_lot) NOT IN ('', 'unverified'))",
+            name="lots",
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     host_variant_id: Mapped[int] = mapped_column(ForeignKey("variants.id"), index=True)
     attachment_variant_id: Mapped[int] = mapped_column(ForeignKey("variants.id"))
     host_revision: Mapped[int]
     attachment_revision: Mapped[int]
+    host_lot: Mapped[str | None] = mapped_column(Text)
+    attachment_lot: Mapped[str | None] = mapped_column(Text)
     interface: Mapped[str] = mapped_column(Text)
     evidence: Mapped[dict[str, JsonValue]] = mapped_column(JSONB)
     withdrawn_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

@@ -3,11 +3,12 @@ from datetime import date, datetime, timedelta
 from itertools import pairwise
 from uuid import UUID, uuid4
 
-from pydantic import AwareDatetime, BaseModel, Field
+from pydantic import AwareDatetime, BaseModel, Field, PrivateAttr
 from sqlalchemy import func, select, tuple_
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
+from tori.hardware_fit import FitPair
 from tori.models import (
     Appointment,
     Booking,
@@ -86,11 +87,21 @@ class ServiceOffer(CartServiceView):
     no_show_fee_minor: int
     no_show_refund_minor: int
     fitted_return_terms: FittedReturnTerms | None = None
+    _fit_pair: FitPair | None = PrivateAttr(default=None)
 
 
-def pinned_fit_valid(db: Session, pin: str | None) -> bool:
-    # A client-supplied pin is not evidence. Require a trusted lot-scoped rule.
-    return False
+def pinned_fit_valid(
+    booking: Booking, pair: FitPair | None, units: list[tuple[int, OrderUnit]]
+) -> bool:
+    if booking.fit_pin is None:
+        return False
+    return (
+        pair is not None
+        and booking.policy.get("fit_pair") == pair.model_dump(mode="json")
+        and len(units) == 2
+        and {variant: unit.lot for variant, unit in units} == pair.units
+        and all(goods_ready(unit, booking.store_id) for _, unit in units)
+    )
 
 
 def goods_ready(unit: OrderUnit, store_id: int) -> bool:
@@ -229,6 +240,11 @@ def reserve(
                 "no_show_grace_minutes": 15,
                 "no_show_percent": 30,
                 "customer_move_hours": 24,
+                **(
+                    {"fit_pair": offer._fit_pair.model_dump(mode="json")}
+                    if offer._fit_pair is not None
+                    else {}
+                ),
                 **(
                     {"fitted_return_terms": offer.fitted_return_terms.model_dump()}
                     if offer.fitted_return_terms is not None

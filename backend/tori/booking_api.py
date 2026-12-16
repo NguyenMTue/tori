@@ -20,10 +20,12 @@ from tori.fulfilment import (
     staff_order,
     staff_user,
 )
+from tori.hardware_fit import fit_pairs
 from tori.models import (
     Appointment,
     Booking,
     BookingUnit,
+    OrderLine,
     OrderUnit,
     PickupSlot,
     Refund,
@@ -32,6 +34,7 @@ from tori.models import (
     Store,
     WorkshopDay,
 )
+from tori.orders import lock_variants
 from tori.rates import database_time, local_time
 from tori.workshop import (
     FittedReturnTerms,
@@ -302,6 +305,31 @@ def change_booking(
         keys = {(booking.store_id, booking.day)}
         if data.starts_at is not None:
             keys.add(day_key(booking.store_id, data.starts_at))
+        fit_valid = False
+        if booking.fit_pin is not None and action in (
+            "reschedule",
+            "check-in",
+            "complete",
+        ):
+            variants = dict(
+                db.execute(
+                    select(OrderLine.id, OrderLine.variant_id).where(
+                        OrderLine.id.in_(unit.line_id for _, unit in links)
+                    )
+                )
+                .tuples()
+                .all()
+            )
+            variant_ids = set(variants.values())
+            lock_variants(db, variant_ids)
+            pairs = fit_pairs(db, {booking.fit_pin}, variant_ids)
+            fit_valid = pinned_fit_valid(
+                booking,
+                pairs.get(booking.fit_pin),
+                [(variants[unit.line_id], unit) for _, unit in links],
+            )
+            if not fit_valid:
+                raise conflict("workshop_fit_unavailable")
         slot = None
         if links and action == "reschedule":
             appointment = db.get(Appointment, order.id, with_for_update=True)
@@ -319,10 +347,6 @@ def change_booking(
                 .limit(1)
             ):
                 raise conflict("workshop_goods_unavailable")
-            if booking.fit_pin is not None and not pinned_fit_valid(
-                db, booking.fit_pin
-            ):
-                raise conflict("workshop_fit_unavailable")
         days = lock_days(db, keys)
         now = database_time(db)
         entitlement = 0
@@ -358,7 +382,7 @@ def change_booking(
             fitted = set(data.fitted_unit_ids)
             if not fitted.issubset({unit.id for _, unit in links}):
                 raise conflict("fitted_units_not_in_booking")
-            if fitted and not pinned_fit_valid(db, booking.fit_pin):
+            if fitted and not fit_valid:
                 raise conflict("workshop_fit_unavailable")
             for link, unit in links:
                 link.fitted = unit.id in fitted

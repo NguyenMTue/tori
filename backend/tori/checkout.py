@@ -1,4 +1,5 @@
 import secrets
+from collections import Counter
 from datetime import date, datetime, timedelta
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
@@ -18,6 +19,7 @@ from tori.discounts import (
     load_discounts,
     normalize_code,
 )
+from tori.hardware_fit import FitPair, fit_pairs
 from tori.models import (
     Cart,
     CartLine,
@@ -51,7 +53,6 @@ from tori.workshop import (
     load_days,
     no_show_fee,
     on_grid,
-    pinned_fit_valid,
     services_by_code,
     slot_available,
 )
@@ -577,11 +578,13 @@ def project_checkout(
     rate = quote_rate(db, data.locale, now)
     services = service_offers(db, snapshot, data, rate)
     keys = {day_key(service.store_id, service.starts_at) for service in services}
-    if any(
-        service.fit_pin is not None and not pinned_fit_valid(db, service.fit_pin)
-        for service in services
-    ):
-        raise conflict("workshop_fit_unavailable", revision=cart.revision)
+    bind_fit(
+        cart=snapshot,
+        services=services,
+        pairs=fit_pairs(
+            db, {service.fit_pin for service in services if service.fit_pin is not None}
+        ),
+    )
     if services and not fits(db, load_days(db, keys), services, now):
         raise conflict("workshop_unavailable", revision=cart.revision)
     offer = quote_view(
@@ -678,6 +681,7 @@ def create_quote(
             "cart": snapshot.model_dump(mode="json"),
             "quote": view.model_dump(mode="json"),
             "stock_lots": [item.lot_quantities() for item in offer.allocations],
+            "fit_pairs": fit_snapshot(offer.services),
             "slot_window": [slot.starts_at.isoformat(), slot.ends_at.isoformat()]
             if slot
             else None,
@@ -792,6 +796,29 @@ def service_offers(
     return offers
 
 
+def bind_fit(
+    cart: CartView, services: list[ServiceOffer], pairs: dict[str, FitPair]
+) -> None:
+    variants = {line.sku: line.variant_id for line in cart.lines}
+    for service in services:
+        if service.fit_pin is None:
+            continue
+        pair = pairs.get(service.fit_pin)
+        if pair is None or pair.units.keys() != {
+            variants.get(sku) for sku in service.goods_skus
+        }:
+            raise conflict("workshop_fit_unavailable", revision=cart.revision)
+        service._fit_pair = pair
+
+
+def fit_snapshot(services: list[ServiceOffer]) -> dict[str, dict[str, object]]:
+    return {
+        str(service.id): service._fit_pair.model_dump(mode="json")
+        for service in services
+        if service._fit_pair is not None
+    }
+
+
 def quote_view(
     data: QuoteRequest,
     cart: CartView,
@@ -836,7 +863,20 @@ def quote_view(
             ):
                 preferred_stores = [store_id]
                 break
-    allocations = []
+    allocations: list[Allocation] = []
+    fitted: Counter[tuple[int, int, str]] = Counter()
+    for service in services:
+        if service._fit_pair is None:
+            continue
+        if data.pickup_store_id not in (None, service.store_id) or (
+            preferred_stores is not None
+            and service.store_id not in {route.store_id for route in routes}
+        ):
+            raise conflict("workshop_goods_unavailable", revision=cart.revision)
+        fitted.update(
+            (variant, service.store_id, lot)
+            for variant, lot in service._fit_pair.units.items()
+        )
     gross_vnd = 0
     for item in cart.lines:
         if item.unit_vnd is None:
@@ -844,6 +884,35 @@ def quote_view(
         gross_vnd += item.quantity * item.unit_vnd
         remaining = item.quantity
         unit_minor = charge_minor(item.unit_vnd, rate)
+        selected: dict[int, Allocation] = {}
+        for (variant, store, lot), count in fitted.items():
+            if variant != item.variant_id:
+                continue
+            available = next(
+                (
+                    stock._lots.get(lot, 0)
+                    for stock in item.stock
+                    if stock.store_id == store
+                ),
+                0,
+            )
+            if count > min(remaining, available):
+                raise conflict(
+                    "workshop_goods_unavailable", sku=item.sku, revision=cart.revision
+                )
+            allocation = selected.setdefault(
+                store,
+                Allocation(
+                    sku=item.sku,
+                    store_id=store,
+                    quantity=0,
+                    unit_minor=unit_minor,
+                    variant_id=item.variant_id,
+                ),
+            )
+            allocation.quantity += count
+            allocation._lots[lot] = count
+            remaining -= count
         if preferred_stores is None:
             rows = sorted(
                 item.stock,
@@ -860,26 +929,30 @@ def quote_view(
                 if store in stock_by_store
             ]
         for stock in rows:
-            quantity = min(remaining, stock.available)
-            if quantity:
-                allocation = Allocation(
-                    sku=item.sku,
-                    store_id=stock.store_id,
-                    quantity=quantity,
-                    unit_minor=unit_minor,
-                    variant_id=item.variant_id,
+            for lot, available in stock._lots.items():
+                count = min(
+                    available - fitted[item.variant_id, stock.store_id, lot], remaining
                 )
-                unassigned = quantity
-                for lot, available in stock._lots.items():
-                    count = min(available, unassigned)
-                    if count:
-                        allocation._lots[lot] = count
-                        unassigned -= count
-                allocations.append(allocation)
-                remaining -= quantity
+                if count:
+                    allocation = selected.setdefault(
+                        stock.store_id,
+                        Allocation(
+                            sku=item.sku,
+                            store_id=stock.store_id,
+                            quantity=0,
+                            unit_minor=unit_minor,
+                            variant_id=item.variant_id,
+                        ),
+                    )
+                    allocation._lots[lot] = allocation._lots.get(lot, 0) + count
+                    allocation.quantity += count
+                    remaining -= count
+        allocations.extend(selected.values())
         if remaining:
             raise conflict("stock_unavailable", sku=item.sku, revision=cart.revision)
     for service in services:
+        if service._fit_pair is not None:
+            continue
         for sku in service.goods_skus:
             matching = [line for line in allocations if line.sku == sku]
             if (

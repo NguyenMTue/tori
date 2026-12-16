@@ -35,6 +35,7 @@ from tori.models import (
     DiscountPolicy,
     EventInbox,
     ExchangeRate,
+    HardwareFitEvidence,
     Hold,
     HoldLine,
     Inventory,
@@ -2043,13 +2044,16 @@ def test_cancelled_transfer_credits_destination_only_after_receipt(
     checkout_data: tuple[TestClient, str, list[int]],
 ) -> None:
     client, sku, stores = checkout_data
+    pin, host_sku = measured_fit(sku, stores[0])
     engine = database_engine()
     with Session(engine) as db, db.begin():
         variant_id = db.scalar(select(Variant.id).where(Variant.sku == sku))
         assert variant_id is not None
-        source = db.get(Inventory, (stores[1], variant_id, "unverified"))
-        assert source is not None
-        source.lot = "older-lot"
+        measured = db.get(Inventory, (stores[0], variant_id, "tested-attachment"))
+        replacement = db.get(Inventory, (stores[0], variant_id, "replacement"))
+        assert measured is not None and replacement is not None
+        measured.store_id = stores[1]
+        db.delete(replacement)
     body = pay_request(client, sku, 2, pickup_store_id=stores[0])
     paid = client.post(
         "/api/orders", headers={**headers, "Idempotency-Key": "transfer"}, json=body
@@ -2077,8 +2081,19 @@ def test_cancelled_transfer_credits_destination_only_after_receipt(
             "restored",
             "awaiting_receipt",
         }
+        with TestClient(app, base_url=origin) as buyer:
+            _, quote, _ = quote_mixed_workshop(
+                (buyer, sku, stores), pin=pin, host_sku=host_sku
+            )
+            assert quote.status_code == 409, quote.text
+            assert quote.json()["detail"]["code"] == "workshop_goods_unavailable"
         for _ in range(2):
             assert admin.post(f"{action}/receive", headers=headers).status_code == 200
+    with TestClient(app, base_url=origin) as buyer:
+        _, quote, _ = quote_mixed_workshop(
+            (buyer, sku, stores), pin=pin, host_sku=host_sku
+        )
+        assert quote.status_code == 201, quote.text
     detail = client.get(path).json()
     assert not detail["can_book"]
     assert {row["disposition"] for row in detail["units"]} == {"restored"}
@@ -2090,9 +2105,10 @@ def test_cancelled_transfer_credits_destination_only_after_receipt(
             .order_by(Inventory.store_id, Inventory.lot)
         ).all()
         assert [(row.store_id, row.lot, row.on_hand) for row in stocks] == [
-            (stores[0], "older-lot", 1),
+            (stores[0], "tested-attachment", 1),
             (stores[0], "unverified", 1),
-            (stores[1], "older-lot", 0),
+            (stores[1], "tested-attachment", 0),
+            (stores[1], "unverified", 1),
         ]
         assert (
             db.scalar(
@@ -2346,8 +2362,76 @@ def test_service_only_checkout_races_for_last_workshop_capacity(
             assert sorted(result.result(timeout=10) for result in results) == [201, 409]
 
 
+def measured_fit(sku: str, store: int) -> tuple[str, str]:
+    host_sku = uuid4().hex
+    with Session(database_engine()) as db, db.begin():
+        attachment = db.scalar(select(Variant).where(Variant.sku == sku))
+        assert attachment is not None
+        product = Product(
+            slug=host_sku, category="city", kind="part", lifecycle="active"
+        )
+        db.add(product)
+        db.flush()
+        host = Variant(
+            product_id=product.id, options={}, sku=host_sku, price_vnd=100_000
+        )
+        db.add(host)
+        db.flush()
+        db.add_all(
+            [
+                Inventory(
+                    store_id=store, variant_id=host.id, lot="tested-host", on_hand=2
+                ),
+                Inventory(
+                    store_id=store,
+                    variant_id=attachment.id,
+                    lot="tested-attachment",
+                    on_hand=1,
+                ),
+                Inventory(
+                    store_id=store,
+                    variant_id=attachment.id,
+                    lot="replacement",
+                    on_hand=3,
+                ),
+            ]
+        )
+        source = {
+            "kind": "measurement",
+            "reference": "Workshop fixture",
+            "recorded_on": "2026-12-15",
+        }
+        evidence = HardwareFitEvidence(
+            host_variant_id=host.id,
+            attachment_variant_id=attachment.id,
+            host_revision=host.revision,
+            attachment_revision=attachment.revision,
+            host_lot="tested-host",
+            attachment_lot="tested-attachment",
+            interface="handlebar_clamp",
+            evidence={
+                "dimensions": {
+                    "kind": "clamp",
+                    "diameter": {"value": "25.4", "unit": "mm"},
+                    "minimum": {"value": "25.4", "unit": "mm"},
+                    "maximum": {"value": "31.8", "unit": "mm"},
+                },
+                "host_source": source,
+                "attachment_source": source,
+                "installation_source": source,
+            },
+        )
+        db.add(evidence)
+        db.flush()
+        return str(evidence.id), host_sku
+
+
 def quote_mixed_workshop(
-    checkout_data: tuple[TestClient, str, list[int]], *, pin: str | None = None
+    checkout_data: tuple[TestClient, str, list[int]],
+    *,
+    pin: str | None = None,
+    host_sku: str | None = None,
+    quantity: int = 1,
 ) -> tuple[dict[str, Any], HTTPResponse, datetime]:
     client, sku, stores = checkout_data
     with Session(database_engine()) as db, db.begin():
@@ -2372,8 +2456,14 @@ def quote_mixed_workshop(
     cart = client.put(
         f"/api/cart/lines/{sku}",
         headers=headers,
-        json={"revision": cart["revision"], "quantity": 1},
+        json={"revision": cart["revision"], "quantity": quantity},
     ).json()
+    if host_sku is not None:
+        cart = client.put(
+            f"/api/cart/lines/{host_sku}",
+            headers=headers,
+            json={"revision": cart["revision"], "quantity": 1},
+        ).json()
     edited = client.post(
         "/api/cart/services",
         headers=headers,
@@ -2382,7 +2472,7 @@ def quote_mixed_workshop(
             "service": "quick-check",
             "store_id": stores[0],
             "starts_at": start.isoformat(),
-            "goods_skus": [sku],
+            "goods_skus": [sku, host_sku] if host_sku is not None else [sku],
             "fit_pin": pin,
         },
     )
@@ -2436,9 +2526,10 @@ def pay_mixed_workshop(
     *,
     accessory: bool = False,
     pin: str | None = None,
+    host_sku: str | None = None,
 ) -> tuple[UUID, datetime, int]:
     client, _, _ = checkout_data
-    cart, quote, start = quote_mixed_workshop(checkout_data, pin=pin)
+    cart, quote, start = quote_mixed_workshop(checkout_data, pin=pin, host_sku=host_sku)
     assert quote.status_code == 201, quote.text
     body = {
         "checkout_id": cart["checkout_id"],
@@ -2463,23 +2554,118 @@ def pay_mixed_workshop(
     return order_id, start, int(quote.json()["total_minor"])
 
 
+def test_fitted_buyers_race_for_last_compatible_lot(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    first, sku, stores = checkout_data
+    pin, host_sku = measured_fit(sku, stores[0])
+    both = Barrier(2)
+
+    def pay(client: TestClient, body: dict[str, Any]) -> HTTPResponse:
+        both.wait(timeout=5)
+        response: HTTPResponse = client.post(
+            "/api/orders",
+            headers={**headers, "Idempotency-Key": uuid4().hex},
+            json=body,
+        )
+        return response
+
+    with (
+        TestClient(app, base_url=origin) as second,
+        ThreadPoolExecutor(max_workers=2) as pool,
+    ):
+        requests = []
+        for client in (first, second):
+            cart, quote, _ = quote_mixed_workshop(
+                (client, sku, stores), pin=pin, host_sku=host_sku
+            )
+            assert quote.status_code == 201, quote.text
+            requests.append(
+                (
+                    client,
+                    {
+                        "checkout_id": cart["checkout_id"],
+                        "revision": cart["revision"],
+                        "quote_id": quote.json()["quote_id"],
+                        "email": "service@example.test",
+                        "name": "Buyer",
+                        "phone": "000123",
+                    },
+                )
+            )
+        results = [pool.submit(pay, client, body) for client, body in requests]
+        winner, loser = sorted(
+            (result.result(timeout=10) for result in results),
+            key=lambda response: response.status_code,
+        )
+        assert winner.status_code == 201, winner.text
+        assert loser.status_code == 409, loser.text
+        assert loser.json()["detail"]["code"] == "workshop_goods_unavailable"
+
+    with TestClient(app, base_url=origin) as buyer:
+        loose_body = pay_request(
+            buyer,
+            sku,
+            1,
+            pickup_store_id=stores[0],
+            pickup_slot_id=pickup_slot(stores[0]),
+        )
+        loose = buyer.post(
+            "/api/orders",
+            headers={**headers, "Idempotency-Key": uuid4().hex},
+            json=loose_body,
+        )
+        assert loose.status_code == 201, loose.text
+    with Session(database_engine()) as db:
+        lots = dict(
+            db.execute(
+                select(OrderLine.order_id, OrderUnit.lot)
+                .join(OrderUnit, OrderUnit.line_id == OrderLine.id)
+                .where(OrderLine.sku == sku)
+            )
+            .tuples()
+            .all()
+        )
+        assert lots == {
+            UUID(winner.json()["order_id"]): "tested-attachment",
+            UUID(loose.json()["order_id"]): "replacement",
+        }
+
+
 @pytest.mark.parametrize(
-    "scenario", ["valid", "withdrawn", "equal", "expired", "goods_missing"]
+    "scenario",
+    ["valid", "withdrawn", "stale", "mismatched", "equal", "expired", "goods_missing"],
 )
 def test_mixed_capture_rechecks_workshop_requirements(
     checkout_data: tuple[TestClient, str, list[int]],
     monkeypatch: pytest.MonkeyPatch,
     scenario: str,
 ) -> None:
-    with monkeypatch.context() as before_capture:
+    _, sku, stores = checkout_data
+    pin, host_sku = measured_fit(sku, stores[0])
+    order_id, start, amount = pay_mixed_workshop(
+        checkout_data, pin=pin, host_sku=host_sku
+    )
+    with Session(database_engine()) as db, db.begin():
+        evidence = db.get(HardwareFitEvidence, int(pin))
+        assert evidence is not None
         if scenario == "withdrawn":
-            before_capture.setattr(
-                "tori.checkout.pinned_fit_valid", lambda db, pin: True
+            evidence.withdrawn_at = database_time(db)
+        if scenario == "stale":
+            variant = db.get(Variant, evidence.attachment_variant_id)
+            assert variant is not None
+            variant.revision += 1
+        if scenario == "mismatched":
+            unit = db.scalar(
+                select(OrderUnit)
+                .join(OrderLine)
+                .where(
+                    OrderLine.order_id == order_id,
+                    OrderLine.sku == sku,
+                )
             )
-            before_capture.setattr("tori.orders.pinned_fit_valid", lambda db, pin: True)
-        order_id, start, amount = pay_mixed_workshop(
-            checkout_data, pin="fixture-fit" if scenario == "withdrawn" else None
-        )
+            assert unit is not None
+            unit.lot = "replacement"
     if scenario == "equal":
         monkeypatch.setattr("tori.orders.database_time", lambda db: start)
     if scenario == "expired":
@@ -2797,20 +2983,16 @@ def test_return_uses_recorded_fitting(
     recorded_fitted: bool,
     issue: str,
     expected: int,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    client, sku, _ = checkout_data
+    client, sku, stores = checkout_data
     with Session(database_engine()) as db:
         kind = db.scalar(select(Product.kind).where(Product.slug == sku))
-    if recorded_fitted:
-        for module in ("checkout", "orders", "booking_api"):
-            monkeypatch.setattr(
-                f"tori.{module}.pinned_fit_valid", lambda db, pin: pin == "fixture-fit"
-            )
+    pin, host_sku = measured_fit(sku, stores[0]) if recorded_fitted else (None, None)
     order_id, _, amount = pay_mixed_workshop(
         checkout_data,
         accessory=kind == "accessory",
-        pin="fixture-fit" if recorded_fitted else None,
+        pin=pin,
+        host_sku=host_sku,
     )
     with Session(database_engine()) as db, db.begin():
         assert decide_capture(db, order_id, uuid4().hex, amount, "VND") == "sale"
@@ -2819,7 +3001,17 @@ def test_return_uses_recorded_fitting(
         booking_id = booking.id
     path = f"/api/orders/{order_id}"
     staff_path = f"/api/admin/bookings/{booking_id}"
-    unit_id = client.get(path).json()["units"][0]["id"]
+    with Session(database_engine()) as db:
+        unit_id = str(
+            db.scalar(
+                select(OrderUnit.id)
+                .join(OrderLine)
+                .where(
+                    OrderLine.order_id == order_id,
+                    OrderLine.sku == sku,
+                )
+            )
+        )
     with TestClient(app, base_url=origin, client=(uuid4().hex, 50000)) as admin:
         staff_login(admin, None)
         booking_data = client.get(f"/api/bookings/{booking_id}").json()
