@@ -477,7 +477,9 @@ def update_claim(
             )
             amount = refund.amount_minor if refund else 0
             if claim.condition == "saleable":
-                restore_stock(db, order, operation, [(unit, variant, store)])
+                restore_stock(
+                    db, order, operation, [(unit, variant, store)], inspected=True
+                )
             else:
                 unit.disposition = "quarantined"
         claim.status = next_status

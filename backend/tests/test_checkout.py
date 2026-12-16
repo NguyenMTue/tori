@@ -3835,6 +3835,95 @@ def test_return_uses_recorded_fitting(
         assert claim.json()["detail"]["code"] == "fitted_change_of_mind_unavailable"
 
 
+def test_cancelling_completed_fit_withholds_mounted_pair_before_withdrawal(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    buyer, sku, stores = checkout_data
+    pin, host_sku = measured_fit(sku, stores[0])
+    engine = database_engine()
+    with Session(engine) as db, db.begin():
+        evidence = db.get(HardwareFitEvidence, int(pin))
+        assert evidence is not None
+        host_stock = (stores[0], evidence.host_variant_id, evidence.host_lot)
+        host = db.get(Inventory, host_stock)
+        assert host is not None
+        host.on_hand = 1
+    order_id, _, amount = pay_mixed_workshop(
+        checkout_data, pin=pin, host_sku=host_sku, quantity=2
+    )
+    path = f"/api/orders/{order_id}"
+    with Session(engine) as db, db.begin():
+        assert decide_capture(db, order_id, uuid4().hex, amount, "VND") == "sale"
+        booking = db.scalar(select(Booking).where(Booking.order_id == order_id))
+        assert booking is not None
+        booking_id = booking.id
+    booking_path = f"/api/admin/bookings/{booking_id}"
+    booking_data = buyer.get(f"/api/bookings/{booking_id}").json()
+    pair = set(booking_data["unit_ids"])
+    with (
+        TestClient(app, base_url=origin, client=(uuid4().hex, 50000)) as admin,
+        TestClient(app, base_url=origin, client=(uuid4().hex, 50000)) as loose,
+    ):
+        staff_login(admin, None)
+        checked_in = admin.post(
+            f"{booking_path}/check-in",
+            headers=headers,
+            json={"revision": booking_data["revision"]},
+        )
+        assert checked_in.status_code == 200, checked_in.text
+        completed = admin.post(
+            f"{booking_path}/complete",
+            headers=headers,
+            json={
+                "revision": checked_in.json()["revision"],
+                "fitted_unit_ids": sorted(pair),
+            },
+        )
+        assert completed.status_code == 200, completed.text
+        cancel_headers = {**headers, "Idempotency-Key": "cancel-mounted"}
+        cancel_body = {"revision": buyer.get(path).json()["revision"]}
+        cancelled = buyer.post(
+            f"{path}/cancel", headers=cancel_headers, json=cancel_body
+        )
+        assert cancelled.status_code == 200, cancelled.text
+        assert cancelled.json()["refund_minor"] == amount - booking_data["net_minor"]
+        assert (
+            buyer.post(
+                f"{path}/cancel", headers=cancel_headers, json=cancel_body
+            ).json()
+            == cancelled.json()
+        )
+
+        cart_revision = loose.get("/api/cart").json()["revision"]
+        for withdraw in (False, True):
+            if withdraw:
+                withdrawn = admin.post(
+                    f"/api/admin/fit-rules/{pin}/withdraw",
+                    headers=headers,
+                    json={"reason": "Unsafe fit"},
+                )
+                assert withdrawn.status_code == 200, withdrawn.text
+            attempted = loose.put(
+                f"/api/cart/lines/{host_sku}",
+                headers=headers,
+                json={"revision": cart_revision, "quantity": 1},
+            )
+            assert attempted.status_code == 409, attempted.text
+            assert attempted.json()["detail"]["code"] == "stock_unavailable"
+            with Session(engine) as db:
+                host = db.get(Inventory, host_stock)
+                assert host is not None and host.on_hand == 0
+
+    detail = buyer.get(path).json()
+    assert {row["id"]: row["disposition"] for row in detail["units"]} == {
+        row["id"]: "quarantined" if row["id"] in pair else "restored"
+        for row in detail["units"]
+    }
+    assert [row["amount_minor"] for row in detail["refunds"]] == [
+        cancelled.json()["refund_minor"]
+    ]
+
+
 @pytest.mark.parametrize("checkout_data", ["accessory"], indirect=True)
 @pytest.mark.parametrize(
     "outcome",

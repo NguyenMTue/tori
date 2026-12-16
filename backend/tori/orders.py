@@ -7,7 +7,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import Connection, Engine, String, and_, cast, func, or_, select
+from sqlalchemy import Connection, Engine, String, and_, cast, func, or_, select, true
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -186,7 +186,12 @@ def lock_units(db: Session, order: Order) -> list[tuple[OrderUnit, int]]:
 
 
 def restore_stock(
-    db: Session, order: Order, operation: str, items: list[tuple[OrderUnit, int, int]]
+    db: Session,
+    order: Order,
+    operation: str,
+    items: list[tuple[OrderUnit, int, int]],
+    *,
+    inspected: bool = False,
 ) -> None:
     if not items:
         return
@@ -203,7 +208,8 @@ def restore_stock(
             .where(
                 Booking.order_id == order.id,
                 BookingUnit.unit_id.in_({unit.id for unit, _, _ in items}),
-                HardwareFitEvidence.withdrawn_at.is_not(None),
+                # A stock inspection only permits restock before withdrawal.
+                HardwareFitEvidence.withdrawn_at.is_not(None) if inspected else true(),
                 Booking.id.in_(
                     select(BookingUnit.booking_id).where(BookingUnit.fitted)
                 ),
