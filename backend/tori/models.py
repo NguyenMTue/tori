@@ -909,3 +909,19 @@ class BookingUnit(Base):
         ForeignKey("order_units.id"), primary_key=True, index=True
     )
     fitted: Mapped[bool] = mapped_column(server_default=text("false"))
+
+
+class FitNotice(Base):
+    __tablename__ = "fit_notices"
+
+    booking_id: Mapped[UUID] = mapped_column(
+        ForeignKey("bookings.id"), primary_key=True
+    )
+    evidence_id: Mapped[int] = mapped_column(ForeignKey("hardware_fit_evidence.id"))
+    withdrawn_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    withdrawn_by: Mapped[UUID | None] = mapped_column(Uuid)
+    reason: Mapped[str] = mapped_column(Text)
+    resolution: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
+    staff_attestation: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB(none_as_null=True)
+    )

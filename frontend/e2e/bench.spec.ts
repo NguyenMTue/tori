@@ -31,13 +31,13 @@ for (const colorScheme of ["light", "dark"] as const) {
       await expect(page.getByRole("dialog")).toContainText("Chuông đồng");
     });
 
-    test("keeps the phone locale and menu inside the viewport", async ({ page, isMobile }) => {
-      await page.goto("/");
-      if (!isMobile) await expect(page.locator(".bird-toggle")).toBeVisible();
-      await page.setViewportSize({ width: 360, height: 844 });
-      await page.evaluate(() => document.fonts.ready);
-      const locale = page.locator(".site-header select");
-      for (const language of ["vi", "en"]) {
+    for (const language of ["vi", "en"]) {
+      test(`keeps the phone locale and menu inside the viewport in ${language}`, async ({ page, isMobile }) => {
+        await page.goto("/");
+        if (!isMobile) await expect(page.locator(".bird-toggle")).toBeVisible();
+        await page.setViewportSize({ width: 360, height: 844 });
+        await page.evaluate(() => document.fonts.ready);
+        const locale = page.locator(".site-header select");
         await locale.selectOption(language);
         const menu = page.getByRole("button", { name: language === "vi" ? "Mở menu" : "Open menu" });
         const localeSpace = await locale.evaluate((select: HTMLSelectElement) => {
@@ -65,8 +65,8 @@ for (const colorScheme of ["light", "dark"] as const) {
         expect(popup!.x).toBeGreaterThanOrEqual(0);
         expect(popup!.x + popup!.width).toBeLessThanOrEqual(360);
         await page.keyboard.press("Escape");
-      }
-    });
+      });
+    }
 
     test("keeps the headline clear during live accessory reveals", async ({ page }) => {
       let releaseFonts: () => void = () => {};
@@ -150,3 +150,76 @@ for (const colorScheme of ["light", "dark"] as const) {
     });
   });
 }
+
+test("keeps the light opening headline at 3:1 in rendered frames", async ({ page, isMobile }, testInfo) => {
+  test.skip(isMobile, "Phones start on the still without the opening animation");
+  test.setTimeout(90_000);
+  await page.emulateMedia({ colorScheme: "light" });
+  // Keep the poster visible while the test controls the CSS timeline.
+  await page.route("**/bench-scene-*.js", (route) => route.abort());
+  await page.clock.install();
+  await page.clock.pauseAt(Date.now() + 1000);
+  await page.goto("/");
+  const heading = page.locator("#bench-heading");
+  await expect(heading).toHaveAttribute("data-ready", "true");
+  await expect(page.locator(".bench-stage")).toHaveAttribute("data-intro", "true");
+
+  const bounds = (await heading.boundingBox())!;
+  const clip = { x: 0, y: Math.floor(bounds.y), width: 1440, height: Math.ceil(bounds.height) + 1 };
+  const screenshot = async () => (await page.screenshot({ clip })).toString("base64");
+  const frames = [0, 250, 500, 750, 1000, 1250, 1287, 1288, 1300, 1350, 1400, 1500, 1600,
+    1700, 1800, 1900, 2000, 2100, 2200, 2299, 2300];
+
+  for (const time of frames) {
+    await page.evaluate((time) => {
+      for (const animation of document.querySelector(".bench-stage")!.getAnimations({ subtree: true })) {
+        if (animation instanceof CSSAnimation && animation.animationName.startsWith("bench-")) {
+          animation.pause();
+          animation.currentTime = time;
+        }
+      }
+    }, time);
+    if ([0, 1287, 1288, 1800, 2100, 2300].includes(time)) {
+      await page.screenshot({ path: testInfo.outputPath("opening-" + time + "ms.png") });
+    }
+    const foreground = await screenshot();
+    await heading.evaluate((element) => { element.style.visibility = "hidden"; });
+    const background = await screenshot();
+    await heading.evaluate((element) => { element.style.removeProperty("visibility"); });
+
+    const ratio = await page.evaluate(async ({ foreground, background, clip }) => {
+      async function pixels(base64: string) {
+        const image = new Image();
+        image.src = "data:image/png;base64," + base64;
+        await image.decode();
+        const canvas = new OffscreenCanvas(clip.width, clip.height);
+        const context = canvas.getContext("2d")!;
+        context.drawImage(image, 0, 0);
+        return context.getImageData(0, 0, clip.width, clip.height).data;
+      }
+      function luminance(pixels: Uint8ClampedArray, index: number) {
+        const linear = (channel: number) => channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+        return 0.2126 * linear(pixels[index] / 255) + 0.7152 * linear(pixels[index + 1] / 255)
+          + 0.0722 * linear(pixels[index + 2] / 255);
+      }
+      const [ink, stage] = await Promise.all([pixels(foreground), pixels(background)]);
+      const color = new OffscreenCanvas(1, 1).getContext("2d")!;
+      color.fillStyle = getComputedStyle(document.querySelector("#bench-heading")!).color;
+      color.fillRect(0, 0, 1, 1);
+      const glyph = color.getImageData(0, 0, 1, 1).data;
+      let minimum = Number.POSITIVE_INFINITY;
+      let samples = 0;
+      for (let i = 0; i < ink.length; i += 4) {
+        // Use solid glyph interiors and ignore unchanged pixels and antialiasing.
+        if (ink[i] !== glyph[0] || ink[i + 1] !== glyph[1] || ink[i + 2] !== glyph[2]) continue;
+        const text = luminance(ink, i);
+        const backdrop = luminance(stage, i);
+        if (text === backdrop) continue;
+        samples++;
+        minimum = Math.min(minimum, (Math.max(text, backdrop) + 0.05) / (Math.min(text, backdrop) + 0.05));
+      }
+      return samples > 100 ? minimum : 0;
+    }, { foreground, background, clip });
+    expect(ratio, "Rendered headline contrast at " + time + " ms").toBeGreaterThanOrEqual(3);
+  }
+});

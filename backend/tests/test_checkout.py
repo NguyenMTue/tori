@@ -13,6 +13,10 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
+from alembic.config import Config
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
+from alembic.script import ScriptDirectory
 from fastapi.testclient import TestClient
 from httpx import Response as HTTPResponse
 from sqlalchemy import func, select, text
@@ -23,6 +27,7 @@ from tori.aftercare import return_cutoff
 from tori.auth import passwords, session_cookie
 from tori.db import database_engine
 from tori.discounts import DiscountTerms, allocate_discount, discount_total
+from tori.fit_withdrawal import affected_orders
 from tori.main import app
 from tori.models import (
     Appointment,
@@ -35,6 +40,7 @@ from tori.models import (
     DiscountPolicy,
     EventInbox,
     ExchangeRate,
+    FitNotice,
     HardwareFitEvidence,
     Hold,
     HoldLine,
@@ -2202,7 +2208,7 @@ def test_delivery_uses_frozen_weight_band_and_missing_weight_is_pickup_only(
 def test_imported_delivery_weights_and_manual_weight_survive_rerun(
     checkout_data: tuple[TestClient, str, list[int]], tmp_path: Path
 ) -> None:
-    _, locality, stores = checkout_data
+    client, locality, stores = checkout_data
     snapshot = tmp_path / "catalogue.json"
     source = {
         "url": "https://supplier.example.test/sensor",
@@ -2285,8 +2291,53 @@ def test_imported_delivery_weights_and_manual_weight_survive_rerun(
     assert unavailable.status_code == 409
     assert unavailable.json()["detail"]["code"] == "delivery_weight_missing"
 
+    pin, host_sku = measured_fit(bike_sku, stores[0])
+    cart, fitted_quote, _ = quote_mixed_workshop(
+        (client, bike_sku, stores), pin=pin, host_sku=host_sku
+    )
+    assert fitted_quote.status_code == 201, fitted_quote.text
+    offer = fitted_quote.json()
+    order_body = {
+        "checkout_id": cart["checkout_id"],
+        "revision": cart["revision"],
+        "quote_id": offer["quote_id"],
+        "email": "buyer@example.test",
+        "name": "Buyer",
+        "phone": "000123",
+    }
+
     with Session(database_engine()) as db, db.begin():
         assert seed_real_catalogue(db, snapshot, weights) == 0
+        variant = db.scalar(select(Variant).where(Variant.sku == bike_sku))
+        evidence = db.get(HardwareFitEvidence, int(pin))
+        assert variant is not None and evidence is not None
+        assert variant.weight_grams == 12_000
+        assert variant.revision == evidence.attachment_revision
+    stale = client.post(
+        "/api/orders",
+        headers={**headers, "Idempotency-Key": "old-weight"},
+        json=order_body,
+    )
+    assert stale.status_code == 409, stale.text
+    assert stale.json()["detail"]["code"] == "quote_changed"
+    refreshed = client.post(
+        "/api/quotes",
+        headers=headers,
+        json={
+            "checkout_id": cart["checkout_id"],
+            "revision": cart["revision"],
+            "locale": "vi",
+            "pickup_store_id": stores[0],
+            "pickup_slot_id": offer["pickup_slot_id"],
+        },
+    )
+    assert refreshed.status_code == 201, refreshed.text
+    paid = client.post(
+        "/api/orders",
+        headers={**headers, "Idempotency-Key": "new-weight"},
+        json={**order_body, "quote_id": refreshed.json()["quote_id"]},
+    )
+    assert paid.status_code == 201, paid.text
     for sku, grams in ((bike_sku, 12_000), (unknown_sku, 9)):
         delivery = quote_delivery(sku)
         assert delivery.status_code == 201
@@ -2419,7 +2470,11 @@ def measured_fit(sku: str, store: int) -> tuple[str, str]:
         db.add(product)
         db.flush()
         host = Variant(
-            product_id=product.id, options={}, sku=host_sku, price_vnd=100_000
+            product_id=product.id,
+            options={},
+            sku=host_sku,
+            price_vnd=100_000,
+            weight_grams=500,
         )
         db.add(host)
         db.flush()
@@ -2478,6 +2533,7 @@ def quote_mixed_workshop(
     pin: str | None = None,
     host_sku: str | None = None,
     quantity: int = 1,
+    delivery: bool = False,
 ) -> tuple[dict[str, Any], HTTPResponse, datetime]:
     client, sku, stores = checkout_data
     with Session(database_engine()) as db, db.begin():
@@ -2498,6 +2554,17 @@ def quote_mixed_workshop(
         db.add(slot)
         db.flush()
         slot_id = slot.id
+        if delivery:
+            db.add(DeliveryLocality(code=sku))
+            db.flush()
+            db.add_all(
+                [
+                    ShippingWeightBand(
+                        locality=sku, max_weight_grams=20_000, fee_vnd=150_000
+                    ),
+                    DeliveryCoverage(locality=sku, store_id=stores[0], lead_days=7),
+                ]
+            )
     cart = client.get("/api/cart").json()
     cart = client.put(
         f"/api/cart/lines/{sku}",
@@ -2531,8 +2598,11 @@ def quote_mixed_workshop(
             "checkout_id": cart["checkout_id"],
             "revision": cart["revision"],
             "locale": "vi",
-            "pickup_store_id": stores[0],
-            "pickup_slot_id": slot_id,
+            **(
+                {"delivery_locality": sku, "delivery_address": "Example address"}
+                if delivery
+                else {"pickup_store_id": stores[0], "pickup_slot_id": slot_id}
+            ),
         },
     )
     return cart, quote, start
@@ -2573,9 +2643,12 @@ def pay_mixed_workshop(
     accessory: bool = False,
     pin: str | None = None,
     host_sku: str | None = None,
+    delivery: bool = False,
 ) -> tuple[UUID, datetime, int]:
     client, _, _ = checkout_data
-    cart, quote, start = quote_mixed_workshop(checkout_data, pin=pin, host_sku=host_sku)
+    cart, quote, start = quote_mixed_workshop(
+        checkout_data, pin=pin, host_sku=host_sku, delivery=delivery
+    )
     assert quote.status_code == 201, quote.text
     body = {
         "checkout_id": cart["checkout_id"],
@@ -2749,6 +2822,661 @@ def test_mixed_capture_rechecks_workshop_requirements(
         refund = db.scalar(select(Refund).where(Refund.intent_id == intent))
         assert (refund.amount_minor if refund else 0) == (
             amount if result == "reversal" else 0
+        )
+
+
+@pytest.mark.parametrize(
+    "first",
+    [
+        "withdrawal",
+        "capture",
+        "after_start",
+        "checked_in",
+        "checked_in_fitted",
+        "completed_pickup",
+        "completed_dispatch",
+    ],
+)
+def test_withdrawal_races_issued_capture_and_fences_only_fitted_goods(
+    checkout_data: tuple[TestClient, str, list[int]],
+    stripe_fake: FakeStripe,
+    monkeypatch: pytest.MonkeyPatch,
+    first: str,
+) -> None:
+    buyer, sku, stores = checkout_data
+    pin, host_sku = measured_fit(sku, stores[0])
+    delivery = first == "completed_dispatch"
+    order_id, starts_at, amount = pay_mixed_workshop(
+        checkout_data, pin=pin, host_sku=host_sku, delivery=delivery
+    )
+    engine = database_engine()
+    payment_tick(engine, stripe_fake)
+    session = stripe_fake.find(order_id)
+    assert session is not None
+    session_path = f"/api/orders/{order_id}/session"
+    assert buyer.get(session_path).json() == {
+        "state": "open",
+        "client_secret": session.client_secret,
+    }
+    with Session(engine) as db:
+        booking_id = db.scalar(select(Booking.id).where(Booking.order_id == order_id))
+        assert booking_id is not None
+    booking_path = f"/api/bookings/{booking_id}"
+    staff_path = f"/api/admin/bookings/{booking_id}"
+    withdrawal_path = f"/api/admin/fit-rules/{pin}/withdraw"
+    withdrawal_body = {"reason": "Measurement contradicted on reinspection"}
+    intent = f"intent-{sku}"
+    first_locked, second_started, finish_first = Event(), Event(), Event()
+
+    def capture(*, pause: bool = False) -> str:
+        if first == "withdrawal":
+            second_started.set()
+        with Session(engine) as db, db.begin():
+            decision = decide_capture(db, order_id, intent, amount, "VND")
+            if pause:
+                first_locked.set()
+                assert finish_first.wait(timeout=10)
+            return decision
+
+    def pause_withdrawal(db: Session) -> datetime:
+        first_locked.set()
+        assert finish_first.wait(timeout=10)
+        return database_time(db)
+
+    with TestClient(app, base_url=origin, client=(uuid4().hex, 50000)) as admin:
+        staff_login(admin, None)
+        assert (
+            buyer.post(
+                withdrawal_path, headers=headers, json=withdrawal_body
+            ).status_code
+            == 403
+        )
+
+        def withdraw() -> HTTPResponse:
+            if first == "capture":
+                second_started.set()
+            response = admin.post(
+                withdrawal_path, headers=headers, json=withdrawal_body
+            )
+            assert isinstance(response, HTTPResponse)
+            return response
+
+        if first == "after_start":
+            assert capture() == "sale"
+            monkeypatch.setattr(
+                "tori.booking_api.database_time",
+                lambda db: starts_at + timedelta(minutes=16),
+            )
+            withdrawn = withdraw()
+            result = "sale"
+        elif first in ("checked_in", "checked_in_fitted") or first.startswith(
+            "completed_"
+        ):
+            assert capture() == "sale"
+            booking_data = buyer.get(booking_path).json()
+            checked_in = admin.post(
+                f"{staff_path}/check-in",
+                headers=headers,
+                json={"revision": booking_data["revision"]},
+            )
+            assert checked_in.status_code == 200, checked_in.text
+            if first.startswith("completed_"):
+                completed = admin.post(
+                    f"{staff_path}/complete",
+                    headers=headers,
+                    json={
+                        "revision": checked_in.json()["revision"],
+                        "fitted_unit_ids": booking_data["unit_ids"],
+                    },
+                )
+                assert completed.status_code == 200, completed.text
+            withdrawn = withdraw()
+            result = "sale"
+        else:
+            if first == "withdrawal":
+                monkeypatch.setattr(
+                    "tori.fit_withdrawal.database_time", pause_withdrawal
+                )
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                if first == "withdrawal":
+                    withdrawal_future = pool.submit(withdraw)
+                    assert first_locked.wait(timeout=10)
+                    capture_future = pool.submit(capture)
+                else:
+                    capture_future = pool.submit(capture, pause=True)
+                    assert first_locked.wait(timeout=10)
+                    withdrawal_future = pool.submit(withdraw)
+                assert second_started.wait(timeout=10)
+                finish_first.set()
+                withdrawn = withdrawal_future.result(timeout=10)
+                result = capture_future.result(timeout=10)
+        assert withdrawn.status_code == 200, withdrawn.text
+        assert withdraw().json() == withdrawn.json()
+        assert capture() == result == ("reversal" if first == "withdrawal" else "sale")
+        with Session(engine) as db:
+            assert (
+                db.scalar(
+                    select(func.count())
+                    .select_from(OutboxJob)
+                    .where(
+                        OutboxJob.order_id == order_id,
+                        OutboxJob.kind == "notify_fit_withdrawal",
+                    )
+                )
+                == 1
+            )
+        if first == "withdrawal":
+            assert buyer.get(session_path).json() == {
+                "state": "closed",
+                "client_secret": None,
+            }
+            detail = buyer.get(f"/api/orders/{order_id}").json()
+            assert detail["appointment"]["state"] == "released"
+            assert [refund["amount_minor"] for refund in detail["refunds"]] == [amount]
+            assert buyer.get(booking_path).json()["state"] == "expired"
+        else:
+            booking_data = buyer.get(booking_path).json()
+            revision = {"revision": booking_data["revision"]}
+            assert booking_data["fit_notice"]["resolution"] is None
+            if first in ("capture", "after_start", "checked_in", "checked_in_fitted"):
+                blocked = admin.post(
+                    f"{staff_path}/check-in", headers=headers, json=revision
+                )
+                assert blocked.json()["detail"]["code"] == "fit_withdrawal_unresolved"
+            fulfilment_path = f"/api/admin/orders/{order_id}/collect"
+            fulfilment_body: dict[str, str] | None = None
+            if delivery:
+                shipment = buyer.get(f"/api/orders/{order_id}").json()["shipments"][0]
+                fulfilment_path = (
+                    f"/api/admin/orders/{order_id}/shipments/{shipment['id']}/dispatch"
+                )
+                fulfilment_body = {"tracking": "LOCAL-1"}
+            blocked = admin.post(fulfilment_path, headers=headers, json=fulfilment_body)
+            assert blocked.status_code == 409, blocked.text
+            assert blocked.json()["detail"]["code"] == "fit_withdrawal_unresolved"
+            if first.startswith("completed_"):
+                with TestClient(app, base_url=origin) as loose:
+                    body = pay_request(
+                        loose,
+                        host_sku,
+                        1,
+                        **(
+                            {
+                                "delivery_locality": sku,
+                                "delivery_address": "Example address",
+                            }
+                            if delivery
+                            else {
+                                "pickup_store_id": stores[0],
+                                "pickup_slot_id": pickup_slot(stores[0]),
+                            }
+                        ),
+                    )
+                    paid = loose.post(
+                        "/api/orders",
+                        headers={**headers, "Idempotency-Key": sku},
+                        json=body,
+                    )
+                    assert paid.status_code == 201, paid.text
+                    loose_id = UUID(paid.json()["order_id"])
+                    with Session(engine) as db, db.begin():
+                        order = db.get(Order, loose_id)
+                        assert order is not None
+                        assert (
+                            decide_capture(
+                                db, loose_id, f"loose-{sku}", order.total_minor, "VND"
+                            )
+                            == "sale"
+                        )
+                    loose_path = f"/api/admin/orders/{loose_id}/collect"
+                    if delivery:
+                        shipment = loose.get(f"/api/orders/{loose_id}").json()[
+                            "shipments"
+                        ][0]
+                        loose_path = f"/api/admin/orders/{loose_id}/shipments/{shipment['id']}/dispatch"
+                    released = admin.post(
+                        loose_path, headers=headers, json=fulfilment_body
+                    )
+                    assert released.status_code == 200, released.text
+            if first == "checked_in_fitted":
+                assert booking_data["state"] == "checked_in"
+                assert booking_data["fitted_unit_ids"] == []
+                fitted_id = booking_data["unit_ids"][0]
+                assert len(booking_data["unit_ids"]) == 2
+                halt_reason = "Stopped after fitting one unit"
+                invalid = admin.post(
+                    f"{staff_path}/record-fit-remedy",
+                    headers=headers,
+                    json={
+                        **revision,
+                        "reason": halt_reason,
+                        "fitted_unit_ids": [str(uuid4())],
+                    },
+                )
+                assert invalid.status_code == 409, invalid.text
+                assert invalid.json()["detail"]["code"] == "fitted_units_not_in_booking"
+                halted = admin.post(
+                    f"{staff_path}/record-fit-remedy",
+                    headers=headers,
+                    json={
+                        **revision,
+                        "reason": halt_reason,
+                        "fitted_unit_ids": [fitted_id],
+                    },
+                )
+                assert halted.status_code == 200, halted.text
+                assert halted.json()["state"] == "cancelled_by_shop"
+                assert halted.json()["completed_at"] is None
+                assert halted.json()["refund_minor"] == booking_data["net_minor"]
+                assert halted.json()["fitted_unit_ids"] == [fitted_id]
+                assert halted.json()["fit_notice"]["resolution"] is None
+                attestation = halted.json()["fit_notice"]["staff_attestation"]
+                assert attestation["kind"] == "fitting_halted"
+                assert attestation["reason"] == halt_reason
+                assert attestation["actor_id"] and attestation["recorded_at"]
+                booking_data = buyer.get(booking_path).json()
+                assert booking_data["fitted_unit_ids"] == [fitted_id]
+                assert [
+                    refund["amount_minor"]
+                    for refund in buyer.get(f"/api/orders/{order_id}").json()["refunds"]
+                ] == [booking_data["net_minor"]]
+                revision = {"revision": booking_data["revision"]}
+                still_blocked = admin.post(fulfilment_path, headers=headers)
+                assert still_blocked.status_code == 409, still_blocked.text
+                assert (
+                    still_blocked.json()["detail"]["code"]
+                    == "fit_withdrawal_unresolved"
+                )
+            if first in ("capture", "after_start", "checked_in"):
+                premature = admin.post(
+                    f"{staff_path}/record-fit-remedy",
+                    headers=headers,
+                    json={**revision, "reason": "No inspection yet"},
+                )
+                assert premature.json()["detail"]["code"] == "fit_remedy_not_verified"
+                expected_refund = booking_data["net_minor"]
+                if first == "checked_in":
+                    contradictory = admin.post(
+                        f"{staff_path}/record-fit-remedy",
+                        headers=headers,
+                        json={
+                            **revision,
+                            "reason": "No installation was performed",
+                            "confirmed_not_fitted": True,
+                            "fitted_unit_ids": booking_data["unit_ids"],
+                        },
+                    )
+                    assert contradictory.status_code == 409, contradictory.text
+                    assert contradictory.json()["detail"]["code"] == (
+                        "fit_remedy_contradictory"
+                    )
+                    assert buyer.get(booking_path).json() == booking_data
+                    assert buyer.get(f"/api/orders/{order_id}").json()["refunds"] == []
+                    unsafe = buyer.post(
+                        f"{booking_path}/accept-loose", headers=headers, json=revision
+                    )
+                    assert unsafe.status_code == 409, unsafe.text
+                    assert unsafe.json()["detail"]["code"] == "fit_inspection_required"
+                    still_blocked = admin.post(fulfilment_path, headers=headers)
+                    assert still_blocked.status_code == 409, still_blocked.text
+                    assert still_blocked.json()["detail"]["code"] == (
+                        "fit_withdrawal_unresolved"
+                    )
+                if first in ("after_start", "checked_in"):
+                    halt_reason = "Inspected, no installation was performed"
+                    halted = admin.post(
+                        f"{staff_path}/record-fit-remedy",
+                        headers=headers,
+                        json={
+                            **revision,
+                            "reason": halt_reason,
+                            "confirmed_not_fitted": True,
+                        },
+                    )
+                    assert halted.status_code == 200, halted.text
+                    assert halted.json()["state"] == "cancelled_by_shop"
+                    assert halted.json()["refund_minor"] == expected_refund
+                    assert halted.json()["fit_notice"]["resolution"] is None
+                    attestation = halted.json()["fit_notice"]["staff_attestation"]
+                    assert attestation["kind"] == "confirmed_not_fitted"
+                    assert attestation["reason"] == halt_reason
+                    assert attestation["actor_id"] and attestation["recorded_at"]
+                    still_blocked = admin.post(fulfilment_path, headers=headers)
+                    assert still_blocked.json()["detail"]["code"] == (
+                        "fit_withdrawal_unresolved"
+                    )
+                    revision = {"revision": halted.json()["revision"]}
+                    expected_refund = 0
+                resolved = buyer.post(
+                    f"{booking_path}/accept-loose", headers=headers, json=revision
+                )
+                assert resolved.status_code == 200, resolved.text
+                assert resolved.json()["refund_minor"] == expected_refund
+                if first in ("after_start", "checked_in"):
+                    assert resolved.json()["reason"] == halt_reason
+                    assert (
+                        resolved.json()["fit_notice"]["staff_attestation"]
+                        == attestation
+                    )
+                assert (
+                    resolved.json()["fit_notice"]["resolution"]["kind"]
+                    == "loose_consent"
+                )
+            else:
+                unsafe = buyer.post(
+                    f"{booking_path}/accept-loose", headers=headers, json=revision
+                )
+                assert unsafe.json()["detail"]["code"] == "fit_inspection_required"
+                for flags in (
+                    {},
+                    {"confirmed_not_fitted": True},
+                    {"confirmed_not_fitted": True, "confirmed_safe_clearance": True},
+                ):
+                    rejected = admin.post(
+                        f"{staff_path}/record-fit-remedy",
+                        headers=headers,
+                        json={**revision, "reason": "Inspection recorded", **flags},
+                    )
+                    assert rejected.status_code in (409, 422), rejected.text
+                resolved = admin.post(
+                    f"{staff_path}/record-fit-remedy",
+                    headers=headers,
+                    json={
+                        **revision,
+                        "reason": "Inspected the mounted pair and verified safe clearance",
+                        "confirmed_safe_clearance": True,
+                    },
+                )
+                assert resolved.status_code == 200, resolved.text
+                assert (
+                    resolved.json()["fit_notice"]["resolution"]["kind"]
+                    == "inspection_and_clearance"
+                )
+                assert resolved.json()["refund_minor"] == 0
+                if first == "checked_in_fitted":
+                    assert resolved.json()["fitted_unit_ids"] == [fitted_id]
+                    assert (
+                        resolved.json()["fit_notice"]["staff_attestation"]
+                        == attestation
+                    )
+            released = admin.post(
+                fulfilment_path, headers=headers, json=fulfilment_body
+            )
+            assert released.status_code == 200, released.text
+
+    if first == "withdrawal":
+        with TestClient(app, base_url=origin) as loose:
+            body = pay_request(
+                loose,
+                host_sku,
+                1,
+                pickup_store_id=stores[0],
+                pickup_slot_id=pickup_slot(stores[0]),
+            )
+            paid = loose.post(
+                "/api/orders", headers={**headers, "Idempotency-Key": sku}, json=body
+            )
+            assert paid.status_code == 201, paid.text
+            loose_id = UUID(paid.json()["order_id"])
+            with Session(engine) as db, db.begin():
+                order = db.get(Order, loose_id)
+                assert order is not None
+                assert (
+                    db.scalar(
+                        select(OrderUnit.lot)
+                        .join(OrderLine)
+                        .where(OrderLine.order_id == loose_id)
+                    )
+                    == "tested-host"
+                )
+                assert (
+                    decide_capture(
+                        db, loose_id, f"loose-{sku}", order.total_minor, "VND"
+                    )
+                    == "sale"
+                )
+
+
+@pytest.mark.parametrize("state", ["no_show", "completed"])
+def test_loose_consent_preserves_settled_service(
+    checkout_data: tuple[TestClient, str, list[int]],
+    monkeypatch: pytest.MonkeyPatch,
+    state: str,
+) -> None:
+    buyer, sku, stores = checkout_data
+    pin, host_sku = measured_fit(sku, stores[0])
+    order_id, start, amount = pay_mixed_workshop(
+        checkout_data, pin=pin, host_sku=host_sku
+    )
+    with Session(database_engine()) as db, db.begin():
+        assert decide_capture(db, order_id, uuid4().hex, amount, "VND") == "sale"
+        booking_id = db.scalar(select(Booking.id).where(Booking.order_id == order_id))
+    buyer_path = f"/api/bookings/{booking_id}"
+    staff_path = f"/api/admin/bookings/{booking_id}"
+    with TestClient(app, base_url=origin, client=(uuid4().hex, 50000)) as admin:
+        staff_login(admin, None)
+        revision = buyer.get(buyer_path).json()["revision"]
+        if state == "no_show":
+            monkeypatch.setattr(
+                "tori.booking_api.database_time",
+                lambda db: start + timedelta(minutes=16),
+            )
+            settled = admin.post(
+                f"{staff_path}/no-show",
+                headers=headers,
+                json={"revision": revision, "reason": "Customer did not arrive"},
+            )
+        else:
+            arrived = admin.post(
+                f"{staff_path}/check-in", headers=headers, json={"revision": revision}
+            )
+            assert arrived.status_code == 200, arrived.text
+            settled = admin.post(
+                f"{staff_path}/complete",
+                headers=headers,
+                json={
+                    "revision": arrived.json()["revision"],
+                    "reason": "Quick Check performed without fitting",
+                },
+            )
+        assert settled.status_code == 200, settled.text
+        refund = settled.json()["refund_minor"]
+        assert refund == (133_000 if state == "no_show" else 0)
+        withdrawn = admin.post(
+            f"/api/admin/fit-rules/{pin}/withdraw",
+            headers=headers,
+            json={"reason": "Withdrawn measurement"},
+        )
+        assert withdrawn.status_code == 200, withdrawn.text
+        accepted = buyer.post(
+            f"{buyer_path}/accept-loose",
+            headers=headers,
+            json={"revision": buyer.get(buyer_path).json()["revision"]},
+        )
+        assert accepted.status_code == 200, accepted.text
+        assert accepted.json()["state"] == state
+        assert accepted.json()["reason"] == settled.json()["reason"]
+        assert accepted.json()["refund_minor"] == 0
+        assert accepted.json()["fit_notice"]["resolution"]["kind"] == "loose_consent"
+    with Session(database_engine()) as db:
+        assert (
+            db.scalar(
+                select(func.sum(Refund.amount_minor)).where(
+                    Refund.booking_id == booking_id
+                )
+            )
+            or 0
+        ) == refund
+
+
+def test_legacy_fit_withdrawal_upgrade_and_replay(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    buyer, sku, stores = checkout_data
+    pin, host_sku = measured_fit(sku, stores[0])
+    order_id, _, amount = pay_mixed_workshop(checkout_data, pin=pin, host_sku=host_sku)
+    engine = database_engine()
+    with Session(engine) as db, db.begin():
+        assert decide_capture(db, order_id, uuid4().hex, amount, "VND") == "sale"
+        booking_id = db.scalar(select(Booking.id).where(Booking.order_id == order_id))
+        stock = db.scalar(
+            select(Inventory)
+            .join(Variant)
+            .where(Variant.sku == sku, Inventory.lot == "tested-attachment")
+        )
+        assert stock is not None
+        stock.on_hand += 1
+    with TestClient(app, base_url=origin) as other_buyer:
+        pending_id, _, _ = pay_mixed_workshop(
+            (other_buyer, sku, stores), pin=pin, host_sku=host_sku
+        )
+    with TestClient(app, base_url=origin, client=(uuid4().hex, 50000)) as admin:
+        staff_login(admin, None)
+        staff_path = f"/api/admin/bookings/{booking_id}"
+        booking_view = buyer.get(f"/api/bookings/{booking_id}").json()
+        checked_in = admin.post(
+            f"{staff_path}/check-in",
+            headers=headers,
+            json={"revision": booking_view["revision"]},
+        )
+        assert checked_in.status_code == 200, checked_in.text
+        completed = admin.post(
+            f"{staff_path}/complete",
+            headers=headers,
+            json={
+                "revision": checked_in.json()["revision"],
+                "fitted_unit_ids": booking_view["unit_ids"],
+            },
+        )
+        assert completed.status_code == 200, completed.text
+        withdrawn_at = datetime(2026, 12, 15, 10, 9, tzinfo=UTC)
+        with Session(engine) as db, db.begin():
+            evidence = db.get(HardwareFitEvidence, int(pin))
+            assert evidence is not None
+            evidence.withdrawn_at = withdrawn_at
+
+        collect_path = f"/api/admin/orders/{order_id}/collect"
+        collect = admin.post(collect_path, headers=headers)
+        assert collect.json()["detail"]["code"] == "fit_withdrawal_unresolved"
+
+        revision = ScriptDirectory.from_config(Config("alembic.ini")).get_revision(
+            "0018"
+        )
+        assert revision is not None
+        with engine.connect() as connection, connection.begin() as transaction:
+            with Operations.context(MigrationContext.configure(connection)):
+                revision.module.downgrade()
+                revision.module.upgrade()
+            with Session(connection) as db:
+                notice = db.get(FitNotice, booking_id)
+                assert notice is not None
+                assert notice.withdrawn_at == withdrawn_at
+                assert notice.withdrawn_by is None and notice.resolution is None
+                pending = db.get(Order, pending_id)
+                assert (
+                    pending is not None
+                    and pending.abandoned
+                    and pending.state == "checking"
+                )
+                assert set(
+                    db.scalars(select(Hold.state).where(Hold.order_id == pending_id))
+                ) == {"released"}
+            transaction.rollback()
+
+        withdraw_path = f"/api/admin/fit-rules/{pin}/withdraw"
+        for _ in range(2):
+            replay = admin.post(
+                withdraw_path,
+                headers=headers,
+                json={"reason": "Reconcile old withdrawal"},
+            )
+            assert replay.status_code == 200, replay.text
+            assert datetime.fromisoformat(replay.json()["withdrawn_at"]) == withdrawn_at
+        notice_view = buyer.get(f"/api/bookings/{booking_id}").json()["fit_notice"]
+        assert datetime.fromisoformat(notice_view["withdrawn_at"]) == withdrawn_at
+        assert notice_view["resolution"] is None
+        collect = admin.post(collect_path, headers=headers)
+        assert collect.json()["detail"]["code"] == "fit_withdrawal_unresolved"
+    with Session(engine) as db:
+        pending = db.get(Order, pending_id)
+        assert pending is not None and pending.abandoned and pending.state == "checking"
+        assert set(
+            db.scalars(select(Hold.state).where(Hold.order_id == pending_id))
+        ) == {"released"}
+        assert (
+            db.scalar(
+                select(func.count())
+                .select_from(OutboxJob)
+                .where(
+                    OutboxJob.order_id.in_((order_id, pending_id)),
+                    OutboxJob.kind == "notify_fit_withdrawal",
+                )
+            )
+            == 2
+        )
+
+
+def test_fit_withdrawal_rescans_concurrent_new_pay(
+    checkout_data: tuple[TestClient, str, list[int]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    buyer, sku, stores = checkout_data
+    pin, host_sku = measured_fit(sku, stores[0])
+    cart, quote, _ = quote_mixed_workshop(checkout_data, pin=pin, host_sku=host_sku)
+    assert quote.status_code == 201, quote.text
+    scanned, resume = Event(), Event()
+    scans: list[list[UUID]] = []
+
+    def pause_first_scan(db: Session, evidence_id: int) -> list[UUID]:
+        orders = affected_orders(db, evidence_id)
+        scans.append(orders)
+        if len(scans) == 1:
+            scanned.set()
+            assert resume.wait(timeout=10)
+        return orders
+
+    monkeypatch.setattr("tori.fit_withdrawal.affected_orders", pause_first_scan)
+    with (
+        TestClient(app, base_url=origin, client=(uuid4().hex, 50000)) as admin,
+        ThreadPoolExecutor(max_workers=1) as pool,
+    ):
+        staff_login(admin, None)
+        withdrawal = pool.submit(
+            admin.post,
+            f"/api/admin/fit-rules/{pin}/withdraw",
+            headers=headers,
+            json={"reason": "Reinspection failed"},
+        )
+        assert scanned.wait(timeout=10)
+        try:
+            paid = buyer.post(
+                "/api/orders",
+                headers={**headers, "Idempotency-Key": sku},
+                json={
+                    "checkout_id": cart["checkout_id"],
+                    "revision": cart["revision"],
+                    "quote_id": quote.json()["quote_id"],
+                    "email": "service@example.test",
+                    "name": "Buyer",
+                    "phone": "000123",
+                },
+            )
+            assert paid.status_code == 201, paid.text
+            order_id = UUID(paid.json()["order_id"])
+        finally:
+            resume.set()
+        withdrawn = withdrawal.result(timeout=10)
+        assert withdrawn.status_code == 200, withdrawn.text
+    assert scans == [[], [order_id], [order_id], [order_id]]
+    with Session(database_engine()) as db, db.begin():
+        order = db.get(Order, order_id)
+        assert order is not None and order.abandoned and order.state == "checking"
+        assert set(db.scalars(select(Hold.state).where(Hold.order_id == order_id))) == {
+            "released"
+        }
+        assert (
+            decide_capture(db, order_id, uuid4().hex, order.total_minor, "VND")
+            == "reversal"
         )
 
 

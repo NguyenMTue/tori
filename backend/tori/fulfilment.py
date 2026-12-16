@@ -4,7 +4,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import func, select
+from sqlalchemy import String, cast, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 
 from tori.auth import require_origin
@@ -16,6 +16,8 @@ from tori.models import (
     BookingUnit,
     DeliveryCoverage,
     DeliveryLocality,
+    FitNotice,
+    HardwareFitEvidence,
     Order,
     OrderHistory,
     OrderLine,
@@ -202,6 +204,34 @@ def staff_order(db: Database, order_id: UUID) -> Order:
 def require_accepted(order: Order) -> None:
     if order.state != "kept":
         raise conflict("order_not_accepted")
+
+
+def require_fit_cleared(db: Database, unit_ids: set[UUID]) -> None:
+    if (
+        db.scalar(
+            select(Booking.id)
+            .join(BookingUnit, BookingUnit.booking_id == Booking.id)
+            .join(OrderUnit, OrderUnit.id == BookingUnit.unit_id)
+            .outerjoin(FitNotice, FitNotice.booking_id == Booking.id)
+            .where(
+                OrderUnit.id.in_(unit_ids),
+                OrderUnit.disposition == "active",
+                FitNotice.resolution.is_(None),
+                or_(
+                    FitNotice.booking_id.is_not(None),
+                    select(HardwareFitEvidence.id)
+                    .where(
+                        cast(HardwareFitEvidence.id, String) == Booking.fit_pin,
+                        HardwareFitEvidence.withdrawn_at.is_not(None),
+                    )
+                    .exists(),
+                ),
+            )
+            .limit(1)
+        )
+        is not None
+    ):
+        raise conflict("fit_withdrawal_unresolved")
 
 
 def pickup_store(order: Order) -> int | None:
@@ -604,14 +634,11 @@ def dispatch(
             return ShipmentView.model_validate(shipment)
         if shipment.status != "preparing":
             raise conflict("shipment_not_dispatchable", revision=order.revision)
-        if has_dependent_work(
-            db,
-            set(
-                db.scalars(
-                    select(OrderUnit.id).where(OrderUnit.shipment_id == shipment.id)
-                )
-            ),
-        ):
+        unit_ids = set(
+            db.scalars(select(OrderUnit.id).where(OrderUnit.shipment_id == shipment.id))
+        )
+        require_fit_cleared(db, unit_ids)
+        if has_dependent_work(db, unit_ids):
             raise conflict("goods_needed_by_booking")
         now = database_time(db)
         shipment.status = "shipped"
@@ -718,7 +745,9 @@ def collect(
         if appointment is None or appointment.state not in ("booked", "collected"):
             raise conflict("pickup_not_ready")
         if appointment.state == "booked":
-            if has_dependent_work(db, {unit.id for unit, _ in lock_units(db, order)}):
+            unit_ids = {unit.id for unit, _ in lock_units(db, order)}
+            require_fit_cleared(db, unit_ids)
+            if has_dependent_work(db, unit_ids):
                 raise conflict("goods_needed_by_booking")
             db.get(PickupSlot, appointment.slot_id, with_for_update=True)
             appointment.state = "collected"

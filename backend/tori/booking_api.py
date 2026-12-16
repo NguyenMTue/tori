@@ -5,7 +5,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Path, Query, Request, Response
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
-from sqlalchemy import func, select
+from sqlalchemy import String, cast, func, select
 from sqlalchemy.dialects.postgresql import insert
 
 from tori.aftercare import capture_for_refund, reserve_refund
@@ -25,6 +25,8 @@ from tori.models import (
     Appointment,
     Booking,
     BookingUnit,
+    FitNotice,
+    HardwareFitEvidence,
     OrderLine,
     OrderUnit,
     PickupSlot,
@@ -50,9 +52,15 @@ from tori.workshop import (
 )
 
 router = APIRouter()
-CustomerAction = Literal["cancel", "reschedule"]
+CustomerAction = Literal["cancel", "reschedule", "accept-loose"]
 StaffAction = Literal[
-    "cancel", "reschedule", "check-in", "complete", "no-show", "correct"
+    "cancel",
+    "reschedule",
+    "check-in",
+    "complete",
+    "no-show",
+    "correct",
+    "record-fit-remedy",
 ]
 
 
@@ -202,6 +210,17 @@ class BookingAction(CartRevision):
     starts_at: AwareDatetime | None = None
     reason: str | None = Field(default=None, min_length=1, max_length=1000)
     fitted_unit_ids: list[UUID] = Field(default_factory=list, max_length=100)
+    confirmed_not_fitted: bool = False
+    confirmed_safe_clearance: bool = False
+
+
+class FitNoticeView(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    evidence_id: int
+    withdrawn_at: datetime
+    reason: str
+    resolution: dict[str, str] | None
+    staff_attestation: dict[str, str] | None
 
 
 class BookingDetail(BaseModel):
@@ -226,6 +245,7 @@ class BookingDetail(BaseModel):
     refund_minor: int = 0
     unit_ids: list[UUID] = Field(default_factory=list)
     fitted_unit_ids: list[UUID] = Field(default_factory=list)
+    fit_notice: FitNoticeView | None = None
 
 
 def booking_detail(
@@ -235,6 +255,9 @@ def booking_detail(
     detail.no_show_fee_minor = no_show_fee(booking.net_minor)
     detail.no_show_refund_minor = booking.net_minor - detail.no_show_fee_minor
     detail.refund_minor = refund_minor
+    notice = db.get(FitNotice, booking.id)
+    if notice is not None:
+        detail.fit_notice = FitNoticeView.model_validate(notice)
     for link in db.scalars(
         select(BookingUnit)
         .where(BookingUnit.booking_id == booking.id)
@@ -292,6 +315,19 @@ def change_booking(
             require_store(actor, booking.store_id)
         if booking.revision != data.revision:
             raise conflict("booking_changed", revision=booking.revision)
+        notice = db.get(FitNotice, booking.id)
+        unresolved = notice is not None and notice.resolution is None
+        if notice is None and booking.fit_pin is not None:
+            unresolved = (
+                db.scalar(
+                    select(HardwareFitEvidence.withdrawn_at).where(
+                        cast(HardwareFitEvidence.id, String) == booking.fit_pin
+                    )
+                )
+                is not None
+            )
+        if unresolved and action in ("reschedule", "check-in", "complete", "no-show"):
+            raise conflict("fit_withdrawal_unresolved")
 
         links = list(
             db.execute(
@@ -350,7 +386,70 @@ def change_booking(
         days = lock_days(db, keys)
         now = database_time(db)
         entitlement = 0
-        if action == "cancel":
+        if action in ("accept-loose", "record-fit-remedy"):
+            if notice is None or not unresolved:
+                raise conflict("fit_withdrawal_resolution_unavailable")
+            fitted_goods = any(link.fitted for link, _ in links)
+            if action == "accept-loose":
+                if booking.state == "checked_in" or fitted_goods:
+                    raise conflict("fit_inspection_required")
+                if booking.state == "booked":
+                    booking.state = "cancelled_by_customer"
+                    entitlement = booking.net_minor
+                resolution = "loose_consent"
+            else:
+                if not data.reason or not data.reason.strip():
+                    raise HTTPException(422, detail={"code": "booking_reason_required"})
+                fitted = set(data.fitted_unit_ids)
+                if data.confirmed_not_fitted and (
+                    fitted_goods or data.confirmed_safe_clearance or fitted
+                ):
+                    raise conflict("fit_remedy_contradictory")
+                if fitted and (
+                    booking.state != "checked_in" or data.confirmed_safe_clearance
+                ):
+                    raise conflict("fit_remedy_not_verified")
+                if not fitted.issubset({unit.id for _, unit in links}):
+                    raise conflict("fitted_units_not_in_booking")
+                if data.confirmed_safe_clearance:
+                    if (
+                        booking.state not in ("completed", "cancelled_by_shop")
+                        or not fitted_goods
+                    ):
+                        raise conflict("fit_remedy_not_verified")
+                    resolution = "inspection_and_clearance"
+                elif (
+                    not fitted
+                    and links
+                    and all(unit.disposition != "active" for _, unit in links)
+                ):
+                    resolution = "goods_removed_from_order"
+                elif booking.state in ("booked", "checked_in") and (
+                    data.confirmed_not_fitted or fitted
+                ):
+                    assert actor is not None
+                    for link, unit in links:
+                        if unit.id in fitted:
+                            link.fitted = True
+                    booking.state = "cancelled_by_shop"
+                    entitlement = booking.net_minor
+                    notice.staff_attestation = {
+                        "kind": "fitting_halted" if fitted else "confirmed_not_fitted",
+                        "actor_id": str(actor.id),
+                        "recorded_at": now.isoformat(),
+                        "reason": data.reason.strip(),
+                    }
+                    resolution = None
+                else:
+                    raise conflict("fit_remedy_not_verified")
+            if resolution is not None:
+                notice.resolution = {
+                    "kind": resolution,
+                    "actor_id": str(actor.id if actor else order.principal),
+                    "recorded_at": now.isoformat(),
+                    "reason": data.reason.strip() if data.reason else "",
+                }
+        elif action == "cancel":
             if booking.state != "booked" or now >= booking.starts_at:
                 raise conflict("booking_not_cancellable")
             booking.state = "cancelled_by_shop" if staff else "cancelled_by_customer"
@@ -427,7 +526,8 @@ def change_booking(
                 service_amount=refund_minor,
                 booking_id=booking.id,
             )
-        booking.reason = data.reason.strip() if data.reason else None
+        if action != "accept-loose":
+            booking.reason = data.reason.strip() if data.reason else None
         booking.revision += 1
         record(
             db,

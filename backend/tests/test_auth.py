@@ -1,5 +1,7 @@
 import os
 from collections.abc import Iterator
+from datetime import datetime, tzinfo
+from typing import Self
 from uuid import uuid4
 
 import pytest
@@ -74,6 +76,32 @@ def test_password_login_rotation_logout_and_origin(
     )
     assert client.post("/api/logout", headers={"Origin": origin}).status_code == 204
     assert client.get("/api/me").status_code == 401
+
+
+def test_password_login_rate_limit(
+    account: tuple[str, TestClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class FixedClock(datetime):
+        @classmethod
+        def now(cls, tz: tzinfo | None = None) -> Self:
+            return cls(2026, 1, 1, tzinfo=tz)
+
+    monkeypatch.setattr("tori.auth.datetime", FixedClock)
+    email, client = account
+    headers = {"Origin": origin}
+    invalid = {"email": email, "password": "wrong"}
+    for _ in range(12):
+        assert (
+            client.post("/api/auth/login", json=invalid, headers=headers).status_code
+            == 401
+        )
+    response = client.post(
+        "/api/auth/login",
+        json={**invalid, "password": "test-password"},
+        headers=headers,
+    )
+    assert response.status_code == 429
+    assert response.headers["retry-after"] == "60"
 
 
 def test_role_changes_revoke_existing_sessions(account: tuple[str, TestClient]) -> None:

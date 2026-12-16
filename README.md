@@ -37,6 +37,26 @@ during an outage. The storefront shows the rate date and displays USD as
 unavailable before the first successful refresh. The theme and language
 settings persist in the browser.
 
+## Withdrawn workshop fits
+
+Pause checkout and workshop fulfilment when upgrading a populated database to
+revision `0018`. Run the migration online so it can release affected pending
+reservations and place a handover stop on paid bookings. Replaying an admin
+withdrawal reconciles missing stops without changing the original timestamp.
+
+To cancel affected work for shop fault, store staff can post the current
+booking revision, a reason, and `confirmed_not_fitted: true` to
+`/api/admin/bookings/{booking_id}/record-fit-remedy`. This works on booked or
+checked-in work even after the scheduled start, reserves the service refund,
+and leaves affected goods stopped until the customer accepts loose goods or
+the shop removes the affected units from the order and records the removal.
+If an installation has already started on checked-in work, submit the actual
+`fitted_unit_ids` instead of `confirmed_not_fitted`. The halt records the fitted
+units and reserves the service refund without marking the work completed or
+clearing the handover stop. For mounted goods, staff must inspect them and
+explicitly record `confirmed_safe_clearance: true` with the result before
+handover. Loose consent does not change a completed service or a recorded no-show.
+
 ## Browser tests
 
 With Docker, Python 3.12 and uv available, run this from `frontend/` after

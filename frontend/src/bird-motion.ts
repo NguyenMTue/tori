@@ -1,31 +1,15 @@
 import { idleEyes, idlePath, poses } from "./bird-art";
+import { birdPoints } from "./bird-points";
 
-const svgNamespace = "http://www.w3.org/2000/svg";
 const controls = "a[href], button, select, summary, input:is([type=button], [type=submit], [type=reset], [type=checkbox], [type=radio]), [role=button]";
 const editable = "input:not([type=button], [type=submit], [type=reset], [type=checkbox], [type=radio]), textarea, [contenteditable]:not([contenteditable=false])";
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
 const smooth = (value: number) => value * value * (3 - 2 * value);
 const mix = (from: number, to: number, amount: number) => from + (to - from) * amount;
 
-function sample(probe: SVGPathElement, outline: string) {
-  probe.setAttribute("d", outline);
-  const length = probe.getTotalLength();
-  const points = Array.from({ length: 256 }, (_, index) => probe.getPointAtLength(length * index / 256));
-  let top = 0;
-  let area = 0;
-  for (const [index, point] of points.entries()) {
-    if (point.y < points[top].y - .4 ||
-        (Math.abs(point.y - points[top].y) < .4 && Math.abs(point.x - 49) < Math.abs(points[top].x - 49))) top = index;
-    const next = points[(index + 1) % points.length];
-    area += point.x * next.y - next.x * point.y;
-  }
-  const step = area > 0 ? 4 : -4;
-  return Array.from({ length: 64 }, (_, index) => points[(top + index * step + points.length) % points.length]);
-}
-
-function morphPath(from: DOMPoint[], to: DOMPoint[], amount: number) {
-  const vertices = from.map(({ x, y }, index) => ({
-    x: mix(x, to[index].x, amount), y: mix(y, to[index].y, amount),
+function morphPath(from: typeof birdPoints[number], to: typeof birdPoints[number], amount: number) {
+  const vertices = from.map(([x, y], index) => ({
+    x: mix(x, to[index][0], amount), y: mix(y, to[index][1], amount),
   }));
   const count = vertices.length;
   const pair = (x: number, y: number) => `${x.toFixed(1)} ${y.toFixed(1)}`;
@@ -51,12 +35,10 @@ function wheelCutouts(amount: number) {
   }).join("");
 }
 
-function painter(svg: SVGSVGElement, probe: SVGPathElement) {
+function painter(svg: SVGSVGElement) {
   const body = svg.querySelector(".bird-body")!;
   const details = [".bird-detail", ".bird-cutout", ".bird-fill"].map((selector) => svg.querySelector(selector)!);
   const eyes = [...svg.querySelectorAll(".bird-eye")];
-  const idle = sample(probe, idlePath);
-  const outlines = poses.map((pose) => sample(probe, pose[1]));
   let previous = "";
   return (index: number, amount: number, gazeX = 0, gazeY = 0) => {
     const key = [index, amount.toFixed(2), gazeX.toFixed(1), gazeY.toFixed(1)].join("/");
@@ -65,7 +47,7 @@ function painter(svg: SVGSVGElement, probe: SVGPathElement) {
     const pose = poses[index];
     const opacity = smooth(clamp((amount - .62) / .38, 0, 1));
     const holes = pose[0] === "Wheel" && opacity > .01 ? wheelCutouts(opacity) : "";
-    body.setAttribute("d", amount > 0 ? morphPath(idle, outlines[index], amount) + holes : idlePath);
+    body.setAttribute("d", amount > 0 ? morphPath(birdPoints[0], birdPoints[index], amount) + holes : idlePath);
     details.forEach((detail, i) => {
       detail.setAttribute("d", pose[i + 3]?.toString() ?? "");
       detail.setAttribute("opacity", String(opacity));
@@ -88,9 +70,8 @@ export function installBird(layer: HTMLDivElement, eligible: MediaQueryList, isE
   const outline = layer.querySelector<HTMLElement>(".pointer-outline")!;
   const bird = layer.querySelector<HTMLElement>(".pointer-bird")!;
   const logo = document.querySelector<SVGSVGElement>("[data-bird-logo]")!;
-  const probe = document.createElementNS(svgNamespace, "path");
-  const paintLogo = painter(logo, probe);
-  const paintBird = painter(bird.querySelector("svg")!, probe);
+  const paintLogo = painter(logo);
+  const paintBird = painter(bird.querySelector("svg")!);
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
   const listeners = new AbortController();
   const options = { capture: true, passive: true, signal: listeners.signal };

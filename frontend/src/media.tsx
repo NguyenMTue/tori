@@ -1,5 +1,7 @@
 import { createElement, useState } from "react";
 import type { BikeMedia, Locale } from "./api";
+import { Button } from "./components/ui/button";
+import { ToggleGroup, ToggleGroupItem } from "./components/ui/toggle-group";
 
 const pilots: Record<string, string> = {
   "demo-road": "road", "demo-city": "city", "demo-mountain": "mtb", "demo-gravel": "gravel",
@@ -37,6 +39,7 @@ export function Viewer({ media, name, locale, initialAngle = 0, transitionName }
   const vi = locale === "vi";
   const angles = media ? [media.poster_path, ...media.angle_paths] : [];
   const poster = angles[angle];
+  const viewingModel = mode === "loading" || mode === "model";
 
   async function open() {
     setMode("loading");
@@ -70,18 +73,22 @@ export function Viewer({ media, name, locale, initialAngle = 0, transitionName }
         onerror: () => { setLoaded(false); setMode("error"); },
         className: loaded ? "model loaded" : "model",
       })}
-      {media?.glb_path && (mode === "poster" || mode === "error") && <button className="inverse stage-action" onClick={() => void open()}>
-        {vi ? "Mở mô hình 3D" : "Open 3D viewer"}
-      </button>}
+      {media?.glb_path && (!viewingModel || angles.length === 1) && <Button variant="outline" className="stage-action" onClick={() => viewingModel ? still(0) : void open()}>
+        {viewingModel ? (vi ? "Quay lại ảnh xe" : "Back to photo") : (vi ? "Mở mô hình 3D" : "Open 3D viewer")}
+      </Button>}
     </div>
     {media && <div className="toolbar media-controls">
-      {angles.map((path, index) => <button key={path} onClick={() => still(index)} aria-pressed={mode === "poster" && angle === index}>
-        {index === 0 ? (vi ? "Góc chính" : "Main view") : index === 1 ? (vi ? "Góc ngang" : "Side view") : `${vi ? "Góc" : "View"} ${index + 1}`}
-      </button>)}
-      {loaded && <button onClick={() => setRotation(rotation + 45)}>{vi ? "Xoay 45°" : "Rotate 45°"}</button>}
+      {angles.length > 1 && <ToggleGroup aria-label={vi ? "Góc nhìn" : "Photo views"}
+        value={mode === "poster" ? [String(angle)] : []}
+        onValueChange={([value]) => { if (value !== undefined) still(Number(value)); }}>
+        {angles.map((path, index) => <ToggleGroupItem key={path} value={String(index)}>
+          {index === 0 ? (vi ? "Góc chính" : "Main view") : index === 1 ? (vi ? "Góc ngang" : "Side view") : `${vi ? "Góc" : "View"} ${index + 1}`}
+        </ToggleGroupItem>)}
+      </ToggleGroup>}
+      {loaded && <Button variant="outline" onClick={() => setRotation(rotation + 45)}>{vi ? "Xoay 45°" : "Rotate 45°"}</Button>}
       {media.reference_size && <small>{vi ? "Cỡ mô hình" : "Model size"} {media.reference_size}</small>}
     </div>}
-    {(mode === "loading" || mode === "model" && !loaded) && <p role="status">{vi ? "Đang tải mô hình…" : "Loading 3D model…"}</p>}
+    {viewingModel && !loaded && <p role="status">{vi ? "Đang tải mô hình…" : "Loading 3D model…"}</p>}
     {mode === "error" && <p role="status">{vi ? "Không tải được mô hình 3D. Bạn vẫn có thể xem ảnh xe." : "The 3D model could not load. You can still browse the photos."}</p>}
   </section>;
 }

@@ -1,6 +1,9 @@
 import { useState } from "react";
 import type { FormEvent } from "react";
 import type { Locale } from "./api";
+import { Button } from "./components/ui/button";
+import { Input } from "./components/ui/input";
+import { NativeSelect, NativeSelectOption } from "./components/ui/native-select";
 
 type SizeRange = { size: string; min_cm: number; max_cm: number };
 type Result = {
@@ -42,13 +45,13 @@ export function FitFinder({ locale }: { locale: Locale }) {
     <p>{vi ? "Tra cỡ xe theo chiều cao dựa trên bảng công bố của từng mẫu tham khảo." : "Look up sizes by height using the published chart for each reference model."}</p>
     <form className="fit-form" onSubmit={(event) => void submit(event)}>
       <label htmlFor="fit-model">{vi ? "Mẫu tham khảo" : "Reference model"}</label>
-      <select id="fit-model" value={model} disabled={status === "loading"} onChange={(event) => { setModel(event.target.value); setResult(undefined); }}>
-        {models.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-      </select>
+      <NativeSelect id="fit-model" value={model} disabled={status === "loading"} onChange={(event) => { setModel(event.target.value); setResult(undefined); }}>
+        {models.map(([id, name]) => <NativeSelectOption key={id} value={id}>{name}</NativeSelectOption>)}
+      </NativeSelect>
       <label htmlFor="fit-height">{vi ? "Chiều cao (cm)" : "Height (cm)"}</label>
-      <input id="fit-height" type="number" inputMode="decimal" step="any" min=".01" required value={height}
+      <Input id="fit-height" type="number" inputMode="decimal" step="any" min=".01" required value={height}
         disabled={status === "loading"} onChange={(event) => { setHeight(event.target.value); setResult(undefined); }} />
-      <button className="inverse" disabled={status === "loading"}>{vi ? "Tra cỡ xe" : "Check size"}</button>
+      <Button type="submit" disabled={status === "loading"}>{vi ? "Tra cỡ xe" : "Check size"}</Button>
     </form>
     {status === "loading" && <p role="status">{vi ? "Đang tra cỡ xe…" : "Checking size…"}</p>}
     {status === "error" && <p role="status">{vi ? "Chưa tra được cỡ xe. Hãy thử lại." : "Could not check sizes. Try again."}</p>}

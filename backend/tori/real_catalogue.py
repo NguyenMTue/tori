@@ -279,7 +279,6 @@ def backfill_variant_weights(
             and variant.weight_grams is None
         ):
             variant.weight_grams = grams
-            variant.revision += 1
     for sku, source in weights.items():
         variant = variants[sku]
         product = products[variant.product_id]
@@ -296,7 +295,6 @@ def backfill_variant_weights(
             raise ValueError(f"Weight evidence options differ for {sku}")
         if variant.weight_grams is None:
             variant.weight_grams = source.source_grams
-            variant.revision += 1
             product.provenance = {
                 **provenance,
                 "variant_weight_sources": {
