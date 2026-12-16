@@ -1,0 +1,30 @@
+[
+  {
+    "id": "e2e-helmet",
+    "department": "helmets",
+    "brand": "Test",
+    "name": "Helmet",
+    "category": "adult",
+    "description": { "vi": "Mũ bảo hiểm để kiểm thử.", "en": "Helmet for browser tests." },
+    "colors": null,
+    "sizes": ["M", "L"],
+    "specs": null,
+    "price": { "vnd": 750000 },
+    "official_logo": null,
+    "missing": []
+  },
+  {
+    "id": "e2e-tool",
+    "department": "tools",
+    "brand": "Test",
+    "name": "Tool",
+    "category": "repair",
+    "description": { "vi": "Dụng cụ để kiểm thử.", "en": "Tool for browser tests." },
+    "colors": null,
+    "sizes": null,
+    "specs": null,
+    "price": null,
+    "official_logo": null,
+    "missing": ["price"]
+  }
+]

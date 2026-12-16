@@ -17,6 +17,9 @@ export interface BikeCard {
   available: number;
 }
 
+export type GearKind = "accessory" | "helmet" | "part" | "tool" | "wear" | "electronics";
+export type GearCard = BikeCard & { kind: GearKind };
+
 export interface BikeMedia {
   id?: number;
   version?: string;
@@ -48,6 +51,11 @@ export interface BikeDetail {
   }[];
 }
 
+export type GearDetail = Omit<BikeDetail, "variants"> & {
+  kind: GearKind | "bike";
+  variants: (BikeDetail["variants"][number] & { options: Record<string, string> })[];
+};
+
 async function request<T>(path: string, locale: Locale, signal: AbortSignal, filters?: Record<string, string>): Promise<T> {
   const query = new URLSearchParams({ ...filters, locale });
   const response = await fetch(`/api${path}?${query}`, {
@@ -55,7 +63,7 @@ async function request<T>(path: string, locale: Locale, signal: AbortSignal, fil
     headers: { Accept: "application/json" },
     signal,
   });
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  if (!response.ok) throw new Response(null, { status: response.status });
   return response.json() as Promise<T>;
 }
 
@@ -64,6 +72,12 @@ export const getBikes = (locale: Locale, signal: AbortSignal, filters?: Record<s
 
 export const getBike = (slug: string, locale: Locale, signal: AbortSignal) =>
   request<BikeDetail>(`/bikes/${encodeURIComponent(slug)}`, locale, signal);
+
+export const getGear = (kind: GearKind, locale: Locale, signal: AbortSignal, filters: Record<string, string>) =>
+  request<GearCard[]>("/products", locale, signal, { kind, limit: "100", ...filters });
+
+export const getGearDetail = (slug: string, locale: Locale, signal: AbortSignal) =>
+  request<GearDetail>(`/products/${encodeURIComponent(slug)}`, locale, signal);
 
 export function formatPrice(minorUnits: number, locale: Locale, currency: Currency) {
   const units = currency === "USD" ? minorUnits / 100 : minorUnits;

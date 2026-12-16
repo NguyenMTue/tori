@@ -11,7 +11,8 @@ import { Admin } from "./admin";
 import { BirdControls } from "./bird-controls";
 import { BrandLink } from "./bird-mark";
 import { SiteFooter } from "./site-footer";
-import { ComingSoon, ShopMenu, comingSoon, entries } from "./shop-menu";
+import { ComingSoon, ShopMenu, comingSoon, entries, gearEntries } from "./shop-menu";
+import { GearCatalogue, GearPage } from "./gear";
 import { useTheme } from "./use-theme";
 import { RideBench } from "./ride-bench";
 import { Button } from "./components/ui/button";
@@ -359,6 +360,8 @@ function App() {
           <Route path="/bikes/:slug" element={<BikePage locale={locale} currency={currency} />} />
           <Route path="/compare" element={<Comparison locale={locale} currency={currency} />} />
           <Route path="/fit" element={<FitFinder locale={locale} />} />
+          {gearEntries.map(([path, name]) => <Route key={path} path={path} element={<GearCatalogue key={path} section={path} title={name[locale]} locale={locale} currency={currency} />} />)}
+          <Route path="/gear/:slug" element={<GearPage locale={locale} currency={currency} />} />
           {comingSoon.map(([path, name]) => <Route key={path} path={path} element={<ComingSoon title={name[locale]} locale={locale} />} />)}
           <Route path="*" element={<h1>{copy.unknown}</h1>} />
         </Routes>
