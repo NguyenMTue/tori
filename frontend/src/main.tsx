@@ -1,5 +1,4 @@
 import { Menu } from "@base-ui/react/menu";
-import { Switch } from "@base-ui/react/switch";
 import { StrictMode, useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Link, Route, Routes, useMatch, useLocation, useParams, useSearchParams } from "react-router";
@@ -15,6 +14,9 @@ import { SiteFooter } from "./site-footer";
 import { ComingSoon, ShopMenu, comingSoon, entries } from "./shop-menu";
 import { useTheme } from "./use-theme";
 import { RideBench } from "./ride-bench";
+import { Button } from "./components/ui/button";
+import { Input } from "./components/ui/input";
+import { Switch } from "./components/ui/switch";
 import "./tokens.css";
 import "./bench.css";
 
@@ -97,7 +99,7 @@ function CatalogueBike({ bike, locale, currency }: Display & { bike: BikeCard })
     <strong>{shopPrice(bike.from_price_vnd, bike.from_price_usd_minor, { locale, currency })}</strong>
     <small>{messages[locale].stock(bike.available)}</small>
     <div className="card-actions">
-      {media && <button onClick={() => setAlternate(!alternate)} aria-pressed={alternate}>{vi ? "Đổi góc nhìn" : "Change angle"}</button>}
+      {media && <Button variant="outline" onClick={() => setAlternate(!alternate)} aria-pressed={alternate}>{vi ? "Đổi góc nhìn" : "Change angle"}</Button>}
       <Link to={`/compare?bike=${encodeURIComponent(bike.slug)}`}>{vi ? "So sánh" : "Compare"}</Link>
     </div>
   </li>;
@@ -120,16 +122,16 @@ function Catalogue({ locale, currency }: Display) {
   return <>
     <h1 className="page-title">{vi ? "Khám phá xe đạp." : "Shop bikes."}</h1>
     <div className="toolbar" aria-label={vi ? "Loại xe" : "Bike category"}>
-      {["", ...Object.keys(categories)].map((key) => <button key={key} aria-pressed={category === key}
+      {["", ...Object.keys(categories)].map((key) => <Button variant="outline" key={key} aria-pressed={category === key}
         onClick={() => setParams(key ? { category: key } : {})}>
         {key ? categoryName(key, locale) : vi ? "Tất cả" : "All bikes"}
-      </button>)}
+      </Button>)}
     </div>
     <details className="filters">
       <summary>{vi ? "Bộ lọc" : "Filters"}</summary>
       <div className="toolbar">
-        <label>{vi ? "Cỡ xe" : "Size"} <input value={size} maxLength={30} onChange={(event) => setSize(event.target.value)} /></label>
-        <label>{vi ? "Giá tối đa (VND)" : "Maximum price (VND)"} <input value={price} inputMode="numeric" maxLength={15} onChange={(event) => setPrice(event.target.value.replace(/\D/g, ""))} /></label>
+        <label>{vi ? "Cỡ xe" : "Size"} <Input value={size} maxLength={30} onChange={(event) => setSize(event.target.value)} /></label>
+        <label>{vi ? "Giá tối đa (VND)" : "Maximum price (VND)"} <Input value={price} inputMode="numeric" maxLength={15} onChange={(event) => setPrice(event.target.value.replace(/\D/g, ""))} /></label>
         <label><input type="checkbox" checked={inStock} onChange={(event) => setInStock(event.target.checked)} /> {vi ? "Còn hàng" : "In stock"}</label>
       </div>
     </details>
@@ -306,9 +308,7 @@ function App() {
             </select>
           </label>
           <label className="theme">
-            <Switch.Root className="switch" aria-label={copy.dark} checked={dark} onCheckedChange={setDark}>
-              <Switch.Thumb className="thumb" />
-            </Switch.Root>
+            <Switch aria-label={copy.dark} checked={dark} onCheckedChange={setDark} />
             {copy.dark}
           </label>
           <BirdControls locale={locale} />
