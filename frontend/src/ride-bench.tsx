@@ -92,6 +92,12 @@ export function RideBench({ locale }: { locale: Locale }) {
   }, []);
 
   useEffect(() => {
+    if (!intro) return;
+    const introTimer = window.setTimeout(() => setIntro(false), 2300);
+    return () => clearTimeout(introTimer);
+  }, [intro]);
+
+  useEffect(() => {
     if (!opening || !canvas.current || !stage.current) return;
     const host = canvas.current;
     const plane = stage.current;
@@ -112,6 +118,7 @@ export function RideBench({ locale }: { locale: Locale }) {
     void import("./bench-scene.js").then(({ openScene }) => {
       if (cancelled) return;
       return openScene(host, {
+        manual: requested.current,
         startedAt: !requested.current && !sceneState.current.reduced ? start : undefined,
         current: () => sceneState.current,
         anchor(id, x, y) {
@@ -120,13 +127,17 @@ export function RideBench({ locale }: { locale: Locale }) {
         },
         lost,
       }).then((opened) => {
-        if (cancelled) { opened.dispose(); return; }
+        if (cancelled) { opened?.dispose(); return; }
+        if (!opened) {
+          setOpening(false);
+          setSceneStatus("still");
+          return;
+        }
         scene.current = opened;
         setSceneStatus("live");
         if (requested.current) requestAnimationFrame(() => rotateButton.current?.focus());
       });
     }).catch(() => { if (!cancelled) lost(); });
-    const introTimer = window.setTimeout(() => setIntro(false), 2300);
     const loadTimer = window.setTimeout(() => {
       if (!scene.current && !requested.current && !failed) {
         setOpening(false);
@@ -135,7 +146,6 @@ export function RideBench({ locale }: { locale: Locale }) {
     }, 2450);
     return () => {
       cancelled = true;
-      clearTimeout(introTimer);
       clearTimeout(loadTimer);
       scene.current?.dispose();
       scene.current = null;

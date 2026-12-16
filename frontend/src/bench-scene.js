@@ -5,9 +5,24 @@ import {
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 
 export async function openScene(host, options) {
-  const renderer = new WebGLRenderer({ alpha: true, antialias: true });
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
-  const canvas = renderer.domElement;
+  let canvas = document.createElement("canvas");
+  let context = canvas.getContext("webgl2", {
+    alpha: true,
+    antialias: true,
+    failIfMajorPerformanceCaveat: true,
+  });
+  const debug = context?.getExtension("WEBGL_debug_renderer_info");
+  const reduced = !context || /SwiftShader|llvmpipe|softpipe/i.test(
+    context.getParameter(debug?.UNMASKED_RENDERER_WEBGL ?? context.RENDERER));
+  if (reduced) {
+    context?.getExtension("WEBGL_lose_context")?.loseContext();
+    if (!options.manual) return;
+    canvas = document.createElement("canvas");
+    context = canvas.getContext("webgl2", { alpha: true, antialias: false, failIfMajorPerformanceCaveat: false });
+    if (!context) throw new Error("WebGL 2 is unavailable");
+  }
+  const renderer = new WebGLRenderer({ canvas, context });
+  renderer.setPixelRatio(reduced ? 1 : Math.min(devicePixelRatio, 1.5));
   canvas.setAttribute("aria-hidden", "true");
   const scene = new Scene();
   const camera = new PerspectiveCamera(31, 1, .01, 30);
