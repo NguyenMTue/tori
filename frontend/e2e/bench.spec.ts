@@ -31,13 +31,13 @@ for (const colorScheme of ["light", "dark"] as const) {
       await expect(page.getByRole("dialog")).toContainText("Chuông đồng");
     });
 
-    test("keeps the phone locale and menu inside the viewport", async ({ page, isMobile }) => {
-      await page.goto("/");
-      if (!isMobile) await expect(page.locator(".bird-toggle")).toBeVisible();
-      await page.setViewportSize({ width: 360, height: 844 });
-      await page.evaluate(() => document.fonts.ready);
-      const locale = page.locator(".site-header select");
-      for (const language of ["vi", "en"]) {
+    for (const language of ["vi", "en"]) {
+      test(`keeps the phone locale and menu inside the viewport in ${language}`, async ({ page, isMobile }) => {
+        await page.goto("/");
+        if (!isMobile) await expect(page.locator(".bird-toggle")).toBeVisible();
+        await page.setViewportSize({ width: 360, height: 844 });
+        await page.evaluate(() => document.fonts.ready);
+        const locale = page.locator(".site-header select");
         await locale.selectOption(language);
         const menu = page.getByRole("button", { name: language === "vi" ? "Mở menu" : "Open menu" });
         const localeSpace = await locale.evaluate((select: HTMLSelectElement) => {
@@ -65,8 +65,8 @@ for (const colorScheme of ["light", "dark"] as const) {
         expect(popup!.x).toBeGreaterThanOrEqual(0);
         expect(popup!.x + popup!.width).toBeLessThanOrEqual(360);
         await page.keyboard.press("Escape");
-      }
-    });
+      });
+    }
 
     test("keeps the headline clear during live accessory reveals", async ({ page }) => {
       let releaseFonts: () => void = () => {};

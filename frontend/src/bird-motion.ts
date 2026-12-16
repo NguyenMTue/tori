@@ -51,12 +51,10 @@ function wheelCutouts(amount: number) {
   }).join("");
 }
 
-function painter(svg: SVGSVGElement, probe: SVGPathElement) {
+function painter(svg: SVGSVGElement, points: (outline: string) => DOMPoint[]) {
   const body = svg.querySelector(".bird-body")!;
   const details = [".bird-detail", ".bird-cutout", ".bird-fill"].map((selector) => svg.querySelector(selector)!);
   const eyes = [...svg.querySelectorAll(".bird-eye")];
-  const idle = sample(probe, idlePath);
-  const outlines = poses.map((pose) => sample(probe, pose[1]));
   let previous = "";
   return (index: number, amount: number, gazeX = 0, gazeY = 0) => {
     const key = [index, amount.toFixed(2), gazeX.toFixed(1), gazeY.toFixed(1)].join("/");
@@ -65,7 +63,7 @@ function painter(svg: SVGSVGElement, probe: SVGPathElement) {
     const pose = poses[index];
     const opacity = smooth(clamp((amount - .62) / .38, 0, 1));
     const holes = pose[0] === "Wheel" && opacity > .01 ? wheelCutouts(opacity) : "";
-    body.setAttribute("d", amount > 0 ? morphPath(idle, outlines[index], amount) + holes : idlePath);
+    body.setAttribute("d", amount > 0 ? morphPath(points(idlePath), points(pose[1]), amount) + holes : idlePath);
     details.forEach((detail, i) => {
       detail.setAttribute("d", pose[i + 3]?.toString() ?? "");
       detail.setAttribute("opacity", String(opacity));
@@ -89,8 +87,16 @@ export function installBird(layer: HTMLDivElement, eligible: MediaQueryList, isE
   const bird = layer.querySelector<HTMLElement>(".pointer-bird")!;
   const logo = document.querySelector<SVGSVGElement>("[data-bird-logo]")!;
   const probe = document.createElementNS(svgNamespace, "path");
-  const paintLogo = painter(logo, probe);
-  const paintBird = painter(bird.querySelector("svg")!, probe);
+  const cache = new Map<string, DOMPoint[]>();
+  const points = (outline: string) => {
+    const cached = cache.get(outline);
+    if (cached) return cached;
+    const sampled = sample(probe, outline);
+    cache.set(outline, sampled);
+    return sampled;
+  };
+  const paintLogo = painter(logo, points);
+  const paintBird = painter(bird.querySelector("svg")!, points);
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
   const listeners = new AbortController();
   const options = { capture: true, passive: true, signal: listeners.signal };
