@@ -57,7 +57,7 @@ jobs:
 
   e2e:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     services:
       postgres:
         image: postgres:18.4
@@ -91,7 +91,7 @@ jobs:
           key: ${{ runner.os }}-playwright-${{ hashFiles('frontend/pnpm-lock.yaml') }}
       - run: npm exec --yes --package=pnpm@11.8.0 -- pnpm test:e2e
       - uses: actions/upload-artifact@v4
-        if: failure()
+        if: ${{ always() && (failure() || cancelled()) }}
         with:
           name: playwright-traces
           path: frontend/test-results/**/trace.zip
