@@ -1,10 +1,13 @@
 @layer theme, base, components, utilities;
 @import "tailwindcss/theme.css" layer(theme);
 @import "tailwindcss/utilities.css" layer(utilities);
+@import "tw-animate-css";
 @import "@fontsource-variable/manrope";
 @import "@fontsource/be-vietnam-pro/400.css";
 @import "@fontsource/be-vietnam-pro/600.css";
 @import "@fontsource/be-vietnam-pro/700.css";
+
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
 @theme inline {
   --color-background: var(--background);
@@ -21,6 +24,20 @@
   --color-input: var(--input);
   --color-ring: var(--ring);
   --radius-lg: var(--radius);
+  --color-popover: var(--panel);
+  --color-popover-foreground: var(--text);
+  --color-accent: var(--stage);
+  --color-accent-foreground: var(--text);
+  --color-destructive: var(--destructive);
+  --color-sidebar: var(--panel);
+  --color-sidebar-foreground: var(--text);
+  --color-sidebar-accent: var(--stage);
+  --color-sidebar-accent-foreground: var(--text);
+  --color-sidebar-border: var(--line);
+  --color-sidebar-ring: var(--ring);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-xl: calc(var(--radius) * 1.4);
 }
 
 :root {
@@ -47,6 +64,7 @@
   --muted-foreground: var(--muted);
   --input: var(--border);
   --ring: var(--inverse);
+  --destructive: #b3261e;
   --bench-night: #10161f;
   --bench-deep: #344b62;
   --bench-halo: #f9f7ed;
@@ -68,6 +86,7 @@
   --on-inverse: #252c0b;
   --border: #9bafb9;
   --line: #4a5c66;
+  --destructive: #ffb4ab;
   --bench-shadow: #10151880;
   --bench-halo: #64747b;
   --bench-beam: #78929f2e;

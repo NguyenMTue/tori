@@ -34,3 +34,11 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+## Full Base Nova set
+
+On 2026-12-16 the rest of the Base Nova components were added with
+`shadcn@4.24.1 add --all`: every file in `frontend/src/components/ui`,
+`frontend/src/hooks` and `frontend/src/lib/highlighter.tsx`. Same source and MIT
+license as above. Icons come from `lucide-react` (ISC), animation classes from
+`tw-animate-css` (MIT).
