@@ -613,8 +613,9 @@ def update_slot(
         terms = data.model_dump(exclude={"revision"})
         for field, value in terms.items():
             setattr(slot, field, value)
+        slot.revision += 1
         return SlotView(
-            id=slot.id, **data.model_dump(), available=data.capacity - count
+            id=slot.id, revision=slot.revision, **terms, available=data.capacity - count
         )
 
 

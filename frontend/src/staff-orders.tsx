@@ -1,0 +1,128 @@
+import { useState } from "react";
+import { Link, useParams } from "react-router";
+import { Button } from "./components/ui/button";
+import type { Locale } from "./api";
+import { request, useAdminData } from "./staff-request";
+
+type Summary = { id: string; state: string };
+type Order = Summary & {
+  operator_store_id: number | null;
+  shipments: { id: string; store_id: number; status: string; promised_on: string; tracking: string | null }[];
+  transfers: { id: string; source_store_id: number; destination_store_id: number; status: string }[];
+  units: { id: string; name: string; sku: string; size: string | null; finish: string | null; disposition: string }[];
+  pickup: { store_id: number; starts_at: string; state: string } | null;
+  returns: { id: string; unit_id: string; status: string; reason: string; condition: string | null; verified_issue: string | null; inspection_reason: string | null }[];
+};
+
+const states: Record<string, string> = {
+  pending: "Đang chờ", checking: "Đang kiểm tra", kept: "Đã xác nhận", closed: "Đã đóng",
+  reserved: "Đã giữ chỗ", preparing: "Đang chuẩn bị", shipped: "Đã gửi", delivered: "Đã giao", cancelled: "Đã hủy",
+  allocated: "Đã phân bổ", in_transit: "Đang chuyển", arrived: "Đã đến",
+  active: "Đang xử lý", awaiting_receipt: "Chờ nhận", quarantined: "Đã cách ly", restored: "Đã nhập lại kho",
+  held: "Đã giữ chỗ", booked: "Đã đặt lịch", collected: "Đã nhận hàng", released: "Đã hủy giữ chỗ",
+  requested: "Đã yêu cầu", approved: "Đã duyệt", rejected: "Đã từ chối", received: "Đã tiếp nhận", completed: "Đã hoàn tất",
+  saleable: "Có thể bán", damaged: "Hư hỏng", unused: "Chưa sử dụng", faulty: "Có lỗi", wrong: "Sai sản phẩm",
+  wrong_fit: "Không vừa", ineligible: "Không đủ điều kiện",
+};
+
+export function statusLabel(state: string, locale: Locale) {
+  return locale === "vi" ? states[state] ?? state : state.replaceAll("_", " ");
+}
+
+export function StaffOrders({ locale }: { locale: Locale }) {
+  const vi = locale === "vi";
+  const [offset, setOffset] = useState(0);
+  const { data, error } = useAdminData<Summary[]>(`/admin/orders?offset=${offset}`);
+  return <>
+    <h1>{vi ? "Đơn hàng" : "Orders"}</h1>
+    {error ? <p role="alert">{vi ? "Không tải được đơn hàng." : "Could not load orders."}</p>
+      : !data ? <p role="status">{vi ? "Đang tải…" : "Loading…"}</p>
+      : data.length ? <ul className="admin-product-list staff-list">{data.map((row) =>
+        <li key={row.id}><Link to={`/admin/orders/${row.id}`}><strong>{row.id}</strong><span>{statusLabel(row.state, locale)}</span></Link></li>)}</ul>
+      : <p>{vi ? "Không có đơn hàng." : "No orders found."}</p>}
+    <div className="staff-actions">
+      <Button disabled={!offset} onClick={() => setOffset(offset - 25)}>{vi ? "Trang trước" : "Previous page"}</Button>
+      <Button disabled={data?.length !== 25} onClick={() => setOffset(offset + 25)}>{vi ? "Trang sau" : "Next page"}</Button>
+    </div>
+  </>;
+}
+
+export function StaffOrder({ locale, role }: { locale: Locale; role: string }) {
+  const vi = locale === "vi";
+  const { orderId } = useParams();
+  const path = `/admin/orders/${encodeURIComponent(orderId ?? "")}`;
+  const { data, setData, error } = useAdminData<Order>(path);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState("");
+
+  async function act(action: string, body?: object, key?: string) {
+    setBusy(true);
+    setNotice("");
+    try {
+      await request(`${path}${action}`, {
+        method: "POST", body: body ? JSON.stringify(body) : undefined,
+        headers: key ? { "Idempotency-Key": key } : undefined,
+      });
+      setNotice(vi ? "Đã lưu thay đổi." : "Change saved.");
+      setData(await request<Order>(path));
+    } catch {
+      setNotice(vi ? "Không thể xác nhận thay đổi. Hãy tải lại đơn." : "Could not confirm the change. Reload the order.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <>
+    <Link className="back-link" to="/admin/orders">← {vi ? "Đơn hàng" : "Orders"}</Link>
+    <h1>{vi ? "Chi tiết đơn hàng" : "Order details"}</h1>
+    <p role="status">{notice}</p>
+    {error ? <p role="alert">{vi ? "Không tìm thấy đơn hàng hoặc bạn không có quyền truy cập." : "Order not found or access denied."}</p>
+      : !data ? <p role="status">{vi ? "Đang tải…" : "Loading…"}</p> : <div className="staff-panels">
+      <p className="staff-id">{data.id} · {statusLabel(data.state, locale)}</p>
+      <section className="admin-panel"><h2>{vi ? "Sản phẩm" : "Items"}</h2>
+        {data.units.length ? <ul>{data.units.map((unit) => <li key={unit.id}>
+          <strong>{unit.name}</strong> · {unit.sku}{unit.size && ` · ${unit.size}`}{unit.finish && ` · ${unit.finish}`} · {statusLabel(unit.disposition, locale)}
+        </li>)}</ul> : <p>{vi ? "Không có sản phẩm được phân công." : "No assigned items."}</p>}
+      </section>
+      {data.shipments.map((row) => <section key={row.id} className="admin-panel">
+        <h2>{vi ? "Giao hàng" : "Shipment"} · {row.store_id}</h2><p>{statusLabel(row.status, locale)} · {row.promised_on}{row.tracking && ` · ${row.tracking}`}</p>
+        {data.state === "kept" && row.status === "preparing" && <form className="staff-actions" onSubmit={(event) => {
+          event.preventDefault();
+          void act(`/shipments/${row.id}/dispatch`, { tracking: new FormData(event.currentTarget).get("tracking") });
+        }}><label>{vi ? "Mã vận đơn" : "Tracking number"}<input name="tracking" required maxLength={200} /></label>
+          <Button type="submit" disabled={busy}>{vi ? "Xác nhận gửi" : "Dispatch"}</Button></form>}
+        {data.state === "kept" && row.status === "shipped" && <Button disabled={busy} onClick={() => void act(`/shipments/${row.id}/deliver`)}>{vi ? "Xác nhận đã giao" : "Mark delivered"}</Button>}
+      </section>)}
+      {data.transfers.map((row) => <section key={row.id} className="admin-panel">
+        <h2>{vi ? "Chuyển kho" : "Transfer"} · {row.source_store_id} → {row.destination_store_id}</h2><p>{statusLabel(row.status, locale)}</p>
+        {row.status === "allocated" && (role === "admin" || data.operator_store_id === row.source_store_id) && <Button disabled={busy} onClick={() => void act(`/transfers/${row.id}/dispatch`)}>{vi ? "Gửi hàng chuyển kho" : "Dispatch transfer"}</Button>}
+        {row.status === "in_transit" && (role === "admin" || data.operator_store_id === row.destination_store_id) && <Button disabled={busy} onClick={() => void act(`/transfers/${row.id}/receive`)}>{vi ? "Nhận hàng chuyển kho" : "Receive transfer"}</Button>}
+      </section>)}
+      {data.pickup && <section className="admin-panel"><h2>{vi ? "Nhận tại cửa hàng" : "Pickup"}</h2>
+        <p>{statusLabel(data.pickup.state, locale)} · {new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Ho_Chi_Minh" }).format(new Date(data.pickup.starts_at))}</p>
+        {data.pickup.state === "booked" && <Button disabled={busy} onClick={() => void act("/collect")}>{vi ? "Xác nhận đã nhận hàng" : "Mark collected"}</Button>}
+      </section>}
+      {data.returns.map((claim) => <section key={claim.id} className="admin-panel">
+        <h2>{vi ? "Trả hàng" : "Return"} · {data.units.find((unit) => unit.id === claim.unit_id)?.name}</h2>
+        <p>{statusLabel(claim.status, locale)} · {claim.reason}</p>
+        {claim.inspection_reason && <p>{claim.inspection_reason} · {[claim.condition, claim.verified_issue].filter((value): value is string => !!value).map((value) => statusLabel(value, locale)).join(" · ")}</p>}
+        {(claim.status === "approved" || role === "admin" && ["requested", "received"].includes(claim.status)) && <form className="staff-actions" onSubmit={(event) => {
+          event.preventDefault();
+          const form = new FormData(event.currentTarget);
+          const submitter = (event.nativeEvent as SubmitEvent).submitter;
+          void act(`/returns/${claim.id}`, { ...Object.fromEntries(form), action: submitter?.getAttribute("value") }, crypto.randomUUID());
+        }}>
+          <label>{vi ? "Lý do" : "Reason"}<input name="reason" required maxLength={1000} /></label>
+          {claim.status === "approved" ? <>
+            <label>{vi ? "Tình trạng" : "Condition"}<select name="condition" required defaultValue=""><option value="" disabled>—</option>{["saleable", "damaged"].map((choice) => <option key={choice} value={choice}>{statusLabel(choice, locale)}</option>)}</select></label>
+            <label>{vi ? "Vấn đề đã xác minh" : "Verified issue"}<select name="verified_issue" required defaultValue=""><option value="" disabled>—</option>{["unused", "faulty", "wrong", "wrong_fit", "ineligible"].map((choice) => <option key={choice} value={choice}>{statusLabel(choice, locale)}</option>)}</select></label>
+            <Button type="submit" value="receive" disabled={busy}>{vi ? "Tiếp nhận" : "Receive return"}</Button>
+          </> : claim.status === "requested" ? <>
+            <Button type="submit" value="approve" disabled={busy}>{vi ? "Duyệt" : "Approve"}</Button>
+            <Button type="submit" value="reject" disabled={busy}>{vi ? "Từ chối" : "Reject"}</Button>
+          </> : <Button type="submit" value="settle" disabled={busy}>{vi ? "Hoàn tất trả hàng" : "Settle return"}</Button>}
+        </form>}
+      </section>)}
+    </div>}
+  </>;
+}

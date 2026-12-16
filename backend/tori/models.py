@@ -498,6 +498,44 @@ class StockMovement(Base):
     held_delta: Mapped[int]
 
 
+class DeskStockMovement(Base):
+    __tablename__ = "desk_stock_movements"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["store_id", "variant_id", "lot"],
+            ["inventory.store_id", "inventory.variant_id", "inventory.lot"],
+        ),
+        CheckConstraint("delta <> 0", name="nonzero_delta"),
+    )
+    store_id: Mapped[int] = mapped_column(primary_key=True)
+    variant_id: Mapped[int] = mapped_column(primary_key=True)
+    lot: Mapped[str] = mapped_column(Text, primary_key=True)
+    revision: Mapped[int] = mapped_column(primary_key=True)
+    actor_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
+    action: Mapped[str] = mapped_column(Text)
+    delta: Mapped[int]
+    reason: Mapped[str] = mapped_column(Text)
+    recorded_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class DeskRoleChange(Base):
+    __tablename__ = "desk_role_changes"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
+    actor_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
+    previous_role: Mapped[str] = mapped_column(Text)
+    previous_store_id: Mapped[int | None] = mapped_column(ForeignKey("stores.id"))
+    role: Mapped[str] = mapped_column(Text)
+    store_id: Mapped[int | None] = mapped_column(ForeignKey("stores.id"))
+    reason: Mapped[str] = mapped_column(Text)
+    recorded_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
 class Appointment(Base):
     __tablename__ = "appointments"
     __table_args__ = (

@@ -1,0 +1,27 @@
+.staff-list, .staff-panels, .staff-id {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.staff-panels {
+  display: grid;
+  gap: 1rem;
+}
+
+.staff-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: .75rem;
+  margin-block: .75rem;
+}
+
+.staff-actions label {
+  display: grid;
+  gap: .25rem;
+  min-width: 0;
+}
+
+.staff-actions input, .staff-actions select {
+  max-width: 100%;
+}
