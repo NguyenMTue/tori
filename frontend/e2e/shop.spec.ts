@@ -38,10 +38,19 @@ test("finds a bike from home, filters the catalogue and compares two bikes", asy
 test("gets a fit result and switches from Vietnamese VND to English USD", async ({ page, isMobile }) => {
   await page.goto("/");
   await page.getByRole("link", { name: "Tìm cỡ xe", exact: true }).click();
-  await page.getByRole("spinbutton", { name: "Chiều cao (cm)" }).fill("170");
-  await page.getByRole("button", { name: "Tra cỡ xe" }).click();
+  const model = page.getByRole("combobox", { name: "Mẫu tham khảo" });
+  await model.focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(model).toHaveValue("city");
+  const height = page.getByRole("spinbutton", { name: "Chiều cao (cm)" });
+  await page.keyboard.press("Tab");
+  await expect(height).toBeFocused();
+  await height.fill("170");
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "Tra cỡ xe" })).toBeFocused();
+  await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { name: "Kết quả theo chiều cao" })).toBeVisible();
-  await expect(page.getByRole("link", { name: /Bảng chiều cao của hãng/ })).toBeVisible();
+  await expect(page.getByRole("link", { name: /Bảng chiều cao của hãng.*Escape/ })).toBeVisible();
   if (isMobile) {
     await page.getByRole("button", { name: "Mở menu" }).click();
     await page.getByRole("menuitem", { name: "Xe đạp", exact: true }).click();
