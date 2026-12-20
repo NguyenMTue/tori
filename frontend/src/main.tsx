@@ -13,12 +13,13 @@ import { BirdControls } from "./bird-controls";
 import { BrandLink } from "./bird-mark";
 import { SiteFooter } from "./site-footer";
 import { Workshop, WorkshopBooking } from "./workshop";
-import { ComingSoon, ShopMenu, comingSoon, entries, gearEntries } from "./shop-menu";
+import { ShopMenu, entries, gearEntries } from "./shop-menu";
 import { GearCatalogue, GearPage } from "./gear";
 import { AddToCart, CartPage, CartProvider, CartTray } from "./cart";
 import { CheckoutPage } from "./checkout";
 import { cardConfirmation } from "./card-confirmation";
 import { CustomerOrder } from "./customer-order";
+import { Stores } from "./stores";
 import { useTheme } from "./use-theme";
 import { RideBench } from "./ride-bench";
 import { Button } from "./components/ui/button";
@@ -210,6 +211,7 @@ function BikePage({ locale, currency }: Display) {
           </fieldset>
           <p role="status">{copy.stock(variant.available)}</p>
           {variant.purchasable && <AddToCart key={variant.sku} sku={variant.sku} locale={locale} />}
+          <Link to={`/stores?${new URLSearchParams({ sku: variant.sku })}`}>{vi ? "Xem tồn kho theo cửa hàng" : "Check stock by store"}</Link>
         </>}
         <FitPrompt locale={locale}>{vi ? "Bạn cần giúp chọn cỡ xe?" : "Need help choosing a size?"}</FitPrompt>
       </div>
@@ -366,7 +368,7 @@ function App() {
           <Route path="/checkout" element={<CheckoutPage locale={locale} confirmation={cardConfirmation} />} />
           <Route path="/orders/:orderId/result" element={<CustomerOrder locale={locale} result />} />
           <Route path="/orders/:orderId" element={<CustomerOrder locale={locale} />} />
-          {comingSoon.filter(([path]) => path !== "workshop").map(([path, name]) => <Route key={path} path={path} element={<ComingSoon title={name[locale]} locale={locale} />} />)}
+          <Route path="/stores" element={<Stores locale={locale} />} />
           <Route path="*" element={<h1>{copy.unknown}</h1>} />
         </Routes>
       </main>

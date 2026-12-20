@@ -26,6 +26,7 @@ from tori.order_access import router as order_access_router
 from tori.orders import router as orders_router
 from tori.payments import router as payments_router
 from tori.pricing_api import router as pricing_router
+from tori.public_stock import router as public_stock_router
 from tori.rates import refresh_daily
 from tori.repair import router as repair_router
 from tori.setups import router as setups_router
@@ -53,6 +54,7 @@ app.include_router(account_router, prefix="/api")
 app.include_router(order_access_router, prefix="/api")
 app.include_router(admin_router, prefix="/api")
 app.include_router(catalogue_router, prefix="/api")
+app.include_router(public_stock_router, prefix="/api")
 app.include_router(fit_router, prefix="/api")
 app.include_router(hardware_fit_router, prefix="/api")
 app.include_router(fit_withdrawal_router, prefix="/api")

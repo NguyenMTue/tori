@@ -11,6 +11,7 @@ from sqlalchemy import ColumnElement, func, or_, select
 from sqlalchemy.orm import aliased
 
 from tori.auth import require_origin, session_cookie, session_lifetime, token_hash
+from tori.availability import sellable_quantity
 from tori.catalogue import RateView
 from tori.db import Database
 from tori.discounts import (
@@ -349,6 +350,7 @@ def cart_view(
             Variant,
             Product,
             Inventory,
+            sellable_quantity(),
             translation_vi.name,
             translation_en.name,
         )
@@ -370,8 +372,8 @@ def cart_view(
     rate = latest_rate(db, now.astimezone(local_time).date())
     items = goods_view(
         (
-            (line.quantity, variant, product, stock, name_vi, name_en)
-            for line, variant, product, stock, name_vi, name_en in rows
+            (line.quantity, variant, product, stock, available, name_vi, name_en)
+            for line, variant, product, stock, available, name_vi, name_en in rows
         ),
         rate=rate,
         locked_stock=locked_stock,
@@ -402,14 +404,14 @@ def cart_view(
 
 def goods_view(
     rows: Iterable[
-        tuple[int, Variant, Product, Inventory | None, str | None, str | None]
+        tuple[int, Variant, Product, Inventory | None, int, str | None, str | None]
     ],
     *,
     rate: ExchangeRate | None = None,
     locked_stock: dict[tuple[int, int, str], Inventory] | None = None,
 ) -> list[CartItem]:
     items: dict[str, CartItem] = {}
-    for quantity, variant, product, stock, name_vi, name_en in rows:
+    for quantity, variant, product, stock, available, name_vi, name_en in rows:
         if variant.sku not in items:
             items[variant.sku] = CartItem(
                 sku=variant.sku,
@@ -434,11 +436,6 @@ def goods_view(
             locked_stock is None
             or (stock.store_id, stock.variant_id, stock.lot) in locked_stock
         ):
-            available = (
-                stock.on_hand - stock.held
-                if product.lifecycle == "active" and not variant.archived
-                else 0
-            )
             stores = items[variant.sku].stock
             if not stores or stores[-1].store_id != stock.store_id:
                 stores.append(
@@ -478,21 +475,17 @@ def edit_line(
         if quantity:
             if variant.price_vnd is None:
                 raise conflict("price_unverified", sku=sku, revision=cart.revision)
-            product = db.get(Product, variant.product_id)
             stock = (
                 db.scalar(
-                    select(func.sum(Inventory.on_hand - Inventory.held)).where(
-                        Inventory.variant_id == variant.id
-                    )
+                    select(func.sum(sellable_quantity()))
+                    .select_from(Inventory)
+                    .join(Variant, Variant.id == Inventory.variant_id)
+                    .join(Product, Product.id == Variant.product_id)
+                    .where(Inventory.variant_id == variant.id)
                 )
                 or 0
             )
-            if (
-                variant.archived
-                or product is None
-                or product.lifecycle != "active"
-                or quantity > stock
-            ):
+            if quantity > stock:
                 raise conflict("stock_unavailable", sku=sku, revision=cart.revision)
             if line is None:
                 db.add(

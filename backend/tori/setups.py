@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 from sqlalchemy import select
 
 from tori.auth import current_user, require_origin
+from tori.availability import sellable_quantity
 from tori.checkout import (
     CartItem,
     CartView,
@@ -141,7 +142,7 @@ def current_goods(
     by_sku = {item.sku: item for item in selections}
     rows = list(
         db.execute(
-            select(Variant, Product, Inventory)
+            select(Variant, Product, Inventory, sellable_quantity())
             .join(Product, Variant.product_id == Product.id)
             .outerjoin(Inventory, Inventory.variant_id == Variant.id)
             .where(Variant.sku.in_(by_sku))
@@ -149,10 +150,10 @@ def current_goods(
         ).tuples()
     )
     return {
-        variant.sku: (variant, product) for variant, product, _ in rows
+        variant.sku: (variant, product) for variant, product, _, _ in rows
     }, goods_view(
-        (by_sku[variant.sku].quantity, variant, product, stock, None, None)
-        for variant, product, stock in rows
+        (by_sku[variant.sku].quantity, variant, product, stock, available, None, None)
+        for variant, product, stock, available in rows
         if stock is None or by_sku[variant.sku].lot in (None, stock.lot)
     )
 

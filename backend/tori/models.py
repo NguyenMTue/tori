@@ -274,6 +274,18 @@ class Inventory(Base):
     revision: Mapped[int] = mapped_column(server_default="1")
 
 
+class StockPairRevision(Base):
+    __tablename__ = "stock_pair_revisions"
+
+    store_id: Mapped[int] = mapped_column(
+        ForeignKey("stores.id", ondelete="CASCADE"), primary_key=True
+    )
+    variant_id: Mapped[int] = mapped_column(
+        ForeignKey("variants.id", ondelete="CASCADE"), primary_key=True, index=True
+    )
+    revision: Mapped[int] = mapped_column(BigInteger)
+
+
 class LoginLimit(Base):
     __tablename__ = "login_limits"
 

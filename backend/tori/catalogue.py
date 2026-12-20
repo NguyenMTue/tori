@@ -5,6 +5,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, JsonValue
 from sqlalchemy import func, or_, select
 
+from tori.availability import sellable_quantity
 from tori.db import Database
 from tori.models import (
     Bike,
@@ -89,8 +90,10 @@ class BikeDetail(BaseModel):
 availability = (
     select(
         Inventory.variant_id,
-        func.sum(Inventory.on_hand - Inventory.held).label("quantity"),
+        func.sum(sellable_quantity()).label("quantity"),
     )
+    .join(Variant, Variant.id == Inventory.variant_id)
+    .join(Product, Product.id == Variant.product_id)
     .group_by(Inventory.variant_id)
     .subquery()
 )
