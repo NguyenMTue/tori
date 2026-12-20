@@ -4,6 +4,16 @@ for (const colorScheme of ["light", "dark"] as const) {
   test.describe(colorScheme, () => {
     test.use({ colorScheme, reducedMotion: "reduce" });
 
+    test("opens the selected home city and follows the workshop link", async ({ page }) => {
+      for (const [city, store] of [["Hà Nội", "Hà Nội"], ["TP. Hồ Chí Minh", "Thành phố Hồ Chí Minh"]]) {
+        await page.goto("/");
+        await page.getByRole("link", { name: `${city} Thử xe và nhận xe` }).click();
+        await expect(page.getByRole("button", { name: store, exact: true })).toHaveAttribute("aria-pressed", "true");
+      }
+      await page.getByRole("link", { name: "Đặt lịch xưởng" }).click();
+      await expect(page.getByRole("heading", { name: "Xưởng xe", exact: true })).toBeVisible();
+    });
+
     test("reads scoped stock by keyboard and polls until the stream reconnects", async ({ page }) => {
       const stream = "**/api/stock/events?*";
       const snapshot = "**/api/stock?*";

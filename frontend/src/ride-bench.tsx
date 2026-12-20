@@ -283,8 +283,8 @@ function HomeSections({ locale }: { locale: Locale }) {
     <section>
       <h2>{vi ? "Ghé Tori." : "Visit Tori."}</h2>
       <div className="bench-stores">
-        {[vi ? "Hà Nội" : "Hanoi", vi ? "TP. Hồ Chí Minh" : "Ho Chi Minh City"].map((city) =>
-          <Link to="/stores" key={city}><strong>{city}</strong><span>{vi ? "Thử xe và nhận xe" : "Test rides and pickup"} ↗</span></Link>)}
+        {[["hanoi", vi ? "Hà Nội" : "Hanoi"], ["hcmc", vi ? "TP. Hồ Chí Minh" : "Ho Chi Minh City"]].map(([code, city]) =>
+          <Link to={`/stores?store=${code}`} key={code}><strong>{city}</strong><span>{vi ? "Thử xe và nhận xe" : "Test rides and pickup"} ↗</span></Link>)}
       </div>
     </section>
   </div>;
