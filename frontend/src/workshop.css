@@ -1,0 +1,13 @@
+.workshop-page { max-inline-size: 70rem; margin-inline: auto; display: grid; gap: 1.25rem; }
+.workshop-page h1, .workshop-page h2, .workshop-page h3, .workshop-page p { margin-block: 0; }
+.workshop-page h1 { font-size: clamp(2rem, 5vw, 4rem); letter-spacing: -.05em; }
+.workshop-page section { display: grid; gap: .75rem; }
+.workshop-services { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); gap: .875rem; }
+.workshop-panel { overflow-wrap: anywhere; display: grid; align-content: start; justify-items: start; gap: .85rem; padding: clamp(.85rem, 3vw, 1.5rem); background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
+.workshop-kicker { font-size: .8rem; color: var(--muted); font-weight: 650; letter-spacing: .06em; text-transform: uppercase; }
+.workshop-fields, .workshop-actions { display: flex; flex-wrap: wrap; gap: .8rem; inline-size: 100%; }
+.workshop-fields label, .workshop-form > label { display: grid; gap: .35rem; min-inline-size: 0; }
+.workshop-page select, .workshop-page textarea { font: inherit; padding: .45rem .6rem; max-inline-size: 100%; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.workshop-page button { max-inline-size: 100%; white-space: normal; }
+.workshop-page table { inline-size: 100%; text-align: start; border-collapse: collapse; }
+.workshop-page td, .workshop-page th { padding: .4rem; border-bottom: 1px solid var(--line); text-align: start; }

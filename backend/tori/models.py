@@ -957,8 +957,8 @@ class Booking(Base):
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True)
-    order_id: Mapped[UUID] = mapped_column(ForeignKey("orders.id"), index=True)
-    cart_service_id: Mapped[UUID]
+    order_id: Mapped[UUID | None] = mapped_column(ForeignKey("orders.id"), index=True)
+    cart_service_id: Mapped[UUID | None]
     service_code: Mapped[str] = mapped_column(ForeignKey("services.code"))
     service_revision: Mapped[int]
     name: Mapped[str] = mapped_column(Text)
@@ -976,6 +976,82 @@ class Booking(Base):
     checked_in_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     reason: Mapped[str | None] = mapped_column(Text)
+
+
+class Assessment(Base):
+    __tablename__ = "assessments"
+    __table_args__ = (UniqueConstraint("principal", "request_key"),)
+
+    booking_id: Mapped[UUID] = mapped_column(
+        ForeignKey("bookings.id"), primary_key=True
+    )
+    principal: Mapped[UUID]
+    request_key: Mapped[str] = mapped_column(Text)
+    request_data: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    response_data: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    events: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, server_default=text("'[]'")
+    )
+
+
+class RepairQuote(Base):
+    __tablename__ = "repair_quotes"
+
+    assessment_id: Mapped[UUID] = mapped_column(
+        ForeignKey("assessments.booking_id"), primary_key=True
+    )
+    version: Mapped[int] = mapped_column(primary_key=True)
+    author_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
+    issued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    reason: Mapped[str] = mapped_column(Text)
+    starts_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    decision: Mapped[str | None] = mapped_column(Text)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    decided_by: Mapped[UUID | None]
+    work_booking_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("bookings.id"), unique=True
+    )
+
+
+class RepairLine(Base):
+    __tablename__ = "repair_lines"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["assessment_id", "version"],
+            ["repair_quotes.assessment_id", "repair_quotes.version"],
+        ),
+    )
+
+    assessment_id: Mapped[UUID] = mapped_column(primary_key=True)
+    version: Mapped[int] = mapped_column(primary_key=True)
+    ordinal: Mapped[int] = mapped_column(primary_key=True)
+    scope: Mapped[dict[str, Any]] = mapped_column(JSONB)
+
+
+class RepairStockMovement(Base):
+    __tablename__ = "repair_stock_movements"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["assessment_id", "version"],
+            ["repair_quotes.assessment_id", "repair_quotes.version"],
+        ),
+        ForeignKeyConstraint(
+            ["store_id", "variant_id", "lot"],
+            ["inventory.store_id", "inventory.variant_id", "inventory.lot"],
+        ),
+        CheckConstraint("physical_delta <> 0 OR held_delta <> 0", name="nonzero_delta"),
+    )
+
+    assessment_id: Mapped[UUID] = mapped_column(primary_key=True)
+    version: Mapped[int] = mapped_column(primary_key=True)
+    operation: Mapped[str] = mapped_column(Text, primary_key=True)
+    store_id: Mapped[int] = mapped_column(primary_key=True)
+    variant_id: Mapped[int] = mapped_column(primary_key=True)
+    lot: Mapped[str] = mapped_column(Text, primary_key=True)
+    physical_delta: Mapped[int]
+    held_delta: Mapped[int]
+    actor_id: Mapped[UUID]
+    recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
 class BookingUnit(Base):

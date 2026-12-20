@@ -8,6 +8,7 @@ import type { Locale } from "./api";
 import { StaffOrder, StaffOrders } from "./staff-orders";
 import { StaffCalendar, StaffRevenue, StaffStock, StaffUsers } from "./staff-operations";
 import { request, RequestError, useAdminData } from "./staff-request";
+import { AssessmentDesk } from "./workshop";
 import "./staff-desk.css";
 
 type Profile = { email: string; role: string };
@@ -189,6 +190,7 @@ export function Admin({ locale, dark, setDark }: { locale: Locale; dark: boolean
         {profile?.role === "admin" && <Link to="/admin/users">{vi ? "Người dùng" : "Users"}</Link>}
         {profile?.role === "admin" && <Link to="/admin/revenue">{vi ? "Doanh thu" : "Revenue"}</Link>}
         {allowed && <Link to="/admin/products">{vi ? "Sản phẩm" : "Products"}</Link>}
+        {allowed && <Link to="/admin/workshop/assessments">{vi ? "Lịch kiểm tra xe" : "Repair assessments"}</Link>}
         <Link to="/">{vi ? "Cửa hàng" : "View shop"} ↗</Link>
       </nav>
       <div className="admin-appearance">
@@ -218,6 +220,7 @@ export function Admin({ locale, dark, setDark }: { locale: Locale; dark: boolean
           <Route path="/admin/revenue" element={profile.role === "admin" ? <StaffRevenue locale={locale} /> : <h1>{vi ? "Bạn không có quyền truy cập" : "Access denied"}</h1>} />
           <Route path="/admin/products" element={<ProductList locale={locale} />} />
           <Route path="/admin/products/:slug" element={<ProductEditor locale={locale} role={profile.role} />} />
+          <Route path="/admin/workshop/assessments" element={<AssessmentDesk locale={locale} />} />
           <Route path="*" element={<Navigate to="/admin/products" replace />} />
         </Routes>}
       {error && <p role="status">{vi ? "Không thể hoàn tất yêu cầu." : "Could not complete the request."}</p>}

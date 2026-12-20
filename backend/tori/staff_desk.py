@@ -28,6 +28,7 @@ from tori.models import (
     WorkshopDay,
 )
 from tori.rates import local_time
+from tori.workshop import capacity_states
 
 router = APIRouter(prefix="/admin")
 
@@ -287,7 +288,7 @@ def pickup_calendar(
 
 class DeskBooking(BaseModel):
     id: UUID
-    order_id: UUID
+    order_id: UUID | None
     name: str
     starts_at: datetime
     ends_at: datetime
@@ -311,7 +312,11 @@ def workshop_calendar(
         calendar = db.get(WorkshopDay, (store_id, day))
         bookings = db.scalars(
             select(Booking)
-            .where(Booking.store_id == store_id, Booking.day == day)
+            .where(
+                Booking.store_id == store_id,
+                Booking.day == day,
+                Booking.state.in_(capacity_states),
+            )
             .order_by(Booking.starts_at, Booking.id)
         )
         return DeskWorkshop(

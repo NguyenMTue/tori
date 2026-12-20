@@ -27,6 +27,7 @@ from tori.orders import router as orders_router
 from tori.payments import router as payments_router
 from tori.pricing_api import router as pricing_router
 from tori.rates import refresh_daily
+from tori.repair import router as repair_router
 from tori.staff_desk import router as staff_desk_router
 from tori.staff_operations import router as staff_operations_router
 
@@ -60,6 +61,7 @@ app.include_router(fulfilment_router, prefix="/api")
 app.include_router(pricing_router, prefix="/api")
 app.include_router(payments_router, prefix="/api")
 app.include_router(aftercare_router, prefix="/api")
+app.include_router(repair_router, prefix="/api")
 app.include_router(booking_router, prefix="/api")
 app.include_router(staff_desk_router, prefix="/api")
 app.include_router(staff_operations_router, prefix="/api")

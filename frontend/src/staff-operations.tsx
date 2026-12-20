@@ -10,7 +10,7 @@ type Stock = { sku: string; lot: string; on_hand: number; held: number; revision
 type User = { id: string; email: string; role: string; store_id: number | null; active: boolean };
 type Revenue = { currency: string; captured_sales_minor: number; settled_sale_refunds_minor: number; net_minor: number };
 type Slot = { id: number; starts_at: string; ends_at: string; capacity: number; revision: number; closed: boolean; appointments: { order_id: string; state: string }[] };
-type Workshop = { revision: number; intervals: number[][]; bookings: { id: string; order_id: string; name: string; starts_at: string; ends_at: string; state: string; revision: number }[] };
+type Workshop = { revision: number; intervals: number[][]; bookings: { id: string; order_id: string | null; name: string; starts_at: string; ends_at: string; state: string; revision: number }[] };
 
 function useMutation(locale: Locale) {
   const [busy, setBusy] = useState(false);
@@ -183,7 +183,7 @@ export function StaffCalendar({ locale, role, mode }: { locale: Locale; role: st
           void mutation.save(`/admin/workshop/days/${store}/${day}`, "PUT", { revision: workshop.data?.revision, intervals });
         }}><label>{vi ? "Các khung giờ, phân cách bằng dấu phẩy" : "Comma-separated time ranges"}<input name="intervals" defaultValue={workshop.data.intervals.map((pair) => pair.map(minuteLabel).join("-")).join(",")} pattern="(?:[0-9]{2}:[0-9]{2}-[0-9]{2}:[0-9]{2})(?:, *[0-9]{2}:[0-9]{2}-[0-9]{2}:[0-9]{2})*" placeholder="09:00-12:00, 13:00-18:00" /></label><Button type="submit" disabled={mutation.busy}>{vi ? "Lưu" : "Save"}</Button></form></section>}
         {!workshop.data.bookings.length && <p>{vi ? "Không có lịch hẹn." : "No workshop bookings."}</p>}
-        {workshop.data.bookings.map((row) => <section className="admin-panel" key={row.id}><h2>{row.name}</h2><p>{timeLabel(row.starts_at, locale)}–{timeLabel(row.ends_at, locale)} · {statusLabel(row.state, locale)}</p><Link to={`/admin/orders/${row.order_id}`}>{vi ? "Xem đơn hàng" : "View order"}</Link></section>)}
+        {workshop.data.bookings.map((row) => <section className="admin-panel" key={row.id}><h2>{row.name}</h2><p>{timeLabel(row.starts_at, locale)}–{timeLabel(row.ends_at, locale)} · {statusLabel(row.state, locale)}</p>{row.order_id && <Link to={`/admin/orders/${row.order_id}`}>{vi ? "Xem đơn hàng" : "View order"}</Link>}</section>)}
       </>)}
     </div> : <LoadStatus locale={locale} error={stores.error} />}
   </>;

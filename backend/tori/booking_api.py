@@ -1,7 +1,7 @@
-from datetime import date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from itertools import pairwise
 from typing import Annotated, Literal
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, HTTPException, Path, Query, Request, Response
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
@@ -9,7 +9,14 @@ from sqlalchemy import String, cast, func, select
 from sqlalchemy.dialects.postgresql import insert
 
 from tori.aftercare import capture_for_refund, reserve_refund
-from tori.checkout import CartRevision, conflict
+from tori.auth import rate_limit
+from tori.checkout import (
+    CartRevision,
+    conflict,
+    issue_guest,
+    lock_guest,
+    lock_login_user,
+)
 from tori.db import Database
 from tori.fulfilment import (
     mutation,
@@ -23,6 +30,7 @@ from tori.fulfilment import (
 from tori.hardware_fit import fit_pairs
 from tori.models import (
     Appointment,
+    Assessment,
     Booking,
     BookingUnit,
     FitNotice,
@@ -36,7 +44,7 @@ from tori.models import (
     Store,
     WorkshopDay,
 )
-from tori.orders import lock_variants
+from tori.orders import IdempotencyKey, lock_variants
 from tori.rates import database_time, local_time
 from tori.workshop import (
     FittedReturnTerms,
@@ -75,8 +83,16 @@ class ServiceView(BaseModel):
     revision: int
 
 
+class WorkshopStore(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    name_en: str
+    name_vi: str
+
+
 class ServiceCatalogue(BaseModel):
     services: list[ServiceView]
+    stores: list[WorkshopStore]
     fitted_return_terms: FittedReturnTerms = Field(default_factory=FittedReturnTerms)
 
 
@@ -104,7 +120,11 @@ def list_services(db: Database) -> ServiceCatalogue:
         services=[
             ServiceView.model_validate(service)
             for service in db.scalars(select(Service).order_by(Service.code))
-        ]
+        ],
+        stores=[
+            WorkshopStore.model_validate(store)
+            for store in db.scalars(select(Store).order_by(Store.id))
+        ],
     )
 
 
@@ -226,10 +246,12 @@ class FitNoticeView(BaseModel):
 class BookingDetail(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: UUID
-    order_id: UUID
+    order_id: UUID | None
     service_code: str
     name: str
     store_id: int
+    store_name_en: str = ""
+    store_name_vi: str = ""
     starts_at: datetime
     ends_at: datetime
     state: str
@@ -252,6 +274,10 @@ def booking_detail(
     db: Database, booking: Booking, refund_minor: int = 0
 ) -> BookingDetail:
     detail = BookingDetail.model_validate(booking)
+    store = db.get(Store, booking.store_id)
+    if store is not None:
+        detail.store_name_en = store.name_en
+        detail.store_name_vi = store.name_vi
     detail.no_show_fee_minor = no_show_fee(booking.net_minor)
     detail.no_show_refund_minor = booking.net_minor - detail.no_show_fee_minor
     detail.refund_minor = refund_minor
@@ -269,11 +295,127 @@ def booking_detail(
     return detail
 
 
-def order_for_booking(db: Database, booking_id: UUID) -> UUID:
+class AssessmentRequest(BaseModel):
+    store_id: int = Field(gt=0, le=2_147_483_647)
+    starts_at: AwareDatetime
+    service_revision: int = Field(gt=0)
+
+
+def assessment_principals(db: Database, request: Request) -> list[UUID]:
+    user = lock_login_user(request, db)
+    if user is not None and user.role != "customer":
+        raise HTTPException(401, detail={"code": "customer_session_required"})
+    guest = lock_guest(request, db)
+    principals = ([user.id] if user else []) + ([guest.id] if guest else [])
+    if not principals:
+        raise HTTPException(401, detail={"code": "customer_session_required"})
+    return principals
+
+
+@router.post("/bookings/assessments", dependencies=mutation, status_code=201)
+def create_assessment(
+    data: AssessmentRequest,
+    key: IdempotencyKey,
+    request: Request,
+    response: Response,
+    db: Database,
+) -> BookingDetail:
+    response.headers["Cache-Control"] = "no-store"
+    rate_limit(db, request, assessment=True)
+    with db.begin():
+        principals = assessment_principals(db, request)
+        payload = data.model_copy(
+            update={"starts_at": data.starts_at.astimezone(UTC)}
+        ).model_dump(mode="json")
+        previous = db.scalar(
+            select(Assessment).where(
+                Assessment.principal.in_(principals), Assessment.request_key == key
+            )
+        )
+        if previous is not None:
+            if previous.request_data != payload:
+                raise conflict("idempotency_conflict")
+            return BookingDetail.model_validate(previous.response_data)
+        service = db.get(Service, "repair-assessment", with_for_update={"read": True})
+        if service is None or not service.assessment or service.price_vnd != 0:
+            raise conflict("service_unavailable")
+        if service.revision != data.service_revision:
+            raise conflict("service_changed", revision=service.revision)
+        if db.get(Store, data.store_id) is None:
+            raise HTTPException(404, detail={"code": "unknown_store"})
+        day = day_key(data.store_id, data.starts_at)
+        days = lock_days(db, {day})
+        booking = Booking(
+            id=uuid4(),
+            order_id=None,
+            cart_service_id=None,
+            service_code=service.code,
+            service_revision=service.revision,
+            name=service.name_en,
+            store_id=data.store_id,
+            day=day[1],
+            starts_at=data.starts_at,
+            ends_at=data.starts_at + timedelta(minutes=service.minutes),
+            state="booked",
+            revision=1,
+            gross_minor=0,
+            discount_minor=0,
+            net_minor=0,
+            policy={"move_hours": 24, "no_show_fee_minor": 0},
+        )
+        if not fits(db, days, [booking], database_time(db)):
+            raise conflict("workshop_unavailable")
+        db.add(booking)
+        db.flush()
+        detail = booking_detail(db, booking)
+        db.add(
+            Assessment(
+                booking_id=booking.id,
+                principal=principals[0],
+                request_key=key,
+                request_data=payload,
+                response_data=detail.model_dump(mode="json"),
+            )
+        )
+        return detail
+
+
+@router.post("/bookings/assessment-session", dependencies=mutation, status_code=204)
+def setup_assessment_session(
+    request: Request, response: Response, db: Database
+) -> None:
+    response.headers["Cache-Control"] = "no-store"
+    with db.begin():
+        user = lock_login_user(request, db)
+        if user is not None and user.role != "customer":
+            raise HTTPException(401, detail={"code": "customer_session_required"})
+        if user is not None or lock_guest(request, db) is not None:
+            return
+    rate_limit(db, request, assessment=True)
+    with db.begin():
+        issue_guest(response, db)
+
+
+def booking_access(
+    db: Database,
+    booking_id: UUID,
+    request: Request,
+    *,
+    staff: bool,
+    allow_grant: bool = False,
+) -> tuple[Booking, UUID | None]:
     order_id = db.scalar(select(Booking.order_id).where(Booking.id == booking_id))
     if order_id is None:
-        raise HTTPException(404, detail={"code": "booking_not_found"})
-    return order_id
+        assessment = db.get(Assessment, booking_id)
+        if assessment is None:
+            raise HTTPException(404, detail={"code": "booking_not_found"})
+        if not staff and assessment.principal not in assessment_principals(db, request):
+            raise HTTPException(404, detail={"code": "booking_not_found"})
+    elif not staff:
+        owner_order(db, order_id, request, allow_grant=allow_grant)
+    booking = db.get(Booking, booking_id, with_for_update=True)
+    assert booking is not None
+    return booking, order_id
 
 
 @router.get("/bookings/{booking_id}")
@@ -282,9 +424,9 @@ def get_booking(
 ) -> BookingDetail:
     response.headers["Cache-Control"] = "no-store"
     with db.begin():
-        owner_order(db, order_for_booking(db, booking_id), request, allow_grant=True)
-        booking = db.get(Booking, booking_id)
-        assert booking is not None
+        booking, _ = booking_access(
+            db, booking_id, request, staff=False, allow_grant=True
+        )
         return booking_detail(db, booking)
 
 
@@ -303,18 +445,23 @@ def change_booking(
         actor = (
             staff_user(request, db, admin_only=action == "correct") if staff else None
         )
-        order_id = order_for_booking(db, booking_id)
-        order = (
-            staff_order(db, order_id)
-            if staff
-            else owner_order(
-                db, order_id, request, allow_grant=action != "accept-loose"
+        order_id = db.scalar(select(Booking.order_id).where(Booking.id == booking_id))
+        order = None
+        capture = None
+        if order_id is not None:
+            order = (
+                staff_order(db, order_id)
+                if staff
+                else owner_order(
+                    db, order_id, request, allow_grant=action != "accept-loose"
+                )
             )
-        )
-        require_accepted(order)
-        capture = capture_for_refund(db, order)
-        booking = db.get(Booking, booking_id, with_for_update=True)
-        assert booking is not None
+            require_accepted(order)
+            capture = capture_for_refund(db, order)
+            booking = db.get(Booking, booking_id, with_for_update=True)
+            assert booking is not None
+        else:
+            booking, _ = booking_access(db, booking_id, request, staff=staff)
         if actor is not None:
             require_store(actor, booking.store_id)
         if booking.revision != data.revision:
@@ -371,7 +518,7 @@ def change_booking(
             if not fit_valid:
                 raise conflict("workshop_fit_unavailable")
         slot = None
-        if links and action == "reschedule":
+        if order is not None and links and action == "reschedule":
             appointment = db.get(Appointment, order.id, with_for_update=True)
             if appointment and appointment.state == "booked":
                 slot = db.get(PickupSlot, appointment.slot_id, with_for_update=True)
@@ -391,7 +538,7 @@ def change_booking(
         now = database_time(db)
         entitlement = 0
         if action in ("accept-loose", "record-fit-remedy"):
-            if notice is None or not unresolved:
+            if order is None or notice is None or not unresolved:
                 raise conflict("fit_withdrawal_resolution_unavailable")
             fitted_goods = any(link.fitted for link, _ in links)
             if action == "accept-loose":
@@ -521,6 +668,7 @@ def change_booking(
         )
         refund_minor = max(0, entitlement - int(reserved))
         if refund_minor:
+            assert order is not None
             reserve_refund(
                 db,
                 order,
@@ -533,13 +681,28 @@ def change_booking(
         if action != "accept-loose":
             booking.reason = data.reason.strip() if data.reason else None
         booking.revision += 1
-        record(
-            db,
-            order,
-            f"booking:{booking.id}:{action}:{booking.revision}",
-            actor.id if actor else order.principal,
-            now,
-        )
+        if order is not None:
+            record(
+                db,
+                order,
+                f"booking:{booking.id}:{action}:{booking.revision}",
+                actor.id if actor else order.principal,
+                now,
+            )
+        else:
+            assessment = db.get(Assessment, booking.id)
+            assert assessment is not None
+            assessment.events = [
+                *assessment.events,
+                {
+                    "action": action,
+                    "revision": booking.revision,
+                    "actor_id": str(
+                        actor.id if actor else assessment_principals(db, request)[0]
+                    ),
+                    "recorded_at": now.isoformat(),
+                },
+            ]
         return booking_detail(db, booking, refund_minor)
 
 

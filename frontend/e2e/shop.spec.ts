@@ -174,7 +174,7 @@ const publicPageGroups = {
   ],
   "parts, workshop and stores": [
     ["/parts-tools", "Phụ tùng & dụng cụ"],
-    ["/workshop", "Xưởng"],
+    ["/workshop", "Xưởng xe"],
     ["/stores", "Cửa hàng"],
   ],
 };

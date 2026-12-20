@@ -14,7 +14,14 @@ for (const colorScheme of ["light", "dark"] as const) {
       if (path === `/api/admin/orders/${orderId}`) return route.fulfill({ json: { id: orderId, state: "kept", operator_store_id: 1, shipments: [], transfers: [], units: [], pickup: null, returns: [] } });
       if (path === "/api/admin/desk-stores") return route.fulfill({ json: [{ id: 1, name_vi: "Hà Nội", name_en: "Hanoi" }] });
       if (path === "/api/admin/stock/1" || path.startsWith("/api/admin/pickup-calendar/1/")) return route.fulfill({ json: [] });
-      if (path.startsWith("/api/admin/workshop-calendar/1/")) return route.fulfill({ json: { revision: 0, intervals: [], bookings: [] } });
+      if (path.startsWith("/api/admin/workshop-calendar/1/")) {
+        const booking = { starts_at: "2030-01-03T03:00:00Z", ends_at: "2030-01-03T03:30:00Z", state: "booked", revision: 1 };
+        return route.fulfill({ json: { revision: 1, intervals: [], bookings: [
+          { ...booking, id: "assessment", order_id: null, name: "Kiểm tra xe" },
+          { ...booking, id: "repair", order_id: null, name: "Sửa xe" },
+          { ...booking, id: "paid", order_id: orderId, name: "Bảo dưỡng" },
+        ] } });
+      }
       return route.continue();
     });
     await page.goto("/admin");
@@ -31,7 +38,11 @@ for (const colorScheme of ["light", "dark"] as const) {
     await page.getByRole("link", { name: "Lịch nhận hàng" }).click();
     await expect(page.getByText("Không có khung giờ.")).toBeVisible();
     await page.getByRole("link", { name: "Lịch xưởng" }).click();
-    await expect(page.getByText("Không có lịch hẹn.")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Kiểm tra xe" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Sửa xe" })).toBeVisible();
+    const orderLink = page.getByRole("link", { name: "Xem đơn hàng" });
+    await expect(orderLink).toHaveCount(1);
+    await expect(orderLink).toHaveAttribute("href", `/admin/orders/${orderId}`);
     await expect(page.getByRole("link", { name: "Doanh thu" })).toHaveCount(0);
     await expect(page.getByRole("link", { name: "Người dùng" })).toHaveCount(0);
     await page.goto("/admin/revenue");
