@@ -182,12 +182,123 @@ def test_guest_cart_revision_stock_csrf_and_isolation(
             ).status_code
             == 404
         )
+
     assert (
         client.delete(
             path, headers=headers, params={"revision": updated["revision"]}
         ).json()["lines"]
         == []
     )
+
+
+def test_saved_setup_replays_and_rechecks_without_checkout_writes(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    client, sku, stores = checkout_data
+    email = f"{sku}@example.test"
+    other_email = f"other-{sku}@example.test"
+    attachment_sku = f"part-{sku}"
+    with Session(database_engine()) as db:
+        quotes_before = db.scalar(select(func.count()).select_from(Quote))
+        db.add_all(
+            User(email=address, password_hash=passwords.hash("local-test"))
+            for address in (email, other_email)
+        )
+        product = Product(
+            slug=attachment_sku, category="city", kind="accessory", lifecycle="active"
+        )
+        db.add(product)
+        db.flush()
+        attachment = Variant(
+            product_id=product.id, sku=attachment_sku, options={}, price_vnd=340_000
+        )
+        db.add(attachment)
+        db.flush()
+        db.add(Inventory(store_id=stores[0], variant_id=attachment.id, on_hand=1))
+        attachment_id = attachment.id
+        db.commit()
+    item = {"sku": sku, "mode": "bike", "variant_revision": 1, "product_revision": 1}
+    addon = {
+        "sku": attachment_sku,
+        "mode": "installed",
+        "position": "handlebar",
+        "interface": "handlebar_clamp",
+        "variant_revision": 1,
+        "product_revision": 1,
+    }
+    body = {"items": [item, addon]}
+    key = {**headers, "Idempotency-Key": str(uuid4())}
+    assert client.post("/api/setups", json=body, headers=key).status_code == 401
+    assert (
+        client.post(
+            "/api/auth/login",
+            json={"email": email, "password": "local-test"},
+            headers=headers,
+        ).status_code
+        == 200
+    )
+    assert (
+        client.post(
+            "/api/setups",
+            json=body,
+            headers={"Idempotency-Key": key["Idempotency-Key"]},
+        ).status_code
+        == 403
+    )
+    response = client.post("/api/setups", json=body, headers=key)
+    assert response.status_code == 201, response.text
+    saved = response.json()
+    assert saved["items"][0]["options"] == {"size": "M", "finish": "black"}
+    assert saved["items"][1]["position"] == "handlebar"
+    assert saved["items"][1]["fit_at_save"]["reason"] == "exact_stock_lots_required"
+    path = f"/api/setups/{saved['id']}?pickup_store_id={stores[0]}"
+    response = client.get(path)
+    assert response.headers["cache-control"] == "no-store"
+    assert response.json()["estimate_blockers"] == ["installation_not_quoted"]
+    with TestClient(app, base_url=origin, client=(sku, 5000)) as other:
+        assert other.get(path).status_code == 401
+        assert (
+            other.post(
+                "/api/auth/login",
+                json={"email": other_email, "password": "local-test"},
+                headers=headers,
+            ).status_code
+            == 200
+        )
+        assert other.get(path).status_code == 404
+    loose = {
+        "items": [item, {**addon, "mode": "loose", "position": None, "interface": None}]
+    }
+    assert client.post("/api/setups", json=loose, headers=key).status_code == 409
+    response = client.post(
+        "/api/setups", json=loose, headers={**headers, "Idempotency-Key": str(uuid4())}
+    )
+    assert response.status_code == 201, response.text
+    loose_path = f"/api/setups/{response.json()['id']}?pickup_store_id={stores[0]}"
+    estimate = client.get(loose_path).json()["pickup_estimate"]
+    assert estimate["total_minor"] == 6_840_125
+    assert estimate["pickup_date_confirmed"] is False
+    with Session(database_engine()) as db:
+        stock = db.get(Inventory, (stores[0], attachment_id, "unverified"))
+        assert stock is not None
+        stock.held = 1
+        db.commit()
+        assert client.get(loose_path).json()["current"][1]["availability"] == "unknown"
+        db.add(Inventory(store_id=stores[1], variant_id=attachment_id, on_hand=0))
+        db.commit()
+        assert client.get(loose_path).json()["current"][1]["availability"] == "sold_out"
+        row = db.get(Variant, attachment_id)
+        assert row is not None
+        row.archived = True
+        row.revision += 1
+        db.commit()
+        assert db.scalar(select(func.count()).select_from(Quote)) == quotes_before
+    reopened = client.get(path).json()
+    assert reopened["items"] == saved["items"]
+    assert reopened["current"][1]["availability"] == "withdrawn"
+    assert reopened["current"][1]["pair_fit"]["result"] == "unknown"
+    assert reopened["pickup_estimate"] is None
+    assert client.post("/api/setups", json=body, headers=key).json() == saved
 
 
 def test_member_adopts_browsers_guest_checkout(

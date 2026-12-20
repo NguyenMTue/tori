@@ -1,5 +1,6 @@
 import secrets
 from collections import Counter
+from collections.abc import Iterable
 from datetime import date, datetime, timedelta
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
@@ -365,10 +366,50 @@ def cart_view(
         .where(CartLine.checkout_id == cart.checkout_id)
         .order_by(Variant.sku, Inventory.store_id, Inventory.lot)
     )
-    items: dict[str, CartItem] = {}
     now = database_time(db)
     rate = latest_rate(db, now.astimezone(local_time).date())
-    for line, variant, product, stock, name_vi, name_en in rows:
+    items = goods_view(
+        (
+            (line.quantity, variant, product, stock, name_vi, name_en)
+            for line, variant, product, stock, name_vi, name_en in rows
+        ),
+        rate=rate,
+        locked_stock=locked_stock,
+    )
+    return CartView(
+        checkout_id=cart.checkout_id,
+        revision=cart.revision,
+        server_time=now,
+        usd_rate=RateView.model_validate(rate) if rate else None,
+        lines=items,
+        services=[
+            CartServiceView(
+                id=line.id,
+                service=line.service_code,
+                store_id=line.store_id,
+                starts_at=line.starts_at,
+                goods_skus=line.goods_skus,
+                fit_pin=line.fit_pin,
+            )
+            for line in db.scalars(
+                select(CartService)
+                .where(CartService.checkout_id == cart.checkout_id)
+                .order_by(CartService.id)
+            )
+        ],
+    )
+
+
+def goods_view(
+    rows: Iterable[
+        tuple[int, Variant, Product, Inventory | None, str | None, str | None]
+    ],
+    *,
+    rate: ExchangeRate | None = None,
+    locked_stock: dict[tuple[int, int, str], Inventory] | None = None,
+) -> list[CartItem]:
+    items: dict[str, CartItem] = {}
+    for quantity, variant, product, stock, name_vi, name_en in rows:
         if variant.sku not in items:
             items[variant.sku] = CartItem(
                 sku=variant.sku,
@@ -378,7 +419,7 @@ def cart_view(
                 size=variant.size,
                 finish=variant.finish,
                 options=variant.options,
-                quantity=line.quantity,
+                quantity=quantity,
                 unit_vnd=variant.price_vnd,
                 unit_usd_minor=charge_minor(variant.price_vnd, rate)
                 if rate and variant.price_vnd is not None
@@ -407,28 +448,7 @@ def cart_view(
             store.available += available
             store.revision += stock.revision
             store._lots[stock.lot] = available
-    return CartView(
-        checkout_id=cart.checkout_id,
-        revision=cart.revision,
-        server_time=now,
-        usd_rate=RateView.model_validate(rate) if rate else None,
-        lines=list(items.values()),
-        services=[
-            CartServiceView(
-                id=line.id,
-                service=line.service_code,
-                store_id=line.store_id,
-                starts_at=line.starts_at,
-                goods_skus=line.goods_skus,
-                fit_pin=line.fit_pin,
-            )
-            for line in db.scalars(
-                select(CartService)
-                .where(CartService.checkout_id == cart.checkout_id)
-                .order_by(CartService.id)
-            )
-        ],
-    )
+    return list(items.values())
 
 
 @router.get("/cart")
