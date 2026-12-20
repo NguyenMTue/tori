@@ -9,6 +9,7 @@ import { pilotMedia, Poster, Viewer } from "./media";
 import { FitFinder } from "./fit";
 import { Admin } from "./admin";
 import { Account } from "./account";
+import { Support } from "./support";
 import { BirdControls } from "./bird-controls";
 import { BrandLink } from "./bird-mark";
 import { SiteFooter } from "./site-footer";
@@ -361,6 +362,7 @@ function App() {
           <Route path="/compare" element={<Comparison locale={locale} currency={currency} />} />
           <Route path="/fit" element={<FitFinder locale={locale} />} />
           <Route path="/account/*" element={<Account locale={locale} />} />
+          <Route path="/support" element={<Support locale={locale} />} />
           {comingSoon.map(([path, name]) => <Route key={path} path={path} element={<ComingSoon title={name[locale]} locale={locale} />} />)}
           <Route path="*" element={<h1>{copy.unknown}</h1>} />
         </Routes>

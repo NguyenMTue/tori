@@ -1004,3 +1004,47 @@ class FitNotice(Base):
     staff_attestation: Mapped[dict[str, Any] | None] = mapped_column(
         JSONB(none_as_null=True)
     )
+
+
+class SupportThread(Base):
+    __tablename__ = "support_threads"
+    __table_args__ = (
+        CheckConstraint("(customer_id IS NULL) <> (order_id IS NULL)", name="owner"),
+        UniqueConstraint("customer_id", "first_id"),
+        UniqueConstraint("order_id", "first_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    customer_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
+    order_id: Mapped[UUID | None] = mapped_column(ForeignKey("orders.id"))
+    first_id: Mapped[UUID]
+    claimant_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
+    closed: Mapped[bool] = mapped_column(server_default=text("false"))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.clock_timestamp()
+    )
+
+
+class SupportMessage(Base):
+    __tablename__ = "support_messages"
+    __table_args__ = (UniqueConstraint("thread_id", "sender_id", "client_id"),)
+
+    thread_id: Mapped[UUID] = mapped_column(
+        ForeignKey("support_threads.id"), primary_key=True
+    )
+    seq: Mapped[int] = mapped_column(primary_key=True)
+    sender_id: Mapped[UUID]
+    staff: Mapped[bool]
+    client_id: Mapped[UUID]
+    body: Mapped[str] = mapped_column(Text)
+    sent_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.clock_timestamp()
+    )
+
+
+class SupportHours(Base):
+    __tablename__ = "support_hours"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    revision: Mapped[int]
+    schedule: Mapped[dict[str, JsonValue]] = mapped_column(JSONB)

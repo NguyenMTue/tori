@@ -1,0 +1,240 @@
+import { useEffect, useRef, useState } from "react";
+import { Link } from "react-router";
+import type { Locale } from "./api";
+import { BirdMark } from "./bird-mark";
+import { Button } from "./components/ui/button";
+import { Input } from "./components/ui/input";
+import { Textarea } from "./components/ui/textarea";
+import { Switch } from "./components/ui/switch";
+import "./support.css";
+
+type Thread = { id: string; created_at: string; assigned: boolean; closed: boolean; position: number | null };
+type Inbox = { role: string; order_id: string | null; threads: Thread[]; open: boolean; next_open: string | null };
+type Message = { seq: number; staff: boolean; body: string; sent_at: string };
+type Shift = { start: string; end: string } | null;
+type Hours = { revision: number; week: Shift[]; holidays: Record<string, Shift> };
+
+async function request<T>(path: string, data?: unknown, signal?: AbortSignal): Promise<T> {
+  const response = await fetch("/api/support/" + path, {
+    signal, method: data === undefined ? "GET" : path === "hours" ? "PUT" : "POST",
+    headers: { "Content-Type": "application/json" }, body: JSON.stringify(data),
+  });
+  if (!response.ok) throw response.status;
+  return response.json();
+}
+
+export function Support({ locale }: { locale: Locale }) {
+  const vi = locale === "vi";
+  const [inbox, setInbox] = useState<Inbox>();
+  const [selected, select] = useState("");
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [offline, setOffline] = useState(false);
+  const [signedOut, setSignedOut] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [refresh, update] = useState(0);
+  const pending = useRef<{ body: string; client_id: string } | null>(null);
+  const log = useRef<HTMLDivElement>(null);
+  const operator = inbox?.role === "staff" || inbox?.role === "admin";
+  const thread = inbox?.threads.find(t => t.id === selected);
+  const format = new Intl.DateTimeFormat(vi ? "vi-VN" : "en-GB", {
+    timeZone: "Asia/Ho_Chi_Minh", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit",
+  });
+
+  function choose(id: string) {
+    if (selected === id) return;
+    select(id);
+    setMessages([]);
+    setDraft("");
+    setFailed(false);
+    pending.current = null;
+  }
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const signal = controller.signal;
+    let timer: number;
+    let after = 0;
+    async function poll() {
+      try {
+        const next = await request<Inbox>("threads", undefined, signal);
+        if (signal.aborted) return;
+        setInbox(next);
+        const current = next.threads.find(t => t.id === selected);
+        if (selected && !current) choose("");
+        if (current && (next.role === "customer" || next.role === "guest" || current.assigned)) {
+          const batch = await request<{ messages: Message[] }>("threads/" + selected + "/messages?after=" + after, undefined, signal);
+          if (signal.aborted) return;
+          const replace = after === 0;
+          if (replace || batch.messages.length) {
+            setMessages(old => replace ? batch.messages : [...old, ...batch.messages]);
+            after = batch.messages.at(-1)?.seq ?? after;
+          }
+        }
+        setOffline(false);
+      } catch (error) {
+        if (signal.aborted) return;
+        if (error === 401 || error === 403) {
+          setSignedOut(true);
+          setInbox(undefined);
+          choose("");
+          return;
+        }
+        if (error === 404) choose("");
+        setOffline(true);
+      }
+      if (!signal.aborted) timer = window.setTimeout(poll, 2500);
+    }
+    void poll();
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [selected, refresh]);
+
+  useEffect(() => {
+    if (log.current) log.current.scrollTop = log.current.scrollHeight;
+  }, [messages.length]);
+
+  async function act(action: "claim" | "close" | "messages") {
+    const sending = action === "messages";
+    const body = draft.trim();
+    if (busy || (sending && !body)) return;
+    if (sending && pending.current?.body !== body) pending.current = { body, client_id: crypto.randomUUID() };
+    setBusy(true);
+    setFailed(false);
+    try {
+      const path = selected ? "threads/" + selected + "/" + action : "threads";
+      const result = await request<Thread>(path, !sending ? {} : selected ? pending.current : { ...pending.current, order_id: inbox?.order_id });
+      if (sending) {
+        pending.current = null;
+        setDraft("");
+      }
+      choose(result.closed && operator ? "" : result.id);
+    } catch {
+      setFailed(true);
+    } finally {
+      setBusy(false);
+      update(n => n + 1);
+    }
+  }
+
+  function status(t: Thread) {
+    if (t.closed) return vi ? "Đã kết thúc" : "Closed";
+    if (t.assigned) return operator ? (vi ? "Bạn đang hỗ trợ" : "Assigned to you") : (vi ? "Đã có nhân viên tiếp nhận" : "A team member has joined");
+    return (vi ? "Vị trí chờ " : "Queue position ") + t.position;
+  }
+
+  return <section className="support">
+    <h1>{vi ? "Hỗ trợ trực tuyến" : "Live support"}</h1>
+    {signedOut && <p><Link to="/account/login">{vi ? "Đăng nhập" : "Sign in"}</Link>
+      {vi ? " hoặc " : " or "}<Link to="/account/order-access">{vi ? "mở đơn hàng" : "open your guest order"}</Link>
+      {vi ? " để trò chuyện." : " to start chatting."}</p>}
+    {offline && <p role="status">{vi ? "Đang kết nối lại…" : "Reconnecting…"}</p>}
+    {!inbox && !signedOut && !offline && <p role="status">{vi ? "Đang tải…" : "Loading…"}</p>}
+    {inbox && <>
+      <p className="support-hours" role="status">
+        {inbox.open ? (vi ? "Trong giờ hỗ trợ" : "Within support hours") : inbox.next_open
+          ? (vi ? "Ngoài giờ · Mở lại " : "Closed · Next opening ") + format.format(new Date(inbox.next_open)) + " (GMT+7)"
+          : (vi ? "Chưa có lịch hỗ trợ" : "No opening scheduled")}
+        {!inbox.open && !operator && (vi ? ". Bạn vẫn có thể gửi tin nhắn." : ". You can still leave a message.")}
+      </p>
+      <div className="support-layout">
+        <aside>
+          {!operator && <Button disabled={busy} variant={!selected ? "default" : "outline"} onClick={() => choose("")}>{vi ? "Cuộc trò chuyện mới" : "New conversation"}</Button>}
+          {operator && !inbox.threads.length && <p>{vi ? "Không có yêu cầu đang chờ." : "No requests waiting."}</p>}
+          {inbox.threads.map(t => <Button key={t.id} aria-pressed={t.id === selected} variant={t.id === selected ? "default" : "outline"} disabled={busy} onClick={() => choose(t.id)}>
+            {status(t)}<small>{format.format(new Date(t.created_at))} · {t.id.slice(0, 6)}</small>
+          </Button>)}
+        </aside>
+        <div className="support-room">
+          {thread ? <div className="support-actions">
+            <strong>{status(thread)}</strong>
+            {!thread.closed && (operator && !thread.assigned
+              ? <Button disabled={busy} onClick={() => act("claim")}>{vi ? "Tiếp nhận" : "Claim chat"}</Button>
+              : <Button variant="outline" disabled={busy} onClick={() => act("close")}>{vi ? "Kết thúc" : "End chat"}</Button>)}
+          </div> : <div className="support-intro"><BirdMark />
+            <h2>{operator ? (vi ? "Chọn yêu cầu để hỗ trợ" : "Choose a request") : vi ? "Bạn cần Tori giúp gì?" : "How can Tori help?"}</h2>
+            {inbox.order_id && <p>{vi ? "Đơn hàng " : "Order "}{inbox.order_id}</p>}
+            {!operator && <p>{vi ? "Gửi câu hỏi để vào hàng chờ. Không gửi mật khẩu hay thông tin thẻ." : "Send a question to join the queue. Keep passwords and card details private."}</p>}
+          </div>}
+          {thread && <div className="support-log" role="log" ref={log} tabIndex={0}>
+            {messages.map(m => <article key={m.seq} data-own={m.staff === operator}>
+              <small>{m.staff ? (vi ? "Nhân viên" : "Team") : (vi ? "Khách hàng" : "Customer")} · {format.format(new Date(m.sent_at))}</small>
+              <div>{m.body}</div>
+            </article>)}
+          </div>}
+          {!thread?.closed && (!operator || thread?.assigned) && <form onSubmit={event => { event.preventDefault(); void act("messages"); }}>
+            <Textarea aria-label={vi ? "Tin nhắn" : "Message"} placeholder={vi ? "Viết tin nhắn…" : "Write a message…"} maxLength={2000} value={draft} readOnly={busy} onChange={event => setDraft(event.target.value)} />
+            <Button type="submit" disabled={busy || !draft.trim()}>{vi ? "Gửi" : "Send"}</Button>
+          </form>}
+          {failed && <p role="alert">{vi ? "Không thể hoàn tất. Kiểm tra cuộc trò chuyện và thử lại." : "Could not complete the request. Check the conversation and retry."}</p>}
+        </div>
+      </div>
+      {inbox.role === "admin" && <HoursEditor vi={vi} />}
+    </>}
+  </section>;
+}
+
+function HoursEditor({ vi }: { vi: boolean }) {
+  const [hours, setHours] = useState<Hours>();
+  const [date, setDate] = useState("");
+  const [status, setStatus] = useState("");
+  const days = vi ? ["Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy", "Chủ nhật"]
+    : ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+  useEffect(() => {
+    request<Hours>("hours").then(setHours).catch(() => setStatus("error"));
+  }, []);
+
+  function interval(label: string, value: Shift, change: (shift: Shift) => void) {
+    return <div className="support-shift">
+      <Switch aria-label={label} checked={!!value} onCheckedChange={on => change(on ? { start: "", end: "" } : null)} />
+      <strong>{label}</strong>
+      {value ? <>
+        <Input type="time" required aria-label={label + (vi ? " mở" : " start")} value={value.start} onChange={e => change({ ...value, start: e.target.value })} />
+        <Input type="time" required aria-label={label + (vi ? " đóng" : " end")} value={value.end} onChange={e => change({ ...value, end: e.target.value })} />
+      </> : <span>{vi ? "Nghỉ" : "Closed"}</span>}
+    </div>;
+  }
+
+  function edit(value: Hours) {
+    setStatus("");
+    setHours(value);
+  }
+
+  return <details className="support-editor">
+    <summary>{vi ? "Giờ hỗ trợ (GMT+7)" : "Support hours (GMT+7)"}</summary>
+    {hours && <form onSubmit={async event => {
+      event.preventDefault();
+      setStatus("saving");
+      try {
+        setHours(await request<Hours>("hours", hours));
+        setStatus("saved");
+      } catch (error) { setStatus(error === 409 ? "stale" : "error"); }
+    }}>
+      <fieldset disabled={status === "saving"}>
+        {hours.week.map((shift, i) => <div key={i}>{interval(days[i], shift, value => edit({ ...hours, week: hours.week.with(i, value) }))}</div>)}
+        <h3>{vi ? "Lịch riêng theo ngày" : "Holiday overrides"}</h3>
+        {Object.entries(hours.holidays).sort().map(([day, shift]) => <div key={day}>
+          {interval(day, shift, value => edit({ ...hours, holidays: { ...hours.holidays, [day]: value } }))}
+          <Button type="button" variant="outline" onClick={() => {
+            const holidays = { ...hours.holidays };
+            delete holidays[day];
+            edit({ ...hours, holidays });
+          }}>{vi ? "Xóa ngày" : "Remove date"}</Button>
+        </div>)}
+        <div className="support-actions">
+          <Input type="date" aria-label={vi ? "Ngày" : "Date"} value={date} onChange={e => setDate(e.target.value)} />
+          <Button type="button" variant="outline" disabled={!date || date in hours.holidays} onClick={() => {
+            edit({ ...hours, holidays: { ...hours.holidays, [date]: null } });
+            setDate("");
+          }}>{vi ? "Thêm ngày" : "Add date"}</Button>
+        </div>
+        <Button type="submit">{vi ? "Lưu lịch" : "Save hours"}</Button>
+      </fieldset>
+    </form>}
+    <p role="status">
+      {status === "saved" && (vi ? "Đã lưu lịch." : "Hours saved.")}
+      {status === "stale" && (vi ? "Lịch đã thay đổi. Hãy tải lại trang." : "Hours changed. Reload this page.")}
+      {status === "error" && (vi ? "Kiểm tra giờ mở và đóng rồi thử lại." : "Check opening and closing times and retry.")}
+    </p>
+  </details>;
+}
