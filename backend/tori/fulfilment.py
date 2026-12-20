@@ -90,6 +90,19 @@ class BookingView(BaseModel):
     state: str
 
 
+class PickupView(BookingView):
+    starts_at: datetime | None
+
+
+class WorkshopView(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: UUID
+    name: str
+    starts_at: datetime
+    state: str
+    net_minor: int
+
+
 class RefundView(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     amount_minor: int
@@ -112,7 +125,9 @@ class OrderDetail(BaseModel):
     transfers: list[TransferView]
     lines: list[LineView]
     units: list[UnitView]
-    appointment: BookingView | None
+    appointment: PickupView | None
+    pickup_store_id: int | None
+    workshop: list[WorkshopView]
     can_book: bool
 
 
@@ -317,6 +332,7 @@ def get_order(
             .order_by(OrderUnit.line_id, OrderUnit.ordinal)
         )
         appointment = db.get(Appointment, order.id)
+        slot = db.get(PickupSlot, appointment.slot_id) if appointment else None
         now = database_time(db)
         quote = QuoteView.model_validate(order.snapshot["quote"])
         return OrderDetail(
@@ -339,11 +355,22 @@ def get_order(
             ],
             shipments=[ShipmentView.model_validate(shipment) for shipment in shipments],
             transfers=[TransferView.model_validate(transfer) for transfer in transfers],
-            appointment=BookingView(
-                slot_id=appointment.slot_id, state=appointment.state
+            appointment=PickupView(
+                slot_id=appointment.slot_id,
+                state=appointment.state,
+                starts_at=slot.starts_at if slot else None,
             )
             if appointment
             else None,
+            pickup_store_id=pickup_store(order),
+            workshop=[
+                WorkshopView.model_validate(booking)
+                for booking in db.scalars(
+                    select(Booking)
+                    .where(Booking.order_id == order.id)
+                    .order_by(Booking.starts_at, Booking.id)
+                )
+            ],
             lines=[LineView.model_validate(line) for line in lines],
             units=[UnitView.model_validate(unit) for unit in units],
             can_book=order.state == "kept"
@@ -424,6 +451,22 @@ def zones(db: Database) -> list[ZoneView]:
         .order_by(DeliveryCoverage.locality, DeliveryCoverage.store_id)
     )
     return [ZoneView.model_validate(row) for row in rows]
+
+
+class StoreView(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    code: str
+    name_vi: str
+    name_en: str
+
+
+@router.get("/stores")
+def stores(db: Database) -> list[StoreView]:
+    return [
+        StoreView.model_validate(store)
+        for store in db.scalars(select(Store).order_by(Store.id))
+    ]
 
 
 @router.get("/pickup-slots")

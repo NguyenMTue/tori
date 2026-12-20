@@ -254,11 +254,10 @@ for (const theme of ["light", "dark"] as const) {
     await mainView.focus();
     await page.keyboard.press("Space");
     await expect(mainView).toHaveAttribute("aria-pressed", "true");
-    const buy = page.getByRole("button", { name: "Mua xe" });
+    const buy = page.getByRole("button", { name: "Thêm vào giỏ", exact: true });
     await buy.focus();
     await page.keyboard.press("Enter");
-    await expect(buy).toHaveAttribute("aria-expanded", "true");
-    await expect(page.getByText("Tính năng mua trực tuyến chưa mở.")).toBeVisible();
+    await expect(page.getByText("Đã thêm vào giỏ hàng.")).toBeVisible();
     await expect(page.getByRole("img", { name: "Gió Sớm" })).toBeVisible();
   });
 }

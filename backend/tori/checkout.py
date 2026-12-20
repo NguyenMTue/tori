@@ -7,8 +7,10 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, Depends, HTTPException, Path, Request, Response
 from pydantic import BaseModel, Field, PrivateAttr, field_validator, model_validator
 from sqlalchemy import ColumnElement, func, or_, select
+from sqlalchemy.orm import aliased
 
 from tori.auth import require_origin, session_cookie, session_lifetime, token_hash
+from tori.catalogue import RateView
 from tori.db import Database
 from tori.discounts import (
     AppliedCode,
@@ -32,6 +34,7 @@ from tori.models import (
     Inventory,
     PickupSlot,
     Product,
+    ProductTranslation,
     Quote,
     Service,
     ShippingWeightBand,
@@ -70,11 +73,15 @@ class StoreStock(BaseModel):
 
 class CartItem(BaseModel):
     sku: str
+    product_slug: str | None = None
+    name_vi: str | None = None
+    name_en: str | None = None
     size: str | None
     finish: str | None
     options: dict[str, str]
     quantity: int
     unit_vnd: int | None
+    unit_usd_minor: int | None = None
     variant_revision: int
     variant_id: int = 0
     weight_grams: int | None = None
@@ -86,6 +93,7 @@ class CartView(BaseModel):
     checkout_id: UUID
     revision: int
     server_time: datetime
+    usd_rate: RateView | None = None
     lines: list[CartItem]
     services: list[CartServiceView] = Field(default_factory=list)
 
@@ -332,24 +340,49 @@ def cart_view(
     *,
     locked_stock: dict[tuple[int, int, str], Inventory] | None = None,
 ) -> CartView:
+    translation_vi = aliased(ProductTranslation)
+    translation_en = aliased(ProductTranslation)
     rows = db.execute(
-        select(CartLine, Variant, Product, Inventory)
+        select(
+            CartLine,
+            Variant,
+            Product,
+            Inventory,
+            translation_vi.name,
+            translation_en.name,
+        )
         .join(Variant, CartLine.variant_id == Variant.id)
         .join(Product, Variant.product_id == Product.id)
+        .outerjoin(
+            translation_vi,
+            (translation_vi.product_id == Product.id) & (translation_vi.locale == "vi"),
+        )
+        .outerjoin(
+            translation_en,
+            (translation_en.product_id == Product.id) & (translation_en.locale == "en"),
+        )
         .outerjoin(Inventory, Inventory.variant_id == Variant.id)
         .where(CartLine.checkout_id == cart.checkout_id)
         .order_by(Variant.sku, Inventory.store_id, Inventory.lot)
     )
     items: dict[str, CartItem] = {}
-    for line, variant, product, stock in rows:
+    now = database_time(db)
+    rate = latest_rate(db, now.astimezone(local_time).date())
+    for line, variant, product, stock, name_vi, name_en in rows:
         if variant.sku not in items:
             items[variant.sku] = CartItem(
                 sku=variant.sku,
+                product_slug=product.slug,
+                name_vi=name_vi,
+                name_en=name_en,
                 size=variant.size,
                 finish=variant.finish,
                 options=variant.options,
                 quantity=line.quantity,
                 unit_vnd=variant.price_vnd,
+                unit_usd_minor=charge_minor(variant.price_vnd, rate)
+                if rate and variant.price_vnd is not None
+                else None,
                 variant_revision=variant.revision,
                 variant_id=variant.id,
                 weight_grams=variant.weight_grams,
@@ -377,7 +410,8 @@ def cart_view(
     return CartView(
         checkout_id=cart.checkout_id,
         revision=cart.revision,
-        server_time=database_time(db),
+        server_time=now,
+        usd_rate=RateView.model_validate(rate) if rate else None,
         lines=list(items.values()),
         services=[
             CartServiceView(
