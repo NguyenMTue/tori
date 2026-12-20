@@ -127,8 +127,8 @@ export function Workshop({ locale }: { locale: Locale }) {
             const booking = await post<Booking>("/bookings/assessments", body, replay.current.key);
             navigate(`/workshop/bookings/${booking.id}`);
           } else {
-            const cart = await read<{ revision: number }>("/cart");
-            await post("/cart/services", { revision: cart.revision, store_id, starts_at, service: selected.code });
+            const cart = await read<{ checkout_id: string; revision: number }>("/cart");
+            await post("/cart/services", { checkout_id: cart.checkout_id, revision: cart.revision, store_id, starts_at, service: selected.code });
             navigate("/cart");
           }
         } finally { setBusy(false); }

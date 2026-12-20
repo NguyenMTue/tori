@@ -274,7 +274,7 @@ def slot_window(slot: PickupSlot) -> list[str]:
 
 
 def same_cart(previous: CartView, current: CartView) -> bool:
-    omit = {"stock"}
+    omit = {"stock", "unit_usd_minor"}
     for before, after in zip(previous.lines, current.lines, strict=False):
         if before.model_dump(exclude=omit) != after.model_dump(exclude=omit):
             return False
@@ -655,7 +655,9 @@ def pay(
     for retry in (True, False):
         try:
             with db.begin():
-                checkout = active_checkout(request, response, db)
+                checkout = active_checkout(
+                    request, response, db, pay_checkout_id=data.checkout_id
+                )
                 if checkout.id != data.checkout_id:
                     raise HTTPException(404, detail={"code": "checkout_not_found"})
                 return start_order(db, checkout, data, key)

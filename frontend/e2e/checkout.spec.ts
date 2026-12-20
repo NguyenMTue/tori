@@ -93,6 +93,10 @@ test("reviews pickup then retries a lost zero-payment response without duplicati
   await place.click();
   await expect(page.getByRole("alert")).toHaveText("Không thể hoàn tất yêu cầu. Hãy thử lại.");
   await expect(page.getByRole("button", { name: "Quay lại", exact: true })).toBeDisabled();
+  await page.getByRole("button", { name: "Giỏ hàng (1)", exact: true }).click();
+  await expect(page.getByRole("dialog").getByText("Giỏ hàng đang trống.")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(place).toBeEnabled();
   await place.click();
   await expect(page.getByRole("heading", { name: "Đơn hàng đã được xác nhận" })).toBeVisible();
   await expect(page.getByText(firstOrder, { exact: true })).toBeVisible();
@@ -125,6 +129,17 @@ test("reviews pickup then retries a lost zero-payment response without duplicati
   expect(await order.json()).toMatchObject({ id: firstOrder, state: "kept", total_minor: 0 });
   const after = await page.request.get("/api/products/e2e-checkout");
   expect((await after.json()).variants[0].available).toBe(stock - 1);
+  await page.unroute("**/api/orders");
+  await reviewPickup(page, true);
+  const placement = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/orders" && response.request().method() === "POST");
+  await place.click();
+  const second = await placement;
+  expect(second.status()).toBe(201);
+  const secondOrder = (await second.json()).order_id;
+  expect(secondOrder).not.toBe(firstOrder);
+  await expect(page).toHaveURL(`/orders/${secondOrder}/result`);
+  await expect(page.getByText(secondOrder, { exact: true })).toBeVisible();
+  expect((await page.request.get(`/api/orders/${firstOrder}`)).status()).toBe(200);
 });
 
 async function placePositiveOrder(page: Page) {
@@ -179,6 +194,7 @@ paymentTest("resumes a pending payment in the mounted shop and recovers from dec
   await expect(page.getByRole("heading", { name: "Đơn hàng đã được xác nhận" })).toBeVisible();
   expect(await header.evaluate((element) => element.isConnected)).toBe(true);
   expect(confirmations).toBe(3);
+  await expect(page.getByRole("button", { name: "Giỏ hàng (0)", exact: true })).toBeVisible();
   await page.reload();
   await expect(page.getByRole("heading", { name: "Đơn hàng đã được xác nhận" })).toBeVisible();
   expect((await (await page.request.get(`/api${orderPath}`)).json()).appointment.state).toBe("booked");
@@ -203,13 +219,15 @@ test("a placement replay already under review goes to the result instead of card
   await expect(page.getByRole("button", { name: "Mở phiên thanh toán" })).toHaveCount(0);
 });
 
-test("production build has no card double and duplicate capture does not consume stock twice", async ({ page, baseURL }) => {
+test("production build has no card double and duplicate capture does not consume stock twice", async ({ page, baseURL, isMobile }) => {
   const stock = await reviewPickup(page);
   const orderPath = await placePositiveOrder(page);
   await page.getByRole("button", { name: "Mở phiên thanh toán" }).click();
   await expect(page.getByRole("status")).toHaveText(/Chưa thể mở thanh toán/);
   await expect(page.getByRole("button", { name: "Confirm test card" })).toHaveCount(0);
-  await page.goto(`${orderPath}?status=paid`);
+  await page.getByRole("link", { name: "Xem trạng thái đơn hàng" }).click();
+  await page.getByRole("link", { name: "Xem chi tiết đơn hàng" }).click();
+  await page.evaluate(() => history.replaceState(history.state, "", "?status=paid"));
   await expect(page.getByRole("status")).toHaveText("Đơn hàng đang chờ xác nhận");
   const resume = page.getByRole("link", { name: "Tiếp tục thanh toán bằng thẻ" });
   await expect(resume).toBeVisible();
@@ -230,6 +248,16 @@ test("production build has no card double and duplicate capture does not consume
   await expect(page.getByText(/Đã đặt lịch/)).toBeVisible();
   await expect(resume).toHaveCount(0);
   expect((await (await page.request.get("/api/products/e2e-checkout")).json()).variants[0].available).toBe(stock - 1);
+  await expect(page.getByRole("button", { name: "Giỏ hàng (0)", exact: true })).toBeVisible();
+  if (isMobile) {
+    await page.getByRole("button", { name: "Mở menu" }).click();
+    await page.getByRole("menuitem", { name: "Xe đạp", exact: true }).click();
+  } else {
+    await page.getByRole("link", { name: "Xe đạp", exact: true }).click();
+  }
+  await page.getByRole("link", { name: /Gió Sớm/ }).click();
+  await page.getByRole("button", { name: "Thêm vào giỏ", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Giỏ hàng (1)", exact: true })).toBeVisible();
 });
 
 for (const mixed of [false, true]) {
@@ -243,9 +271,10 @@ for (const mixed of [false, true]) {
     const { starts_at: starts } = await availability.json();
     expect(starts.length).toBeGreaterThan(0);
     const cart = await page.request.get("/api/cart");
+    const currentCart = await cart.json();
     const added = await page.request.post("/api/cart/services", {
       headers: { Origin: baseURL! },
-      data: { revision: (await cart.json()).revision, service: "quick-check", store_id: store.id, starts_at: starts[0] },
+      data: { checkout_id: currentCart.checkout_id, revision: currentCart.revision, service: "quick-check", store_id: store.id, starts_at: starts[0] },
     });
     expect(added.status()).toBe(201);
     await enterContact(page);

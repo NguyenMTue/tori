@@ -9,6 +9,7 @@ import { NativeSelect, NativeSelectOption } from "./components/ui/native-select"
 import { Viewer } from "./media";
 import { gearEntries } from "./shop-menu";
 import { AddToCart } from "./cart";
+import { RateCredit } from "./rate-credit";
 
 const sections = {
   "riding-gear": ["accessory", "helmet", "wear", "electronics"],
@@ -96,7 +97,7 @@ export function GearCatalogue({ section, title, locale, currency }: Display & { 
         </Link>
       </li>)}
     </ul>}
-    {currency === "USD" && items?.[0]?.usd_rate && <p><small>{items[0].usd_rate.source} · <time dateTime={items[0].usd_rate.effective_on}>{items[0].usd_rate.effective_on}</time></small></p>}
+    {currency === "USD" && <RateCredit locale={locale} rate={items?.[0]?.usd_rate} />}
   </>;
 }
 
@@ -136,7 +137,7 @@ export function GearPage({ locale, currency }: Display) {
         <p>{product.description}</p>
         {variant ? <>
           <p className="price">{price(variant.price_vnd, variant.price_usd_minor, { locale, currency })}</p>
-          {currency === "USD" && product.usd_rate && <p><small>{product.usd_rate.source} · <time dateTime={product.usd_rate.effective_on}>{product.usd_rate.effective_on}</time></small></p>}
+          {currency === "USD" && <RateCredit locale={locale} rate={product.usd_rate} />}
           {product.variants.length > 1 && <fieldset className="variants">
             <legend>{text.variants}</legend>
             <div className="toolbar">{product.variants.map((choice) => <Button key={choice.sku} variant="outline" aria-pressed={choice.sku === variant.sku}

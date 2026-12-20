@@ -4,7 +4,8 @@ import { createRoot } from "react-dom/client";
 import { BrowserRouter, Link, Route, Routes, useMatch, useLocation, useParams, useSearchParams } from "react-router";
 
 import { formatPrice, getBike, getBikes } from "./api";
-import type { BikeCard, BikeDetail, Currency, Locale, UsdRate } from "./api";
+import type { BikeCard, BikeDetail, Currency, Locale } from "./api";
+import { RateCredit } from "./rate-credit";
 import { pilotMedia, Poster, Viewer } from "./media";
 import { FitFinder } from "./fit";
 import { Admin } from "./admin";
@@ -71,13 +72,6 @@ function shopPrice(vnd: number | null, usd: number | null, { locale, currency }:
   if (vnd == null) return locale === "vi" ? "Giá chưa xác minh" : "Price unverified";
   const value = currency === "VND" ? vnd : usd;
   return value == null ? messages[locale].usdUnavailable : formatPrice(value, locale, currency);
-}
-
-function RateCredit({ rate }: { rate?: UsdRate | null }) {
-  if (!rate) return null;
-  return <p><small>{rate.source === "ExchangeRate-API"
-    ? <a href="https://www.exchangerate-api.com">Rates By Exchange Rate API</a>
-    : rate.source} · <time dateTime={rate.effective_on}>{rate.effective_on}</time></small></p>;
 }
 
 const categories = {
@@ -166,7 +160,7 @@ function Catalogue({ locale, currency }: Display) {
       : result.data.length ? <ul className="cards catalogue">
         {result.data.map((bike) => <CatalogueBike key={bike.slug} bike={bike} locale={locale} currency={currency} />)}
       </ul> : <p>{copy.empty}</p>}
-    {currency === "USD" && result.status === "ready" && <RateCredit rate={result.data[0]?.usd_rate} />}
+    {currency === "USD" && result.status === "ready" && <RateCredit locale={locale} rate={result.data[0]?.usd_rate} />}
     <FitPrompt locale={locale}>{vi ? "Bạn cần giúp chọn cỡ xe?" : "Need help choosing which size to filter for?"}</FitPrompt>
   </>;
 }
@@ -201,7 +195,7 @@ function BikePage({ locale, currency }: Display) {
         <p>{bike.description}</p>
         {variant && <>
           <p className="price">{shopPrice(variant.price_vnd, variant.price_usd_minor, { locale, currency })}</p>
-          {currency === "USD" && <RateCredit rate={bike.usd_rate} />}
+          {currency === "USD" && <RateCredit locale={locale} rate={bike.usd_rate} />}
           <fieldset className="variants">
             <legend>{vi ? "Cỡ và màu" : "Size and finish"}</legend>
             <div className="toolbar">{bike.variants.map((choice) => <Button variant="outline" key={choice.sku}
@@ -300,7 +294,7 @@ function Comparison({ locale, currency }: Display) {
         </tr>)}</tbody>
       </table>
     </div>}
-    {currency === "USD" && <RateCredit rate={columns.find(({ bike }) => bike?.usd_rate)?.bike?.usd_rate} />}
+    {currency === "USD" && <RateCredit locale={locale} rate={columns.find(({ bike }) => bike?.usd_rate)?.bike?.usd_rate} />}
   </>;
 }
 

@@ -5,7 +5,7 @@ FROM stores WHERE code = 'hcmc';
 
 UPDATE variants SET weight_grams = 250 WHERE sku = 'TORI-E2E-CHECKOUT-1';
 
-UPDATE inventory SET on_hand = 12
+UPDATE inventory SET on_hand = 14
 WHERE variant_id = (SELECT id FROM variants WHERE sku = 'TORI-E2E-CHECKOUT-1')
     AND store_id = (SELECT id FROM stores WHERE code = 'hcmc');
 

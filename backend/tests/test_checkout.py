@@ -36,6 +36,8 @@ from tori.models import (
     Bike,
     Booking,
     CaptureDecision,
+    Cart,
+    Checkout,
     DeliveryCoverage,
     DeliveryLocality,
     DeskRoleChange,
@@ -134,7 +136,7 @@ def checkout_data(
             for store in stores
         )
         db.commit()
-    with TestClient(app, base_url=origin) as client:
+    with TestClient(app, base_url=origin, client=(sku, 5000)) as client:
         yield client, sku, stores
 
 
@@ -148,7 +150,11 @@ def test_guest_cart_revision_stock_csrf_and_isolation(
     assert "HttpOnly" in response.headers["set-cookie"]
     assert "Secure" in response.headers["set-cookie"]
     path = f"/api/cart/lines/{sku}"
-    data = {"revision": cart["revision"], "quantity": 2}
+    data = {
+        "checkout_id": cart["checkout_id"],
+        "revision": cart["revision"],
+        "quantity": 2,
+    }
     assert client.put(path, json=data).status_code == 403
     assert (
         client.put(path, headers=headers, json={**data, "quantity": 3}).json()[
@@ -185,7 +191,12 @@ def test_guest_cart_revision_stock_csrf_and_isolation(
 
     assert (
         client.delete(
-            path, headers=headers, params={"revision": updated["revision"]}
+            path,
+            headers=headers,
+            params={
+                "checkout_id": updated["checkout_id"],
+                "revision": updated["revision"],
+            },
         ).json()["lines"]
         == []
     )
@@ -344,7 +355,11 @@ def test_member_adopts_browsers_guest_checkout(
         client.put(
             f"/api/cart/lines/{sku}",
             headers=headers,
-            json={"revision": guest["revision"], "quantity": 1},
+            json={
+                "checkout_id": guest["checkout_id"],
+                "revision": guest["revision"],
+                "quantity": 1,
+            },
         ).status_code
         == 200
     )
@@ -364,6 +379,206 @@ def test_member_adopts_browsers_guest_checkout(
     assert client.get("/api/cart").json()["lines"] == []
 
 
+def test_cart_mutations_reject_equal_revision_from_another_account(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    _, sku, stores = checkout_data
+    password = "local-test"
+    emails = [f"{account}-{sku}@example.test" for account in ("first", "second")]
+    with Session(database_engine()) as db, db.begin():
+        db.add_all(
+            User(email=email, password_hash=passwords.hash(password))
+            for email in emails
+        )
+    day = datetime.now(local_time).date() + timedelta(days=1)
+    starts = datetime.combine(day, datetime.min.time(), local_time) + timedelta(hours=9)
+    service: dict[str, str | int] = {
+        "service": "quick-check",
+        "store_id": stores[0],
+        "starts_at": starts.isoformat(),
+    }
+    line_path = f"/api/cart/lines/{sku}"
+    services_path = "/api/cart/services"
+    with TestClient(app, base_url=origin, client=(sku, 5000)) as client:
+        carts = []
+        for email, quantity in zip(emails, (2, 1), strict=True):
+            login = client.post(
+                "/api/auth/login",
+                headers=headers,
+                json={"email": email, "password": password},
+            )
+            assert login.status_code == 200, login.text
+            cart = client.get("/api/cart").json()
+            line = client.put(
+                line_path,
+                headers=headers,
+                json={
+                    "checkout_id": cart["checkout_id"],
+                    "revision": cart["revision"],
+                    "quantity": quantity,
+                },
+            )
+            assert line.status_code == 200, line.text
+            cart = line.json()
+            edited = client.post(
+                services_path,
+                headers=headers,
+                json={
+                    "checkout_id": cart["checkout_id"],
+                    "revision": cart["revision"],
+                    **service,
+                },
+            )
+            assert edited.status_code == 201, edited.text
+            carts.append(client.get("/api/cart").json())
+            if quantity == 2:
+                assert client.post("/api/logout", headers=headers).status_code == 204
+
+        stale, current = carts
+        assert stale["checkout_id"] != current["checkout_id"]
+        assert stale["revision"] == current["revision"]
+        service_path = f"{services_path}/{current['services'][0]['id']}"
+        mutations: list[tuple[str, str, str, dict[str, str | int]]] = [
+            ("PUT", line_path, "json", {"quantity": 2}),
+            ("DELETE", line_path, "params", {}),
+            ("POST", services_path, "json", service),
+            ("PUT", service_path, "json", service),
+            ("DELETE", service_path, "json", {}),
+        ]
+        for method, path, input_key, payload in mutations:
+            data = {"revision": stale["revision"], **payload}
+            for identity in ({}, {"checkout_id": "not-a-uuid"}):
+                invalid = client.request(
+                    method, path, headers=headers, **{input_key: {**data, **identity}}
+                )
+                assert invalid.status_code == 422, invalid.text
+            rejected = client.request(
+                method,
+                path,
+                headers=headers,
+                **{input_key: {**data, "checkout_id": stale["checkout_id"]}},
+            )
+            assert rejected.status_code == 409, rejected.text
+            assert rejected.json()["detail"] == {
+                "code": "cart_changed",
+                "revision": current["revision"],
+            }
+        unchanged = client.get("/api/cart").json()
+        for field in ("checkout_id", "revision", "lines", "services"):
+            assert unchanged[field] == current[field]
+
+
+@pytest.mark.parametrize("pending", [False, True], ids=["empty", "pending-payment"])
+def test_login_preserves_member_cart_unless_empty_guest_cart_has_pending_pay(
+    checkout_data: tuple[TestClient, str, list[int]], pending: bool
+) -> None:
+    _, sku, stores = checkout_data
+    credentials = {"email": f"{sku}@example.test", "password": "local-test"}
+    with Session(database_engine()) as db, db.begin():
+        db.add(
+            User(email=credentials["email"], password_hash=passwords.hash("local-test"))
+        )
+
+    with TestClient(app, base_url=origin, client=(sku, 5000)) as client:
+        login = client.post("/api/auth/login", headers=headers, json=credentials)
+        assert login.status_code == 200, login.text
+        member = client.get("/api/cart").json()
+        line_path = f"/api/cart/lines/{sku}"
+        edit = client.put(
+            line_path,
+            headers=headers,
+            json={
+                "checkout_id": member["checkout_id"],
+                "revision": member["revision"],
+                "quantity": 1,
+            },
+        )
+        assert edit.status_code == 200, edit.text
+        member = edit.json()
+        assert client.post("/api/logout", headers=headers).status_code == 204
+        guest = client.get("/api/cart").json()
+        assert guest["checkout_id"] != member["checkout_id"]
+        assert guest["lines"] == []
+
+        if pending:
+            purchase = pay_request(client, sku, 2, pickup_store_id=stores[0])
+            pay_headers = {**headers, "Idempotency-Key": "guest-pending"}
+            paid = client.post("/api/orders", headers=pay_headers, json=purchase)
+            assert paid.status_code == 201, paid.text
+            removed = client.delete(
+                line_path,
+                headers=headers,
+                params={
+                    "checkout_id": purchase["checkout_id"],
+                    "revision": purchase["revision"],
+                },
+            )
+            assert removed.status_code == 200, removed.text
+            assert removed.json()["lines"] == []
+
+        login = client.post("/api/auth/login", headers=headers, json=credentials)
+        assert login.status_code == 200, login.text
+        active = client.get("/api/cart").json()
+        if pending:
+            assert active["checkout_id"] == guest["checkout_id"]
+            replay = client.post("/api/orders", headers=pay_headers, json=purchase)
+            assert replay.status_code == 201, replay.text
+            assert replay.json()["order_id"] == paid.json()["order_id"]
+        else:
+            assert active["checkout_id"] == member["checkout_id"]
+            assert active["revision"] == member["revision"]
+            assert active["lines"] == member["lines"]
+
+
+@pytest.mark.parametrize("guest_pending", [False, True])
+@pytest.mark.parametrize("member_state", ["pending", "checking"])
+def test_login_keeps_member_payment_live_with_populated_guest_cart(
+    checkout_data: tuple[TestClient, str, list[int]],
+    guest_pending: bool,
+    member_state: str,
+) -> None:
+    client, sku, stores = checkout_data
+    credentials = {"email": f"{sku}@example.test", "password": "local-test"}
+    with Session(database_engine()) as db, db.begin():
+        db.add(
+            User(email=credentials["email"], password_hash=passwords.hash("local-test"))
+        )
+    login = client.post("/api/auth/login", headers=headers, json=credentials)
+    assert login.status_code == 200
+    member = pay_request(
+        client, sku, 1, pickup_store_id=stores[0], pickup_slot_id=pickup_slot(stores[0])
+    )
+    member_headers = {**headers, "Idempotency-Key": "member-pending"}
+    first = client.post("/api/orders", headers=member_headers, json=member)
+    assert first.status_code == 201, first.text
+    assert client.post("/api/logout", headers=headers).status_code == 204
+    guest = pay_request(
+        client, sku, 1, pickup_store_id=stores[1], pickup_slot_id=pickup_slot(stores[1])
+    )
+    guest_headers = {**headers, "Idempotency-Key": "guest-pending"}
+    if guest_pending:
+        other = client.post("/api/orders", headers=guest_headers, json=guest)
+        assert other.status_code == 201, other.text
+    if member_state == "checking":
+        make_overdue(UUID(first.json()["order_id"]))
+        assert expire_due(database_engine()) == 1
+    login = client.post("/api/auth/login", headers=headers, json=credentials)
+    assert login.status_code == 200
+    assert client.get("/api/cart").json()["checkout_id"] == member["checkout_id"]
+    replay = client.post("/api/orders", headers=member_headers, json=member)
+    assert replay.json()["order_id"] == first.json()["order_id"]
+    assert replay.json()["state"] == member_state
+    conflict = client.post(
+        "/api/orders", headers={**headers, "Idempotency-Key": "new"}, json=member
+    )
+    assert conflict.json()["detail"]["code"] == "payment_unresolved"
+    attempt = client.post("/api/orders", headers=guest_headers, json=guest)
+    if guest_pending:
+        assert attempt.json()["order_id"] == other.json()["order_id"]
+    else:
+        assert attempt.status_code == 404
+
+
 def test_pickup_quote_rate_outage_and_immutable_rounding(
     checkout_data: tuple[TestClient, str, list[int]],
 ) -> None:
@@ -373,7 +588,11 @@ def test_pickup_quote_rate_outage_and_immutable_rounding(
     cart = client.put(
         f"/api/cart/lines/{sku}",
         headers=headers,
-        json={"revision": cart["revision"], "quantity": 2},
+        json={
+            "checkout_id": cart["checkout_id"],
+            "revision": cart["revision"],
+            "quantity": 2,
+        },
     ).json()
     request = {
         "checkout_id": cart["checkout_id"],
@@ -411,6 +630,7 @@ def test_pickup_quote_rate_outage_and_immutable_rounding(
     assert response.status_code == 503
     assert response.headers["Retry-After"] == "60"
     assert client.get(detail_path).json()["variants"][0]["price_usd_minor"] is None
+    local_body = pay_request(client, sku, 2, pickup_store_id=stores[1])
     adapter.current = RateObservation(source, today - timedelta(days=1), Decimal(25000))
     assert refresh_rate(engine, adapter)
     adapter.current = None
@@ -437,6 +657,13 @@ def test_pickup_quote_rate_outage_and_immutable_rounding(
     assert newer["rate_id"] != frozen["rate_id"]
     assert not newer["rate_stale"]
     assert newer["total_minor"] == 50_000
+    changed = client.post(
+        "/api/orders",
+        headers={**headers, "Idempotency-Key": "changed-usd"},
+        json={**local_body, "quote_id": frozen["quote_id"]},
+    )
+    assert changed.status_code == 409
+    assert changed.json()["detail"]["code"] == "quote_changed"
     cards = client.get("/api/bikes?locale=en&limit=100").json()
     card = next(item for item in cards if item["slug"] == sku)
     assert card["from_price_usd_minor"] == 25_000
@@ -453,6 +680,14 @@ def test_pickup_quote_rate_outage_and_immutable_rounding(
         assert list(
             db.scalars(select(Inventory.held).where(Inventory.variant_id == variant_id))
         ) == [0, 0]
+    unchanged = client.post(
+        "/api/orders",
+        headers={**headers, "Idempotency-Key": "unchanged-vnd"},
+        json=local_body,
+    )
+    assert unchanged.status_code == 201, unchanged.text
+    detail = client.get(f"/api/orders/{unchanged.json()['order_id']}").json()
+    assert detail["currency"] == "VND" and detail["total_minor"] == 13_000_250
 
 
 def pickup_slot(store: int) -> int:
@@ -479,7 +714,11 @@ def pay_request(
     cart = client.put(
         f"/api/cart/lines/{sku}",
         headers=headers,
-        json={"revision": cart["revision"], "quantity": quantity},
+        json={
+            "checkout_id": cart["checkout_id"],
+            "revision": cart["revision"],
+            "quantity": quantity,
+        },
     ).json()
     response = client.post(
         "/api/quotes",
@@ -1254,6 +1493,7 @@ def test_transfer_invites_once_and_reserves_booking_only_after_arrival(
     assert len(detail["transfers"]) == 1 and not detail["shipments"]
     assert sum(unit["transfer_id"] is not None for unit in detail["units"]) == 1
     assert detail["appointment"] is None and not detail["can_book"]
+    assert detail["pickup_earliest_at"] is None
     booking = {"slot_id": slot_id, "revision": detail["revision"]}
     response = client.post(f"{path}/appointments", headers=headers, json=booking)
     assert response.json()["detail"]["code"] == "pickup_not_ready"
@@ -1282,6 +1522,21 @@ def test_transfer_invites_once_and_reserves_booking_only_after_arrival(
         after = client.get(path).json()
         assert after["can_book"] and after["appointment"] is None
         booking["revision"] = after["revision"]
+        early_id = pickup_slot(stores[0])
+        with Session(engine) as db, db.begin():
+            early = db.get(PickupSlot, early_id)
+            eligible = db.get(PickupSlot, slot_id)
+            assert early is not None and eligible is not None
+            early.starts_at = database_time(db) + timedelta(hours=1)
+            early.ends_at = early.starts_at + timedelta(hours=1)
+            cutoff = datetime.fromisoformat(after["pickup_earliest_at"])
+            assert early.starts_at < cutoff <= eligible.starts_at
+        too_early = client.post(
+            f"{path}/appointments",
+            headers=headers,
+            json={**booking, "slot_id": early_id},
+        )
+        assert too_early.json()["detail"]["code"] == "slot_unavailable"
         response = client.post(f"{path}/appointments", headers=headers, json=booking)
         assert response.json() == {"slot_id": slot_id, "state": "booked"}
         assert (
@@ -1617,6 +1872,131 @@ def test_zero_total_race_and_idempotent_pay_without_session(
             "consumed",
             "consumed",
         ]
+
+
+@pytest.mark.parametrize("signed_in", [False, True], ids=["guest", "customer"])
+def test_repeat_purchase_after_lost_pay_response(
+    checkout_data: tuple[TestClient, str, list[int]],
+    full_cap: None,
+    signed_in: bool,
+) -> None:
+    client, sku, stores = checkout_data
+    second_sku = f"second-{sku}"
+    email = f"{sku}@example.test"
+    with Session(database_engine()) as db, db.begin():
+        if signed_in:
+            db.add(User(email=email, password_hash=passwords.hash("local-test")))
+        product = Product(
+            slug=second_sku, category="city", kind="accessory", lifecycle="active"
+        )
+        db.add(product)
+        db.flush()
+        variant = Variant(
+            product_id=product.id, sku=second_sku, options={}, price_vnd=100_000
+        )
+        db.add(variant)
+        db.flush()
+        db.add(Inventory(store_id=stores[0], variant_id=variant.id, on_hand=1))
+    if signed_in:
+        login = client.post(
+            "/api/auth/login",
+            headers=headers,
+            json={"email": email, "password": "local-test"},
+        )
+        assert login.status_code == 200, login.text
+
+    code = add_code(sku)
+    first = pay_request(
+        client, sku, 2, discount_codes=[code], pickup_store_id=stores[0]
+    )
+    first_headers = {**headers, "Idempotency-Key": "first-purchase"}
+    assert (
+        client.post("/api/orders", headers=first_headers, json=first).status_code == 201
+    )
+    with Session(database_engine()) as db:
+        first_order_id = db.scalar(
+            select(Order.id).where(Order.checkout_id == UUID(str(first["checkout_id"])))
+        )
+        assert first_order_id is not None
+
+    cart = client.get("/api/cart").json()
+    replay = client.post("/api/orders", headers=first_headers, json=first)
+    assert replay.status_code == 201, replay.text
+    assert replay.json()["order_id"] == str(first_order_id)
+    assert replay.json()["state"] == "kept"
+    assert cart["checkout_id"] != first["checkout_id"]
+    assert cart["lines"] == []
+    if not signed_in:
+        revision = ScriptDirectory.from_config(Config("alembic.ini")).get_revision(
+            "0024"
+        )
+        assert revision is not None
+        with (
+            database_engine().begin() as connection,
+            Operations.context(MigrationContext.configure(connection)),
+            pytest.raises(RuntimeError, match="guest checkout history"),
+        ):
+            revision.module.downgrade()
+
+    second = pay_request(
+        client,
+        second_sku,
+        1,
+        discount_codes=[code],
+        pickup_store_id=stores[0],
+        pickup_slot_id=pickup_slot(stores[0]),
+    )
+    assert second["checkout_id"] == cart["checkout_id"]
+    assert second["revision"] == first["revision"]
+    stale_delete = client.delete(
+        f"/api/cart/lines/{sku}",
+        headers=headers,
+        params={"checkout_id": first["checkout_id"], "revision": first["revision"]},
+    )
+    assert stale_delete.status_code == 409, stale_delete.text
+    assert stale_delete.json()["detail"]["code"] == "cart_changed"
+    altered = client.post(
+        "/api/orders", headers=first_headers, json={**first, "name": "Other"}
+    )
+    assert (
+        altered.status_code == 409
+        and altered.json()["detail"]["code"] == "idempotency_conflict"
+    )
+    fresh_key = client.post(
+        "/api/orders",
+        headers={**headers, "Idempotency-Key": "old-cart-new-key"},
+        json=first,
+    )
+    assert (
+        fresh_key.status_code == 409
+        and fresh_key.json()["detail"]["code"] == "checkout_kept"
+    )
+    with TestClient(app, base_url=origin) as stranger:
+        stranger.get("/api/cart")
+        assert (
+            stranger.post("/api/orders", headers=first_headers, json=first).status_code
+            == 404
+        )
+    paid = client.post(
+        "/api/orders",
+        headers={**headers, "Idempotency-Key": "second-purchase"},
+        json=second,
+    )
+    assert paid.status_code == 201, paid.text
+    assert paid.json()["state"] == "kept"
+    assert paid.json()["order_id"] != str(first_order_id)
+    for order_id, bought_sku in [
+        (str(first_order_id), sku),
+        (paid.json()["order_id"], second_sku),
+    ]:
+        receipt = client.get(f"/api/orders/{order_id}")
+        assert receipt.status_code == 200, receipt.text
+        assert {line["sku"] for line in receipt.json()["lines"]} == {bought_sku}
+    with Session(database_engine()) as db:
+        old = db.get(Checkout, UUID(str(first["checkout_id"])))
+        assert old is not None and not old.is_current
+        old_cart = db.get(Cart, old.id)
+        assert old_cart is not None and old_cart.revision == first["revision"]
 
 
 def test_guest_recovery_and_explicit_claim(
@@ -2469,6 +2849,7 @@ def create_paid_split_delivery(
             "/api/cart/services",
             headers=headers,
             json={
+                "checkout_id": cart["checkout_id"],
                 "revision": cart["revision"],
                 "service": "quick-check",
                 "store_id": stores[0],
@@ -3004,7 +3385,11 @@ def test_imported_delivery_weights_and_manual_weight_survive_rerun(
             updated = guest.put(
                 f"/api/cart/lines/{sku}",
                 headers=headers,
-                json={"revision": cart["revision"], "quantity": 1},
+                json={
+                    "checkout_id": cart["checkout_id"],
+                    "revision": cart["revision"],
+                    "quantity": 1,
+                },
             )
             assert updated.status_code == 200
             return guest.post(
@@ -3134,6 +3519,7 @@ def test_service_only_checkout_races_for_last_workshop_capacity(
                 "/api/cart/services",
                 headers=headers,
                 json={
+                    "checkout_id": cart["checkout_id"],
                     "revision": cart["revision"],
                     "service": service,
                     "store_id": stores[0],
@@ -3304,18 +3690,27 @@ def quote_mixed_workshop(
     cart = client.put(
         f"/api/cart/lines/{sku}",
         headers=headers,
-        json={"revision": cart["revision"], "quantity": quantity},
+        json={
+            "checkout_id": cart["checkout_id"],
+            "revision": cart["revision"],
+            "quantity": quantity,
+        },
     ).json()
     if host_sku is not None:
         cart = client.put(
             f"/api/cart/lines/{host_sku}",
             headers=headers,
-            json={"revision": cart["revision"], "quantity": 1},
+            json={
+                "checkout_id": cart["checkout_id"],
+                "revision": cart["revision"],
+                "quantity": 1,
+            },
         ).json()
     edited = client.post(
         "/api/cart/services",
         headers=headers,
         json={
+            "checkout_id": cart["checkout_id"],
             "revision": cart["revision"],
             "service": "quick-check",
             "store_id": stores[0],
@@ -3354,7 +3749,7 @@ def test_untrusted_fit_pin_cannot_be_quoted_but_goods_can_sell_loose(
         "DELETE",
         f"/api/cart/services/{cart['services'][0]['id']}",
         headers=headers,
-        json={"revision": cart["revision"]},
+        json={"checkout_id": cart["checkout_id"], "revision": cart["revision"]},
     )
     assert removed.status_code == 200, removed.text
     cart = removed.json()
@@ -4445,7 +4840,11 @@ def test_local_pickup_lead_by_goods(
     cart = client.put(
         f"/api/cart/lines/{sku}",
         headers=headers,
-        json={"revision": cart["revision"], "quantity": 1},
+        json={
+            "checkout_id": cart["checkout_id"],
+            "revision": cart["revision"],
+            "quantity": 1,
+        },
     ).json()
     quote = client.post(
         "/api/quotes",
@@ -4638,7 +5037,7 @@ def test_cancelling_completed_fit_withholds_mounted_pair_before_withdrawal(
             == cancelled.json()
         )
 
-        cart_revision = loose.get("/api/cart").json()["revision"]
+        cart = loose.get("/api/cart").json()
         for withdraw in (False, True):
             if withdraw:
                 withdrawn = admin.post(
@@ -4650,7 +5049,11 @@ def test_cancelling_completed_fit_withholds_mounted_pair_before_withdrawal(
             attempted = loose.put(
                 f"/api/cart/lines/{host_sku}",
                 headers=headers,
-                json={"revision": cart_revision, "quantity": 1},
+                json={
+                    "checkout_id": cart["checkout_id"],
+                    "revision": cart["revision"],
+                    "quantity": 1,
+                },
             )
             assert attempted.status_code == 409, attempted.text
             assert attempted.json()["detail"]["code"] == "stock_unavailable"
@@ -4951,6 +5354,7 @@ def test_guest_preview_and_workshop_availability_follow_store_calendar(
         "/api/cart/services",
         headers=headers,
         json={
+            "checkout_id": cart["checkout_id"],
             "revision": cart["revision"],
             "service": "quick-check",
             "store_id": stores[0],

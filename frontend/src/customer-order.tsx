@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
 import { formatPrice, shopRequest } from "./api";
 import type { Currency, Locale } from "./api";
+import { useCart } from "./cart";
 import { CustomerAftercare } from "./customer-aftercare";
 import type { Aftercare } from "./customer-aftercare";
 import { Button } from "./components/ui/button";
@@ -17,6 +18,7 @@ interface Order {
   discount_minor: number;
   appointment: { state: string; starts_at: string | null } | null;
   pickup_store_id: number | null;
+  pickup_earliest_at: string | null;
   can_book: boolean;
   lines: { id: string; name: string; size: string | null; finish: string | null; quantity: number }[];
   units: { id: string; line_id: string; shipment_id: string | null; net_minor: number; disposition: string }[];
@@ -50,6 +52,7 @@ export function CustomerOrder({ locale, result = false }: { locale: Locale; resu
 
 function OrderView({ locale, orderId, result }: { locale: Locale; orderId: string; result: boolean }) {
   const path = `/orders/${encodeURIComponent(orderId)}`;
+  const { invalidate } = useCart();
   const text = copy[locale];
   const heading = useRef<HTMLHeadingElement>(null);
   const [order, setOrder] = useState<Order>();
@@ -63,6 +66,9 @@ function OrderView({ locale, orderId, result }: { locale: Locale; orderId: strin
 
   useEffect(() => { heading.current?.focus(); }, []);
   useEffect(() => {
+    if (order?.state === "kept") invalidate();
+  }, [order?.state, invalidate]);
+  useEffect(() => {
     let active = true;
     void shopRequest<Order>(path).then((loaded) => {
       if (active) { setOrder(loaded); setFailed(false); }
@@ -72,13 +78,16 @@ function OrderView({ locale, orderId, result }: { locale: Locale; orderId: strin
     return () => { active = false; };
   }, [path, version]);
   useEffect(() => {
-    if (storeId === null) return;
+    if (storeId === null || !order?.pickup_earliest_at) return;
+    const cutoff = Date.parse(order.pickup_earliest_at);
+    setSlots(undefined);
+    setSlot("");
     let active = true;
     void shopRequest<NonNullable<typeof slots>>(`/pickup-slots?store_id=${storeId}`).then((loaded) => {
-      if (active) setSlots(loaded.filter((item) => item.available > 0));
+      if (active) setSlots(loaded.filter((item) => item.available > 0 && Date.parse(item.starts_at) >= cutoff));
     }, () => { if (active) setSlots([]); });
     return () => { active = false; };
-  }, [storeId, version, order?.revision]);
+  }, [storeId, order]);
 
   async function bookPickup() {
     if (!order?.can_book || !slot || booking) return;

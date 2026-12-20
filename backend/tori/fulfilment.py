@@ -149,6 +149,7 @@ class OrderDetail(BaseModel):
     units: list[UnitView]
     appointment: PickupView | None
     pickup_store_id: int | None
+    pickup_earliest_at: datetime | None
     workshop: list[WorkshopView]
     can_book: bool
     aftercare: AftercareView
@@ -323,6 +324,30 @@ def ready_to_book(transfers: list[Transfer], appointment: Appointment | None) ->
     )
 
 
+def order_pickup_earliest(db: Database, order: Order, now: datetime) -> datetime:
+    cart = CartView.model_validate(order.snapshot["cart"])
+    work = db.execute(
+        select(Booking.ends_at, Booking.completed_at)
+        .where(
+            Booking.order_id == order.id,
+            Booking.state.in_(("booked", "checked_in", "completed")),
+        )
+        .where(
+            select(BookingUnit.booking_id)
+            .where(BookingUnit.booking_id == Booking.id)
+            .exists()
+        )
+    )
+    return earliest_pickup(
+        now,
+        datetime.fromisoformat(order.snapshot["reserved_at"])
+        if "reserved_at" in order.snapshot
+        else cart.server_time,
+        any(item.includes_bike for item in cart.lines),
+        [completed or ends for ends, completed in work],
+    )
+
+
 def record(
     db: Database, order: Order, operation: str, actor: UUID, now: datetime
 ) -> None:
@@ -372,6 +397,11 @@ def get_order(
             workshop_management = True
         except NoMatchFound:
             workshop_management = False
+        can_book = (
+            order.state == "kept"
+            and ready_to_book(transfers, appointment)
+            and pickup_units_active(db, order)
+        )
         return OrderDetail(
             id=order.id,
             state=view(order, now).state,
@@ -412,9 +442,10 @@ def get_order(
             units=[UnitView.model_validate(unit) for unit in units],
             aftercare=aftercare_view(db, order, shipments, units, appointment, now),
             workshop_management=workshop_management,
-            can_book=order.state == "kept"
-            and ready_to_book(transfers, appointment)
-            and pickup_units_active(db, order),
+            can_book=can_book,
+            pickup_earliest_at=order_pickup_earliest(db, order, now)
+            if can_book
+            else None,
         )
 
 
@@ -448,27 +479,7 @@ def book_appointment(
             raise conflict("pickup_not_ready")
         slot = db.get(PickupSlot, data.slot_id, with_for_update=True)
         now = database_time(db)
-        cart = CartView.model_validate(order.snapshot["cart"])
-        work = db.execute(
-            select(Booking.ends_at, Booking.completed_at)
-            .where(
-                Booking.order_id == order.id,
-                Booking.state.in_(("booked", "checked_in", "completed")),
-            )
-            .where(
-                select(BookingUnit.booking_id)
-                .where(BookingUnit.booking_id == Booking.id)
-                .exists()
-            )
-        )
-        earliest = earliest_pickup(
-            now,
-            datetime.fromisoformat(order.snapshot["reserved_at"])
-            if "reserved_at" in order.snapshot
-            else cart.server_time,
-            any(item.includes_bike for item in cart.lines),
-            [completed or ends for ends, completed in work],
-        )
+        earliest = order_pickup_earliest(db, order, now)
         if slot is None or not slot_available(
             db, slot, now, earliest, pickup_store(order)
         ):

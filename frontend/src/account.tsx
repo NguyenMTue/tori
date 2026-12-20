@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
+import { useCart } from "./cart";
 import type { Locale } from "./api";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
@@ -45,6 +46,7 @@ async function api<T>(path: string, body?: Record<string, FormDataEntryValue | s
 }
 
 function AccountForm({ locale, mode }: { locale: Locale; mode: AccountMode }) {
+  const { invalidate } = useCart();
   const copy = labels[locale];
   const navigate = useNavigate();
   const location = useLocation();
@@ -81,6 +83,7 @@ function AccountForm({ locale, mode }: { locale: Locale; mode: AccountMode }) {
     try {
       if (mode === "login") {
         await api("/auth/login", body);
+        invalidate();
         navigate("/account", { replace: true });
       } else if ((mode === "claim" || mode === "order-access") && token) {
         const result = await api<OrderReference>(mode === "claim" ? "/order-claims" : "/order-access/redeem", body);
@@ -131,6 +134,7 @@ function AccountForm({ locale, mode }: { locale: Locale; mode: AccountMode }) {
 }
 
 function AccountHome({ locale }: { locale: Locale }) {
+  const { invalidate } = useCart();
   const copy = labels[locale];
   const navigate = useNavigate();
   const [profile, setProfile] = useState<{ email: string; role: string }>();
@@ -157,6 +161,7 @@ function AccountHome({ locale }: { locale: Locale }) {
   async function logout() {
     try {
       await api("/logout", undefined, "POST");
+      invalidate();
       navigate("/account/login", { replace: true });
     } catch {
       setFailed(true);

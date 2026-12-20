@@ -314,13 +314,17 @@ class Checkout(Base):
             unique=True,
             postgresql_where=text("is_current"),
         ),
+        Index(
+            "uq_checkouts_current_guest",
+            "guest_id",
+            unique=True,
+            postgresql_where=text("is_current"),
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
     user_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"), index=True)
-    guest_id: Mapped[UUID | None] = mapped_column(
-        ForeignKey("guest_sessions.id"), unique=True
-    )
+    guest_id: Mapped[UUID | None] = mapped_column(ForeignKey("guest_sessions.id"))
     is_current: Mapped[bool] = mapped_column(server_default=text("true"))
 
 

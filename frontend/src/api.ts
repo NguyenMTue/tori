@@ -124,15 +124,15 @@ export async function shopRequest<T>(path: string, method = "GET", body?: unknow
 
 export const getCart = () => shopRequest<Cart>("/cart");
 
-export function changeCartLine(revision: number, sku: string, quantity: number) {
+export function changeCartLine(checkout_id: string, revision: number, sku: string, quantity: number) {
   const path = `/cart/lines/${encodeURIComponent(sku)}`;
   return quantity === 0
-    ? shopRequest<Cart>(`${path}?revision=${revision}`, "DELETE")
-    : shopRequest<Cart>(path, "PUT", { revision, quantity });
+    ? shopRequest<Cart>(`${path}?${new URLSearchParams({ checkout_id, revision: String(revision) })}`, "DELETE")
+    : shopRequest<Cart>(path, "PUT", { checkout_id, revision, quantity });
 }
 
-export const removeCartService = (revision: number, id: string) =>
-  shopRequest<Cart>(`/cart/services/${encodeURIComponent(id)}`, "DELETE", { revision });
+export const removeCartService = (checkout_id: string, revision: number, id: string) =>
+  shopRequest<Cart>(`/cart/services/${encodeURIComponent(id)}`, "DELETE", { checkout_id, revision });
 
 export function formatPrice(minorUnits: number, locale: Locale, currency: Currency) {
   const units = currency === "USD" ? minorUnits / 100 : minorUnits;

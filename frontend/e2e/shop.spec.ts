@@ -7,6 +7,16 @@ test.beforeEach(async ({ page, baseURL }) => {
   });
 });
 
+test("labels converted cart prices as estimates before checkout", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("tori-locale", "en"));
+  await page.route("**/api/cart", (route) => route.fulfill({ json: {
+    checkout_id: "fixture", revision: 2, services: [], usd_rate: { source: "Fixture", effective_on: "2026-12-20" },
+    lines: [{ sku: "item", quantity: 1, name_en: "Helmet", unit_vnd: 250000, unit_usd_minor: 1000, options: {}, stock: [{ store_id: 1, available: 1 }] }],
+  } }));
+  await page.goto("/cart");
+  await expect(page.getByText(/USD prices are estimates.*Fixture.*2026-12-20/)).toBeVisible();
+});
+
 test("finds a bike from home, filters the catalogue and compares two bikes", async ({ page, isMobile }) => {
   await page.goto("/");
   if (isMobile) {

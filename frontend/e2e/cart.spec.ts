@@ -1,5 +1,44 @@
 import { expect, test } from "@playwright/test";
 
+test("switching accounts refreshes equal-revision carts before adding", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("tori-locale", "en"));
+  let identity = "first";
+  let quantity = 1;
+  const cart = () => ({
+    checkout_id: identity, revision: 2, usd_rate: null, services: [],
+    lines: identity === "guest" ? [] : [{
+      sku: "TORI-E2E-HELMET-1", product_slug: "e2e-helmet", name_vi: "Test Helmet", name_en: "Test Helmet",
+      options: {}, quantity: identity === "first" ? 2 : quantity, unit_vnd: 750000, unit_usd_minor: null,
+      includes_bike: false, stock: [{ store_id: 1, available: 10 }],
+    }],
+  });
+  await page.route("**/api/cart", (route) => route.fulfill({ json: cart() }));
+  await page.route("**/api/logout", (route) => { identity = "guest"; return route.fulfill({ status: 204 }); });
+  await page.route("**/api/auth/login", (route) => { identity = "second"; return route.fulfill({ json: {} }); });
+  await page.route("**/api/me", (route) => route.fulfill({ json: { email: "test@example.test", role: "customer" } }));
+  await page.route("**/api/me/orders", (route) => route.fulfill({ json: [] }));
+  await page.route("**/api/cart/lines/*", async (route) => {
+    const body = route.request().postDataJSON();
+    expect(body).toMatchObject({ checkout_id: "second", revision: 2, quantity: 2 });
+    quantity = body.quantity;
+    await route.fulfill({ json: cart() });
+  });
+  await page.goto("/account");
+  await page.getByRole("button", { name: "Cart", exact: true }).click();
+  await expect(page.getByRole("link", { name: "Test Helmet" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: "Cart (2)", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page.getByRole("button", { name: "Cart (0)", exact: true })).toBeVisible();
+  await page.getByLabel("Email address").fill("test@example.test");
+  await page.getByLabel("Password", { exact: true }).fill("password");
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByRole("button", { name: "Cart (1)", exact: true }).click();
+  await page.getByRole("link", { name: "Test Helmet" }).click();
+  await page.getByRole("button", { name: "Add to cart (unfitted)" }).click();
+  await expect(page.getByRole("button", { name: "Cart (2)", exact: true })).toBeVisible();
+});
+
 for (const colorScheme of ["light", "dark"] as const) {
   test(`edits a persisted gear cart by keyboard in ${colorScheme}`, async ({ page }) => {
     await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { formatPrice, ShopApiError, shopRequest } from "./api";
-import type { Currency, Locale } from "./api";
+import type { Cart, Currency, Locale } from "./api";
 import { useCart } from "./cart";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
@@ -65,7 +65,7 @@ export function CheckoutPage({ locale, confirmation }: { locale: Locale; confirm
 
 function CheckoutForm({ locale }: { locale: Locale }) {
   const navigate = useNavigate();
-  const { cart, refresh, notice } = useCart();
+  const { cart: liveCart, refresh, notice } = useCart();
   const [step, setStep] = useState(0);
   const [contact, setContact] = useState({ name: "", email: "", phone: "" });
   const [method, setMethod] = useState<"pickup" | "delivery">("pickup");
@@ -78,7 +78,8 @@ function CheckoutForm({ locale }: { locale: Locale }) {
   const [slots, setSlots] = useState<Slot[]>([]);
   const [slot, setSlot] = useState("");
   const [preview, setPreview] = useState<Preview>();
-  const [quote, setQuote] = useState<Quote>();
+  const [quote, setQuote] = useState<Quote & { cart: Cart }>();
+  const cart = quote?.cart ?? liveCart;
   const [consent, setConsent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -124,10 +125,10 @@ function CheckoutForm({ locale }: { locale: Locale }) {
   function showError(caught: unknown) {
     if (!(caught instanceof ShopApiError)) return setError("error");
     const code = caught.code ?? "";
-    if ((code === "checkout_kept" || code === "payment_unresolved") && caught.order) {
+    if (code === "payment_unresolved" && caught.order) {
       const destination = caught.order.state === "pending" ? `/checkout?payment=${caught.order.id}` : `/orders/${caught.order.id}/result`;
       void navigate(destination, { replace: true });
-    } else if (code === "cart_changed" || code === "quote_expired" || code === "quote_changed" || code === "slot_unavailable" || code === "workshop_unavailable") {
+    } else if (code === "checkout_kept" || code === "cart_changed" || code === "quote_expired" || code === "quote_changed" || code === "slot_unavailable" || code === "workshop_unavailable") {
       clearOffer();
       requestKey.current = undefined;
       setStep(1);
@@ -164,7 +165,7 @@ function CheckoutForm({ locale }: { locale: Locale }) {
         }
       }
       const frozen = await shopRequest<Quote>("/quotes", "POST", { ...base, ...(slot ? { pickup_slot_id: Number(slot) } : {}) });
-      setQuote(frozen);
+      setQuote({ ...frozen, cart });
       setConsent(false);
       requestKey.current = undefined;
       setStep(2);
@@ -189,7 +190,6 @@ function CheckoutForm({ locale }: { locale: Locale }) {
         name: contact.name.trim(), email: contact.email.trim(), phone: contact.phone.trim(),
         ...(terms ? { fitted_return_terms_revision: terms.revision } : {}),
       }, { "Idempotency-Key": requestKey.current });
-      void refresh();
       const destination = placed.state === "pending" && quote.total_minor > 0 ? `/checkout?payment=${placed.order_id}` : `/orders/${placed.order_id}/result`;
       void navigate(destination, { replace: true });
     } catch (caught) {

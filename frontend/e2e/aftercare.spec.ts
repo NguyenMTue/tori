@@ -1,6 +1,26 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
 
+test("offers only available pickup times at or after the arrived order's cutoff", async ({ page }) => {
+  const path = "/orders/arrived-bike";
+  const cutoff = "2027-01-12T09:00:00+07:00";
+  await page.route(`**/api${path}`, (route) => route.fulfill({ json: {
+    id: "arrived-bike", state: "kept", revision: 3, currency: "VND", total_minor: 250_000, fee_minor: 0, discount_minor: 0,
+    appointment: null, pickup_store_id: 7, can_book: true, pickup_earliest_at: cutoff,
+    lines: [], units: [], shipments: [], workshop: [], transfers: [{ id: "bike", status: "arrived" }], refunds: [],
+    aftercare: { cancel_pickup: false, cancel_shipment_ids: [], return_units: [], return_claims: [] },
+  } }));
+  await page.route("**/api/pickup-slots?store_id=7", (route) => route.fulfill({ json: [
+    { id: 11, available: 1, starts_at: "2027-01-12T01:59:00Z" },
+    { id: 12, available: 1, starts_at: "2027-01-12T02:00:00Z" },
+    { id: 13, available: 0, starts_at: "2027-01-12T03:00:00Z" },
+  ] }));
+  await page.goto(path);
+  const times = page.getByRole("combobox", { name: "Chọn giờ nhận hàng" });
+  await expect(times.locator('option[value="12"]')).toHaveCount(1);
+  await expect(times.locator('option:not([value=""])')).toHaveCount(1);
+});
+
 test("selects only eligible shipment and received unit, reviewing the order after a stale edit", async ({ page }) => {
   const path = "/orders/aftercare-browser-fixture";
   const returnedUnit = { unit_id: "bike-one", cutoff_at: "2027-01-20T17:00:00Z", change_of_mind: true };
@@ -105,8 +125,9 @@ async function placeCapturedOrder(page: Page, origin: string, cart: { checkout_i
 
 async function placeShipmentOrder(page: Page, origin: string, quantity: number) {
   const cart = await page.request.get("/api/cart");
+  const currentCart = await cart.json();
   const edit = await page.request.put("/api/cart/lines/TORI-E2E-CHECKOUT-1", {
-    headers: { Origin: origin }, data: { revision: (await cart.json()).revision, quantity },
+    headers: { Origin: origin }, data: { checkout_id: currentCart.checkout_id, revision: currentCart.revision, quantity },
   });
   expect(edit.ok(), await edit.text()).toBe(true);
   return placeCapturedOrder(page, origin, await edit.json(), true);
@@ -193,7 +214,7 @@ test("opens and cancels a persisted prepaid visit from the order", async ({ page
   const day = new Date(Date.parse(cart.server_time) + ((isMobile ? 4 : 3) * 24 + 7) * 60 * 60 * 1000).toISOString().slice(0, 10);
   const service = await page.request.post("/api/cart/services", {
     headers, data: {
-      revision: cart.revision, service: "quick-check", store_id: stores.find((store) => store.code === "hcmc")!.id,
+      checkout_id: cart.checkout_id, revision: cart.revision, service: "quick-check", store_id: stores.find((store) => store.code === "hcmc")!.id,
       starts_at: `${day}T08:00:00+07:00`,
     },
   });

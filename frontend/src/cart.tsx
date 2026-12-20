@@ -4,6 +4,7 @@ import { Link } from "react-router";
 import { ShoppingBag } from "lucide-react";
 import { changeCartLine, formatPrice, getCart, removeCartService, ShopApiError } from "./api";
 import type { Cart, Currency, Locale } from "./api";
+import { RateCredit } from "./rate-credit";
 import { Button } from "./components/ui/button";
 import { Sheet, SheetClose, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle, SheetTrigger } from "./components/ui/sheet";
 
@@ -34,6 +35,7 @@ function useCartState() {
   const [notice, setNotice] = useState<CartNotice>();
   const current = useRef<Cart | undefined>(undefined);
   const pending = useRef(false);
+  const generation = useRef(0);
 
   const publish = useCallback((value?: Cart) => {
     current.current = value;
@@ -43,19 +45,27 @@ function useCartState() {
   const run = useCallback(async (edit?: (value: Cart) => Promise<Cart>) => {
     if (pending.current) return false;
     pending.current = true;
+    const started = generation.current;
     setBusy(true);
     setNotice(undefined);
     try {
-      const next = edit ? await edit(current.current ?? await getCart()) : await getCart();
+      const initial = edit ? current.current ?? await getCart() : await getCart();
+      if (started !== generation.current) return false;
+      const next = edit ? await edit(initial) : initial;
+      if (started !== generation.current) return false;
       publish(next);
       return true;
     } catch (error) {
+      if (started !== generation.current) return false;
       if (edit && error instanceof ShopApiError && error.status === 409) {
         try {
-          publish(await getCart());
+          const updated = await getCart();
+          if (started !== generation.current) return false;
+          publish(updated);
           setNotice(error.code === "cart_changed" ? "changed" : error.code === "stock_unavailable" ? "stockChanged" : error.code === "price_unverified" ? "priceUnknown" : "changed");
           return false;
         } catch {
+          if (started !== generation.current) return false;
           publish();
         }
       } else {
@@ -64,13 +74,22 @@ function useCartState() {
       setNotice("error");
       return false;
     } finally {
-      pending.current = false;
-      setBusy(false);
+      if (started === generation.current) {
+        pending.current = false;
+        setBusy(false);
+      }
     }
   }, [publish]);
 
   const refresh = useCallback(() => run(), [run]);
-  return { cart, busy, notice, refresh, run };
+  const invalidate = useCallback(() => {
+    generation.current += 1;
+    pending.current = false;
+    publish();
+    setNotice(undefined);
+    void run();
+  }, [publish, run]);
+  return { cart, busy, notice, refresh, run, invalidate };
 }
 
 const CartContext = createContext<ReturnType<typeof useCartState> | null>(null);
@@ -92,7 +111,7 @@ export function AddToCart({ sku, locale, loose = false }: { sku: string; locale:
 
   async function add() {
     setResult(undefined);
-    const added = await run((cart) => changeCartLine(cart.revision, sku, (cart.lines.find((line) => line.sku === sku)?.quantity ?? 0) + 1));
+    const added = await run((cart) => changeCartLine(cart.checkout_id, cart.revision, sku, (cart.lines.find((line) => line.sku === sku)?.quantity ?? 0) + 1));
     setResult(added ? "added" : "failed");
   }
 
@@ -119,7 +138,7 @@ function CartContents({ locale, currency, onNavigate }: Display & { onNavigate?:
         const options = Object.values(line.options).filter(Boolean).join(" · ");
         const price = currency === "VND" ? line.unit_vnd : line.unit_usd_minor;
         const available = line.stock.reduce((total, store) => total + store.available, 0);
-        const setQuantity = (quantity: number) => void run(() => changeCartLine(cart.revision, line.sku, quantity));
+        const setQuantity = (quantity: number) => void run(() => changeCartLine(cart.checkout_id, cart.revision, line.sku, quantity));
         return <li className="card" key={line.sku}>
           <h2>{path ? <Link to={path} onClick={onNavigate}>{name}</Link> : name}</h2>
           {options && <p>{options}</p>}
@@ -140,10 +159,10 @@ function CartContents({ locale, currency, onNavigate }: Display & { onNavigate?:
       <ul className="cart-lines">{cart.services.map((service) => <li className="card" key={service.id}>
         <strong>{service.service}</strong>
         <p><time dateTime={service.starts_at}>{new Intl.DateTimeFormat(vi ? "vi-VN" : "en-US", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Ho_Chi_Minh" }).format(new Date(service.starts_at))}</time></p>
-        <Button variant="ghost" disabled={busy} onClick={() => void run(() => removeCartService(cart.revision, service.id))}>{text.remove}</Button>
+        <Button variant="ghost" disabled={busy} onClick={() => void run(() => removeCartService(cart.checkout_id, cart.revision, service.id))}>{text.remove}</Button>
       </li>)}</ul>
     </section>}
-    {currency === "USD" && cart?.usd_rate && <small>{cart.usd_rate.source === "ExchangeRate-API" ? <a href="https://www.exchangerate-api.com">Rates By Exchange Rate API</a> : cart.usd_rate.source} · <time dateTime={cart.usd_rate.effective_on}>{cart.usd_rate.effective_on}</time></small>}
+    {currency === "USD" && <RateCredit locale={locale} rate={cart?.usd_rate} />}
   </>;
 }
 
