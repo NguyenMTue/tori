@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field, PrivateAttr, field_validator, model_valid
 from sqlalchemy import ColumnElement, func, or_, select
 
 from tori.auth import require_origin, session_cookie, session_lifetime, token_hash
+from tori.availability import sellable_quantity
 from tori.db import Database
 from tori.discounts import (
     AppliedCode,
@@ -328,7 +329,7 @@ def cart_view(
     locked_stock: dict[tuple[int, int, str], Inventory] | None = None,
 ) -> CartView:
     rows = db.execute(
-        select(CartLine, Variant, Product, Inventory)
+        select(CartLine, Variant, Product, Inventory, sellable_quantity())
         .join(Variant, CartLine.variant_id == Variant.id)
         .join(Product, Variant.product_id == Product.id)
         .outerjoin(Inventory, Inventory.variant_id == Variant.id)
@@ -336,7 +337,7 @@ def cart_view(
         .order_by(Variant.sku, Inventory.store_id, Inventory.lot)
     )
     items: dict[str, CartItem] = {}
-    for line, variant, product, stock in rows:
+    for line, variant, product, stock, available in rows:
         if variant.sku not in items:
             items[variant.sku] = CartItem(
                 sku=variant.sku,
@@ -355,11 +356,6 @@ def cart_view(
             locked_stock is None
             or (stock.store_id, stock.variant_id, stock.lot) in locked_stock
         ):
-            available = (
-                stock.on_hand - stock.held
-                if product.lifecycle == "active" and not variant.archived
-                else 0
-            )
             stores = items[variant.sku].stock
             if not stores or stores[-1].store_id != stock.store_id:
                 stores.append(
@@ -419,21 +415,17 @@ def edit_line(
         if quantity:
             if variant.price_vnd is None:
                 raise conflict("price_unverified", sku=sku, revision=cart.revision)
-            product = db.get(Product, variant.product_id)
             stock = (
                 db.scalar(
-                    select(func.sum(Inventory.on_hand - Inventory.held)).where(
-                        Inventory.variant_id == variant.id
-                    )
+                    select(func.sum(sellable_quantity()))
+                    .select_from(Inventory)
+                    .join(Variant, Variant.id == Inventory.variant_id)
+                    .join(Product, Product.id == Variant.product_id)
+                    .where(Inventory.variant_id == variant.id)
                 )
                 or 0
             )
-            if (
-                variant.archived
-                or product is None
-                or product.lifecycle != "active"
-                or quantity > stock
-            ):
+            if quantity > stock:
                 raise conflict("stock_unavailable", sku=sku, revision=cart.revision)
             if line is None:
                 db.add(

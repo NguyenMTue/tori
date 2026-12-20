@@ -5,10 +5,9 @@ export const comingSoon = [
   ["riding-gear", { vi: "Đồ đi xe", en: "Riding gear" }],
   ["parts-tools", { vi: "Phụ tùng & dụng cụ", en: "Parts & tools" }],
   ["workshop", { vi: "Xưởng", en: "Workshop" }],
-  ["stores", { vi: "Cửa hàng", en: "Stores" }],
 ] as const;
 
-export const entries = [["bikes", { vi: "Xe đạp", en: "Bikes" }], ...comingSoon, ["account", { vi: "Tài khoản", en: "Account" }]] as const;
+export const entries = [["bikes", { vi: "Xe đạp", en: "Bikes" }], ...comingSoon, ["stores", { vi: "Cửa hàng", en: "Stores" }], ["account", { vi: "Tài khoản", en: "Account" }]] as const;
 
 export function ShopMenu({ locale }: { locale: Locale }) {
   return <nav aria-label={locale === "vi" ? "Danh mục cửa hàng" : "Shop navigation"}>

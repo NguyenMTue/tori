@@ -1,0 +1,191 @@
+from collections.abc import AsyncGenerator
+from datetime import datetime
+from typing import Annotated, Literal
+
+from fastapi import APIRouter, HTTPException, Query, Response
+from fastapi.responses import StreamingResponse
+from psycopg import AsyncConnection, sql
+from psycopg import Error as ListenError
+from pydantic import BaseModel
+from sqlalchemy import and_, func, select, true
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
+
+from tori.availability import sellable_quantity, sellable_variant
+from tori.db import Database, database_engine
+from tori.models import (
+    Inventory,
+    Product,
+    ProductTranslation,
+    StockPairRevision,
+    Store,
+    Variant,
+)
+
+router = APIRouter()
+StoreCode = Literal["hcmc", "hanoi"]
+Locale = Literal["vi", "en"]
+store_codes = ("hcmc", "hanoi")
+timeout = 15
+
+
+class PublicStore(BaseModel):
+    code: str
+    name: str
+    workshop_path: str = "/workshop"
+    pickup_path: str = "/checkout"
+
+
+class StockEntry(BaseModel):
+    sku: str
+    name: str
+    available: int
+    revision: int
+
+
+class StockSnapshot(BaseModel):
+    store: str
+    server_time: datetime
+    entries: list[StockEntry]
+
+
+@router.get("/stores")
+def stores(
+    db: Database, response: Response, locale: Locale = "vi"
+) -> list[PublicStore]:
+    response.headers["Cache-Control"] = "no-store"
+    return [
+        PublicStore(
+            code=store.code, name=store.name_vi if locale == "vi" else store.name_en
+        )
+        for store in db.scalars(
+            select(Store).where(Store.code.in_(store_codes)).order_by(Store.id)
+        )
+    ]
+
+
+def snapshot(shop: StoreCode, locale: Locale, sku: str | None) -> StockSnapshot:
+    with Session(database_engine()) as db:
+        scope = select(Store.id).where(Store.code == shop).cte()
+        quantities = (
+            select(
+                Variant.sku,
+                ProductTranslation.name,
+                func.coalesce(func.sum(sellable_quantity()), 0).label("available"),
+                func.coalesce(StockPairRevision.revision, 1).label("revision"),
+            )
+            .select_from(scope)
+            .join(Variant, true())
+            .join(Product, Product.id == Variant.product_id)
+            .join(
+                ProductTranslation,
+                and_(
+                    ProductTranslation.product_id == Product.id,
+                    ProductTranslation.locale == locale,
+                ),
+            )
+            .outerjoin(
+                Inventory,
+                and_(
+                    Inventory.store_id == scope.c.id, Inventory.variant_id == Variant.id
+                ),
+            )
+            .outerjoin(
+                StockPairRevision,
+                and_(
+                    StockPairRevision.store_id == scope.c.id,
+                    StockPairRevision.variant_id == Variant.id,
+                ),
+            )
+            .where(sellable_variant())
+            .group_by(Variant.sku, ProductTranslation.name, StockPairRevision.revision)
+        )
+        if sku is not None:
+            quantities = quantities.where(Variant.sku == sku)
+        entries = quantities.subquery()
+        rows = db.execute(
+            select(func.statement_timestamp(), entries)
+            .select_from(scope)
+            .outerjoin(entries, true())
+            .order_by(entries.c.name, entries.c.sku)
+        ).all()
+        if not rows:
+            raise HTTPException(404, detail={"code": "unknown_store"})
+        return StockSnapshot(
+            store=shop,
+            server_time=rows[0][0],
+            entries=[
+                StockEntry(
+                    sku=sku_value, name=name, available=available, revision=revision
+                )
+                for _, sku_value, name, available, revision in rows
+                if sku_value is not None
+            ],
+        )
+
+
+@router.get("/stock")
+def stock(
+    store: StoreCode,
+    response: Response,
+    locale: Locale = "vi",
+    sku: Annotated[str | None, Query(min_length=1, max_length=120)] = None,
+) -> StockSnapshot:
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return snapshot(store, locale, sku)
+    except SQLAlchemyError as error:
+        raise HTTPException(
+            503,
+            detail={"code": "stock_unconfirmed"},
+            headers={"Cache-Control": "no-store"},
+        ) from error
+
+
+async def stock_events(
+    store: StoreCode, locale: Locale, sku: str | None
+) -> AsyncGenerator[str, None]:
+    try:
+        url = database_engine().url.set(drivername="postgresql")
+        async with await AsyncConnection.connect(
+            url.render_as_string(hide_password=False),
+            autocommit=True,
+            connect_timeout=5,
+        ) as listener:
+            cursor = await listener.execute(
+                "SELECT id FROM stores WHERE code = %s", (store,)
+            )
+            shop = await cursor.fetchone()
+            if shop is None:
+                raise HTTPException(404)
+            await listener.execute(
+                sql.SQL("LISTEN {}").format(sql.Identifier(f"tori_stock_{shop[0]}"))
+            )
+            previous = None
+            while True:
+                current = await run_in_threadpool(snapshot, store, locale, sku)
+                if previous != current.entries:
+                    yield f"retry: 5000\nevent: snapshot\ndata: {current.model_dump_json()}\n\n"
+                    previous = current.entries
+                else:
+                    yield "event: heartbeat\ndata: {}\n\n"
+                async for _notification in listener.notifies(
+                    timeout=timeout, stop_after=1
+                ):
+                    pass
+    except (ListenError, SQLAlchemyError, HTTPException):
+        yield "retry: 5000\nevent: unconfirmed\ndata: {}\n\n"
+
+
+@router.get("/stock/events")
+def events(
+    store: StoreCode,
+    locale: Locale = "vi",
+    sku: Annotated[str | None, Query(min_length=1, max_length=120)] = None,
+) -> StreamingResponse:
+    return StreamingResponse(
+        stock_events(store, locale, sku),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+    )

@@ -13,6 +13,7 @@ import { BirdControls } from "./bird-controls";
 import { BrandLink } from "./bird-mark";
 import { SiteFooter } from "./site-footer";
 import { ComingSoon, ShopMenu, comingSoon, entries } from "./shop-menu";
+import { Stores } from "./stores";
 import { useTheme } from "./use-theme";
 import { RideBench } from "./ride-bench";
 import { Button } from "./components/ui/button";
@@ -205,6 +206,7 @@ function BikePage({ locale, currency }: Display) {
             </Button>)}</div>
           </fieldset>
           <p role="status">{copy.stock(variant.available)}</p>
+          <Link to={`/stores?${new URLSearchParams({ sku: variant.sku })}`}>{vi ? "Xem tồn kho theo cửa hàng" : "Check stock by store"}</Link>
           {variant.purchasable && <div className="purchase">
             <Button className="w-full" aria-expanded={purchaseSku === variant.sku} aria-controls={purchaseNote}
               onClick={() => setPurchaseSku(purchaseSku === variant.sku ? "" : variant.sku)}>
@@ -361,6 +363,7 @@ function App() {
           <Route path="/compare" element={<Comparison locale={locale} currency={currency} />} />
           <Route path="/fit" element={<FitFinder locale={locale} />} />
           <Route path="/account/*" element={<Account locale={locale} />} />
+          <Route path="/stores" element={<Stores locale={locale} />} />
           {comingSoon.map(([path, name]) => <Route key={path} path={path} element={<ComingSoon title={name[locale]} locale={locale} />} />)}
           <Route path="*" element={<h1>{copy.unknown}</h1>} />
         </Routes>
