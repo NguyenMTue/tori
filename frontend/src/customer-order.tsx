@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
 import { formatPrice, shopRequest } from "./api";
 import type { Currency, Locale } from "./api";
+import { CustomerAftercare } from "./customer-aftercare";
+import type { Aftercare } from "./customer-aftercare";
 import { Button } from "./components/ui/button";
 import { NativeSelect, NativeSelectOption } from "./components/ui/native-select";
 
@@ -17,10 +19,13 @@ interface Order {
   pickup_store_id: number | null;
   can_book: boolean;
   lines: { id: string; name: string; size: string | null; finish: string | null; quantity: number }[];
+  units: { id: string; line_id: string; shipment_id: string | null; net_minor: number; disposition: string }[];
   shipments: { id: string; status: string; promised_on: string; tracking: string | null }[];
   transfers: { id: string; status: string }[];
-  refunds: { amount_minor: number; status: string }[];
+  refunds: { amount_minor: number; status: string; includes_delivery_fee: boolean }[];
   workshop: { id: string; name: string; starts_at: string; state: string; net_minor: number }[];
+  aftercare: Aftercare;
+  workshop_management: boolean;
 }
 
 const copy = {
@@ -69,7 +74,7 @@ function OrderView({ locale, orderId, result }: { locale: Locale; orderId: strin
       if (active) setSlots(loaded.filter((item) => item.available > 0));
     }, () => { if (active) setSlots([]); });
     return () => { active = false; };
-  }, [storeId, version]);
+  }, [storeId, version, order?.revision]);
 
   async function bookPickup() {
     if (!order?.can_book || !slot || booking) return;
@@ -92,8 +97,9 @@ function OrderView({ locale, orderId, result }: { locale: Locale; orderId: strin
     return text.statuses[value as keyof typeof text.statuses] ?? value;
   };
   const refundStatus = (value: string) => {
-    if (value === "due" || value === "checking") return locale === "vi" ? "Đang xử lý hoàn tiền" : "Refund in progress";
-    if (value === "blocked") return text.statuses.needs_review;
+    if (value === "due") return locale === "vi" ? "Chờ hoàn tiền — chưa hoàn" : "Refund due — not yet refunded";
+    if (value === "checking") return locale === "vi" ? "Đang xác minh hoàn tiền" : "Verifying refund — not yet confirmed";
+    if (value === "blocked") return locale === "vi" ? "Hoàn tiền cần xem xét — chưa xác nhận" : "Refund needs review — not yet confirmed";
     return status(value);
   };
   const money = (amount: number) => formatPrice(amount, locale, order?.currency ?? "VND");
@@ -112,6 +118,7 @@ function OrderView({ locale, orderId, result }: { locale: Locale; orderId: strin
       </dl>
       {result ? <p><Link to={path}>{text.details}</Link></p> : <>
         {order.lines.length > 0 && <><h2>{text.goods}</h2><ul>{order.lines.map((line) => <li key={line.id}>{line.quantity} × {line.name}{[line.size, line.finish].filter(Boolean).map((option, index) => <span key={index}> · {option}</span>)}</li>)}</ul></>}
+        {order.state === "kept" && !order.shipments.length && order.units?.length > 0 && order.appointment?.state !== "collected" && order.units.every((unit) => unit.disposition === "restored" || unit.disposition === "awaiting_receipt") && <p>{locale === "vi" ? "Đã hủy hàng nhận tại cửa hàng" : "Pickup goods cancelled"}</p>}
         {order.shipments.length > 0 && <><h2>{text.shipments}</h2><ul>{order.shipments.map((shipment) => <li key={shipment.id}>{status(shipment.status)} · {text.promise}: {shipment.promised_on}{shipment.tracking && <> · {text.tracking}: {shipment.tracking}</>}</li>)}</ul></>}
         {order.transfers.length > 0 && <><h2>{text.transfers}</h2><ul>{order.transfers.map((transfer) => <li key={transfer.id}>{status(transfer.status)}</li>)}</ul></>}
         {(order.appointment || order.can_book) && <><h2>{text.pickup}</h2>
@@ -125,8 +132,11 @@ function OrderView({ locale, orderId, result }: { locale: Locale; orderId: strin
           </form> : <p>{slots ? text.noSlots : text.loading}</p>)}
           {bookFailed && <p role="alert">{text.retry}</p>}
         </>}
-        {order.workshop.length > 0 && <><h2>{text.workshop}</h2><ul>{order.workshop.map((visit) => <li key={visit.id}>{visit.name} · {time(visit.starts_at)} · {status(visit.state)} · {money(visit.net_minor)}</li>)}</ul></>}
-        {order.refunds.length > 0 && <><h2>{text.refunds}</h2><ul>{order.refunds.map((refund, index) => <li key={index}>{money(refund.amount_minor)} · {refundStatus(refund.status)}</li>)}</ul></>}
+        {order.workshop.length > 0 && <><h2>{text.workshop}</h2><ul>{order.workshop.map((visit) => <li key={visit.id}>{visit.name} · {time(visit.starts_at)} · {status(visit.state)} · {money(visit.net_minor)}{order.workshop_management && visit.state === "booked" && <> · <Link to={`/workshop/bookings/${visit.id}`}>{locale === "vi" ? "Quản lý lịch hẹn" : "Manage visit"}</Link></>}</li>)}</ul></>}
+        {order.refunds.length > 0 && <><h2>{text.refunds}</h2><ul>{order.refunds.map((refund, index) => <li key={index}>{money(refund.amount_minor)} · {refundStatus(refund.status)}{refund.includes_delivery_fee && ` · ${locale === "vi" ? "Bao gồm phí giao hàng" : "Includes delivery fee"}`}</li>)}</ul></>}
+        {order.aftercare && <CustomerAftercare locale={locale} path={path} order={order} money={money} time={time} refreshVersion={version} reload={async () => {
+          setOrder(await shopRequest<Order>(path));
+        }} />}
       </>}
     </>}
     <Button type="button" onClick={() => setVersion((current) => current + 1)}>{text.refresh}</Button>

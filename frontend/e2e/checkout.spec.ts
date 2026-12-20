@@ -95,3 +95,34 @@ test("uses persisted capture status instead of the payment return query", async 
   await expect(page.getByText(/Đã đặt lịch/)).toBeVisible();
   expect((await (await page.request.get("/api/products/e2e-checkout")).json()).variants[0].available).toBe(stock - 1);
 });
+
+test("cancels a captured pickup order and safely retries a lost response", async ({ page, baseURL }) => {
+  const stock = await reviewPickup(page);
+  const placement = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/orders" && response.request().method() === "POST");
+  await page.getByRole("button", { name: "Tiếp tục thanh toán bằng thẻ" }).click();
+  const { order_id: id } = await (await placement).json();
+  const path = `/orders/${id}`;
+  expect((await page.request.post(`/api/e2e${path}/capture`, { headers: { Origin: baseURL! } })).ok()).toBe(true);
+  await page.goto(path);
+  const cancel = page.getByRole("button", { name: "Hủy toàn bộ hàng nhận tại cửa hàng" });
+  await expect(cancel).toBeDisabled();
+  const attempts: { key: string; body: unknown }[] = [];
+  await page.route(`**/api${path}/cancel`, async (route) => {
+    attempts.push({ key: route.request().headers()["idempotency-key"], body: route.request().postDataJSON() });
+    if (attempts.length > 1) return route.continue();
+    expect((await route.fetch()).ok()).toBe(true);
+    await route.abort();
+  });
+  await page.getByRole("checkbox", { name: "Tôi muốn hủy các món hàng này" }).check();
+  await cancel.click();
+  await page.getByRole("button", { name: "Gửi lại cùng yêu cầu" }).click();
+  await expect(page.getByText("Đã hủy hàng nhận tại cửa hàng", { exact: true })).toBeVisible();
+  await expect(page.getByText(/Chờ hoàn tiền — chưa hoàn/)).toBeVisible();
+  expect(attempts).toHaveLength(2);
+  expect(attempts[0].key).toBeTruthy();
+  expect(attempts[1]).toEqual(attempts[0]);
+  expect(attempts[0].body).toMatchObject({ shipment_ids: [] });
+  const detail = await (await page.request.get(`/api${path}`)).json();
+  expect(detail.refunds).toEqual([{ amount_minor: detail.total_minor, status: "due", includes_delivery_fee: false }]);
+  expect((await (await page.request.get("/api/products/e2e-checkout")).json()).variants[0].available).toBe(stock);
+});
