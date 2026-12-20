@@ -50,6 +50,7 @@ from tori.models import (
     HoldLine,
     Inventory,
     Order,
+    OrderClaim,
     OrderLine,
     OrderUnit,
     OutboxJob,
@@ -62,6 +63,7 @@ from tori.models import (
     Quote,
     Refund,
     RefundAttempt,
+    ReviewChange,
     Shipment,
     ShippingWeightBand,
     StockMovement,
@@ -4560,3 +4562,218 @@ def test_guest_preview_and_workshop_availability_follow_store_calendar(
     assert paid.status_code == 201, paid.text
     assert availability(stores[0])["starts_at"] == [starts[-1]]
     assert availability(stores[1])["starts_at"] == []
+
+
+def test_verified_reviews(checkout_data: tuple[TestClient, str, list[int]]) -> None:
+    _, sku, stores = checkout_data
+    buyer = TestClient(app, base_url=origin, client=(sku, 5000))
+    path = f"/api/products/{sku}/reviews"
+    eligible = f"/api/me/products/{sku}/review-lines"
+    assert buyer.get(path).json() == []
+    email = f"{sku}@example.test"
+    with Session(database_engine()) as db, db.begin():
+        db.add(User(email=email, password_hash=passwords.hash("local-test")))
+    login = {"email": email, "password": "local-test"}
+    assert buyer.post("/api/auth/login", headers=headers, json=login).status_code == 200
+    order_id = create_paid_split_delivery(buyer, sku, stores)
+    with Session(database_engine()) as db:
+        line_id = str(
+            db.scalar(select(OrderLine.id).where(OrderLine.order_id == order_id))
+        )
+    review = {"rating": 4, "body": "Test <b>text</b>"}
+    data = {"line_id": line_id, **review}
+    assert buyer.get(eligible).json() == []
+    assert buyer.post(path, headers=headers, json=data).status_code == 404
+    detail = buyer.get(f"/api/orders/{order_id}").json()
+    shipment = detail["shipments"][0]["id"]
+    unit = next(row["id"] for row in detail["units"] if row["shipment_id"] == shipment)
+    action = f"/api/admin/orders/{order_id}/shipments/{shipment}"
+    with TestClient(app, base_url=origin, client=(uuid4().hex, 5000)) as admin:
+        staff_login(admin, None)
+        assert (
+            admin.post(
+                f"{action}/dispatch", headers=headers, json={"tracking": "TEST"}
+            ).status_code
+            == 200
+        )
+        assert buyer.post(path, headers=headers, json=data).status_code == 404
+        # A concurrent delivery may be visible before submission or only after it.
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            delivery = pool.submit(admin.post, f"{action}/deliver", headers=headers)
+            check = pool.submit(buyer.get, eligible)
+            assert delivery.result().status_code == 200
+            assert check.result().json() in ([], [{"line_id": line_id, "sku": sku}])
+        # The only delivered unit is returned before the buyer writes a review.
+        claim = buyer.post(
+            f"/api/orders/{order_id}/returns",
+            headers={**headers, "Idempotency-Key": "return"},
+            json={"unit_ids": [unit], "reason": "Size"},
+        )
+        assert claim.status_code == 201, claim.text
+        claim_id = claim.json()["claim_ids"][0]
+        for step in ("approve", "receive", "settle"):
+            result = admin.post(
+                f"/api/admin/orders/{order_id}/returns/{claim_id}",
+                headers={**headers, "Idempotency-Key": step},
+                json={
+                    "action": step,
+                    "condition": "saleable",
+                    "verified_issue": "unused",
+                    "reason": "Unused and intact",
+                },
+            )
+            assert result.status_code == 200, result.text
+    assert buyer.get(eligible).json() == [{"line_id": line_id, "sku": sku}]
+    assert buyer.get(eligible).headers["cache-control"] == "no-store"
+    other = uuid4().hex
+    with Session(database_engine()) as db, db.begin():
+        db.add(
+            Product(slug=other, category="city", kind="accessory", lifecycle="active")
+        )
+        db.add(
+            User(
+                email=f"{other}@example.test",
+                password_hash=passwords.hash("local-test"),
+            )
+        )
+    assert (
+        buyer.post(path.replace(sku, other), headers=headers, json=data).status_code
+        == 404
+    )
+    assert buyer.post(path, json=data).status_code == 403
+    for invalid in ({"rating": 0}, {"rating": 6}, {"body": "  "}, {"author_id": other}):
+        assert (
+            buyer.post(path, headers=headers, json={**data, **invalid}).status_code
+            == 422
+        )
+    with TestClient(app, base_url=origin, client=(other, 5000)) as stranger:
+        assert stranger.post(path, headers=headers, json=data).status_code == 401
+        assert (
+            stranger.post(
+                "/api/auth/login",
+                headers=headers,
+                json={**login, "email": f"{other}@example.test"},
+            ).status_code
+            == 200
+        )
+        assert stranger.get(eligible).json() == []
+        assert stranger.post(path, headers=headers, json=data).status_code == 404
+
+    both = Barrier(2)
+
+    def submit() -> int:
+        with TestClient(app, base_url=origin) as tab:
+            tab.cookies.update(buyer.cookies)
+            both.wait(timeout=10)
+            return int(tab.post(path, headers=headers, json=data).status_code)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        attempts = [pool.submit(submit) for _ in range(2)]
+        assert sorted(f.result() for f in attempts) == [201, 409]
+    assert buyer.get(path).json() == [review]
+    assert buyer.get(eligible).json() == []
+    buyer.close()
+
+
+def test_verified_reviews_claim_and_collection(
+    checkout_data: tuple[TestClient, str, list[int]], full_cap: None
+) -> None:
+    guest, sku, stores = checkout_data
+    body = pay_request(
+        guest,
+        sku,
+        1,
+        discount_codes=[add_code(sku)],
+        pickup_store_id=stores[0],
+        pickup_slot_id=pickup_slot(stores[0]),
+    )
+    email = f"{sku}@example.test"
+    order_id = UUID(
+        guest.post(
+            "/api/orders",
+            headers={**headers, "Idempotency-Key": "free"},
+            json={**body, "email": email},
+        ).json()["order_id"]
+    )
+    with Session(database_engine()) as db, db.begin():
+        user = User(email=email, password_hash=passwords.hash("local-test"))
+        db.add(user)
+        line_id = str(
+            db.scalar(select(OrderLine.id).where(OrderLine.order_id == order_id))
+        )
+        author = user.id
+    path = f"/api/products/{sku}/reviews"
+    eligible = f"/api/me/products/{sku}/review-lines"
+    collect = f"/api/admin/orders/{order_id}/collect"
+    data = {"line_id": line_id, "rating": 5, "body": "Test"}
+    with (
+        TestClient(app, base_url=origin, client=(sku, 5000)) as buyer,
+        TestClient(app, base_url=origin, client=(uuid4().hex, 5000)) as staff,
+        TestClient(app, base_url=origin, client=(uuid4().hex, 5000)) as other,
+    ):
+        staff_login(staff, stores[0])
+        staff_login(other, stores[1])
+        assert (
+            buyer.post(
+                "/api/auth/login",
+                headers=headers,
+                json={"email": email, "password": "local-test"},
+            ).status_code
+            == 200
+        )
+        assert other.post(collect, headers=headers).status_code == 404
+        assert buyer.get(eligible).json() == []
+        assert staff.post(collect, headers=headers).status_code == 200
+        assert guest.get(eligible).status_code == 200
+        assert guest.get(eligible).json() is None
+        assert guest.post(path, headers=headers, json=data).status_code == 401
+        assert buyer.post(path, headers=headers, json=data).status_code == 404
+        with Session(database_engine()) as db, db.begin():
+            db.add(OrderClaim(order_id=order_id, user_id=author))
+        assert buyer.post(path, headers=headers, json=data).status_code == 201
+        for clerk in (staff, other):
+            assert clerk.get(eligible).json() == []
+            assert clerk.post(path, headers=headers, json=data).status_code == 401
+            assert clerk.get(path).json() == [{"rating": 5, "body": "Test"}]
+        desk = f"/api/admin/products/{sku}/reviews"
+        with TestClient(app, base_url=origin, client=(uuid4().hex, 5000)) as admin:
+            staff_login(admin, None)
+            row = admin.get(desk).json()[0]
+            action = f"/api/admin/reviews/{row['id']}"
+            change = {"hidden": True, "reason": "Test reason"}
+            for denied in (staff, other, buyer, guest):
+                assert denied.get(desk).status_code == 403
+                assert (
+                    denied.patch(action, headers=headers, json=change).status_code
+                    == 403
+                )
+            assert (
+                admin.patch(
+                    action, headers=headers, json={**change, "reason": " "}
+                ).status_code
+                == 422
+            )
+            assert admin.patch(action, headers=headers, json=change).status_code == 204
+            assert guest.get(path).json() == []
+            assert buyer.post(path, headers=headers, json=data).status_code == 409
+            assert (
+                admin.patch(
+                    action, headers=headers, json={**change, "hidden": False}
+                ).status_code
+                == 204
+            )
+            assert guest.get(path).json() == [{"rating": 5, "body": "Test"}]
+            with Session(database_engine()) as db:
+                audit = db.scalars(
+                    select(ReviewChange)
+                    .where(ReviewChange.review_id == UUID(row["id"]))
+                    .order_by(ReviewChange.id)
+                ).all()
+                assert [(entry.hidden, entry.reason) for entry in audit] == [
+                    (True, "Test reason"),
+                    (False, "Test reason"),
+                ]
+                assert {
+                    db.scalar(select(User.role).where(User.id == entry.actor_id))
+                    for entry in audit
+                } == {"admin"}

@@ -1,0 +1,84 @@
+import { expect, test } from "@playwright/test";
+
+for (const locale of ["vi", "en"]) {
+  for (const colorScheme of ["light", "dark"] as const) {
+    test("verified reviews " + locale + " " + colorScheme, async ({ page, baseURL }, info) => {
+      const vi = locale === "vi";
+      const line = "059edcfe-2220-4bec-929a-ff6dccca2ea0";
+      const body = "<b>Test</b> " + "x".repeat(80);
+      const review = { rating: 5, body };
+      let saved = false;
+      let hidden = false;
+      await page.addInitScript(lang => localStorage.setItem("tori-locale", lang), locale);
+      await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+      await page.route("**/*", route => {
+        const req = route.request();
+        const url = new URL(req.url());
+        if (url.origin !== baseURL) return route.abort();
+        const path = url.pathname;
+        if (path === "/api/me/products/demo-city/review-lines") {
+          return route.fulfill({ json: saved ? [] : [{ line_id: line, sku: "TEST" }] });
+        }
+        if (path === "/api/products/demo-city/reviews") {
+          if (req.method() === "POST") {
+            expect(req.postDataJSON()).toEqual({ line_id: line, ...review });
+            saved = true;
+            return route.fulfill({ status: 201, json: review });
+          }
+          return route.fulfill({ json: saved && !hidden ? [review] : [] });
+        }
+        if (path === "/api/me") return route.fulfill({ json: { role: "admin", email: "test@example.test" } });
+        if (path === "/api/admin/products/demo-city") return route.fulfill({ json: {
+          slug: "demo-city", translations: {}, lifecycle: "active", stock: [], provenance: {}, category: "city", revision: 1,
+        } });
+        if (path === "/api/admin/products/demo-city/reviews") return route.fulfill({ json: [{ ...review, id: "test", hidden }] });
+        if (path === "/api/admin/reviews/test") {
+          expect(req.method()).toBe("PATCH");
+          expect(req.postDataJSON()).toEqual({ reason: "Test", hidden: !hidden });
+          hidden = !hidden;
+          return route.fulfill({ status: 204 });
+        }
+        return route.fallback();
+      });
+      const section = page.locator(".reviews");
+      const check = async (name: string) => {
+        await expect(page.locator("html")).toHaveAttribute("data-theme", colorScheme);
+        await expect(section).toBeVisible();
+        await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+        await section.screenshot({ path: info.outputPath(name + ".png") });
+      };
+      await page.goto("/bikes/demo-city");
+      const empty = section.getByText(vi ? "Chưa có đánh giá nào cho sản phẩm này." : "No reviews for this product yet.");
+      await expect(empty).toBeVisible();
+      const rating = section.getByRole("combobox", { name: vi ? "Số sao" : "Rating" });
+      await rating.focus();
+      await page.keyboard.press("ArrowDown");
+      await expect(rating).toHaveValue("5");
+      await page.keyboard.press("Tab");
+      await expect(section.getByRole("textbox")).toBeFocused();
+      await check("write");
+      await section.getByRole("textbox").fill(body);
+      await page.keyboard.press("Tab");
+      await page.keyboard.press("Enter");
+      await expect(section.getByText(body)).toBeVisible();
+      await expect(section.locator("b")).toHaveCount(0);
+      await expect(section.locator(".review-score")).toContainText("5 / 5");
+      await expect(rating).toHaveCount(0);
+      await check("read");
+      for (const hide of [true, false]) {
+        await page.goto("/admin/products/demo-city");
+        const reason = section.getByRole("textbox", { name: vi ? "Lý do thay đổi" : "Reason for change" });
+        await reason.fill("Test");
+        await check(hide ? "hide" : "restore");
+        const action = section.getByRole("button", { name: hide ? (vi ? "Ẩn đánh giá" : "Hide review") : (vi ? "Hiện lại đánh giá" : "Restore review") });
+        await action.press("Enter");
+        await expect(action).toHaveCount(0);
+        await page.goto("/bikes/demo-city");
+        if (hide) {
+          await expect(empty).toBeVisible();
+          await expect(section.locator(".review-score")).toHaveCount(0);
+        } else await expect(section.getByText(body)).toBeVisible();
+      }
+    });
+  }
+}

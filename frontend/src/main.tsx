@@ -9,6 +9,7 @@ import { pilotMedia, Poster, Viewer } from "./media";
 import { FitFinder } from "./fit";
 import { Admin } from "./admin";
 import { Account } from "./account";
+import { ProductReviews } from "./reviews";
 import { BirdControls } from "./bird-controls";
 import { BrandLink } from "./bird-mark";
 import { SiteFooter } from "./site-footer";
@@ -218,6 +219,7 @@ function BikePage({ locale, currency }: Display) {
         <FitPrompt locale={locale}>{vi ? "Bạn cần giúp chọn cỡ xe?" : "Need help choosing a size?"}</FitPrompt>
       </div>
     </article>
+    <ProductReviews key={slug} slug={slug} locale={locale} />
   </>;
 }
 
