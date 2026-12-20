@@ -167,9 +167,11 @@ function AccountHome({ locale }: { locale: Locale }) {
     <h1 id="account-title">{copy.account}</h1>
     {failed ? <p role="alert">{copy.error}</p> : !profile && <p role="status">{copy.busy}</p>}
     {profile && <><p>{profile.email}</p><Button variant="outline" onClick={() => void logout()}>{copy.logout}</Button></>}
+    <Link to="/me/bikes">{locale === "vi" ? "Xe của tôi" : "My bikes"}</Link>
     {orders && <><h2>{copy.orders}</h2>{orders.length ? <ul className="account-orders">
       {orders.map((order) => <li key={order.order_id}>
         <Link to={`/orders/${order.order_id}`}>{order.order_id}</Link>
+        {order.state === "kept" && <Link to={`/orders/${order.order_id}/handover`}>{locale === "vi" ? "Phiếu bàn giao" : "Handover Card"}</Link>}
         <span>{copy[order.state]} · {new Intl.NumberFormat(locale, { style: "currency", currency: order.currency }).format(order.total_minor / (order.currency === "USD" ? 100 : 1))}</span>
       </li>)}
     </ul> : <p>{copy.none}</p>}<Link to="/account/claim">{copy.claim}</Link></>}

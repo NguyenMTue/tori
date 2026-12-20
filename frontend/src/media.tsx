@@ -1,4 +1,4 @@
-import { createElement, useState } from "react";
+import { createElement, useState, type ReactNode } from "react";
 import type { BikeMedia, Locale } from "./api";
 import { Button } from "./components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "./components/ui/toggle-group";
@@ -29,8 +29,8 @@ export function Poster({ path, name, locale, eager = false }: {
     width="1440" height="900" alt={name} loading={eager ? "eager" : "lazy"} fetchPriority={eager ? "high" : "auto"} />;
 }
 
-export function Viewer({ media, name, locale, initialAngle = 0, transitionName }: {
-  media?: BikeMedia; name: string; locale: Locale; initialAngle?: number; transitionName?: string;
+export function Viewer({ media, name, locale, initialAngle = 0, transitionName, children }: {
+  media?: BikeMedia; name: string; locale: Locale; initialAngle?: number; transitionName?: string; children?: ReactNode;
 }) {
   const [angle, setAngle] = useState(initialAngle);
   const [mode, setMode] = useState<"poster" | "loading" | "model" | "error">("poster");
@@ -72,7 +72,7 @@ export function Viewer({ media, name, locale, initialAngle = 0, transitionName }
         onload: () => setLoaded(true),
         onerror: () => { setLoaded(false); setMode("error"); },
         className: loaded ? "model loaded" : "model",
-      })}
+      }, children)}
       {media?.glb_path && (!viewingModel || angles.length === 1) && <Button variant="outline" className="stage-action" onClick={() => viewingModel ? still(0) : void open()}>
         {viewingModel ? (vi ? "Quay lại ảnh xe" : "Back to photo") : (vi ? "Mở mô hình 3D" : "Open 3D viewer")}
       </Button>}

@@ -50,9 +50,11 @@ from tori.models import (
     HoldLine,
     Inventory,
     Order,
+    OrderClaim,
     OrderLine,
     OrderUnit,
     OutboxJob,
+    PartHotspot,
     Payment,
     PickupSlot,
     Product,
@@ -4560,3 +4562,244 @@ def test_guest_preview_and_workshop_availability_follow_store_calendar(
     assert paid.status_code == 201, paid.text
     assert availability(stores[0])["starts_at"] == [starts[-1]]
     assert availability(stores[1])["starts_at"] == []
+
+
+def test_handover_ownership_and_scope(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    _, sku, stores = checkout_data
+    client = TestClient(app, base_url=origin, client=(uuid4().hex, 50000))
+    order_id = create_paid_split_delivery(client, sku, stores)
+    path = f"/api/orders/{order_id}/handover"
+    assert client.get("/api/me/bikes").status_code == 401
+    with Session(database_engine()) as db, db.begin():
+        user = User(
+            email=f"{sku}@example.test", password_hash=passwords.hash("local-test")
+        )
+        db.add(user)
+        db.flush()
+        uid = user.id
+        units = list(
+            db.scalars(
+                select(OrderUnit)
+                .join(OrderLine)
+                .where(OrderLine.order_id == order_id)
+                .order_by(OrderUnit.source_store_id)
+            )
+        )
+        bike = str(units[0].id)
+        shipment_id = units[0].shipment_id
+    assert client.post(
+        "/api/auth/login",
+        headers=headers,
+        json={"email": f"{sku}@example.test", "password": "local-test"},
+    ).is_success
+    assert client.get("/api/me/bikes").json() == []
+    assert client.get(path).status_code == 404
+    with Session(database_engine()) as db, db.begin():
+        db.add(OrderClaim(order_id=order_id, user_id=uid))
+    assert client.get(path).json() == []
+    with Session(database_engine()) as db, db.begin():
+        shipment = db.get(Shipment, shipment_id)
+        assert shipment
+        shipment.status = "delivered"
+        shipment.delivered_at = database_time(db)
+    cards = client.get("/api/me/bikes").json()
+    assert len(cards) == 1 and cards[0]["bike_unit_id"] == bike
+    assert cards[0]["events"] == []
+    parts_path = f"/api/me/bikes/{bike}/parts"
+    add_path = f"/api/me/bikes/{bike}/items"
+    assert client.get(parts_path).json() == []
+    _, part = measured_fit(sku, stores[0])
+    cart = client.get("/api/cart").json()
+    addition = {"revision": cart["revision"], "sku": part, "loose": True}
+    with TestClient(app, base_url=origin, client=(uuid4().hex, 50000)) as other:
+        email = f"foreign-{sku}@example.test"
+        with Session(database_engine()) as db, db.begin():
+            db.add(User(email=email, password_hash=passwords.hash("local-test")))
+        assert other.post(
+            "/api/auth/login",
+            headers=headers,
+            json={"email": email, "password": "local-test"},
+        ).is_success
+        assert other.get("/api/me/bikes").json() == []
+        assert other.get(path).status_code == 404
+        assert other.get(parts_path).status_code == 404
+        assert (
+            other.post(
+                add_path,
+                json={
+                    **addition,
+                    "revision": other.get("/api/cart").json()["revision"],
+                },
+                headers=headers,
+            ).status_code
+            == 404
+        )
+    assert (
+        client.post(
+            add_path, json={**addition, "sku": sku}, headers=headers
+        ).status_code
+        == 409
+    )
+    added = client.post(add_path, json=addition, headers=headers)
+    assert added.status_code == 201, added.text
+    cart = added.json()
+    assert [(x["sku"], x["bike_unit_id"]) for x in cart["lines"]] == [(part, bike)]
+    quote = {
+        "revision": cart["revision"],
+        "checkout_id": cart["checkout_id"],
+        "locale": "vi",
+        "pickup_store_id": stores[0],
+    }
+    priced = client.post("/api/quotes", json=quote, headers=headers)
+    assert priced.status_code == 201, priced.text
+    assert priced.json()["total_minor"] == 100000
+    post = f"/api/admin/orders/{order_id}/handover"
+    body = {"bike_unit_id": bike, "unit_id": bike, "kind": "inspection", "previous": 0}
+    assert client.post(post, json=body, headers=headers).status_code == 403
+    with TestClient(app, base_url=origin, client=(uuid4().hex, 50000)) as staff:
+        staff_login(staff, stores[1])
+        assert staff.post(post, json=body, headers=headers).status_code == 404
+        assert staff.get(path).status_code == 401
+    with TestClient(app, base_url=origin, client=(uuid4().hex, 50000)) as staff:
+        staff_login(staff, stores[0])
+        with ThreadPoolExecutor(2) as pool:
+            assert sorted(
+                pool.map(
+                    lambda _: staff.post(post, json=body, headers=headers).status_code,
+                    range(2),
+                )
+            ) == [201, 409]
+    with Session(database_engine()) as db, db.begin():
+        unit = db.get(OrderUnit, UUID(bike))
+        assert unit
+        unit.disposition = "restored"
+    assert client.get("/api/me/bikes").json() == []
+    assert client.get(path).json()[0]["events"][0]["kind"] == "inspection"
+    assert client.get(parts_path).status_code == 404
+    assert (
+        client.post(
+            add_path, json={**addition, "revision": cart["revision"]}, headers=headers
+        ).status_code
+        == 404
+    )
+    assert client.post("/api/quotes", json=quote, headers=headers).status_code == 404
+    pay = {
+        "revision": cart["revision"],
+        "checkout_id": cart["checkout_id"],
+        "quote_id": priced.json()["quote_id"],
+        "name": "Buyer",
+        "email": "buyer@example.test",
+        "phone": "000123",
+    }
+    assert (
+        client.post(
+            "/api/orders",
+            headers={**headers, "Idempotency-Key": "after-return"},
+            json=pay,
+        ).status_code
+        == 404
+    )
+
+
+def test_handover_reviewed_parts(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    client, sku, stores = checkout_data
+    _, part = measured_fit(sku, stores[0])
+    path = f"/api/products/{sku}/parts?sku={sku}"
+    with Session(database_engine()) as db, db.begin():
+        host = db.scalar(select(Variant).where(Variant.sku == sku))
+        assert host
+        media = ProductMedia(
+            product_id=host.product_id,
+            finish_name="black",
+            version="one",
+            poster_path="/fixture.webp",
+            angle_paths=[],
+            rights_record="fixture",
+            photo_reviewed_at=database_time(db),
+        )
+        db.add(media)
+        db.flush()
+        point = PartHotspot(
+            variant_id=host.id,
+            revision=host.revision,
+            media_id=media.id,
+            details={
+                "en": "Valve",
+                "vi": "Van",
+                "interface": "valve",
+                "services": ["quick-check"],
+                "skus": [part],
+            },
+        )
+        db.add(point)
+        db.flush()
+        key = point.id
+    assert client.get(path).json() == []
+    with Session(database_engine()) as db, db.begin():
+        row = db.get(PartHotspot, key)
+        assert row
+        row.reviewed_at = database_time(db)
+    info = client.get(path).json()[0]
+    assert info["position"] is None and info["dimension"] is None
+    assert info["options"][0]["result"] == "unknown"
+    assert [p["total_minor"] for p in info["options"][0]["previews"]] == [
+        100000,
+        100000,
+    ]
+    assert info["services"][0]["code"] == "quick-check"
+    with Session(database_engine()) as db, db.begin():
+        host = db.scalar(select(Variant).where(Variant.sku == sku))
+        item = db.scalar(select(Variant).where(Variant.sku == part))
+        point = db.get_one(PartHotspot, key)
+        assert host and item and point
+        point.details = {**point.details, "dimension": "Presta"}
+        for stock in db.scalars(
+            select(Inventory).where(Inventory.variant_id == host.id)
+        ):
+            stock.on_hand = 0
+        db.add(
+            Inventory(
+                store_id=stores[0], variant_id=host.id, lot="bike-fixture", on_hand=1
+            )
+        )
+        source = {
+            "kind": "measurement",
+            "reference": "Valve fixture",
+            "recorded_on": "2026-12-15",
+        }
+        evidence = HardwareFitEvidence(
+            host_variant_id=host.id,
+            host_revision=host.revision,
+            attachment_variant_id=item.id,
+            attachment_revision=item.revision,
+            host_lot="bike-fixture",
+            attachment_lot="tested-host",
+            interface="valve",
+            evidence={
+                "dimensions": {
+                    "kind": "standard",
+                    "host_standard": "presta",
+                    "attachment_standard": "presta",
+                },
+                "host_source": source,
+                "attachment_source": source,
+                "installation_source": source,
+            },
+        )
+        db.add(evidence)
+        db.flush()
+        evidence_id = evidence.id
+    assert client.get(path).json()[0]["options"][0]["result"] == "fits"
+    with Session(database_engine()) as db, db.begin():
+        evidence = db.get_one(HardwareFitEvidence, evidence_id)
+        evidence.withdrawn_at = database_time(db)
+    assert client.get(path).json()[0]["options"][0]["result"] == "unknown"
+    with Session(database_engine()) as db, db.begin():
+        host = db.scalar(select(Variant).where(Variant.sku == sku))
+        assert host
+        host.revision += 1
+    assert client.get(path).json() == []

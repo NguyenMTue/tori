@@ -18,6 +18,7 @@ from tori.fulfilment import (
 from tori.models import (
     Appointment,
     Booking,
+    HandoverEvent,
     Order,
     OrderLine,
     OrderUnit,
@@ -38,6 +39,7 @@ class DeskOrderSummary(BaseModel):
 
 
 class DeskUnit(BaseModel):
+    last_event_id: int
     id: UUID
     name: str
     sku: str
@@ -186,6 +188,13 @@ def order_detail(
             ],
             units=[
                 DeskUnit(
+                    last_event_id=db.scalar(
+                        select(HandoverEvent.id)
+                        .where(HandoverEvent.bike_unit_id == unit.id)
+                        .order_by(HandoverEvent.id.desc())
+                        .limit(1)
+                    )
+                    or 0,
                     id=unit.id,
                     name=line.name,
                     sku=line.sku,

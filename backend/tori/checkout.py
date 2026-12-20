@@ -69,6 +69,7 @@ class StoreStock(BaseModel):
 
 
 class CartItem(BaseModel):
+    bike_unit_id: UUID | None = None
     sku: str
     size: str | None
     finish: str | None
@@ -339,6 +340,7 @@ def cart_view(
     for line, variant, product, stock in rows:
         if variant.sku not in items:
             items[variant.sku] = CartItem(
+                bike_unit_id=line.bike_unit_id,
                 sku=variant.sku,
                 size=variant.size,
                 finish=variant.finish,
@@ -445,6 +447,8 @@ def edit_line(
                 )
                 cart.revision += 1
             elif line.quantity != quantity:
+                if line.bike_unit_id:
+                    raise conflict("bike_item_quantity_fixed")
                 line.quantity = quantity
                 cart.revision += 1
         elif line is not None:
@@ -574,6 +578,7 @@ def project_checkout(
     cart = locked_cart(db, checkout)
     check_revision(cart, data.revision)
     snapshot = cart_view(db, cart)
+    validate_targets(db, checkout, snapshot)
     now = snapshot.server_time
     rate = quote_rate(db, data.locale, now)
     services = service_offers(db, snapshot, data, rate)
@@ -1055,3 +1060,14 @@ def positive_lines(allocations: list[Allocation]) -> dict[tuple[str, int], int]:
                 key = (item.sku, price)
                 grouped[key] = grouped.get(key, 0) + count
     return grouped
+
+
+def validate_targets(db: Database, checkout: Checkout, cart: CartView) -> None:
+    from tori.handover import owned_bike
+
+    for target in sorted(
+        {line.bike_unit_id for line in cart.lines if line.bike_unit_id}
+    ):
+        if not checkout.user_id:
+            raise conflict("bike_unavailable")
+        owned_bike(db, checkout.user_id, target)

@@ -21,6 +21,7 @@ from tori.exchange import ExchangeRateApi
 from tori.fit import router as fit_router
 from tori.fit_withdrawal import router as fit_withdrawal_router
 from tori.fulfilment import router as fulfilment_router
+from tori.handover import router as handover_router
 from tori.hardware_fit import router as hardware_fit_router
 from tori.order_access import router as order_access_router
 from tori.orders import router as orders_router
@@ -63,6 +64,7 @@ app.include_router(aftercare_router, prefix="/api")
 app.include_router(booking_router, prefix="/api")
 app.include_router(staff_desk_router, prefix="/api")
 app.include_router(staff_operations_router, prefix="/api")
+app.include_router(handover_router, prefix="/api")
 
 
 @app.middleware("http")

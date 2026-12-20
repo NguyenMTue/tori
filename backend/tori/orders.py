@@ -31,6 +31,7 @@ from tori.checkout import (
     quote_view,
     service_offers,
     shipping_bands,
+    validate_targets,
 )
 from tori.db import Database
 from tori.discounts import load_discounts
@@ -471,6 +472,7 @@ def start_order(
         {day_key(service.store_id, service.starts_at) for service in offered.services},
     )
     current = cart_view(db, cart, locked_stock=inventory)
+    validate_targets(db, checkout, current)
     now = current.server_time
     if now >= quote.expires_at:
         raise conflict("quote_expired", revision=cart.revision)
