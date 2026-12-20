@@ -1,24 +1,51 @@
+import { resolve } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { build } from "vite";
+import { createServer } from "vite";
 
-async function reviewPickup(page: Page, free = false) {
-  const before = await page.request.get("/api/products/e2e-checkout");
-  const stock = (await before.json()).variants[0].available;
+const paymentTest = test.extend({
+  baseURL: async ({ baseURL }, use) => {
+    if (!baseURL || new URL(baseURL).hostname !== "127.0.0.1") throw new Error("Expected the loopback Playwright preview URL");
+    const server = await createServer({
+      resolve: { alias: { "./card-confirmation": resolve("e2e/payment-confirmation.fixture.tsx") } },
+      server: { host: "127.0.0.1", port: 0, proxy: { "/api": { target: baseURL, headers: { origin: baseURL } } } },
+    });
+    try {
+      await server.listen();
+      await use(server.resolvedUrls!.local[0]);
+    } finally {
+      await server.close();
+    }
+  },
+});
+
+async function addPickupItem(page: Page) {
   await page.goto("/gear/e2e-checkout");
   await page.getByRole("button", { name: "Thêm vào giỏ (không lắp đặt)" }).click();
   await expect(page.getByText("Đã thêm vào giỏ hàng.")).toBeVisible();
+}
+
+async function enterContact(page: Page, checkWhitespace = false) {
   await page.goto("/cart");
   await page.getByRole("link", { name: "Tiếp tục thanh toán" }).click();
   await expect(page.getByRole("heading", { name: "Thanh toán", exact: true })).toBeVisible();
   const name = page.getByRole("textbox", { name: "Họ và tên" });
-  await name.fill("   ");
   await page.getByRole("textbox", { name: "Email" }).fill("buyer@example.test");
   await page.getByRole("textbox", { name: "Điện thoại" }).fill("0900000000");
   const next = page.getByRole("button", { name: "Tiếp tục", exact: true });
-  await next.click();
-  await expect(page.getByRole("alert")).toHaveText("Hãy kiểm tra lại các thông tin đã nhập.");
+  if (checkWhitespace) {
+    await name.fill("   ");
+    await next.click();
+    await expect(page.getByRole("alert")).toHaveText("Hãy kiểm tra lại các thông tin đã nhập.");
+  }
   await name.fill(" Browser Buyer ");
   await next.click();
+}
+
+async function reviewPickup(page: Page, free = false) {
+  const before = await page.request.get("/api/products/e2e-checkout");
+  const stock = (await before.json()).variants[0].available;
+  await addPickupItem(page);
+  await enterContact(page, free);
   await selectPickup(page, free);
   return stock;
 }
@@ -100,39 +127,42 @@ test("reviews pickup then retries a lost zero-payment response without duplicati
   expect((await after.json()).variants[0].available).toBe(stock - 1);
 });
 
-test("resumes a payment session and retries a card decline without marking orders paid in the browser", async ({ page, isMobile }) => {
-  await page.emulateMedia({ reducedMotion: "reduce", colorScheme: isMobile ? "dark" : "light" });
-  const stock = await reviewPickup(page);
+async function placePositiveOrder(page: Page) {
   const placement = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/orders" && response.request().method() === "POST");
   await page.getByRole("button", { name: "Tiếp tục thanh toán bằng thẻ" }).click();
-  const { order_id: id } = await (await placement).json();
-  const orderPath = `/orders/${id}`;
+  const response = await placement;
+  expect(response.status()).toBe(201);
+  const { order_id: id } = await response.json();
   await expect(page.getByRole("heading", { name: "Xác nhận thanh toán bằng thẻ" })).toBeFocused();
-  await page.getByRole("button", { name: "Mở phiên thanh toán" }).click();
-  await expect(page.getByRole("status")).toHaveText(/Chưa thể mở thanh toán/);
-  await page.goto(`${orderPath}?status=paid`);
-  await expect(page.getByRole("status").getByText("Đơn hàng đang chờ xác nhận")).toBeVisible();
+  return `/orders/${id}`;
+}
+
+paymentTest("resumes a pending payment in the mounted shop and recovers from decline and a lost response", async ({ page, isMobile }) => {
+  await page.emulateMedia({ reducedMotion: "reduce", colorScheme: isMobile ? "dark" : "light" });
+  const stock = await reviewPickup(page);
+  const header = await page.getByRole("banner").elementHandle();
+  const orderPath = await placePositiveOrder(page);
+  await page.getByRole("link", { name: "Xem trạng thái đơn hàng" }).click();
+  await expect(page.getByRole("heading", { name: "Đơn hàng đang chờ xác nhận" })).toBeVisible();
+  await page.getByRole("link", { name: "Xem chi tiết đơn hàng" }).click();
+  await expect(page).toHaveURL(orderPath);
   const pending = await page.request.get(`/api${orderPath}`);
   expect(await pending.json()).toMatchObject({ state: "pending", appointment: { state: "held" } });
-
-  const fixture = await build({ define: { "process.env.NODE_ENV": '"production"' }, build: { write: false, lib: { entry: "e2e/payment-confirmation.fixture.tsx", name: "PaymentFixture", formats: ["iife"] } } });
-  const emitted = Array.isArray(fixture) ? fixture[0] : fixture;
-  if (!emitted || !("output" in emitted)) throw new Error("Expected one payment fixture bundle");
-  const bundle = emitted.output.find((item) => item.type === "chunk");
-  if (!bundle) throw new Error("Missing payment fixture bundle");
-  await page.route("**/payment-test-fixture.js", (route) => route.fulfill({ contentType: "text/javascript", body: bundle.code }));
-  await page.route(`**/checkout?payment=${id}`, (route) => route.fulfill({ contentType: "text/html", body: '<meta name="viewport" content="width=device-width, initial-scale=1"><div id="root"></div><script src="/payment-test-fixture.js"></script>' }));
-  let sessionChecks = 0;
-  await page.route(`**/api${orderPath}/session`, (route) => route.fulfill({ json: ++sessionChecks === 1 ? { state: "checking", client_secret: null } : { state: "open", client_secret: id } }));
+  const resume = page.getByRole("link", { name: "Tiếp tục thanh toán bằng thẻ" });
+  await resume.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: "Xác nhận thanh toán bằng thẻ" })).toBeFocused();
+  await page.route(`**/api${orderPath}/session`, (route) => route.abort(), { times: 1 });
   let confirmations = 0;
   await page.route(`**/api/e2e${orderPath}/capture`, async (route) => {
     if (++confirmations === 1) return route.fulfill({ status: 402 });
+    if (confirmations === 2) return route.abort();
     const capture = await route.fetch();
     expect(await capture.json()).toEqual({ state: "kept" });
     await route.abort();
   });
-  await page.goto(`/checkout?payment=${id}`);
-  await page.getByRole("button", { name: "Mở phiên thanh toán" }).click();
+  const open = page.getByRole("button", { name: "Mở phiên thanh toán" });
+  await open.click();
   await expect(page.getByRole("status")).toHaveText(/Chưa thể mở thanh toán/);
   await page.getByRole("button", { name: "Kiểm tra lại phiên thanh toán" }).click();
   const confirm = page.getByRole("button", { name: "Confirm test card" });
@@ -141,8 +171,83 @@ test("resumes a payment session and retries a card decline without marking order
   await expect(page.getByRole("alert")).toHaveText("Test card declined. Try again.");
   expect((await (await page.request.get(`/api${orderPath}`)).json()).state).toBe("pending");
   await confirm.click();
+  await expect(page.getByRole("heading", { name: "Đơn hàng đang chờ xác nhận" })).toBeVisible();
+  await resume.click();
+  await open.click();
+  await confirm.click();
   await expect(page).toHaveURL(`${orderPath}/result`);
+  await expect(page.getByRole("heading", { name: "Đơn hàng đã được xác nhận" })).toBeVisible();
+  expect(await header.evaluate((element) => element.isConnected)).toBe(true);
+  expect(confirmations).toBe(3);
+  await page.reload();
   await expect(page.getByRole("heading", { name: "Đơn hàng đã được xác nhận" })).toBeVisible();
   expect((await (await page.request.get(`/api${orderPath}`)).json()).appointment.state).toBe("booked");
   expect((await (await page.request.get("/api/products/e2e-checkout")).json()).variants[0].available).toBe(stock - 1);
 });
+
+test("production build has no card double and duplicate capture does not consume stock twice", async ({ page, baseURL }) => {
+  const stock = await reviewPickup(page);
+  const orderPath = await placePositiveOrder(page);
+  await page.getByRole("button", { name: "Mở phiên thanh toán" }).click();
+  await expect(page.getByRole("status")).toHaveText(/Chưa thể mở thanh toán/);
+  await expect(page.getByRole("button", { name: "Confirm test card" })).toHaveCount(0);
+  await page.goto(`${orderPath}?status=paid`);
+  await expect(page.getByRole("status")).toHaveText("Đơn hàng đang chờ xác nhận");
+  const resume = page.getByRole("link", { name: "Tiếp tục thanh toán bằng thẻ" });
+  await expect(resume).toBeVisible();
+  await page.route(`**/api${orderPath}`, async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), state: "checking" } });
+  }, { times: 1 });
+  const refresh = page.getByRole("button", { name: "Cập nhật trạng thái" });
+  await refresh.click();
+  await expect(page.getByRole("status")).toHaveText("Đang kiểm tra thanh toán");
+  await expect(resume).toHaveCount(0);
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const captured = await page.request.post(`/api/e2e${orderPath}/capture`, { headers: { Origin: baseURL! } });
+    expect(await captured.json()).toEqual({ state: "kept" });
+  }
+  await refresh.click();
+  await expect(page.getByRole("status")).toHaveText("Đơn hàng đã được xác nhận");
+  await expect(page.getByText(/Đã đặt lịch/)).toBeVisible();
+  await expect(resume).toHaveCount(0);
+  expect((await (await page.request.get("/api/products/e2e-checkout")).json()).variants[0].available).toBe(stock - 1);
+});
+
+for (const mixed of [false, true]) {
+  test(`discloses Quick Check no-show terms before Pay ${mixed ? "with goods" : "without promo fields"}`, async ({ page, baseURL }) => {
+    if (mixed) await addPickupItem(page);
+    const stores = await page.request.get("/api/stores");
+    const store = (await stores.json()).find((row: { code: string }) => row.code === "hcmc");
+    const day = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Ho_Chi_Minh" }).format(Date.now() + 2 * 86_400_000);
+    const availability = await page.request.get(`/api/workshop/availability?store_id=${store.id}&day=${day}&service=quick-check`);
+    expect(availability.ok()).toBe(true);
+    const { starts_at: starts } = await availability.json();
+    expect(starts.length).toBeGreaterThan(0);
+    const cart = await page.request.get("/api/cart");
+    const added = await page.request.post("/api/cart/services", {
+      headers: { Origin: baseURL! },
+      data: { revision: (await cart.json()).revision, service: "quick-check", store_id: store.id, starts_at: starts[0] },
+    });
+    expect(added.status()).toBe(201);
+    await enterContact(page);
+    const promo = page.getByRole("group", { name: "Mã giảm giá (tối đa 3)" });
+    if (mixed) {
+      await expect(promo).toBeVisible();
+      await selectPickup(page, false);
+    } else {
+      await expect(page.getByText("Đơn này chỉ gồm dịch vụ xưởng.")).toBeVisible();
+      await expect(promo).toHaveCount(0);
+      await page.getByRole("button", { name: "Kiểm tra đơn", exact: true }).click();
+    }
+    await expect(page.getByRole("button", { name: "Tiếp tục thanh toán bằng thẻ" })).toBeEnabled();
+    const quickCheck = page.getByRole("listitem").filter({ hasText: "Kiểm tra nhanh" });
+    await expect(quickCheck).toContainText(/30 phút.*190\.000.*Phí vắng hẹn: 57\.000.*Số tiền hoàn lại nếu vắng hẹn: 133\.000/);
+    await expect(page.getByText(/tự đổi lịch đến 24 giờ.*Hủy trước giờ hẹn được hoàn toàn bộ tiền dịch vụ/)).toBeVisible();
+    await expect(page.getByText(/nhân viên ghi nhận lý do từ 15 phút sau giờ hẹn/)).toBeVisible();
+    await expect(page.getByText(/xác nhận hủy hoặc ghi nhận vắng hẹn.*tiền về thẻ tùy thuộc vào ngân hàng.*xưởng có lỗi.*hoàn đủ tiền dịch vụ/)).toBeVisible();
+    await expect(page.getByText(/liên hệ xưởng đã đặt và cung cấp mã đơn hàng/)).toBeVisible();
+    await expect(page.getByText(/Mã giảm giá chỉ áp dụng cho sản phẩm/)).toBeVisible();
+    await expect(promo).toHaveCount(0);
+  });
+}

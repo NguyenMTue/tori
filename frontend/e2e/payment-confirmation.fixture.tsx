@@ -1,10 +1,7 @@
 import { useState } from "react";
-import { createRoot } from "react-dom/client";
-import { BrowserRouter, Route, Routes } from "react-router";
-import { CheckoutPage } from "../src/checkout";
 import type { CardConfirmation } from "../src/payment-confirmation";
 
-const ConfirmTestCard: CardConfirmation = ({ clientSecret, onSubmitted }) => {
+export const cardConfirmation: CardConfirmation = ({ clientSecret, onSubmitted }) => {
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
 
@@ -30,13 +27,3 @@ const ConfirmTestCard: CardConfirmation = ({ clientSecret, onSubmitted }) => {
     <button disabled={busy} onClick={() => void confirm()}>Confirm test card</button>
   </>;
 };
-
-createRoot(document.getElementById("root")!).render(<BrowserRouter><Routes>
-  <Route path="/checkout" element={<CheckoutPage locale="vi" confirmation={ConfirmTestCard} />} />
-  <Route path="*" element={<ResultNavigation />} />
-</Routes></BrowserRouter>);
-
-function ResultNavigation() {
-  window.location.reload();
-  return null;
-}

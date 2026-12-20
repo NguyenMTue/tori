@@ -3,6 +3,10 @@ SELECT id, date_trunc('day', clock_timestamp()) + interval '2 days 3 hours',
     date_trunc('day', clock_timestamp()) + interval '2 days 4 hours', 12
 FROM stores WHERE code = 'hcmc';
 
+INSERT INTO workshop_days (store_id, day, intervals)
+SELECT id, (clock_timestamp() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date + 2, '[[480,1020]]'
+FROM stores WHERE code = 'hcmc';
+
 UPDATE inventory SET on_hand = 8
 WHERE variant_id = (SELECT id FROM variants WHERE sku = 'TORI-E2E-CHECKOUT-1')
     AND store_id = (SELECT id FROM stores WHERE code = 'hcmc');
