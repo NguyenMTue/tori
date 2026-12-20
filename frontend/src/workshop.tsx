@@ -12,9 +12,10 @@ type Catalogue = { services: Service[]; stores: Store[] };
 type Availability = { starts_at: string[]; service_revision: number };
 type Booking = { id: string; name: string; store_id: number; store_name_en: string; store_name_vi: string; service_code: string; revision: number; state: string; starts_at: string; ends_at: string };
 type Part = { variant_id: number; lot: string; quantity: number };
-type Line = { kind: "labour" | "part"; description: string; amount_vnd: number; minutes: number; part?: Part; fit_evidence_id?: number };
+type Line = { kind: "labour" | "part"; description: string; amount_vnd: number; minutes: number; part?: Part; fit_evidence_id?: number | null };
 type Quote = { version: number; reason: string; starts_at: string | null; total_vnd: number; old_total_vnd: number | null; delta_vnd: number | null;
   previous_accepted_version: number | null; lines: Line[]; added: Line[]; removed: Line[]; decision: string | null; complete: boolean; work_state: string | null; minutes_remaining: number };
+type StaffQuote = Quote & { held_parts: Part[]; consumed_parts: Part[] };
 
 class ApiError extends Error {
   constructor(public status: number, public code?: string) { super(`${status}: ${code ?? "request_failed"}`); }
@@ -142,9 +143,18 @@ const bookingStates: Record<string, [string, string]> = {
   no_show: ["Missed", "Vắng mặt"], corrected: ["Corrected", "Đã điều chỉnh"], released: ["Released", "Đã giải phóng"],
 };
 
+function partIdentity(part: Part, text: Text) {
+  return `${text("Variant", "Biến thể")} #${part.variant_id} · ${text("Lot", "Lô hàng")} ${part.lot}`;
+}
+
 function QuoteSummary({ locale, quote }: { locale: Locale; quote: Quote }) {
   const text = language(locale);
-  const list = (lines: Line[]) => <ul>{lines.map((line, index) => <li key={index}>{line.description || text("Description pending", "Chưa có mô tả")} · {money(locale, line.amount_vnd)}{line.part ? ` · ×${line.part.quantity}` : ` · ${line.minutes} ${text("min", "phút")}`}</li>)}</ul>;
+  const list = (lines: Line[]) => <ul>{lines.map((line, index) => <li key={index}>
+    {line.description || text("Description pending", "Chưa có mô tả")} · {money(locale, line.amount_vnd)}
+    {line.part ? <> · ×{line.part.quantity} · {partIdentity(line.part, text)} · {line.fit_evidence_id != null
+      ? `${text("Fit evidence", "Bằng chứng lắp vừa")} #${line.fit_evidence_id}`
+      : text("No fit evidence recorded", "Chưa ghi nhận bằng chứng lắp vừa")}</> : ` · ${line.minutes} ${text("min", "phút")}`}
+  </li>)}</ul>;
   return <>
     <p className="workshop-kicker">{text("Version", "Phiên bản")} {quote.version}</p>
     <p>{quote.reason}</p>
@@ -165,8 +175,8 @@ function QuoteSummary({ locale, quote }: { locale: Locale; quote: Quote }) {
   </>;
 }
 
-async function readQuote(path: string): Promise<Quote | null> {
-  try { return await read<Quote>(`${path}/quote`); }
+async function readQuote<View extends Quote = Quote>(path: string): Promise<View | null> {
+  try { return await read<View>(`${path}/quote`); }
   catch (cause) { if (cause instanceof ApiError && cause.code === "repair_quote_not_found") return null; throw cause; }
 }
 
@@ -248,18 +258,17 @@ function AssessmentEditor({ locale, initial, onChange }: { locale: Locale; initi
   const text = language(locale);
   const path = `/admin/bookings/${initial.id}`;
   const [booking, setBooking] = useState(initial);
-  const [quote, setQuote] = useState<Quote | null>();
+  const [quote, setQuote] = useState<StaffQuote | null>();
   const [error, setError] = useState<unknown>();
   const [busy, setBusy] = useState(false);
   const [lines, setLines] = useState<Line[]>([]);
-  useEffect(() => { readQuote(path).then(setQuote).catch(setError); }, [path]);
+  useEffect(() => { readQuote<StaffQuote>(path).then(setQuote).catch(setError); }, [path]);
   const act = async (callback: () => Promise<void>) => {
     setBusy(true); setError(undefined);
     try { await callback(); } catch (cause) { setError(cause); }
     finally { setBusy(false); }
   };
   const editable = booking.state === "completed" && quote !== undefined;
-  const parts = quote?.lines.flatMap((line) => line.part ? [line.part] : []) ?? [];
   return <article className="workshop-panel">
     <h2>{text("Assessment", "Kiểm tra xe")} {booking.id.slice(0, 8)}</h2>
     <Link to={`/workshop/bookings/${booking.id}`}>{text("Customer booking link", "Liên kết lịch hẹn cho khách")}</Link>
@@ -268,15 +277,22 @@ function AssessmentEditor({ locale, initial, onChange }: { locale: Locale; initi
       setBooking(await post<Booking>(`${path}/${booking.state === "booked" ? "check-in" : "complete"}`, { revision: booking.revision })); onChange();
     })}>{booking.state === "booked" ? text("Check in bike", "Tiếp nhận xe") : text("Complete assessment", "Hoàn tất kiểm tra")}</Button>}
     {quote && <QuoteSummary locale={locale} quote={quote} />}
-    {quote?.work_state === "booked" && <form className="workshop-panel workshop-form" onSubmit={(event) => {
+    {!!quote?.consumed_parts.length && <>
+      <h3>{text("Parts already consumed", "Phụ tùng đã sử dụng")}</h3>
+      <ul>{quote.consumed_parts.map((part) => <li key={JSON.stringify([part.variant_id, part.lot])}>{partIdentity(part, text)} · ×{part.quantity}</li>)}</ul>
+    </>}
+    {quote?.work_state === "booked" && <form key={quote.version} className="workshop-panel workshop-form" onSubmit={(event) => {
       event.preventDefault(); const fields = new FormData(event.currentTarget);
-      act(async () => setQuote(await post<Quote>(`${path}/repair-work`, { version: quote.version, minutes_worked: Number(fields.get("minutes")), finished: fields.has("finished"), used_parts: parts.flatMap((part, index) => {
-        const quantity = Number(fields.get(`used-${index}`)); return quantity ? [{ ...part, quantity }] : [];
-      }) })));
+      const used_parts = quote.held_parts.flatMap((part, index) => {
+        const quantity = Number(fields.get(`used-${index}`));
+        return Array.from({ length: Math.ceil(quantity / 100) }, (_, chunk) => ({ ...part, quantity: Math.min(100, quantity - chunk * 100) }));
+      });
+      act(async () => setQuote(await post<StaffQuote>(`${path}/repair-work`, { version: quote.version, minutes_worked: Number(fields.get("minutes")), finished: fields.has("finished"), used_parts })));
     }}>
       <h3>{text("Record actual work", "Ghi công việc đã làm")}</h3>
       <label>{text("Minutes worked", "Số phút đã làm")}<Input name="minutes" type="number" min={0} max={quote.minutes_remaining} defaultValue={0} required /></label>
-      {parts.map((part, index) => <label key={index}>{text("Used quantity", "Số lượng đã dùng")} · {part.variant_id} / {part.lot}<Input name={`used-${index}`} type="number" min={0} max={part.quantity} defaultValue={0} /></label>)}
+      {quote.held_parts.length === 0 && <p>{text("No parts currently held for this work.", "Không có phụ tùng nào đang được giữ cho công việc này.")}</p>}
+      {quote.held_parts.map((part, index) => <label key={JSON.stringify([part.variant_id, part.lot])}>{text("Used quantity", "Số lượng đã dùng")} · {partIdentity(part, text)} · {text("Held", "Đang giữ")} ×{part.quantity}<Input name={`used-${index}`} type="number" min={0} max={part.quantity} defaultValue={0} /></label>)}
       <label><span><input type="checkbox" name="finished" /> {text("Repair finished (otherwise pause)", "Đã sửa xong (bỏ chọn để tạm dừng)")}</span></label>
       <Button disabled={busy} type="submit">{text("Record work", "Lưu công việc")}</Button>
     </form>}
@@ -284,8 +300,8 @@ function AssessmentEditor({ locale, initial, onChange }: { locale: Locale; initi
       event.preventDefault(); const fields = new FormData(event.currentTarget);
       const start = String(fields.get("start"));
       act(async () => {
-        try { setQuote(await post<Quote>(`${path}/quotes`, { previous_version: quote?.version ?? 0, reason: fields.get("reason"), starts_at: start ? `${start}:00+07:00` : null, lines })); }
-        catch (cause) { setQuote(await readQuote(path)); throw cause; }
+        try { setQuote(await post<StaffQuote>(`${path}/quotes`, { previous_version: quote?.version ?? 0, reason: fields.get("reason"), starts_at: start ? `${start}:00+07:00` : null, lines })); }
+        catch (cause) { setQuote(await readQuote<StaffQuote>(path)); throw cause; }
       });
     }}>
       <h3>{text("Issue a new quote version", "Gửi phiên bản báo giá mới")}</h3>
@@ -312,7 +328,7 @@ function AssessmentEditor({ locale, initial, onChange }: { locale: Locale; initi
   </article>;
 }
 
-function PartFields({ locale, part, fit, update }: { locale: Locale; part: Part; fit?: number; update: (patch: Partial<Line>) => void }) {
+function PartFields({ locale, part, fit, update }: { locale: Locale; part: Part; fit?: number | null; update: (patch: Partial<Line>) => void }) {
   const text = language(locale);
   return <>
     <label>{text("Exact variant ID", "Mã biến thể chính xác")}<Input type="number" min={1} value={part.variant_id || ""} required onChange={(event) => update({ part: { ...part, variant_id: Number(event.target.value) } })} /></label>
