@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import String, cast, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
+from starlette.routing import NoMatchFound
 
 from tori.auth import require_origin
 from tori.checkout import CartView, QuoteView, conflict, lock_guest, lock_login_user
@@ -110,6 +111,27 @@ class RefundView(BaseModel):
     includes_delivery_fee: bool
 
 
+class ReturnUnitView(BaseModel):
+    unit_id: UUID
+    cutoff_at: datetime
+    change_of_mind: bool
+
+
+class ReturnClaimView(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: UUID
+    unit_id: UUID
+    status: str
+    requested_at: datetime
+
+
+class AftercareView(BaseModel):
+    cancel_pickup: bool = False
+    cancel_shipment_ids: list[UUID] = Field(default_factory=list)
+    return_units: list[ReturnUnitView] = Field(default_factory=list)
+    return_claims: list[ReturnClaimView] = Field(default_factory=list)
+
+
 class OrderDetail(BaseModel):
     id: UUID
     state: str
@@ -129,6 +151,8 @@ class OrderDetail(BaseModel):
     pickup_store_id: int | None
     workshop: list[WorkshopView]
     can_book: bool
+    aftercare: AftercareView
+    workshop_management: bool
 
 
 class SlotRequest(BaseModel):
@@ -314,27 +338,40 @@ def record(
 def get_order(
     order_id: UUID, request: Request, response: Response, db: Database
 ) -> OrderDetail:
+    from tori.aftercare import aftercare_view
+
     response.headers["Cache-Control"] = "no-store"
     with db.begin():
         order = owner_order(db, order_id, request, allow_grant=True)
         transfers = order_transfers(db, order)
-        shipments = db.scalars(
-            select(Shipment).where(Shipment.order_id == order.id).order_by(Shipment.id)
+        shipments = list(
+            db.scalars(
+                select(Shipment)
+                .where(Shipment.order_id == order.id)
+                .order_by(Shipment.id)
+            )
         )
         lines = db.scalars(
             select(OrderLine)
             .where(OrderLine.order_id == order.id)
             .order_by(OrderLine.id)
         ).all()
-        units = db.scalars(
-            select(OrderUnit)
-            .where(OrderUnit.line_id.in_([line.id for line in lines]))
-            .order_by(OrderUnit.line_id, OrderUnit.ordinal)
+        units = list(
+            db.scalars(
+                select(OrderUnit)
+                .where(OrderUnit.line_id.in_([line.id for line in lines]))
+                .order_by(OrderUnit.line_id, OrderUnit.ordinal)
+            )
         )
         appointment = db.get(Appointment, order.id)
         slot = db.get(PickupSlot, appointment.slot_id) if appointment else None
         now = database_time(db)
         quote = QuoteView.model_validate(order.snapshot["quote"])
+        try:
+            request.app.url_path_for("get_booking", booking_id=order.id)
+            workshop_management = True
+        except NoMatchFound:
+            workshop_management = False
         return OrderDetail(
             id=order.id,
             state=view(order, now).state,
@@ -373,6 +410,8 @@ def get_order(
             ],
             lines=[LineView.model_validate(line) for line in lines],
             units=[UnitView.model_validate(unit) for unit in units],
+            aftercare=aftercare_view(db, order, shipments, units, appointment, now),
+            workshop_management=workshop_management,
             can_book=order.state == "kept"
             and ready_to_book(transfers, appointment)
             and pickup_units_active(db, order),

@@ -2448,6 +2448,12 @@ def test_split_cancellation_refunds_delivery_once_and_checks_first_and_retried_s
     order_id = create_paid_split_delivery(client, sku, stores)
     path = f"/api/orders/{order_id}"
     detail = client.get(path).json()
+    assert detail["aftercare"] == {
+        "cancel_pickup": False,
+        "cancel_shipment_ids": [shipment["id"] for shipment in detail["shipments"]],
+        "return_units": [],
+        "return_claims": [],
+    }
     body = {
         "revision": detail["revision"],
         "shipment_ids": [detail["shipments"][0]["id"]],
@@ -2455,6 +2461,9 @@ def test_split_cancellation_refunds_delivery_once_and_checks_first_and_retried_s
     first = {**headers, "Idempotency-Key": "partial"}
     result = client.post(f"{path}/cancel", headers=first, json=body)
     assert result.json()["refund_minor"] == 6_500_125, result.text
+    assert client.get(path).json()["aftercare"]["cancel_shipment_ids"] == [
+        detail["shipments"][1]["id"]
+    ]
     assert (
         client.post(f"{path}/cancel", headers=first, json=body).json() == result.json()
     )
@@ -2595,17 +2604,50 @@ def test_return_one_unit_uses_original_net_without_shipping(
             ).status_code
             == 200
         )
-        request_body = {"unit_ids": [unit], "reason": "Size"}
+        current = client.get(path).json()
+        assert current["aftercare"]["cancel_shipment_ids"] == [
+            detail["shipments"][1]["id"]
+        ]
+        eligible = current["aftercare"]["return_units"]
+        assert len(eligible) == 1
+        assert eligible[0]["unit_id"] == unit and eligible[0]["change_of_mind"]
+        request_body = {
+            "unit_ids": [unit],
+            "reason": "Size",
+            "revision": current["revision"],
+        }
+        claim_headers = {**headers, "Idempotency-Key": "claim"}
+        stale = client.post(
+            f"{path}/returns",
+            headers=claim_headers,
+            json={**request_body, "revision": detail["revision"]},
+        )
+        assert (
+            stale.status_code == 409
+            and stale.json()["detail"]["code"] == "order_changed"
+        )
         accepted = client.post(
             f"{path}/returns",
-            headers={**headers, "Idempotency-Key": "claim"},
+            headers=claim_headers,
             json=request_body,
         )
         assert accepted.status_code == 201, accepted.text
+        assert (
+            client.post(
+                f"{path}/returns", headers=claim_headers, json=request_body
+            ).json()
+            == accepted.json()
+        )
+        aftercare = client.get(path).json()["aftercare"]
+        assert not aftercare["return_units"]
+        assert [
+            (row["id"], row["unit_id"], row["status"])
+            for row in aftercare["return_claims"]
+        ] == [(accepted.json()["claim_ids"][0], unit, "requested")]
         duplicate = client.post(
             f"{path}/returns",
             headers={**headers, "Idempotency-Key": "other-claim"},
-            json=request_body,
+            json={"unit_ids": [unit], "reason": "Size"},
         )
         assert duplicate.status_code == 409
         claim_id = accepted.json()["claim_ids"][0]
