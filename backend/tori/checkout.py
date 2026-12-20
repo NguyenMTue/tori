@@ -1,5 +1,6 @@
 import secrets
 from collections import Counter
+from collections.abc import Iterable
 from datetime import date, datetime, timedelta
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
@@ -335,15 +336,50 @@ def cart_view(
         .where(CartLine.checkout_id == cart.checkout_id)
         .order_by(Variant.sku, Inventory.store_id, Inventory.lot)
     )
+    items = goods_view(
+        (
+            (line.quantity, variant, product, stock)
+            for line, variant, product, stock in rows
+        ),
+        locked_stock=locked_stock,
+    )
+    return CartView(
+        checkout_id=cart.checkout_id,
+        revision=cart.revision,
+        server_time=database_time(db),
+        lines=items,
+        services=[
+            CartServiceView(
+                id=line.id,
+                service=line.service_code,
+                store_id=line.store_id,
+                starts_at=line.starts_at,
+                goods_skus=line.goods_skus,
+                fit_pin=line.fit_pin,
+            )
+            for line in db.scalars(
+                select(CartService)
+                .where(CartService.checkout_id == cart.checkout_id)
+                .order_by(CartService.id)
+            )
+        ],
+    )
+
+
+def goods_view(
+    rows: Iterable[tuple[int, Variant, Product, Inventory | None]],
+    *,
+    locked_stock: dict[tuple[int, int, str], Inventory] | None = None,
+) -> list[CartItem]:
     items: dict[str, CartItem] = {}
-    for line, variant, product, stock in rows:
+    for quantity, variant, product, stock in rows:
         if variant.sku not in items:
             items[variant.sku] = CartItem(
                 sku=variant.sku,
                 size=variant.size,
                 finish=variant.finish,
                 options=variant.options,
-                quantity=line.quantity,
+                quantity=quantity,
                 unit_vnd=variant.price_vnd,
                 variant_revision=variant.revision,
                 variant_id=variant.id,
@@ -369,27 +405,7 @@ def cart_view(
             store.available += available
             store.revision += stock.revision
             store._lots[stock.lot] = available
-    return CartView(
-        checkout_id=cart.checkout_id,
-        revision=cart.revision,
-        server_time=database_time(db),
-        lines=list(items.values()),
-        services=[
-            CartServiceView(
-                id=line.id,
-                service=line.service_code,
-                store_id=line.store_id,
-                starts_at=line.starts_at,
-                goods_skus=line.goods_skus,
-                fit_pin=line.fit_pin,
-            )
-            for line in db.scalars(
-                select(CartService)
-                .where(CartService.checkout_id == cart.checkout_id)
-                .order_by(CartService.id)
-            )
-        ],
-    )
+    return list(items.values())
 
 
 @router.get("/cart")

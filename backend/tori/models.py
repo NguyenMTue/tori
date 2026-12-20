@@ -322,6 +322,30 @@ class Cart(Base):
     revision: Mapped[int] = mapped_column(server_default="1")
 
 
+class Setup(Base):
+    __tablename__ = "setups"
+    __table_args__ = (UniqueConstraint("user_id", "request_key"),)
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    request_key: Mapped[UUID]
+    request_digest: Mapped[str] = mapped_column(Text)
+    revision: Mapped[int] = mapped_column(server_default="1")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class SetupItem(Base):
+    __tablename__ = "setup_items"
+
+    setup_id: Mapped[UUID] = mapped_column(
+        ForeignKey("setups.id", ondelete="CASCADE"), primary_key=True
+    )
+    position: Mapped[int] = mapped_column(primary_key=True)
+    selection: Mapped[dict[str, JsonValue]] = mapped_column(JSONB)
+
+
 class CartLine(Base):
     __tablename__ = "cart_lines"
     __table_args__ = (CheckConstraint("quantity > 0", name="quantity"),)

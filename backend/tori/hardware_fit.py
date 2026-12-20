@@ -217,6 +217,12 @@ def check_hardware(db: Session, check: Check) -> Decision:
     attachment = variants.get(check.attachment_sku)
     if host is None or attachment is None or host.id == attachment.id:
         return Decision(result="unknown", reason="distinct_active_variants_required")
+    return check_variant_pair(db, check, host, attachment)
+
+
+def check_variant_pair(
+    db: Session, check: Check, host: Variant, attachment: Variant
+) -> Decision:
     if (
         not check.host_lot
         or not check.attachment_lot
