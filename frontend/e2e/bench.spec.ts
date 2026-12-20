@@ -70,6 +70,10 @@ for (const colorScheme of ["light", "dark"] as const) {
     }
 
     test("keeps the headline clear during live accessory reveals", async ({ page }) => {
+      const models: string[] = [];
+      page.on("request", (request) => {
+        if (/\/bench\/[^/]+\.glb$/.test(request.url())) models.push(request.url());
+      });
       let releaseFonts: () => void = () => {};
       const fontsReady = new Promise<void>((resolve) => { releaseFonts = resolve; });
       await page.route("**/manrope-*.woff2", async (route) => {
@@ -83,11 +87,12 @@ for (const colorScheme of ["light", "dark"] as const) {
         releaseFonts();
       }
       await expect(page.getByRole("heading", { name: "Lắp theo ý bạn." })).toHaveCSS("opacity", "1");
-      // Software rendering may exceed the automatic startup budget.
       const open = page.getByRole("button", { name: "Mở 3D" });
       const rotate = page.getByRole("button", { name: "Xoay xe 30°" });
-      await expect(open.or(rotate)).toBeVisible();
-      if (await open.isVisible()) await open.click();
+      await expect(open).toBeVisible();
+      await expect(page.locator(".bench-canvas canvas")).toHaveCount(0);
+      expect(models).toEqual([]);
+      await open.click();
       await expect(rotate).toBeVisible({ timeout: 12_000 });
       await expect(page.locator('.bench-stage[data-mode="live"] .bench-canvas')).toHaveAttribute("data-opening", "false");
       for (const language of ["vi", "en"]) {
@@ -152,22 +157,105 @@ for (const colorScheme of ["light", "dark"] as const) {
   });
 }
 
+test.describe("manual WebGL opening", () => {
+  test.use({ deviceScaleFactor: 2, reducedMotion: "reduce" });
+
+  for (const scenario of ["accepted hardware identity", "genuine software", "refused probe"] as const) {
+    test(scenario, async ({ page }) => {
+      await page.addInitScript((scenario) => {
+        const getContext = HTMLCanvasElement.prototype.getContext;
+        const canvases = new WeakMap<HTMLCanvasElement, number>();
+        const attempts: object[] = [];
+        Object.assign(window, { benchWebGLAttempts: attempts });
+        let nextCanvas = 0;
+        let probe: WebGL2RenderingContext | null = null;
+        HTMLCanvasElement.prototype.getContext = function (type: string, options?: WebGLContextAttributes) {
+          if (type !== "webgl2") return Reflect.apply(getContext, this, [type, options]);
+          if (!canvases.has(this)) canvases.set(this, ++nextCanvas);
+          const context = scenario === "refused probe" && options?.failIfMajorPerformanceCaveat
+            ? null : Reflect.apply(getContext, this, [type, options]) as WebGL2RenderingContext | null;
+          if (options?.failIfMajorPerformanceCaveat) probe = context;
+          const debug = context?.getExtension("WEBGL_debug_renderer_info");
+          const renderer = context?.getParameter(debug?.UNMASKED_RENDERER_WEBGL ?? context.RENDERER);
+          if (scenario === "accepted hardware identity" && context && debug) {
+            const getParameter = context.getParameter.bind(context);
+            context.getParameter = (name) => name === debug.UNMASKED_RENDERER_WEBGL ? "Test hardware" : getParameter(name);
+          }
+          attempts.push({
+            canvas: canvases.get(this), antialias: options?.antialias,
+            caveat: options?.failIfMajorPerformanceCaveat, accepted: context !== null,
+            renderer, probeLost: probe?.isContextLost() ?? null,
+          });
+          return context;
+        } as typeof getContext;
+      }, scenario);
+      await page.goto("/");
+      await page.getByRole("button", { name: "Mở 3D" }).click();
+      await expect(page.getByRole("button", { name: "Xoay xe 30°" })).toBeVisible({ timeout: 12_000 });
+      const result = await page.locator(".bench-canvas canvas").evaluate((canvas: HTMLCanvasElement) => {
+        const attempts = Reflect.get(window, "benchWebGLAttempts").slice();
+        const context = canvas.getContext("webgl2")!;
+        return {
+          attempts, antialias: context.getContextAttributes()?.antialias,
+          samples: context.getParameter(context.SAMPLES),
+          width: canvas.width, hostWidth: canvas.parentElement!.clientWidth,
+        };
+      });
+      const hardware = scenario === "accepted hardware identity";
+      expect(result.attempts).toHaveLength(hardware ? 1 : 2);
+      expect(result.attempts[0]).toMatchObject({ canvas: 1, antialias: true, caveat: true });
+      if (hardware) {
+        expect(result.attempts[0].accepted).toBe(true);
+      } else {
+        const probeAccepted = result.attempts[0].accepted;
+        if (scenario === "refused probe") expect(probeAccepted).toBe(false);
+        if (probeAccepted) expect(result.attempts[0].renderer).toMatch(/SwiftShader/i);
+        expect(result.attempts[1]).toMatchObject({
+          canvas: 2, antialias: false, caveat: false, accepted: true, probeLost: probeAccepted ? true : null,
+        });
+        expect(result.attempts[1].renderer).toMatch(/SwiftShader/i);
+      }
+      expect(result.antialias).toBe(hardware);
+      if (hardware) expect(result.samples).toBeGreaterThan(0);
+      else expect(result.samples).toBe(0);
+      expect(result.width).toBe(Math.floor(result.hostWidth * (hardware ? 1.5 : 1)));
+    });
+  }
+});
+
 test("unlocks the mount buttons when the opening misses its next frame", async ({ page, isMobile }) => {
   test.skip(isMobile, "Phones start on the still without the opening animation");
   await page.addInitScript(() => {
+    Object.defineProperty(window, "devicePixelRatio", { value: 0.5 });
+    const getContext = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (type: string, options?: WebGLContextAttributes) {
+      if (type !== "webgl2" || !options?.failIfMajorPerformanceCaveat) {
+        return Reflect.apply(getContext, this, [type, options]);
+      }
+      const context = Reflect.apply(getContext, this, [type, { ...options, antialias: false }]) as WebGL2RenderingContext | null;
+      const renderer = context?.getExtension("WEBGL_debug_renderer_info");
+      const getParameter = context?.getParameter.bind(context);
+      if (context && renderer && getParameter) {
+        context.getParameter = (name) => name === renderer.UNMASKED_RENDERER_WEBGL ? "Test hardware" : getParameter(name);
+      }
+      return context;
+    } as typeof getContext;
     const setTimer = window.setTimeout.bind(window);
     window.setTimeout = (callback, delay, ...args) =>
       setTimer(callback, delay === 2450 ? 30_000 : delay, ...args);
     const requestFrame = window.requestAnimationFrame.bind(window);
     window.requestAnimationFrame = (callback) => requestFrame(function waitForOpening(timestamp) {
-      if (document.querySelector('.bench-canvas[data-opening="true"]')) requestFrame(waitForOpening);
-      else callback(timestamp);
+      if (document.querySelector('.bench-canvas[data-opening="true"]')) {
+        Reflect.set(window, "benchTestOpeningFrameHeld", true);
+        requestFrame(waitForOpening);
+      } else callback(timestamp);
     });
   });
   await page.goto("/", { waitUntil: "domcontentloaded" });
   await expect(page.getByRole("button", { name: "Xoay xe 30°" })).toBeVisible({ timeout: 12_000 });
   const handlebar = page.getByRole("button", { name: "Ghi đông", exact: true });
   await expect(handlebar).toBeVisible();
+  expect(await page.evaluate(() => Reflect.get(window, "benchTestOpeningFrameHeld"))).toBe(true);
   await handlebar.focus();
   await page.keyboard.press("Enter");
   await expect(handlebar).toHaveAttribute("aria-pressed", "true");
