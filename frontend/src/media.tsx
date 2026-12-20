@@ -39,6 +39,7 @@ export function Viewer({ media, name, locale, initialAngle = 0, transitionName }
   const vi = locale === "vi";
   const angles = media ? [media.poster_path, ...media.angle_paths] : [];
   const poster = angles[angle];
+  const viewingModel = mode === "loading" || mode === "model";
 
   async function open() {
     setMode("loading");
@@ -72,8 +73,8 @@ export function Viewer({ media, name, locale, initialAngle = 0, transitionName }
         onerror: () => { setLoaded(false); setMode("error"); },
         className: loaded ? "model loaded" : "model",
       })}
-      {media?.glb_path && (mode === "poster" || mode === "error") && <Button variant="outline" className="stage-action" onClick={() => void open()}>
-        {vi ? "Mở mô hình 3D" : "Open 3D viewer"}
+      {media?.glb_path && (!viewingModel || angles.length === 1) && <Button variant="outline" className="stage-action" onClick={() => viewingModel ? still(0) : void open()}>
+        {viewingModel ? (vi ? "Quay lại ảnh xe" : "Back to photo") : (vi ? "Mở mô hình 3D" : "Open 3D viewer")}
       </Button>}
     </div>
     {media && <div className="toolbar media-controls">
@@ -87,7 +88,7 @@ export function Viewer({ media, name, locale, initialAngle = 0, transitionName }
       {loaded && <Button variant="outline" onClick={() => setRotation(rotation + 45)}>{vi ? "Xoay 45°" : "Rotate 45°"}</Button>}
       {media.reference_size && <small>{vi ? "Cỡ mô hình" : "Model size"} {media.reference_size}</small>}
     </div>}
-    {(mode === "loading" || mode === "model" && !loaded) && <p role="status">{vi ? "Đang tải mô hình…" : "Loading 3D model…"}</p>}
+    {viewingModel && !loaded && <p role="status">{vi ? "Đang tải mô hình…" : "Loading 3D model…"}</p>}
     {mode === "error" && <p role="status">{vi ? "Không tải được mô hình 3D. Bạn vẫn có thể xem ảnh xe." : "The 3D model could not load. You can still browse the photos."}</p>}
   </section>;
 }

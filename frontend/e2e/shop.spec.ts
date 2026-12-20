@@ -102,6 +102,47 @@ test("keeps the still available if the 3D model fails", async ({ page }) => {
   await expect(still).toBeVisible();
 });
 
+test("returns from a reviewed single-poster 3D model to its still by keyboard", async ({ page }) => {
+  await page.route("**/api/bikes/demo-road?*", async (route) => {
+    const response = await route.fetch();
+    const bike = await response.json();
+    const media = {
+      id: 1, version: "v1", glb_path: "/pilot/road.glb",
+      poster_path: "/pilot/road-poster.webp", angle_paths: [], reference_size: null,
+    };
+    await route.fulfill({ response, json: {
+      ...bike, demo: false, media,
+      variants: bike.variants.map((variant: object) => ({ ...variant, media })),
+    } });
+  });
+  let releaseModel: () => void = () => {};
+  const modelReady = new Promise<void>((resolve) => { releaseModel = resolve; });
+  await page.route("**/pilot/road.glb", async (route) => {
+    await modelReady;
+    await route.continue();
+  });
+  await page.goto("/bikes/demo-road");
+  const still = page.getByRole("img", { name: "Gió Sớm", exact: true });
+  const open = page.getByRole("button", { name: "Mở mô hình 3D" });
+  const back = page.getByRole("button", { name: "Quay lại ảnh xe" });
+  await expect(still).toBeVisible();
+  await expect(page.getByRole("button", { name: "Góc chính" })).toHaveCount(0);
+  await open.focus();
+  await page.keyboard.press("Enter");
+  try {
+    await expect(page.getByText("Đang tải mô hình…")).toBeVisible();
+    await expect(back).toBeFocused();
+  } finally {
+    releaseModel();
+  }
+  await expect(page.getByRole("button", { name: "Xoay 45°" })).toBeVisible({ timeout: 12_000 });
+  await expect(back).toBeFocused();
+  await page.keyboard.press("Space");
+  await expect(open).toBeFocused();
+  await expect(page.locator("model-viewer")).toHaveCount(0);
+  await expect(still).toBeVisible();
+});
+
 test("shows the admin sign-in to a logged-out visitor", async ({ page }) => {
   await page.goto("/admin/products");
   await expect(page.getByRole("heading", { name: "Đăng nhập quản trị" })).toBeVisible();
