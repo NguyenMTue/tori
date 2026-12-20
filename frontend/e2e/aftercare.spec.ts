@@ -1,11 +1,12 @@
-import { expect, test } from "@playwright/test";
+import { randomUUID } from "node:crypto";
+import { expect, test, type Page } from "@playwright/test";
 
 test("selects only eligible shipment and received unit, reviewing the order after a stale edit", async ({ page }) => {
   const path = "/orders/aftercare-browser-fixture";
   const returnedUnit = { unit_id: "bike-one", cutoff_at: "2027-01-20T17:00:00Z", change_of_mind: true };
   const order = {
     id: "aftercare-browser-fixture", state: "kept", revision: 4, currency: "VND", total_minor: 250_000, fee_minor: 50_000, discount_minor: 0,
-    appointment: null, pickup_store_id: null, can_book: false, workshop_management: true,
+    appointment: null, pickup_store_id: null, can_book: false,
     lines: [{ id: "bike", name: "Fixture Bike", quantity: 2, size: "M", finish: null }],
     units: [
       { id: "bike-one", line_id: "bike", shipment_id: "received", disposition: "active", net_minor: 100_000 },
@@ -15,7 +16,7 @@ test("selects only eligible shipment and received unit, reviewing the order afte
       { id: "received", status: "delivered", promised_on: "2027-01-11", tracking: "TRACK" },
       { id: "unsent", status: "preparing", promised_on: "2027-01-12", tracking: null },
     ],
-    workshop: [{ id: "visit", state: "booked", name: "Quick Check", starts_at: "2027-01-20T00:00:00Z", net_minor: 190_000 }],
+    workshop: [],
     transfers: [], refunds: [] as { amount_minor: number; status: string; includes_delivery_fee: boolean }[],
     aftercare: {
       cancel_pickup: false, cancel_shipment_ids: ["unsent"], return_units: [returnedUnit],
@@ -47,7 +48,6 @@ test("selects only eligible shipment and received unit, reviewing the order afte
     return route.fulfill({ status: 201, json: { claim_ids: ["claim"] } });
   });
   await page.goto(path);
-  await expect(page.getByRole("link", { name: "Quản lý lịch hẹn" })).toHaveAttribute("href", "/workshop/bookings/visit");
   const shipment = page.getByRole("checkbox", { name: /Kiện hàng 2.*Món 2/ });
   const confirm = page.getByRole("checkbox", { name: "Tôi muốn hủy các món hàng này" });
   const cancel = page.getByRole("button", { name: "Hủy các kiện hàng đã chọn" });
@@ -76,4 +76,142 @@ test("selects only eligible shipment and received unit, reviewing the order afte
   await expect(page.getByText(/Đã hoàn tiền/)).toBeVisible();
   await expect(page.getByText(/Chờ hoàn tiền — chưa hoàn/)).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
+});
+
+async function placeCapturedOrder(page: Page, origin: string, cart: { checkout_id: string; revision: number }, delivery = false) {
+  const headers = { Origin: origin };
+  const quote = await page.request.post("/api/quotes", {
+    headers,
+    data: {
+      checkout_id: cart.checkout_id, revision: cart.revision, locale: "vi",
+      ...(delivery ? { delivery_locality: "e2e-aftercare", delivery_address: "Fixture delivery address" } : {}),
+    },
+  });
+  expect(quote.status(), await quote.text()).toBe(201);
+  const placement = await page.request.post("/api/orders", {
+    headers: { ...headers, "Idempotency-Key": randomUUID() },
+    data: {
+      checkout_id: cart.checkout_id, revision: cart.revision, quote_id: (await quote.json()).quote_id,
+      name: "Aftercare Buyer", email: "aftercare-buyer@example.test", phone: "0900000000",
+    },
+  });
+  expect(placement.status(), await placement.text()).toBe(201);
+  const { order_id: id } = await placement.json();
+  const path = `/orders/${id}`;
+  const capture = await page.request.post(`/api/e2e${path}/capture`, { headers });
+  expect(await capture.json()).toEqual({ state: "kept" });
+  return path;
+}
+
+async function placeShipmentOrder(page: Page, origin: string, quantity: number) {
+  const cart = await page.request.get("/api/cart");
+  const edit = await page.request.put("/api/cart/lines/TORI-E2E-CHECKOUT-1", {
+    headers: { Origin: origin }, data: { revision: (await cart.json()).revision, quantity },
+  });
+  expect(edit.ok(), await edit.text()).toBe(true);
+  return placeCapturedOrder(page, origin, await edit.json(), true);
+}
+
+async function openOrderDetails(page: Page, path: string) {
+  await page.goto(`${path}/result`);
+  await page.getByRole("link", { name: "Xem chi tiết đơn hàng" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(path);
+  await expect(page.getByRole("heading", { name: "Chi tiết đơn hàng" })).toBeVisible();
+}
+
+test("cancels an unsent shipment from a persisted order", async ({ page, baseURL, isMobile }) => {
+  await page.emulateMedia({ reducedMotion: "reduce", colorScheme: isMobile ? "dark" : "light" });
+  const path = await placeShipmentOrder(page, baseURL!, 1);
+  const before = await (await page.request.get(`/api${path}`)).json();
+  expect(before.shipments).toMatchObject([{ status: "preparing" }]);
+  await openOrderDetails(page, path);
+  await page.getByRole("checkbox", { name: /Kiện hàng 1.*Món 1/ }).check();
+  await page.getByRole("checkbox", { name: "Tôi muốn hủy các món hàng này" }).check();
+  await page.getByRole("button", { name: "Hủy các kiện hàng đã chọn" }).click();
+  await expect(page.getByRole("status").getByText(/Đã ghi nhận hủy hàng/)).toBeVisible();
+  await page.reload();
+  await expect(page.getByText(/Chờ hoàn tiền — chưa hoàn/)).toBeVisible();
+  await expect(page.getByRole("checkbox", { name: /Kiện hàng 1/ })).toHaveCount(0);
+  expect(await (await page.request.get(`/api${path}`)).json()).toMatchObject({
+    revision: before.revision + 1,
+    shipments: [{ id: before.shipments[0].id, status: "cancelled" }],
+    aftercare: { cancel_shipment_ids: [] },
+    refunds: [{ amount_minor: before.total_minor, status: "due", includes_delivery_fee: true }],
+  });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
+});
+
+test("requests a return for only the selected delivered unit", async ({ page, browser, baseURL, isMobile }) => {
+  await page.emulateMedia({ reducedMotion: "reduce", colorScheme: isMobile ? "dark" : "light" });
+  const path = await placeShipmentOrder(page, baseURL!, 2);
+  const before = await (await page.request.get(`/api${path}`)).json();
+  expect(before.shipments).toMatchObject([{ status: "preparing" }]);
+  expect(before.units).toHaveLength(2);
+  expect(before.units[0].line_id).toBe(before.units[1].line_id);
+  const staff = await browser.newContext({ baseURL });
+  try {
+    const headers = { Origin: baseURL! };
+    const login = await staff.request.post("/api/auth/login", {
+      headers, data: { email: "aftercare-staff@example.test", password: "aftercare-fixture" },
+    });
+    expect(login.status(), await login.text()).toBe(200);
+    const shipment = `/api/admin${path}/shipments/${before.shipments[0].id}`;
+    const dispatch = await staff.request.post(`${shipment}/dispatch`, { headers, data: { tracking: "E2E-DELIVERY" } });
+    expect(dispatch.status(), await dispatch.text()).toBe(200);
+    const delivery = await staff.request.post(`${shipment}/deliver`, { headers });
+    expect(delivery.status(), await delivery.text()).toBe(200);
+  } finally {
+    await staff.close();
+  }
+  await openOrderDetails(page, path);
+  await expect(page.getByText(/Đã giao.*E2E-DELIVERY/)).toBeVisible();
+  await expect(page.getByRole("checkbox", { name: /Kiện hàng 1/ })).toHaveCount(0);
+  await page.getByRole("combobox", { name: "Loại yêu cầu trả hàng" }).selectOption("change_of_mind");
+  await expect(page.getByRole("checkbox", { name: /Món 1.*Hạn đổi ý/ })).not.toBeChecked();
+  await page.getByRole("checkbox", { name: /Món 2.*Hạn đổi ý/ }).check();
+  await page.getByRole("textbox", { name: "Lý do trả hàng" }).fill("One unit is no longer needed");
+  await page.getByRole("button", { name: "Gửi yêu cầu trả hàng" }).click();
+  await expect(page.getByRole("status").getByText(/Đã nhận yêu cầu trả hàng/)).toBeVisible();
+  await page.reload();
+  await expect(page.getByText(/Món 2.*Chờ xem xét/)).toBeVisible();
+  expect(await (await page.request.get(`/api${path}`)).json()).toMatchObject({
+    shipments: [{ id: before.shipments[0].id, status: "delivered" }],
+    aftercare: {
+      return_claims: [{ unit_id: before.units[1].id, status: "requested" }],
+      return_units: [{ unit_id: before.units[0].id }],
+    },
+    refunds: [],
+  });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
+});
+
+test("lists a persisted prepaid visit and opens its management on integration", async ({ page, baseURL, isMobile }) => {
+  const headers = { Origin: baseURL! };
+  const cart = await (await page.request.get("/api/cart")).json();
+  const stores = await (await page.request.get("/api/stores")).json() as { id: number; code: string }[];
+  const day = new Date(Date.parse(cart.server_time) + ((isMobile ? 4 : 3) * 24 + 7) * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const service = await page.request.post("/api/cart/services", {
+    headers, data: {
+      revision: cart.revision, service: "quick-check", store_id: stores.find((store) => store.code === "hcmc")!.id,
+      starts_at: `${day}T08:00:00+07:00`,
+    },
+  });
+  expect(service.status(), await service.text()).toBe(201);
+  const path = await placeCapturedOrder(page, baseURL!, await service.json());
+  const order = await (await page.request.get(`/api${path}`)).json();
+  expect(order.workshop).toMatchObject([{ state: "booked", net_minor: 190_000 }]);
+  await openOrderDetails(page, path);
+  await expect(page.getByText(/Đã đặt lịch/)).toBeVisible();
+  if (process.env.TORI_E2E_REQUIRE_VISIT_MANAGEMENT !== "1") return;
+  await page.getByRole("link", { name: "Quản lý lịch hẹn" }).click();
+  const visit = order.workshop[0].id;
+  await expect(page).toHaveURL(`/workshop/bookings/${visit}`);
+  await expect(page.getByRole("heading", { name: "Lịch hẹn xưởng" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Đổi lịch" })).toBeEnabled();
+  await page.getByRole("button", { name: "Hủy lịch hẹn" }).click();
+  await expect(page.getByRole("status").getByText("Đã hủy", { exact: true })).toBeVisible();
+  expect(await (await page.request.get(`/api${path}`)).json()).toMatchObject({
+    workshop: [{ id: visit, state: "cancelled_by_customer" }],
+  });
 });
