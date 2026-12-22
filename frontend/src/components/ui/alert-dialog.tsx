@@ -146,6 +146,7 @@ function AlertDialogAction({
   return (
     <Button
       data-slot="alert-dialog-action"
+      variant="outline"
       className={cn(className)}
       {...props}
     />

@@ -1,27 +1,42 @@
-import { Switch as SwitchPrimitive } from "@base-ui/react/switch"
-import { cn } from "cn"
+import * as React from "react"
+import { Switch as AstryxSwitch } from "@astryxdesign/core/Switch"
 
-function Switch({
-  className,
-  size = "default",
-  ...props
-}: SwitchPrimitive.Root.Props & {
+type SwitchProps = {
+  checked: boolean
+  onCheckedChange?: (checked: boolean) => void
+  /** Without it the label around the switch gives the name. */
+  "aria-label"?: string
+  "aria-labelledby"?: string
+  name?: string
+  disabled?: boolean
+  disabledReason?: string
+  loading?: boolean
   size?: "sm" | "default"
-}) {
+  className?: string
+}
+
+function Switch({ checked, onCheckedChange, "aria-label": name, "aria-labelledby": namedBy, name: field, disabled, disabledReason, loading, size, className }: SwitchProps) {
+  const id = React.useId()
   return (
-    <SwitchPrimitive.Root
-      data-slot="switch"
-      data-size={size}
-      className={cn(
-        "shadcn-switch",
-        className
-      )}
-      {...props}
-    >
-      <SwitchPrimitive.Thumb
-        data-slot="switch-thumb"
+    <>
+      <AstryxSwitch
+        data-slot="switch"
+        // Astryx's input is a native checkbox; the attribute repeats its state for code that reads it.
+        ref={(input) => input?.setAttribute("aria-checked", String(checked))}
+        className={className}
+        label=""
+        isLabelHidden
+        aria-labelledby={name ? id : namedBy}
+        value={checked}
+        onChange={onCheckedChange}
+        htmlName={field}
+        isDisabled={disabled}
+        disabledMessage={disabledReason}
+        isLoading={loading}
+        size={size === "sm" ? "sm" : "md"}
       />
-    </SwitchPrimitive.Root>
+      {name && <span id={id} hidden>{name}</span>}
+    </>
   )
 }
 

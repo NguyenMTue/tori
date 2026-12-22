@@ -177,7 +177,7 @@
     justify-content: center;
     gap: .5rem;
     min-height: 2.75rem;
-    padding: .55rem 1.1rem;
+    padding: .5rem 1.1rem;
     color: var(--text);
     background: var(--panel);
     border: 1.5px solid var(--border);
@@ -189,8 +189,7 @@
   button:hover, .button:hover { box-shadow: inset 0 0 0 1px currentColor; }
   button:active, .button:active { scale: .97; }
   button:disabled { cursor: default; scale: none; box-shadow: none; color: var(--muted); background: var(--panel); border-color: var(--border); }
-  .inverse, button:where([data-slot="button"][data-variant="default"]) { min-height: 3.25rem; padding: .7rem 1.6rem; background: var(--primary); color: var(--primary-foreground); border-color: var(--primary); }
-  button[data-slot="button"][data-variant="default"]:disabled { color: var(--muted); background: var(--panel); border-color: var(--border); }
+  .inverse { min-height: 3.25rem; padding: .7rem 1.6rem; background: var(--primary); color: var(--primary-foreground); border-color: var(--primary); }
   button[aria-pressed="true"] { background: var(--chosen); color: var(--on-chosen); border-color: var(--chosen); }
   .button-line { background: transparent; color: inherit; border-color: currentColor; min-height: 3.25rem; padding: .7rem 1.6rem; }
 
@@ -201,28 +200,8 @@
 /* On a page that opens with the wheel, the sky runs up behind the header. */
 #root:has(.product-top, .wheel-top) { background: linear-gradient(var(--sky) 12rem, transparent 0); }
 #root:has(.product-top, .wheel-top) .site-header { --bird-eye: var(--sky); }
-.shadcn-switch {
-  display: inline-flex;
-  align-items: center;
-  width: 2.5rem;
-  min-height: 0;
-  height: 1.375rem;
-  padding: 0.125rem;
-  border: 1px solid var(--border);
-  border-radius: 1rem;
-  background: var(--card);
-  cursor: pointer;
-}
-
-[data-slot="switch-thumb"] {
-  width: 0.875rem;
-  height: 0.875rem;
-  border-radius: 50%;
-  background: var(--text);
-}
-
-.shadcn-switch[data-checked], .shadcn-switch[data-checked]:hover { border-color: var(--primary); background: var(--primary); }
-.shadcn-switch[data-checked] [data-slot="switch-thumb"] { margin-inline-start: auto; background: var(--primary-foreground); }
+/* The label may wrap, and icons beside it are laid out by the button itself. */
+.astryx-button > span:first-child:not([aria-hidden]), .astryx-button > span:first-child:not([aria-hidden]) > span:only-child { display: contents; }
 
 .skip-link { position: fixed; left: 1rem; top: -5rem; z-index: 99; padding: .8rem 1.2rem; border-radius: var(--round); background: var(--wheel); color: var(--on-wheel); font-weight: 600; }
 .skip-link:focus { top: 1rem; }
@@ -271,15 +250,17 @@
 .language:has(select:focus-visible) { outline: 2px solid currentColor; outline-offset: -2px; }
 .language:hover { background: color-mix(in srgb, currentColor 9%, transparent); }
 .theme { position: relative; justify-content: center; }
-.theme .shadcn-switch, .theme .shadcn-switch[data-checked], .theme .shadcn-switch[data-checked]:hover { justify-content: center; width: 2.75rem; height: 2.75rem; padding: 0; border: 0; border-radius: 50%; background: none; }
-.theme .shadcn-switch [data-slot="switch-thumb"], .theme .shadcn-switch[data-checked] [data-slot="switch-thumb"] {
+.theme .astryx-switch { justify-content: center; width: 2.75rem; height: 2.75rem; padding: 0; border-radius: 50%; background: none; }
+.theme .astryx-switch-thumb {
+  inset: auto;
+  transform: none;
   width: 1.35rem;
   height: 1.35rem;
   margin: 0;
   border: 2px solid currentColor;
   background: linear-gradient(90deg, currentColor 50%, transparent 0);
 }
-.theme .shadcn-switch[data-checked] [data-slot="switch-thumb"] { rotate: 180deg; }
+.theme .astryx-switch[data-checked] .astryx-switch-thumb { rotate: 180deg; }
 .phone-menu { display: none; }
 .phone-menu > button svg { width: 1.5rem; height: 1.5rem; }
 .phone-menu-place { position: fixed !important; inset: 0 !important; transform: none !important; z-index: 60; }
@@ -333,14 +314,7 @@
 .card small { color: var(--muted); display: block; }
 .eyebrow { font-size: var(--small); font-weight: 600; }
 .card .eyebrow { display: block; margin-top: .6rem; color: var(--muted); font-weight: 400; }
-.catalogue-filter-sheet[role="dialog"] {
-  max-height: 90dvh;
-  overflow: auto;
-  gap: 1rem;
-  padding: 1.25rem 1rem max(1rem, env(safe-area-inset-bottom));
-  border-color: var(--line);
-  border-radius: var(--radius) var(--radius) 0 0;
-}
+.catalogue-filter-sheet { padding: 0 1rem max(1rem, env(safe-area-inset-bottom)); }
 .catalogue-filter-sheet [data-slot="sheet-header"],
 .catalogue-filter-sheet [data-slot="sheet-footer"] { padding: 0; }
 .catalogue-filter-sheet [data-slot="sheet-title"] { margin: 0; font-size: 1.25rem; }
@@ -359,7 +333,7 @@
 .price, .admin-stock { font-variant-numeric: tabular-nums; }
 .purchase p { margin: .65rem 0 0; }
 .settings .cart-trigger .cart-trigger-icon { display: none; }
-.cart-tray[role="dialog"] { width: min(100%, 26rem); max-width: none; height: 100dvh; overflow: hidden; }
+.cart-tray { height: 100dvh; }
 .cart-tray-items { overflow-y: auto; padding-inline: 1rem; }
 .cart-tray [data-slot="sheet-header"] > button, .cart-tray [data-slot="sheet-footer"] > a { align-self: start; }
 .checkout-page { width: 100%; max-width: 38rem; margin-inline: auto; overflow-wrap: anywhere; }

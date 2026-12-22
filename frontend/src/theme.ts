@@ -1,5 +1,24 @@
 import { defineTheme } from "@astryxdesign/core/theme";
 
+const idle = ':is([aria-disabled="true"]):not([aria-busy="true"])';
+const pressed = ':is([aria-pressed="true"])';
+const disabled = { opacity: "1", color: "var(--muted)", backgroundColor: "var(--panel)", borderColor: "var(--border)" };
+const field = {
+  height: "auto",
+  minHeight: "3.25rem",
+  padding: ".7rem 1.25rem",
+  fontSize: "inherit",
+  lineHeight: "inherit",
+  color: "var(--text)",
+  backgroundColor: "var(--panel)",
+  borderWidth: "1.5px",
+  borderStyle: "solid",
+  borderColor: "var(--border)",
+  boxShadow: "none",
+  ":focus-visible": { borderColor: "var(--text)", outline: "2px solid var(--text)", outlineOffset: "1px" },
+  ':is([aria-invalid="true"])': { borderColor: "var(--destructive)" },
+};
+
 /**
  * The look "Trên vành bánh xe" as an Astryx theme: colours, fonts, shapes and sizes, [light, dark].
  * tokens.css gives these values their Tori names (--text, --panel, ...) and holds what only Tori has: the wheel, the sky, the bench.
@@ -28,6 +47,8 @@ export const theme = {
       "--color-error": ["#b3261e", "#ffb4ab"],
       "--color-on-error": ["#ffffff", "#20282d"],
       "--color-text-error": ["#b3261e", "#ffb4ab"],
+      "--color-error-muted": ["#fbeae8", "#4a2326"],
+      "--color-on-error-muted": ["#b3261e", "#ffb4ab"],
       "--focus-outline-color": "currentColor",
       "--font-family-body": '"Be Vietnam Pro", system-ui, sans-serif',
       "--font-family-heading": '"Manrope Variable", system-ui, sans-serif',
@@ -47,6 +68,41 @@ export const theme = {
       "--size-element-sm": "2.75rem",
       "--size-element-md": "2.75rem",
       "--size-element-lg": "3.25rem",
+    },
+    components: {
+      button: {
+        base: {
+          height: "auto",
+          minHeight: "2.75rem",
+          padding: ".5rem 1.1rem",
+          fontSize: "inherit",
+          lineHeight: "inherit",
+          fontWeight: "600",
+          whiteSpace: "inherit",
+          borderWidth: "1.5px",
+          borderStyle: "solid",
+        },
+        "variant:primary": {
+          minHeight: "3.25rem",
+          padding: ".7rem 1.6rem",
+          color: "var(--primary-foreground)",
+          backgroundColor: "var(--primary)",
+          borderColor: "var(--primary)",
+          ":hover": { boxShadow: "inset 0 0 0 1px currentColor" },
+          [idle]: disabled,
+        },
+        "variant:secondary": {
+          color: "var(--text)",
+          backgroundColor: "var(--panel)",
+          borderColor: "var(--border)",
+          ":hover": { boxShadow: "inset 0 0 0 1px currentColor" },
+          [pressed]: { color: "var(--on-chosen)", backgroundColor: "var(--chosen)", borderColor: "var(--chosen)" },
+          [idle]: disabled,
+        },
+      },
+      "text-input": { base: field },
+      selector: { base: field },
+      "text-area": { base: { ...field, borderRadius: "calc(var(--radius) * .7)" } },
     },
   }),
   __built: true as const,

@@ -152,7 +152,7 @@ export function ProductList<Card extends ProductCard>({ title, groupBy, groups, 
             {fields("sheet")}
             <SheetFooter>
               {active.length > 0 && <Button variant="outline" onClick={clear}>{copy.clear}</Button>}
-              <SheetClose render={<Button />}>{show}{items && ` (${items.length})`}</SheetClose>
+              <SheetClose render={<Button variant="outline" />}>{show}{items && ` (${items.length})`}</SheetClose>
             </SheetFooter>
           </SheetContent>
         </Sheet>

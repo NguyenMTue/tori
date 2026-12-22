@@ -51,7 +51,9 @@ license as above. Icons come from `lucide-react` (ISC), animation classes from
 `@astryxdesign/core` 0.7.31 (MIT, Meta Platforms, https://github.com/meta/astryx) gives the
 base styles and components, and `@stylexjs/stylex` 0.19.1 (MIT, Meta Platforms,
 https://github.com/facebook/stylex) is its styling runtime. Both are npm packages pinned in
-`frontend/package.json`; no source is copied. `frontend/src/theme.ts` holds Tori's own look.
+`frontend/package.json`; no source is copied. In `frontend/src/components/ui`, button, input,
+textarea, native-select, checkbox, switch, badge, card, table, tabs, dialog, sheet and toast
+are Tori's own thin layer over Astryx and replace the shadcn/ui files of the same name. `frontend/src/theme.ts` holds Tori's own look.
 The package's install script is refused in `frontend/pnpm-workspace.yaml`.
 
 ## Vietnamese provinces and wards
