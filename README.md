@@ -37,6 +37,27 @@ during an outage. The storefront shows the rate date and displays USD as
 unavailable before the first successful refresh. The theme and language
 settings persist in the browser.
 
+## Stripe test payments
+
+Tori only accepts Stripe test-mode credentials. In a [Stripe sandbox](https://docs.stripe.com/keys), get the secret test key (`sk_test_…`) and test publishable key (`pk_test_…`). Set `STRIPE_SECRET_KEY` for the API and worker, and `VITE_STRIPE_PUBLISHABLE_KEY` for Vite before starting it or building the frontend. Do not put the secret or webhook signing key in a `VITE_` variable or commit them. Leave `STRIPE_LOG` unset: Stripe debug output can include response data. Set `APP_ORIGIN` to the exact storefront origin so authentication can return customers to their order.
+
+For local webhooks, authenticate the [Stripe CLI](https://docs.stripe.com/stripe-cli) to the same sandbox and keep this running:
+
+```sh
+stripe listen --forward-to http://127.0.0.1:8000/api/webhooks/stripe \
+  --events checkout.session.completed,checkout.session.expired,payment_intent.succeeded,payment_intent.payment_failed,refund.created,refund.updated,refund.failed,charge.refunded,charge.dispute.created,charge.dispute.updated,charge.dispute.closed
+```
+
+Set the listener's `whsec_…` signing secret as `STRIPE_WEBHOOK_SECRET` for the API and restart it. For a remote sandbox endpoint, use that endpoint's signing secret instead of the CLI secret. Run the payment worker alongside the API, with the same database and Stripe test key:
+
+```sh
+(cd backend && uv run --locked python -m tori.worker)
+```
+
+The worker creates and expires sessions, reconciles payment events and sends refunds. Tori uses its own hold deadline; the worker explicitly expires open Stripe sessions when they can no longer be used. VND is sent as whole dong. Stripe enforces the account's settlement-currency minimum, including after conversion (for example, the equivalent of USD 0.50 for a USD settlement account).
+
+Try these [test cards](https://docs.stripe.com/testing) in Stripe's payment form with a future expiry and any three-digit CVC: `4242 4242 4242 4242` succeeds, `4000 0000 0000 0002` declines, and `4000 0025 0000 3155` prompts for authentication. Use Stripe's test authentication dialog; never enter a real card.
+
 ## Withdrawn workshop fits
 
 Pause checkout and workshop fulfilment when upgrading a populated database to

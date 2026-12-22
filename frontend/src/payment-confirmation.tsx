@@ -5,7 +5,7 @@ import { shopRequest } from "./api";
 import type { Locale } from "./api";
 import { Button } from "./components/ui/button";
 
-export type CardConfirmation = ComponentType<{ clientSecret: string; locale: Locale; onSubmitted: () => void }>;
+export type CardConfirmation = ComponentType<{ clientSecret: string; locale: Locale; dark: boolean; onSubmitted: () => void }>;
 
 const messages = {
   vi: {
@@ -20,7 +20,7 @@ const messages = {
   },
 };
 
-export function PaymentConfirmation({ orderId, locale, confirmation: Confirm }: { orderId: string; locale: Locale; confirmation?: CardConfirmation }) {
+export function PaymentConfirmation({ orderId, locale, dark, confirmation: Confirm }: { orderId: string; locale: Locale; dark: boolean; confirmation?: CardConfirmation }) {
   const [clientSecret, setClientSecret] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [checked, setChecked] = useState(false);
@@ -55,7 +55,7 @@ export function PaymentConfirmation({ orderId, locale, confirmation: Confirm }: 
     <h1 tabIndex={-1} ref={heading}>{text.title}</h1>
     <p>{text.reference}: <strong>{orderId}</strong></p>
     {Confirm && clientSecret
-      ? <Confirm clientSecret={clientSecret} locale={locale} onSubmitted={() => { setClientSecret(undefined); void navigate(resultPath, { replace: true }); }} />
+      ? <Confirm clientSecret={clientSecret} locale={locale} dark={dark} onSubmitted={() => { setClientSecret(undefined); void navigate(resultPath, { replace: true }); }} />
       : <>{(checked || busy) && <p role="status">{busy ? text.loading : text.waiting}</p>}<Button disabled={busy} onClick={() => void checkSession()}>{checked ? text.retry : text.open}</Button></>}
     <Link to={resultPath}>{text.status}</Link>
   </section>;

@@ -56,10 +56,10 @@ function timestamp(value: string, locale: Locale) {
   return new Intl.DateTimeFormat(locale === "vi" ? "vi-VN" : "en-US", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Ho_Chi_Minh" }).format(new Date(value));
 }
 
-export function CheckoutPage({ locale, confirmation }: { locale: Locale; confirmation?: CardConfirmation }) {
+export function CheckoutPage({ locale, dark, confirmation }: { locale: Locale; dark: boolean; confirmation?: CardConfirmation }) {
   const [params] = useSearchParams();
   const orderId = params.get("payment");
-  if (orderId) return <PaymentConfirmation key={orderId} orderId={orderId} locale={locale} confirmation={confirmation} />;
+  if (orderId) return <PaymentConfirmation key={orderId} orderId={orderId} locale={locale} dark={dark} confirmation={confirmation} />;
   return <CheckoutForm locale={locale} />;
 }
 

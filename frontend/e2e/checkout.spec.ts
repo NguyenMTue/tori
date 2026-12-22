@@ -18,6 +18,22 @@ const paymentTest = test.extend({
   },
 });
 
+const stripeTest = test.extend({
+  baseURL: async ({ baseURL }, use) => {
+    if (!baseURL || new URL(baseURL).hostname !== "127.0.0.1") throw new Error("Expected the loopback Playwright preview URL");
+    const server = await createServer({
+      define: { "import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY": JSON.stringify("pk_test_browser_fixture") },
+      server: { host: "127.0.0.1", port: 0, proxy: { "/api": { target: baseURL, headers: { origin: baseURL } } } },
+    });
+    try {
+      await server.listen();
+      await use(server.resolvedUrls!.local[0]);
+    } finally {
+      await server.close();
+    }
+  },
+});
+
 async function addPickupItem(page: Page) {
   await page.goto("/gear/e2e-checkout");
   await page.getByRole("button", { name: "Thêm vào giỏ (không lắp đặt)" }).click();
@@ -199,6 +215,77 @@ paymentTest("resumes a pending payment in the mounted shop and recovers from dec
   await expect(page.getByRole("heading", { name: "Đơn hàng đã được xác nhận" })).toBeVisible();
   expect((await (await page.request.get(`/api${orderPath}`)).json()).appointment.state).toBe("booked");
   expect((await (await page.request.get("/api/products/e2e-checkout")).json()).variants[0].available).toBe(stock - 1);
+});
+
+stripeTest("confirms through Stripe Elements, including decline and authentication", async ({ page, isMobile }) => {
+  await page.emulateMedia({ colorScheme: isMobile ? "dark" : "light" });
+  await page.route("https://js.stripe.com/**", (route) => route.fulfill({ contentType: "text/javascript", body: `
+    window.Stripe = (key, { locale }) => {
+      if (key !== "pk_test_browser_fixture") throw new Error("Unexpected publishable key");
+      return {
+        elements() {}, createToken() {}, createPaymentMethod() {}, confirmCardPayment() {},
+        initCheckoutElementsSdk({ clientSecret, elementsOptions }) {
+          let attempts = 0;
+          const frame = document.createElement("iframe");
+          frame.title = "Test Stripe payment element";
+          frame.dataset.theme = elementsOptions.appearance.theme;
+          frame.dataset.locale = locale;
+          frame.srcdoc = '<label>Test card <input autocomplete="off"></label>';
+          return {
+            on() {},
+            changeAppearance(appearance) { frame.dataset.theme = appearance.theme; },
+            createPaymentElement() {
+              return {
+                mount(node) { node.append(frame); }, destroy() { frame.remove(); },
+                on(event, handler) { if (event === "ready") queueMicrotask(handler); }, off() {},
+              };
+            },
+            async loadActions() {
+              return { type: "success", actions: {
+                getSession: () => ({ canConfirm: true, total: { total: { amount: "₫100,000" } } }),
+                async confirm({ redirect }) {
+                  if (redirect !== "if_required") throw new Error("Unexpected redirect mode");
+                  if (++attempts === 1) return { type: "error", error: { message: "Test Stripe decline" } };
+                  await new Promise((resolve) => {
+                    const dialog = document.createElement("dialog");
+                    const approve = document.createElement("button");
+                    approve.textContent = "Approve test authentication";
+                    approve.onclick = () => { dialog.remove(); resolve(); };
+                    dialog.append(approve);
+                    document.body.append(dialog);
+                    dialog.showModal();
+                  });
+                  const response = await fetch("/api/e2e/orders/" + encodeURIComponent(clientSecret) + "/capture", { method: "POST" });
+                  if (!response.ok) throw new Error("Test capture failed");
+                  return { type: "success" };
+                },
+              }};
+            },
+          };
+        },
+      };
+    };
+  ` }));
+  await reviewPickup(page);
+  const orderPath = await placePositiveOrder(page);
+  if (!isMobile) await page.getByRole("combobox", { name: "Ngôn ngữ" }).selectOption("en");
+  await page.getByRole("button", { name: isMobile ? "Mở phiên thanh toán" : "Open payment session" }).click();
+  const frame = page.locator('iframe[title="Test Stripe payment element"]');
+  await expect(frame).toHaveAttribute("data-theme", isMobile ? "night" : "stripe");
+  await expect(frame).toHaveAttribute("data-locale", isMobile ? "vi" : "en");
+  await frame.contentFrame().getByRole("textbox", { name: "Test card" }).fill("fixture");
+  const pay = page.getByRole("button", { name: isMobile ? "Thanh toán ₫100,000" : "Pay ₫100,000" });
+  await pay.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("alert")).toHaveText("Test Stripe decline");
+  await pay.click();
+  const approve = page.getByRole("button", { name: "Approve test authentication" });
+  await expect(approve).toBeFocused();
+  await expect(page.getByRole("button", { name: isMobile ? "Đang xác nhận thanh toán…" : "Confirming payment…", includeHidden: true })).toBeDisabled();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(`${orderPath}/result`);
+  await expect(page.getByRole("heading", { name: isMobile ? "Đơn hàng đã được xác nhận" : "Order confirmed" })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
 });
 
 test("a placement replay already under review goes to the result instead of card confirmation", async ({ page }) => {
