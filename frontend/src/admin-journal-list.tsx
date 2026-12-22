@@ -9,7 +9,7 @@ export function AdminJournalList({ locale }: { locale: Locale }) {
   return <section className="space-y-4">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <h1>{vi ? "Nhật ký" : "Journal"}</h1>
-      <Button render={<Link to="/admin/journal/edit" />}>{vi ? "Tạo bản nháp" : "New draft"}</Button>
+      <Button variant="outline" render={<Link to="/admin/journal/edit" />}>{vi ? "Tạo bản nháp" : "New draft"}</Button>
     </div>
     {!result?.data ? <JournalLoad locale={locale} error={result?.error} /> : result.data.length === 0
       ? <p>{vi ? "Chưa có bài viết." : "No articles yet."}</p>
