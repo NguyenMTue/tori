@@ -18,8 +18,11 @@ dump=$backups/tori-$(date -u +%Y%m%dT%H%M%SZ)-${temporary##*.}.dump
 mv -- "$temporary" "$dump"
 
 export LC_ALL=C
-files=("$backups"/tori-*.dump)
-if (( ${#files[@]} > 7 )); then
-    rm -- "${files[@]:0:${#files[@]}-7}"
+older=()
+for file in "$backups"/tori-*.dump; do
+    if [[ $file != "$dump" ]]; then older+=("$file"); fi
+done
+if (( ${#older[@]} > 6 )); then
+    rm -- "${older[@]:0:${#older[@]}-6}"
 fi
 printf '%s\n' "$dump"

@@ -8,8 +8,9 @@ if [[ $# != 1 ]]; then
     exit 2
 fi
 
-export TORI_DEPLOY_DIR=$(realpath -m -- "${TORI_DEPLOY_DIR:-.tori-deploy}")
-export TORI_ENV_FILE=$(realpath -- "${TORI_ENV_FILE:-.env.prod}")
+TORI_DEPLOY_DIR=$(realpath -m -- "${TORI_DEPLOY_DIR:-.tori-deploy}")
+TORI_ENV_FILE=$(realpath -e -- "${TORI_ENV_FILE:-.env.prod}")
+export TORI_DEPLOY_DIR TORI_ENV_FILE
 export COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME:-tori-prod}
 state=$TORI_DEPLOY_DIR
 mkdir -p -- "$state/releases"
@@ -77,7 +78,7 @@ else
     compose "$target" build api web
     compose "${current:-$target}" up -d --no-recreate --wait --wait-timeout 90 postgres
     ./backup.sh
-    compose "$target" run --rm --no-deps --pull never api alembic upgrade head
+    compose "$target" run --rm --no-deps --pull never -e 'PGOPTIONS=-c lock_timeout=5s' api alembic upgrade head
 fi
 
 staged_state=$(mktemp -- "$state/.active.XXXXXX")

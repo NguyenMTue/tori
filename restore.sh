@@ -17,7 +17,7 @@ flock -n 9 || { echo 'Another deployment or restore is running.' >&2; exit 1; }
 
 docker compose --env-file "${TORI_ENV_FILE:-.env.prod}" -f compose.prod.yaml exec -T postgres sh -ec '
     export PGPASSWORD="$POSTGRES_PASSWORD" PGHOST=127.0.0.1 PGUSER="$POSTGRES_USER"
-    createdb -- "$1"
+    createdb --template=template0 -- "$1"
     pg_restore --single-transaction --exit-on-error --dbname="$1"
 ' sh "$2" < "$dump"
 echo "Restored into $2; the live database was not changed."
