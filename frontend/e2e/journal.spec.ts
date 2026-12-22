@@ -139,3 +139,12 @@ for (const scheme of ["light", "dark"] as const) {
     });
   });
 }
+
+test("the first articles are listed and link to the size finder", async ({ page }) => {
+  await page.goto("/journal");
+  await page.getByRole("link", { name: "Chọn cỡ xe đạp vừa người" }).click();
+  const article = page.getByRole("article");
+  await expect(article.getByRole("heading", { level: 2, name: "Nguồn tham khảo" })).toBeVisible();
+  await article.getByRole("link", { name: "Tìm cỡ xe" }).click();
+  await expect(page).toHaveURL("/fit");
+});

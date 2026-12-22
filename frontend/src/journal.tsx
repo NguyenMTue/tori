@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
+import { Link } from "react-router";
 import type { Locale } from "./api";
 import { request, RequestError } from "./staff-request";
 
@@ -55,11 +56,26 @@ export function useJournalMetadata(title: string, description: string) {
   }, [title, description]);
 }
 
+// Only [text](/page) and [text](https://…) become links; everything else stays plain text.
+function linked(line: string) {
+  return line.split(/(\[[^\]]+\]\((?:\/(?!\/)|https:\/\/)[^\s()]*\))/).map((part, i) => {
+    if (i % 2 === 0) return part;
+    const [, label, url] = /^\[([^\]]+)\]\((.+)\)$/.exec(part)!;
+    return url.startsWith("/")
+      ? <Link key={i} className="underline" to={url}>{label}</Link>
+      : <a key={i} className="underline" href={url} rel="noreferrer">{label}</a>;
+  });
+}
+
 export function JournalBody({ copy, cover }: { copy: JournalCopy; cover?: string | null }) {
   return <article className="max-w-3xl space-y-5 wrap-anywhere">
     <h1>{copy.title}</h1>
     {copy.description && <p className="text-muted-foreground">{copy.description}</p>}
     {cover && <img src={cover} alt="" referrerPolicy="no-referrer" className="w-full rounded-lg" />}
-    <div className="whitespace-pre-wrap">{copy.body}</div>
+    <div className="whitespace-pre-wrap">{copy.body.split("\n").map((line, i, lines) => line.startsWith("## ")
+      ? <h2 key={i}>{line.slice(3)}</h2>
+      // A heading is a block already, so the blank line under it would double the gap.
+      : !line && lines[i - 1]?.startsWith("## ") ? null
+      : <Fragment key={i}>{linked(line)}{"\n"}</Fragment>)}</div>
   </article>;
 }
