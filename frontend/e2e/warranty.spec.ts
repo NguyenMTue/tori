@@ -46,3 +46,50 @@ for (const colorScheme of ["light", "dark"] as const) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   });
 }
+
+for (const colorScheme of ["light", "dark"] as const) {
+  test("staff record and correct a frame serial " + colorScheme, async ({ page }) => {
+    const vi = colorScheme === "dark";
+    await page.addInitScript((v) => localStorage.setItem("tori-locale", v ? "vi" : "en"), vi);
+    await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+    await page.route("**/api/me", (route) => route.fulfill({ json: { email: "staff@example.test", role: "staff" } }));
+    await page.route(`**/api/admin/orders/${order}`, (route) => route.fulfill({ json: {
+      id: order, state: "kept", payment_reviews: [], operator_store_id: 1, shipments: [], transfers: [], returns: [], pickup: null, units: [],
+    } }));
+    const unit = { unit_id: "one", line_id: "bike", ordinal: 1, name: "Giant Escape Disc 2", size: "M", received_at: "2026-12-20T03:00:00Z",
+      saved_with_order: true, terms: [], serial: null as string | null, can_record_serial: true, requests: [] };
+    await page.route(`**/api/admin/orders/${order}/warranty`, (route) => route.fulfill({ json: [unit] }));
+    const sent: object[] = [];
+    await page.route(`**/api/admin/orders/${order}/units/one/serial`, (route) => {
+      sent.push(route.request().postDataJSON());
+      if (sent.length === 2) return route.fulfill({ status: 409, json: { detail: { code: "serial_taken" } } });
+      unit.serial = String(route.request().postDataJSON().serial);
+      return route.fulfill({ json: { serial: unit.serial } });
+    });
+    await page.goto(`/admin/orders/${order}`);
+    const field = page.getByLabel(vi ? "Số khung trên xe" : "Serial on the frame");
+    await field.fill("K1234");
+    await field.press("Enter");
+    await expect(page.getByText(vi ? "Đã lưu." : "Saved.")).toBeVisible();
+    await field.fill("K1235");
+    await page.getByLabel(vi ? "Lý do sửa" : "Reason for the correction").fill("Typo");
+    await page.getByRole("button", { name: vi ? "Sửa số khung" : "Correct serial" }).click();
+    await expect(page.getByText(vi ? /đã thuộc về một xe khác/ : /already belongs to another bike/)).toBeVisible();
+    expect(sent).toEqual([{ serial: "K1234", previous: null, reason: null }, { serial: "K1235", previous: "K1234", reason: "Typo" }]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  });
+
+  test("a customer reads the frame serial on my bikes " + colorScheme, async ({ page }) => {
+    const vi = colorScheme === "dark";
+    await page.addInitScript((v) => localStorage.setItem("tori-locale", v ? "vi" : "en"), vi);
+    await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+    const bike = { order_id: order, sku: "TORI-GIANT-ESCAPE-DISC-2-3", ordinal: 1, name: "Giant Escape Disc 2", active: false,
+      size: "M", finish: "Asphalt Green", revision: 2, lot: "B12", received_at: "2026-12-01", media: null, events: [], notices: [], returns: [] };
+    await page.route("**/api/me/bikes", (route) => route.fulfill({ json: [
+      { ...bike, bike_unit_id: "one", serial: "K1234" }, { ...bike, bike_unit_id: "two", serial: null },
+    ] }));
+    await page.goto("/me/bikes");
+    await expect(page.getByText(vi ? "Số khung: K1234" : "Frame serial: K1234")).toBeVisible();
+    await expect(page.getByText(vi ? "Số khung: chưa ghi nhận" : "Frame serial: not recorded")).toBeVisible();
+  });
+}

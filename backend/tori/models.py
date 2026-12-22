@@ -1497,6 +1497,40 @@ class ReviewChange(Base):
     )
 
 
+class FrameSerial(Base):
+    """One row per entry. A correction adds a row; only `holds` ever changes."""
+
+    __tablename__ = "frame_serials"
+    __table_args__ = (
+        Index(
+            "uq_frame_serials_unit",
+            "unit_id",
+            unique=True,
+            postgresql_where=text("holds"),
+        ),
+        Index(
+            "uq_frame_serials_brand_serial",
+            func.lower(text("brand")),
+            "serial",
+            unique=True,
+            postgresql_where=text("holds"),
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    unit_id: Mapped[UUID] = mapped_column(ForeignKey("order_units.id"), index=True)
+    brand: Mapped[str] = mapped_column(Text)
+    serial: Mapped[str] = mapped_column(Text)
+    reason: Mapped[str | None] = mapped_column(Text)
+    actor_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
+    store_id: Mapped[int] = mapped_column(ForeignKey("stores.id"))
+    recorded_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.clock_timestamp()
+    )
+    # False once the entry is corrected, or once the bike is sold again.
+    holds: Mapped[bool] = mapped_column(server_default=text("true"))
+
+
 class HandoverEvent(Base):
     __tablename__ = "handover_events"
 

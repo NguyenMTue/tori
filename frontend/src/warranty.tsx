@@ -8,12 +8,12 @@ export type Term = {
   part: Record<Locale, string>; term: number | "lifetime"; condition: Record<Locale, string>;
   source_url: string; read_on: string; ends_on?: string | null;
 };
-type Unit = {
+export type Unit = {
   unit_id: string; line_id: string; ordinal: number; name: string; size: string | null;
-  received_at: string | null; saved_with_order: boolean; terms: Term[];
+  received_at: string | null; serial: string | null; saved_with_order: boolean; terms: Term[];
 };
 
-const day = (value: string, locale: Locale) => new Intl.DateTimeFormat(locale === "vi" ? "vi-VN" : "en-US", { dateStyle: "medium", timeZone: "Asia/Ho_Chi_Minh" }).format(new Date(value));
+export const day = (value: string, locale: Locale) => new Intl.DateTimeFormat(locale === "vi" ? "vi-VN" : "en-US", { dateStyle: "medium", timeZone: "Asia/Ho_Chi_Minh" }).format(new Date(value));
 
 export function termText(term: Term["term"], locale: Locale) {
   const vi = locale === "vi";
@@ -67,6 +67,7 @@ export function OrderWarranty({ path, version, locale }: { path: string; version
       {!items[0].saved_with_order && items[0].terms.length > 0 && <p>{vi ? "Đơn này đặt trước khi cửa hàng lưu điều kiện bảo hành. Dưới đây là thông tin hiện tại, hãy hỏi cửa hàng để xác nhận." : "This order predates saved warranty terms. This is today's record; ask the store to confirm it."}</p>}
       {items.map((unit) => <div key={unit.unit_id}>
         <p>{items.length > 1 && `${vi ? "Món" : "Unit"} ${unit.ordinal} · `}{unit.received_at ? `${vi ? "Nhận hàng ngày" : "Received on"} ${day(unit.received_at, locale)}` : vi ? "Chưa ghi nhận ngày bàn giao" : "No handover date recorded"}</p>
+        {unit.size && unit.received_at && <p>{vi ? "Số khung" : "Frame serial"}: {unit.serial ?? (vi ? "chưa ghi nhận" : "not recorded")}</p>}
         {unit.received_at && unit.terms.length > 0 && <ul>{unit.terms.map((term) => <li key={term.part.en}>{term.part[locale]}: {term.ends_on
           ? `${vi ? "đến" : "until"} ${day(term.ends_on, locale)}`
           : term.term === "lifetime" ? vi ? "không có ngày kết thúc" : "no end date"

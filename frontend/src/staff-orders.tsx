@@ -4,6 +4,7 @@ import { Button } from "./components/ui/button";
 import type { Locale } from "./api";
 import { request, useAdminData } from "./staff-request";
 import { actions } from "./handover";
+import { StaffWarranty } from "./staff-warranty";
 import { NativeSelect } from "./components/ui/native-select";
 import { Input } from "./components/ui/input";
 
@@ -129,6 +130,7 @@ export function StaffOrder({ locale, role }: { locale: Locale; role: string }) {
         <p>{statusLabel(data.pickup.state, locale)} · {new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Ho_Chi_Minh" }).format(new Date(data.pickup.starts_at))}</p>
         {data.pickup.state === "booked" && data.cash?.state !== "cash_due" && <Button disabled={busy} onClick={() => void act("/collect")}>{vi ? "Xác nhận đã nhận hàng" : "Mark collected"}</Button>}
       </section>}
+      <StaffWarranty path={path} order={data} locale={locale} />
       {data.returns.map((claim) => <section key={claim.id} className="admin-panel">
         <h2>{vi ? "Trả hàng" : "Return"} · {data.units.find((unit) => unit.id === claim.unit_id)?.name}</h2>
         <p>{statusLabel(claim.status, locale)} · {claim.reason}</p>

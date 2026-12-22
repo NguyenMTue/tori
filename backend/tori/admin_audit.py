@@ -32,6 +32,7 @@ AuditAction = Literal[
     "fit.withdraw",
     "order.collect",
     "order.handover",
+    "order.serial",
     "photo.alt",
     "photo.reorder",
     "photo.retire",

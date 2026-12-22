@@ -43,6 +43,7 @@ const actions = {
   "transfer.update": ["Chuyển kho", "Stock transfer"],
   "order.collect": ["Khách nhận hàng", "Order collected"],
   "order.handover": ["Bàn giao xe", "Bike handover"],
+  "order.serial": ["Ghi số khung xe", "Record frame serial"],
   "repair.quote": ["Lập báo giá sửa chữa", "Issue repair quote"],
   "repair.work": ["Ghi công việc sửa chữa", "Record repair work"],
   "review.moderate": ["Kiểm duyệt đánh giá", "Moderate review"],

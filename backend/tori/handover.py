@@ -38,6 +38,7 @@ from tori.models import (
     CartLine,
     Checkout,
     FitNotice,
+    FrameSerial,
     HandoverEvent,
     Inventory,
     Order,
@@ -114,6 +115,15 @@ def events(db: Session, bike: UUID) -> list[HandoverEvent]:
             .where(HandoverEvent.bike_unit_id == bike)
             .order_by(HandoverEvent.id)
         )
+    )
+
+
+def last_serial(db: Session, unit_id: UUID) -> FrameSerial | None:
+    return db.scalar(
+        select(FrameSerial)
+        .where(FrameSerial.unit_id == unit_id)
+        .order_by(FrameSerial.id.desc())
+        .limit(1)
     )
 
 
@@ -355,6 +365,7 @@ def card(
     db: Session, order: Order, bike: OrderUnit, line: OrderLine, when: datetime
 ) -> dict[str, Any]:
     media = db.get(ProductMedia, line.media_id) if line.media_id else None
+    serial = last_serial(db, bike.id)
     history = events(db, bike.id)
     ids = {bike.id, *(event.unit_id for event in history)}
     returns = list(
@@ -381,6 +392,7 @@ def card(
         "size": line.size,
         "finish": line.finish,
         "lot": bike.lot,
+        "serial": serial.serial if serial else None,
         "revision": revision(order, line),
         "received_at": when,
         "active": bike.disposition == "active",

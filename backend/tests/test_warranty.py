@@ -1,19 +1,39 @@
 import json
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
+import pytest
 import test_checkout
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import select, text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
-from test_checkout import create_paid_split_delivery, origin
+from test_checkout import (
+    audit_mark,
+    create_paid_split_delivery,
+    headers,
+    origin,
+    staff_login,
+)
 
+from tori.auth import passwords
 from tori.catalogue import BikeDetail
 from tori.db import database_engine
 from tori.main import app
-from tori.models import Order, OrderLine, OrderUnit, Product, Shipment
+from tori.models import (
+    AdminAuditEvent,
+    FrameSerial,
+    Order,
+    OrderClaim,
+    OrderLine,
+    OrderUnit,
+    Product,
+    Shipment,
+    User,
+)
 from tori.real_catalogue import KINDS
 from tori.warranty import ends_on
 from tori.warranty_terms import find_terms, records
@@ -172,3 +192,194 @@ def test_no_end_date_when_the_page_does_not_cover_vietnam(
     )
     assert unit["received_at"] and unit["terms"][0]["term"] == 72
     assert [term["ends_on"] for term in unit["terms"]] == [None, None]
+
+
+def customer(order_id: UUID | None = None) -> TestClient:
+    """A signed-in customer, who owns the order when one is given."""
+    client = TestClient(app, base_url=origin, client=(uuid4().hex, 50000))
+    email = f"{uuid4().hex}@example.test"
+    with Session(database_engine()) as db, db.begin():
+        user = User(email=email, password_hash=passwords.hash("local-test"))
+        db.add(user)
+        db.flush()
+        if order_id:
+            db.add(OrderClaim(order_id=order_id, user_id=user.id))
+    assert client.post(
+        "/api/auth/login",
+        headers=headers,
+        json={"email": email, "password": "local-test"},
+    ).is_success
+    return client
+
+
+def staff(store: int | None) -> TestClient:
+    client = TestClient(app, base_url=origin, client=(uuid4().hex, 50000))
+    staff_login(client, store)
+    return client
+
+
+now = datetime.fromisoformat("2026-12-20T03:00:00+00:00")
+
+
+def test_frame_serial_scope_correction_and_privacy(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    public, sku, stores = checkout_data
+    set_brand(sku, "Giant")
+    guest = TestClient(app, base_url=origin, client=(uuid4().hex, 50000))
+    order_id = create_paid_split_delivery(guest, sku, stores)
+    first, second = order_units(order_id)
+    path = f"/api/admin/orders/{order_id}/units/{first.id}/serial"
+    serial = uuid4().hex[:12].upper()
+    body = {"serial": f" {serial[:6].lower()} {serial[6:]} ", "previous": None}
+    desk, wrong_desk, owner = staff(stores[0]), staff(stores[1]), customer(order_id)
+    assert owner.put(path, headers=headers, json=body).status_code == 403
+    assert wrong_desk.put(path, headers=headers, json=body).status_code == 404
+    early = desk.put(path, headers=headers, json=body)
+    assert early.status_code == 409
+    assert early.json()["detail"]["code"] == "bike_not_handed_over"
+
+    deliver(first.shipment_id, now)
+    deliver(second.shipment_id, now)
+    assert owner.get("/api/me/bikes").json()[0]["serial"] is None
+    mark = audit_mark()
+    for bad in ("", "ab", "x" * 41, "số khung"):
+        refused = desk.put(path, headers=headers, json={**body, "serial": bad})
+        assert refused.status_code == 422
+    for _ in range(2):  # a retry changes nothing
+        saved = desk.put(path, headers=headers, json=body)
+        assert saved.status_code == 200, saved.text
+        assert saved.json() == {"serial": serial}
+
+    fixed = uuid4().hex[:12].upper()
+    stale = desk.put(path, headers=headers, json={"serial": fixed, "previous": None})
+    assert stale.json()["detail"]["code"] == "serial_changed"
+    change = {"serial": fixed, "previous": serial}
+    silent = desk.put(path, headers=headers, json=change)
+    assert silent.json()["detail"]["code"] == "reason_required"
+    change["reason"] = "Misread one digit"
+    assert desk.put(path, headers=headers, json=change).is_success
+    with Session(database_engine()) as db:
+        rows = db.scalars(
+            select(FrameSerial)
+            .where(FrameSerial.unit_id == first.id)
+            .order_by(FrameSerial.id)
+        ).all()
+        assert [(row.serial, row.reason, row.holds) for row in rows] == [
+            (serial, None, False),
+            (fixed, "Misread one digit", True),
+        ]
+        audit = db.scalars(
+            select(AdminAuditEvent)
+            .where(AdminAuditEvent.id > mark, AdminAuditEvent.action == "order.serial")
+            .order_by(AdminAuditEvent.id)
+        ).all()
+        assert [(row.subject_id, row.store_id) for row in audit] == [
+            (str(first.id), stores[0])
+        ] * 2
+    for change_history in (
+        "UPDATE frame_serials SET serial = 'OTHER' WHERE unit_id = :unit",
+        "DELETE FROM frame_serials WHERE unit_id = :unit",
+    ):
+        with (
+            pytest.raises(DBAPIError),
+            Session(database_engine()) as db,
+            db.begin(),
+        ):
+            db.execute(text(change_history), {"unit": first.id})
+
+    card = next(
+        card
+        for card in owner.get("/api/me/bikes").json()
+        if card["bike_unit_id"] == str(first.id)
+    )
+    assert card["serial"] == fixed
+    order_path = f"/api/orders/{order_id}"
+    assert fixed in owner.get(f"{order_path}/handover").text
+    mine = {row["unit_id"]: row for row in owner.get(f"{order_path}/warranty").json()}
+    assert mine[str(first.id)]["serial"] == fixed
+    assert mine[str(second.id)]["serial"] is None
+    stranger = customer()
+    for page in ("handover", "warranty"):
+        assert stranger.get(f"{order_path}/{page}").status_code == 404
+    assert stranger.get("/api/me/bikes").json() == []
+    desk_path = f"/api/admin/orders/{order_id}"
+    assert fixed in desk.get(f"{desk_path}/warranty").text
+    assert "no-store" in desk.get(f"{desk_path}/warranty").headers["cache-control"]
+    assert fixed in staff(None).get(f"{desk_path}/warranty").text
+    other = wrong_desk.get(f"{desk_path}/warranty")
+    assert [row["unit_id"] for row in other.json()] == [str(second.id)]
+    assert fixed not in other.text and fixed not in wrong_desk.get(desk_path).text
+    assert owner.get(f"{desk_path}/warranty").status_code == 403
+    for page in ("", "/warranty"):
+        assert fixed not in public.get(f"/api/products/{sku}{page}").text
+
+
+def test_one_serial_is_one_bike_per_brand_until_it_is_sold_again(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    _, sku, stores = checkout_data
+    set_brand(sku, "Giant")
+    guest = TestClient(app, base_url=origin, client=(uuid4().hex, 50000))
+    order_id = create_paid_split_delivery(guest, sku, stores)
+    units = order_units(order_id)
+    for unit in units:
+        deliver(unit.shipment_id, now)
+    admins = [staff(None), staff(None)]
+    serial = uuid4().hex[:12].upper()
+
+    def save(index: int) -> int:
+        return (
+            admins[index]
+            .put(
+                f"/api/admin/orders/{order_id}/units/{units[index].id}/serial",
+                headers=headers,
+                json={"serial": serial, "previous": None},
+            )
+            .status_code
+        )
+
+    with ThreadPoolExecutor(2) as pool:
+        codes = list(pool.map(save, range(2)))
+    assert sorted(codes) == [200, 409]
+    kept, blocked = codes.index(200), codes.index(409)
+    assert save(blocked) == 409
+
+    # The first bike came back to stock, and the same bike is now the other sale.
+    with Session(database_engine()) as db, db.begin():
+        returned = db.get(OrderUnit, units[kept].id)
+        assert returned
+        returned.disposition = "restored"
+    assert save(blocked) == 200
+    assert save(kept) == 409
+    shown = guest.get(f"/api/orders/{order_id}/warranty").json()
+    assert [row["serial"] for row in shown] == [serial, serial]
+
+    # Another brand may use the same number.
+    with Session(database_engine()) as db, db.begin():
+        db.add(
+            FrameSerial(
+                unit_id=units[kept].id,
+                brand="Trek",
+                serial=serial,
+                actor_id=db.scalars(select(User.id)).first(),
+                store_id=stores[0],
+            )
+        )
+
+
+@pytest.mark.parametrize("checkout_data", ["accessory"], indirect=True)
+def test_only_bikes_take_a_frame_serial(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    _, sku, stores = checkout_data
+    guest = TestClient(app, base_url=origin, client=(uuid4().hex, 50000))
+    order_id = create_paid_split_delivery(guest, sku, stores)
+    unit = order_units(order_id)[0]
+    deliver(unit.shipment_id, now)
+    refused = staff(None).put(
+        f"/api/admin/orders/{order_id}/units/{unit.id}/serial",
+        headers=headers,
+        json={"serial": "ABC123", "previous": None},
+    )
+    assert refused.status_code == 404
