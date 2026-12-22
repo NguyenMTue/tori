@@ -411,6 +411,7 @@ class StripeHTTP:
         self.sessions: dict[str, dict[str, Any]] = {}
         self.create_error: tuple[int, dict[str, str]] | None = None
         self.creates = 0
+        self.sent: dict[str, str] = {}
         self.on_expire: Callable[[dict[str, Any]], None] = lambda session: None
 
     def request(
@@ -435,6 +436,7 @@ class StripeHTTP:
             if self.create_error is not None:
                 return self.error(*self.create_error)
             sent = {key: value[0] for key, value in parse_qs(post_data or "").items()}
+            self.sent = sent
             session_id = f"cs_test_{uuid4().hex}"
             self.sessions[session_id] = {
                 "id": session_id,
@@ -526,6 +528,29 @@ def test_rejected_creation_closes_the_order_and_frees_the_cart(
     replacement = place(checkout_data)
     payment_tick(engine, adapter)
     assert order_and_payment(replacement)[1].provider_session_id is not None
+
+
+def test_legacy_requests_are_sent_with_the_current_name_or_closed_unsent(
+    checkout_data: Data, stripe_http: StripeHTTP
+) -> None:
+    engine = database_engine()
+    renamed = place(checkout_data)
+    checkout_data[0].cookies.clear()
+    without_request = place(checkout_data)
+    with Session(engine) as db, db.begin():
+        old = db.get(OutboxJob, f"create_session:{renamed}")
+        empty = db.get(OutboxJob, f"create_session:{without_request}")
+        assert old is not None and empty is not None
+        request = dict(old.payload["request"])
+        request["payment_method_types"] = request.pop("allowed_payment_method_types")
+        old.payload = {**old.payload, "request": request}
+        empty.payload = {}
+    payment_tick(engine, StripeAdapter("sk_test_fixture"))
+    assert "allowed_payment_method_types[0]" in stripe_http.sent
+    assert "payment_method_types[0]" not in stripe_http.sent
+    assert order_and_payment(renamed)[1].provider_session_id is not None
+    assert order_and_payment(without_request)[0].state == "closed"
+    assert held(without_request) == {"released"} and stripe_http.creates == 1
 
 
 def test_ambiguous_creation_keeps_the_order_and_its_stock(
