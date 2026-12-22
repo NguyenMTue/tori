@@ -147,7 +147,8 @@ test("keeps the type that has the keyboard focus on the screen", async ({ page }
   for (const name of ["Đường trường", "Thành phố", "Trẻ em"]) {
     await page.keyboard.press("Shift+Tab");
     await expect(wheel.getByRole("button", { name })).toBeFocused();
-    await expect(wheel.getByRole("button", { name })).toBeInViewport({ ratio: .9 });
+    // The label carries the focus ring; the box around the turned photo may reach past the wheel's edge.
+    await expect(wheel.getByRole("button", { name }).locator("span")).toBeInViewport({ ratio: .99 });
   }
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/category=kids/);

@@ -332,7 +332,7 @@ test("leaves out a photo that does not load", async ({ page }) => {
 });
 
 test("shows price, stock, terms and a whole buy button in the first view", async ({ page }) => {
-  for (const [slug, price] of [["giant-defy-advanced-2", /^≈ 86\.526\.000\s*₫$/], ["brompton-g-line-8-speed", /^≈ 93\.284\.731\s*₫$/], ["trek-fx-2-gen-4", /^19\.900\.000\s*₫$/]] as const) {
+  for (const [slug, price] of [["giant-defy-advanced-2", /^≈\s86\.526\.000\s*₫$/], ["brompton-g-line-8-speed", /^≈\s93\.284\.731\s*₫$/], ["trek-fx-2-gen-4", /^19\.900\.000\s*₫$/]] as const) {
     await page.goto(`/bikes/${slug}`);
     await expect(page.getByText(price)).toBeVisible();
     await expect(page.getByText(/Hà Nội còn \d/)).toBeVisible();
