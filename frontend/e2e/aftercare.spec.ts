@@ -204,6 +204,17 @@ test("requests a return for only the selected delivered unit", async ({ page, br
     },
     refunds: [],
   });
+  await page.getByRole("button", { name: "Rút yêu cầu" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Giữ yêu cầu" }).click();
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
+  await expect(page.getByText(/Món 2.*Chờ xem xét/)).toBeVisible();
+  await page.getByRole("button", { name: "Rút yêu cầu" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Rút yêu cầu" }).click();
+  await expect(page.getByRole("status").getByText("Đã rút yêu cầu.")).toBeVisible();
+  await page.reload();
+  await expect(page.getByText(/Món 2.*Đã rút/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Rút yêu cầu" })).toHaveCount(0);
+  expect((await (await page.request.get(`/api${path}`)).json()).aftercare.return_units).toHaveLength(2);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
 });
 

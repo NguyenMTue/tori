@@ -101,6 +101,13 @@ def replay(
     return action.response
 
 
+def locked_claim(db: Session, order: Order, claim_id: UUID) -> ReturnClaim:
+    claim = db.get(ReturnClaim, claim_id, with_for_update=True)
+    if claim is None or claim.order_id != order.id:
+        raise HTTPException(404, detail={"code": "return_not_found"})
+    return claim
+
+
 def capture_for_refund(db: Session, order: Order) -> CaptureDecision | None:
     db.get(Payment, order.id, with_for_update=True)
     return db.scalar(
@@ -483,6 +490,34 @@ def request_returns(
         return result
 
 
+@router.post("/orders/{order_id}/returns/{claim_id}/withdraw", dependencies=mutation)
+def withdraw_return(
+    order_id: UUID,
+    claim_id: UUID,
+    request: Request,
+    response: Response,
+    db: Database,
+    key: IdempotencyKey,
+) -> dict[str, object]:
+    response.headers["Cache-Control"] = "no-store"
+    with db.begin():
+        order = owner_order(db, order_id, request, allow_grant=True)
+        digest = hashlib.sha256(f"withdraw:{claim_id}".encode()).hexdigest()
+        prior = replay(db, order, key, digest)
+        if prior is not None:
+            return prior
+        claim = locked_claim(db, order, claim_id)
+        # Receipt and inspection are one step, so from there on the shop has the goods.
+        if claim.status not in ("requested", "approved"):
+            raise conflict("return_transition_unavailable")
+        claim.status = "withdrawn"
+        operation = f"return:withdraw:{claim.id}"
+        record(db, order, operation, order.principal, database_time(db))
+        result: dict[str, object] = {"status": claim.status}
+        db.add(OrderAction(order_id=order.id, key=key, digest=digest, response=result))
+        return result
+
+
 @router.post("/admin/orders/{order_id}/returns/{claim_id}", dependencies=mutation)
 def update_claim(
     order_id: UUID,
@@ -501,9 +536,7 @@ def update_claim(
             raise HTTPException(404, detail={"code": "order_not_found"})
         capture = capture_for_refund(db, order)
         lock_fulfilments(db, order)
-        claim = db.get(ReturnClaim, claim_id, with_for_update=True)
-        if claim is None or claim.order_id != order_id:
-            raise HTTPException(404, detail={"code": "return_not_found"})
+        claim = locked_claim(db, order, claim_id)
         selected = next(
             (
                 (unit, variant)

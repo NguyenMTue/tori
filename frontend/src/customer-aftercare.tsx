@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { ShopApiError, shopRequest } from "./api";
 import type { Locale } from "./api";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "./components/ui/alert-dialog";
 import { Button } from "./components/ui/button";
 import { NativeSelect, NativeSelectOption } from "./components/ui/native-select";
 import { Textarea } from "./components/ui/textarea";
@@ -20,7 +21,7 @@ type AftercareOrder = {
   shipments: { id: string; promised_on: string }[];
 };
 
-type Attempt = { endpoint: "cancel" | "returns"; key: string; body: object };
+type Attempt = { endpoint: string; key: string; body?: object; done: "cancelled" | "requested" | "withdrawn" };
 
 const copy = {
   en: {
@@ -31,6 +32,7 @@ const copy = {
     claims: "Return requests", cancelled: "Cancellation recorded. Check Refunds for any amount due.", requested: "Return request received. Submitting a request does not issue a refund.",
     stale: "The order or its eligibility changed. Review the updated order and select again.", refreshError: "Could not refresh the order. Update its status before trying again.",
     uncertain: "The result could not be confirmed. Retry the same submission to check it without creating a duplicate.", retry: "Retry same submission",
+    withdraw: "Withdraw request", withdrawTitle: "Withdraw this request?", withdrawTerms: "The item stays with you and the return deadline does not change. After the deadline you can no longer return it for a change of mind.", keep: "Keep request", withdrawn: "Request withdrawn.",
     issues: { change_of_mind: "Change of mind", faulty: "Faulty goods", wrong: "Wrong goods", wrong_fit: "Wrong fit" },
     statuses: { requested: "Awaiting review", approved: "Approved", received: "Received for inspection", rejected: "Rejected", completed: "Return completed", withdrawn: "Withdrawn" },
   },
@@ -42,6 +44,7 @@ const copy = {
     claims: "Yêu cầu trả hàng đã gửi", cancelled: "Đã ghi nhận hủy hàng. Xem mục Hoàn tiền để biết số tiền chờ hoàn.", requested: "Đã nhận yêu cầu trả hàng. Việc gửi yêu cầu không đồng nghĩa với hoàn tiền.",
     stale: "Đơn hàng hoặc điều kiện đã thay đổi. Hãy kiểm tra đơn đã cập nhật và chọn lại.", refreshError: "Không thể tải lại đơn hàng. Hãy cập nhật trạng thái trước khi thử lại.",
     uncertain: "Chưa thể xác nhận kết quả. Hãy gửi lại cùng yêu cầu để kiểm tra mà không tạo yêu cầu trùng lặp.", retry: "Gửi lại cùng yêu cầu",
+    withdraw: "Rút yêu cầu", withdrawTitle: "Rút yêu cầu này?", withdrawTerms: "Bạn giữ lại món hàng, hạn trả hàng không thay đổi. Quá hạn đó, bạn không thể trả hàng vì đổi ý nữa.", keep: "Giữ yêu cầu", withdrawn: "Đã rút yêu cầu.",
     issues: { change_of_mind: "Đổi ý", faulty: "Hàng lỗi", wrong: "Giao sai hàng", wrong_fit: "Không tương thích" },
     statuses: { requested: "Chờ xem xét", approved: "Đã duyệt", received: "Đã nhận để kiểm tra", rejected: "Đã từ chối", completed: "Đã hoàn tất trả hàng", withdrawn: "Đã rút" },
   },
@@ -58,10 +61,11 @@ export function CustomerAftercare({ locale, path, order, money, time, refreshVer
   const [confirmed, setConfirmed] = useState(false);
   const [issue, setIssue] = useState("");
   const [reason, setReason] = useState("");
+  const [withdrawing, setWithdrawing] = useState<string>();
   const [attempt, setAttempt] = useState<Attempt>();
   const [busy, setBusy] = useState(false);
   const sending = useRef(false);
-  const [notice, setNotice] = useState<"cancelled" | "requested" | "stale" | "refreshError" | "uncertain">();
+  const [notice, setNotice] = useState<Attempt["done"] | "stale" | "refreshError" | "uncertain">();
   const [failedRefresh, setFailedRefresh] = useState<number>();
   const [selectionRevision, setSelectionRevision] = useState(order.revision);
   const eligibleShipments = order.shipments.filter((shipment) => aftercare.cancel_shipment_ids.includes(shipment.id));
@@ -106,7 +110,7 @@ export function CustomerAftercare({ locale, path, order, money, time, refreshVer
     }
     try {
       await reload();
-      setNotice((current) => current === "stale" ? current : next.endpoint === "cancel" ? "cancelled" : "requested");
+      setNotice((current) => current === "stale" ? current : next.done);
     } catch {
       setNotice("refreshError");
       setFailedRefresh(refreshVersion);
@@ -127,7 +131,7 @@ export function CustomerAftercare({ locale, path, order, money, time, refreshVer
       <form className="checkout-fields" onSubmit={(event) => {
         event.preventDefault();
         if (!disabled && currentSelection && confirmed && (aftercare.cancel_pickup || selectedShipments.length)) void submit({
-          endpoint: "cancel", key: crypto.randomUUID(), body: { revision: order.revision, shipment_ids: selectedShipments },
+          endpoint: "cancel", done: "cancelled", key: crypto.randomUUID(), body: { revision: order.revision, shipment_ids: selectedShipments },
         });
       }}>
         <fieldset className="checkout-fields" disabled={disabled}>
@@ -149,7 +153,7 @@ export function CustomerAftercare({ locale, path, order, money, time, refreshVer
       <form className="checkout-fields" onSubmit={(event) => {
         event.preventDefault();
         if (!disabled && issue && selectedUnits.length && selectedUnits.length <= 100 && reason.trim()) void submit({
-          endpoint: "returns", key: crypto.randomUUID(), body: { revision: order.revision, unit_ids: selectedUnits, issue, reason: reason.trim() },
+          endpoint: "returns", done: "requested", key: crypto.randomUUID(), body: { revision: order.revision, unit_ids: selectedUnits, issue, reason: reason.trim() },
         });
       }}>
         <fieldset className="checkout-fields" disabled={disabled}>
@@ -168,10 +172,26 @@ export function CustomerAftercare({ locale, path, order, money, time, refreshVer
         <Button type="submit" disabled={disabled || !issue || !selectedUnits.length || selectedUnits.length > 100 || !reason.trim()}>{text.send}</Button>
       </form>
     </>}
-    {notice && <p role={notice === "cancelled" || notice === "requested" ? "status" : "alert"}>{text[notice]}</p>}
+    {notice && <p role={notice === "stale" || notice === "refreshError" || notice === "uncertain" ? "alert" : "status"}>{text[notice]}</p>}
     {attempt && <Button type="button" disabled={busy} onClick={() => void submit(attempt)}>{text.retry}</Button>}
     {aftercare.return_claims.length > 0 && <><h2>{text.claims}</h2><ul>{aftercare.return_claims.map((claim) => <li key={claim.id}>
       {unitLabel(claim.unit_id)} · {text.statuses[claim.status as keyof typeof text.statuses] ?? claim.status} · {time(claim.requested_at)}
+      {["requested", "approved"].includes(claim.status) && <AlertDialog open={withdrawing === claim.id} onOpenChange={(open) => setWithdrawing(open ? claim.id : undefined)}>
+        <AlertDialogTrigger render={<Button type="button" variant="outline" className="ms-2" disabled={disabled} />}>{text.withdraw}</AlertDialogTrigger>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{text.withdrawTitle}</AlertDialogTitle>
+            <AlertDialogDescription>{unitLabel(claim.unit_id)}. {text.withdrawTerms}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{text.keep}</AlertDialogCancel>
+            <AlertDialogAction type="button" onClick={() => {
+              setWithdrawing(undefined);
+              void submit({ endpoint: `returns/${claim.id}/withdraw`, done: "withdrawn", key: crypto.randomUUID() });
+            }}>{text.withdraw}</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>}
     </li>)}</ul></>}
   </>;
 }

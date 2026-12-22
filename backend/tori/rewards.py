@@ -202,10 +202,14 @@ def lots(db: Session, user_id: UUID) -> list[Lot]:
     )
     open_claim = (
         select(ReturnClaim.id)
-        .where(*in_time, ReturnClaim.status.not_in(("completed", "rejected")))
+        .where(
+            *in_time,
+            ReturnClaim.status.not_in(("completed", "rejected", "withdrawn")),
+        )
         .exists()
     )
     claim_id = cast(ReturnClaim.id, Text)
+    # A withdrawn claim is left out: the dates are then the ones from before it.
     last_closed = (
         select(func.max(OrderHistory.recorded_at))
         .join(
