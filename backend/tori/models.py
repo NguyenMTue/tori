@@ -407,6 +407,10 @@ class Quote(Base):
 class DeliveryLocality(Base):
     __tablename__ = "delivery_localities"
     code: Mapped[str] = mapped_column(Text, primary_key=True)
+    name_vi: Mapped[str | None] = mapped_column(Text)
+    name_en: Mapped[str | None] = mapped_column(Text)
+    active: Mapped[bool] = mapped_column(server_default=text("true"))
+    revision: Mapped[int] = mapped_column(server_default="1")
 
 
 class DeliveryCoverage(Base):
@@ -941,6 +945,7 @@ class ShippingWeightBand(Base):
     max_weight_grams: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     fee_vnd: Mapped[int] = mapped_column(BigInteger)
     revision: Mapped[int] = mapped_column(server_default="1")
+    active: Mapped[bool] = mapped_column(server_default=text("true"))
 
 
 class HardwareFitEvidence(Base):
