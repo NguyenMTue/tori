@@ -522,6 +522,25 @@ test("picks a province, then one of its wards, and quotes that delivery area", a
   await expect(page.getByText("20.000", { exact: false }).first()).toBeVisible();
 });
 
+test("delivers to an area the shop added itself, which has no list of wards", async ({ page }) => {
+  await page.route("**/api/zones", async (route) => {
+    const zones = await (await route.fetch()).json();
+    await route.fulfill({ json: [...zones, { ...zones[0], locality: "new-area", name_vi: "Khu vực mới", name_en: "New area" }] });
+  });
+  await addPickupItem(page);
+  await enterContact(page);
+  await page.getByRole("combobox", { name: "Cách nhận hàng" }).selectOption("delivery");
+  const area = page.getByRole("combobox", { name: "Tỉnh hoặc thành phố" });
+  await area.fill("khu vuc moi");
+  await area.press("Enter");
+  await expect(area).toHaveValue("Khu vực mới");
+  await expect(page.getByRole("combobox", { name: "Phường, xã hoặc đặc khu" })).toHaveCount(0);
+  await page.getByRole("textbox", { name: "Số nhà, tên đường và phường, xã hoặc đặc khu" }).fill("12 Lê Lợi, Phường 1");
+  const quoted = page.waitForRequest((request) => request.method() === "POST" && request.url().endsWith("/api/quotes"));
+  await page.getByRole("button", { name: "Kiểm tra đơn", exact: true }).click();
+  expect((await quoted).postDataJSON()).toMatchObject({ delivery_locality: "new-area", delivery_address: "12 Lê Lợi, Phường 1, Khu vực mới" });
+});
+
 const savedDraft = (page: Page) => page.evaluate(() => sessionStorage.getItem("tori-checkout"));
 
 test("Back, Forward and reload keep the typed details until the order is placed", async ({ page }) => {
