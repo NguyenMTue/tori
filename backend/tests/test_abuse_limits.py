@@ -10,11 +10,21 @@ from httpx2 import Response
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
-from tori.auth import token_hash
+from tori.assistant_budget import prune
+from tori.auth import session_cookie, token_hash
 from tori.checkout import guest_cookie
 from tori.db import database_engine
 from tori.main import app
-from tori.models import Booking, GuestSession, LoginLimit, WorkshopDay
+from tori.models import (
+    Booking,
+    Cart,
+    Checkout,
+    GuestSession,
+    LoginLimit,
+    User,
+    WorkshopDay,
+)
+from tori.models import Session as LoginSession
 from tori.rates import database_time, local_time
 
 pytestmark = pytest.mark.skipif(
@@ -139,8 +149,13 @@ def test_guest_leaves_a_phone_number_or_email_for_the_store(stores: list[int]) -
         assert booked.status_code == 201 and "contact" not in booked.json()
     with visitor(uuid4().hex) as staff:
         staff_login(staff, stores[0])
-        rows = staff.get("/api/admin/workshop/assessments").json()
-        shown = next(row for row in rows if row["id"] == booked.json()["id"])
+        shown, offset = None, 0
+        while shown is None:
+            url = f"/api/admin/workshop/assessments?offset={offset}"
+            page = staff.get(url).json()
+            assert page
+            shown = next((r for r in page if r["id"] == booked.json()["id"]), None)
+            offset += 50
         assert shown["contact"] == "+84 90 123 45 67"
 
 
@@ -232,3 +247,88 @@ def test_guest_keeps_the_assessment_until_the_work_is_done(stores: list[int]) ->
         with Session(database_engine()) as db, db.begin():
             db.get_one(Booking, UUID(booked["id"])).state = "cancelled_by_shop"
         assert "set-cookie" not in client.get(path).headers
+
+
+def rows(db: Session) -> list[int]:
+    return [
+        db.scalars(select(func.count()).select_from(table)).one()
+        for table in (GuestSession, Checkout, Cart)
+    ]
+
+
+def test_looking_at_an_empty_cart_writes_nothing(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    _, sku, _ = checkout_data
+    with Session(database_engine()) as db:
+        before = rows(db)
+    with visitor(uuid4().hex) as client, visitor(uuid4().hex) as member:
+        for _ in range(3):
+            seen = client.get("/api/cart")
+            assert seen.status_code == 200 and "set-cookie" not in seen.headers
+        with Session(database_engine()) as db:
+            assert rows(db) == before
+        cart = seen.json()
+        assert cart["lines"] == [] and cart["services"] == []
+        edit = {"checkout_id": cart["checkout_id"], "revision": cart["revision"]}
+        added = client.put(f"/api/cart/lines/{sku}", json={**edit, "quantity": 1})
+        assert added.status_code == 200, added.text
+        assert added.json()["checkout_id"] != cart["checkout_id"]
+        assert client.get("/api/cart").json()["lines"][0]["sku"] == sku
+        # A second tab still holds the empty cart: it must look again first.
+        stale = client.put(f"/api/cart/lines/{sku}", json={**edit, "quantity": 5})
+        assert stale.status_code == 409 and code(stale) == "cart_changed"
+
+        # The cart follows the guest into the account.
+        with Session(database_engine()) as db, db.begin():
+            token = uuid4().hex
+            user = User(email=f"{token}@example.test", role="customer")
+            db.add(user)
+            db.flush()
+            db.add(
+                LoginSession(
+                    token_hash=token_hash(token),
+                    user_id=user.id,
+                    role="customer",
+                    expires_at=database_time(db) + timedelta(hours=1),
+                )
+            )
+        member.cookies.set(session_cookie, token)
+        empty = member.get("/api/cart").json()
+        assert empty["checkout_id"] == cart["checkout_id"]
+        client.cookies.set(session_cookie, token)
+        merged = client.get("/api/cart").json()
+        assert merged["checkout_id"] == added.json()["checkout_id"]
+        assert member.get("/api/cart").json()["lines"][0]["sku"] == sku
+
+
+def test_daily_purge_removes_empty_carts_of_ended_guests(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    _, sku, _ = checkout_data
+    with visitor(uuid4().hex) as empty, visitor(uuid4().hex) as full:
+        for client in (empty, full):
+            cart = client.get("/api/cart").json()
+            for quantity in (1, 0) if client is empty else (1,):
+                edit = {key: cart[key] for key in ("checkout_id", "revision")}
+                path = f"/api/cart/lines/{sku}"
+                cart = (
+                    client.put(path, json={**edit, "quantity": quantity})
+                    if quantity
+                    else client.delete(path, params=edit)
+                ).json()
+        tokens = [token_hash(item.cookies[guest_cookie]) for item in (empty, full)]
+        with Session(database_engine()) as db, db.begin():
+            guests = select(GuestSession.token_hash).where(
+                GuestSession.token_hash.in_(tokens)
+            )
+            prune(db, date(2000, 1, 1))
+            assert set(db.scalars(guests)) == set(tokens)
+            for guest in db.scalars(
+                select(GuestSession).where(GuestSession.token_hash.in_(tokens))
+            ):
+                guest.expires_at = database_time(db) - timedelta(hours=1)
+            db.flush()
+            prune(db, date(2000, 1, 1))
+            # A cart with goods in it stays, as before.
+            assert list(db.scalars(guests)) == [tokens[1]]

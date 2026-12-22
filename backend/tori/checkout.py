@@ -70,6 +70,7 @@ router = APIRouter()
 guest_cookie = "__Host-tori-guest"
 max_line_quantity = 10
 max_cart_lines = 10
+unwritten_cart = UUID(int=0)
 CashMethod = Literal["cash_pickup", "cash_delivery"]
 PaymentMethod = Literal["card", "no_charge", "cash_pickup", "cash_delivery"]
 
@@ -337,6 +338,7 @@ def active_checkout(
     db: Database,
     *,
     create: bool = True,
+    start: bool = True,
     pay_checkout_id: UUID | None = None,
 ) -> Checkout:
     response.headers["Cache-Control"] = "no-store"
@@ -346,7 +348,7 @@ def active_checkout(
     guest = lock_guest(request, db)
 
     if user is None and guest is None:
-        if not create:
+        if not create or not start:
             raise HTTPException(404, detail={"code": "checkout_not_found"})
         guest = issue_guest(response, db)
 
@@ -420,7 +422,7 @@ def active_checkout(
     if checkout is not None:
         return checkout
 
-    if not create:
+    if not create or not start:
         raise HTTPException(404, detail={"code": "checkout_not_found"})
     db.flush()
     checkout = Checkout(
@@ -449,7 +451,8 @@ def locked_edit_cart(
     db: Database, request: Request, response: Response, expected: CartVersion
 ) -> Cart:
     cart = locked_cart(db, active_checkout(request, response, db))
-    if cart.checkout_id != expected.checkout_id:
+    # Whoever edits the unwritten cart gets a new one, which also starts at revision 1.
+    if expected.checkout_id not in (cart.checkout_id, unwritten_cart):
         raise conflict("cart_changed", revision=cart.revision)
     check_revision(cart, expected.revision)
     return cart
@@ -574,7 +577,13 @@ def goods_view(
 @router.get("/cart")
 def get_cart(request: Request, response: Response, db: Database) -> CartView:
     with db.begin():
-        checkout = active_checkout(request, response, db)
+        try:
+            checkout = active_checkout(request, response, db, start=False)
+        except HTTPException as error:
+            if error.status_code != 404:
+                raise
+            # Most visitors only look: their cart is written with its first item.
+            return cart_view(db, Cart(checkout_id=unwritten_cart, revision=1))
         return cart_view(db, locked_cart(db, checkout))
 
 
