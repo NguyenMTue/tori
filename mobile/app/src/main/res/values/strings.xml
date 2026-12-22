@@ -45,7 +45,7 @@
     <string name="bike_view_ar">See it in your room</string>
     <string name="demo">Demo</string>
     <string name="bike_view_3d">View in 3D</string>
-    <string name="bike_3d_description">3D model of %1$s. Drag to turn it, pinch to zoom.</string>
+    <string name="bike_3d_hint">Drag to turn the bike, pinch to zoom.</string>
     <string name="ar_notice">The room view runs on Google Play Services for AR (ARCore), which is provided by Google and governed by the</string>
     <string name="ar_notice_link">Google Privacy Policy</string>
     <string name="photo_failed">The photo did not load</string>

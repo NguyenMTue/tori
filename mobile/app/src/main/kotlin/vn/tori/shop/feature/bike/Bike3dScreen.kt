@@ -6,11 +6,17 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -22,14 +28,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
@@ -50,25 +58,24 @@ import vn.tori.shop.ui.common.Loading
 @Composable
 fun Bike3dScreen(model: String, name: String, onBack: () -> Unit, onOpenAr: () -> Unit) {
     var attempt by remember { mutableIntStateOf(0) }
-    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         key(attempt) { Model(model, name, onRetry = { attempt++ }, onOpenAr) }
-        BackButton(onBack, Modifier.statusBarsPadding().padding(4.dp))
+        BackButton(onBack, Modifier.wrapContentSize(Alignment.TopStart).statusBarsPadding().padding(4.dp))
     }
 }
 
 @Composable
-private fun Model(model: String, name: String, onRetry: () -> Unit, onOpenAr: () -> Unit) = Box(Modifier.fillMaxSize()) {
+private fun Model(model: String, name: String, onRetry: () -> Unit, onOpenAr: () -> Unit) = Column {
     val engine = rememberEngine()
     val loader = rememberModelLoader(engine)
     val load = rememberModelLoadState(loader, model)
     if (load is ModelLoadState.Failed) {
         LaunchedEffect(load) { Log.w("Tori3d", "Could not load $model", load.error) }
         ErrorWithRetry(LoadError.OFFLINE, onRetry)
-        return@Box
+        return@Column
     }
-    val description = stringResource(R.string.bike_3d_description, name)
-    // See-through over the page, so the bike stands on the shop's own background instead of black.
-    Box(Modifier.fillMaxSize().semantics(mergeDescendants = true) { contentDescription = description }) {
+    // See-through over the stage colour of the web, on which black tyres stay visible in the dark theme too.
+    Box(Modifier.fillMaxWidth().weight(1f).background(MaterialTheme.colorScheme.surfaceVariant), Alignment.Center) {
         SceneView(
             Modifier.fillMaxSize(),
             surfaceType = SurfaceType.TextureSurface,
@@ -78,14 +85,19 @@ private fun Model(model: String, name: String, onRetry: () -> Unit, onOpenAr: ()
         ) {
             if (load is ModelLoadState.Ready) ModelNode(load.instance, scaleToUnits = 1f)
         }
+        if (load is ModelLoadState.Loading) Loading()
     }
-    if (load is ModelLoadState.Loading) Loading(Modifier.align(Alignment.Center))
-    if (arIsPossible()) {
-        Column(
-            Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
+    Column(
+        // At most half the screen, so large text scrolls instead of pushing the bike away.
+        Modifier.fillMaxWidth().heightIn(max = LocalConfiguration.current.screenHeightDp.dp / 2)
+            .verticalScroll(rememberScrollState()).navigationBarsPadding().padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        // Written out, because TalkBack cannot read a name on the 3D surface itself.
+        Text(name, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+        Text(stringResource(R.string.bike_3d_hint), style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+        if (arIsPossible()) {
             Button(onOpenAr) { Text(stringResource(R.string.bike_view_ar)) }
             ArNotice()
         }

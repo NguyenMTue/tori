@@ -37,7 +37,7 @@ fun chooseVariant(variants: List<Variant>, current: Variant, key: String, value:
 /** What a visitor sees first: something in stock, in a colour that has a photo. */
 fun firstVariant(bike: BikeDetail): Variant? {
     val inStock = bike.variants.filter { it.available > 0 }
-    val pictured = makerPhotos(bike).mapNotNull { it.colour }
+    val pictured = cataloguePhotos(bike).mapNotNull { it.colour }
     return inStock.find { it.options["finish"] in pictured } ?: inStock.firstOrNull() ?: bike.variants.firstOrNull()
 }
 
@@ -51,26 +51,21 @@ fun questionName(question: Question, vi: Boolean) = when {
 
 data class Photo(val url: String, val colour: String?)
 
-/** Our own photos of this colour, or else the maker's with the chosen colour first. */
+/** The reviewed photos of this colour, or else the catalogue's with the chosen colour first. */
 fun photos(bike: BikeDetail, variant: Variant?): List<Photo> {
     variant?.media?.let { media -> return (listOf(media.posterPath) + media.anglePaths).map { Photo(it, null) } }
     val finish = variant?.options?.get("finish")
-    return makerPhotos(bike).sortedBy { it.colour == null || it.colour != finish }.distinctBy { photoName(it.url) }
+    return cataloguePhotos(bike).sortedBy { it.colour == null || it.colour != finish }.distinctBy { it.url }
 }
 
-private fun makerPhotos(bike: BikeDetail) = (bike.provenance["photos"] as? JsonArray).orEmpty().mapNotNull { item ->
+/** Only files on the shop's own server, as on the web. */
+private fun cataloguePhotos(bike: BikeDetail) = (bike.provenance["photos"] as? JsonArray).orEmpty().mapNotNull { item ->
     val photo = item as? JsonObject
-    val url = photo.text("url")?.takeIf { it.startsWith("https://") } ?: return@mapNotNull null
-    Photo(url.replace(".386.513.", ".1280.1280."), photo.text("color"))
+    val url = photo.text("url")?.takeIf { it.startsWith("/photos/") } ?: return@mapNotNull null
+    Photo(url, photo.text("color"))
 }
 
 fun isConverted(bike: BikeDetail) =
     ((bike.provenance["price"] as? JsonObject)?.get("converted") as? JsonPrimitive)?.booleanOrNull == true
 
 private fun JsonObject?.text(key: String) = (this?.get(key) as? JsonPrimitive)?.takeIf { it.isString }?.content
-
-/** The name of a photo without its size and upload marks: the catalogue lists one photo in several sizes. */
-private fun photoName(url: String) = url.substringBefore('?').substringAfterLast('/')
-    .replaceFirst(Regex("""_(master|grande)(?=\.)"""), "")
-    .replace(Regex("""_[0-9a-f]{32}"""), "")
-    .replaceFirst(Regex("""__\d+\.\d+[\d.]*(?=\.jpg)"""), "")

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The AR library's own texts, which it has in English and French only. Compare the names when it is updated. -->
-<resources>
+<!-- The AR library's own texts, which it has in English and French only. Lint does not see the defaults there. Compare the names when it is updated. -->
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="ExtraTranslation">
     <string name="sceneview_arcore_check_failed_body">Chưa kiểm tra được Google Play Services for AR. Kiểm tra kết nối rồi thử lại.</string>
     <string name="sceneview_arcore_check_failed_title">Chưa kiểm tra được AR</string>
     <string name="sceneview_arcore_install">Cài đặt</string>

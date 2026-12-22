@@ -79,16 +79,16 @@ class BikeTest {
     }
 
     @Test
-    fun `the chosen colour's photo comes first, and one photo in two sizes shows once`() {
+    fun `the chosen colour's photo comes first, and only the shop's own files show, each once`() {
         val photos = json(
-            """{"photos":[{"url":"https://m.example/a_master.jpg?v=1","color":"Red"},{"url":"https://m.example/a_grande.jpg","color":"Red"},
-                {"url":"http://m.example/plain.jpg"},{"url":"https://m.example/b.jpg","color":"Blue"},{"wrong":1}]}""",
+            """{"photos":[{"url":"/photos/a.webp","color":"Red"},{"url":"/photos/a.webp"},{"url":"https://m.example/c.jpg"},
+                {"url":"/photos/b.webp","color":"Blue"},{"wrong":1}]}""",
         )
         val red = variant("Red", "S", 0)
         val blue = variant("Blue", "S", 1)
         val bike = bike(red, blue, provenance = photos)
         assertEquals(blue, firstVariant(bike))
-        assertEquals(listOf("https://m.example/b.jpg", "https://m.example/a_master.jpg?v=1"), photos(bike, blue).map { it.url })
+        assertEquals(listOf("/photos/b.webp", "/photos/a.webp"), photos(bike, blue).map { it.url })
         val own = variant("Red", "M", 1, Media("/pilot/city.webp", listOf("/pilot/city-side.webp")))
         assertEquals(listOf("/pilot/city.webp", "/pilot/city-side.webp"), photos(bike, own).map { it.url })
     }
