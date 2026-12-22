@@ -24,6 +24,7 @@ from tori.fit_withdrawal import router as fit_withdrawal_router
 from tori.fulfilment import router as fulfilment_router
 from tori.handover import router as handover_router
 from tori.hardware_fit import router as hardware_fit_router
+from tori.journal import router as journal_router
 from tori.order_access import router as order_access_router
 from tori.orders import router as orders_router
 from tori.payments import router as payments_router
@@ -77,6 +78,7 @@ app.include_router(assistant_router, prefix="/api")
 app.include_router(support_router, prefix="/api")
 app.include_router(reviews_router, prefix="/api")
 app.include_router(handover_router, prefix="/api")
+app.include_router(journal_router, prefix="/api")
 
 
 @app.middleware("http")
@@ -98,6 +100,8 @@ async def private_response(
             "/api/recommendations",
             "/api/support",
             "/api/admin/reviews/",
+            "/api/admin/journal",
+            "/api/journal",
         )
     ):
         response.headers["Cache-Control"] = "no-store"
@@ -114,6 +118,7 @@ async def validation_error(request: Request, error: RequestValidationError) -> R
             "/api/order-claims",
             "/api/chat",
             "/api/support",
+            "/api/admin/journal",
         )
     ):
         return JSONResponse(
