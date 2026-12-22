@@ -66,6 +66,16 @@ Actually fitted accessories with frozen fitted-return terms remain ineligible
 for voluntary returns after clearance and collection. Faulty, wrong and wrongly
 fitted goods remain eligible for claims and refunds.
 
+## Local account mail
+
+Account signup, password reset, guest order recovery and order claiming queue
+email in the database outbox. The account integration tests drain it via
+`deliver_mail(engine, FakeMailtrap())` and read the fake adapter's in-memory
+messages. This adapter does not contact Mailtrap or expose an inbox endpoint.
+Configure `APP_ORIGIN` to the exact first-party storefront origin used for both
+email links and mutation checks. Link tokens live in the URL fragment and must
+be submitted explicitly before they can be used.
+
 ## Browser tests
 
 With Docker, Python 3.12 and uv available, run this from `frontend/` after

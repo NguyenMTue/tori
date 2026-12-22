@@ -36,6 +36,15 @@ export DATABASE_URL="$TORI_E2E_DATABASE_URL"
 export TORI_REFRESH_RATES=0
 uv run --locked alembic upgrade head
 uv run --locked python -m tori.demo
-uv run --locked uvicorn tori.main:app --host 127.0.0.1 --port 18080 &
+uv run --locked python -m tori.real_catalogue ../frontend/e2e/gear-fixture.json
+uv run --locked python - <<'PY'
+from pathlib import Path
+
+from tori.db import database_engine
+
+with database_engine().begin() as connection:
+    connection.exec_driver_sql(Path("../frontend/e2e/checkout-fixture.sql").read_text())
+PY
+uv run --locked python -m uvicorn local-api:app --app-dir ../frontend/e2e --host 127.0.0.1 --port "${TORI_E2E_API_PORT:-18080}" &
 api_pid=$!
 wait "$api_pid"

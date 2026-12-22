@@ -1,0 +1,357 @@
+from collections.abc import Iterator
+from dataclasses import dataclass
+from datetime import date, datetime, time, timedelta
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from tori.auth import require_origin, token_hash
+from tori.checkout import lock_login_user
+from tori.db import Database
+from tori.models import (
+    OrderAccessGrant,
+    SupportHours,
+    SupportMessage,
+    SupportThread,
+    User,
+)
+from tori.order_access import grant_cookie
+from tori.rates import database_time, local_time
+
+router = APIRouter(prefix="/support")
+mutation = [Depends(require_origin)]
+
+
+class Send(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    client_id: UUID
+    body: str = Field(min_length=1, max_length=2000, pattern=r"^[^\x00]+$")
+
+
+class Start(Send):
+    order_id: UUID | None = None
+
+
+class Thread(BaseModel):
+    position: int | None = None
+    id: UUID
+    created_at: datetime
+    assigned: bool
+    closed: bool
+
+
+class Inbox(BaseModel):
+    open: bool
+    next_open: datetime | None
+    role: str
+    order_id: UUID | None
+    threads: list[Thread]
+
+
+class Message(BaseModel):
+    seq: int
+    staff: bool
+    body: str
+    sent_at: datetime
+
+
+class History(BaseModel):
+    thread: Thread
+    messages: list[Message]
+
+
+@dataclass
+class Actor:
+    id: UUID
+    role: str
+
+    @property
+    def operator(self) -> bool:
+        return self.role in ("staff", "admin")
+
+    def owns(self, thread: SupportThread) -> bool:
+        return self.id == (
+            thread.order_id if self.role == "guest" else thread.customer_id
+        )
+
+
+def actor(request: Request, db: Database) -> Actor:
+    user = lock_login_user(request, db)
+    if user:
+        return Actor(user.id, user.role)
+    token = request.cookies.get(grant_cookie)
+    if token:
+        grant = db.scalar(
+            select(OrderAccessGrant)
+            .where(OrderAccessGrant.token_hash == token_hash(token))
+            .with_for_update()
+        )
+        if grant and grant.expires_at > database_time(db):
+            return Actor(grant.order_id, "guest")
+    raise HTTPException(401, "session_required")
+
+
+Principal = Annotated[Actor, Depends(actor)]
+
+
+def assigned(db: Session, thread: SupportThread) -> UUID | None:
+    if thread.claimant_id:
+        user = db.get(User, thread.claimant_id)
+        if user and user.active and user.role in ("admin", "staff"):
+            return user.id
+    return None
+
+
+def view(db: Session, thread: SupportThread) -> Thread:
+    return Thread(
+        id=thread.id,
+        created_at=thread.created_at,
+        assigned=assigned(db, thread) is not None,
+        closed=thread.closed,
+    )
+
+
+def locked(db: Session, thread_id: UUID) -> SupportThread:
+    thread = db.get(
+        SupportThread, thread_id, with_for_update=True, populate_existing=True
+    )
+    if not thread:
+        raise HTTPException(404, "thread_missing")
+    return thread
+
+
+def participant(db: Session, thread_id: UUID, person: Actor) -> SupportThread:
+    thread = locked(db, thread_id)
+    if not (
+        person.operator
+        and assigned(db, thread) == person.id
+        or not person.operator
+        and person.owns(thread)
+    ):
+        raise HTTPException(404, "thread_missing")
+    return thread
+
+
+def require_bot_allowed(db: Session, customer_id: UUID, thread_id: UUID) -> None:
+    """Check before generating a linked reply in the same transaction."""
+    thread = participant(db, thread_id, Actor(customer_id, "customer"))
+    if thread.closed or assigned(db, thread):
+        raise HTTPException(409, "bot_paused")
+
+
+@router.get("/threads")
+def inbox(person: Principal, db: Database) -> Inbox:
+    query = select(SupportThread).order_by(SupportThread.created_at, SupportThread.id)
+    if person.operator:
+        query = query.where(~SupportThread.closed)
+    elif person.role == "guest":
+        query = query.where(SupportThread.order_id == person.id)
+    else:
+        query = query.where(SupportThread.customer_id == person.id)
+    waiting = (
+        select(SupportThread.id)
+        .outerjoin(User, User.id == SupportThread.claimant_id)
+        .where(
+            ~SupportThread.closed,
+            (User.id.is_(None)) | (~User.active) | (User.role == "customer"),
+        )
+        .order_by(SupportThread.created_at, SupportThread.id)
+    )
+    positions = {key: i for i, key in enumerate(db.scalars(waiting), 1)}
+    items = []
+    for row in db.scalars(query):
+        if person.operator and row.id not in positions and row.claimant_id != person.id:
+            continue
+        item = view(db, row)
+        item.position = positions.get(row.id)
+        items.append(item)
+    opened, upcoming = availability(
+        schedule(db), database_time(db).astimezone(local_time)
+    )
+    return Inbox(
+        role=person.role,
+        order_id=person.id if person.role == "guest" else None,
+        threads=items,
+        open=opened,
+        next_open=upcoming,
+    )
+
+
+def append(db: Session, thread: SupportThread, person: Actor, data: Send) -> Thread:
+    prior = db.scalar(
+        select(SupportMessage).where(
+            SupportMessage.thread_id == thread.id,
+            SupportMessage.sender_id == person.id,
+            SupportMessage.client_id == data.client_id,
+        )
+    )
+    if prior:
+        if prior.body != data.body:
+            raise HTTPException(409, "message_changed")
+    else:
+        if thread.closed:
+            raise HTTPException(409, "thread_closed")
+        last = db.scalar(
+            select(func.max(SupportMessage.seq)).where(
+                SupportMessage.thread_id == thread.id
+            )
+        )
+        db.add(
+            SupportMessage(
+                thread_id=thread.id,
+                seq=(last or 0) + 1,
+                sender_id=person.id,
+                staff=person.operator,
+                client_id=data.client_id,
+                body=data.body,
+            )
+        )
+    result = view(db, thread)
+    db.commit()
+    return result
+
+
+@router.post("/threads", dependencies=mutation)
+def start(person: Principal, data: Start, db: Database) -> Thread:
+    order = person.id if person.role == "guest" else None
+    if person.operator or data.order_id != order:
+        raise HTTPException(403, "customer_required")
+    customer = None if order else person.id
+    # The owner or grant is locked. Different grants for one order can race.
+    if order:
+        db.execute(select(func.pg_advisory_xact_lock(15022, func.hashtext(str(order)))))
+    thread = db.scalar(
+        select(SupportThread)
+        .filter_by(customer_id=customer, order_id=order, first_id=data.client_id)
+        .with_for_update()
+    )
+    if not thread:
+        thread = SupportThread(
+            customer_id=customer, order_id=order, first_id=data.client_id
+        )
+        db.add(thread)
+        db.flush()
+    return append(db, thread, person, data)
+
+
+@router.get("/threads/{thread_id}/messages")
+def messages(
+    thread_id: UUID,
+    person: Principal,
+    db: Database,
+    after: int = Query(0, ge=0, le=2147483647),
+) -> History:
+    thread = participant(db, thread_id, person)
+    rows = db.scalars(
+        select(SupportMessage)
+        .where(SupportMessage.thread_id == thread_id, SupportMessage.seq > after)
+        .order_by(SupportMessage.seq)
+        .limit(100)
+    )
+    return History(
+        thread=view(db, thread),
+        messages=[Message.model_validate(row, from_attributes=True) for row in rows],
+    )
+
+
+@router.post("/threads/{thread_id}/messages", dependencies=mutation)
+def send(thread_id: UUID, person: Principal, data: Send, db: Database) -> Thread:
+    return append(db, participant(db, thread_id, person), person, data)
+
+
+@router.post("/threads/{thread_id}/close", dependencies=mutation)
+def close(thread_id: UUID, person: Principal, db: Database) -> Thread:
+    thread = participant(db, thread_id, person)
+    thread.closed = True
+    result = view(db, thread)
+    db.commit()
+    return result
+
+
+@router.post("/threads/{thread_id}/claim", dependencies=mutation)
+def claim(thread_id: UUID, person: Principal, db: Database) -> Thread:
+    if not person.operator:
+        raise HTTPException(403, "staff_required")
+    thread = locked(db, thread_id)
+    if thread.closed or assigned(db, thread) not in (None, person.id):
+        raise HTTPException(409, "unavailable")
+    thread.claimant_id = person.id
+    result = view(db, thread)
+    db.commit()
+    return result
+
+
+Clock = Annotated[str, Field(pattern=r"^([01][0-9]|2[0-3]):[0-5][0-9]$")]
+
+
+class Shift(BaseModel, extra="forbid"):
+    start: Clock
+    end: Clock
+
+    @model_validator(mode="after")
+    def ordered(self) -> "Shift":
+        if self.start >= self.end:
+            raise ValueError("Invalid interval")
+        return self
+
+
+class Hours(BaseModel, extra="forbid"):
+    revision: int = Field(ge=0)
+    week: list[Shift | None] = Field(min_length=7, max_length=7)
+    holidays: dict[date, Shift | None]
+
+
+def schedule(db: Session) -> Hours:
+    row = db.get(SupportHours, 1)
+    if not row:
+        return Hours(revision=0, week=[None] * 7, holidays={})
+    return Hours.model_validate({"revision": row.revision, **row.schedule})
+
+
+def availability(hours: Hours, now: datetime) -> tuple[bool, datetime | None]:
+    today = now.date()
+    days: Iterator[date]
+    if any(hours.week):
+        # Each override can displace at most one weekly opening.
+        days = (today + timedelta(days=i) for i in range(8 + 7 * len(hours.holidays)))
+    else:
+        days = iter(sorted(d for d in hours.holidays if d >= today))
+    for day in days:
+        shift = hours.holidays.get(day, hours.week[day.weekday()])
+        if shift:
+            start = datetime.combine(day, time.fromisoformat(shift.start), local_time)
+            if start > now:
+                return False, start
+            if now < datetime.combine(day, time.fromisoformat(shift.end), local_time):
+                return True, None
+    return False, None
+
+
+@router.get("/hours")
+def read_hours(person: Principal, db: Database) -> Hours:
+    if person.role != "admin":
+        raise HTTPException(403, "admin_required")
+    return schedule(db)
+
+
+@router.put("/hours", dependencies=mutation)
+def edit_hours(data: Hours, person: Principal, db: Database) -> Hours:
+    if person.role != "admin":
+        raise HTTPException(403, "admin_required")
+    db.execute(select(func.pg_advisory_xact_lock(15022, 0)))
+    if schedule(db).revision != data.revision:
+        raise HTTPException(409, "hours_changed")
+    data.revision += 1
+    db.merge(
+        SupportHours(
+            id=1,
+            revision=data.revision,
+            schedule=data.model_dump(mode="json", exclude={"revision"}),
+        )
+    )
+    db.commit()
+    return data

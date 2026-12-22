@@ -1,0 +1,342 @@
+from datetime import date, datetime, time, timedelta
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, HTTPException, Query, Request, Response
+from pydantic import BaseModel
+from sqlalchemy import or_, select
+from sqlalchemy.sql.elements import ColumnElement
+
+from tori.db import Database
+from tori.fulfilment import (
+    BookingView,
+    ShipmentView,
+    TransferView,
+    require_store,
+    staff_user,
+)
+from tori.handover import DeskBike, desk_bike, last_event_id
+from tori.models import (
+    Appointment,
+    Booking,
+    Order,
+    OrderLine,
+    OrderUnit,
+    PickupSlot,
+    ReturnClaim,
+    Shipment,
+    Transfer,
+    WorkshopDay,
+)
+from tori.rates import local_time
+from tori.workshop import capacity_states
+
+router = APIRouter(prefix="/admin")
+
+
+class DeskOrderSummary(BaseModel):
+    id: UUID
+    state: str
+
+
+class DeskUnit(BaseModel):
+    last_event_id: int
+    owned_bike: DeskBike | None
+    id: UUID
+    name: str
+    sku: str
+    size: str | None
+    finish: str | None
+    disposition: str
+    shipment_id: UUID | None
+    transfer_id: UUID | None
+    pickup_store_id: int | None
+
+
+class DeskPickup(BookingView):
+    store_id: int
+    day: date
+    starts_at: datetime
+
+
+class DeskReturn(BaseModel):
+    id: UUID
+    unit_id: UUID
+    status: str
+    reason: str
+    condition: str | None
+    verified_issue: str | None
+    inspection_reason: str | None
+
+
+class DeskOrder(DeskOrderSummary):
+    operator_store_id: int | None
+    shipments: list[ShipmentView]
+    transfers: list[TransferView]
+    units: list[DeskUnit]
+    pickup: DeskPickup | None
+    returns: list[DeskReturn]
+
+
+def shipment_scope(store_id: int) -> ColumnElement[bool]:
+    return Shipment.store_id == store_id
+
+
+def transfer_scope(store_id: int) -> ColumnElement[bool]:
+    return or_(
+        Transfer.source_store_id == store_id, Transfer.destination_store_id == store_id
+    )
+
+
+def unit_scope(store_id: int) -> ColumnElement[bool]:
+    return or_(
+        OrderUnit.shipment_id.in_(select(Shipment.id).where(shipment_scope(store_id))),
+        OrderUnit.pickup_store_id == store_id,
+        OrderUnit.transfer_id.in_(select(Transfer.id).where(transfer_scope(store_id))),
+    )
+
+
+def order_scope(store_id: int) -> ColumnElement[bool]:
+    return or_(
+        Order.id.in_(
+            select(OrderLine.order_id)
+            .join(OrderUnit, OrderUnit.line_id == OrderLine.id)
+            .where(unit_scope(store_id))
+        ),
+        Order.id.in_(select(Booking.order_id).where(Booking.store_id == store_id)),
+    )
+
+
+@router.get("/orders")
+def orders(
+    request: Request,
+    response: Response,
+    db: Database,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=100)] = 25,
+) -> list[DeskOrderSummary]:
+    response.headers["Cache-Control"] = "no-store"
+    with db.begin():
+        actor = staff_user(request, db)
+        query = select(Order.id, Order.state)
+        if actor.store_id is not None:
+            query = query.where(order_scope(actor.store_id))
+        return [
+            DeskOrderSummary(id=order_id, state=state)
+            for order_id, state in db.execute(
+                query.order_by(Order.deadline.desc(), Order.id)
+                .offset(offset)
+                .limit(limit)
+            )
+        ]
+
+
+@router.get("/orders/{order_id}")
+def order_detail(
+    order_id: UUID, request: Request, response: Response, db: Database
+) -> DeskOrder:
+    response.headers["Cache-Control"] = "no-store"
+    with db.begin():
+        actor = staff_user(request, db)
+        store_id = actor.store_id
+        query = select(Order).where(Order.id == order_id)
+        if store_id is not None:
+            query = query.where(order_scope(store_id))
+        order = db.scalar(query.with_for_update())
+        if order is None:
+            raise HTTPException(404, detail={"code": "order_not_found"})
+        shipments = select(Shipment).where(Shipment.order_id == order_id)
+        transfers = select(Transfer).where(Transfer.order_id == order_id)
+        units = (
+            select(OrderUnit, OrderLine)
+            .join(OrderLine, OrderUnit.line_id == OrderLine.id)
+            .where(OrderLine.order_id == order_id)
+        )
+        pickup = (
+            select(Appointment, PickupSlot)
+            .join(PickupSlot, Appointment.slot_id == PickupSlot.id)
+            .where(Appointment.order_id == order_id)
+        )
+        claims = (
+            select(ReturnClaim)
+            .join(OrderUnit, ReturnClaim.unit_id == OrderUnit.id)
+            .where(ReturnClaim.order_id == order_id)
+        )
+        if store_id is not None:
+            shipments = shipments.where(shipment_scope(store_id))
+            transfers = transfers.where(transfer_scope(store_id))
+            units = units.where(unit_scope(store_id))
+            pickup = pickup.where(PickupSlot.store_id == store_id)
+            claims = claims.where(
+                or_(
+                    OrderUnit.pickup_store_id == store_id,
+                    OrderUnit.shipment_id.in_(
+                        select(Shipment.id).where(shipment_scope(store_id))
+                    ),
+                )
+            )
+        appointment = db.execute(pickup).one_or_none()
+        return DeskOrder(
+            id=order.id,
+            state=order.state,
+            operator_store_id=store_id,
+            shipments=[
+                ShipmentView.model_validate(row)
+                for row in db.scalars(shipments.order_by(Shipment.id))
+            ],
+            transfers=[
+                TransferView.model_validate(row)
+                for row in db.scalars(transfers.order_by(Transfer.id))
+            ],
+            units=[
+                DeskUnit(
+                    last_event_id=last_event_id(db, unit.id),
+                    owned_bike=desk_bike(db, order, unit, line, store_id),
+                    id=unit.id,
+                    name=line.name,
+                    sku=line.sku,
+                    size=line.size,
+                    finish=line.finish,
+                    disposition=unit.disposition,
+                    shipment_id=unit.shipment_id,
+                    transfer_id=unit.transfer_id,
+                    pickup_store_id=unit.pickup_store_id,
+                )
+                for unit, line in db.execute(
+                    units.order_by(OrderLine.id, OrderUnit.ordinal)
+                )
+            ],
+            pickup=(
+                DeskPickup(
+                    store_id=appointment[1].store_id,
+                    slot_id=appointment[1].id,
+                    day=appointment[1].starts_at.astimezone(local_time).date(),
+                    starts_at=appointment[1].starts_at,
+                    state=appointment[0].state,
+                )
+                if appointment
+                else None
+            ),
+            returns=[
+                DeskReturn(
+                    id=claim.id,
+                    unit_id=claim.unit_id,
+                    status=claim.status,
+                    reason=claim.reason,
+                    condition=claim.condition,
+                    verified_issue=claim.verified_issue,
+                    inspection_reason=claim.inspection_reason,
+                )
+                for claim in db.scalars(
+                    claims.order_by(ReturnClaim.requested_at, ReturnClaim.id)
+                )
+            ],
+        )
+
+
+class DeskAppointment(BaseModel):
+    order_id: UUID
+    state: str
+
+
+class DeskSlot(BaseModel):
+    id: int
+    starts_at: datetime
+    ends_at: datetime
+    capacity: int
+    closed: bool
+    revision: int
+    appointments: list[DeskAppointment]
+
+
+@router.get("/pickup-calendar/{store_id}/{day}")
+def pickup_calendar(
+    store_id: int, day: date, request: Request, response: Response, db: Database
+) -> list[DeskSlot]:
+    response.headers["Cache-Control"] = "no-store"
+    with db.begin():
+        require_store(staff_user(request, db), store_id)
+        start = datetime.combine(day, time.min, local_time)
+        slots = list(
+            db.scalars(
+                select(PickupSlot)
+                .where(
+                    PickupSlot.store_id == store_id,
+                    PickupSlot.starts_at >= start,
+                    PickupSlot.starts_at < start + timedelta(days=1),
+                )
+                .order_by(PickupSlot.starts_at, PickupSlot.id)
+            )
+        )
+        appointments: dict[int, list[DeskAppointment]] = {slot.id: [] for slot in slots}
+        for appointment in db.scalars(
+            select(Appointment)
+            .where(Appointment.slot_id.in_(appointments))
+            .order_by(Appointment.order_id)
+        ):
+            appointments[appointment.slot_id].append(
+                DeskAppointment(order_id=appointment.order_id, state=appointment.state)
+            )
+        return [
+            DeskSlot(
+                id=slot.id,
+                starts_at=slot.starts_at,
+                ends_at=slot.ends_at,
+                capacity=slot.capacity,
+                closed=slot.closed,
+                revision=slot.revision,
+                appointments=appointments[slot.id],
+            )
+            for slot in slots
+        ]
+
+
+class DeskBooking(BaseModel):
+    id: UUID
+    order_id: UUID | None
+    name: str
+    starts_at: datetime
+    ends_at: datetime
+    state: str
+    revision: int
+
+
+class DeskWorkshop(BaseModel):
+    revision: int
+    intervals: list[list[int]]
+    bookings: list[DeskBooking]
+
+
+@router.get("/workshop-calendar/{store_id}/{day}")
+def workshop_calendar(
+    store_id: int, day: date, request: Request, response: Response, db: Database
+) -> DeskWorkshop:
+    response.headers["Cache-Control"] = "no-store"
+    with db.begin():
+        require_store(staff_user(request, db), store_id)
+        calendar = db.get(WorkshopDay, (store_id, day))
+        bookings = db.scalars(
+            select(Booking)
+            .where(
+                Booking.store_id == store_id,
+                Booking.day == day,
+                Booking.state.in_(capacity_states),
+            )
+            .order_by(Booking.starts_at, Booking.id)
+        )
+        return DeskWorkshop(
+            revision=calendar.revision if calendar else 0,
+            intervals=calendar.intervals if calendar else [],
+            bookings=[
+                DeskBooking(
+                    id=row.id,
+                    order_id=row.order_id,
+                    name=row.name,
+                    starts_at=row.starts_at,
+                    ends_at=row.ends_at,
+                    state=row.state,
+                    revision=row.revision,
+                )
+                for row in bookings
+            ],
+        )

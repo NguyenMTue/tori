@@ -7,6 +7,16 @@ test.beforeEach(async ({ page, baseURL }) => {
   });
 });
 
+test("labels converted cart prices as estimates before checkout", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("tori-locale", "en"));
+  await page.route("**/api/cart", (route) => route.fulfill({ json: {
+    checkout_id: "fixture", revision: 2, services: [], usd_rate: { source: "Fixture", effective_on: "2026-12-20" },
+    lines: [{ sku: "item", quantity: 1, name_en: "Helmet", unit_vnd: 250000, unit_usd_minor: 1000, options: {}, stock: [{ store_id: 1, available: 1 }] }],
+  } }));
+  await page.goto("/cart");
+  await expect(page.getByText(/USD prices are estimates.*Fixture.*2026-12-20/)).toBeVisible();
+});
+
 test("finds a bike from home, filters the catalogue and compares two bikes", async ({ page, isMobile }) => {
   await page.goto("/");
   if (isMobile) {
@@ -174,7 +184,7 @@ const publicPageGroups = {
   ],
   "parts, workshop and stores": [
     ["/parts-tools", "Phụ tùng & dụng cụ"],
-    ["/workshop", "Xưởng"],
+    ["/workshop", "Xưởng xe"],
     ["/stores", "Cửa hàng"],
   ],
 };
@@ -254,11 +264,10 @@ for (const theme of ["light", "dark"] as const) {
     await mainView.focus();
     await page.keyboard.press("Space");
     await expect(mainView).toHaveAttribute("aria-pressed", "true");
-    const buy = page.getByRole("button", { name: "Mua xe" });
+    const buy = page.getByRole("button", { name: "Thêm vào giỏ", exact: true });
     await buy.focus();
     await page.keyboard.press("Enter");
-    await expect(buy).toHaveAttribute("aria-expanded", "true");
-    await expect(page.getByText("Tính năng mua trực tuyến chưa mở.")).toBeVisible();
+    await expect(page.getByText("Đã thêm vào giỏ hàng.")).toBeVisible();
     await expect(page.getByRole("img", { name: "Gió Sớm" })).toBeVisible();
   });
 }

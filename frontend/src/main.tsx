@@ -1,17 +1,30 @@
 import { Menu } from "@base-ui/react/menu";
-import { StrictMode, useCallback, useEffect, useId, useState } from "react";
+import { StrictMode, useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Link, Route, Routes, useMatch, useLocation, useParams, useSearchParams } from "react-router";
 
 import { formatPrice, getBike, getBikes } from "./api";
-import type { BikeCard, BikeDetail, Currency, Locale, UsdRate } from "./api";
-import { pilotMedia, Poster, Viewer } from "./media";
+import type { BikeCard, BikeDetail, Currency, Locale } from "./api";
+import { RateCredit } from "./rate-credit";
+import { pilotMedia, Poster } from "./media";
 import { FitFinder } from "./fit";
 import { Admin } from "./admin";
+import { Account } from "./account";
+import { Assistant } from "./assistant";
+import { Support } from "./support";
+import { ProductReviews } from "./reviews";
+import { Bikes, PartViewer } from "./handover";
 import { BirdControls } from "./bird-controls";
 import { BrandLink } from "./bird-mark";
 import { SiteFooter } from "./site-footer";
-import { ComingSoon, ShopMenu, comingSoon, entries } from "./shop-menu";
+import { Workshop, WorkshopBooking } from "./workshop";
+import { ShopMenu, entries, gearEntries } from "./shop-menu";
+import { GearCatalogue, GearPage } from "./gear";
+import { AddToCart, CartPage, CartProvider, CartTray } from "./cart";
+import { CheckoutPage } from "./checkout";
+import { cardConfirmation } from "./card-confirmation";
+import { CustomerOrder } from "./customer-order";
+import { Stores } from "./stores";
 import { useTheme } from "./use-theme";
 import { RideBench } from "./ride-bench";
 import { Button } from "./components/ui/button";
@@ -63,13 +76,6 @@ function shopPrice(vnd: number | null, usd: number | null, { locale, currency }:
   if (vnd == null) return locale === "vi" ? "Giá chưa xác minh" : "Price unverified";
   const value = currency === "VND" ? vnd : usd;
   return value == null ? messages[locale].usdUnavailable : formatPrice(value, locale, currency);
-}
-
-function RateCredit({ rate }: { rate?: UsdRate | null }) {
-  if (!rate) return null;
-  return <p><small>{rate.source === "ExchangeRate-API"
-    ? <a href="https://www.exchangerate-api.com">Rates By Exchange Rate API</a>
-    : rate.source} · <time dateTime={rate.effective_on}>{rate.effective_on}</time></small></p>;
 }
 
 const categories = {
@@ -158,7 +164,7 @@ function Catalogue({ locale, currency }: Display) {
       : result.data.length ? <ul className="cards catalogue">
         {result.data.map((bike) => <CatalogueBike key={bike.slug} bike={bike} locale={locale} currency={currency} />)}
       </ul> : <p>{copy.empty}</p>}
-    {currency === "USD" && result.status === "ready" && <RateCredit rate={result.data[0]?.usd_rate} />}
+    {currency === "USD" && result.status === "ready" && <RateCredit locale={locale} rate={result.data[0]?.usd_rate} />}
     <FitPrompt locale={locale}>{vi ? "Bạn cần giúp chọn cỡ xe?" : "Need help choosing which size to filter for?"}</FitPrompt>
   </>;
 }
@@ -171,8 +177,6 @@ function BikePage({ locale, currency }: Display) {
   const vi = locale === "vi";
   const result = useResource(useCallback((signal) => getBike(slug, locale, signal), [slug, locale]));
   const [sku, setSku] = useState("");
-  const [purchaseSku, setPurchaseSku] = useState("");
-  const purchaseNote = useId();
   const { state } = useLocation();
   const angle = state?.angle === 1 ? 1 : 0;
   const pilot = pilotMedia(slug);
@@ -188,14 +192,14 @@ function BikePage({ locale, currency }: Display) {
   return <>
     <Link className="back-link" to="/bikes">← {copy.bikes}</Link>
     <article className="detail">
-      <Viewer key={media?.id ?? variant?.sku ?? bike.slug} media={media} name={bike.name} locale={locale} initialAngle={angle} transitionName={pilot ? transitionName(slug) : undefined} />
+      <PartViewer key={`${variant?.sku ?? bike.slug}:${media?.id ?? "pilot"}`} path={variant ? `/products/${encodeURIComponent(bike.slug)}/parts?sku=${encodeURIComponent(variant.sku)}` : null} media={media} name={bike.name} locale={locale} initialAngle={angle} transitionName={pilot ? transitionName(slug) : undefined} />
       <div className="buy-panel">
         <div className="eyebrow">{categoryName(bike.category, locale)}{bike.demo && ` · ${copy.demo}`}</div>
         <h1>{bike.name}</h1>
         <p>{bike.description}</p>
         {variant && <>
           <p className="price">{shopPrice(variant.price_vnd, variant.price_usd_minor, { locale, currency })}</p>
-          {currency === "USD" && <RateCredit rate={bike.usd_rate} />}
+          {currency === "USD" && <RateCredit locale={locale} rate={bike.usd_rate} />}
           <fieldset className="variants">
             <legend>{vi ? "Cỡ và màu" : "Size and finish"}</legend>
             <div className="toolbar">{bike.variants.map((choice) => <Button variant="outline" key={choice.sku}
@@ -204,19 +208,13 @@ function BikePage({ locale, currency }: Display) {
             </Button>)}</div>
           </fieldset>
           <p role="status">{copy.stock(variant.available)}</p>
-          {variant.purchasable && <div className="purchase">
-            <Button className="w-full" aria-expanded={purchaseSku === variant.sku} aria-controls={purchaseNote}
-              onClick={() => setPurchaseSku(purchaseSku === variant.sku ? "" : variant.sku)}>
-              {vi ? "Mua xe" : "Buy bike"}
-            </Button>
-            <p id={purchaseNote} hidden={purchaseSku !== variant.sku}>
-              {vi ? "Tính năng mua trực tuyến chưa mở." : "Online purchasing is coming soon."}
-            </p>
-          </div>}
+          {variant.purchasable && <AddToCart key={variant.sku} sku={variant.sku} locale={locale} />}
+          <Link to={`/stores?${new URLSearchParams({ sku: variant.sku })}`}>{vi ? "Xem tồn kho theo cửa hàng" : "Check stock by store"}</Link>
         </>}
         <FitPrompt locale={locale}>{vi ? "Bạn cần giúp chọn cỡ xe?" : "Need help choosing a size?"}</FitPrompt>
       </div>
     </article>
+    <ProductReviews key={slug} slug={slug} locale={locale} />
   </>;
 }
 
@@ -301,7 +299,7 @@ function Comparison({ locale, currency }: Display) {
         </tr>)}</tbody>
       </table>
     </div>}
-    {currency === "USD" && <RateCredit rate={columns.find(({ bike }) => bike?.usd_rate)?.bike?.usd_rate} />}
+    {currency === "USD" && <RateCredit locale={locale} rate={columns.find(({ bike }) => bike?.usd_rate)?.bike?.usd_rate} />}
   </>;
 }
 
@@ -338,6 +336,7 @@ function App() {
             {copy.dark}
           </label>
           <BirdControls locale={locale} />
+          <CartTray locale={locale} currency={currency} />
           <div className="phone-menu">
             <Menu.Root>
               <Menu.Trigger aria-label={locale === "vi" ? "Mở menu" : "Open menu"}>☰</Menu.Trigger>
@@ -359,7 +358,20 @@ function App() {
           <Route path="/bikes/:slug" element={<BikePage locale={locale} currency={currency} />} />
           <Route path="/compare" element={<Comparison locale={locale} currency={currency} />} />
           <Route path="/fit" element={<FitFinder locale={locale} />} />
-          {comingSoon.map(([path, name]) => <Route key={path} path={path} element={<ComingSoon title={name[locale]} locale={locale} />} />)}
+          <Route path="/account/*" element={<Account locale={locale} />} />
+          <Route path="/assistant" element={<Assistant key={locale} locale={locale} />} />
+          <Route path="/support" element={<Support locale={locale} />} />
+          <Route path="/workshop" element={<Workshop locale={locale} />} />
+          <Route path="/workshop/bookings/:id" element={<WorkshopBooking locale={locale} />} />
+          {gearEntries.map(([path, name]) => <Route key={path} path={path} element={<GearCatalogue key={path} section={path} title={name[locale]} locale={locale} currency={currency} />} />)}
+          <Route path="/gear/:slug" element={<GearPage locale={locale} currency={currency} />} />
+          <Route path="/cart" element={<CartPage locale={locale} currency={currency} />} />
+          <Route path="/checkout" element={<CheckoutPage locale={locale} confirmation={cardConfirmation} />} />
+          <Route path="/orders/:orderId/result" element={<CustomerOrder locale={locale} result />} />
+          <Route path="/orders/:orderId" element={<CustomerOrder locale={locale} />} />
+          <Route path="/stores" element={<Stores locale={locale} />} />
+          <Route path="/me/bikes" element={<Bikes locale={locale} />} />
+          <Route path="/orders/:orderId/handover" element={<Bikes locale={locale} />} />
           <Route path="*" element={<h1>{copy.unknown}</h1>} />
         </Routes>
       </main>
@@ -373,6 +385,6 @@ if (!root) throw new Error("Missing app root");
 
 createRoot(root).render(
   <StrictMode>
-    <BrowserRouter><App /></BrowserRouter>
+    <BrowserRouter><CartProvider><App /></CartProvider></BrowserRouter>
   </StrictMode>,
 );

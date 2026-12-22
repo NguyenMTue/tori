@@ -1,11 +1,16 @@
 import { defineConfig } from "@playwright/test";
 
+const previewPort = Number(process.env.TORI_E2E_PREVIEW_PORT ?? 18765);
+const apiPort = Number(process.env.TORI_E2E_API_PORT ?? 18080);
+const baseURL = `http://127.0.0.1:${previewPort}`;
+const apiOrigin = `http://127.0.0.1:${apiPort}`;
+
 export default defineConfig({
   testDir: "./e2e",
   workers: 1,
   forbidOnly: !!process.env.CI,
   use: {
-    baseURL: "http://127.0.0.1:18765",
+    baseURL,
     browserName: "chromium",
     trace: "retain-on-failure",
   },
@@ -16,14 +21,15 @@ export default defineConfig({
   webServer: [
     {
       command: "bash e2e/start-api.sh",
-      url: "http://127.0.0.1:18080/api/health",
+      env: { APP_ORIGIN: baseURL, TORI_E2E_API_PORT: String(apiPort) },
+      url: `${apiOrigin}/api/health`,
       timeout: 120_000,
       gracefulShutdown: { signal: "SIGTERM", timeout: 5000 },
     },
     {
-      command: "pnpm exec vite preview --host 127.0.0.1 --port 18765 --strictPort",
-      env: { TORI_API_ORIGIN: "http://127.0.0.1:18080" },
-      url: "http://127.0.0.1:18765",
+      command: `pnpm exec vite preview --host 127.0.0.1 --port ${previewPort} --strictPort`,
+      env: { TORI_API_ORIGIN: apiOrigin },
+      url: baseURL,
     },
   ],
 });

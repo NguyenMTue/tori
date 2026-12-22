@@ -11,6 +11,9 @@ from sqlalchemy.orm import Session
 from tori.checkout import QuoteView, conflict
 from tori.db import Database
 from tori.fulfilment import (
+    AftercareView,
+    ReturnClaimView,
+    ReturnUnitView,
     mutation,
     owner_order,
     pickup_store,
@@ -56,12 +59,14 @@ class CancelRequest(BaseModel):
 
 
 ReturnIssue = Literal["change_of_mind", "faulty", "wrong", "wrong_fit"]
+active_claim_statuses = ("requested", "approved", "received", "completed")
 
 
 class ReturnRequest(BaseModel):
     unit_ids: list[UUID] = Field(min_length=1, max_length=100)
     reason: str = Field(min_length=1, max_length=1000)
     issue: ReturnIssue | None = None
+    revision: int | None = Field(default=None, gt=0)
 
 
 class ClaimUpdate(BaseModel):
@@ -74,15 +79,13 @@ class ClaimUpdate(BaseModel):
 
 
 def action_digest(action: str, data: BaseModel) -> str:
+    excluded = set()
+    if isinstance(data, ReturnRequest):
+        excluded = {
+            field for field in ("issue", "revision") if getattr(data, field) is None
+        }
     return hashlib.sha256(
-        (
-            action
-            + data.model_dump_json(
-                exclude={"issue"}
-                if isinstance(data, ReturnRequest) and data.issue is None
-                else None
-            )
-        ).encode()
+        (action + data.model_dump_json(exclude=excluded)).encode()
     ).hexdigest()
 
 
@@ -172,6 +175,18 @@ def lock_fulfilments(
     return shipments, transfers
 
 
+def shipment_cancellable(shipment: Shipment) -> bool:
+    return shipment.shipped_at is None and shipment.status == "preparing"
+
+
+def pickup_cancellable(units: list[OrderUnit], appointment: Appointment | None) -> bool:
+    return (
+        bool(units)
+        and (appointment is None or appointment.state != "collected")
+        and all(unit.disposition == "active" for unit in units)
+    )
+
+
 def cancel_order(
     order_id: UUID,
     data: CancelRequest,
@@ -182,7 +197,7 @@ def cancel_order(
 ) -> dict[str, object]:
     response.headers["Cache-Control"] = "no-store"
     with db.begin():
-        order = owner_order(db, order_id, request)
+        order = owner_order(db, order_id, request, allow_grant=True)
         digest = action_digest("cancel", data)
         prior = replay(db, order, key, digest)
         if prior is not None:
@@ -202,10 +217,7 @@ def cancel_order(
             if (
                 not chosen
                 or len(chosen) != len(data.shipment_ids)
-                or any(
-                    shipment.shipped_at is not None or shipment.status != "preparing"
-                    for shipment in chosen
-                )
+                or any(not shipment_cancellable(shipment) for shipment in chosen)
             ):
                 raise conflict("shipment_not_cancellable", revision=order.revision)
             units = [
@@ -220,11 +232,8 @@ def cancel_order(
                 for shipment in shipments
             ):
                 fee = QuoteView.model_validate(order.snapshot["quote"]).fee_minor
-        elif (
-            selected
-            or (appointment is not None and appointment.state == "collected")
-            or not units
-            or any(unit.disposition != "active" for unit, _ in units)
+        elif selected or not pickup_cancellable(
+            [unit for unit, _ in units], appointment
         ):
             raise conflict("pickup_not_cancellable", revision=order.revision)
         if has_dependent_work(db, {unit.id for unit, _ in units}):
@@ -325,6 +334,84 @@ def fitted_with_terms(db: Session, ids: set[UUID]) -> set[UUID]:
     )
 
 
+def received_units(
+    db: Session, order: Order, shipments: list[Shipment], units: list[OrderUnit]
+) -> dict[UUID, datetime]:
+    delivered = {shipment.id: shipment.delivered_at for shipment in shipments}
+    collected = (
+        db.scalar(
+            select(OrderHistory.recorded_at).where(
+                OrderHistory.order_id == order.id, OrderHistory.operation == "collect"
+            )
+        )
+        if any(unit.shipment_id is None for unit in units)
+        else None
+    )
+    return {
+        unit.id: received
+        for unit in units
+        if (
+            received := delivered.get(unit.shipment_id)
+            if unit.shipment_id is not None
+            else collected
+        )
+        is not None
+    }
+
+
+def aftercare_view(
+    db: Session,
+    order: Order,
+    shipments: list[Shipment],
+    units: list[OrderUnit],
+    appointment: Appointment | None,
+    now: datetime,
+) -> AftercareView:
+    if order.state != "kept":
+        return AftercareView()
+    claims = list(
+        db.scalars(
+            select(ReturnClaim)
+            .where(ReturnClaim.order_id == order.id)
+            .order_by(ReturnClaim.requested_at, ReturnClaim.id)
+        )
+    )
+    claimed = {
+        claim.unit_id for claim in claims if claim.status in active_claim_statuses
+    }
+    received = received_units(db, order, shipments, units)
+    cutoffs = {
+        unit.id: return_cutoff(received[unit.id])
+        for unit in units
+        if unit.disposition == "active"
+        and unit.id in received
+        and unit.id not in claimed
+    }
+    fitted = fitted_with_terms(db, set(cutoffs)) if cutoffs else set()
+    return AftercareView(
+        cancel_pickup=not shipments
+        and pickup_cancellable(units, appointment)
+        and not has_dependent_work(db, {unit.id for unit in units}),
+        cancel_shipment_ids=[
+            shipment.id
+            for shipment in shipments
+            if shipment_cancellable(shipment)
+            and not has_dependent_work(
+                db, {unit.id for unit in units if unit.shipment_id == shipment.id}
+            )
+        ],
+        return_units=[
+            ReturnUnitView(
+                unit_id=unit_id,
+                cutoff_at=cutoff,
+                change_of_mind=now < cutoff and unit_id not in fitted,
+            )
+            for unit_id, cutoff in cutoffs.items()
+        ],
+        return_claims=[ReturnClaimView.model_validate(claim) for claim in claims],
+    )
+
+
 @router.post("/orders/{order_id}/returns", status_code=201, dependencies=mutation)
 def request_returns(
     order_id: UUID,
@@ -336,18 +423,14 @@ def request_returns(
 ) -> dict[str, object]:
     response.headers["Cache-Control"] = "no-store"
     with db.begin():
-        order = owner_order(db, order_id, request)
+        order = owner_order(db, order_id, request, allow_grant=True)
         digest = action_digest("return", data)
         prior = replay(db, order, key, digest)
         if prior is not None:
             return prior
+        if data.revision is not None and order.revision != data.revision:
+            raise conflict("order_changed", revision=order.revision)
         shipments, _ = lock_fulfilments(db, order)
-        delivered = {shipment.id: shipment.delivered_at for shipment in shipments}
-        collected = db.scalar(
-            select(OrderHistory.recorded_at).where(
-                OrderHistory.order_id == order.id, OrderHistory.operation == "collect"
-            )
-        )
         ids = set(data.unit_ids)
         units = [unit for unit, _ in lock_units(db, order) if unit.id in ids]
         if order.state != "kept" or len(units) != len(data.unit_ids):
@@ -356,9 +439,7 @@ def request_returns(
             select(ReturnClaim.id)
             .where(
                 ReturnClaim.unit_id.in_(ids),
-                ReturnClaim.status.in_(
-                    ("requested", "approved", "received", "completed")
-                ),
+                ReturnClaim.status.in_(active_claim_statuses),
             )
             .limit(1)
         )
@@ -369,12 +450,9 @@ def request_returns(
         voluntary = data.issue in (None, "change_of_mind")
         if data.issue == "change_of_mind" and fitted_with_terms(db, ids):
             raise conflict("fitted_change_of_mind_unavailable")
+        receipts = received_units(db, order, shipments, units)
         for unit in units:
-            received = (
-                delivered.get(unit.shipment_id)
-                if unit.shipment_id is not None
-                else collected
-            )
+            received = receipts.get(unit.id)
             if (
                 unit.disposition != "active"
                 or received is None

@@ -31,6 +31,7 @@ from tori.checkout import (
     quote_view,
     service_offers,
     shipping_bands,
+    validate_targets,
 )
 from tori.db import Database
 from tori.discounts import load_discounts
@@ -274,7 +275,7 @@ def slot_window(slot: PickupSlot) -> list[str]:
 
 
 def same_cart(previous: CartView, current: CartView) -> bool:
-    omit = {"stock"}
+    omit = {"stock", "unit_usd_minor"}
     for before, after in zip(previous.lines, current.lines, strict=False):
         if before.model_dump(exclude=omit) != after.model_dump(exclude=omit):
             return False
@@ -442,6 +443,7 @@ def start_order(
     offered = QuoteView.model_validate(quote.snapshot["quote"])
     if any(item.variant_id is None for item in offered.allocations):
         raise conflict("quote_changed", revision=cart.revision)
+    validate_targets(db, checkout, cart)
     routes = delivery_routes(db, terms.delivery_locality)
     bands = shipping_bands(db, terms.delivery_locality)
     discounts = load_discounts(db, terms.discount_codes)
@@ -655,7 +657,9 @@ def pay(
     for retry in (True, False):
         try:
             with db.begin():
-                checkout = active_checkout(request, response, db)
+                checkout = active_checkout(
+                    request, response, db, pay_checkout_id=data.checkout_id
+                )
                 if checkout.id != data.checkout_id:
                     raise HTTPException(404, detail={"code": "checkout_not_found"})
                 return start_order(db, checkout, data, key)

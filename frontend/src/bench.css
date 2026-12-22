@@ -276,6 +276,9 @@ main:has(.ride-bench) { max-width: none; padding-inline: 0; }
   .site-header > .shop-navigation > nav { display: none; }
   .phone-menu { display: block; }
 }
+@media (max-width: 420px) {
+  .site-header .wordmark > span { display: none; }
+}
 @media (max-width: 700px) {
   .site-header:has(.phone-menu) { flex-wrap: nowrap; min-height: 0; height: 58px; padding: 0 .65rem; gap: .25rem; }
   .site-header:has(.phone-menu) .wordmark { font-size: 1.55rem; }

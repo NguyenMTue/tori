@@ -1,5 +1,6 @@
 import secrets
 from collections import Counter
+from collections.abc import Iterable
 from datetime import date, datetime, timedelta
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
@@ -7,8 +8,11 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, Depends, HTTPException, Path, Request, Response
 from pydantic import BaseModel, Field, PrivateAttr, field_validator, model_validator
 from sqlalchemy import ColumnElement, func, or_, select
+from sqlalchemy.orm import aliased
 
 from tori.auth import require_origin, session_cookie, session_lifetime, token_hash
+from tori.availability import sellable_quantity
+from tori.catalogue import RateView
 from tori.db import Database
 from tori.discounts import (
     AppliedCode,
@@ -30,8 +34,10 @@ from tori.models import (
     ExchangeRate,
     GuestSession,
     Inventory,
+    Order,
     PickupSlot,
     Product,
+    ProductTranslation,
     Quote,
     Service,
     ShippingWeightBand,
@@ -69,12 +75,17 @@ class StoreStock(BaseModel):
 
 
 class CartItem(BaseModel):
+    bike_unit_id: UUID | None = None
     sku: str
+    product_slug: str | None = None
+    name_vi: str | None = None
+    name_en: str | None = None
     size: str | None
     finish: str | None
     options: dict[str, str]
     quantity: int
     unit_vnd: int | None
+    unit_usd_minor: int | None = None
     variant_revision: int
     variant_id: int = 0
     weight_grams: int | None = None
@@ -86,6 +97,7 @@ class CartView(BaseModel):
     checkout_id: UUID
     revision: int
     server_time: datetime
+    usd_rate: RateView | None = None
     lines: list[CartItem]
     services: list[CartServiceView] = Field(default_factory=list)
 
@@ -94,7 +106,11 @@ class CartRevision(BaseModel):
     revision: int = Field(gt=0)
 
 
-class CartEdit(CartRevision):
+class CartVersion(CartRevision):
+    checkout_id: UUID
+
+
+class CartEdit(CartVersion):
     quantity: int = Field(gt=0, le=2_147_483_647)
 
 
@@ -239,8 +255,32 @@ def lock_guest(request: Request, db: Database) -> GuestSession | None:
     )
 
 
+def issue_guest(response: Response, db: Database) -> GuestSession:
+    guest_token = secrets.token_urlsafe(32)
+    guest = GuestSession(
+        token_hash=token_hash(guest_token),
+        expires_at=database_time(db) + session_lifetime,
+    )
+    db.add(guest)
+    db.flush()
+    response.set_cookie(
+        guest_cookie,
+        guest_token,
+        max_age=int(session_lifetime.total_seconds()),
+        secure=True,
+        httponly=True,
+        samesite="lax",
+    )
+    return guest
+
+
 def active_checkout(
-    request: Request, response: Response, db: Database, *, create: bool = True
+    request: Request,
+    response: Response,
+    db: Database,
+    *,
+    create: bool = True,
+    pay_checkout_id: UUID | None = None,
 ) -> Checkout:
     response.headers["Cache-Control"] = "no-store"
     user = lock_login_user(request, db)
@@ -251,44 +291,70 @@ def active_checkout(
     if user is None and guest is None:
         if not create:
             raise HTTPException(404, detail={"code": "checkout_not_found"})
-        guest_token = secrets.token_urlsafe(32)
-        guest = GuestSession(
-            token_hash=token_hash(guest_token),
-            expires_at=database_time(db) + session_lifetime,
-        )
-        db.add(guest)
-        db.flush()
-        response.set_cookie(
-            guest_cookie,
-            guest_token,
-            max_age=int(session_lifetime.total_seconds()),
-            secure=True,
-            httponly=True,
-            samesite="lax",
-        )
+        guest = issue_guest(response, db)
 
     predicates: list[ColumnElement[bool]] = []
     if user is not None:
-        predicates.append((Checkout.user_id == user.id) & Checkout.is_current)
+        predicates.append(Checkout.user_id == user.id)
     if guest is not None:
         predicates.append(Checkout.guest_id == guest.id)
+    candidates = (
+        Checkout.is_current
+        if pay_checkout_id is None
+        else or_(Checkout.is_current, Checkout.id == pay_checkout_id)
+    )
     checkouts = list(
         db.scalars(
             select(Checkout)
-            .where(or_(*predicates))
+            .where(candidates, or_(*predicates))
             .order_by(Checkout.id)
             .with_for_update()
         )
     )
-    guest_checkout = next((row for row in checkouts if row.guest_id is not None), None)
-    member_checkout = next((row for row in checkouts if row.user_id is not None), None)
+    blocking: dict[UUID, str] = {}
+    if checkouts:
+        for checkout_id, state in db.execute(
+            select(Order.checkout_id, Order.state).where(
+                Order.checkout_id.in_([row.id for row in checkouts]),
+                Order.state.in_(("kept", "pending", "checking")),
+            )
+        ):
+            blocking[checkout_id] = state
+    if pay_checkout_id is not None and pay_checkout_id in blocking:
+        return next(row for row in checkouts if row.id == pay_checkout_id)
+
+    current = []
+    for row in checkouts:
+        if blocking.get(row.id) == "kept":
+            if create:
+                row.is_current = False
+        elif row.is_current:
+            current.append(row)
+    guest_checkout = next((row for row in current if row.guest_id is not None), None)
+    member_checkout = next((row for row in current if row.user_id is not None), None)
 
     if user is not None and guest_checkout is not None:
+        if member_checkout is not None:
+            if member_checkout.id in blocking:
+                return member_checkout
+            if guest_checkout.id not in blocking and not db.scalar(
+                select(
+                    or_(
+                        select(CartLine.checkout_id)
+                        .where(CartLine.checkout_id == guest_checkout.id)
+                        .exists(),
+                        select(CartService.checkout_id)
+                        .where(CartService.checkout_id == guest_checkout.id)
+                        .exists(),
+                    )
+                )
+            ):
+                return member_checkout
         if not create:
             return guest_checkout
         if member_checkout is not None:
             member_checkout.is_current = False
-            db.flush()
+        db.flush()
         guest_checkout.user_id = user.id
         guest_checkout.guest_id = None
         return guest_checkout
@@ -299,6 +365,7 @@ def active_checkout(
 
     if not create:
         raise HTTPException(404, detail={"code": "checkout_not_found"})
+    db.flush()
     checkout = Checkout(
         user_id=user.id if user is not None else None,
         guest_id=guest.id if user is None and guest is not None else None,
@@ -321,59 +388,67 @@ def check_revision(cart: Cart, expected: int) -> None:
         raise conflict("cart_changed", revision=cart.revision)
 
 
+def locked_edit_cart(
+    db: Database, request: Request, response: Response, expected: CartVersion
+) -> Cart:
+    cart = locked_cart(db, active_checkout(request, response, db))
+    if cart.checkout_id != expected.checkout_id:
+        raise conflict("cart_changed", revision=cart.revision)
+    check_revision(cart, expected.revision)
+    return cart
+
+
 def cart_view(
     db: Database,
     cart: Cart,
     *,
     locked_stock: dict[tuple[int, int, str], Inventory] | None = None,
 ) -> CartView:
+    translation_vi = aliased(ProductTranslation)
+    translation_en = aliased(ProductTranslation)
     rows = db.execute(
-        select(CartLine, Variant, Product, Inventory)
+        select(
+            CartLine,
+            Variant,
+            Product,
+            Inventory,
+            sellable_quantity(),
+            translation_vi.name,
+            translation_en.name,
+        )
         .join(Variant, CartLine.variant_id == Variant.id)
         .join(Product, Variant.product_id == Product.id)
+        .outerjoin(
+            translation_vi,
+            (translation_vi.product_id == Product.id) & (translation_vi.locale == "vi"),
+        )
+        .outerjoin(
+            translation_en,
+            (translation_en.product_id == Product.id) & (translation_en.locale == "en"),
+        )
         .outerjoin(Inventory, Inventory.variant_id == Variant.id)
         .where(CartLine.checkout_id == cart.checkout_id)
         .order_by(Variant.sku, Inventory.store_id, Inventory.lot)
+    ).all()
+    now = database_time(db)
+    rate = latest_rate(db, now.astimezone(local_time).date())
+    items = goods_view(
+        (
+            (line.quantity, variant, product, stock, available, name_vi, name_en)
+            for line, variant, product, stock, available, name_vi, name_en in rows
+        ),
+        rate=rate,
+        locked_stock=locked_stock,
     )
-    items: dict[str, CartItem] = {}
-    for line, variant, product, stock in rows:
-        if variant.sku not in items:
-            items[variant.sku] = CartItem(
-                sku=variant.sku,
-                size=variant.size,
-                finish=variant.finish,
-                options=variant.options,
-                quantity=line.quantity,
-                unit_vnd=variant.price_vnd,
-                variant_revision=variant.revision,
-                variant_id=variant.id,
-                weight_grams=variant.weight_grams,
-                includes_bike=product.kind == "bike",
-                stock=[],
-            )
-        if stock is not None and (
-            locked_stock is None
-            or (stock.store_id, stock.variant_id, stock.lot) in locked_stock
-        ):
-            available = (
-                stock.on_hand - stock.held
-                if product.lifecycle == "active" and not variant.archived
-                else 0
-            )
-            stores = items[variant.sku].stock
-            if not stores or stores[-1].store_id != stock.store_id:
-                stores.append(
-                    StoreStock(store_id=stock.store_id, available=0, revision=0)
-                )
-            store = stores[-1]
-            store.available += available
-            store.revision += stock.revision
-            store._lots[stock.lot] = available
+    targets = {line.variant_id: line.bike_unit_id for line, *_ in rows}
+    for item in items:
+        item.bike_unit_id = targets[item.variant_id]
     return CartView(
         checkout_id=cart.checkout_id,
         revision=cart.revision,
-        server_time=database_time(db),
-        lines=list(items.values()),
+        server_time=now,
+        usd_rate=RateView.model_validate(rate) if rate else None,
+        lines=items,
         services=[
             CartServiceView(
                 id=line.id,
@@ -392,6 +467,52 @@ def cart_view(
     )
 
 
+def goods_view(
+    rows: Iterable[
+        tuple[int, Variant, Product, Inventory | None, int, str | None, str | None]
+    ],
+    *,
+    rate: ExchangeRate | None = None,
+    locked_stock: dict[tuple[int, int, str], Inventory] | None = None,
+) -> list[CartItem]:
+    items: dict[str, CartItem] = {}
+    for quantity, variant, product, stock, available, name_vi, name_en in rows:
+        if variant.sku not in items:
+            items[variant.sku] = CartItem(
+                sku=variant.sku,
+                product_slug=product.slug,
+                name_vi=name_vi,
+                name_en=name_en,
+                size=variant.size,
+                finish=variant.finish,
+                options=variant.options,
+                quantity=quantity,
+                unit_vnd=variant.price_vnd,
+                unit_usd_minor=charge_minor(variant.price_vnd, rate)
+                if rate and variant.price_vnd is not None
+                else None,
+                variant_revision=variant.revision,
+                variant_id=variant.id,
+                weight_grams=variant.weight_grams,
+                includes_bike=product.kind == "bike",
+                stock=[],
+            )
+        if stock is not None and (
+            locked_stock is None
+            or (stock.store_id, stock.variant_id, stock.lot) in locked_stock
+        ):
+            stores = items[variant.sku].stock
+            if not stores or stores[-1].store_id != stock.store_id:
+                stores.append(
+                    StoreStock(store_id=stock.store_id, available=0, revision=0)
+                )
+            store = stores[-1]
+            store.available += available
+            store.revision += stock.revision
+            store._lots[stock.lot] = available
+    return list(items.values())
+
+
 @router.get("/cart")
 def get_cart(request: Request, response: Response, db: Database) -> CartView:
     with db.begin():
@@ -401,15 +522,14 @@ def get_cart(request: Request, response: Response, db: Database) -> CartView:
 
 def edit_line(
     sku: str,
-    revision: int,
+    expected: CartVersion,
     quantity: int,
     request: Request,
     response: Response,
     db: Database,
 ) -> CartView:
     with db.begin():
-        cart = locked_cart(db, active_checkout(request, response, db))
-        check_revision(cart, revision)
+        cart = locked_edit_cart(db, request, response, expected)
         variant = db.scalar(
             select(Variant).where(Variant.sku == sku).with_for_update(read=True)
         )
@@ -419,21 +539,17 @@ def edit_line(
         if quantity:
             if variant.price_vnd is None:
                 raise conflict("price_unverified", sku=sku, revision=cart.revision)
-            product = db.get(Product, variant.product_id)
             stock = (
                 db.scalar(
-                    select(func.sum(Inventory.on_hand - Inventory.held)).where(
-                        Inventory.variant_id == variant.id
-                    )
+                    select(func.sum(sellable_quantity()))
+                    .select_from(Inventory)
+                    .join(Variant, Variant.id == Inventory.variant_id)
+                    .join(Product, Product.id == Variant.product_id)
+                    .where(Inventory.variant_id == variant.id)
                 )
                 or 0
             )
-            if (
-                variant.archived
-                or product is None
-                or product.lifecycle != "active"
-                or quantity > stock
-            ):
+            if quantity > stock:
                 raise conflict("stock_unavailable", sku=sku, revision=cart.revision)
             if line is None:
                 db.add(
@@ -445,6 +561,8 @@ def edit_line(
                 )
                 cart.revision += 1
             elif line.quantity != quantity:
+                if line.bike_unit_id:
+                    raise conflict("bike_item_quantity_fixed")
                 line.quantity = quantity
                 cart.revision += 1
         elif line is not None:
@@ -458,21 +576,29 @@ def edit_line(
 def set_line(
     sku: Sku, data: CartEdit, request: Request, response: Response, db: Database
 ) -> CartView:
-    return edit_line(sku, data.revision, data.quantity, request, response, db)
+    return edit_line(sku, data, data.quantity, request, response, db)
 
 
 @router.delete("/cart/lines/{sku}", dependencies=[Depends(require_origin)])
 def delete_line(
     sku: Sku,
+    checkout_id: UUID,
     revision: Annotated[int, Field(gt=0)],
     request: Request,
     response: Response,
     db: Database,
 ) -> CartView:
-    return edit_line(sku, revision, 0, request, response, db)
+    return edit_line(
+        sku,
+        CartVersion(checkout_id=checkout_id, revision=revision),
+        0,
+        request,
+        response,
+        db,
+    )
 
 
-class ServiceEdit(ServiceSelection, CartRevision):
+class ServiceEdit(ServiceSelection, CartVersion):
     pass
 
 
@@ -480,13 +606,12 @@ def edit_service(
     db: Database,
     request: Request,
     response: Response,
-    revision: int,
+    expected: CartVersion,
     service_id: UUID | None,
     data: ServiceEdit | None,
 ) -> CartView:
     with db.begin():
-        cart = locked_cart(db, active_checkout(request, response, db))
-        check_revision(cart, revision)
+        cart = locked_edit_cart(db, request, response, expected)
         row = db.get(CartService, service_id) if service_id else None
         if service_id is not None and (
             row is None or row.checkout_id != cart.checkout_id
@@ -535,7 +660,7 @@ def edit_service(
 def add_cart_service(
     data: ServiceEdit, request: Request, response: Response, db: Database
 ) -> CartView:
-    return edit_service(db, request, response, data.revision, None, data)
+    return edit_service(db, request, response, data, None, data)
 
 
 @router.put("/cart/services/{service_id}", dependencies=[Depends(require_origin)])
@@ -546,18 +671,18 @@ def update_cart_service(
     response: Response,
     db: Database,
 ) -> CartView:
-    return edit_service(db, request, response, data.revision, service_id, data)
+    return edit_service(db, request, response, data, service_id, data)
 
 
 @router.delete("/cart/services/{service_id}", dependencies=[Depends(require_origin)])
 def remove_cart_service(
     service_id: UUID,
-    data: CartRevision,
+    data: CartVersion,
     request: Request,
     response: Response,
     db: Database,
 ) -> CartView:
-    return edit_service(db, request, response, data.revision, service_id, None)
+    return edit_service(db, request, response, data, service_id, None)
 
 
 def project_checkout(
@@ -573,6 +698,7 @@ def project_checkout(
         raise HTTPException(404, detail={"code": "checkout_not_found"})
     cart = locked_cart(db, checkout)
     check_revision(cart, data.revision)
+    validate_targets(db, checkout, cart)
     snapshot = cart_view(db, cart)
     now = snapshot.server_time
     rate = quote_rate(db, data.locale, now)
@@ -1055,3 +1181,21 @@ def positive_lines(allocations: list[Allocation]) -> dict[tuple[str, int], int]:
                 key = (item.sku, price)
                 grouped[key] = grouped.get(key, 0) + count
     return grouped
+
+
+def validate_targets(db: Database, checkout: Checkout, cart: Cart) -> None:
+    from tori.handover import owned_bike
+
+    targets = db.scalars(
+        select(CartLine.bike_unit_id)
+        .where(
+            CartLine.checkout_id == cart.checkout_id, CartLine.bike_unit_id.is_not(None)
+        )
+        .distinct()
+        .order_by(CartLine.bike_unit_id)
+    )
+    for target in targets:
+        assert target is not None
+        if not checkout.user_id:
+            raise conflict("bike_unavailable")
+        owned_bike(db, checkout.user_id, target)

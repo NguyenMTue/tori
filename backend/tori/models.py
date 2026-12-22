@@ -274,6 +274,18 @@ class Inventory(Base):
     revision: Mapped[int] = mapped_column(server_default="1")
 
 
+class StockPairRevision(Base):
+    __tablename__ = "stock_pair_revisions"
+
+    store_id: Mapped[int] = mapped_column(
+        ForeignKey("stores.id", ondelete="CASCADE"), primary_key=True
+    )
+    variant_id: Mapped[int] = mapped_column(
+        ForeignKey("variants.id", ondelete="CASCADE"), primary_key=True, index=True
+    )
+    revision: Mapped[int] = mapped_column(BigInteger)
+
+
 class LoginLimit(Base):
     __tablename__ = "login_limits"
 
@@ -302,13 +314,17 @@ class Checkout(Base):
             unique=True,
             postgresql_where=text("is_current"),
         ),
+        Index(
+            "uq_checkouts_current_guest",
+            "guest_id",
+            unique=True,
+            postgresql_where=text("is_current"),
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
     user_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"), index=True)
-    guest_id: Mapped[UUID | None] = mapped_column(
-        ForeignKey("guest_sessions.id"), unique=True
-    )
+    guest_id: Mapped[UUID | None] = mapped_column(ForeignKey("guest_sessions.id"))
     is_current: Mapped[bool] = mapped_column(server_default=text("true"))
 
 
@@ -322,7 +338,32 @@ class Cart(Base):
     revision: Mapped[int] = mapped_column(server_default="1")
 
 
+class Setup(Base):
+    __tablename__ = "setups"
+    __table_args__ = (UniqueConstraint("user_id", "request_key"),)
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    request_key: Mapped[UUID]
+    request_digest: Mapped[str] = mapped_column(Text)
+    revision: Mapped[int] = mapped_column(server_default="1")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class SetupItem(Base):
+    __tablename__ = "setup_items"
+
+    setup_id: Mapped[UUID] = mapped_column(
+        ForeignKey("setups.id", ondelete="CASCADE"), primary_key=True
+    )
+    position: Mapped[int] = mapped_column(primary_key=True)
+    selection: Mapped[dict[str, JsonValue]] = mapped_column(JSONB)
+
+
 class CartLine(Base):
+    bike_unit_id: Mapped[UUID | None] = mapped_column(ForeignKey("order_units.id"))
     __tablename__ = "cart_lines"
     __table_args__ = (CheckConstraint("quantity > 0", name="quantity"),)
 
@@ -498,6 +539,44 @@ class StockMovement(Base):
     held_delta: Mapped[int]
 
 
+class DeskStockMovement(Base):
+    __tablename__ = "desk_stock_movements"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["store_id", "variant_id", "lot"],
+            ["inventory.store_id", "inventory.variant_id", "inventory.lot"],
+        ),
+        CheckConstraint("delta <> 0", name="nonzero_delta"),
+    )
+    store_id: Mapped[int] = mapped_column(primary_key=True)
+    variant_id: Mapped[int] = mapped_column(primary_key=True)
+    lot: Mapped[str] = mapped_column(Text, primary_key=True)
+    revision: Mapped[int] = mapped_column(primary_key=True)
+    actor_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
+    action: Mapped[str] = mapped_column(Text)
+    delta: Mapped[int]
+    reason: Mapped[str] = mapped_column(Text)
+    recorded_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class DeskRoleChange(Base):
+    __tablename__ = "desk_role_changes"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
+    actor_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
+    previous_role: Mapped[str] = mapped_column(Text)
+    previous_store_id: Mapped[int | None] = mapped_column(ForeignKey("stores.id"))
+    role: Mapped[str] = mapped_column(Text)
+    store_id: Mapped[int | None] = mapped_column(ForeignKey("stores.id"))
+    reason: Mapped[str] = mapped_column(Text)
+    recorded_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
 class Appointment(Base):
     __tablename__ = "appointments"
     __table_args__ = (
@@ -527,12 +606,53 @@ class OutboxJob(Base):
     __tablename__ = "outbox_jobs"
     operation_key: Mapped[str] = mapped_column(Text, primary_key=True)
     kind: Mapped[str] = mapped_column(Text)
-    order_id: Mapped[UUID] = mapped_column(ForeignKey("orders.id"))
+    order_id: Mapped[UUID | None] = mapped_column(ForeignKey("orders.id"))
     payload: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default=text("'{}'"))
     status: Mapped[str] = mapped_column(Text, server_default="pending")
     lease_generation: Mapped[int] = mapped_column(server_default="0")
     lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     next_run_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.clock_timestamp()
+    )
+
+
+class MailProof(Base):
+    __tablename__ = "mail_proofs"
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    purpose: Mapped[str] = mapped_column(Text)
+    email: Mapped[str] = mapped_column(Text)
+    user_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    order_id: Mapped[UUID | None] = mapped_column(ForeignKey("orders.id"))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class MailProofToken(Base):
+    __tablename__ = "mail_proof_tokens"
+
+    token_hash: Mapped[bytes] = mapped_column(primary_key=True)
+    proof_id: Mapped[UUID] = mapped_column(
+        ForeignKey("mail_proofs.id", ondelete="CASCADE"), index=True
+    )
+
+
+class OrderAccessGrant(Base):
+    __tablename__ = "order_access_grants"
+
+    token_hash: Mapped[bytes] = mapped_column(primary_key=True)
+    order_id: Mapped[UUID] = mapped_column(ForeignKey("orders.id"), index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class OrderClaim(Base):
+    __tablename__ = "order_claims"
+
+    order_id: Mapped[UUID] = mapped_column(ForeignKey("orders.id"), primary_key=True)
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"), index=True)
+    claimed_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.clock_timestamp()
     )
 
@@ -878,8 +998,8 @@ class Booking(Base):
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True)
-    order_id: Mapped[UUID] = mapped_column(ForeignKey("orders.id"), index=True)
-    cart_service_id: Mapped[UUID]
+    order_id: Mapped[UUID | None] = mapped_column(ForeignKey("orders.id"), index=True)
+    cart_service_id: Mapped[UUID | None]
     service_code: Mapped[str] = mapped_column(ForeignKey("services.code"))
     service_revision: Mapped[int]
     name: Mapped[str] = mapped_column(Text)
@@ -897,6 +1017,82 @@ class Booking(Base):
     checked_in_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     reason: Mapped[str | None] = mapped_column(Text)
+
+
+class Assessment(Base):
+    __tablename__ = "assessments"
+    __table_args__ = (UniqueConstraint("principal", "request_key"),)
+
+    booking_id: Mapped[UUID] = mapped_column(
+        ForeignKey("bookings.id"), primary_key=True
+    )
+    principal: Mapped[UUID]
+    request_key: Mapped[str] = mapped_column(Text)
+    request_data: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    response_data: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    events: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, server_default=text("'[]'")
+    )
+
+
+class RepairQuote(Base):
+    __tablename__ = "repair_quotes"
+
+    assessment_id: Mapped[UUID] = mapped_column(
+        ForeignKey("assessments.booking_id"), primary_key=True
+    )
+    version: Mapped[int] = mapped_column(primary_key=True)
+    author_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
+    issued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    reason: Mapped[str] = mapped_column(Text)
+    starts_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    decision: Mapped[str | None] = mapped_column(Text)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    decided_by: Mapped[UUID | None]
+    work_booking_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("bookings.id"), unique=True
+    )
+
+
+class RepairLine(Base):
+    __tablename__ = "repair_lines"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["assessment_id", "version"],
+            ["repair_quotes.assessment_id", "repair_quotes.version"],
+        ),
+    )
+
+    assessment_id: Mapped[UUID] = mapped_column(primary_key=True)
+    version: Mapped[int] = mapped_column(primary_key=True)
+    ordinal: Mapped[int] = mapped_column(primary_key=True)
+    scope: Mapped[dict[str, Any]] = mapped_column(JSONB)
+
+
+class RepairStockMovement(Base):
+    __tablename__ = "repair_stock_movements"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["assessment_id", "version"],
+            ["repair_quotes.assessment_id", "repair_quotes.version"],
+        ),
+        ForeignKeyConstraint(
+            ["store_id", "variant_id", "lot"],
+            ["inventory.store_id", "inventory.variant_id", "inventory.lot"],
+        ),
+        CheckConstraint("physical_delta <> 0 OR held_delta <> 0", name="nonzero_delta"),
+    )
+
+    assessment_id: Mapped[UUID] = mapped_column(primary_key=True)
+    version: Mapped[int] = mapped_column(primary_key=True)
+    operation: Mapped[str] = mapped_column(Text, primary_key=True)
+    store_id: Mapped[int] = mapped_column(primary_key=True)
+    variant_id: Mapped[int] = mapped_column(primary_key=True)
+    lot: Mapped[str] = mapped_column(Text, primary_key=True)
+    physical_delta: Mapped[int]
+    held_delta: Mapped[int]
+    actor_id: Mapped[UUID]
+    recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
 class BookingUnit(Base):
@@ -925,3 +1121,123 @@ class FitNotice(Base):
     staff_attestation: Mapped[dict[str, Any] | None] = mapped_column(
         JSONB(none_as_null=True)
     )
+
+
+class CartProposal(Base):
+    __tablename__ = "cart_proposals"
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    checkout_id: Mapped[UUID] = mapped_column(
+        ForeignKey("carts.checkout_id", ondelete="CASCADE")
+    )
+    principal: Mapped[UUID] = mapped_column(Uuid)
+    session_hash: Mapped[bytes]
+    cart_revision: Mapped[int]
+    variant_id: Mapped[int]
+    sku: Mapped[str] = mapped_column(Text)
+    options: Mapped[dict[str, str]] = mapped_column(JSONB)
+    variant_revision: Mapped[int]
+    unit_vnd: Mapped[int] = mapped_column(BigInteger)
+    quantity: Mapped[int]
+    previous_quantity: Mapped[int]
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    consumed: Mapped[bool] = mapped_column(server_default=text("false"))
+
+
+class SupportThread(Base):
+    __tablename__ = "support_threads"
+    __table_args__ = (
+        CheckConstraint("(customer_id IS NULL) <> (order_id IS NULL)", name="owner"),
+        UniqueConstraint("customer_id", "first_id"),
+        UniqueConstraint("order_id", "first_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    customer_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
+    order_id: Mapped[UUID | None] = mapped_column(ForeignKey("orders.id"))
+    first_id: Mapped[UUID]
+    claimant_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
+    closed: Mapped[bool] = mapped_column(server_default=text("false"))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.clock_timestamp()
+    )
+
+
+class SupportMessage(Base):
+    __tablename__ = "support_messages"
+    __table_args__ = (UniqueConstraint("thread_id", "sender_id", "client_id"),)
+
+    thread_id: Mapped[UUID] = mapped_column(
+        ForeignKey("support_threads.id"), primary_key=True
+    )
+    seq: Mapped[int] = mapped_column(primary_key=True)
+    sender_id: Mapped[UUID]
+    staff: Mapped[bool]
+    client_id: Mapped[UUID]
+    body: Mapped[str] = mapped_column(Text)
+    sent_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.clock_timestamp()
+    )
+
+
+class SupportHours(Base):
+    __tablename__ = "support_hours"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    revision: Mapped[int]
+    schedule: Mapped[dict[str, JsonValue]] = mapped_column(JSONB)
+
+
+class Review(Base):
+    __tablename__ = "reviews"
+    __table_args__ = (
+        UniqueConstraint("line_id", "author_id"),
+        CheckConstraint("rating BETWEEN 1 AND 5", name="rating"),
+        CheckConstraint("char_length(body) BETWEEN 1 AND 2000", name="body"),
+    )
+    line_id: Mapped[UUID] = mapped_column(ForeignKey("order_lines.id"))
+    author_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    hidden: Mapped[bool] = mapped_column(server_default=text("false"))
+    rating: Mapped[int]
+    body: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class ReviewChange(Base):
+    __tablename__ = "review_changes"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    review_id: Mapped[UUID] = mapped_column(ForeignKey("reviews.id"))
+    actor_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
+    hidden: Mapped[bool]
+    reason: Mapped[str] = mapped_column(Text)
+    recorded_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class HandoverEvent(Base):
+    __tablename__ = "handover_events"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    bike_unit_id: Mapped[UUID] = mapped_column(ForeignKey("order_units.id"), index=True)
+    unit_id: Mapped[UUID] = mapped_column(ForeignKey("order_units.id"))
+    actor_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
+    store_id: Mapped[int] = mapped_column(ForeignKey("stores.id"))
+    recorded_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.clock_timestamp()
+    )
+    facts: Mapped[dict[str, Any]] = mapped_column(JSONB)
+
+
+class PartHotspot(Base):
+    __tablename__ = "part_hotspots"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    variant_id: Mapped[int] = mapped_column(ForeignKey("variants.id"), index=True)
+    revision: Mapped[int]
+    media_id: Mapped[int] = mapped_column(ForeignKey("product_media.id"))
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    details: Mapped[dict[str, Any]] = mapped_column(JSONB)

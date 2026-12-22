@@ -1,4 +1,4 @@
-import { createElement, useState } from "react";
+import { createElement, useState, type ReactNode } from "react";
 import type { BikeMedia, Locale } from "./api";
 import { Button } from "./components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "./components/ui/toggle-group";
@@ -29,8 +29,8 @@ export function Poster({ path, name, locale, eager = false }: {
     width="1440" height="900" alt={name} loading={eager ? "eager" : "lazy"} fetchPriority={eager ? "high" : "auto"} />;
 }
 
-export function Viewer({ media, name, locale, initialAngle = 0, transitionName }: {
-  media?: BikeMedia; name: string; locale: Locale; initialAngle?: number; transitionName?: string;
+export function Viewer({ media, name, locale, initialAngle = 0, transitionName, gear = false, children }: {
+  media?: BikeMedia; name: string; locale: Locale; initialAngle?: number; transitionName?: string; gear?: boolean; children?: ReactNode;
 }) {
   const [angle, setAngle] = useState(initialAngle);
   const [mode, setMode] = useState<"poster" | "loading" | "model" | "error">("poster");
@@ -59,10 +59,10 @@ export function Viewer({ media, name, locale, initialAngle = 0, transitionName }
     setMode("poster");
   }
 
-  return <section className="viewer" aria-label={vi ? "Hình ảnh xe" : "Bike media"}>
+  return <section className="viewer" aria-label={gear ? (vi ? "Hình ảnh sản phẩm" : "Product media") : (vi ? "Hình ảnh xe" : "Bike media")}>
     <div className="stage product-stage">
       <div className="product-still" style={{ viewTransitionName: transitionName }}>
-        <Poster path={poster} name={name} locale={locale} eager />
+        {gear && !poster ? <div className="no-photo">{vi ? "Chưa có ảnh sản phẩm" : "Photo unavailable"}</div> : <Poster path={poster} name={name} locale={locale} eager />}
       </div>
       {mode === "model" && media?.glb_path && createElement("model-viewer", {
         src: media.glb_path, alt: name, "camera-controls": true, "disable-zoom": true,
@@ -72,9 +72,9 @@ export function Viewer({ media, name, locale, initialAngle = 0, transitionName }
         onload: () => setLoaded(true),
         onerror: () => { setLoaded(false); setMode("error"); },
         className: loaded ? "model loaded" : "model",
-      })}
+      }, children)}
       {media?.glb_path && (!viewingModel || angles.length === 1) && <Button variant="outline" className="stage-action" onClick={() => viewingModel ? still(0) : void open()}>
-        {viewingModel ? (vi ? "Quay lại ảnh xe" : "Back to photo") : (vi ? "Mở mô hình 3D" : "Open 3D viewer")}
+        {viewingModel ? (vi ? (gear ? "Quay lại ảnh sản phẩm" : "Quay lại ảnh xe") : "Back to photo") : (vi ? "Mở mô hình 3D" : "Open 3D viewer")}
       </Button>}
     </div>
     {media && <div className="toolbar media-controls">
@@ -89,6 +89,6 @@ export function Viewer({ media, name, locale, initialAngle = 0, transitionName }
       {media.reference_size && <small>{vi ? "Cỡ mô hình" : "Model size"} {media.reference_size}</small>}
     </div>}
     {viewingModel && !loaded && <p role="status">{vi ? "Đang tải mô hình…" : "Loading 3D model…"}</p>}
-    {mode === "error" && <p role="status">{vi ? "Không tải được mô hình 3D. Bạn vẫn có thể xem ảnh xe." : "The 3D model could not load. You can still browse the photos."}</p>}
+    {mode === "error" && <p role="status">{vi ? (gear ? "Không tải được mô hình 3D. Bạn vẫn có thể xem ảnh sản phẩm." : "Không tải được mô hình 3D. Bạn vẫn có thể xem ảnh xe.") : "The 3D model could not load. You can still browse the photos."}</p>}
   </section>;
 }

@@ -1,0 +1,277 @@
+from typing import Annotated, Literal
+from uuid import UUID
+
+from fastapi import APIRouter, HTTPException, Query, Request, Response
+from pydantic import BaseModel, Field, StringConstraints
+from sqlalchemy import delete, func, select, text
+from sqlalchemy.dialects.postgresql import insert
+
+from tori.checkout import conflict
+from tori.db import Database
+from tori.fulfilment import mutation, require_store, staff_user
+from tori.models import (
+    CaptureDecision,
+    DeskRoleChange,
+    DeskStockMovement,
+    Inventory,
+    Payment,
+    Refund,
+    Store,
+    User,
+    Variant,
+)
+from tori.models import Session as LoginSession
+
+router = APIRouter(prefix="/admin")
+Reason = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)
+]
+Lot = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)
+]
+Role = Literal["customer", "staff", "admin"]
+
+
+class DeskStore(BaseModel):
+    id: int
+    name_vi: str
+    name_en: str
+
+
+@router.get("/desk-stores")
+def stores(request: Request, response: Response, db: Database) -> list[DeskStore]:
+    response.headers["Cache-Control"] = "no-store"
+    with db.begin():
+        actor = staff_user(request, db)
+        query = select(Store).order_by(Store.id)
+        if actor.store_id is not None:
+            query = query.where(Store.id == actor.store_id)
+        return [
+            DeskStore(id=row.id, name_vi=row.name_vi, name_en=row.name_en)
+            for row in db.scalars(query)
+        ]
+
+
+class DeskStock(BaseModel):
+    sku: str
+    lot: str
+    on_hand: int
+    held: int
+    revision: int
+
+
+@router.get("/stock/{store_id}")
+def stock(
+    store_id: int,
+    request: Request,
+    response: Response,
+    db: Database,
+    sku: Annotated[str | None, Query(max_length=200)] = None,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> list[DeskStock]:
+    response.headers["Cache-Control"] = "no-store"
+    with db.begin():
+        require_store(staff_user(request, db), store_id)
+        query = (
+            select(Inventory, Variant.sku)
+            .join(Variant, Variant.id == Inventory.variant_id)
+            .where(Inventory.store_id == store_id)
+        )
+        if sku:
+            query = query.where(Variant.sku == sku)
+        return [
+            stock_view(row, code)
+            for row, code in db.execute(
+                query.order_by(Variant.sku, Inventory.lot).offset(offset).limit(50)
+            )
+        ]
+
+
+def stock_view(row: Inventory, sku: str) -> DeskStock:
+    return DeskStock(
+        sku=sku, lot=row.lot, on_hand=row.on_hand, held=row.held, revision=row.revision
+    )
+
+
+class StockEdit(BaseModel):
+    sku: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)
+    ]
+    lot: Lot
+    action: Literal["receive", "adjust"]
+    delta: int = Field(ge=-2_147_483_647, le=2_147_483_647)
+    revision: int = Field(ge=0, le=2_147_483_647)
+    reason: Reason
+
+
+@router.post("/stock/{store_id}", dependencies=mutation)
+def change_stock(
+    store_id: int, data: StockEdit, request: Request, response: Response, db: Database
+) -> DeskStock:
+    response.headers["Cache-Control"] = "no-store"
+    with db.begin():
+        actor = staff_user(request, db)
+        require_store(actor, store_id)
+        variant = db.scalar(select(Variant).where(Variant.sku == data.sku))
+        if variant is None or db.get(Store, store_id) is None:
+            raise HTTPException(404, detail={"code": "stock_not_found"})
+        if data.delta == 0 or data.action == "receive" and data.delta < 0:
+            raise HTTPException(422, detail={"code": "invalid_stock_delta"})
+        if data.revision == 0 and data.action == "receive":
+            created = db.scalar(
+                insert(Inventory)
+                .values(store_id=store_id, variant_id=variant.id, lot=data.lot)
+                .on_conflict_do_nothing()
+                .returning(Inventory.revision)
+            )
+            if created is None:
+                raise conflict("stock_changed")
+        row = db.get(Inventory, (store_id, variant.id, data.lot), with_for_update=True)
+        if row is None:
+            raise HTTPException(404, detail={"code": "stock_not_found"})
+        if row.revision != (data.revision or 1):
+            raise conflict("stock_changed")
+        if data.revision == 0 and data.action != "receive":
+            raise conflict("stock_changed")
+        next_count = row.on_hand + data.delta
+        if not row.held <= next_count <= 2_147_483_647:
+            raise conflict("stock_outside_bounds")
+        row.on_hand = next_count
+        row.revision += 1
+        db.add(
+            DeskStockMovement(
+                store_id=store_id,
+                variant_id=variant.id,
+                lot=row.lot,
+                revision=row.revision,
+                actor_id=actor.id,
+                action=data.action,
+                delta=data.delta,
+                reason=data.reason,
+            )
+        )
+        return stock_view(row, data.sku)
+
+
+class DeskUser(BaseModel):
+    id: UUID
+    email: str
+    role: str
+    store_id: int | None
+    active: bool
+
+
+def user_view(user: User) -> DeskUser:
+    return DeskUser(
+        id=user.id,
+        email=user.email,
+        role=user.role,
+        store_id=user.store_id,
+        active=user.active,
+    )
+
+
+@router.get("/users")
+def users(
+    request: Request,
+    response: Response,
+    db: Database,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> list[DeskUser]:
+    response.headers["Cache-Control"] = "no-store"
+    with db.begin():
+        staff_user(request, db, admin_only=True)
+        return [
+            user_view(row)
+            for row in db.scalars(
+                select(User).order_by(User.email, User.id).offset(offset).limit(25)
+            )
+        ]
+
+
+class RoleEdit(BaseModel):
+    role: Role
+    store_id: int | None = Field(default=None, gt=0, le=2_147_483_647)
+    previous_role: Role
+    previous_store_id: int | None = Field(default=None, gt=0, le=2_147_483_647)
+    reason: Reason
+
+
+@router.put("/users/{user_id}/role", dependencies=mutation)
+def change_role(
+    user_id: UUID, data: RoleEdit, request: Request, response: Response, db: Database
+) -> DeskUser:
+    response.headers["Cache-Control"] = "no-store"
+    with db.begin():
+        db.execute(text("SELECT pg_advisory_xact_lock(15021, 20)"))
+        actor = staff_user(request, db, admin_only=True)
+        if user_id == actor.id:
+            raise conflict("cannot_change_own_role")
+        row = db.get(User, user_id, with_for_update=True)
+        if row is None:
+            raise HTTPException(404, detail={"code": "user_not_found"})
+        if (row.role, row.store_id) != (data.previous_role, data.previous_store_id):
+            raise conflict("role_changed")
+        if row.role == data.role and row.store_id == data.store_id:
+            return user_view(row)
+        if (
+            (data.role == "staff") != (data.store_id is not None)
+            or data.store_id is not None
+            and db.get(Store, data.store_id) is None
+        ):
+            raise HTTPException(422, detail={"code": "invalid_staff_store"})
+        db.add(
+            DeskRoleChange(
+                user_id=row.id,
+                actor_id=actor.id,
+                previous_role=row.role,
+                previous_store_id=row.store_id,
+                role=data.role,
+                store_id=data.store_id,
+                reason=data.reason,
+            )
+        )
+        row.role, row.store_id = data.role, data.store_id
+        db.execute(delete(LoginSession).where(LoginSession.user_id == row.id))
+        return user_view(row)
+
+
+class Revenue(BaseModel):
+    currency: str
+    captured_sales_minor: int
+    settled_sale_refunds_minor: int
+    net_minor: int
+
+
+@router.get("/revenue")
+def revenue(request: Request, response: Response, db: Database) -> list[Revenue]:
+    response.headers["Cache-Control"] = "no-store"
+    with db.begin():
+        staff_user(request, db, admin_only=True)
+        refunds = (
+            select(Refund.intent_id, func.sum(Refund.amount_minor).label("amount"))
+            .where(Refund.status == "succeeded")
+            .group_by(Refund.intent_id)
+            .subquery()
+        )
+        totals = (
+            select(
+                Payment.currency,
+                func.sum(CaptureDecision.amount_minor),
+                func.coalesce(func.sum(refunds.c.amount), 0),
+            )
+            .join(CaptureDecision, CaptureDecision.order_id == Payment.order_id)
+            .outerjoin(refunds, refunds.c.intent_id == CaptureDecision.intent_id)
+            .where(CaptureDecision.outcome == "sale")
+            .group_by(Payment.currency)
+            .order_by(Payment.currency)
+        )
+        return [
+            Revenue(
+                currency=currency,
+                captured_sales_minor=int(sales),
+                settled_sale_refunds_minor=int(credits),
+                net_minor=int(sales) - int(credits),
+            )
+            for currency, sales, credits in db.execute(totals)
+        ]
