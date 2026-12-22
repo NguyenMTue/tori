@@ -10,7 +10,7 @@ import { cataloguePhotos, CataloguePhotoNotice, Poster } from "./media";
 import { FitFinder } from "./fit";
 import { Admin } from "./admin";
 import { Account } from "./account";
-import { Assistant } from "./assistant";
+import { Assistant, ProductQuestions } from "./assistant";
 import { Support } from "./support";
 import { ProductReviews } from "./reviews";
 import { Bikes, PartViewer } from "./handover";
@@ -205,6 +205,7 @@ function BikePage({ locale, currency }: Display) {
         <FitPrompt locale={locale}>{vi ? "Bạn cần giúp chọn cỡ xe?" : "Need help choosing a size?"}</FitPrompt>
       </div>
     </article>
+    <ProductQuestions key={`${locale}:${bike.slug}`} locale={locale} slug={bike.slug} name={bike.name} />
     <ProductReviews key={slug} slug={slug} locale={locale} />
   </>;
 }

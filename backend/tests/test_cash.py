@@ -7,7 +7,7 @@ import pytest
 import test_checkout
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
-from httpx import Response as HTTPResponse
+from httpx2 import Response as HTTPResponse
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 from test_checkout import (

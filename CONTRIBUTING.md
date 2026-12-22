@@ -13,6 +13,18 @@ Mỗi tối mỗi người ghi một dòng vào issue đang làm: hôm nay xong 
 
 Khóa tính năng ngày 04/01. Sau đó chỉ sửa lỗi, tài liệu và tập trình bày.
 
+## Tiết kiệm lượt CI
+
+Cả nhóm dùng chung 2.000 phút CI miễn phí mỗi tháng, đếm lại vào ngày 1. Mỗi lần đẩy code lên một PR đang mở tốn khoảng 13 phút. Hết phút thì không PR nào chạy được CI.
+
+1. Chưa xong thì để PR ở dạng **nháp** (Draft). PR nháp không chạy CI, nên đẩy bao nhiêu lần cũng được.
+2. Trước khi bấm **Ready for review**, chạy trên máy mình:
+   - Có sửa `frontend`: `pnpm build` và `pnpm test`.
+   - Có sửa `backend`: `uv run --locked ruff check .`, `uv run --locked ruff format --check .`, `uv run --locked mypy tori tests migrations`.
+3. PR đang chờ duyệt mà cần sửa: gom hết góp ý, sửa xong rồi đẩy **một lần**.
+4. CI đỏ: đọc lỗi trước, đừng bấm chạy lại ngay. Lỗi không liên quan đến phần mình thì ghi vào PR và nhắn trưởng nhóm.
+5. PR chỉ sửa tệp `.md` không chạy CI, trưởng nhóm đọc rồi gộp.
+
 ## Cài lần đầu
 
 Cần có Git, Node.js 24 trở lên, [uv](https://docs.astral.sh/uv/getting-started/installation/) và Docker Desktop (đang mở). Không cần cài Python, uv tự tải.

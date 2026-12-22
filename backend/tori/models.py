@@ -300,6 +300,10 @@ class GuestSession(Base):
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
     token_hash: Mapped[bytes] = mapped_column(unique=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # Changes at sign-in and sign-out: the next person here starts a new conversation.
+    conversation: Mapped[UUID] = mapped_column(
+        Uuid, server_default=func.gen_random_uuid()
+    )
 
 
 class Checkout(Base):
@@ -1232,6 +1236,84 @@ class SupportMessage(Base):
     sent_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.clock_timestamp()
     )
+
+
+class AssistantSetting(Base):
+    __tablename__ = "assistant_settings"
+    __table_args__ = (
+        CheckConstraint("id = 1", name="singleton"),
+        CheckConstraint(
+            "daily_nanodollars >= 0 AND monthly_nanodollars >= 0", name="caps"
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    enabled: Mapped[bool] = mapped_column(server_default=text("true"))
+    # NULL means no cap.
+    daily_nanodollars: Mapped[int | None] = mapped_column(BigInteger)
+    monthly_nanodollars: Mapped[int | None] = mapped_column(BigInteger)
+
+
+class AssistantDailySpend(Base):
+    __tablename__ = "assistant_daily_spend"
+    __table_args__ = (CheckConstraint("nanodollars >= 0", name="nonnegative"),)
+
+    day: Mapped[date] = mapped_column(primary_key=True)
+    nanodollars: Mapped[int] = mapped_column(BigInteger, server_default="0")
+
+
+class AssistantDailyTurn(Base):
+    __tablename__ = "assistant_daily_turns"
+    __table_args__ = (CheckConstraint("turns > 0", name="positive"),)
+
+    day: Mapped[date] = mapped_column(primary_key=True)
+    principal: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    turns: Mapped[int]
+
+
+class AssistantTurn(Base):
+    """What a turn did and cost. It never holds the text or who asked."""
+
+    __tablename__ = "assistant_turns"
+    __table_args__ = (
+        CheckConstraint(
+            "mode IN ('model', 'handover', 'fallback', 'stopped')", name="mode"
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.clock_timestamp(), index=True
+    )
+    mode: Mapped[str] = mapped_column(Text)
+    reason: Mapped[str | None] = mapped_column(Text)
+    tools: Mapped[list[str]] = mapped_column(JSONB)
+    stops: Mapped[list[str]] = mapped_column(JSONB)
+    milliseconds: Mapped[int]
+    nanodollars: Mapped[int] = mapped_column(BigInteger)
+    helpful: Mapped[bool | None]
+    # A hash of this id and the asking session: it checks a rating, and names nobody.
+    owner_proof: Mapped[bytes | None]
+
+
+class AssistantExchange(Base):
+    __tablename__ = "assistant_exchanges"
+    __table_args__ = (
+        CheckConstraint(
+            "(session_hash IS NULL) <> (guest_id IS NULL)", name="one_session"
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    session_hash: Mapped[bytes | None] = mapped_column(
+        ForeignKey("sessions.token_hash", ondelete="CASCADE"), index=True
+    )
+    guest_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("guest_sessions.id", ondelete="CASCADE"), index=True
+    )
+    question: Mapped[str] = mapped_column(Text)
+    answer: Mapped[str] = mapped_column(Text)
+    product_ids: Mapped[list[str]] = mapped_column(JSONB)
 
 
 class SupportHours(Base):

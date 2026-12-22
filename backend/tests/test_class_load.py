@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from threading import Barrier, Thread
 from time import monotonic, sleep
 
-import httpx
+import httpx2
 import pytest
 import uvicorn
 from fastapi.testclient import TestClient
@@ -60,8 +60,8 @@ def server(checkout_data: Goods) -> Iterator[str]:
 
 
 @contextmanager
-def buyer(server: str) -> Iterator[httpx.Client]:
-    with httpx.Client(base_url=server, timeout=20) as client:
+def buyer(server: str) -> Iterator[httpx2.Client]:
+    with httpx2.Client(base_url=server, timeout=20) as client:
         response = client.get("/api/cart")
         # The cookies are Secure, so the jar would hold them back on plain HTTP.
         client.headers["Cookie"] = "; ".join(
@@ -81,7 +81,7 @@ def test_two_buyers_over_http_race_for_the_last_item(
         elsewhere.on_hand = 0
     both = Barrier(2)
 
-    def pay(client: httpx.Client, body: dict[str, str | int]) -> httpx.Response:
+    def pay(client: httpx2.Client, body: dict[str, str | int]) -> httpx2.Response:
         both.wait(timeout=5)
         return client.post(
             "/api/orders", headers={**headers, "Idempotency-Key": "race"}, json=body
@@ -149,7 +149,7 @@ def test_hundred_stock_streams_leave_room_for_checkout(
             for locale in ("vi", "en")
         )
 
-    async def watch(client: httpx.AsyncClient, number: int, ready: list[int]) -> None:
+    async def watch(client: httpx2.AsyncClient, number: int, ready: list[int]) -> None:
         params = {
             "store": "hcmc",
             "locale": "vi" if number % 2 else "en",
@@ -190,9 +190,9 @@ def test_hundred_stock_streams_leave_room_for_checkout(
 
     async def scenario() -> None:
         ready: list[int] = []
-        limits = httpx.Limits(max_connections=None)
+        limits = httpx2.Limits(max_connections=None)
         async with (
-            httpx.AsyncClient(base_url=server, timeout=30, limits=limits) as client,
+            httpx2.AsyncClient(base_url=server, timeout=30, limits=limits) as client,
             asyncio.TaskGroup() as streams,
         ):
             for number in range(100):

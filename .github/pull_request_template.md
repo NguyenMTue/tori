@@ -11,6 +11,7 @@ Closes #
 - Nếu lỗi thì sao:
 
 ## Trước khi xin duyệt
+- [ ] Đã chạy kiểm tra trên máy mình trước khi chuyển PR khỏi dạng nháp
 - [ ] CI xanh
 - [ ] Đã xem ở tiếng Việt và tiếng Anh, trên máy tính và điện thoại (nếu có giao diện)
 - [ ] Không có khóa, mật khẩu hay file môi trường
