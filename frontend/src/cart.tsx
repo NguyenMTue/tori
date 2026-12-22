@@ -27,7 +27,7 @@ const messages = {
   },
 };
 
-type CartNotice = "error" | "changed" | "stockChanged" | "priceUnknown";
+type CartNotice = "error" | "changed" | "stockChanged" | "full" | "priceUnknown";
 
 function useCartState() {
   const [cart, setCart] = useState<Cart>();
