@@ -263,7 +263,7 @@ main:has(.ride-bench) { max-width: none; padding-inline: 0; }
 }
 @media (max-width: 700px) {
   .bench-inner { height: 22rem; }
-  .bench-intro { inset-block-start: 1.65rem; }
+  .bench-intro { inset-block-start: 1.4rem; }
   .bench-intro h1 { font-size: clamp(2.5rem, 10vw, 4.3rem); }
   .bench-plane { inset: 25% 0 8%; --bell-x: 63.67%; --lamp-x: 65.77%; --bottle-x: 55.43%; }
   .bench-point[data-mount="bell"] { --dx: .9rem; --label-offset: 0rem; }
