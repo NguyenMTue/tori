@@ -10,4 +10,4 @@ COPY migrations migrations
 COPY tori tori
 
 USER 10001:10001
-CMD ["uvicorn", "tori.main:app", "--host", "0.0.0.0", "--forwarded-allow-ips", "*"]
+CMD ["uvicorn", "tori.main:app", "--host", "0.0.0.0", "--forwarded-allow-ips", "*", "--no-access-log"]
