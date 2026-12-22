@@ -1,7 +1,10 @@
 import base64
 import hashlib
 import json
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from threading import Barrier
+from time import sleep
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
@@ -141,6 +144,7 @@ class KeyServer:
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
         self.now = 1000.0
         self.fetches = 0
+        self.delay = 0.0
         self.status = 200
         self.cache_control: str | None = "public, max-age=3600, must-revalidate"
         self.kids = ["first"]
@@ -151,6 +155,7 @@ class KeyServer:
     def connect(self, host: str, timeout: int) -> "KeyServer":
         assert host == "www.googleapis.com"
         self.fetches += 1
+        sleep(self.delay)
         return self
 
     def request(self, method: str, path: str, **_: object) -> None:
@@ -184,11 +189,40 @@ def test_google_keys_are_kept_for_max_age(monkeypatch: pytest.MonkeyPatch) -> No
     assert server.knows("first")
     assert server.fetches == 1
     server.now += 1
-    with pytest.raises(ProviderError, match="^provider_unavailable$"):
-        server.knows("first")
+    # The keys are too old now: one try, then a short pause without more tries.
+    for _ in range(20):
+        with pytest.raises(ProviderError, match="^provider_unavailable$"):
+            server.knows("first")
+    assert server.fetches == 2
     server.status = 200
+    server.now += GoogleKeys.failure_cooldown
     assert server.knows("first")
     assert server.fetches == 3
+
+
+@pytest.mark.parametrize("status", [200, 503])
+@pytest.mark.parametrize("expired", [False, True])
+def test_google_keys_are_fetched_once_for_concurrent_sign_ins(
+    monkeypatch: pytest.MonkeyPatch, status: int, expired: bool
+) -> None:
+    server = KeyServer(monkeypatch)
+    if expired:
+        assert server.knows("first")
+        server.now += 3600
+    before = server.fetches
+    server.status, server.delay = status, 0.2
+    ready = Barrier(8, timeout=5)
+
+    def sign_in(_: int) -> bool:
+        ready.wait()
+        try:
+            return server.knows("first")
+        except ProviderError:
+            return False
+
+    with ThreadPoolExecutor(max_workers=8) as threads:
+        assert list(threads.map(sign_in, range(8))) == [status == 200] * 8
+    assert server.fetches == before + 1
 
 
 @pytest.mark.parametrize(
@@ -223,7 +257,8 @@ def test_unknown_google_key_refetches_at_most_once_a_minute(
             assert not server.knows(f"forged-{attempt}")
         except ProviderError:
             refused += 1
-    assert refused == (0 if status == 200 else 1)
+    # After a failure nobody can tell a forged key from a new one.
+    assert refused == (0 if status == 200 else 20)
     assert server.fetches == 2
     assert server.knows("first")
     # A key that Google really added is found once the minute is over.

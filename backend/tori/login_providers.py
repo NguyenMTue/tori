@@ -5,6 +5,7 @@ import http.client
 import json
 import re
 from dataclasses import dataclass, field
+from threading import Lock
 from time import monotonic
 from typing import Literal, Protocol
 from urllib.parse import urlencode, urlsplit
@@ -94,19 +95,30 @@ class GoogleKeys:
     # Also the least time between fetches for an unknown kid, so forged ones are cheap.
     shortest_lifetime = 60
     longest_lifetime = 24 * 60 * 60
+    # Short, so sign-in is back soon after Google is.
+    failure_cooldown = 5
 
     def __init__(self) -> None:
         self.keys: list[object] = []
         self.expires_at = 0.0
         self.refetch_at = 0.0
+        self.failure: ProviderErrorCode | None = None
+        self.lock = Lock()
 
     def find(self, key_id: str) -> dict[str, object] | None:
         key = self.cached(key_id)
-        now = monotonic()
-        if now >= self.expires_at or (key is None and now >= self.refetch_at):
-            self.fetch()
-            key = self.cached(key_id)
-        return key
+        if key is not None and monotonic() < self.expires_at:
+            return key
+        with self.lock:
+            # Another request may have fetched, or failed to, while this one waited.
+            key, now = self.cached(key_id), monotonic()
+            if key is not None and now < self.expires_at:
+                return key
+            if now >= self.refetch_at:
+                self.fetch()
+            elif self.failure is not None:
+                raise ProviderError(self.failure)
+            return self.cached(key_id)
 
     def cached(self, key_id: str) -> dict[str, object] | None:
         return next(
@@ -131,10 +143,14 @@ class GoogleKeys:
             max_age = re.search(r"\bmax-age=(\d{1,9})", cache_control)
             lifetime = max(int(max_age[1]) if max_age else 0, self.shortest_lifetime)
             self.keys = keys
-            self.expires_at = monotonic() + min(lifetime, self.longest_lifetime)
-        finally:
-            # Set after the attempt, so a request beside this one fetches for itself.
-            self.refetch_at = monotonic() + self.shortest_lifetime
+        except ProviderError as error:
+            self.failure = error.code
+            self.refetch_at = monotonic() + self.failure_cooldown
+            raise
+        self.failure = None
+        now = monotonic()
+        self.expires_at = now + min(lifetime, self.longest_lifetime)
+        self.refetch_at = now + self.shortest_lifetime
 
 
 google_keys = GoogleKeys()
