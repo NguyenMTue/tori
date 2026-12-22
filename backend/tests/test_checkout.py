@@ -8,6 +8,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from itertools import count
 from pathlib import Path
 from threading import Barrier, Event
 from typing import Any
@@ -1625,13 +1626,19 @@ def test_stock_balances_distinguish_held_zero_low_and_unrecorded(
         staff_login(admin, None)
 
         def balance(level: str) -> dict[str, Any]:
-            response = staff.get(path, params={"level": level})
-            assert response.status_code == 200, response.text
-            assert response.headers["Cache-Control"] == "no-store"
-            data = response.json()
-            assert data["low_threshold"] == 2
-            items: list[dict[str, Any]] = data["items"]
-            return next(item for item in items if item["sku"] == sku)
+            # The seeded catalogue can push this SKU past the first page.
+            for offset in count(0, 50):
+                response = staff.get(path, params={"level": level, "offset": offset})
+                assert response.status_code == 200, response.text
+                assert response.headers["Cache-Control"] == "no-store"
+                data = response.json()
+                assert data["low_threshold"] == 2
+                items: list[dict[str, Any]] = data["items"]
+                assert items, f"{sku} is not listed as {level}"
+                for item in items:
+                    if item["sku"] == sku:
+                        return item
+            raise AssertionError("unreachable")
 
         assert client.get(path).status_code == 403
         assert staff.get(f"/api/admin/stock-balances/{other}").status_code == 404
@@ -1639,9 +1646,16 @@ def test_stock_balances_distinguish_held_zero_low_and_unrecorded(
         assert staff.get(path, params={"level": "unknown"}).status_code == 422
         assert balance("low") == {"sku": sku, "sellable": 1, "level": "low"}
         monkeypatch.delenv("TORI_LOW_STOCK_THRESHOLD")
-        disabled = staff.get(path, params={"level": "available"}).json()
-        assert disabled["low_threshold"] == 0
-        assert {"sku": sku, "sellable": 1, "level": "available"} in disabled["items"]
+        available: list[dict[str, Any]] = []
+        for offset in count(0, 50):
+            disabled = staff.get(
+                path, params={"level": "available", "offset": offset}
+            ).json()
+            assert disabled["low_threshold"] == 0
+            if not disabled["items"]:
+                break
+            available += disabled["items"]
+        assert {"sku": sku, "sellable": 1, "level": "available"} in available
         monkeypatch.setenv("TORI_LOW_STOCK_THRESHOLD", "2")
         with Session(database_engine()) as db, db.begin():
             variant = db.scalar(select(Variant).where(Variant.sku == sku))
