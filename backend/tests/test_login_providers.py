@@ -34,7 +34,18 @@ def keys() -> tuple[rsa.RSAPrivateKey, rsa.RSAPrivateKey]:
 
 @pytest.mark.parametrize(
     "case",
-    ["valid", "bad_signature", "bad_audience", "bad_issuer", "expired", "unverified"],
+    [
+        "valid",
+        "workspace",
+        "third_party",
+        "empty_hd",
+        "gmail_suffix",
+        "bad_signature",
+        "bad_audience",
+        "bad_issuer",
+        "expired",
+        "unverified",
+    ],
 )
 def test_google_validates_identity_and_uses_pkce(
     monkeypatch: pytest.MonkeyPatch,
@@ -51,9 +62,17 @@ def test_google_validates_identity_and_uses_pkce(
         else "https://other.test",
         "aud": "client-id" if case != "bad_audience" else "different-app",
         "exp": datetime.now(UTC) + timedelta(minutes=-5 if case == "expired" else 5),
-        "email": "buyer@example.test",
+        "email": "buyer@gmail.com",
         "email_verified": case != "unverified",
     }
+    if case in ("workspace", "third_party", "empty_hd"):
+        claims["email"] = "buyer@example.test"
+    if case == "workspace":
+        claims["hd"] = "example.test"
+    elif case == "empty_hd":
+        claims["hd"] = " "
+    elif case == "gmail_suffix":
+        claims["email"] = "buyer@gmail.com.example.test"
     token = jwt.encode(
         claims,
         other_signer if case == "bad_signature" else signer,
@@ -96,9 +115,9 @@ def test_google_validates_identity_and_uses_pkce(
         ],
         "code_challenge_method": ["S256"],
     }
-    if case in ("valid", "unverified"):
+    if case not in ("bad_signature", "bad_audience", "bad_issuer", "expired"):
         assert provider.exchange("authorization-code", verifier) == VerifiedIdentity(
-            "google-subject", "buyer@example.test", case == "valid"
+            "google-subject", str(claims["email"]), case in ("valid", "workspace")
         )
     else:
         with pytest.raises(ProviderError, match="^invalid_token$"):

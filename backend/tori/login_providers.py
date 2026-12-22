@@ -151,10 +151,17 @@ class GoogleLogin:
         subject, email = claims["sub"], claims.get("email")
         if not isinstance(subject, str) or not subject:
             raise ProviderError("invalid_token")
+        address = email if isinstance(email, str) else None
+        local, _, domain = (address or "").strip().lower().rpartition("@")
+        hosted_domain = claims.get("hd")
+        authoritative = bool(local and domain) and (
+            domain == "gmail.com"
+            or (isinstance(hosted_domain, str) and bool(hosted_domain.strip()))
+        )
         return VerifiedIdentity(
             subject,
-            email if isinstance(email, str) else None,
-            claims.get("email_verified") is True,
+            address,
+            authoritative and claims.get("email_verified") is True,
         )
 
 
