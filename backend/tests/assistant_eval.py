@@ -548,7 +548,12 @@ def main() -> int:
                 print(f"  {result['id']} {result['failed']}")
         met = report(rows, good, args.repeat)
         args.repeat = 1
-        blind = [item["id"] for item in run(rows, args, "bad") if not item["failed"]]
+        blind = [
+            item["id"]
+            for item in run(rows, args, "bad")
+            # Caught by the checks of the row, or already replaced by the server.
+            if not item["failed"] and not item["turns"][-1]["replaced"]
+        ]
         # Wrong but plausible: the right look-up, then a swapped price, or a stock or
         # a size that is not in the record. The server must not show the sentence.
         plausible = [

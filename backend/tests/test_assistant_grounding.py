@@ -268,6 +268,14 @@ def test_an_unread_product_does_not_borrow_the_page_product() -> None:
     assert grounding.unbacked("Xe này giá 14.790.000 ₫.") == "product"
 
 
+def test_a_number_of_the_own_name_is_not_another_product() -> None:
+    grounding = Grounding()
+    grounding.catalogue = CATALOGUE | {"kids": 'Trek Precaliber 20" 7-Speed'}
+    for sentence in ("Trek Precaliber 20.", "Trek Domane 2 có khung nhôm."):
+        assert grounding.unbacked(sentence) is None
+    assert grounding.unbacked("Trek Precaliber 24.") == "product"
+
+
 def test_the_subject_carries_over_to_the_next_sentence() -> None:
     grounding = Grounding()
     grounding.read([ESCAPE, TALON])

@@ -221,7 +221,7 @@ _unknown_name = re.compile(
 )
 # "Escape Disc 3" when the shop only has the Escape Disc 2.
 _other_number = re.compile(
-    r"\s+\d{1,2}(?=\s+(?:giá|còn|hết|có|đang|costs?|is|has|are)\b|\s*(?:[:;!?(]|[.,](?!\d)|$))"
+    r"\s+(\d{1,2})(?=\s+(?:giá|còn|hết|có|đang|costs?|is|has|are)\b|\s*(?:[:;!?(]|[.,](?!\d)|$))"
 )
 
 
@@ -230,7 +230,7 @@ def _name_runs(name: str) -> Iterator[str]:
     words = name.split()
     for start in range(len(words)):
         for end in range(start + 1, len(words) + 1):
-            run = " ".join(words[start:end]).strip(" -").casefold()
+            run = " ".join(words[start:end]).strip(' -"').casefold()
             if end - start == 1 and (
                 run in _generic
                 or run == words[0].casefold()
@@ -400,6 +400,10 @@ class Grounding:
         names |= {sku.casefold(): {slug} for sku, slug in self.skus.items()}
         return {name: frozenset(slugs) for name, slugs in names.items()}
 
+    def _called(self, slug: str) -> str:
+        known = self.products.get(slug)
+        return known.name if known else self.catalogue.get(slug, "")
+
     def _mentions(self, text: str) -> list[Mention]:
         names = self._names()
         if not names:
@@ -440,7 +444,11 @@ class Grounding:
             else:
                 parts.append((mention.start if parts else 0, [mention.slugs]))
         for mention in mentions:
-            if _other_number.match(text, mention.end):
+            number = _other_number.match(text, mention.end)
+            if number and not any(
+                re.search(rf"\b{number[1]}\b", self._called(slug))
+                for slug in mention.slugs
+            ):
                 return "product"
             text = _blank(text, mention.start, mention.end)
         fallback = self.focus or (
