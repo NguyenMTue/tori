@@ -413,6 +413,33 @@ test("the photo stays in place when every other photo fails", async ({ page }) =
   expect((await photo.boundingBox())!.y).toBeCloseTo(top, 0);
 });
 
+for (const colorScheme of ["light", "dark"] as const) {
+  test(`the focus outline of a main button stands out in ${colorScheme}`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+    for (const [path, name, ground] of [["/bikes/trek-fx-2-gen-4", "Thêm vào giỏ", "--wheel"], ["/account/login", "Đăng nhập", "--surface"]] as const) {
+      await page.goto(path);
+      const button = page.getByRole("button", { name, exact: true }).last();
+      await expect(button).toBeEnabled();
+      await page.keyboard.press("Tab");
+      await button.focus();
+      const ratio = await button.evaluate((element, token) => {
+        const brush = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
+        const light = (color: string) => {
+          brush.fillStyle = color;
+          brush.fillRect(0, 0, 1, 1);
+          const [r, g, b] = [...brush.getImageData(0, 0, 1, 1).data].map((value) => value / 255).map((value) => value <= .04045 ? value / 12.92 : ((value + .055) / 1.055) ** 2.4);
+          return .2126 * r + .7152 * g + .0722 * b + .05;
+        };
+        const style = getComputedStyle(element);
+        if (style.outlineStyle !== "solid") return 0;
+        const pair = [light(style.outlineColor), light(getComputedStyle(document.documentElement).getPropertyValue(token))];
+        return Math.max(...pair) / Math.min(...pair);
+      }, ground);
+      expect(ratio, path).toBeGreaterThanOrEqual(3);
+    }
+  });
+}
+
 test("shows price, stock, terms and a whole buy button in the first view", async ({ page }) => {
   for (const [slug, price] of [["giant-defy-advanced-2", /^≈\s86\.526\.000\s*₫$/], ["brompton-g-line-8-speed", /^≈\s93\.284\.731\s*₫$/], ["trek-fx-2-gen-4", /^19\.900\.000\s*₫$/]] as const) {
     await page.goto(`/bikes/${slug}`);
