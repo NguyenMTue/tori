@@ -1,5 +1,4 @@
 from datetime import date, datetime, timedelta
-from importlib import import_module
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -35,6 +34,7 @@ from tori.models import (
 )
 from tori.order_access import customer
 from tori.rates import database_time
+from tori.support import require_bot_allowed
 
 router = APIRouter(dependencies=[Depends(require_origin)])
 
@@ -239,11 +239,7 @@ def chat(
             return order_status(data, request, db)
         if data.thread_id is not None:
             user = customer(request, db)
-            try:
-                guard = import_module("tori.support").require_bot_allowed
-            except (ImportError, AttributeError):
-                raise conflict("support_unavailable") from None
-            guard(db, user.id, data.thread_id)
+            require_bot_allowed(db, user.id, data.thread_id)
         if isinstance(data, Advice):
             return FakeAdapter().advise(data, db)
         return propose(data, request, response, db)

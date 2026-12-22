@@ -33,6 +33,7 @@ from tori.repair import router as repair_router
 from tori.setups import router as setups_router
 from tori.staff_desk import router as staff_desk_router
 from tori.staff_operations import router as staff_operations_router
+from tori.support import router as support_router
 
 
 @asynccontextmanager
@@ -71,6 +72,7 @@ app.include_router(booking_router, prefix="/api")
 app.include_router(staff_desk_router, prefix="/api")
 app.include_router(staff_operations_router, prefix="/api")
 app.include_router(assistant_router, prefix="/api")
+app.include_router(support_router, prefix="/api")
 
 
 @app.middleware("http")
@@ -89,6 +91,7 @@ async def private_response(
             "/api/order-claims",
             "/api/chat",
             "/api/recommendations",
+            "/api/support",
         )
     ):
         response.headers["Cache-Control"] = "no-store"
@@ -99,7 +102,13 @@ async def private_response(
 @app.exception_handler(RequestValidationError)
 async def validation_error(request: Request, error: RequestValidationError) -> Response:
     if request.url.path.startswith(
-        ("/api/auth/", "/api/order-access", "/api/order-claims", "/api/chat")
+        (
+            "/api/auth/",
+            "/api/order-access",
+            "/api/order-claims",
+            "/api/chat",
+            "/api/support",
+        )
     ):
         return JSONResponse(
             status_code=422,

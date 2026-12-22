@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link } from "react-router";
+import { Link, useLocation } from "react-router";
 import { formatPrice, type Locale } from "./api";
 import { BirdMark } from "./bird-mark";
 import { Button } from "./components/ui/button";
@@ -26,11 +26,14 @@ async function send<T>(body: object, path = "/api/chat"): Promise<T> {
   const response = await fetch(path, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   });
+  if (response.status === 409 && (await response.json()).detail === "bot_paused") throw "bot_paused";
   if (!response.ok) throw response.status;
   return response.json();
 }
 
 export function Assistant({ locale }: { locale: Locale }) {
+  const { state } = useLocation();
+  const threadId = typeof state?.threadId === "string" ? state.threadId : undefined;
   const vi = locale === "vi";
   const language = vi ? 0 : 1;
   const money = (value: number) => formatPrice(value, locale, "VND");
@@ -60,6 +63,9 @@ export function Assistant({ locale }: { locale: Locale }) {
     } catch (code) {
       if (checkingOrder) {
         setError(vi ? "Không tìm thấy đơn trong tài khoản này. Hãy kiểm tra mã đơn và đăng nhập." : "No matching order in this account. Check the order ID and sign in.");
+      } else if (code === "bot_paused") {
+        reset();
+        setError(vi ? "Trợ lý đã dừng trong cuộc trò chuyện này. Hãy quay lại trang hỗ trợ." : "The assistant is paused for this conversation. Return to support.");
       } else if (code === 409 || code === 404 || code === 401) {
         reset();
         setError(vi ? "Lựa chọn không còn hiệu lực. Tìm lại xe và xác nhận thông tin mới." : "This selection is no longer valid. Find a bike again and confirm the updated details.");
@@ -82,7 +88,7 @@ export function Assistant({ locale }: { locale: Locale }) {
         const size = String(values.get("size")).trim();
         const budget_vnd = Number(values.get("budget"));
         void run(async () => {
-          const bikes = await send<Choice[]>({ intent: "recommend", locale, style, size, budget_vnd });
+          const bikes = await send<Choice[]>({ intent: "recommend", locale, style, size, budget_vnd, thread_id: threadId });
           reset();
           setChoices(bikes);
           setShoppingChat([
@@ -122,7 +128,7 @@ export function Assistant({ locale }: { locale: Locale }) {
         {!!shoppingChat.length && <label><Checkbox checked={share} onCheckedChange={setShare} />
           {vi ? "Gửi kèm đoạn chat này" : "Attach this shopping chat"}</label>}
         {share && <small>{vi ? "Chỉ gửi tiêu chí và xe gợi ý, không gửi thông tin đơn hàng." : "Only preferences and recommendations are shared. Orders stay private."}</small>}
-        <Link to="/support" state={share ? { shoppingChat } : null}>{vi ? "Trò chuyện với nhân viên" : "Talk to staff"} →</Link>
+        <Link to="/support" state={share ? { shoppingChat, ...(threadId ? { threadId } : {}) } : threadId ? { threadId } : null}>{vi ? "Trò chuyện với nhân viên" : "Talk to staff"} →</Link>
       </div>
       {error && <p role="alert">{error}</p>}
     </div>
@@ -149,7 +155,7 @@ export function Assistant({ locale }: { locale: Locale }) {
               <Button variant="outline" disabled={busy} onClick={() => setProposal(undefined)}>{vi ? "Bỏ qua" : "Dismiss"}</Button>
             </> : added === bike.sku ? <p role="status">{vi ? "Đã thêm vào giỏ" : "Added to cart"}</p>
               : <Button disabled={busy} onClick={() => void run(async () => {
-                setProposal(await send<Proposal>({ intent: "propose", sku: bike.sku, quantity: 1 }));
+                setProposal(await send<Proposal>({ intent: "propose", sku: bike.sku, quantity: 1, thread_id: threadId }));
               })}>{vi ? "Xem lại trước khi thêm" : "Review before adding"}</Button>}
           </div>
         </article>;

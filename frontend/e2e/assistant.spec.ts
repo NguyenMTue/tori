@@ -30,12 +30,14 @@ for (const locale of ["vi", "en"] as const) {
       const consent = page.getByRole("checkbox");
       await expect(consent).not.toBeChecked();
       await consent.press("Space");
+      await page.route("**/api/support/threads", (route) => route.fulfill({ json: { role: "customer", order_id: null, threads: [], open: true, next_open: null } }));
       await page.locator('a[href="/support"]').click();
       await expect(page).toHaveURL(/\/support$/);
       const handoff = await page.evaluate(() => history.state.usr);
       expect(handoff.shoppingChat).toHaveLength(2);
       expect(JSON.stringify(handoff)).toContain("DEMO-CITY-M");
       expect(JSON.stringify(handoff)).not.toMatch(/9b046c47|2027|kept/);
+      await expect(page.getByRole("textbox", { name: vi ? "Tin nhắn" : "Message" })).toHaveValue(handoff.shoppingChat.join("\n"));
     });
   }
 }

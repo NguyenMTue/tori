@@ -2075,6 +2075,27 @@ def test_guest_recovery_and_explicit_claim(
             and "Secure" in redeemed.headers["set-cookie"]
         )
         assert guest.get(order_path).status_code == 200
+        support = "/api/support/threads"
+        first = {"client_id": str(uuid4()), "body": "Help", "order_id": order_id}
+        assert (
+            guest.post(
+                support, headers=headers, json={**first, "order_id": str(uuid4())}
+            ).status_code
+            == 403
+        )
+        tid = guest.post(support, headers=headers, json=first).json()["id"]
+        chat = f"{support}/{tid}"
+        assert guest.get(chat + "/messages").status_code == 200
+        assert buyer.get(chat + "/messages").status_code == 401
+        with TestClient(app, base_url=origin, client=(uuid4().hex, 5000)) as operator:
+            staff_login(operator, stores[1])
+            desk_path = f"/api/admin/orders/{order_id}"
+            before = operator.get(desk_path)
+            assert before.status_code == 200
+            assert len(before.json()["units"]) == 1
+            assert operator.post(chat + "/claim", headers=headers).status_code == 200
+            assert operator.get(order_path).status_code in (401, 404)
+            assert operator.get(desk_path).json() == before.json()
         assert (
             guest.post(
                 "/api/order-access/redeem", headers=headers, json=access
@@ -2126,6 +2147,16 @@ def test_guest_recovery_and_explicit_claim(
         assert owner.get("/api/me/orders").json()[0]["order_id"] == order_id
         assert stranger.get(order_path).status_code == 404
         assert guest.get(order_path).status_code == 404
+        assert guest.get(chat + "/messages").status_code == 401
+        assert (
+            guest.post(
+                chat + "/messages",
+                headers=headers,
+                json={"client_id": str(uuid4()), "body": "Hi"},
+            ).status_code
+            == 401
+        )
+        assert guest.post(chat + "/close", headers=headers).status_code == 401
         assert buyer.get(order_path).status_code == 404
 
 
