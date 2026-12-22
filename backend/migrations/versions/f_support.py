@@ -91,6 +91,17 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.execute("""
+        DO $$ BEGIN
+            LOCK TABLE support_threads, support_messages, support_hours
+                IN ACCESS EXCLUSIVE MODE;
+            IF EXISTS (SELECT 1 FROM support_threads)
+                OR EXISTS (SELECT 1 FROM support_messages)
+                OR EXISTS (SELECT 1 FROM support_hours) THEN
+                RAISE EXCEPTION 'Cannot discard support data';
+            END IF;
+        END $$
+    """)
     op.drop_table("support_messages")
     op.drop_table("support_threads")
     op.drop_table("support_hours")

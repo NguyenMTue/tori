@@ -5,16 +5,21 @@ from threading import Barrier
 from uuid import UUID, uuid4
 
 import pytest
+from alembic.config import Config
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
+from alembic.script import ScriptDirectory
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import select, text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
 from tori.auth import session_cookie, token_hash
 from tori.db import database_engine
 from tori.main import app
 from tori.models import Session as Login
-from tori.models import Store, User
+from tori.models import Store, SupportThread, User
 from tori.rates import local_time
 from tori.support import require_bot_allowed
 
@@ -58,6 +63,54 @@ def actor(role: str = "customer", index: int = 0) -> TestClient:
 
 def message(body: str) -> dict[str, str]:
     return {"client_id": str(uuid4()), "body": body}
+
+
+def test_bot_guard_rechecks_closed_thread() -> None:
+    owner = actor()
+    created = owner.post(root, json=message("Help"))
+    assert created.status_code == 200
+    thread_id = UUID(created.json()["id"])
+    with Session(database_engine()) as db, db.begin():
+        thread = db.get(SupportThread, thread_id)
+        assert thread is not None and thread.customer_id is not None
+        assert not thread.closed
+        assert owner.post(f"{root}/{thread_id}/close").status_code == 200
+        with pytest.raises(HTTPException) as paused:
+            require_bot_allowed(db, thread.customer_id, thread_id)
+        assert (paused.value.status_code, paused.value.detail) == (409, "bot_paused")
+
+
+def test_downgrade_refuses_support_data_but_allows_empty_tables() -> None:
+    owner = actor()
+    assert owner.post(root, json=message("Keep this conversation")).status_code == 200
+    revision = ScriptDirectory.from_config(Config("alembic.ini")).get_revision(
+        "f_support"
+    )
+    assert revision is not None
+    with (
+        database_engine().connect() as connection,
+        connection.begin() as transaction,
+        Operations.context(MigrationContext.configure(connection)),
+    ):
+        connection.execute(text("DELETE FROM support_hours"))
+        with (
+            pytest.raises(DBAPIError, match="Cannot discard support data"),
+            connection.begin_nested(),
+        ):
+            revision.module.downgrade()
+
+        connection.execute(text("TRUNCATE support_messages, support_threads"))
+        connection.execute(text("INSERT INTO support_hours VALUES (1, 1, '{}')"))
+        with (
+            pytest.raises(DBAPIError, match="Cannot discard support data"),
+            connection.begin_nested(),
+        ):
+            revision.module.downgrade()
+
+        connection.execute(text("DELETE FROM support_hours"))
+        revision.module.downgrade()
+        revision.module.upgrade()
+        transaction.rollback()
 
 
 def test_private_reconnect() -> None:

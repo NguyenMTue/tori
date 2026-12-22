@@ -116,7 +116,9 @@ def view(db: Session, thread: SupportThread) -> Thread:
 
 
 def locked(db: Session, thread_id: UUID) -> SupportThread:
-    thread = db.get(SupportThread, thread_id, with_for_update=True)
+    thread = db.get(
+        SupportThread, thread_id, with_for_update=True, populate_existing=True
+    )
     if not thread:
         raise HTTPException(404, "thread_missing")
     return thread
@@ -135,7 +137,7 @@ def participant(db: Session, thread_id: UUID, person: Actor) -> SupportThread:
 
 
 def require_bot_allowed(db: Session, customer_id: UUID, thread_id: UUID) -> None:
-    """Call before a linked reply, keeping this transaction open through delivery."""
+    """Check before generating a linked reply in the same transaction."""
     thread = participant(db, thread_id, Actor(customer_id, "customer"))
     if thread.closed or assigned(db, thread):
         raise HTTPException(409, "bot_paused")
