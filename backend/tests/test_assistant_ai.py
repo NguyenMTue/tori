@@ -2,9 +2,9 @@ import asyncio
 import json
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
-from datetime import UTC, date, datetime
-from threading import Event
+from contextlib import contextmanager, suppress
+from datetime import UTC, date, datetime, timedelta
+from threading import Barrier, BrokenBarrierError, Event
 from typing import Any
 from uuid import uuid4
 
@@ -20,6 +20,7 @@ from test_assistant import login
 from test_checkout import headers, origin, pay_request, pickup_slot, staff_login
 
 from tori import assistant_ai, assistant_budget, assistant_memory
+from tori.assistant_budget import Reservation
 from tori.auth import token_hash
 from tori.checkout import guest_cookie
 from tori.db import database_engine
@@ -591,6 +592,51 @@ def test_monthly_cap_blocks_the_model_and_keeps_the_fallback(
         assert of(answer, "cards")[-1]["items"] and not server.requests
     else:
         assert of(answer, "done")[0]["mode"] == "model" and server.requests
+
+
+@pytest.mark.parametrize(
+    ("last_day", "admitted"),
+    [(date(2031, 1, 30), 1), (date(2031, 1, 31), 2)],
+)
+def test_two_admissions_around_midnight_cannot_pass_the_monthly_cap(
+    checkout_data: Data, monkeypatch: pytest.MonkeyPatch, last_day: date, admitted: int
+) -> None:
+    midnight = datetime.combine(last_day, datetime.min.time(), UTC) + timedelta(
+        hours=17
+    )
+    clocks = iter([midnight - timedelta(minutes=1), midnight + timedelta(minutes=1)])
+    monkeypatch.setattr(assistant_budget, "database_time", lambda db: next(clocks))
+    both_read, real = Barrier(2), assistant_budget.month_spend
+
+    def slow_month_spend(db: Session, day: date) -> int:
+        spent = real(db, day)
+        with suppress(BrokenBarrierError):
+            both_read.wait(0.7)
+        return spent
+
+    monkeypatch.setattr(assistant_budget, "month_spend", slow_month_spend)
+    cap = assistant_ai.MAX_TURN_COST
+    days = AssistantDailySpend.day.between(date(2031, 1, 1), date(2031, 2, 28))
+    try:
+        with (
+            caps(daily_nanodollars=cap, monthly_nanodollars=cap),
+            ThreadPoolExecutor(max_workers=2) as pool,
+        ):
+            answers = list(
+                pool.map(lambda _: assistant_budget.reserve(uuid4(), cap), range(2))
+            )
+        with Session(database_engine()) as db:
+            totals = [real(db, date(2031, 1, 31)), real(db, date(2031, 2, 28))]
+    finally:
+        with Session(database_engine()) as db, db.begin():
+            db.execute(delete(AssistantDailySpend).where(days))
+            db.execute(
+                delete(AssistantDailyTurn).where(
+                    AssistantDailyTurn.day > date(2031, 1, 1)
+                )
+            )
+    assert sum(isinstance(item, Reservation) for item in answers) == admitted
+    assert max(totals) <= cap
 
 
 def test_turns_are_recorded_and_rated_without_their_text(

@@ -45,7 +45,9 @@ def month_spend(db: Session, day: date) -> int:
 def reserve(principal: UUID, maximum: int) -> Reservation | str:
     with Session(database_engine()) as db, db.begin():
         db.execute(text("SET LOCAL statement_timeout = '2s'"))
-        settings = db.get(AssistantSetting, 1, with_for_update={"read": True})
+        # One admission at a time, before the clock is read: two admissions on both
+        # sides of midnight lock different days and would not see each other's money.
+        settings = db.get(AssistantSetting, 1, with_for_update=True)
         if settings is None or not settings.enabled:
             return "disabled"
         day = database_time(db).astimezone(local_time).date()
