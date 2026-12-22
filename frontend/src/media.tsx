@@ -16,11 +16,13 @@ export function Poster({ path, name, locale, eager = false, onError }: {
 }
 
 /** The cut-out photo of a product, or its catalogue photo on a white disc when there is no cut-out. */
-export function ProductPhoto({ slug, path, name, locale, sizes, ...image }: {
-  slug: string; path?: string | null; name: string; locale: Locale; sizes?: string;
+export function ProductPhoto({ slug, path, name, locale, sizes, upload, ...image }: {
+  slug: string; path?: string | null; name: string; locale: Locale; sizes?: string; upload?: boolean;
 } & Pick<ComponentProps<"img">, "style" | "loading" | "fetchPriority">) {
   const [failed, setFailed] = useState<string[]>([]);
-  const cutout = cutouts[slug];
+  // Where the layout does not depend on measured cut-out art, an admin's upload replaces it.
+  const uploaded = upload && path?.startsWith("/api/") && !failed.includes(path);
+  const cutout = uploaded ? undefined : cutouts[slug];
   const source = `/cutouts/${slug}`;
   const fail = (key: string) => () => setFailed((known) => [...known, key]);
   if (cutout && !failed.includes(slug)) return <img className="cutout" src={`${source}.webp`} width={cutout.w} height={cutout.h}
@@ -92,7 +94,7 @@ export function Viewer({ media, name, locale, initialAngle = 0, transitionName, 
           : cutout && stand ? <img key={poster} className="cutout" src={poster} width={cutout.w} height={cutout.h} style={stand(cutout)}
             srcSet={cutout.ground ? `/cutouts/${cutoutKey}-600.webp 600w, ${poster} ${cutout.w}w` : undefined}
             sizes={cutout.ground ? "(max-width: 1100px) 94vw, 54vw" : undefined} alt={name} fetchPriority="high" onError={fail(poster)} />
-          : <Poster path={poster} name={name} locale={locale} eager onError={fail(poster)} />}
+          : <Poster path={poster} name={media?.photo_alts?.[media ? [media.poster_path, ...media.angle_paths].indexOf(poster) : 0] ?? name} locale={locale} eager onError={fail(poster)} />}
       </div>
       {mode === "model" && media?.glb_path && createElement("model-viewer", {
         src: media.glb_path, alt: name, "camera-controls": true, "disable-zoom": true,
@@ -146,9 +148,14 @@ const catalogueMedia = ([poster_path, ...angle_paths]: string[]): BikeMedia | un
 
 /**
  * The photos to show for the chosen colour, and the colour they show.
- * The cut-out leads; the maker's other photos follow when they show the same colour.
+ * Photos an admin uploaded come first, then the reviewed media. Without them the cut-out leads; the maker's other photos follow when they show the same colour.
  */
-export function finishPhotos(product: BikeDetail, finish?: string | null): { media?: BikeMedia; shown?: string } {
+export function finishPhotos(product: BikeDetail, finish?: string | null, reviewed?: BikeMedia | null): { media?: BikeMedia; shown?: string } {
+  if (product.photos?.length) {
+    const [poster_path, ...angle_paths] = product.photos.map((photo) => photo.url);
+    return { media: { glb_path: null, reference_size: null, ...reviewed, poster_path, angle_paths, photo_alts: product.photos.map((photo) => photo.alt) } };
+  }
+  if (reviewed) return { media: reviewed };
   const wanted = finish === "standard" ? undefined : finish;
   const key = finishCutout(product.slug, wanted) ?? (cutouts[product.slug] ? product.slug : undefined);
   const photos = cataloguePhotos(product, wanted);

@@ -1,11 +1,12 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Link } from "react-router";
 import { Button } from "./components/ui/button";
 import type { Locale } from "./api";
 import { statusLabel } from "./staff-orders";
 import { request, useAdminData } from "./staff-request";
+import { StaffStockBalances } from "./staff-stock-balances";
+import { LoadStatus, PageButtons, StoreSelect, type Store } from "./staff-desk-controls";
 
-type Store = { id: number; name_vi: string; name_en: string };
 type Stock = { sku: string; lot: string; on_hand: number; held: number; revision: number };
 type User = { id: string; email: string; role: string; store_id: number | null; active: boolean };
 type Revenue = { currency: string; captured_sales_minor: number; settled_sale_refunds_minor: number; net_minor: number };
@@ -32,23 +33,14 @@ function useMutation(locale: Locale) {
   return { busy, notice, version, save };
 }
 
-function LoadStatus({ locale, error }: { locale: Locale; error?: boolean }) {
-  return error ? <p role="alert">{locale === "vi" ? "Không thể tải dữ liệu." : "Could not load data."}</p>
-    : <p role="status">{locale === "vi" ? "Đang tải…" : "Loading…"}</p>;
-}
-
-function StoreSelect({ stores, value, setValue, locale }: { stores: Store[]; value: number; setValue: (value: number) => void; locale: Locale }) {
-  return <label>{locale === "vi" ? "Cửa hàng" : "Store"}<select value={value} onChange={(event) => setValue(Number(event.target.value))}>
-    {stores.map((row) => <option key={row.id} value={row.id}>{locale === "vi" ? row.name_vi : row.name_en}</option>)}
-  </select></label>;
-}
-
 export function StaffStock({ locale }: { locale: Locale }) {
   const vi = locale === "vi";
   const stores = useAdminData<Store[]>("/admin/desk-stores");
   const [selected, setSelected] = useState(0);
   const store = selected || stores.data?.[0]?.id;
   const [sku, setSku] = useState("");
+  const [skuInput, setSkuInput] = useState("");
+  const skuField = useRef<HTMLInputElement>(null);
   const [offset, setOffset] = useState(0);
   const mutation = useMutation(locale);
   const path = `/admin/stock/${store}`;
@@ -72,10 +64,11 @@ export function StaffStock({ locale }: { locale: Locale }) {
   return <><h1>{vi ? "Kho hàng" : "Inventory"}</h1><p role="status">{mutation.notice}</p>
     {!store || !stores.data ? <LoadStatus locale={locale} error={stores.error} /> : <div className="staff-panels">
       <div className="staff-actions"><StoreSelect stores={stores.data} value={store} setValue={(id) => { setSelected(id); setOffset(0); }} locale={locale} />
-        <form className="staff-actions" onSubmit={(event) => { event.preventDefault(); setSku(String(new FormData(event.currentTarget).get("sku")).trim()); setOffset(0); }}>
-          <label>{vi ? "Lọc theo SKU" : "Filter by SKU"}<input name="sku" maxLength={200} /></label><Button type="submit">{vi ? "Lọc" : "Filter"}</Button>
-        </form>
       </div>
+      <StaffStockBalances key={store} locale={locale} store={store} version={mutation.version} showLots={(value) => { setSkuInput(value); setSku(value); setOffset(0); skuField.current?.focus(); }} />
+      <form className="staff-actions" onSubmit={(event) => { event.preventDefault(); setSku(skuInput.trim()); setOffset(0); }}>
+        <label>{vi ? "Lọc lô theo SKU" : "Filter lots by SKU"}<input ref={skuField} value={skuInput} onChange={(event) => setSkuInput(event.target.value)} maxLength={200} /></label><Button type="submit">{vi ? "Lọc" : "Filter"}</Button>
+      </form>
       <section className="admin-panel" key={`${store}:${mutation.version}`}><h2>{vi ? "Nhập lô mới" : "Receive a new lot"}</h2>{form()}</section>
       {!data ? <LoadStatus locale={locale} error={error} /> : !data.length ? <p>{vi ? "Không tìm thấy lô hàng." : "No lots found."}</p> : data.map((row) => <section className="admin-panel" key={`${store}:${row.sku}:${row.lot}:${row.revision}`}>
         <h2>{row.sku} · {row.lot}</h2><p>{vi ? "Trong kho" : "On hand"}: {row.on_hand} · {vi ? "Đang giữ" : "Held"}: {row.held}</p>{form(row)}
@@ -83,10 +76,6 @@ export function StaffStock({ locale }: { locale: Locale }) {
       <PageButtons locale={locale} offset={offset} go={setOffset} size={50} more={data?.length === 50} />
     </div>}
   </>;
-}
-
-function PageButtons({ locale, offset, go, size, more }: { locale: Locale; offset: number; go: (offset: number) => void; size: number; more: boolean }) {
-  return <div className="staff-actions"><Button disabled={!offset} onClick={() => go(offset - size)}>{locale === "vi" ? "Trang trước" : "Previous page"}</Button><Button disabled={!more} onClick={() => go(offset + size)}>{locale === "vi" ? "Trang sau" : "Next page"}</Button></div>;
 }
 
 const roles = { customer: ["Khách hàng", "Customer"], staff: ["Nhân viên", "Staff"], admin: ["Quản trị viên", "Admin"] };

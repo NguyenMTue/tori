@@ -4,7 +4,7 @@ import type { CSSProperties } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Link, NavLink, Route, Routes, useLocation, useMatch, useNavigationType, useParams, useSearchParams } from "react-router";
 
-import { getBike, getBikes, priceText } from "./api";
+import { getBike, getBikeCategories, getBikes, priceText } from "./api";
 import type { BikeCard, BikeDetail, Currency, Locale } from "./api";
 import { bikeParts, specValue } from "./bike-facts";
 import { RateCredit } from "./rate-credit";
@@ -47,6 +47,8 @@ const Workshop = lazyPage(async () => (await import("./workshop")).Workshop);
 const WorkshopBooking = lazyPage(async () => (await import("./workshop")).WorkshopBooking);
 const CheckoutPage = lazyPage(async () => (await import("./checkout")).CheckoutPage);
 const CustomerOrder = lazyPage(async () => (await import("./customer-order")).CustomerOrder);
+const JournalList = lazyPage(async () => (await import("./journal-list")).JournalList);
+const JournalArticle = lazyPage(async () => (await import("./journal-article")).JournalArticle);
 const Launch = lazyPage(async () => (await import("./launch")).Launch);
 const RideBench = lazyPage(async () => (await import("./ride-bench")).RideBench);
 
@@ -87,34 +89,33 @@ function useResource<T>(load: (signal: AbortSignal) => Promise<T>) {
 
 type Display = { locale: Locale; currency: Currency };
 
-const categories = {
-  road: ["Đường trường", "Road"], city: ["Thành phố", "City"], mtb: ["Địa hình", "Trail"],
-  gravel: ["Đường sỏi", "Gravel"], "e-bike": ["Xe điện", "E-bike"], kids: ["Trẻ em", "Kids"], folding: ["Xe gấp", "Folding"],
-} as const;
-
-function categoryName(category: string, locale: Locale) {
-  return categories[category as keyof typeof categories]?.[locale === "vi" ? 0 : 1] ?? category;
-}
-
 function FitPrompt({ locale, children }: { locale: Locale; children: string }) {
   return <Link to="/fit" className="fit-prompt"><strong>Tori</strong><span>{children}</span><span aria-hidden="true">↗</span>
     <span className="sr-only">{locale === "vi" ? "Tìm cỡ xe" : "Find my fit"}</span></Link>;
 }
 
 // One bike per type stands on the wheel of the list, smallest to largest load.
+// The names here show until the shop's own category names arrive.
 const bikeGroups = [
-  ["kids", "trek-precaliber-20-7-speed"], ["city", "trek-fx-2-gen-4"], ["road", "giant-defy-advanced-2"], ["gravel", "canyon-grizl-6"],
-  ["mtb", "giant-talon-1"], ["folding", "brompton-c-line-4-speed"], ["e-bike", "canyon-precede-on-comfort-5"],
+  ["kids", "trek-precaliber-20-7-speed", "Trẻ em", "Kids"], ["city", "trek-fx-2-gen-4", "Thành phố", "City"], ["road", "giant-defy-advanced-2", "Đường trường", "Road"],
+  ["gravel", "canyon-grizl-6", "Đường sỏi", "Gravel"], ["mtb", "giant-talon-1", "Địa hình", "Trail"], ["folding", "brompton-c-line-4-speed", "Xe gấp", "Folding"],
+  ["e-bike", "canyon-precede-on-comfort-5", "Xe điện", "E-bike"],
 ];
 
 function Catalogue({ locale, currency }: Display) {
   const vi = locale === "vi";
   const load = useCallback((group: string | undefined, filters: Record<string, string>, signal: AbortSignal) =>
     getBikes(locale, signal, { ...(group ? { category: group } : {}), ...filters }), [locale]);
+  const categories = useResource(useCallback((signal) => getBikeCategories(locale, signal), [locale]));
+  const names = categories.status === "ready" ? categories.data : [];
+  const groups = [
+    ...bikeGroups.map(([key, cutout, nameVi, nameEn]) => ({ key, cutout, name: names.find(({ code }) => code === key)?.name ?? (vi ? nameVi : nameEn) })),
+    ...names.filter(({ code }) => !bikeGroups.some(([key]) => key === code)).map(({ code, name }) => ({ key: code, cutout: "", name })),
+  ];
   return <ProductList title={vi ? "Khám phá xe đạp." : "Shop bikes."} groupBy="category" load={load} locale={locale} currency={currency}
-    groups={bikeGroups.map(([key, cutout]) => ({ key, cutout, name: categoryName(key, locale) }))}
+    groups={groups}
     stockLabel={vi ? "Còn hàng" : "In stock"} count={(items) => vi ? `${items} xe` : `${items} ${items === 1 ? "bike" : "bikes"}`} stock={messages[locale].stock} show={vi ? "Xem xe" : "Show bikes"}
-    path={({ slug }) => `/bikes/${encodeURIComponent(slug)}`} tag={({ category }) => categoryName(category, locale)} transitionName={transitionName}
+    path={({ slug }) => `/bikes/${encodeURIComponent(slug)}`} tag={({ category, category_name }) => category_name ?? category} transitionName={transitionName}
     actions={({ slug }) => <Link className="shop-compare" to={`/compare?bike=${encodeURIComponent(slug)}`}>{vi ? "So sánh" : "Compare"}</Link>}>
     <FitPrompt locale={locale}>{vi ? "Bạn cần giúp chọn cỡ xe?" : "Need help choosing which size to filter for?"}</FitPrompt>
   </ProductList>;
@@ -131,13 +132,13 @@ function BikePage({ locale, currency }: Display) {
   if (result.status !== "ready") return <p role="status">{copy[result.status]}</p>;
   const bike = result.data;
   const variant = bike.variants.find((item) => item.sku === sku) ?? firstVariant(bike);
-  const { media, shown } = variant?.media ? { media: variant.media } : finishPhotos(bike, variant?.finish);
+  const { media, shown } = finishPhotos(bike, variant?.finish, variant?.media);
   return <>
     <article className="product">
       <PartViewer path={variant ? `/products/${encodeURIComponent(bike.slug)}/parts?sku=${encodeURIComponent(variant.sku)}` : null} media={media} name={bike.name} locale={locale} transitionName={transitionName(slug)}
         stage={(viewer) => <>
           <ProductStage product={bike} variant={variant} choose={setSku} shown={shown} locale={locale} currency={currency} photos={viewer}
-            back={<Link className="back-link" to={`/bikes?category=${encodeURIComponent(bike.category)}`}>← {categoryName(bike.category, locale)}{bike.demo && ` · ${copy.demo}`}</Link>}
+            back={<Link className="back-link" to={`/bikes?category=${encodeURIComponent(bike.category)}`}>← {bike.category_name ?? bike.category}{bike.demo && ` · ${copy.demo}`}</Link>}
             extra={<Link className="link" to={`/compare?bike=${encodeURIComponent(bike.slug)}`}>{vi ? "So với xe khác" : "Compare with another"}</Link>} />
           <ProductFacts product={bike} locale={locale} />
         </>} />
@@ -178,7 +179,7 @@ function Comparison({ locale, currency }: Display) {
       );
       return priceText(cheapest?.price_vnd ?? null, cheapest?.price_usd_minor ?? null, provenance.price?.converted, { locale, currency });
     } },
-    { label: vi ? "Loại xe" : "Category", value: (bike: BikeDetail) => categoryName(bike.category, locale) },
+    { label: vi ? "Loại xe" : "Category", value: (bike: BikeDetail) => bike.category_name ?? bike.category },
     { label: vi ? "Cỡ xe" : "Sizes", value: ({ variants }: BikeDetail) => {
       const sizes = [...new Set(variants.flatMap(({ size }) => size ? [size] : []))];
       return sizes.length ? sortSizes(sizes).map((size) => sizeName(size, locale)).join(", ") : undefined;
@@ -318,6 +319,8 @@ function App() {
           <Route path="/orders/:orderId/result" element={<CustomerOrder locale={locale} result />} />
           <Route path="/orders/:orderId" element={<CustomerOrder locale={locale} />} />
           <Route path="/stores" element={<Stores locale={locale} />} />
+          <Route path="/journal" element={<JournalList locale={locale} />} />
+          <Route path="/journal/:slug" element={<JournalArticle locale={locale} />} />
           <Route path="/launch" element={<Launch locale={locale} />} />
           <Route path="/me/bikes" element={<Bikes locale={locale} />} />
           <Route path="/orders/:orderId/handover" element={<Bikes locale={locale} />} />

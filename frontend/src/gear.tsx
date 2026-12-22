@@ -68,7 +68,7 @@ export function GearPage({ locale, currency }: Display) {
 
   const variant = (selection?.slug === slug && product.variants.find((item) => item.sku === selection.sku))
     || firstVariant(product);
-  const { media, shown } = variant?.media ? { media: variant.media } : finishPhotos(product, variant?.finish);
+  const { media, shown } = finishPhotos(product, variant?.finish, variant?.media);
   const [path, name] = product.kind === "part" || product.kind === "tool" ? gearEntries[1] : gearEntries[0];
   return <>
     <article className="product">

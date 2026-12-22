@@ -1,9 +1,11 @@
 from datetime import date
 from typing import Annotated, Any, Literal, cast
+from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, JsonValue
-from sqlalchemy import func, or_, select
+from sqlalchemy import Select, func, or_, select
+from sqlalchemy.orm import InstrumentedAttribute
 
 from tori.availability import sellable_quantity
 from tori.db import Database
@@ -12,8 +14,10 @@ from tori.models import (
     ExchangeRate,
     Inventory,
     Product,
+    ProductCategory,
     ProductFinish,
     ProductMedia,
+    ProductPhoto,
     ProductTranslation,
     Store,
     Variant,
@@ -39,6 +43,7 @@ class BikeCard(BaseModel):
     kind: Kind
     slug: str
     category: str
+    category_name: str
     name: str
     demo: bool
     revision: int
@@ -84,6 +89,7 @@ class BikeDetail(BaseModel):
     provenance: dict[str, JsonValue]
     slug: str
     category: str
+    category_name: str
     name: str
     description: str
     demo: bool
@@ -92,6 +98,54 @@ class BikeDetail(BaseModel):
     usd_rate: RateView | None
     variants: list[VariantView]
     media: MediaView | None
+    photos: list["PublicPhoto"]
+
+
+class PublicPhoto(BaseModel):
+    url: str
+    alt: str
+
+
+class PublicCategory(BaseModel):
+    code: str
+    name: str
+
+
+def photo_url(photo_id: UUID) -> str:
+    return f"/api/catalogue/photos/{photo_id}"
+
+
+def photo_query(
+    product_id: int | InstrumentedAttribute[int],
+) -> Select[ProductPhoto]:
+    return (
+        select(ProductPhoto)
+        .where(ProductPhoto.product_id == product_id, ProductPhoto.retired.is_(False))
+        .order_by(ProductPhoto.position, ProductPhoto.id)
+        .correlate(Product)
+    )
+
+
+def category_label(locale: Language) -> InstrumentedAttribute[str]:
+    return ProductCategory.name_vi if locale == "vi" else ProductCategory.name_en
+
+
+@router.get("/catalogue/categories")
+def public_categories(
+    db: Database, locale: Language = "vi", kind: Kind | None = None
+) -> list[PublicCategory]:
+    products = select(Product.id).where(
+        Product.category == ProductCategory.code, Product.lifecycle == "active"
+    )
+    if kind is not None:
+        products = products.where(Product.kind == kind)
+    label = category_label(locale)
+    rows = db.execute(
+        select(ProductCategory.code, label)
+        .where(ProductCategory.retired.is_(False), products.exists())
+        .order_by(label, ProductCategory.code)
+    )
+    return [PublicCategory(code=code, name=name) for code, name in rows]
 
 
 stock_by_variant = (
@@ -188,16 +242,26 @@ def list_catalogue(
             .subquery()
         )
     on_shelf = func.coalesce(shelf.c.quantity, 0)
+    label = category_label(locale)
+    poster = (
+        photo_query(Product.id)
+        .with_only_columns(ProductPhoto.id)
+        .limit(1)
+        .scalar_subquery()
+    )
     query = (
         select(
             Product,
             Bike.demo,
             ProductTranslation.name,
+            label,
+            poster,
             func.min(Variant.price_vnd),
             func.sum(on_shelf),
             func.array_agg(size_option.distinct()).filter(size_option != ""),
         )
         .outerjoin(Bike, Product.bike_id == Bike.id)
+        .join(ProductCategory, Product.category == ProductCategory.code)
         .join(ProductTranslation, ProductTranslation.product_id == Product.id)
         .join(Variant, Variant.product_id == Product.id)
         .outerjoin(shelf, shelf.c.variant_id == Variant.id)
@@ -206,7 +270,7 @@ def list_catalogue(
             ProductTranslation.locale == locale,
             visible_variants,
         )
-        .group_by(Product.id, Bike.demo, ProductTranslation.name)
+        .group_by(Product.id, Bike.demo, ProductTranslation.name, label)
         .order_by(Product.slug)
         .limit(limit)
         .offset(offset)
@@ -230,10 +294,13 @@ def list_catalogue(
             kind=cast(Kind, product.kind),
             slug=product.slug,
             category=product.category,
+            category_name=category_name,
             name=name,
             demo=bool(demo),
             revision=product.revision,
-            poster_path=catalogue_poster(product),
+            poster_path=photo_url(photo_id)
+            if photo_id is not None
+            else catalogue_poster(product),
             from_price_vnd=price,
             from_price_usd_minor=charge_minor(price, rate)
             if rate and price is not None
@@ -243,7 +310,16 @@ def list_catalogue(
             usd_rate=rate_view,
             available=stock,
         )
-        for product, demo, name, price, stock, sizes in db.execute(query)
+        for (
+            product,
+            demo,
+            name,
+            category_name,
+            photo_id,
+            price,
+            stock,
+            sizes,
+        ) in db.execute(query)
     ]
 
 
@@ -282,8 +358,9 @@ def product_detail(
     slug: str, db: Database, locale: Language, *, bikes_only: bool = False
 ) -> BikeDetail:
     query = (
-        select(Product, Bike.demo, ProductTranslation)
+        select(Product, Bike.demo, ProductTranslation, category_label(locale))
         .outerjoin(Bike, Product.bike_id == Bike.id)
+        .join(ProductCategory, Product.category == ProductCategory.code)
         .join(ProductTranslation, ProductTranslation.product_id == Product.id)
         .where(
             Product.lifecycle == "active",
@@ -296,7 +373,8 @@ def product_detail(
     result = db.execute(query).one_or_none()
     if result is None:
         raise HTTPException(404, "Product not found")
-    product, demo, translation = result
+    product, demo, translation, category_name = result
+    photo_rows = db.scalars(photo_query(product.id))
     rate = catalogue_rate(db, locale)
     rows = db.execute(
         select(Variant, quantity, ProductFinish.paint_hex, ProductMedia)
@@ -338,6 +416,7 @@ def product_detail(
         provenance=product.provenance,
         slug=product.slug,
         category=product.category,
+        category_name=category_name,
         name=translation.name,
         description=translation.description,
         demo=bool(demo),
@@ -345,6 +424,12 @@ def product_detail(
         specs=product.specs,
         usd_rate=RateView.model_validate(rate) if rate else None,
         media=display_variant.media if display_variant else None,
+        photos=[
+            PublicPhoto(
+                url=photo_url(row.id), alt=row.alt_vi if locale == "vi" else row.alt_en
+            )
+            for row in photo_rows
+        ],
         variants=variants,
     )
 

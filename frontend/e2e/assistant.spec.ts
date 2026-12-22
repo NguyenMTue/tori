@@ -241,11 +241,11 @@ for (const locale of ["vi", "en"] as const) {
       if (route.request().method() === "PATCH") setting = { ...setting, ...route.request().postDataJSON() };
       return route.fulfill({ json: setting });
     });
-    const turn = { at: "2026-12-22T03:00:00Z", tools: [], stops: [], milliseconds: 1840, nanodollars: 0, helpful: null, reason: null };
+    const turn = { at: "2026-12-22T03:00:00Z", tools: [], stops: [], milliseconds: 1840, nanodollars: 0, helpful: null, reason: null, corrections: [] };
     await page.route("**/api/admin/assistant/turns", (route) => route.fulfill({ json: {
-      today_nanodollars: 1.2e6, month_nanodollars: 3.4e7, helpful: 3, unhelpful: 1,
+      today_nanodollars: 1.2e6, month_nanodollars: 3.4e7, helpful: 3, unhelpful: 1, corrected: 1,
       turns: [
-        { ...turn, id: "a", mode: "model", tools: ["search_products", "get_products"], stops: ["tool_use", "end_turn"], nanodollars: 6e5, helpful: true },
+        { ...turn, id: "a", mode: "model", tools: ["search_products", "get_products"], stops: ["tool_use", "end_turn"], nanodollars: 6e5, helpful: true, corrections: ["offer", "price"] },
         { ...turn, id: "b", mode: "fallback", reason: "unavailable" },
       ],
     } }));
@@ -253,6 +253,8 @@ for (const locale of ["vi", "en"] as const) {
     await expect(page.getByRole("row")).toHaveCount(3);
     await expect(page.getByRole("row").nth(1)).toContainText("search_products, get_products");
     await expect(page.getByRole("row").nth(2)).toContainText(vi ? "Dự phòng (unavailable)" : "Fallback (unavailable)");
+    await expect(page.getByRole("row").nth(1)).toContainText(vi ? "ưu đãi, giá" : "offer, price");
+    await expect(page.getByText(vi ? /Có câu bị thay 1/ : /Corrected answers 1/)).toBeVisible();
     await expect(page.getByText("US$0.0340")).toBeVisible();
     const monthly = page.getByLabel(vi ? /mỗi tháng/ : /Monthly/);
     const save = page.getByRole("button", { name: vi ? "Lưu mức chi" : "Save caps" });

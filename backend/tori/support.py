@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from tori.admin_audit import audit_change
 from tori.auth import require_origin, token_hash
 from tori.checkout import lock_login_user
 from tori.db import Database
@@ -218,6 +219,8 @@ def append(db: Session, thread: SupportThread, person: Actor, data: Send) -> Thr
                 body=data.body,
             )
         )
+        if person.operator:
+            audit_change(db, person.id, "support.reply", subject_id=thread.id)
     result = view(db, thread)
     db.commit()
     return result
@@ -274,6 +277,8 @@ def send(thread_id: UUID, person: Principal, data: Send, db: Database) -> Thread
 @router.post("/threads/{thread_id}/close", dependencies=mutation)
 def close(thread_id: UUID, person: Principal, db: Database) -> Thread:
     thread = participant(db, thread_id, person)
+    if person.operator and not thread.closed:
+        audit_change(db, person.id, "support.close", subject_id=thread.id)
     thread.closed = True
     result = view(db, thread)
     db.commit()
@@ -287,6 +292,8 @@ def claim(thread_id: UUID, person: Principal, db: Database) -> Thread:
     thread = locked(db, thread_id)
     if thread.closed or assigned(db, thread) not in (None, person.id):
         raise HTTPException(409, "unavailable")
+    if thread.claimant_id != person.id:
+        audit_change(db, person.id, "support.claim", subject_id=thread.id)
     thread.claimant_id = person.id
     result = view(db, thread)
     db.commit()
@@ -361,5 +368,6 @@ def edit_hours(data: Hours, person: Principal, db: Database) -> Hours:
             schedule=data.model_dump(mode="json", exclude={"revision"}),
         )
     )
+    audit_change(db, person.id, "support.hours")
     db.commit()
     return data

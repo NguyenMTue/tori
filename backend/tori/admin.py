@@ -1,14 +1,26 @@
+from datetime import datetime
 from typing import Annotated, Literal, cast
+from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, StringConstraints
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
+from tori.admin_audit import AuditAction, audit_change
 from tori.auth import current_user, require_origin
 from tori.catalogue import Kind
 from tori.db import Database
-from tori.models import Inventory, ProductTranslation, Store, User, Variant
+from tori.models import (
+    AdminAuditEvent,
+    Inventory,
+    ProductCategory,
+    ProductTranslation,
+    Store,
+    User,
+    Variant,
+)
 from tori.models import Product as CatalogueProduct
 
 router = APIRouter(prefix="/admin")
@@ -25,6 +37,160 @@ def operator(user: Annotated[User, Depends(current_user)]) -> User:
 
 
 Operator = Annotated[User, Depends(operator)]
+
+
+def administrator(user: Operator) -> User:
+    if user.role != "admin":
+        raise HTTPException(403, "Administrator access required")
+    return user
+
+
+Administrator = Annotated[User, Depends(administrator)]
+
+
+class CategoryCopy(BaseModel):
+    model_config = ConfigDict(extra="forbid", from_attributes=True)
+    name_vi: Name
+    name_en: Name
+
+
+class CategoryCreate(CategoryCopy):
+    code: str = Field(
+        min_length=1, max_length=80, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$"
+    )
+
+
+class CategoryView(CategoryCopy):
+    code: str
+    retired: bool
+
+
+@router.get("/categories")
+def categories(db: Database, user: Operator) -> list[CategoryView]:
+    return [
+        CategoryView.model_validate(row)
+        for row in db.scalars(
+            select(ProductCategory).order_by(
+                ProductCategory.retired, ProductCategory.code
+            )
+        )
+    ]
+
+
+@router.post("/categories", status_code=201, dependencies=[Depends(require_origin)])
+def create_category(
+    data: CategoryCreate, db: Database, user: Administrator
+) -> CategoryView:
+    row = db.scalar(
+        insert(ProductCategory)
+        .values(**data.model_dump())
+        .on_conflict_do_nothing()
+        .returning(ProductCategory)
+    )
+    if row is None:
+        raise HTTPException(409, "Category code already exists")
+    result = CategoryView.model_validate(row)
+    audit_change(db, user.id, "category.create", subject_id=row.code)
+    db.commit()
+    return result
+
+
+def locked_category(db: Session, code: str) -> ProductCategory:
+    row = db.get(ProductCategory, code, with_for_update=True)
+    if row is None:
+        raise HTTPException(404, "Category not found")
+    return row
+
+
+@router.patch("/categories/{code}", dependencies=[Depends(require_origin)])
+def rename_category(
+    code: str, data: CategoryCopy, db: Database, user: Administrator
+) -> CategoryView:
+    row = locked_category(db, code)
+    row.name_vi, row.name_en = data.name_vi, data.name_en
+    result = CategoryView.model_validate(row)
+    audit_change(db, user.id, "category.rename", subject_id=row.code)
+    db.commit()
+    return result
+
+
+@router.post("/categories/{code}/retire", dependencies=[Depends(require_origin)])
+def retire_category(code: str, db: Database, user: Administrator) -> CategoryView:
+    row = locked_category(db, code)
+    row.retired = True
+    result = CategoryView.model_validate(row)
+    audit_change(db, user.id, "category.retire", subject_id=row.code)
+    db.commit()
+    return result
+
+
+class AuditEntry(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    occurred_at: datetime
+    actor_id: UUID
+    actor_email: str | None = None
+    action: AuditAction
+    subject_id: str | None
+    store_id: int | None
+
+
+class AuditPage(BaseModel):
+    entries: list[AuditEntry]
+    next_before: int | None
+
+
+@router.get("/audit")
+def audit_log(
+    db: Database,
+    user: Operator,
+    response: Response,
+    actor_id: UUID | None = None,
+    action: AuditAction | None = None,
+    since: datetime | None = None,
+    until: datetime | None = None,
+    before: Annotated[int | None, Query(gt=0, le=9_223_372_036_854_775_807)] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 30,
+) -> AuditPage:
+    if user.role != "admin":
+        raise HTTPException(403, "Administrator access required")
+    response.headers["Cache-Control"] = "no-store"
+    if (
+        (since is not None and since.utcoffset() is None)
+        or (until is not None and until.utcoffset() is None)
+        or (since is not None and until is not None and since >= until)
+    ):
+        raise HTTPException(422, "Use an increasing date range with time zones")
+    query = select(AdminAuditEvent).order_by(AdminAuditEvent.id.desc()).limit(limit + 1)
+    if actor_id is not None:
+        query = query.where(AdminAuditEvent.actor_id == actor_id)
+    if action is not None:
+        query = query.where(AdminAuditEvent.action == action)
+    if since is not None:
+        query = query.where(AdminAuditEvent.occurred_at >= since)
+    if until is not None:
+        query = query.where(AdminAuditEvent.occurred_at < until)
+    if before is not None:
+        query = query.where(AdminAuditEvent.id < before)
+    rows = list(db.scalars(query))
+    emails = {
+        row.id: row.email
+        for row in db.execute(
+            select(User.id, User.email).where(
+                User.id.in_({entry.actor_id for entry in rows})
+            )
+        )
+    }
+    return AuditPage(
+        entries=[
+            AuditEntry.model_validate(row).model_copy(
+                update={"actor_email": emails.get(row.actor_id)}
+            )
+            for row in rows[:limit]
+        ],
+        next_before=rows[limit - 1].id if len(rows) > limit else None,
+    )
 
 
 class ProductCard(BaseModel):
@@ -77,7 +243,14 @@ class Product(BaseModel):
 
 @router.get("/products")
 def products(
-    db: Database, user: Operator, locale: Locale = "vi", kind: Kind | None = None
+    db: Database,
+    user: Operator,
+    locale: Locale = "vi",
+    kind: Kind | None = None,
+    category: Annotated[str | None, Query(max_length=80)] = None,
+    search: Annotated[str | None, Query(max_length=180)] = None,
+    limit: Annotated[int | None, Query(ge=1, le=100)] = None,
+    offset: Annotated[int, Query(ge=0, le=2_147_483_647)] = 0,
 ) -> list[ProductCard]:
     translations = (
         select(ProductTranslation.name)
@@ -90,7 +263,16 @@ def products(
     query = select(CatalogueProduct, translations).order_by(CatalogueProduct.slug)
     if kind is not None:
         query = query.where(CatalogueProduct.kind == kind)
-    rows = db.execute(query)
+    if category is not None:
+        query = query.where(CatalogueProduct.category == category)
+    if search is not None and (term := search.strip()):
+        query = query.where(
+            or_(
+                CatalogueProduct.slug.icontains(term, autoescape=True),
+                translations.icontains(term, autoescape=True),
+            )
+        )
+    rows = db.execute(query.limit(limit).offset(offset))
     return [
         ProductCard(
             slug=bike.slug,
@@ -176,11 +358,14 @@ def edit_product(
         else:
             row.name = text.name
             row.description = text.description
-    if data.category is not None:
+    if data.category is not None and data.category != bike.category:
+        if locked_category(db, data.category).retired:
+            raise HTTPException(409, "Category retired")
         bike.category = data.category
     if data.lifecycle is not None:
         bike.lifecycle = data.lifecycle
     bike.revision += 1
+    audit_change(db, user.id, "product.edit", subject_id=bike.id)
     db.flush()
     result = product_view(db, bike, user, locale)
     db.commit()

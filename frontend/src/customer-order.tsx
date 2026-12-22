@@ -20,7 +20,7 @@ interface Order {
   pickup_store_id: number | null;
   pickup_earliest_at: string | null;
   can_book: boolean;
-  lines: { id: string; name: string; size: string | null; finish: string | null; quantity: number }[];
+  lines: { id: string; name: string; size: string | null; finish: string | null; quantity: number; photos?: { url: string; alt_vi: string; alt_en: string }[] }[];
   units: { id: string; line_id: string; shipment_id: string | null; net_minor: number; disposition: string }[];
   shipments: { id: string; status: string; promised_on: string; tracking: string | null }[];
   transfers: { id: string; status: string }[];
@@ -132,7 +132,10 @@ function OrderView({ locale, orderId, result }: { locale: Locale; orderId: strin
         <dt>{text.total}</dt><dd>{money(order.total_minor)}</dd>
       </dl>
       {result ? <p><Link to={path}>{text.details}</Link></p> : <>
-        {order.lines.length > 0 && <><h2>{text.goods}</h2><ul>{order.lines.map((line) => <li key={line.id}>{line.quantity} × {line.name}{[line.size, line.finish].filter(Boolean).map((option, index) => <span key={index}> · {option}</span>)}</li>)}</ul></>}
+        {order.lines.length > 0 && <><h2>{text.goods}</h2><ul>{order.lines.map((line) => {
+          const photo = line.photos?.[0];
+          return <li key={line.id}>{photo && <img className="me-2 inline-block h-12 w-16 object-contain" src={photo.url} alt={photo[locale === "vi" ? "alt_vi" : "alt_en"]} loading="lazy" />}{line.quantity} × {line.name}{[line.size, line.finish].filter(Boolean).map((option, index) => <span key={index}> · {option}</span>)}</li>;
+        })}</ul></>}
         {order.state === "kept" && !order.shipments.length && order.units?.length > 0 && order.appointment?.state !== "collected" && order.units.every((unit) => unit.disposition === "restored" || unit.disposition === "awaiting_receipt") && <p>{locale === "vi" ? "Đã hủy hàng nhận tại cửa hàng" : "Pickup goods cancelled"}</p>}
         {order.shipments.length > 0 && <><h2>{text.shipments}</h2><ul>{order.shipments.map((shipment) => <li key={shipment.id}>{status(shipment.status)} · {text.promise}: {shipment.promised_on}{shipment.tracking && <> · {text.tracking}: {shipment.tracking}</>}</li>)}</ul></>}
         {order.transfers.length > 0 && <><h2>{text.transfers}</h2><ul>{order.transfers.map((transfer) => <li key={transfer.id}>{status(transfer.status)}</li>)}</ul></>}

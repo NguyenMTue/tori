@@ -21,6 +21,7 @@ from test_checkout import (
     staff_login,
 )
 
+from tori import staff_pickup_queue
 from tori.aftercare import reserve_refund
 from tori.auth import passwords
 from tori.db import database_engine
@@ -1356,3 +1357,76 @@ def test_one_failing_expiry_does_not_block_later_orders(
     assert expire_due(database_engine(), cash_only=True) == 1
     assert on_hand(sku) == [(1, 0), (1, 0)]
     assert expire_due(database_engine(), cash_only=True) == 0
+
+
+def test_pickup_queue_shows_cash_as_unpaid_until_paid_or_expired(
+    checkout_data: tuple[TestClient, str, list[int]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    buyer, sku, stores = checkout_data
+    monkeypatch.setenv("TORI_CASH_ENABLED", "1")
+    sign_in(buyer)
+    engine = database_engine()
+    with Session(engine) as db, db.begin():
+        stock = db.scalar(
+            select(Inventory)
+            .join(Variant)
+            .where(Inventory.store_id == stores[0], Variant.sku == sku)
+        )
+        assert stock is not None
+        stock.on_hand = 2
+    paid_id, amount = pickup_order(buyer, sku, stores[0], "paid")
+    with TestClient(app, base_url=origin) as other:
+        sign_in(other)
+        expired_id, _ = pickup_order(other, sku, stores[0], "expired")
+    with Session(engine) as db, db.begin():
+        for order_id in (paid_id, expired_id):
+            appointment = db.get(Appointment, order_id)
+            assert appointment is not None
+            slot = db.get(PickupSlot, appointment.slot_id)
+            assert slot is not None
+            slot.starts_at = database_time(db) - timedelta(hours=1)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            staff_pickup_queue, "expire_due", lambda *_, **__: pytest.fail("swept")
+        )
+        stranger = TestClient(app, base_url=origin)
+        response = stranger.get(f"/api/admin/pickup-queue/{stores[0]}")
+        assert response.status_code == 403
+
+    with TestClient(app, base_url=origin) as staff:
+        staff_login(staff, stores[0])
+
+        def rows() -> dict[str, tuple[int | None, str | None]]:
+            response = staff.get(f"/api/admin/pickup-queue/{stores[0]}")
+            assert response.status_code == 200, response.text
+            return {
+                row["order_id"]: (row["unpaid_vnd"], row["pay_by"])
+                for row in response.json()["items"]
+                if row["sku"] == sku
+            }
+
+        unpaid = rows()
+        assert set(unpaid) == {str(paid_id), str(expired_id)}
+        assert unpaid[str(paid_id)][0] == amount
+        with Session(engine) as db:
+            order = db.get(Order, paid_id)
+            assert order is not None
+            pay_by = unpaid[str(paid_id)][1]
+            assert pay_by is not None
+            assert datetime.fromisoformat(pay_by) == order.deadline
+
+        paid = staff.post(
+            f"/api/admin/orders/{paid_id}/cash/pickup",
+            headers=cash_headers("queue"),
+            json={"action": "collect", "amount_minor": amount},
+        )
+        assert paid.status_code == 200, paid.text
+        assert set(rows()) == {str(expired_id)}
+
+        make_overdue(expired_id)
+        assert rows() == {}
+    with Session(engine) as db:
+        payment = db.get(Payment, expired_id)
+        assert payment is not None and payment.state == "void"

@@ -9,6 +9,7 @@ const links = [
   ["compare", { vi: "So sánh xe", en: "Compare bikes" }],
   ["launch", { vi: "Bình chọn", en: "Vote" }],
   ["me/bikes", { vi: "Xe của tôi", en: "My bikes" }],
+  ["journal", { vi: "Nhật ký", en: "Journal" }],
 ] as const;
 
 export function SiteFooter({ admin = false, locale = "vi" }: { admin?: boolean; locale?: Locale }) {

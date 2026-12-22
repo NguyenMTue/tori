@@ -7,6 +7,9 @@ ENV PATH="/app/.venv/bin:$PATH" PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 UV_
 RUN apt-get update && apt-get install -y --no-install-recommends imagemagick \
     && rm -rf /var/lib/apt/lists/* \
     && install -d -o 10001 -g 10001 /var/lib/tori/product-photos
+# Debian caps ImageMagick at 256 MiB; a 4096 x 4096 palette or grayscale PNG needs more.
+RUN sed -i 's/name="memory" value="256MiB"/name="memory" value="640MiB"/' /etc/ImageMagick-6/policy.xml \
+    && grep -q 'name="memory" value="640MiB"' /etc/ImageMagick-6/policy.xml
 COPY pyproject.toml uv.lock ./
 RUN --mount=from=uv,source=/uv,target=/bin/uv uv sync --locked --no-dev --no-install-project --compile-bytecode
 COPY alembic.ini ./
