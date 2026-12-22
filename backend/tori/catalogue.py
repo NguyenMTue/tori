@@ -40,6 +40,7 @@ class BikeCard(BaseModel):
     name: str
     demo: bool
     revision: int
+    poster_path: str | None
     from_price_vnd: int | None
     from_price_usd_minor: int | None
     usd_rate: RateView | None
@@ -130,6 +131,17 @@ def media_view(row: ProductMedia | None) -> MediaView | None:
     )
 
 
+def catalogue_poster(product: Product) -> str | None:
+    photos = product.provenance.get("photos")
+    if not isinstance(photos, list):
+        return None
+    for photo in photos:
+        url = photo.get("url") if isinstance(photo, dict) else None
+        if isinstance(url, str) and url.startswith("https://"):
+            return url
+    return None
+
+
 def catalogue_rate(db: Database, locale: Language) -> ExchangeRate | None:
     if locale == "en":
         return latest_rate(db, database_time(db).astimezone(local_time).date())
@@ -198,6 +210,7 @@ def list_catalogue(
             name=name,
             demo=bool(demo),
             revision=product.revision,
+            poster_path=catalogue_poster(product),
             from_price_vnd=price,
             from_price_usd_minor=charge_minor(price, rate)
             if rate and price is not None

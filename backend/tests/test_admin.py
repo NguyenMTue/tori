@@ -1,3 +1,4 @@
+import json
 import os
 from collections.abc import Iterator
 from uuid import uuid4
@@ -9,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from tori.auth import passwords
 from tori.db import database_engine
+from tori.demo import catalogue_path
 from tori.main import app
 from tori.models import Bike, Inventory, Product, ProductFinish, Store, User, Variant
 
@@ -24,14 +26,14 @@ def workspace(monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[str, str, str]]
     monkeypatch.setenv("DATABASE_URL", os.environ["TORI_TEST_DATABASE_URL"])
     monkeypatch.setenv("APP_ORIGIN", origin)
     unique = uuid4().hex
-    slug = f"demo-{unique}"
+    slug = f"trek-precaliber-20-7-speed-{unique}"
     with Session(database_engine()) as db:
         stores = {store.code: store.id for store in db.scalars(select(Store))}
-        bike = Bike(slug=slug, category="demo", published=False, demo=True)
+        bike = Bike(slug=slug, category="kids", published=False)
         db.add(bike)
         db.flush()
         # The legacy catalogue can already hold a product with no fit or media data.
-        product = Product(bike_id=bike.id, slug=slug, kind="bike", category="demo")
+        product = Product(bike_id=bike.id, slug=slug, kind="bike", category="kids")
         db.add(product)
         db.flush()
         db.add(ProductFinish(product_id=product.id, name=""))
@@ -43,7 +45,7 @@ def workspace(monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[str, str, str]]
             size="",
             finish="",
             options={"size": "", "finish": ""},
-            price_vnd=1,
+            price_vnd=7_900_000,
         )
         db.add(variant)
         db.flush()
@@ -86,10 +88,18 @@ def test_staff_stock_is_store_scoped_and_catalogue_edits_are_admin_only(
     workspace: tuple[str, str, str],
 ) -> None:
     unique, path, slug = workspace
+    bike = next(
+        row
+        for row in json.loads(catalogue_path.read_bytes())
+        if row["id"] == "trek-precaliber-20-7-speed"
+    )
     body = {
         "revision": 1,
-        "vi": {"name": "Mũ", "description": ""},
-        "en": {"name": "Helmet", "description": ""},
+        "vi": {"name": bike["name"], "description": bike["description"]["vi"]},
+        "en": {
+            "name": f"Trek {bike['name']}",
+            "description": bike["description"]["en"],
+        },
     }
     client = TestClient(app, base_url=origin, client=(unique, 5000))
     assert client.get(path).status_code == 401
@@ -122,5 +132,5 @@ def test_staff_stock_is_store_scoped_and_catalogue_edits_are_admin_only(
             for item in client.get("/api/admin/products?locale=en").json()
             if item["slug"] == slug
         )["name"]
-        == "Helmet"
+        == 'Trek Precaliber 20" 7-Speed'
     )

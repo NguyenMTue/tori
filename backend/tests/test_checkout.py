@@ -1,3 +1,4 @@
+import csv
 import hashlib
 import hmac
 import json
@@ -28,6 +29,7 @@ from tori.account_mail import FakeMailtrap, deliver_mail
 from tori.aftercare import return_cutoff
 from tori.auth import passwords, session_cookie
 from tori.db import database_engine
+from tori.demo import catalogue_path, weights_path
 from tori.discounts import DiscountTerms, allocate_discount, discount_total
 from tori.fit_withdrawal import affected_orders
 from tori.main import app
@@ -85,7 +87,7 @@ from tori.payments import (
     run_one,
 )
 from tori.rates import RateObservation, database_time, local_time, refresh_rate
-from tori.real_catalogue import seed_real_catalogue
+from tori.real_catalogue import Item, seed_real_catalogue, sourced_weight_grams
 from tori.refunds import ChargeSnapshot, ProviderRefund, submit_refund
 from tori.stripe_adapter import StripeAdapter
 
@@ -611,8 +613,8 @@ def test_pickup_quote_rate_outage_and_immutable_rounding(
             ProductTranslation(
                 product_id=product_id,
                 locale="en",
-                name="Quote bike",
-                description="Local fixture",
+                name=sku,
+                description="",
             )
         )
         db.commit()
@@ -764,8 +766,8 @@ def test_pay_pins_the_reviewed_photo_and_finishes_can_share_a_model(
                 ProductTranslation(
                     product_id=product_id,
                     locale="vi",
-                    name="Fixture",
-                    description="Photo test",
+                    name=sku,
+                    description="",
                 ),
             ]
         )
@@ -3365,48 +3367,45 @@ def test_imported_delivery_weights_and_manual_weight_survive_rerun(
 ) -> None:
     client, locality, stores = checkout_data
     snapshot = tmp_path / "catalogue.json"
-    source = {
-        "url": "https://supplier.example.test/sensor",
-        "accessed_on": "2026-12-15",
-    }
-    item = {
-        "department": "electronics",
-        "brand": "Test",
-        "name": "Sensor",
-        "category": "sensor",
-        "description": {"vi": "Cảm biến.", "en": "Sensor."},
-        "colors": None,
-        "sizes": None,
-        "specs": None,
-        "price": {"vnd": 100_000},
-        "official_logo": None,
-        "missing": ["official_logo"],
-        "sources": {"identity": source, "weight": source},
-    }
-    known, unknown = f"{locality}-known", f"{locality}-unknown"
-    bike = f"{locality}-bike"
+    # Isolate the imported rows from the shared catalogue and previous orders.
+    records = {row["id"]: row for row in json.loads(catalogue_path.read_bytes())}
+    known = "wahoo-rpm-cadence-sensor"
+    unknown = "bontrager-handlebar-water-bottle-cage-clamp"
+    bike = "specialized-chisel-comp"
     snapshot.write_text(
         json.dumps(
             [
-                {**item, "id": known, "weight": {"kg": 0.007}},
-                {**item, "id": unknown, "weight": {"g": 7, "qualifier": "from"}},
-                {**item, "id": bike, "department": "bikes", "sizes": ["M", "L"]},
+                {**records[slug], "id": f"{locality}-{slug}"}
+                for slug in (known, unknown, bike)
             ]
         )
     )
-    known_sku = f"TORI-{known.upper()}-1"
-    unknown_sku = f"TORI-{unknown.upper()}-1"
-    bike_sku = f"TORI-{bike.upper()}-1"
+    # Exercise equivalent units and reject qualified input without importing it.
+    sensor = records[known]
+    item = Item.model_validate(sensor)
+    kilograms = {"kg": sensor["weight"]["g"] / 1000}
+    assert sourced_weight_grams(item, {**sensor, "weight": kilograms}) == 7
+    qualified = {**sensor["weight"], "qualifier": "from"}
+    assert sourced_weight_grams(item, {**sensor, "weight": qualified}) is None
+
+    prefix = f"TORI-{locality.upper()}-"
+    known_sku = f"{prefix}{known.upper()}-1"
+    unknown_sku = f"{prefix}{unknown.upper()}-1"
+    bike_sku = f"{prefix}{bike.upper()}-3"
+    other_size = f"{prefix}{bike.upper()}-4"
     weights = tmp_path / "weights.csv"
-    weights.write_text(
-        "sku,variant_size,finish,status,source_grams,applicable_size,url,"
-        "access_date,quoted_figure,source_level,weight_basis,notes\n"
-        f"{bike_sku},M,,exact,12000,M,{source['url']},2026-12-15,"
-        "12 kg in M,maker,bare,\n"
-        f"TORI-{bike.upper()}-2,L,,other_size,12000,M,{source['url']},2026-12-15,"
-        "12 kg in M,maker,bare,\n"
-        f"{unknown_sku},,,exact,9,,{source['url']},2026-12-15,9 g,maker,bare,\n"
-    )
+    with (
+        weights_path.open(newline="") as source,
+        weights.open("w", newline="") as target,
+    ):
+        rows = csv.DictReader(source)
+        assert rows.fieldnames is not None
+        writer = csv.DictWriter(target, fieldnames=rows.fieldnames)
+        writer.writeheader()
+        for row in rows:
+            sku = row["sku"].replace("TORI-", prefix, 1)
+            if sku in (bike_sku, other_size, unknown_sku):
+                writer.writerow({**row, "sku": sku})
     with Session(database_engine()) as db, db.begin():
         db.add(DeliveryLocality(code=locality))
         db.flush()
@@ -3470,7 +3469,7 @@ def test_imported_delivery_weights_and_manual_weight_survive_rerun(
         variant = db.scalar(select(Variant).where(Variant.sku == bike_sku))
         evidence = db.get(HardwareFitEvidence, int(pin))
         assert variant is not None and evidence is not None
-        assert variant.weight_grams == 12_000
+        assert variant.weight_grams == 12_800
         assert variant.revision == evidence.attachment_revision
     stale = client.post(
         "/api/orders",
@@ -3497,11 +3496,11 @@ def test_imported_delivery_weights_and_manual_weight_survive_rerun(
         json={**order_body, "quote_id": refreshed.json()["quote_id"]},
     )
     assert paid.status_code == 201, paid.text
-    for sku, grams in ((bike_sku, 12_000), (unknown_sku, 9)):
+    for sku, grams in ((bike_sku, 12_800), (unknown_sku, 37)):
         delivery = quote_delivery(sku)
         assert delivery.status_code == 201
         assert delivery.json()["shipping_weight_grams"] == grams
-    assert quote_delivery(f"TORI-{bike.upper()}-2").status_code == 409
+    assert quote_delivery(other_size).status_code == 409
 
     with Session(database_engine()) as db, db.begin():
         variant = db.scalar(select(Variant).where(Variant.sku == bike_sku))
@@ -3514,12 +3513,12 @@ def test_imported_delivery_weights_and_manual_weight_survive_rerun(
         assert product.provenance["variant_weight_sources"] == {
             bike_sku: {
                 "variant_size": "M",
-                "finish": "",
-                "source_grams": 12_000,
+                "finish": "Gloss Ion / Smoke Liquid Metal",
+                "source_grams": 12_800,
                 "applicable_size": "M",
-                "url": source["url"],
-                "access_date": "2026-12-15",
-                "quoted_figure": "12 kg in M",
+                "url": "https://www.specialized.com/sg/en/chisel-comp/p/4221770",
+                "access_date": "2026-12-16",
+                "quoted_figure": "Weight 12.80 kg (28 lb, 3.5 oz) Weight Size MD",
                 "source_level": "maker",
                 "weight_basis": "bare",
             }

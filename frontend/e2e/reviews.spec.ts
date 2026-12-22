@@ -16,10 +16,10 @@ for (const locale of ["vi", "en"]) {
         const url = new URL(req.url());
         if (url.origin !== baseURL) return route.abort();
         const path = url.pathname;
-        if (path === "/api/me/products/demo-city/review-lines") {
-          return route.fulfill({ json: saved ? [] : [{ line_id: line, sku: "TEST" }] });
+        if (path === "/api/me/products/giant-escape-disc-2/review-lines") {
+          return route.fulfill({ json: saved ? [] : [{ line_id: line, sku: "TORI-GIANT-ESCAPE-DISC-2-3" }] });
         }
-        if (path === "/api/products/demo-city/reviews") {
+        if (path === "/api/products/giant-escape-disc-2/reviews") {
           if (req.method() === "POST") {
             expect(req.postDataJSON()).toEqual({ line_id: line, ...review });
             saved = true;
@@ -28,10 +28,10 @@ for (const locale of ["vi", "en"]) {
           return route.fulfill({ json: saved && !hidden ? [review] : [] });
         }
         if (path === "/api/me") return route.fulfill({ json: { role: "admin", email: "test@example.test" } });
-        if (path === "/api/admin/products/demo-city") return route.fulfill({ json: {
-          slug: "demo-city", translations: {}, lifecycle: "active", stock: [], provenance: {}, category: "city", revision: 1,
+        if (path === "/api/admin/products/giant-escape-disc-2") return route.fulfill({ json: {
+          slug: "giant-escape-disc-2", translations: {}, lifecycle: "active", stock: [], provenance: {}, category: "city", revision: 1,
         } });
-        if (path === "/api/admin/products/demo-city/reviews") return route.fulfill({ json: [{ ...review, id: "test", hidden }] });
+        if (path === "/api/admin/products/giant-escape-disc-2/reviews") return route.fulfill({ json: [{ ...review, id: "test", hidden }] });
         if (path === "/api/admin/reviews/test") {
           expect(req.method()).toBe("PATCH");
           expect(req.postDataJSON()).toEqual({ reason: "Test", hidden: !hidden });
@@ -47,7 +47,7 @@ for (const locale of ["vi", "en"]) {
         await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
         await section.screenshot({ path: info.outputPath(name + ".png") });
       };
-      await page.goto("/bikes/demo-city");
+      await page.goto("/bikes/giant-escape-disc-2");
       const empty = section.getByText(vi ? "Chưa có đánh giá nào cho sản phẩm này." : "No reviews for this product yet.");
       await expect(empty).toBeVisible();
       const rating = section.getByRole("combobox", { name: vi ? "Số sao" : "Rating" });
@@ -66,14 +66,14 @@ for (const locale of ["vi", "en"]) {
       await expect(rating).toHaveCount(0);
       await check("read");
       for (const hide of [true, false]) {
-        await page.goto("/admin/products/demo-city");
+        await page.goto("/admin/products/giant-escape-disc-2");
         const reason = section.getByRole("textbox", { name: vi ? "Lý do thay đổi" : "Reason for change" });
         await reason.fill("Test");
         await check(hide ? "hide" : "restore");
         const action = section.getByRole("button", { name: hide ? (vi ? "Ẩn đánh giá" : "Hide review") : (vi ? "Hiện lại đánh giá" : "Restore review") });
         await action.press("Enter");
         await expect(action).toHaveCount(0);
-        await page.goto("/bikes/demo-city");
+        await page.goto("/bikes/giant-escape-disc-2");
         if (hide) {
           await expect(empty).toBeVisible();
           await expect(section.locator(".review-score")).toHaveCount(0);

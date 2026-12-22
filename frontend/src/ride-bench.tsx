@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { formatPrice } from "./api";
 import type { Locale } from "./api";
-import { demoBench, getBench } from "./bench-data";
+import { demoBench as offer } from "./bench-data";
 import type { BenchItem, FitState, Mount } from "./bench-data";
 import type { BenchScene } from "./bench-scene";
 
@@ -27,7 +27,6 @@ type SceneStatus = "still" | "loading" | "live" | "error";
 export function RideBench({ locale }: { locale: Locale }) {
   const vi = locale === "vi";
   const price = (value: number) => formatPrice(value, locale, "VND");
-  const [offer, setOffer] = useState(demoBench);
   const [choice, setChoice] = useState("bell");
   const [mounted, setMounted] = useState<ReadonlySet<Mount>>(new Set());
   const [focus, setFocus] = useState<Mount>();
@@ -67,14 +66,6 @@ export function RideBench({ locale }: { locale: Locale }) {
     update();
     return () => observer.disconnect();
   }, []);
-
-  useEffect(() => {
-    const abort = new AbortController();
-    void getBench(locale, abort.signal).then((result) => {
-      if (!abort.signal.aborted) setOffer(result);
-    }).catch(() => {});
-    return () => abort.abort();
-  }, [locale]);
 
   useEffect(() => {
     sceneState.current = { ...sceneState.current, mounted, focus };
@@ -251,7 +242,7 @@ export function RideBench({ locale }: { locale: Locale }) {
 function HomeSections({ locale }: { locale: Locale }) {
   const vi = locale === "vi";
   const goods = [
-    ["helmet", "Mũ Crest", "Crest helmet", "riding-gear"],
+    ["helmet", "Mũ bảo hiểm", "Helmets", "riding-gear"],
     ["jersey", "Áo đạp xe", "Cycling jersey", "riding-gear"],
     ["tools", "Bộ lục giác", "Hex key set", "parts-tools"],
     ["bell-card", "Chuông đồng", "Brass bell", "parts-tools"],

@@ -6,7 +6,7 @@ import type { Currency, GearCard, GearDetail, GearKind, Locale } from "./api";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
 import { NativeSelect, NativeSelectOption } from "./components/ui/native-select";
-import { Viewer } from "./media";
+import { cataloguePhotos, CataloguePhotoNotice, Poster, Viewer } from "./media";
 import { gearEntries } from "./shop-menu";
 import { AddToCart } from "./cart";
 import { RateCredit } from "./rate-credit";
@@ -89,6 +89,7 @@ export function GearCatalogue({ section, title, locale, currency }: Display & { 
     {!!items?.length && <ul className="catalogue cards" aria-label={title}>
       {items.map((item) => <li className="card" key={item.slug}>
         <Link className="card-link" to={`/gear/${item.slug}`}>
+          {item.poster_path && <Poster path={item.poster_path} name="" locale={locale} />}
           <span className="eyebrow">{names[item.kind][locale]}</span>
           <h2>{item.name}</h2>
           <p>{(currency === "VND" ? item.from_price_vnd : item.from_price_usd_minor) !== null && `${text.from} `}
@@ -125,7 +126,7 @@ export function GearPage({ locale, currency }: Display) {
 
   const variant = (selection?.slug === slug && product.variants.find((item) => item.sku === selection.sku))
     || product.variants.find((item) => item.purchasable) || product.variants[0];
-  const media = variant?.media ?? undefined;
+  const media = variant?.media ?? cataloguePhotos(product, variant?.finish);
   const [path, name] = product.kind === "part" || product.kind === "tool" ? gearEntries[1] : gearEntries[0];
   return <>
     <Link className="back-link" to={`/${path}`}>← {name[locale]}</Link>
@@ -135,6 +136,7 @@ export function GearPage({ locale, currency }: Display) {
         <div className="eyebrow">{names[product.kind][locale]}</div>
         <h1>{product.name}</h1>
         <p>{product.description}</p>
+        {media && !variant?.media && variant?.finish && <CataloguePhotoNotice locale={locale} />}
         {variant ? <>
           <p className="price">{price(variant.price_vnd, variant.price_usd_minor, { locale, currency })}</p>
           {currency === "USD" && <RateCredit locale={locale} rate={product.usd_rate} />}

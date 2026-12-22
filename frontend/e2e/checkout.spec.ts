@@ -35,7 +35,7 @@ const stripeTest = test.extend({
 });
 
 async function addPickupItem(page: Page) {
-  await page.goto("/gear/e2e-checkout");
+  await page.goto("/gear/wahoo-rpm-cadence-sensor");
   await page.getByRole("button", { name: "Thêm vào giỏ (không lắp đặt)" }).click();
   await expect(page.getByText("Đã thêm vào giỏ hàng.")).toBeVisible();
 }
@@ -58,7 +58,7 @@ async function enterContact(page: Page, checkWhitespace = false) {
 }
 
 async function reviewPickup(page: Page, free = false) {
-  const before = await page.request.get("/api/products/e2e-checkout");
+  const before = await page.request.get("/api/products/wahoo-rpm-cadence-sensor");
   const stock = (await before.json()).variants[0].available;
   await addPickupItem(page);
   await enterContact(page, free);
@@ -143,7 +143,7 @@ test("reviews pickup then retries a lost zero-payment response without duplicati
   expect(attempts[1]).toBe(attempts[2]);
   const order = await page.request.get(`/api/orders/${firstOrder}`);
   expect(await order.json()).toMatchObject({ id: firstOrder, state: "kept", total_minor: 0 });
-  const after = await page.request.get("/api/products/e2e-checkout");
+  const after = await page.request.get("/api/products/wahoo-rpm-cadence-sensor");
   expect((await after.json()).variants[0].available).toBe(stock - 1);
   await page.unroute("**/api/orders");
   await reviewPickup(page, true);
@@ -214,7 +214,7 @@ paymentTest("resumes a pending payment in the mounted shop and recovers from dec
   await page.reload();
   await expect(page.getByRole("heading", { name: "Đơn hàng đã được xác nhận" })).toBeVisible();
   expect((await (await page.request.get(`/api${orderPath}`)).json()).appointment.state).toBe("booked");
-  expect((await (await page.request.get("/api/products/e2e-checkout")).json()).variants[0].available).toBe(stock - 1);
+  expect((await (await page.request.get("/api/products/wahoo-rpm-cadence-sensor")).json()).variants[0].available).toBe(stock - 1);
 });
 
 stripeTest("confirms through Stripe Elements, including decline and authentication", async ({ page, isMobile }) => {
@@ -334,7 +334,7 @@ test("production build has no card double and duplicate capture does not consume
   await expect(page.getByRole("status")).toHaveText("Đơn hàng đã được xác nhận");
   await expect(page.getByText(/Đã đặt lịch/)).toBeVisible();
   await expect(resume).toHaveCount(0);
-  expect((await (await page.request.get("/api/products/e2e-checkout")).json()).variants[0].available).toBe(stock - 1);
+  expect((await (await page.request.get("/api/products/wahoo-rpm-cadence-sensor")).json()).variants[0].available).toBe(stock - 1);
   await expect(page.getByRole("button", { name: "Giỏ hàng (0)", exact: true })).toBeVisible();
   if (isMobile) {
     await page.getByRole("button", { name: "Mở menu" }).click();
@@ -342,7 +342,7 @@ test("production build has no card double and duplicate capture does not consume
   } else {
     await page.getByRole("link", { name: "Xe đạp", exact: true }).click();
   }
-  await page.getByRole("link", { name: /Gió Sớm/ }).click();
+  await page.getByRole("link", { name: /Giant Defy Advanced 2/ }).click();
   await page.getByRole("button", { name: "Thêm vào giỏ", exact: true }).click();
   await expect(page.getByRole("button", { name: "Giỏ hàng (1)", exact: true })).toBeVisible();
 });
@@ -420,5 +420,5 @@ test("cancels a captured pickup order and safely retries a lost response", async
   expect(attempts[0].body).toMatchObject({ shipment_ids: [] });
   const detail = await (await page.request.get(`/api${path}`)).json();
   expect(detail.refunds).toEqual([{ amount_minor: detail.total_minor, status: "due", includes_delivery_fee: false }]);
-  expect((await (await page.request.get("/api/products/e2e-checkout")).json()).variants[0].available).toBe(stock);
+  expect((await (await page.request.get("/api/products/wahoo-rpm-cadence-sensor")).json()).variants[0].available).toBe(stock);
 });

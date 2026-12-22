@@ -26,8 +26,10 @@ Run the database-backed tests only against a disposable migrated database by
 setting `TORI_TEST_DATABASE_URL` and running `uv run --locked pytest` in
 `backend/`. Google and Facebook sign-in tests inject local fake providers.
 
-To load six fictional demo bikes locally, run `uv run --locked python -m tori.demo`
-in `backend/` with `DATABASE_URL` exported. The API marks each demo bike.
+To load the source-backed catalogue with simulated store inventory locally, run
+`uv run --locked python -m tori.demo` in `backend/` with `DATABASE_URL` exported.
+Do not run the demo seed against production. People, orders, inventory quantities
+and test reviews in fixtures are simulated, not live customer or store data.
 
 The shop provides Vietnamese/VND and English/USD settings. Enable
 `TORI_REFRESH_RATES=1` on one backend process after migrating the database.
@@ -57,6 +59,45 @@ Set the listener's `whsec_…` signing secret as `STRIPE_WEBHOOK_SECRET` for the
 The worker creates and expires sessions, reconciles payment events and sends refunds. Tori uses its own hold deadline; the worker explicitly expires open Stripe sessions when they can no longer be used. VND is sent as whole dong. Stripe enforces the account's settlement-currency minimum, including after conversion (for example, the equivalent of USD 0.50 for a USD settlement account).
 
 Try these [test cards](https://docs.stripe.com/testing) in Stripe's payment form with a future expiry and any three-digit CVC: `4242 4242 4242 4242` succeeds, `4000 0000 0000 0002` declines, and `4000 0025 0000 3155` prompts for authentication. Use Stripe's test authentication dialog; never enter a real card.
+
+## Deploy
+
+On the Linux Compose host, allow inbound TCP 80 and 443. Set `TORI_SITE` to
+the public hostname (for example, `<ip-with-dashes>.sslip.io`) and `APP_ORIGIN`
+to its exact `https://` origin. Confirm the hostname resolves to the host before
+deploying; Caddy obtains and renews the certificate automatically.
+
+```sh
+install -m 600 .env.prod.example .env.prod
+# Edit .env.prod on the host; use the same random URL-safe password in both fields.
+./deploy.sh <commit>
+curl --fail "https://<hostname>/api/health"
+```
+
+Deploy builds the committed files, backs up PostgreSQL and migrates before
+switching the API and storefront. If activation fails, it restarts the old
+images. Use `./rollback.sh` to return to the previous release; it does not
+downgrade the database. Keep migrations compatible with the running and prior
+releases. Schedule maintenance for incompatible changes (including the populated
+database upgrade to `0018` below). Handle PostgreSQL image upgrades separately.
+Keep `.tori-deploy/` and the active and previous image tags for rollback.
+
+Add this entry to the deployment user's crontab (replace the checkout path):
+
+```cron
+0 2 * * * cd /srv/tori && ./backup.sh
+```
+
+The same seven-file retention applies to daily and pre-deploy backups under
+`.tori-deploy/backups/`. Keep protected off-host copies as well. Run
+`./restore.sh <backup-file> <new-database>` to restore into a new database in
+the same PostgreSQL instance without replacing the live database. Verify the
+restore before deliberately switching the app to it; a failed restore can
+leave an empty database with the requested name.
+
+The API runs the exchange-rate task by default. Mail has no runnable delivery
+worker yet. This stack does not start the payment worker or set the Stripe keys,
+so it does not activate either integration.
 
 ## Withdrawn workshop fits
 
