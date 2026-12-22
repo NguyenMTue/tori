@@ -94,3 +94,21 @@ end. To use an existing disposable test database, set
 `TORI_E2E_DATABASE_URL` before the run. Traces for failed tests are in
 `frontend/test-results/` and can be opened with
 `pnpm exec playwright show-trace <path-to-trace.zip>`.
+
+### Uploaded product photos
+
+The API needs ImageMagick (`magick`, or the ImageMagick 6 `convert` command) and
+an existing writable directory outside the source tree. For local development,
+create the directory yourself and set `TORI_PRODUCT_PHOTO_DIR` to its absolute
+path before starting the API. PNG and JPEG uploads are limited to 8 MiB and
+4096 × 4096 input pixels; the API re-encodes them as metadata-free JPEGs.
+
+In `compose.prod.yaml`, add `TORI_PRODUCT_PHOTO_DIR: /var/lib/tori/product-photos`
+to the API service's environment and mount a persistent volume there (for example,
+`tori_product_photos:/var/lib/tori/product-photos`, with `tori_product_photos:`
+under top-level `volumes`). Make the mount writable by the API service UID and
+include ImageMagick in the API image. Point every API replica at the same storage
+and configure the reverse proxy to allow 8 MiB request bodies on photo uploads.
+Back up and restore the volume with PostgreSQL. Do not delete retired files:
+past orders may still reference them. A failed database commit can leave an
+unreferenced file; verify against the database before cleaning up any file.

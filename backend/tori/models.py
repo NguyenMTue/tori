@@ -90,6 +90,15 @@ class Bike(Base):
     revision: Mapped[int] = mapped_column(server_default="1")
 
 
+class ProductCategory(Base):
+    __tablename__ = "product_categories"
+
+    code: Mapped[str] = mapped_column(Text, primary_key=True)
+    name_vi: Mapped[str] = mapped_column(Text)
+    name_en: Mapped[str] = mapped_column(Text)
+    retired: Mapped[bool] = mapped_column(server_default=text("false"))
+
+
 class Product(Base):
     __tablename__ = "products"
     __table_args__ = (
@@ -111,7 +120,9 @@ class Product(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     slug: Mapped[str] = mapped_column(Text, unique=True)
     kind: Mapped[str] = mapped_column(Text)
-    category: Mapped[str] = mapped_column(Text)
+    category: Mapped[str] = mapped_column(
+        ForeignKey("product_categories.code"), index=True
+    )
     bike_id: Mapped[int | None] = mapped_column(
         ForeignKey("bikes.id", ondelete="CASCADE"), unique=True
     )
@@ -249,6 +260,20 @@ class ProductMedia(Base):
     rights_record: Mapped[str] = mapped_column(Text)
     photo_reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ProductPhoto(Base):
+    __tablename__ = "product_photos"
+    __table_args__ = (
+        Index("ix_product_photos_gallery", "product_id", "position", "id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"))
+    position: Mapped[int]
+    alt_vi: Mapped[str] = mapped_column(Text)
+    alt_en: Mapped[str] = mapped_column(Text)
+    retired: Mapped[bool] = mapped_column(server_default=text("false"))
 
 
 unverified_lot = "unverified"
@@ -715,6 +740,9 @@ class OrderLine(Base):
     finish: Mapped[str | None] = mapped_column(Text)
     options: Mapped[dict[str, str]] = mapped_column(JSONB)
     media_id: Mapped[int | None] = mapped_column(ForeignKey("product_media.id"))
+    photos: Mapped[list[dict[str, str]]] = mapped_column(
+        JSONB, server_default=text("'[]'")
+    )
     quantity: Mapped[int]
     unit_minor: Mapped[int] = mapped_column(BigInteger)
 

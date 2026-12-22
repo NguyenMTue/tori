@@ -47,7 +47,7 @@ export function Viewer({ media, name, locale, initialAngle = 0, transitionName, 
   return <section className="viewer" aria-label={gear ? (vi ? "Hình ảnh sản phẩm" : "Product media") : (vi ? "Hình ảnh xe" : "Bike media")}>
     <div className="stage product-stage">
       <div className="product-still" style={{ viewTransitionName: transitionName }}>
-        {gear && !poster ? <div className="no-photo">{vi ? "Chưa có ảnh sản phẩm" : "Photo unavailable"}</div> : <Poster path={poster} name={name} locale={locale} eager />}
+        {gear && !poster ? <div className="no-photo">{vi ? "Chưa có ảnh sản phẩm" : "Photo unavailable"}</div> : <Poster path={poster} name={media?.photo_alts?.[angle] ?? name} locale={locale} eager />}
       </div>
       {mode === "model" && media?.glb_path && createElement("model-viewer", {
         src: media.glb_path, alt: name, "camera-controls": true, "disable-zoom": true,
@@ -78,7 +78,12 @@ export function Viewer({ media, name, locale, initialAngle = 0, transitionName, 
   </section>;
 }
 
-export function cataloguePhotos({ provenance }: BikeDetail, finish?: string | null): BikeMedia | undefined {
+export function cataloguePhotos({ provenance, photos: managed }: BikeDetail, finish?: string | null, reviewed?: BikeMedia | null): BikeMedia | undefined {
+  if (managed?.length) {
+    const [poster_path, ...angle_paths] = managed.map((photo) => photo.url);
+    return { glb_path: null, reference_size: null, ...reviewed, poster_path, angle_paths, photo_alts: managed.map((photo) => photo.alt) };
+  }
+  if (reviewed) return reviewed;
   const photos = provenance.photos;
   if (!Array.isArray(photos)) return;
   const urls = photos.filter(photo => typeof photo?.url === "string" && photo.url.startsWith("https://"))

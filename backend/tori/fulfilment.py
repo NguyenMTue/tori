@@ -84,6 +84,7 @@ class LineView(BaseModel):
     finish: str | None
     quantity: int
     unit_minor: int
+    photos: list[dict[str, str]]
 
 
 class BookingView(BaseModel):

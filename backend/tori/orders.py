@@ -12,7 +12,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from tori.auth import require_origin
-from tori.catalogue import variant_media_id
+from tori.catalogue import photo_url, variant_media_id
 from tori.checkout import (
     CartRevision,
     CartView,
@@ -55,6 +55,7 @@ from tori.models import (
     Payment,
     PickupSlot,
     Product,
+    ProductPhoto,
     ProductTranslation,
     Quote,
     Refund,
@@ -317,6 +318,7 @@ def snapshot_fulfilment(
             )
             if origin != offer.pickup_store_id
         }
+    variant_ids = [item.variant_id for item in cart.lines]
     labels_and_media = {
         variant_id: (name, media_id)
         for variant_id, name, media_id in db.execute(
@@ -326,9 +328,20 @@ def snapshot_fulfilment(
                 (Variant.product_id == ProductTranslation.product_id)
                 & (ProductTranslation.locale == locale),
             )
-            .where(Variant.id.in_([item.variant_id for item in cart.lines]))
+            .where(Variant.id.in_(variant_ids))
         )
     }
+    photo_rows = db.execute(
+        select(Variant.id, ProductPhoto)
+        .join(ProductPhoto, ProductPhoto.product_id == Variant.product_id)
+        .where(Variant.id.in_(variant_ids), ProductPhoto.retired.is_(False))
+        .order_by(ProductPhoto.position, ProductPhoto.id)
+    )
+    photo_snapshots: dict[int, list[dict[str, str]]] = {}
+    for variant_id, photo in photo_rows:
+        photo_snapshots.setdefault(variant_id, []).append(
+            {"url": photo_url(photo.id), "alt_vi": photo.alt_vi, "alt_en": photo.alt_en}
+        )
     prices = {
         allocation.variant_id: allocation.unit_minor for allocation in offer.allocations
     }
@@ -339,6 +352,7 @@ def snapshot_fulfilment(
             sku=item.sku,
             name=labels_and_media[item.variant_id][0] or item.sku,
             media_id=labels_and_media[item.variant_id][1],
+            photos=photo_snapshots.get(item.variant_id, []),
             size=item.size,
             finish=item.finish,
             options=item.options,

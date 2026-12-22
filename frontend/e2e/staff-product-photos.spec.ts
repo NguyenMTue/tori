@@ -1,0 +1,65 @@
+import { expect, test } from "@playwright/test";
+import { join } from "node:path";
+
+test("product photos upload, reorder, edit alt text, and retire by keyboard", async ({ page }, info) => {
+  await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });
+  const api = "/api/admin/products/road-bike/photos";
+  const image = "/api/catalogue/photos";
+  const first = { id: "first", url: `${image}/first`, alt_vi: "Xe nhìn ngang", alt_en: "Bike from the side", retired: false };
+  let photos = [first];
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aA1sAAAAASUVORK5CYII=", "base64");
+  await page.route("**/api/me", (route) => route.fulfill({ json: { email: "admin@example.test", role: "admin" } }));
+  await page.route(`**${image}/*`, (route) => route.fulfill({
+    path: route.request().url().endsWith("/first") ? "public/pilot/city-side.webp" : "public/pilot/city-poster.webp",
+    contentType: "image/webp",
+  }));
+  await page.route((url) => url.pathname.startsWith(api), (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (request.method() === "GET") return route.fulfill({ json: [...photos].sort((left, right) => Number(left.retired) - Number(right.retired)) });
+    if (url.pathname === api) {
+      expect(request.postDataBuffer()).toEqual(png);
+      const photo = { id: "second", url: `${image}/second`, alt_vi: url.searchParams.get("alt_vi")!, alt_en: url.searchParams.get("alt_en")!, retired: false };
+      photos.push(photo);
+      return route.fulfill({ status: 201, json: photo });
+    }
+    if (request.method() === "PUT") {
+      const data: { previous: string[]; ids: string[] } = request.postDataJSON();
+      expect(data.previous).toEqual(["first", "second"]);
+      photos = data.ids.map((id) => photos.find((photo) => photo.id === id)!);
+      return route.fulfill({ json: photos });
+    }
+    const photo = photos.find(({ id }) => id === "second")!;
+    if (request.method() === "PATCH") Object.assign(photo, request.postDataJSON());
+    else photo.retired = true;
+    return route.fulfill({ json: photo });
+  });
+  await page.goto("/admin/products/road-bike/photos");
+  await page.getByLabel("Tệp ảnh").setInputFiles({ name: "photo.png", mimeType: "image/png", buffer: png });
+  await page.getByLabel("Mô tả ảnh tiếng Việt").first().fill("Khung xe");
+  await page.getByLabel("Mô tả ảnh tiếng Anh").first().fill("Bike frame");
+  await page.getByRole("button", { name: "Tải ảnh lên" }).press("Enter");
+  const second = page.getByRole("form", { name: "Ảnh 2" });
+  await expect(second.getByRole("img", { name: "Khung xe" })).toBeVisible();
+  await second.getByRole("button", { name: "Đưa lên" }).press("Enter");
+  const top = page.getByRole("form", { name: "Ảnh 1" });
+  await expect(top.getByRole("img", { name: "Khung xe" })).toBeVisible();
+  await top.getByLabel("Mô tả ảnh tiếng Việt").fill("Khung xe màu đen");
+  await top.getByLabel("Mô tả ảnh tiếng Anh").fill("Black bike frame");
+  await top.getByRole("button", { name: "Lưu mô tả" }).press("Enter");
+  await expect(top.getByRole("img", { name: "Khung xe màu đen" })).toBeVisible();
+  expect(photos[0].alt_en).toBe("Black bike frame");
+  await top.getByRole("button", { name: "Ngừng dùng" }).press("Enter");
+  await expect(second.getByRole("heading", { name: "Ảnh 2 · Đã ngừng dùng" })).toBeVisible();
+  if (info.project.name === "phone") {
+    await page.getByRole("button", { name: "Giao diện tối" }).click();
+    await expect(page.locator(".admin-shell")).toHaveAttribute("data-admin-theme", "dark");
+  } else {
+    await page.evaluate(() => localStorage.setItem("tori-locale", "en"));
+    await page.reload();
+    await expect(page.getByRole("img", { name: "Black bike frame" })).toBeVisible();
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(await page.evaluate(() => innerWidth));
+  const directory = process.env.TORI_ADMIN_SCREENSHOTS;
+  await page.screenshot({ path: directory ? join(directory, `photos-${info.project.name}.png`) : info.outputPath("photos.png"), fullPage: true });
+});

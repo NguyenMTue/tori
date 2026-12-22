@@ -64,6 +64,7 @@ from tori.models import (
     Product,
     ProductFinish,
     ProductMedia,
+    ProductPhoto,
     ProductTranslation,
     Quote,
     Refund,
@@ -783,6 +784,12 @@ def test_pay_pins_the_reviewed_photo_and_finishes_can_share_a_model(
         db.add(photo)
         db.flush()
         photo_id = photo.id
+        gallery_photo = ProductPhoto(
+            product_id=product_id, position=0, alt_vi="Khung xe", alt_en="Frame"
+        )
+        db.add(gallery_photo)
+        db.flush()
+        gallery_id = gallery_photo.id
         with pytest.raises(IntegrityError), db.begin_nested():
             db.add(
                 ProductMedia(
@@ -811,6 +818,15 @@ def test_pay_pins_the_reviewed_photo_and_finishes_can_share_a_model(
 
     with Session(database_engine()) as db, db.begin():
         now = database_time(db)
+        uploaded = db.get(ProductPhoto, gallery_id)
+        assert uploaded is not None
+        uploaded.retired = True
+        uploaded.alt_en = "Changed catalogue alt text"
+        db.add(
+            ProductPhoto(
+                product_id=product_id, position=0, alt_vi="Ảnh mới", alt_en="New photo"
+            )
+        )
         db.add_all(
             [
                 ProductMedia(
@@ -852,6 +868,13 @@ def test_pay_pins_the_reviewed_photo_and_finishes_can_share_a_model(
         line = db.scalar(select(OrderLine).where(OrderLine.order_id == order_id))
         assert line is not None and line.media_id == photo_id
         assert line.options == {"size": "M", "finish": "black"}
+        assert line.photos == [
+            {
+                "url": f"/api/catalogue/photos/{gallery_id}",
+                "alt_vi": "Khung xe",
+                "alt_en": "Frame",
+            }
+        ]
         previous = db.get(ProductMedia, line.media_id)
         assert previous is not None and previous.poster_path == "/fixture/black-v1.webp"
         hold_variant = db.scalar(
