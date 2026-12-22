@@ -20,8 +20,6 @@ import { StaffCalendar, StaffRevenue, StaffStock, StaffUsers } from "./staff-ope
 import { AdminDiscounts } from "./admin-discounts";
 import { request, RequestError, useAdminData } from "./staff-request";
 import { AssessmentDesk } from "./workshop";
-import { Button } from "./components/ui/button";
-import { Input } from "./components/ui/input";
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "./components/ui/table";
 import "./staff-desk.css";
 
