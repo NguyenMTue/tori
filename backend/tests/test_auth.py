@@ -9,11 +9,12 @@ from fastapi.testclient import TestClient
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
+from tori.account_mail import mail_kind
 from tori.auth import login_provider, passwords
 from tori.db import database_engine
 from tori.login_providers import ProviderError, VerifiedIdentity
 from tori.main import app
-from tori.models import User
+from tori.models import MailProof, OutboxJob, User
 
 pytestmark = pytest.mark.skipif(
     "TORI_TEST_DATABASE_URL" not in os.environ,
@@ -38,6 +39,13 @@ def account(monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[str, TestClient]]
     finally:
         app.dependency_overrides.clear()
         with Session(engine) as db:
+            addresses = [email, f"new-{email}"]
+            proof_ids = db.scalars(
+                select(MailProof.id).where(MailProof.email.in_(addresses))
+            )
+            job_keys = [f"{mail_kind}:{proof_id}" for proof_id in proof_ids]
+            db.execute(delete(OutboxJob).where(OutboxJob.operation_key.in_(job_keys)))
+            db.execute(delete(MailProof).where(MailProof.email.in_(addresses)))
             db.execute(delete(User).where(User.email.in_([email, f"new-{email}"])))
             db.commit()
 
@@ -142,7 +150,7 @@ def test_oauth_state_verified_email_and_linking(
         def exchange(self, code: str, verifier: str) -> VerifiedIdentity:
             assert verifier == self.verifier
             if code == "missing":
-                return VerifiedIdentity("unverified", f"new-{email}", False)
+                return VerifiedIdentity("missing", None, False)
             if code == "existing":
                 return VerifiedIdentity("collision", email, True)
             if code == "down":
@@ -162,12 +170,15 @@ def test_oauth_state_verified_email_and_linking(
     assert wrong.status_code == 303
     assert wrong.headers["location"] == "/account/login?oauth_error=invalid_state"
     cases = (
-        ({"error": "access_denied", "error_description": "do not reflect"}, "declined"),
-        ({"code": "missing"}, "email_unverified"),
-        ({"code": "existing"}, "email_in_use"),
-        ({"code": "down"}, "provider_unavailable"),
+        (
+            {"error": "access_denied", "error_description": "do not reflect"},
+            "/account/login?oauth_error=declined",
+        ),
+        ({"code": "missing"}, "/account/login?oauth_error=email_missing"),
+        ({"code": "existing"}, "/account/social-check"),
+        ({"code": "down"}, "/account/login?oauth_error=provider_unavailable"),
     )
-    for params, error in cases:
+    for params, location in cases:
         assert client.get(f"{path}/start", follow_redirects=False).status_code == 303
         response = client.get(
             f"{path}/callback",
@@ -175,7 +186,7 @@ def test_oauth_state_verified_email_and_linking(
             follow_redirects=False,
         )
         assert response.status_code == 303
-        assert response.headers["location"] == f"/account/login?oauth_error={error}"
+        assert response.headers["location"] == location
         assert response.headers["cache-control"] == "no-store"
         assert response.headers["referrer-policy"] == "no-referrer"
         assert client.cookies.get(f"__Host-tori-{provider}") is None
@@ -187,8 +198,15 @@ def test_oauth_state_verified_email_and_linking(
         follow_redirects=False,
     )
     assert success.status_code == 303
-    assert success.headers["location"] == "/"
-    assert client.get("/api/me").json() == {"email": f"new-{email}", "role": "customer"}
+    if provider == "google":
+        assert success.headers["location"] == "/"
+        assert client.get("/api/me").json() == {
+            "email": f"new-{email}",
+            "role": "customer",
+        }
+    else:
+        assert success.headers["location"] == "/account/social-check"
+        assert client.get("/api/me").status_code == 401
     replay = client.get(
         f"{path}/callback",
         params={"state": adapter.state, "code": "new"},

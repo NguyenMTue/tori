@@ -639,6 +639,20 @@ class MailProofToken(Base):
     )
 
 
+class SocialSignupProof(Base):
+    __tablename__ = "social_signup_proofs"
+    __table_args__ = (
+        Index("ix_social_signup_proofs_provider_subject", "provider", "subject"),
+    )
+
+    proof_id: Mapped[UUID] = mapped_column(
+        ForeignKey("mail_proofs.id", ondelete="CASCADE"), primary_key=True
+    )
+    provider: Mapped[str] = mapped_column(Text)
+    subject: Mapped[str] = mapped_column(Text)
+    browser_token_hash: Mapped[bytes]
+
+
 class OrderAccessGrant(Base):
     __tablename__ = "order_access_grants"
 

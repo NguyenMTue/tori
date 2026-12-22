@@ -41,6 +41,13 @@ during an outage. The storefront shows the rate date and displays USD as
 unavailable before the first successful refresh. The theme and language
 settings persist in the browser.
 
+## Social sign-in
+
+Enable Google sign-in with `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, or
+Facebook with `FACEBOOK_APP_ID` and `FACEBOOK_APP_SECRET`. Register the exact
+callback at `<APP_ORIGIN>/api/auth/<provider>/callback`. Facebook and Google
+accounts without provider-proved email need a confirmation email before sign-up.
+
 ## Deploy
 
 On the Linux Compose host, allow inbound TCP 80 and 443. Set `TORI_SITE` to
@@ -76,8 +83,9 @@ the same PostgreSQL instance without replacing the live database. Verify the
 restore before deliberately switching the app to it; a failed restore can
 leave an empty database with the requested name.
 
-The API runs the exchange-rate task by default. Mail and payment have no
-runnable delivery workers yet; this stack does not activate those integrations.
+The API runs the exchange-rate task by default. This stack does not start
+delivery workers for mail or payment. Social sign-up that requires an email
+confirmation needs a separately running mail worker.
 
 ## Withdrawn workshop fits
 

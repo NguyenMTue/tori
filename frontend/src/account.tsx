@@ -183,8 +183,51 @@ function AccountHome({ locale }: { locale: Locale }) {
   </section>;
 }
 
+function SocialConfirmation() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const { invalidate } = useCart();
+  const [token] = useState(() => new URLSearchParams(location.hash.slice(1)).get("token"));
+  const [status, setStatus] = useState<"ready" | "working" | "failed" | "sign-in">("ready");
+
+  useEffect(() => {
+    window.history.replaceState(window.history.state, "", location.pathname);
+  }, [location.pathname]);
+
+  async function confirm(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!token || status === "working" || status === "sign-in") return;
+    setStatus("working");
+    try {
+      const result = await api<{ signed_in: boolean }>("/auth/social/confirm", { token });
+      if (result.signed_in) {
+        invalidate();
+        navigate("/account", { replace: true });
+      } else {
+        setStatus("sign-in");
+      }
+    } catch {
+      setStatus("failed");
+    }
+  }
+
+  return <section className="account-panel" aria-labelledby="account-title">
+    <h1 id="account-title">Confirm your email</h1>
+    {status === "sign-in" ? <p><Link to="/account/login">Sign in again with your provider or use your usual sign-in.</Link></p> : !token ? <p>Open the link in your email to continue.</p> :
+      <form onSubmit={confirm}>
+        <p>Confirm only if you started this sign-up.</p>
+        {status === "failed" && <p role="alert">Could not confirm this link.</p>}
+        <Button type="submit" disabled={status === "working"}>Confirm</Button>
+      </form>}
+  </section>;
+}
+
 export function Account({ locale }: { locale: Locale }) {
   const location = useLocation();
+  if (location.pathname === "/account/social-check") {
+    return <section className="account-panel"><h1>Check your email to continue</h1></section>;
+  }
+  if (location.pathname === "/account/social-confirm") return <SocialConfirmation key={location.key} />;
   const mode = modes.find((entry) => location.pathname === `/account/${entry}`);
   return mode ? <AccountForm key={location.key} locale={locale} mode={mode} /> : <AccountHome locale={locale} />;
 }

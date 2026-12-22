@@ -9,14 +9,16 @@ from sqlalchemy import Engine, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from tori.auth import token_hash
-from tori.models import MailProof, MailProofToken, Order, OutboxJob
+from tori.models import MailProof, MailProofToken, Order, OutboxJob, User
 
+proof_lifetime = timedelta(minutes=30)
 mail_kind = "send_mail_proof"
 paths = {
     "verify": "/account/verify",
     "reset": "/account/reset",
     "access": "/account/order-access",
     "claim": "/account/claim",
+    "social_signup": "/account/social-confirm",
 }
 
 
@@ -46,7 +48,7 @@ def queue_proof(
     *,
     user_id: UUID | None = None,
     order_id: UUID | None = None,
-) -> None:
+) -> UUID:
     proof_id = uuid4()
     db.add(
         MailProof(
@@ -55,7 +57,7 @@ def queue_proof(
             email=email,
             user_id=user_id,
             order_id=order_id,
-            expires_at=func.clock_timestamp() + timedelta(minutes=30),
+            expires_at=func.clock_timestamp() + proof_lifetime,
         )
     )
     db.add(
@@ -66,6 +68,7 @@ def queue_proof(
             payload={"proof_id": str(proof_id)},
         )
     )
+    return proof_id
 
 
 def deliver_mail(engine: Engine, adapter: MailAdapter) -> bool:
@@ -139,6 +142,12 @@ def prepare_message(db: Session, job: OutboxJob) -> MailMessage | None:
     )
     if proof is None:
         return None
+    if proof.purpose == "social_existing" or (
+        proof.purpose == "social_signup"
+        and db.scalar(select(User.id).where(func.lower(User.email) == proof.email))
+        is not None
+    ):
+        return MailMessage(proof.email, "social_existing", f"{origin}/account/login")
     token = secrets.token_urlsafe(32)
     db.add(MailProofToken(token_hash=token_hash(token), proof_id=proof.id))
     return MailMessage(

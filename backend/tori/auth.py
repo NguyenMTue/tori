@@ -7,8 +7,8 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
 from pwdlib import PasswordHash
-from pydantic import BaseModel, Field
-from sqlalchemy import case, delete, func, select
+from pydantic import BaseModel, Field, ValidationError
+from sqlalchemy import case, delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -21,13 +21,22 @@ from tori.login_providers import (
     ProviderErrorCode,
     ProviderName,
 )
-from tori.models import CartProposal, GuestSession, Identity, LoginLimit, User
+from tori.models import (
+    CartProposal,
+    GuestSession,
+    Identity,
+    LoginLimit,
+    MailProof,
+    SocialSignupProof,
+    User,
+)
 from tori.models import Session as LoginSession
 
 router = APIRouter()
 passwords = PasswordHash.recommended()
 dummy_hash = passwords.hash(secrets.token_urlsafe())
 session_cookie = "__Host-tori"
+social_signup_cookie = "__Host-tori-social-signup"
 session_lifetime = timedelta(days=7)
 LoginErrorCode = (
     ProviderErrorCode
@@ -35,9 +44,7 @@ LoginErrorCode = (
         "invalid_state",
         "declined",
         "rate_limited",
-        "email_unverified",
-        "email_in_use",
-        "identity_in_use",
+        "email_missing",
         "account_unavailable",
     ]
 )
@@ -206,6 +213,41 @@ def logout(request: Request, db: Database) -> Response:
 oauth_headers = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
 
 
+def oauth_user(db: Session, provider: str, subject: str) -> User | None:
+    return db.scalar(
+        select(User)
+        .join(Identity)
+        .where(Identity.provider == provider, Identity.subject == subject)
+        .with_for_update(of=User)
+    )
+
+
+def register_oauth_identity(
+    db: Session, provider: str, subject: str, email: str
+) -> User | None:
+    with db.begin_nested() as registration:
+        user_id = db.scalar(
+            insert(User)
+            .values(email=email, email_verified_at=func.clock_timestamp())
+            .on_conflict_do_nothing()
+            .returning(User.id)
+        )
+        if user_id is None:
+            return None
+        linked = db.scalar(
+            insert(Identity)
+            .values(provider=provider, subject=subject, user_id=user_id)
+            .on_conflict_do_nothing()
+            .returning(Identity.user_id)
+        )
+        if linked is None:
+            registration.rollback()
+            return None
+        user = db.get(User, user_id)
+        assert user is not None
+        return user
+
+
 def oauth_error(
     code: LoginErrorCode, cookie_name: str | None = None
 ) -> RedirectResponse:
@@ -251,6 +293,9 @@ def oauth_callback(
     code: str | None = None,
     error: str | None = None,
 ) -> RedirectResponse:
+    from tori.account import Mailbox
+    from tori.account_mail import proof_lifetime, queue_proof
+
     cookie_name = f"__Host-tori-{provider}"
     expected, _, verifier = request.cookies.get(cookie_name, "").partition(".")
     if (
@@ -276,37 +321,64 @@ def oauth_callback(
         identity = adapter.exchange(code, verifier)
     except ProviderError as exc:
         return oauth_error(exc.code, cookie_name)
-    email = (identity.email or "").strip().lower()
-    if provider == "google" and not (identity.email_verified and email):
-        return oauth_error("email_unverified", cookie_name)
-    user = db.scalar(
-        select(User)
-        .join(Identity)
-        .where(Identity.provider == provider, Identity.subject == identity.subject)
-        .with_for_update(of=User)
-    )
+    user = oauth_user(db, provider, identity.subject)
     if user is None:
-        if not identity.email_verified or not email:
-            return oauth_error("email_unverified", cookie_name)
-        user_id = db.scalar(
-            insert(User)
-            .values(email=email, email_verified_at=func.now())
-            .on_conflict_do_nothing()
-            .returning(User.id)
+        try:
+            email = Mailbox(email=identity.email or "").email
+        except ValidationError:
+            return oauth_error("email_missing", cookie_name)
+        db.execute(
+            update(MailProof)
+            .where(
+                MailProof.id.in_(
+                    select(SocialSignupProof.proof_id).where(
+                        SocialSignupProof.provider == provider,
+                        SocialSignupProof.subject == identity.subject,
+                    )
+                ),
+                MailProof.email != email,
+                MailProof.used_at.is_(None),
+            )
+            .values(used_at=func.clock_timestamp())
         )
-        if user_id is None:
-            return oauth_error("email_in_use", cookie_name)
-        user = db.get(User, user_id)
-        assert user is not None
-        linked = db.scalar(
-            insert(Identity)
-            .values(provider=provider, subject=identity.subject, user_id=user.id)
-            .on_conflict_do_nothing()
-            .returning(Identity.user_id)
-        )
-        if linked is None:
-            db.rollback()
-            return oauth_error("identity_in_use", cookie_name)
+        if provider == "google" and identity.email_verified:
+            user = register_oauth_identity(db, provider, identity.subject, email)
+            if user is None:
+                user = oauth_user(db, provider, identity.subject)
+        if user is None:
+            browser_token = request.cookies.get(
+                social_signup_cookie
+            ) or secrets.token_urlsafe(32)
+            existing = db.scalar(select(User.id).where(func.lower(User.email) == email))
+            if existing is not None:
+                queue_proof(db, "social_existing", email)
+            else:
+                proof_id = queue_proof(db, "social_signup", email)
+                db.flush()
+                db.add(
+                    SocialSignupProof(
+                        proof_id=proof_id,
+                        provider=provider,
+                        subject=identity.subject,
+                        browser_token_hash=token_hash(browser_token),
+                    )
+                )
+            db.commit()
+            response = RedirectResponse(
+                "/account/social-check", status_code=303, headers=oauth_headers
+            )
+            response.delete_cookie(
+                cookie_name, secure=True, httponly=True, samesite="lax"
+            )
+            response.set_cookie(
+                social_signup_cookie,
+                browser_token,
+                max_age=int(proof_lifetime.total_seconds()),
+                secure=True,
+                httponly=True,
+                samesite="lax",
+            )
+            return response
     if not user.active:
         return oauth_error("account_unavailable", cookie_name)
     response = RedirectResponse("/", status_code=303, headers=oauth_headers)

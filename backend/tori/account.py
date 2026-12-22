@@ -1,15 +1,25 @@
+import secrets
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import BaseModel, Field, SecretStr, field_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 from sqlalchemy import Select, delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from tori.account_mail import queue_proof
-from tori.auth import passwords, rate_limit, require_origin, token_hash
+from tori.auth import (
+    issue_session,
+    oauth_headers,
+    passwords,
+    rate_limit,
+    register_oauth_identity,
+    require_origin,
+    social_signup_cookie,
+    token_hash,
+)
 from tori.db import Database
-from tori.models import MailProof, MailProofToken, User
+from tori.models import MailProof, MailProofToken, SocialSignupProof, User
 from tori.models import Session as LoginSession
 
 router = APIRouter(dependencies=[Depends(require_origin)])
@@ -45,6 +55,10 @@ class PasswordProof(TokenBody):
     password: Annotated[SecretStr, Field(min_length=12, max_length=256)]
 
 
+class SocialProof(TokenBody):
+    model_config = ConfigDict(extra="forbid")
+
+
 def invalid_proof() -> HTTPException:
     return HTTPException(400, detail={"code": "invalid_mail_proof"})
 
@@ -67,6 +81,29 @@ def lock_proof(db: Session, data: TokenBody, purpose: str) -> MailProof:
     if proof is None:
         raise invalid_proof()
     return proof
+
+
+@router.post("/auth/social/confirm")
+def confirm_social_signup(
+    data: SocialProof, request: Request, response: Response, db: Database
+) -> dict[str, bool]:
+    rate_limit(db, request)
+    response.headers.update(oauth_headers)
+    proof = lock_proof(db, data, "social_signup")
+    pending = db.get(SocialSignupProof, proof.id)
+    if pending is None:
+        raise invalid_proof()
+    browser_token = request.cookies.get(social_signup_cookie)
+    same_browser = browser_token is not None and secrets.compare_digest(
+        token_hash(browser_token), pending.browser_token_hash
+    )
+    proof.used_at = func.clock_timestamp()
+    user = register_oauth_identity(db, pending.provider, pending.subject, proof.email)
+    if user is not None and same_browser:
+        issue_session(db, request, response, user)
+        return {"signed_in": True}
+    db.commit()
+    return {"signed_in": False}
 
 
 @router.post("/auth/email/signup", status_code=202)
