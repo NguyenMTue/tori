@@ -137,7 +137,7 @@ def catalogue_poster(product: Product) -> str | None:
         return None
     for photo in photos:
         url = photo.get("url") if isinstance(photo, dict) else None
-        if isinstance(url, str) and url.startswith("https://"):
+        if isinstance(url, str) and url.startswith("/photos/"):
             return url
     return None
 
