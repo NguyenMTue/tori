@@ -607,7 +607,7 @@ def update_locality(
     if not locality.strip() or len(locality) > 128:
         raise HTTPException(422, detail={"code": "invalid_zone"})
     with db.begin():
-        staff_user(request, db, admin_only=True)
+        actor = staff_user(request, db, admin_only=True)
         if data.revision == 0:
             if not locality.isascii() or not all(
                 part.isalnum() for part in locality.split("-")
@@ -625,6 +625,7 @@ def update_locality(
                 .returning(DeliveryLocality)
             )
             if created is not None:
+                audit_change(db, actor.id, "delivery.coverage")
                 return locality_views(db, [created])[0]
         row = db.get(DeliveryLocality, locality, with_for_update=True)
         if row is None:
@@ -635,6 +636,7 @@ def update_locality(
         row.name_en = data.name_en
         row.active = data.active
         row.revision += 1
+        audit_change(db, actor.id, "delivery.coverage")
         return locality_views(db, [row])[0]
 
 

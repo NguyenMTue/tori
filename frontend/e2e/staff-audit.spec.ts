@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import { join } from "node:path";
 
 test("change log filters and pages with the keyboard", async ({ page }, info) => {
+  await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });
   const actor = "fc9aa5b0-6da9-4daf-8a83-56dace17bf45";
   await page.route("**/api/me", (route) => route.fulfill({ json: { email: "admin@example.test", role: "admin" } }));
   await page.route((url) => url.pathname === "/api/admin/audit", (route) => {
@@ -26,8 +27,12 @@ test("change log filters and pages with the keyboard", async ({ page }, info) =>
   await expect(page.getByText("Mã đối tượng: 10")).toBeVisible();
   await page.getByRole("button", { name: "Trang trước" }).press("Enter");
   await expect(page.getByText("Mã đối tượng: 20")).toBeVisible();
-  if (info.project.name === "phone") await page.getByRole("button", { name: "Giao diện tối" }).click();
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(await page.evaluate(() => innerWidth));
   const directory = process.env.TORI_ADMIN_SCREENSHOTS;
-  await page.screenshot({ path: directory ? join(directory, `audit-${info.project.name}.png`) : info.outputPath("audit.png"), fullPage: true });
+  for (const theme of ["light", "dark"]) {
+    if (theme === "dark") await page.getByRole("button", { name: /Giao diện tối|Dark theme/ }).click();
+    await expect(page.locator(".admin-shell")).toHaveAttribute("data-admin-theme", theme);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(await page.evaluate(() => innerWidth));
+    const file = `audit-${info.project.name}-${theme}.png`;
+    await page.screenshot({ path: directory ? join(directory, file) : info.outputPath(file), fullPage: true });
+  }
 });
