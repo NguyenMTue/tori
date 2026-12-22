@@ -344,3 +344,35 @@ test("shows price, stock, terms and a whole buy button in the first view", async
   await expect(page.getByText("Phanh", { exact: true })).toBeVisible();
   await expect(page.getByText("Phụ tùng và dịch vụ")).toHaveCount(0);
 });
+
+test("compares the main parts, then only the differences, then every maker's row", async ({ page }) => {
+  await page.goto("/compare?bike=trek-fx-2-gen-4&bike=giant-escape-disc-2");
+  const table = page.getByRole("table", { name: "So sánh xe đạp." });
+  await expect(table.getByRole("row", { name: /^Bộ đề Shimano CUES U4000 Shimano CUES U3020$/ })).toBeVisible();
+  await expect(table.getByRole("row", { name: /^Lốp Hãng chưa ghi/ })).toBeVisible();
+  await expect(table.getByRole("row", { name: /^Loại xe/ })).toBeVisible();
+  const rows = await table.getByRole("row").count();
+  const differences = page.getByRole("switch", { name: "Chỉ hiện điểm khác" });
+  await differences.focus();
+  await page.keyboard.press("Space");
+  await expect(table.getByRole("row", { name: /^Loại xe/ })).toHaveCount(0);
+  await expect(table.getByRole("row", { name: /^Bộ đề/ })).toBeVisible();
+  await differences.click();
+  await page.getByRole("switch", { name: "Hiện mọi thông số của hãng" }).click();
+  await expect.poll(() => table.getByRole("row").count()).toBeGreaterThan(rows + 5);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
+});
+
+test("shows both sizes when a height falls in two, and leads to the bikes", async ({ page }) => {
+  await page.goto("/fit");
+  const height = page.getByRole("spinbutton", { name: "Chiều cao (cm)" });
+  await height.fill("173");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("S · M", { exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Xem Giant Defy Advanced 2" })).toHaveAttribute("href", "/bikes/giant-defy-advanced-2");
+  await expect(page.getByRole("link", { name: "Xe khác cùng loại" })).toHaveAttribute("href", "/bikes?category=road");
+  await height.fill("120");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Chiều cao nằm ngoài khoảng công bố của mẫu này.")).toBeVisible();
+  await expect(page.getByText("Cỡ của bạn")).toHaveCount(0);
+});

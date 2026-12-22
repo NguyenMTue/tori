@@ -125,3 +125,52 @@ main:has(> .wheel-top) > :not(.wheel-top), .cart-page > :not(.wheel-top) {
   .catalogue-filter-sheet .filter-price input { width: 100%; }
   .catalogue-filter-sheet .filter-price p { grid-column: 1 / -1; }
 }
+
+/* Comparison */
+.compare-selectors { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .6rem; padding-block: 1.2rem .6rem; }
+.compare-selectors label { display: grid; gap: .3rem; font-weight: 600; }
+.compare-options { display: flex; flex-wrap: wrap; gap: .4rem 2rem; }
+.comparison, .comparison :is(thead, tbody, th, td) { display: block; }
+.comparison { margin-block: .6rem var(--s-4); }
+.comparison thead { position: sticky; top: 0; z-index: 1; background: var(--surface); font-family: var(--display); font-size: clamp(1rem, 1.6vw, 1.35rem); }
+.comparison tr { position: relative; display: grid; grid-template-columns: repeat(var(--bikes), minmax(0, 1fr)); gap: 0 clamp(.6rem, 2vw, 1.6rem); padding-block: .8rem; border-bottom: 1px solid var(--line); text-align: center; }
+.comparison tbody th { grid-column: 1 / -1; padding-bottom: .15rem; color: var(--muted); font-size: var(--small); font-weight: 400; }
+.comparison td { min-width: 0; overflow-wrap: anywhere; font-weight: 600; text-wrap: balance; }
+.comparison td[data-none] { color: var(--muted); font-weight: 400; }
+@media (max-width: 760px) {
+  .comparison td { font-size: var(--small); }
+  .compare-selectors { grid-template-columns: minmax(0, 1fr); gap: .4rem; }
+  .compare-selectors label { grid-template-columns: 3.2rem minmax(0, 1fr); align-items: center; }
+  .compare-options { display: grid; gap: 0; }
+  .compare-options label { min-height: 2.75rem; }
+}
+
+/* Size finder */
+main:has(> .fit-page) { max-width: none; padding: 0; background: var(--sky); }
+#root:has(.fit-page) { background: linear-gradient(var(--sky) 12rem, transparent 0); }
+.fit-page { display: grid; grid-template-columns: minmax(0, 25rem) minmax(0, 1fr); gap: var(--s-4) clamp(2rem, 8vw, 8rem); max-width: var(--page); margin-inline: auto; padding: var(--s-4) var(--edge) var(--s-5); }
+.fit-ask h1 { font-size: clamp(2.6rem, 6.4vw, 5.4rem); }
+.fit-form { display: grid; gap: .55rem; margin-top: var(--s-3); }
+.fit-form label { font-weight: 600; }
+.fit-form label:not(:first-child) { margin-top: .6rem; }
+.fit-form input { max-width: 9rem; }
+.fit-form button { justify-self: start; margin-top: .8rem; }
+.fit-answer { display: grid; align-content: start; justify-items: center; gap: 1.2rem; text-align: center; }
+.fit-dial { position: relative; width: min(100%, 25rem); aspect-ratio: 1; }
+.fit-dial::before { content: ""; position: absolute; inset: 1rem; border-radius: 50%; background: var(--wheel); }
+.fit-dial > canvas, .fit-dial > svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.fit-dial path { fill: none; stroke: #ffffff33; stroke-width: 26; }
+.fit-dial [data-on="true"] path { stroke: var(--rim); }
+.fit-dial text { fill: var(--on-wheel); font-size: 15px; font-weight: 600; text-anchor: middle; }
+.fit-dial [data-on="true"] text { fill: var(--on-rim); }
+.fit-dial line { stroke: var(--wheel); stroke-width: 7; }
+.fit-dial line + line { stroke: #fff; stroke-width: 3; }
+.fit-dial > p { position: absolute; inset: 24%; display: grid; place-content: center; margin: 0; color: var(--on-wheel); }
+.fit-dial strong { color: var(--rim); font: 700 clamp(2.4rem, 8vw, 3.4rem)/1.15 var(--display); white-space: nowrap; }
+.fit-result { max-width: 34rem; }
+.fit-result > a { display: inline-block; padding-block: .6rem; }
+.fit-result ul { display: flex; flex-wrap: wrap; justify-content: center; gap: .3rem 1.6rem; padding: 0; list-style: none; }
+.fit-next { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: .8rem 1.4rem; margin-top: 1.2rem; }
+@media (max-width: 860px) {
+  .fit-page { grid-template-columns: minmax(0, 1fr); padding-top: 1.2rem; }
+}
