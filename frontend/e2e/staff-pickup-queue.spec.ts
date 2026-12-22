@@ -19,7 +19,7 @@ for (const [locale, colorScheme] of [["vi", "light"], ["en", "dark"]] as const) 
       ],
     } }));
     await page.route(`**/api/admin/orders/${earlier}`, (route) => route.fulfill({ json: {
-      id: earlier, state: "kept", operator_store_id: 1, shipments: [], transfers: [], units: [], returns: [],
+      id: earlier, state: "kept", payment_reviews: [], operator_store_id: 1, shipments: [], transfers: [], units: [], returns: [],
       pickup: { store_id: 1, starts_at: "2030-01-03T01:00:00Z", state: "booked" },
     } }));
     await page.route((url) => url.pathname === "/api/admin/stock-balances/1", (route) => {
