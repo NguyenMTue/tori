@@ -1,15 +1,19 @@
+from datetime import datetime
 from typing import Annotated, Literal, cast
+from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, StringConstraints
 from sqlalchemy import func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
+from tori.admin_audit import AuditAction, audit_change
 from tori.auth import current_user, require_origin
 from tori.catalogue import Kind
 from tori.db import Database
 from tori.models import (
+    AdminAuditEvent,
     Inventory,
     ProductCategory,
     ProductTranslation,
@@ -115,6 +119,61 @@ def retire_category(code: str, db: Database, user: Administrator) -> CategoryVie
     result = CategoryView.model_validate(row)
     db.commit()
     return result
+
+
+class AuditEntry(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    occurred_at: datetime
+    actor_id: UUID
+    action: AuditAction
+    subject_id: str | None
+    store_id: int | None
+
+
+class AuditPage(BaseModel):
+    entries: list[AuditEntry]
+    next_before: int | None
+
+
+@router.get("/audit")
+def audit_log(
+    db: Database,
+    user: Operator,
+    response: Response,
+    actor_id: UUID | None = None,
+    action: AuditAction | None = None,
+    since: datetime | None = None,
+    until: datetime | None = None,
+    before: Annotated[int | None, Query(gt=0, le=9_223_372_036_854_775_807)] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 30,
+) -> AuditPage:
+    if user.role != "admin":
+        raise HTTPException(403, "Administrator access required")
+    response.headers["Cache-Control"] = "no-store"
+    if (
+        (since is not None and since.utcoffset() is None)
+        or (until is not None and until.utcoffset() is None)
+        or (since is not None and until is not None and since >= until)
+    ):
+        raise HTTPException(422, "Use an increasing date range with time zones")
+    query = select(AdminAuditEvent).order_by(AdminAuditEvent.id.desc()).limit(limit + 1)
+    if actor_id is not None:
+        query = query.where(AdminAuditEvent.actor_id == actor_id)
+    if action is not None:
+        query = query.where(AdminAuditEvent.action == action)
+    if since is not None:
+        query = query.where(AdminAuditEvent.occurred_at >= since)
+    if until is not None:
+        query = query.where(AdminAuditEvent.occurred_at < until)
+    if before is not None:
+        query = query.where(AdminAuditEvent.id < before)
+    rows = list(db.scalars(query))
+    return AuditPage(
+        entries=[AuditEntry.model_validate(row) for row in rows[:limit]],
+        next_before=rows[limit - 1].id if len(rows) > limit else None,
+    )
 
 
 class ProductCard(BaseModel):
@@ -289,6 +348,7 @@ def edit_product(
     if data.lifecycle is not None:
         bike.lifecycle = data.lifecycle
     bike.revision += 1
+    audit_change(db, user.id, "product.edit", subject_id=bike.id)
     db.flush()
     result = product_view(db, bike, user, locale)
     db.commit()

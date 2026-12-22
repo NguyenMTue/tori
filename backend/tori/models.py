@@ -25,6 +25,24 @@ from sqlalchemy.orm import Mapped, mapped_column, synonym
 from tori.db import Base
 
 
+class AdminAuditEvent(Base):
+    __tablename__ = "admin_audit_events"
+    __table_args__ = (
+        Index("ix_admin_audit_time", "occurred_at", "id"),
+        Index("ix_admin_audit_actor_time", "actor_id", "occurred_at", "id"),
+        Index("ix_admin_audit_action_time", "action", "occurred_at", "id"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    occurred_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    actor_id: Mapped[UUID] = mapped_column(Uuid)
+    action: Mapped[str] = mapped_column(Text)
+    subject_id: Mapped[str | None] = mapped_column(Text)
+    store_id: Mapped[int | None]
+
+
 class Store(Base):
     __tablename__ = "stores"
 

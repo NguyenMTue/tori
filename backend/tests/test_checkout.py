@@ -35,6 +35,7 @@ from tori.discounts import DiscountTerms, allocate_discount, discount_total
 from tori.fit_withdrawal import affected_orders
 from tori.main import app
 from tori.models import (
+    AdminAuditEvent,
     Appointment,
     Bike,
     Booking,
@@ -100,6 +101,17 @@ pytestmark = pytest.mark.skipif(
 )
 origin = "https://tori.test"
 headers = {"Origin": origin}
+
+
+def audit_mark() -> int:
+    with Session(database_engine()) as db:
+        return db.scalar(select(func.max(AdminAuditEvent.id))) or 0
+
+
+def audit_actions(after: int) -> set[str]:
+    with Session(database_engine()) as db:
+        query = select(AdminAuditEvent.action).where(AdminAuditEvent.id > after)
+        return set(db.scalars(query))
 
 
 @pytest.fixture
@@ -1378,6 +1390,7 @@ def test_split_delivery_one_weight_fee_and_store_scoped_dispatch(
 def test_desk_stock_and_role_changes_persist_and_revoke_sessions(
     checkout_data: tuple[TestClient, str, list[int]],
 ) -> None:
+    mark = audit_mark()
     _, sku, stores = checkout_data
     with (
         TestClient(app, base_url=origin, client=("127.0.0.41", 50000)) as staff,
@@ -1513,6 +1526,7 @@ def test_desk_stock_and_role_changes_persist_and_revoke_sessions(
                 select(DeskRoleChange).where(DeskRoleChange.user_id == staff_id)
             )
             assert audit_role is not None and audit_role.store_id == stores[1]
+    assert audit_actions(mark) >= {"stock.receive", "stock.adjust", "role.change"}
 
 
 def test_transfer_invites_once_and_reserves_booking_only_after_arrival(
@@ -1667,6 +1681,7 @@ def test_local_pickup_booking_races_slot_closure(
 def test_shipping_calendar_edit_forces_requote(
     checkout_data: tuple[TestClient, str, list[int]],
 ) -> None:
+    mark = audit_mark()
     client, sku, stores = checkout_data
     with Session(database_engine()) as db:
         today = database_time(db).astimezone(local_time).date()
@@ -1708,6 +1723,13 @@ def test_shipping_calendar_edit_forces_requote(
             json=body,
         )
         assert rejected.json()["detail"]["code"] == "quote_changed"
+    removed = admin.delete(band, headers=headers, params={"revision": 1})
+    assert removed.status_code == 204, removed.text
+    assert audit_actions(mark) >= {
+        "delivery.coverage",
+        "delivery.fee",
+        "delivery.fee_remove",
+    }
 
 
 def test_admin_locality_search_coverage_and_retirement(
@@ -1734,8 +1756,20 @@ def test_admin_locality_search_coverage_and_retirement(
         staff_login(staff, stores[0])
         assert staff.put(path, headers=headers, json=local).status_code == 403
         assert admin.put(path, json=local).status_code == 403
+        mark = audit_mark()
         created = admin.put(path, headers=headers, json=local)
         assert created.status_code == 200, created.text
+        assert audit_actions(mark) == {"delivery.coverage"}
+        mark = audit_mark()
+        edit = {**local, "revision": 1}
+        edited = admin.put(f"/api/admin/zones/{sku}-audit", headers=headers, json=local)
+        assert edited.is_success
+        assert admin.put(
+            f"/api/admin/zones/{sku}-audit", headers=headers, json=edit
+        ).is_success
+        with Session(database_engine()) as db:
+            events = select(func.count()).select_from(AdminAuditEvent)
+            assert db.scalar(events.where(AdminAuditEvent.id > mark)) == 2
         assert created.json() == {
             **local,
             "code": prefix,
@@ -2035,6 +2069,7 @@ def test_discount_rounding_and_stable_unit_ties() -> None:
 def test_discount_stack_and_version_revalidated_on_pay(
     checkout_data: tuple[TestClient, str, list[int]],
 ) -> None:
+    mark = audit_mark()
     client, sku, stores = checkout_data
     set_price(sku, 100_000)
     slot = pickup_slot(stores[0])
@@ -2108,6 +2143,13 @@ def test_discount_stack_and_version_revalidated_on_pay(
     assert (
         stale.status_code == 409 and stale.json()["detail"]["code"] == "quote_changed"
     )
+    with Session(database_engine()) as db:
+        policy = db.get(DiscountPolicy, 1)
+        assert policy is not None
+        cap = {"revision": policy.revision, "cap_bps": policy.cap_bps}
+    changed = admin.put("/api/admin/discount-policy", headers=headers, json=cap)
+    assert changed.status_code == 200, changed.text
+    assert audit_actions(mark) >= {"discount.code", "discount.policy"}
 
 
 @pytest.fixture

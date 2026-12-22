@@ -11,11 +11,12 @@ from zlib import compress, crc32
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
-from sqlalchemy import delete, select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import delete, select, text
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
 
 from tori import product_photos
+from tori.admin_audit import audit_change
 from tori.auth import passwords
 from tori.db import database_engine
 from tori.demo import catalogue_path
@@ -108,6 +109,56 @@ def sign_in(client: TestClient, unique: str, role: str) -> None:
         headers={"Origin": origin},
     )
     assert response.status_code == 200
+
+
+def test_audit_filters_paging_and_atomic_append(
+    workspace: tuple[str, str, str],
+) -> None:
+    unique, path, _ = workspace
+    client = TestClient(app, base_url=origin, client=(unique, 5000))
+    audit = "/api/admin/audit"
+    headers = {"Origin": origin}
+    sign_in(client, unique, "staff")
+    assert client.get(audit).status_code == 403
+    sign_in(client, unique, "admin")
+    with Session(database_engine()) as db:
+        actor = db.scalar(
+            select(User.id).where(User.email == f"{unique}-admin@example.test")
+        )
+        assert actor is not None
+        audit_change(db, actor, "discount.code")
+        db.flush()
+        db.rollback()
+    params = {"actor_id": str(actor), "action": "product.edit", "limit": "1"}
+    copy = {"name": "Private name", "description": "Private message"}
+    for revision in (1, 2):
+        body = {"revision": revision, "vi": copy, "en": copy}
+        assert client.patch(path, json=body, headers=headers).status_code == 200
+        assert client.patch(path, json=body, headers=headers).status_code == 409
+    first = client.get(audit, params=params).json()
+    assert len(first["entries"]) == 1 and first["next_before"] is not None
+    second = client.get(audit, params={**params, "before": first["next_before"]}).json()
+    assert len(second["entries"]) == 1 and second["next_before"] is None
+    assert second["entries"][0]["id"] < first["entries"][0]["id"]
+    assert first["entries"][0]["actor_id"] == str(actor)
+    assert "Private" not in json.dumps(first)
+    assert not client.get(audit, params={**params, "action": "discount.code"}).json()[
+        "entries"
+    ]
+    assert not client.get(
+        audit, params={**params, "until": "2000-01-01T00:00:00Z"}
+    ).json()["entries"]
+    assert client.get(audit, params={**params, "since": "2000-01-01T00:00:00Z"}).json()[
+        "entries"
+    ]
+    with (
+        Session(database_engine()) as db,
+        pytest.raises(DBAPIError, match="append-only"),
+    ):
+        db.execute(
+            text("DELETE FROM admin_audit_events WHERE actor_id = :actor"),
+            {"actor": actor},
+        )
 
 
 def test_category_rename_retire_and_keep_references(
