@@ -962,6 +962,13 @@ def dispatch(
         shipment.shipped_at = now
         record(db, order, f"dispatch:{shipment.id}", actor.id, now)
         audit_change(db, actor.id, "shipment.dispatch", subject_id=shipment.id)
+        queue(
+            db,
+            order,
+            "notify_shipped",
+            f":{shipment.id}",
+            shipment_id=str(shipment.id),
+        )
         return ShipmentView.model_validate(shipment)
 
 
@@ -992,6 +999,13 @@ def deliver(
         shipment.delivered_at = now
         record(db, order, f"deliver:{shipment.id}", actor.id, now)
         audit_change(db, actor.id, "shipment.deliver", subject_id=shipment.id)
+        queue(
+            db,
+            order,
+            "notify_delivered",
+            f":{shipment.id}",
+            shipment_id=str(shipment.id),
+        )
         return ShipmentView.model_validate(shipment)
 
 

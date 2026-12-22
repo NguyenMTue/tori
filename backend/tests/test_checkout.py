@@ -28,13 +28,13 @@ from sqlalchemy import event as sqlalchemy_event
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
 
-from tori.account_mail import FakeMailtrap, deliver_mail
+from tori.account_mail import FakeMailtrap, MailMessage, deliver_mail
 from tori.assistant_tools import Search, search
 from tori.auth import passwords, session_cookie
 from tori.db import database_engine
 from tori.demo import catalogue_path, weights_path
 from tori.discounts import DiscountTerms, allocate_discount, discount_total
-from tori.fit_withdrawal import affected_orders
+from tori.fit_withdrawal import affected_orders, legacy_reason
 from tori.main import app
 from tori.models import (
     AdminAuditEvent,
@@ -1349,6 +1349,19 @@ def start_guest(client: TestClient) -> None:
     assert response.status_code == 204, response.text
 
 
+def order_mails(order_id: UUID) -> list[MailMessage]:
+    """Run the mail worker dry and return what it sent about this order."""
+    mail = FakeMailtrap()
+    while deliver_mail(database_engine(), mail):
+        pass
+    link = f"{origin}/orders/{order_id}"
+    return [item for item in mail.messages if item.link == link]
+
+
+def purposes(order_id: UUID) -> list[str]:
+    return [item.purpose for item in order_mails(order_id)]
+
+
 def staff_login(client: TestClient, store: int | None) -> UUID:
     email = f"{uuid4().hex}@example.test"
     with Session(database_engine()) as db, db.begin():
@@ -1443,9 +1456,21 @@ def test_split_delivery_one_weight_fee_and_store_scoped_dispatch(
             assert response.status_code == (200 if store == stores[0] else 404)
             if store == stores[0]:
                 assert "total_minor" not in response.json()
+                assert purposes(order_id) == ["confirm_order", "notify_shipped"]
+                retried = staff.post(
+                    f"{shipment_path}/dispatch",
+                    headers=headers,
+                    json={"tracking": "TEST-1"},
+                )
+                assert retried.status_code == 200 and purposes(order_id) == []
                 delivered = staff.post(f"{shipment_path}/deliver", headers=headers)
                 assert delivered.status_code == 200
                 assert delivered.json()["delivered_at"] is not None
+                [message] = order_mails(order_id)
+                assert message.purpose == "notify_delivered"
+                assert "Example address" not in f"{message.subject}{message.body}"
+                staff.post(f"{shipment_path}/deliver", headers=headers)
+                assert purposes(order_id) == []
     statuses = {
         row["store_id"]: row["status"] for row in client.get(path).json()["shipments"]
     }
@@ -1662,6 +1687,7 @@ def test_transfer_invites_once_and_reserves_booking_only_after_arrival(
         assert source.post(f"{action}/receive", headers=headers).status_code == 404
         assert steps(source, stores[1]) == {}
         assert steps(destination, stores[0]) == {"pick": 1, "receive": 1}
+        assert purposes(order_id) == ["confirm_order"]
         received = destination.post(f"{action}/receive", headers=headers)
         assert received.status_code == 200 and received.json()["status"] == "arrived"
         assert steps(destination, stores[0]) == {"pick": 2}
@@ -1669,6 +1695,11 @@ def test_transfer_invites_once_and_reserves_booking_only_after_arrival(
             destination.post(f"{action}/receive", headers=headers).json()
             == received.json()
         )
+        [ready] = order_mails(order_id)
+        assert ready.purpose == "invite_pickup"
+        assert ready.subject == "Đơn hàng Tori của bạn đã sẵn sàng để nhận"
+        assert "000123" not in f"{ready.subject}{ready.body}"
+        assert purposes(order_id) == []
         after = client.get(path).json()
         assert after["can_book"] and after["appointment"] is None
         booking["revision"] = after["revision"]
@@ -5039,6 +5070,7 @@ def test_withdrawal_races_issued_capture_and_fences_only_fitted_goods(
                 fulfilment_path, headers=headers, json=fulfilment_body
             )
             assert released.status_code == 200, released.text
+            assert "notify_fit_withdrawal" not in purposes(order_id)
 
     if first == "withdrawal":
         with TestClient(app, base_url=origin) as loose:
@@ -5234,6 +5266,20 @@ def test_legacy_fit_withdrawal_upgrade_and_replay(
         assert notice_view["resolution"] is None
         collect = admin.post(collect_path, headers=headers)
         assert collect.json()["detail"]["code"] == "fit_withdrawal_unresolved"
+    mail = FakeMailtrap()
+    while deliver_mail(engine, mail):
+        pass
+    for told, words in (
+        (order_id, "Cửa hàng cần kiểm tra"),
+        (pending_id, "chưa được xác nhận"),
+    ):
+        [message] = [
+            item
+            for item in mail.messages
+            if item.purpose == "notify_fit_withdrawal"
+            and item.link == f"{origin}/orders/{told}"
+        ]
+        assert legacy_reason in message.body and words in message.body
     with Session(engine) as db:
         pending = db.get(Order, pending_id)
         assert pending is not None and pending.abandoned and pending.state == "checking"

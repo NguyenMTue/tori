@@ -17,6 +17,7 @@ from test_checkout import (
     origin,
     pay_request,
     pickup_slot,
+    purposes,
     set_price,
     staff_login,
 )
@@ -418,6 +419,7 @@ def test_cash_delivery_policy_and_failed_receipt(
                 )
                 assert receipt.status_code == 200, receipt.text
                 assert receipt.json()["shipment_status"] == "delivered"
+                assert purposes(order_id) == ["confirm_order", "notify_delivered"]
                 assert receipt.json()["cash"]["state"] == "cash_received"
                 return
             result = staff.post(
