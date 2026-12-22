@@ -61,7 +61,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await page.emulateMedia({colorScheme, reducedMotion:"reduce"});
     await page.route("**/api/me", r => r.fulfill({json:{email:"staff@example.test",role:"staff"}}));
     await page.route("**/api/admin/orders/" + order, r => r.fulfill({json:{
-      id:order, state:"kept", operator_store_id:1, shipments:[], transfers:[], returns:[], pickup:null,
+      id:order, state:"kept", payment_reviews:[], operator_store_id:1, shipments:[], transfers:[], returns:[], pickup:null,
       units:[{id:"part-unit", sku:"TORI-SHIMANO-PD-R550-1", size:null, name:"Shimano PD-R550", disposition:"active",
         owned_bike:{id:bike, sku:"TORI-GIANT-ESCAPE-DISC-2-3", last_event_id:7}}],
     }}));
@@ -80,7 +80,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await page.emulateMedia({colorScheme, reducedMotion:"reduce"});
     await page.route("**/api/me", r => r.fulfill({json:{email:"staff@example.test",role:"staff"}}));
     await page.route("**/api/admin/orders/" + order, r => r.fulfill({json:{
-      id:order, state:"kept", operator_store_id:1, shipments:[], transfers:[], returns:[], pickup:null,
+      id:order, state:"kept", payment_reviews:[], operator_store_id:1, shipments:[], transfers:[], returns:[], pickup:null,
       units:[{id:bike, sku:"TORI-GIANT-ESCAPE-DISC-2-3", size:"M", name:"Giant Escape Disc 2", last_event_id:7, disposition:"active"},
         {id:"part-unit", sku:"TORI-WAHOO-RPM-CADENCE-SENSOR-1", size:null,name:"Wahoo RPM Cadence Sensor", disposition:"active"}],
     }}));
