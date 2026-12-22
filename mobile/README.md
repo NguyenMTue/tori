@@ -2,7 +2,7 @@
 
 Kotlin and Jetpack Compose. Needs the Android SDK (platform 37.2) and JDK 17 or newer; Gradle fetches JDK 21 for compiling.
 
-    ./gradlew testDebugUnitTest assembleDebug
+    ./gradlew testDebugUnitTest lintDebug assembleDebug
 
 A debug build talks to the web address on this computer, `http://10.0.2.2:5173`, so start the backend and
 `pnpm dev` first. For another address add `-Ptori.origin=https://...`; a release build needs it.
