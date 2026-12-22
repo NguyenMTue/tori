@@ -332,3 +332,31 @@ def test_daily_purge_removes_empty_carts_of_ended_guests(
             prune(db, date(2000, 1, 1))
             # A cart with goods in it stays, as before.
             assert list(db.scalars(guests)) == [tokens[1]]
+
+
+def test_refused_requests_never_repeat_what_the_customer_sent(
+    stores: list[int],
+) -> None:
+    with visitor(uuid4().hex) as client:
+        order = client.post(
+            "/api/orders",
+            headers={"Idempotency-Key": uuid4().hex},
+            json={
+                "email": "secret at mail.test",
+                "name": ["Secret Name"],
+                "phone": "0909123456" * 5,
+            },
+        )
+        quote = client.post(
+            "/api/quotes",
+            json={"delivery_address": "12 Secret Street", "locale": "vi"},
+        )
+        # Already covered before this rule held for every path.
+        login = client.post("/api/auth/login", json={"email": ["secret@mail.test"]})
+    for response in (order, quote, login):
+        assert response.status_code == 422
+        for sent in ("secret", "Secret", "0909123456"):
+            assert sent not in response.text
+        assert all(
+            set(issue) == {"type", "loc", "msg"} for issue in response.json()["detail"]
+        )
