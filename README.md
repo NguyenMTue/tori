@@ -70,6 +70,44 @@ cards are authoritative. It is not a general fact verifier for prose stock,
 fit, spelled-out prices, or prices attributed to the wrong product. Use the
 stock page and recorded size chart, or ask staff before relying on fit advice.
 
+## Deploy
+
+On the Linux Compose host, allow inbound TCP 80 and 443. Set `TORI_SITE` to
+the public hostname (for example, `<ip-with-dashes>.sslip.io`) and `APP_ORIGIN`
+to its exact `https://` origin. Confirm the hostname resolves to the host before
+deploying; Caddy obtains and renews the certificate automatically.
+
+```sh
+install -m 600 .env.prod.example .env.prod
+# Edit .env.prod on the host; use the same random URL-safe password in both fields.
+./deploy.sh <commit>
+curl --fail "https://<hostname>/api/health"
+```
+
+Deploy builds the committed files, backs up PostgreSQL and migrates before
+switching the API and storefront. If activation fails, it restarts the old
+images. Use `./rollback.sh` to return to the previous release; it does not
+downgrade the database. Keep migrations compatible with the running and prior
+releases. Schedule maintenance for incompatible changes (including the populated
+database upgrade to `0018` below). Handle PostgreSQL image upgrades separately.
+Keep `.tori-deploy/` and the active and previous image tags for rollback.
+
+Add this entry to the deployment user's crontab (replace the checkout path):
+
+```cron
+0 2 * * * cd /srv/tori && ./backup.sh
+```
+
+The same seven-file retention applies to daily and pre-deploy backups under
+`.tori-deploy/backups/`. Keep protected off-host copies as well. Run
+`./restore.sh <backup-file> <new-database>` to restore into a new database in
+the same PostgreSQL instance without replacing the live database. Verify the
+restore before deliberately switching the app to it; a failed restore can
+leave an empty database with the requested name.
+
+The API runs the exchange-rate task by default. Mail and payment have no
+runnable delivery workers yet; this stack does not activate those integrations.
+
 ## Withdrawn workshop fits
 
 Pause checkout and workshop fulfilment when upgrading a populated database to
