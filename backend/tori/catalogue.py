@@ -58,6 +58,8 @@ class VariantView(BaseModel):
     purchasable: bool
     price_usd_minor: int | None
     available: int
+    # Without a recorded weight there is no delivery fee, so the shop cannot ship it.
+    pickup_only: bool
     revision: int
 
 
@@ -296,6 +298,7 @@ def product_detail(
             else None,
             purchasable=variant.price_vnd is not None and stock > 0,
             available=stock,
+            pickup_only=variant.weight_grams is None,
             revision=variant.revision,
             media=media_view(media),
         )
