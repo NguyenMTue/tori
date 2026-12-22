@@ -111,7 +111,7 @@ def photo_url(photo_id: UUID) -> str:
 
 def photo_query(
     product_id: int | InstrumentedAttribute[int],
-) -> Select[tuple[ProductPhoto]]:
+) -> Select[ProductPhoto]:
     return (
         select(ProductPhoto)
         .where(ProductPhoto.product_id == product_id, ProductPhoto.retired.is_(False))

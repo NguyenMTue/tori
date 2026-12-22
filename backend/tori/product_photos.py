@@ -3,6 +3,7 @@ import shutil
 import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Lock
 from typing import Annotated
 from uuid import UUID, uuid4
 
@@ -23,6 +24,8 @@ router = APIRouter()
 write = [Depends(require_origin)]
 max_bytes = 8 * 1024 * 1024
 max_photos = 12
+# One decoder at a time: its memory ceiling is most of the API container's.
+decoder = Lock()
 Alt = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)
 ]
@@ -108,51 +111,35 @@ def store_photo(db: Session, slug: str, alt: PhotoAlt, content: bytes) -> PhotoV
     try:
         with TemporaryDirectory(dir=root) as temporary:
             output = Path(temporary) / "photo.jpg"
-            subprocess.run(
-                [
-                    command,
-                    "-limit",
-                    "memory",
-                    "256MiB",
-                    "-limit",
-                    "map",
-                    "0",
-                    "-limit",
-                    "disk",
-                    "0",
-                    "-limit",
-                    "width",
-                    "4096",
-                    "-limit",
-                    "height",
-                    "4096",
-                    "-limit",
-                    "thread",
-                    "1",
-                    "-regard-warnings",
-                    f"{coder}:-[0]",
-                    "-auto-orient",
-                    "-strip",
-                    "-colorspace",
-                    "sRGB",
-                    "-background",
-                    "white",
-                    "-alpha",
-                    "remove",
-                    "-alpha",
-                    "off",
-                    "-resize",
-                    "2048x2048>",
-                    "-quality",
-                    "85",
-                    f"jpeg:{output}",
-                ],
-                input=content,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                check=True,
-                timeout=8,
-            )
+            with decoder:
+                subprocess.run(
+                    [
+                        command,
+                        # A 4096 x 4096 input needs 640 MiB on ImageMagick 7 HDRI.
+                        *("-limit", "memory", "640MiB"),
+                        *("-limit", "map", "0"),
+                        *("-limit", "disk", "0"),
+                        *("-limit", "width", "4096"),
+                        *("-limit", "height", "4096"),
+                        *("-limit", "thread", "1"),
+                        "-regard-warnings",
+                        f"{coder}:-[0]",
+                        *("-resize", "2048x2048>"),
+                        "-auto-orient",
+                        "-strip",
+                        *("-colorspace", "sRGB"),
+                        *("-background", "white"),
+                        *("-alpha", "remove"),
+                        *("-alpha", "off"),
+                        *("-quality", "85"),
+                        f"jpeg:{output}",
+                    ],
+                    input=content,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    check=True,
+                    timeout=20,
+                )
             product = find_product(db, slug, lock=True)
             current = photos(db, product.id)
             if len(current) >= max_photos:
@@ -167,8 +154,17 @@ def store_photo(db: Session, slug: str, alt: PhotoAlt, content: bytes) -> PhotoV
             db.add(row)
             db.flush()
             result = view(row)
-            os.link(output, root / f"{photo_id}.jpg")
-            db.commit()
+            stored = root / f"{photo_id}.jpg"
+            os.link(output, stored)
+            try:
+                db.commit()
+            except Exception:
+                # If the outcome cannot be checked, this raises and keeps the file:
+                # an orphan is harmless, a committed row without its file is not.
+                db.rollback()
+                if db.get(ProductPhoto, photo_id) is None:
+                    stored.unlink()
+                raise
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
         raise HTTPException(422, "Invalid or oversized image") from error
     except OSError as error:

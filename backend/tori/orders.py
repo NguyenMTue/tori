@@ -338,8 +338,8 @@ def snapshot_fulfilment(
         .order_by(ProductPhoto.position, ProductPhoto.id)
     )
     photo_snapshots: dict[int, list[dict[str, str]]] = {}
-    for variant_id, photo in photo_rows:
-        photo_snapshots.setdefault(variant_id, []).append(
+    for photo_variant, photo in photo_rows:
+        photo_snapshots.setdefault(photo_variant, []).append(
             {"url": photo_url(photo.id), "alt_vi": photo.alt_vi, "alt_en": photo.alt_en}
         )
     prices = {
