@@ -107,3 +107,18 @@ test("shows the catalogue photo when a cut-out is missing", async ({ page }) => 
   await page.goto("/");
   await expect(page.getByRole("link", { name: "Giant Defy Advanced 2" }).locator(".photo-disc")).toBeVisible();
 });
+
+test("an uploaded photo replaces the cut-out art on the home gear strip", async ({ page }) => {
+  const upload = "/api/catalogue/photos/uploaded";
+  await page.route(`**${upload}`, (route) => route.fulfill({
+    contentType: "image/png",
+    body: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64"),
+  }));
+  await page.route(/\/api\/products\?/, async (route) => {
+    const response = await route.fetch();
+    const items = await response.json() as { slug: string; poster_path: string | null }[];
+    await route.fulfill({ response, json: items.map((item) => item.slug === "fizik-kudo-mips" ? { ...item, poster_path: upload } : item) });
+  });
+  await page.goto("/");
+  await expect(page.locator(`.goods-photo img[src="${upload}"]`)).toHaveCount(1);
+});

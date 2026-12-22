@@ -9,6 +9,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from tori.admin import Operator
+from tori.admin_audit import audit_change
 from tori.auth import current_user, require_origin
 from tori.db import Database
 from tori.models import (
@@ -143,7 +144,7 @@ def publish_rule(data: RuleTerms, db: Database, user: Operator) -> RuleTerms:
         **data.model_dump(exclude={"revision"}),
     )
     db.add(rule)
-    # AUDIT: record "reward.rule" for rule.version here once the audit helper is in main.
+    audit_change(db, user.id, "reward.rule", subject_id=rule.version)
     result = rule_view(rule)
     db.commit()
     return result

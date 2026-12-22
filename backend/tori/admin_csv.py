@@ -14,6 +14,7 @@ from sqlalchemy import select, tuple_
 from sqlalchemy.orm import Session
 
 from tori.admin import Operator
+from tori.admin_audit import audit_change
 from tori.auth import require_origin
 from tori.db import Database
 from tori.fulfilment import require_store, staff_user
@@ -446,8 +447,8 @@ def review_csv(
         else:
             weight_updates.append((target, row.value))
     if apply and not errors:
-        # AUDIT: record the import (kind, actor, each changed row) here once the audit
-        # helper is in main, in this same transaction.
+        if changes:
+            audit_change(db, actor.id, "csv.import", subject_id=kind)
         for stock, value in stock_updates:
             delta = value - stock.on_hand
             stock.on_hand = value
@@ -464,9 +465,17 @@ def review_csv(
                     reason="CSV stock import",
                 )
             )
+            audit_change(
+                db,
+                actor.id,
+                "stock.adjust",
+                subject_id=stock.variant_id,
+                store_id=stock.store_id,
+            )
         for variant, grams in weight_updates:
             variant.weight_grams = grams
             variant.revision += 1
+            audit_change(db, actor.id, "product.edit", subject_id=variant.product_id)
     return Review(
         rows=count,
         changes=changes,

@@ -8,6 +8,7 @@ from sqlalchemy import String, cast, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from starlette.routing import NoMatchFound
 
+from tori.admin_audit import audit_change
 from tori.auth import require_origin
 from tori.checkout import CartView, QuoteView, conflict, lock_guest, lock_login_user
 from tori.db import Database
@@ -96,6 +97,7 @@ class LineView(BaseModel):
     finish: str | None
     quantity: int
     unit_minor: int
+    photos: list[dict[str, str]]
 
 
 class BookingView(BaseModel):
@@ -639,7 +641,7 @@ def update_locality(
     if not locality.strip() or len(locality) > 128:
         raise HTTPException(422, detail={"code": "invalid_zone"})
     with db.begin():
-        staff_user(request, db, admin_only=True)
+        actor = staff_user(request, db, admin_only=True)
         if data.revision == 0:
             if not locality.isascii() or not all(
                 part.isalnum() for part in locality.split("-")
@@ -657,6 +659,7 @@ def update_locality(
                 .returning(DeliveryLocality)
             )
             if created is not None:
+                audit_change(db, actor.id, "delivery.coverage")
                 return locality_views(db, [created])[0]
         row = db.get(DeliveryLocality, locality, with_for_update=True)
         if row is None:
@@ -667,6 +670,7 @@ def update_locality(
         row.name_en = data.name_en
         row.active = data.active
         row.revision += 1
+        audit_change(db, actor.id, "delivery.coverage")
         return locality_views(db, [row])[0]
 
 
@@ -728,11 +732,13 @@ def validate_slot(db: Database, data: SlotEdit) -> None:
 @router.post("/admin/pickup-slots", status_code=201, dependencies=mutation)
 def add_slot(data: SlotEdit, request: Request, db: Database) -> SlotView:
     with db.begin():
-        staff_user(request, db, admin_only=True)
+        actor = staff_user(request, db, admin_only=True)
         validate_slot(db, data)
         slot = PickupSlot(**data.model_dump())
         db.add(slot)
         db.flush()
+        db.flush()
+        audit_change(db, actor.id, "pickup.slot", subject_id=slot.id)
         return SlotView(
             id=slot.id,
             revision=slot.revision,
@@ -752,7 +758,7 @@ def update_coverage(
     ):
         raise HTTPException(422, detail={"code": "invalid_zone"})
     with db.begin():
-        staff_user(request, db, admin_only=True)
+        actor = staff_user(request, db, admin_only=True)
         if db.get(Store, store_id) is None:
             raise HTTPException(422, detail={"code": "unknown_store"})
         if data.revision == 0:
@@ -773,6 +779,7 @@ def update_coverage(
         route.lead_days = data.lead_days
         route.service_days = sorted(data.service_days)
         route.active = data.active
+        audit_change(db, actor.id, "delivery.coverage", store_id=store_id)
         return CoverageView.model_validate(route)
 
 
@@ -799,7 +806,7 @@ def update_weight_band(
     if not 1 <= max_weight_grams <= 9_223_372_036_854_775_807:
         raise HTTPException(422, detail={"code": "invalid_weight_band"})
     with db.begin():
-        staff_user(request, db, admin_only=True)
+        actor = staff_user(request, db, admin_only=True)
         if db.get(DeliveryLocality, locality, with_for_update=True) is None:
             raise HTTPException(404, detail={"code": "zone_not_found"})
         band = db.get(
@@ -841,6 +848,7 @@ def update_weight_band(
         band.fee_vnd = data.fee_vnd
         band.revision = max(next_revision, band.revision + 1)
         band.active = True
+        audit_change(db, actor.id, "delivery.fee")
         return PublicWeightBand.model_validate(band)
 
 
@@ -855,7 +863,7 @@ def remove_weight_band(
     if not 1 <= max_weight_grams <= 9_223_372_036_854_775_807:
         raise HTTPException(422, detail={"code": "invalid_weight_band"})
     with db.begin():
-        staff_user(request, db, admin_only=True)
+        actor = staff_user(request, db, admin_only=True)
         if db.get(DeliveryLocality, locality, with_for_update=True) is None:
             raise HTTPException(404, detail={"code": "zone_not_found"})
         band = db.get(
@@ -867,6 +875,7 @@ def remove_weight_band(
             raise conflict("weight_band_changed", revision=band.revision)
         band.active = False
         band.revision += 1
+        audit_change(db, actor.id, "delivery.fee_remove")
     return Response(status_code=204)
 
 
@@ -876,7 +885,7 @@ def update_slot(
 ) -> SlotView:
     expire_due(db.get_bind())
     with db.begin():
-        staff_user(request, db, admin_only=True)
+        actor = staff_user(request, db, admin_only=True)
         validate_slot(db, data)
         if not 1 <= slot_id <= 2_147_483_647:
             raise HTTPException(422, detail={"code": "invalid_slot_id"})
@@ -901,6 +910,7 @@ def update_slot(
         for field, value in terms.items():
             setattr(slot, field, value)
         slot.revision += 1
+        audit_change(db, actor.id, "pickup.slot", subject_id=slot_id)
         return SlotView(
             id=slot.id, revision=slot.revision, **terms, available=data.capacity - count
         )
@@ -951,6 +961,7 @@ def dispatch(
         shipment.tracking = data.tracking
         shipment.shipped_at = now
         record(db, order, f"dispatch:{shipment.id}", actor.id, now)
+        audit_change(db, actor.id, "shipment.dispatch", subject_id=shipment.id)
         return ShipmentView.model_validate(shipment)
 
 
@@ -980,6 +991,7 @@ def deliver(
         shipment.status = "delivered"
         shipment.delivered_at = now
         record(db, order, f"deliver:{shipment.id}", actor.id, now)
+        audit_change(db, actor.id, "shipment.deliver", subject_id=shipment.id)
         return ShipmentView.model_validate(shipment)
 
 
@@ -1011,6 +1023,7 @@ def transfer_action(
                     raise conflict("transfer_not_dispatchable")
                 transfer.sent_at = now
                 transfer.status = "in_transit"
+                audit_change(db, actor.id, "transfer.update", subject_id=transfer.id)
                 record(db, order, f"transfer_dispatch:{transfer.id}", actor.id, now)
         else:
             require_store(actor, transfer.destination_store_id)
@@ -1021,6 +1034,7 @@ def transfer_action(
                 transfer.received_at = now
                 transfer.received_by = actor.id
                 transfer.status = "arrived"
+                audit_change(db, actor.id, "transfer.update", subject_id=transfer.id)
                 record(db, order, f"transfer_receive:{transfer.id}", actor.id, now)
                 deferred = [
                     (unit, variant, transfer.destination_store_id)
@@ -1056,6 +1070,7 @@ def collect(
             raise conflict("pickup_not_ready")
         if appointment.state == "booked":
             complete_pickup(db, order, appointment)
+            audit_change(db, actor.id, "order.collect", subject_id=order.id)
             record(db, order, "collect", actor.id, database_time(db))
         return BookingView(slot_id=appointment.slot_id, state=appointment.state)
 

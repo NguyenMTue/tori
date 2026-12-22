@@ -22,6 +22,8 @@ from test_cash import (
 )
 from test_checkout import (
     add_code,
+    audit_actions,
+    audit_mark,
     headers,
     make_overdue,
     origin,
@@ -283,6 +285,7 @@ def test_only_an_administrator_publishes_complete_versioned_terms(
         staff_login(admin, None)
         staff_login(staff, stores[0])
         revision = publish(admin, {})
+        mark = audit_mark()
         full = {"revision": revision, **terms}
         for other in (buyer, staff):
             assert other.get(rules).status_code == 403
@@ -295,10 +298,12 @@ def test_only_an_administrator_publishes_complete_versioned_terms(
             {**full, "redeem_vnd": 0.5},
         ):
             assert admin.post(rules, headers=headers, json=wrong).status_code == 422
+        assert audit_actions(mark) == set()
         # Two administrators save at once: one version wins.
         assert together(
             (admin, rules, "first", dict(full)), (admin, rules, "second", dict(full))
         ) == [201, 409]
+        assert audit_actions(mark) == {"reward.rule"}
         assert buyer.get("/api/me/rewards").json()["terms"] == {
             **terms,
             "revision": revision + 1,

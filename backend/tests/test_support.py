@@ -19,7 +19,14 @@ from sqlalchemy.orm import Session
 from tori.auth import session_cookie, token_hash
 from tori.db import database_engine
 from tori.main import app
-from tori.models import OrderAccessGrant, OrderClaim, Store, SupportThread, User
+from tori.models import (
+    AdminAuditEvent,
+    OrderAccessGrant,
+    OrderClaim,
+    Store,
+    SupportThread,
+    User,
+)
 from tori.models import Session as Login
 from tori.order_access import grant_cookie
 from tori.rates import local_time
@@ -287,6 +294,14 @@ def test_shared_claim() -> None:
     assert not owner.get(url).json()["thread"]["assigned"]
     assert admin.post(path + "/claim").status_code == 200
     assert admin.post(path + "/close").status_code == 200
+    with Session(database_engine()) as db:
+        events = db.execute(
+            select(AdminAuditEvent.action, AdminAuditEvent.subject_id).where(
+                AdminAuditEvent.subject_id == path.rsplit("/", 1)[1]
+            )
+        ).all()
+    actions = {action for action, _ in events}
+    assert actions >= {"support.claim", "support.close", "support.reply"}
     assert owner.post(url, json=message("Later")).status_code == 409
     assert loser.post(path + "/claim").status_code == 409
 

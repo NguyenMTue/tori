@@ -19,6 +19,7 @@ from tori.models import (
     Bike,
     Inventory,
     Product,
+    ProductCategory,
     ProductFinish,
     ProductTranslation,
     Store,
@@ -178,6 +179,14 @@ def seed_real_catalogue(
             )
             if bike_id is None:
                 continue
+        db.execute(
+            insert(ProductCategory)
+            .values(code=item.category, name_vi=item.category, name_en=item.category)
+            .on_conflict_do_nothing()
+        )
+        category = db.get(ProductCategory, item.category, with_for_update=True)
+        if category is None or category.retired:
+            raise RuntimeError(f"Cannot import into retired category: {item.category}")
         product_id = db.scalar(
             insert(Product)
             .values(

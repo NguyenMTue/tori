@@ -30,11 +30,13 @@ from tori.fit_withdrawal import router as fit_withdrawal_router
 from tori.fulfilment import router as fulfilment_router
 from tori.handover import router as handover_router
 from tori.hardware_fit import router as hardware_fit_router
+from tori.journal import router as journal_router
 from tori.order_access import router as order_access_router
 from tori.orders import expire_due
 from tori.orders import router as orders_router
 from tori.payments import router as payments_router
 from tori.pricing_api import router as pricing_router
+from tori.product_photos import router as photo_router
 from tori.public_stock import router as public_stock_router
 from tori.rates import refresh_daily
 from tori.repair import router as repair_router
@@ -82,6 +84,7 @@ app.include_router(auth_router, prefix="/api")
 app.include_router(account_router, prefix="/api")
 app.include_router(order_access_router, prefix="/api")
 app.include_router(admin_router, prefix="/api")
+app.include_router(photo_router, prefix="/api")
 app.include_router(admin_csv_router, prefix="/api")
 app.include_router(catalogue_router, prefix="/api")
 app.include_router(public_stock_router, prefix="/api")
@@ -107,6 +110,7 @@ app.include_router(assistant_questions_router, prefix="/api")
 app.include_router(support_router, prefix="/api")
 app.include_router(reviews_router, prefix="/api")
 app.include_router(handover_router, prefix="/api")
+app.include_router(journal_router, prefix="/api")
 app.include_router(rewards_router, prefix="/api")
 
 
@@ -129,6 +133,8 @@ async def private_response(
             "/api/recommendations",
             "/api/support",
             "/api/admin/reviews/",
+            "/api/admin/journal",
+            "/api/journal",
         )
     ):
         response.headers["Cache-Control"] = "no-store"
@@ -145,6 +151,7 @@ async def validation_error(request: Request, error: RequestValidationError) -> R
             "/api/order-claims",
             "/api/chat",
             "/api/support",
+            "/api/admin/journal",
         )
     ):
         return JSONResponse(

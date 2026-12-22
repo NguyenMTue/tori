@@ -1,18 +1,37 @@
 import json
 import os
+import shutil
 from collections.abc import Iterator
-from uuid import uuid4
+from pathlib import Path
+from struct import pack, unpack
+from typing import Any
+from uuid import UUID, uuid4
+from zlib import compress, crc32
 
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, text
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
 
+from tori import product_photos
+from tori.admin_audit import audit_change
 from tori.auth import passwords
 from tori.db import database_engine
 from tori.demo import catalogue_path
 from tori.main import app
-from tori.models import Bike, Inventory, Product, ProductFinish, Store, User, Variant
+from tori.models import (
+    Bike,
+    Inventory,
+    Product,
+    ProductCategory,
+    ProductFinish,
+    ProductPhoto,
+    Store,
+    User,
+    Variant,
+)
 
 pytestmark = pytest.mark.skipif(
     "TORI_TEST_DATABASE_URL" not in os.environ,
@@ -68,6 +87,14 @@ def workspace(monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[str, str, str]]
         yield unique, f"/api/admin/products/{slug}", slug
     finally:
         with Session(database_engine()) as db:
+            db.execute(
+                delete(ProductPhoto).where(
+                    ProductPhoto.product_id
+                    == select(Product.id)
+                    .where(Product.bike_id == bike_id)
+                    .scalar_subquery()
+                )
+            )
             db.execute(delete(Inventory).where(Inventory.variant_id == variant_id))
             db.execute(delete(Variant).where(Variant.id == variant_id))
             db.execute(delete(Bike).where(Bike.id == bike_id))
@@ -82,6 +109,356 @@ def sign_in(client: TestClient, unique: str, role: str) -> None:
         headers={"Origin": origin},
     )
     assert response.status_code == 200
+
+
+def test_audit_filters_paging_and_atomic_append(
+    workspace: tuple[str, str, str],
+) -> None:
+    unique, path, _ = workspace
+    client = TestClient(app, base_url=origin, client=(unique, 5000))
+    audit = "/api/admin/audit"
+    headers = {"Origin": origin}
+    sign_in(client, unique, "staff")
+    assert client.get(audit).status_code == 403
+    sign_in(client, unique, "admin")
+    with Session(database_engine()) as db:
+        actor = db.scalar(
+            select(User.id).where(User.email == f"{unique}-admin@example.test")
+        )
+        assert actor is not None
+        audit_change(db, actor, "discount.code")
+        db.flush()
+        db.rollback()
+    params = {"actor_id": str(actor), "action": "product.edit", "limit": "1"}
+    copy = {"name": "Private name", "description": "Private message"}
+    for revision in (1, 2):
+        body = {"revision": revision, "vi": copy, "en": copy}
+        assert client.patch(path, json=body, headers=headers).status_code == 200
+        assert client.patch(path, json=body, headers=headers).status_code == 409
+    first = client.get(audit, params=params).json()
+    assert len(first["entries"]) == 1 and first["next_before"] is not None
+    second = client.get(audit, params={**params, "before": first["next_before"]}).json()
+    assert len(second["entries"]) == 1 and second["next_before"] is None
+    assert second["entries"][0]["id"] < first["entries"][0]["id"]
+    assert first["entries"][0]["actor_id"] == str(actor)
+    assert first["entries"][0]["actor_email"] == f"{unique}-admin@example.test"
+    assert "Private" not in json.dumps(first)
+    assert not client.get(audit, params={**params, "action": "discount.code"}).json()[
+        "entries"
+    ]
+    assert not client.get(
+        audit, params={**params, "until": "2000-01-01T00:00:00Z"}
+    ).json()["entries"]
+    assert client.get(audit, params={**params, "since": "2000-01-01T00:00:00Z"}).json()[
+        "entries"
+    ]
+    with (
+        Session(database_engine()) as db,
+        pytest.raises(DBAPIError, match="append-only"),
+    ):
+        db.execute(
+            text("DELETE FROM admin_audit_events WHERE actor_id = :actor"),
+            {"actor": actor},
+        )
+
+
+def test_category_rename_retire_and_keep_references(
+    workspace: tuple[str, str, str],
+) -> None:
+    unique, path, _ = workspace
+    client = TestClient(app, base_url=origin, client=(unique, 5000))
+    headers = {"Origin": origin}
+    categories = "/api/admin/categories"
+    code = f"family-{unique}"
+    names = {"name_vi": "Gia đình", "name_en": "Family"}
+    body = {"code": code, **names}
+    sign_in(client, unique, "staff")
+    assert client.post(categories, headers=headers, json=body).status_code == 403
+    sign_in(client, unique, "admin")
+    assert client.post(categories, json=body).status_code == 403
+    assert client.post(categories, headers=headers, json=body).status_code == 201
+    assert client.post(categories, headers=headers, json=body).status_code == 409
+    copy = {"name": unique, "description": ""}
+    edit = {
+        "revision": 1,
+        "vi": copy,
+        "en": copy,
+        "lifecycle": "active",
+        "category": code,
+    }
+    assert client.patch(path, headers=headers, json=edit).status_code == 200
+    names = {"name_vi": "Cả nhà", "name_en": "Whole family"}
+    assert (
+        client.patch(f"{categories}/{code}", headers=headers, json=names).status_code
+        == 200
+    )
+    public = "/api/catalogue/categories"
+    assert {"code": code, "name": names["name_vi"]} in client.get(
+        public, params={"kind": "bike"}
+    ).json()
+    assert {"code": code, "name": names["name_en"]} in client.get(
+        public, params={"kind": "bike", "locale": "en"}
+    ).json()
+    result = client.get(
+        "/api/admin/products", params={"category": code, "search": unique, "limit": 1}
+    )
+    assert len(result.json()) == 1 and result.json()[0]["name"] == unique
+    assert (
+        client.get(
+            "/api/admin/products",
+            params={"category": code, "search": unique, "limit": 1, "offset": 1},
+        ).json()
+        == []
+    )
+    assert client.post(f"{categories}/{code}/retire", headers=headers).json()["retired"]
+    assert code not in {row["code"] for row in client.get(public).json()}
+    assert client.get(path).json()["category"] == code
+    with Session(database_engine()) as db, pytest.raises(IntegrityError):
+        db.execute(delete(ProductCategory).where(ProductCategory.code == code))
+    assert (
+        client.patch(
+            path, headers=headers, json={**edit, "revision": 2, "category": "kids"}
+        ).status_code
+        == 200
+    )
+    assert (
+        client.patch(path, headers=headers, json={**edit, "revision": 3}).status_code
+        == 409
+    )
+
+
+def png(width: int = 1, height: int = 1) -> bytes:
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return pack(">I", len(data)) + kind + data + pack(">I", crc32(kind + data))
+
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+        + chunk(b"tEXt", b"Comment\x00private-metadata")
+        + chunk(b"IDAT", compress((b"\x00" + bytes(width * 3)) * height))
+        + chunk(b"IEND", b"")
+    )
+
+
+def test_photo_upload_validation_permissions_and_ordering(
+    workspace: tuple[str, str, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    unique, product_path, slug = workspace
+    monkeypatch.setenv("TORI_PRODUCT_PHOTO_DIR", str(tmp_path))
+    client = TestClient(app, base_url=origin, client=(unique, 5000))
+    headers = {"Origin": origin, "Content-Type": "image/jpeg"}
+    path = f"{product_path}/photos"
+    alt = {"alt_vi": "Khung xe", "alt_en": "Frame"}
+    sign_in(client, unique, "staff")
+    assert (
+        client.post(path, headers=headers, params=alt, content=png()).status_code == 403
+    )
+    sign_in(client, unique, "admin")
+    assert client.post(path, params=alt, content=png()).status_code == 403
+    assert (
+        client.post(path, headers=headers, params=alt, content=b"<svg/>").status_code
+        == 415
+    )
+    assert (
+        client.post(
+            path, headers=headers, params=alt, content=b"0" * (8 * 1024 * 1024 + 1)
+        ).status_code
+        == 413
+    )
+    if not (shutil.which("magick") or shutil.which("convert")):
+        pytest.skip("The backend image does not have ImageMagick")
+    assert (
+        client.post(path, headers=headers, params=alt, content=png(4097)).status_code
+        == 422
+    )
+    assert (
+        client.post(path, headers=headers, params=alt, content=png()[:25]).status_code
+        == 422
+    )
+    assert (
+        client.post(
+            path, headers=headers, params={**alt, "alt_en": " "}, content=png()
+        ).status_code
+        == 422
+    )
+    copy = {"name": "Test bike", "description": ""}
+    assert (
+        client.patch(
+            product_path,
+            headers={"Origin": origin},
+            json={"revision": 1, "vi": copy, "en": copy, "lifecycle": "active"},
+        ).status_code
+        == 200
+    )
+    first, second = [
+        client.post(
+            path, headers=headers, params={**alt, "alt_en": text}, content=png()
+        )
+        for text in ("First", "Second")
+    ]
+    assert first.status_code == second.status_code == 201, (first.text, second.text)
+    before, after = first.json(), second.json()
+    original = client.get(before["url"])
+    assert original.headers["Content-Type"] == "image/jpeg"
+    assert (
+        original.content.startswith(b"\xff\xd8\xff")
+        and b"private-metadata" not in original.content
+    )
+    assert {entry.name for entry in tmp_path.iterdir()} == {
+        f"{UUID(row['id'])}.jpg" for row in (before, after)
+    }
+    ids = [before["id"], after["id"]]
+    reorder = {"previous": ids, "ids": ids[::-1]}
+    assert (
+        client.put(
+            f"{path}/order", headers={"Origin": origin}, json=reorder
+        ).status_code
+        == 200
+    )
+    assert (
+        client.put(
+            f"{path}/order", headers={"Origin": origin}, json=reorder
+        ).status_code
+        == 409
+    )
+    public = f"/api/products/{slug}"
+    assert client.get(public, params={"locale": "en"}).json()["photos"] == [
+        {"url": after["url"], "alt": "Second"},
+        {"url": before["url"], "alt": "First"},
+    ]
+    listed = client.get("/api/bikes", params={"category": "kids"}).json()
+    assert (
+        next(row for row in listed if row["slug"] == slug)["poster_path"]
+        == after["url"]
+    )
+    assert (
+        client.patch(
+            f"{path}/{before['id']}", headers={"Origin": origin}, json=alt
+        ).status_code
+        == 200
+    )
+    assert client.post(f"{path}/{after['id']}/retire", headers=headers).json()[
+        "retired"
+    ]
+    assert client.get(public).json()["photos"] == [
+        {"url": before["url"], "alt": alt["alt_vi"]}
+    ]
+    assert client.get(after["url"]).headers["Cache-Control"] == "private, no-store"
+    assert client.get(before["url"]).content == original.content
+    visitor = TestClient(app, base_url=origin)
+    assert visitor.get(before["url"]).status_code == 200
+    assert visitor.get(after["url"]).status_code == 404
+    with Session(database_engine()) as db, db.begin():
+        product = db.scalar(select(Product).where(Product.slug == slug))
+        assert product is not None
+        product.lifecycle = "draft"
+    assert visitor.get(before["url"]).status_code == 404
+    assert client.get(before["url"]).status_code == 200
+
+
+def test_photo_writes_are_admin_only_and_reject_other_formats(
+    workspace: tuple[str, str, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    unique, product_path, _ = workspace
+    monkeypatch.setenv("TORI_PRODUCT_PHOTO_DIR", str(tmp_path))
+    client = TestClient(app, base_url=origin, client=(unique, 5000))
+    headers = {"Origin": origin}
+    alt = {"alt_vi": "Khung xe", "alt_en": "Frame"}
+    photo = f"{product_path}/photos/{uuid4()}"
+    category = "/api/admin/categories/kids"
+    writes: list[tuple[str, str, Any]] = [
+        ("POST", f"{product_path}/photos", None),
+        ("PUT", f"{product_path}/photos/order", {"previous": [], "ids": []}),
+        ("PATCH", photo, alt),
+        ("POST", f"{photo}/retire", None),
+        ("PATCH", category, {"name_vi": "Tên", "name_en": "Name"}),
+        ("POST", f"{category}/retire", None),
+    ]
+    for status in (401, 403):
+        if status == 403:
+            sign_in(client, unique, "staff")
+        for method, path, body in writes:
+            response = client.request(
+                method, path, headers=headers, params=alt, json=body
+            )
+            assert response.status_code == status, (method, path, response.text)
+    sign_in(client, unique, "admin")
+    for method, path, body in writes:
+        response = client.request(method, path, params=alt, json=body)
+        assert response.status_code == 403, (method, path, "no Origin")
+    for content in (
+        b"push graphic-context\nimage over 0,0 0,0 'label:@/etc/passwd'",
+        b'<?xml version="1.0"?><image><read filename="/etc/passwd"/></image>',
+        b"%PDF-1.7",
+        b"%!PS-Adobe-3.0",
+        b"https://example.test/photo.png",
+        b"GIF89a",
+    ):
+        response = client.post(
+            f"{product_path}/photos", headers=headers, params=alt, content=content
+        )
+        assert response.status_code == 415, content
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.skipif(
+    not (shutil.which("magick") or shutil.which("convert")),
+    reason="ImageMagick is not installed",
+)
+def test_largest_photo_is_accepted_and_failed_commit_leaves_nothing(
+    workspace: tuple[str, str, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    unique, product_path, _ = workspace
+    monkeypatch.setenv("TORI_PRODUCT_PHOTO_DIR", str(tmp_path))
+    client = TestClient(app, base_url=origin, client=(unique, 5000))
+    headers = {"Origin": origin}
+    path = f"{product_path}/photos"
+    alt = {"alt_vi": "Khung xe", "alt_en": "Frame"}
+    sign_in(client, unique, "admin")
+
+    def fail(_: Session) -> None:
+        raise RuntimeError("commit failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Session, "commit", fail)
+        with pytest.raises(RuntimeError, match="commit failed"):
+            client.post(path, headers=headers, params=alt, content=png())
+    assert not list(tmp_path.iterdir())
+    assert client.get(path).json() == []
+    with product_photos.decoder:
+        busy = client.post(path, headers=headers, params=alt, content=png())
+    assert busy.status_code == 503
+    assert not list(tmp_path.iterdir())
+    response = client.post(path, headers=headers, params=alt, content=png(4096, 4096))
+    assert response.status_code == 201, response.text
+    with monkeypatch.context() as patch:
+        patch.setattr(product_photos, "max_uploads", 1)
+        full = client.post(path, headers=headers, params=alt, content=png())
+    assert full.status_code == 409
+    stored = client.get(response.json()["url"])
+    assert stored.headers["X-Content-Type-Options"] == "nosniff"
+    start = stored.content.index(b"\xff\xc0")
+    assert unpack(">HH", stored.content[start + 5 : start + 9]) == (2048, 2048)
+
+
+@pytest.mark.parametrize(
+    "configured", ["", "photos", str(Path(__file__).resolve().parents[1] / "tests")]
+)
+def test_photo_storage_must_be_absolute_and_outside_the_code(
+    configured: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TORI_PRODUCT_PHOTO_DIR", configured)
+    with pytest.raises(HTTPException) as error:
+        product_photos.storage_root()
+    assert error.value.status_code == 503
+
+
+def test_flat_backend_container_can_use_external_photo_storage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(product_photos, "__file__", "/app/tori/product_photos.py")
+    monkeypatch.setenv("TORI_PRODUCT_PHOTO_DIR", str(tmp_path))
+    assert product_photos.storage_root() == tmp_path
 
 
 def test_staff_stock_is_store_scoped_and_catalogue_edits_are_admin_only(

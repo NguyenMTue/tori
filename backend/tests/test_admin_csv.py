@@ -12,12 +12,13 @@ from fastapi.testclient import TestClient
 from httpx import Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-from test_checkout import headers, origin, pay_request, staff_login
+from test_checkout import audit_mark, headers, origin, pay_request, staff_login
 
 from tori.admin_csv import fingerprint, limit_bytes, limit_rows, literal, safe_cell
 from tori.db import database_engine
 from tori.main import app
 from tori.models import (
+    AdminAuditEvent,
     DeskStockMovement,
     Inventory,
     PickupSlot,
@@ -57,6 +58,21 @@ def post_file(
     )
 
 
+def audited(after: int) -> list[tuple[str, str | None, int | None]]:
+    with Session(database_engine()) as db:
+        return list(
+            db.execute(
+                select(
+                    AdminAuditEvent.action,
+                    AdminAuditEvent.subject_id,
+                    AdminAuditEvent.store_id,
+                )
+                .where(AdminAuditEvent.id > after)
+                .order_by(AdminAuditEvent.id)
+            ).tuples()
+        )
+
+
 def test_admin_csv_round_trip_stale_batches_and_row_errors(
     checkout_data: tuple[TestClient, str, list[int]],
 ) -> None:
@@ -72,6 +88,7 @@ def test_admin_csv_round_trip_stale_batches_and_row_errors(
         )
     with TestClient(app, base_url=origin, client=(uuid4().hex, 5000)) as admin:
         staff_login(admin, None)
+        mark = audit_mark()
         exported = admin.get(f"{export}/stock")
         assert (
             exported.status_code == 200
@@ -129,11 +146,18 @@ def test_admin_csv_round_trip_stale_batches_and_row_errors(
             ).status_code
             == 409
         )
+        # Previews and refused files leave no trace; one change is one line.
+        assert audited(mark) == []
         assert not post_file(
             admin, "stock/apply", valid, preview["fingerprint"]
         ).json()["errors"]
         stale = post_file(admin, "stock/apply", valid, preview["fingerprint"]).json()
         assert stale["errors"] == [{"row": 2, "code": "row_changed"}]
+        assert audited(mark) == [
+            ("csv.import", "stock", None),
+            ("stock.adjust", str(variant_id), first),
+        ]
+        mark = audit_mark()
         with Session(database_engine()) as db:
             stock = db.get(Inventory, (first, variant_id, "=lot"))
             assert stock is not None and (
@@ -162,6 +186,13 @@ def test_admin_csv_round_trip_stale_batches_and_row_errors(
                 variant.price_vnd,
                 variant.revision,
             ) == (6250, 6_500_125, 2)
+            product_id = variant.product_id
+        assert audited(mark) == [
+            ("csv.import", "weights", None),
+            ("product.edit", str(product_id), None),
+        ]
+        listed = admin.get("/api/admin/audit", params={"action": "csv.import"})
+        assert listed.json()["entries"][0]["subject_id"] == "weights"
 
 
 def test_csv_exports_are_store_scoped_and_orders_have_no_contact_details(

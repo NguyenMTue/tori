@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import select
 
+from tori.admin_audit import audit_change
 from tori.auth import require_origin
 from tori.checkout import conflict
 from tori.db import Database
@@ -63,13 +64,14 @@ def update_policy(
 ) -> PolicyUpdate:
     response.headers["Cache-Control"] = "no-store"
     with db.begin():
-        staff_user(request, db, admin_only=True)
+        actor = staff_user(request, db, admin_only=True)
         policy = db.get(DiscountPolicy, 1, with_for_update=True)
         assert policy is not None
         if policy.revision != data.revision:
             raise conflict("discount_policy_changed", revision=policy.revision)
         policy.cap_bps = data.cap_bps
         policy.revision += 1
+        audit_change(db, actor.id, "discount.policy")
         return PolicyUpdate(cap_bps=policy.cap_bps, revision=policy.revision)
 
 
@@ -96,7 +98,7 @@ def update_code(
     except ValueError as error:
         raise HTTPException(422, detail={"code": "invalid_discount_code"}) from error
     with db.begin():
-        staff_user(request, db, admin_only=True)
+        actor = staff_user(request, db, admin_only=True)
         db.get(DiscountPolicy, 1, with_for_update=True)
         row = db.get(DiscountCode, code, with_for_update=True)
         revision = row.revision if row is not None else 0
@@ -108,4 +110,5 @@ def update_code(
         for field, value in data.model_dump(exclude={"revision"}).items():
             setattr(row, field, value)
         row.revision = revision + 1
+        audit_change(db, actor.id, "discount.code")
         return code_view(row)
