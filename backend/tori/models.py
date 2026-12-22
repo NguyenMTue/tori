@@ -472,6 +472,7 @@ class Order(Base):
             "id",
             postgresql_where=text("state = 'pending'"),
         ),
+        Index("ix_orders_export_order", text("deadline DESC"), "id"),
     )
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
     checkout_id: Mapped[UUID] = mapped_column(ForeignKey("checkouts.id"), index=True)

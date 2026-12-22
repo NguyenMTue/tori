@@ -11,6 +11,7 @@ from starlette.middleware.base import RequestResponseEndpoint
 
 from tori.account import router as account_router
 from tori.admin import router as admin_router
+from tori.admin_csv import router as admin_csv_router
 from tori.aftercare import router as aftercare_router
 from tori.assistant import router as assistant_router
 from tori.auth import router as auth_router
@@ -57,6 +58,7 @@ app.include_router(auth_router, prefix="/api")
 app.include_router(account_router, prefix="/api")
 app.include_router(order_access_router, prefix="/api")
 app.include_router(admin_router, prefix="/api")
+app.include_router(admin_csv_router, prefix="/api")
 app.include_router(catalogue_router, prefix="/api")
 app.include_router(public_stock_router, prefix="/api")
 app.include_router(fit_router, prefix="/api")
