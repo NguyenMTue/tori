@@ -110,6 +110,26 @@ test("finds a bike from home, filters the catalogue and compares two bikes", asy
   await expect(page.getByRole("row", { name: /Giá.*86\.526\.000.*14\.790\.000/ })).toBeVisible();
 });
 
+test("closes the phone menu with the keyboard", async ({ page, isMobile }) => {
+  test.skip(!isMobile, "The wide header has no menu button.");
+  await page.goto("/");
+  const trigger = page.getByRole("button", { name: "Mở menu" });
+  await trigger.focus();
+  await page.keyboard.press("Enter");
+  const close = page.getByRole("menuitem", { name: "Đóng", exact: true });
+  await expect(close).toBeVisible();
+  // The last entry of the menu: one step up from the first.
+  await expect(page.getByRole("menuitem").first()).toBeFocused();
+  await page.keyboard.press("ArrowUp");
+  await expect(close).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(close).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+  await trigger.tap();
+  await close.tap();
+  await expect(close).toHaveCount(0);
+});
+
 test("gets a fit result and switches from Vietnamese VND to English USD", async ({ page, isMobile }) => {
   await page.goto("/");
   await page.getByRole("link", { name: "Tìm cỡ xe", exact: true }).click();
