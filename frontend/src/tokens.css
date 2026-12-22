@@ -166,7 +166,7 @@ main { padding-inline: clamp(1rem, 4vw, 4rem); }
 .admin-shell .site-footer { grid-column: 1 / -1; padding-inline: 1rem; }
 .site-header { min-height: 4.65rem; padding-block: .55rem; }
 .shop-navigation { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem 1.25rem; }
-.site-header nav { gap: clamp(.75rem, 2vw, 1.6rem); }
+.site-header nav { gap: 1rem; }
 .site-header nav a[aria-current] { color: var(--inverse); text-decoration: underline; }
 .site-header nav a, .back-link { text-decoration: none; }
 .site-header nav a:hover, .back-link:hover { text-decoration: underline; }
