@@ -22,3 +22,4 @@
 .account-orders { margin: 0; padding-inline-start: 1.25rem; }
 .account-orders li + li { margin-top: .75rem; }
 .account-orders span { display: block; }
+.account-panel section { display: grid; gap: 1rem; width: 100%; padding-top: 1rem; border-top: 1px solid var(--line); }
