@@ -726,11 +726,13 @@ def validate_slot(db: Database, data: SlotEdit) -> None:
 @router.post("/admin/pickup-slots", status_code=201, dependencies=mutation)
 def add_slot(data: SlotEdit, request: Request, db: Database) -> SlotView:
     with db.begin():
-        staff_user(request, db, admin_only=True)
+        actor = staff_user(request, db, admin_only=True)
         validate_slot(db, data)
         slot = PickupSlot(**data.model_dump())
         db.add(slot)
         db.flush()
+        db.flush()
+        audit_change(db, actor.id, "pickup.slot", subject_id=slot.id)
         return SlotView(
             id=slot.id,
             revision=slot.revision,
@@ -877,7 +879,7 @@ def update_slot(
 ) -> SlotView:
     expire_due(db.get_bind())
     with db.begin():
-        staff_user(request, db, admin_only=True)
+        actor = staff_user(request, db, admin_only=True)
         validate_slot(db, data)
         if not 1 <= slot_id <= 2_147_483_647:
             raise HTTPException(422, detail={"code": "invalid_slot_id"})
@@ -902,6 +904,7 @@ def update_slot(
         for field, value in terms.items():
             setattr(slot, field, value)
         slot.revision += 1
+        audit_change(db, actor.id, "pickup.slot", subject_id=slot_id)
         return SlotView(
             id=slot.id, revision=slot.revision, **terms, available=data.capacity - count
         )
@@ -952,6 +955,7 @@ def dispatch(
         shipment.tracking = data.tracking
         shipment.shipped_at = now
         record(db, order, f"dispatch:{shipment.id}", actor.id, now)
+        audit_change(db, actor.id, "shipment.dispatch", subject_id=shipment.id)
         return ShipmentView.model_validate(shipment)
 
 
@@ -981,6 +985,7 @@ def deliver(
         shipment.status = "delivered"
         shipment.delivered_at = now
         record(db, order, f"deliver:{shipment.id}", actor.id, now)
+        audit_change(db, actor.id, "shipment.deliver", subject_id=shipment.id)
         return ShipmentView.model_validate(shipment)
 
 
@@ -1012,6 +1017,7 @@ def transfer_action(
                     raise conflict("transfer_not_dispatchable")
                 transfer.sent_at = now
                 transfer.status = "in_transit"
+                audit_change(db, actor.id, "transfer.update", subject_id=transfer.id)
                 record(db, order, f"transfer_dispatch:{transfer.id}", actor.id, now)
         else:
             require_store(actor, transfer.destination_store_id)
@@ -1022,6 +1028,7 @@ def transfer_action(
                 transfer.received_at = now
                 transfer.received_by = actor.id
                 transfer.status = "arrived"
+                audit_change(db, actor.id, "transfer.update", subject_id=transfer.id)
                 record(db, order, f"transfer_receive:{transfer.id}", actor.id, now)
                 deferred = [
                     (unit, variant, transfer.destination_store_id)
@@ -1057,6 +1064,7 @@ def collect(
             raise conflict("pickup_not_ready")
         if appointment.state == "booked":
             complete_pickup(db, order, appointment)
+            audit_change(db, actor.id, "order.collect", subject_id=order.id)
             record(db, order, "collect", actor.id, database_time(db))
         return BookingView(slot_id=appointment.slot_id, state=appointment.state)
 

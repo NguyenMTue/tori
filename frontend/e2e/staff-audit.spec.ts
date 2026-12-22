@@ -13,7 +13,7 @@ test("change log filters and pages with the keyboard", async ({ page }, info) =>
     expect(params.get("since")).toBe("2026-12-21T17:00:00.000Z");
     const older = params.has("before");
     return route.fulfill({ json: {
-      entries: [{ id: older ? 1 : 2, actor_id: actor, action: "product.edit", occurred_at: "2026-12-22T06:00:00Z", subject_id: older ? "10" : "20", store_id: null }],
+      entries: [{ id: older ? 1 : 2, actor_id: actor, actor_email: "admin@example.test", action: "product.edit", occurred_at: "2026-12-22T06:00:00Z", subject_id: older ? "10" : "20", store_id: null }],
       next_before: older ? null : 2,
     } });
   });

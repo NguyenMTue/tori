@@ -9,6 +9,7 @@ from sqlalchemy import func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
+from tori.admin_audit import audit_change
 from tori.assistant import Input
 from tori.auth import current_user, require_origin
 from tori.db import Database, database_engine
@@ -161,6 +162,7 @@ def set_setting(
     for name, value in data.model_dump(exclude_unset=True).items():
         setattr(settings, name, value)
     view = setting_view(settings)
+    audit_change(db, current_user(request, response, db).id, "assistant.setting")
     db.commit()
     return view
 

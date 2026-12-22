@@ -7,18 +7,29 @@ from threading import Lock
 from typing import Annotated
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
-from sqlalchemy import select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from tori.admin import Administrator, Operator
-from tori.auth import require_origin
+from tori.admin_audit import audit_change
+from tori.auth import current_user, require_origin, session_cookie, token_hash
 from tori.catalogue import photo_url
+from tori.checkout import guest_cookie
 from tori.db import Database
-from tori.models import Product, ProductPhoto
+from tori.models import (
+    GuestSession,
+    Order,
+    OrderAccessGrant,
+    OrderClaim,
+    OrderLine,
+    Product,
+    ProductPhoto,
+)
+from tori.order_access import grant_cookie
 
 router = APIRouter()
 write = [Depends(require_origin)]
@@ -96,7 +107,9 @@ def photos(
     )
 
 
-def store_photo(db: Session, slug: str, alt: PhotoAlt, content: bytes) -> PhotoView:
+def store_photo(
+    db: Session, actor_id: UUID, slug: str, alt: PhotoAlt, content: bytes
+) -> PhotoView:
     if content.startswith(b"\x89PNG\r\n\x1a\n"):
         coder = "png"
     elif content.startswith(b"\xff\xd8\xff"):
@@ -152,6 +165,7 @@ def store_photo(db: Session, slug: str, alt: PhotoAlt, content: bytes) -> PhotoV
                 **alt.model_dump(),
             )
             db.add(row)
+            audit_change(db, actor_id, "photo.upload", subject_id=row.id)
             db.flush()
             result = view(row)
             stored = root / f"{photo_id}.jpg"
@@ -194,7 +208,7 @@ async def upload(
             raise HTTPException(413, "Photo exceeds 8 MiB")
         content.extend(chunk)
     alt = PhotoAlt(alt_vi=alt_vi, alt_en=alt_en)
-    return await run_in_threadpool(store_photo, db, slug, alt, bytes(content))
+    return await run_in_threadpool(store_photo, db, user.id, slug, alt, bytes(content))
 
 
 @router.put("/admin/products/{slug}/photos/order", dependencies=write)
@@ -211,6 +225,7 @@ def reorder(
     for position, photo_id in enumerate(data.ids):
         by_id[photo_id].position = position
     result = [view(by_id[photo_id]) for photo_id in data.ids]
+    audit_change(db, user.id, "photo.reorder", subject_id=product.id)
     db.commit()
     return result
 
@@ -232,6 +247,7 @@ def update_alt(
         raise HTTPException(409, "Photo retired")
     row.alt_vi, row.alt_en = alt.alt_vi, alt.alt_en
     result = view(row)
+    audit_change(db, user.id, "photo.alt", subject_id=row.id)
     db.commit()
     return result
 
@@ -241,13 +257,68 @@ def retire(slug: str, photo_id: UUID, db: Database, user: Administrator) -> Phot
     row = locked_photo(db, slug, photo_id)
     row.retired = True
     result = view(row)
+    audit_change(db, user.id, "photo.retire", subject_id=row.id)
     db.commit()
     return result
 
 
+def may_see_hidden(db: Session, request: Request, photo_id: UUID) -> bool:
+    """Staff, or whoever may open an order that shows this photo (see owner_order)."""
+    user = None
+    if request.cookies.get(session_cookie):
+        try:
+            user = current_user(request, Response(), db)
+        except HTTPException:
+            pass
+    if user is not None and user.role in ("admin", "staff"):
+        return True
+    principals: list[UUID] = []
+    owns = []
+    if user is not None and user.role == "customer":
+        principals.append(user.id)
+        owns.append(OrderClaim.user_id == user.id)
+    if token := request.cookies.get(guest_cookie):
+        principals.extend(
+            db.scalars(
+                select(GuestSession.id).where(
+                    GuestSession.token_hash == token_hash(token),
+                    GuestSession.expires_at > func.clock_timestamp(),
+                )
+            )
+        )
+    granted = select(OrderAccessGrant.order_id).where(
+        OrderAccessGrant.token_hash
+        == token_hash(request.cookies.get(grant_cookie, "")),
+        OrderAccessGrant.expires_at > func.clock_timestamp(),
+    )
+    owns.append(
+        and_(
+            OrderClaim.order_id.is_(None),
+            or_(Order.principal.in_(principals), Order.id.in_(granted)),
+        )
+    )
+    # shortcut: scans order_lines.photos, add a GIN index when orders grow large.
+    query = (
+        select(OrderLine.id)
+        .join(Order, Order.id == OrderLine.order_id)
+        .outerjoin(OrderClaim, OrderClaim.order_id == Order.id)
+        .where(OrderLine.photos.contains([{"url": photo_url(photo_id)}]), or_(*owns))
+        .limit(1)
+    )
+    return db.scalar(query) is not None
+
+
 @router.get("/catalogue/photos/{photo_id}", response_model=None)
-def read_file(photo_id: UUID, db: Database) -> FileResponse:
-    if db.get(ProductPhoto, photo_id) is None:
+def read_file(photo_id: UUID, request: Request, db: Database) -> FileResponse:
+    row = db.execute(
+        select(ProductPhoto.retired, Product.lifecycle)
+        .join(Product, Product.id == ProductPhoto.product_id)
+        .where(ProductPhoto.id == photo_id)
+    ).one_or_none()
+    if row is None:
+        raise HTTPException(404, "Photo not found")
+    public = not row.retired and row.lifecycle == "active"
+    if not public and not may_see_hidden(db, request, photo_id):
         raise HTTPException(404, "Photo not found")
     path = storage_root() / f"{photo_id}.jpg"
     if not path.is_file():
@@ -256,7 +327,8 @@ def read_file(photo_id: UUID, db: Database) -> FileResponse:
         path,
         media_type="image/jpeg",
         headers={
-            "Cache-Control": "public, max-age=31536000, immutable",
+            # Short, so that retiring a photo takes effect.
+            "Cache-Control": "public, max-age=300" if public else "private, no-store",
             "X-Content-Type-Options": "nosniff",
         },
     )

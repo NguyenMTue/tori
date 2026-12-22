@@ -772,6 +772,8 @@ def pay_request(
 
 def test_pay_pins_the_reviewed_photo_and_finishes_can_share_a_model(
     checkout_data: tuple[TestClient, str, list[int]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     client, sku, stores = checkout_data
     with Session(database_engine()) as db, db.begin():
@@ -904,6 +906,12 @@ def test_pay_pins_the_reviewed_photo_and_finishes_can_share_a_model(
             select(HoldLine.variant_id).join(Hold).where(Hold.order_id == order_id)
         )
         assert hold_variant == line.variant_id
+    # The retired photo stays readable for the buyer of the order, not for others.
+    (tmp_path / f"{gallery_id}.jpg").write_bytes(b"jpeg")
+    monkeypatch.setenv("TORI_PRODUCT_PHOTO_DIR", str(tmp_path))
+    url = f"/api/catalogue/photos/{gallery_id}"
+    assert client.get(url).status_code == 200
+    assert TestClient(app, base_url=origin).get(url).status_code == 404
 
 
 def make_overdue(order_id: UUID) -> None:

@@ -141,6 +141,7 @@ def test_audit_filters_paging_and_atomic_append(
     assert len(second["entries"]) == 1 and second["next_before"] is None
     assert second["entries"][0]["id"] < first["entries"][0]["id"]
     assert first["entries"][0]["actor_id"] == str(actor)
+    assert first["entries"][0]["actor_email"] == f"{unique}-admin@example.test"
     assert "Private" not in json.dumps(first)
     assert not client.get(audit, params={**params, "action": "discount.code"}).json()[
         "entries"
@@ -342,8 +343,17 @@ def test_photo_upload_validation_permissions_and_ordering(
     assert client.get(public).json()["photos"] == [
         {"url": before["url"], "alt": alt["alt_vi"]}
     ]
-    assert client.get(after["url"]).status_code == 200
+    assert client.get(after["url"]).headers["Cache-Control"] == "private, no-store"
     assert client.get(before["url"]).content == original.content
+    visitor = TestClient(app, base_url=origin)
+    assert visitor.get(before["url"]).status_code == 200
+    assert visitor.get(after["url"]).status_code == 404
+    with Session(database_engine()) as db, db.begin():
+        product = db.scalar(select(Product).where(Product.slug == slug))
+        assert product is not None
+        product.lifecycle = "draft"
+    assert visitor.get(before["url"]).status_code == 404
+    assert client.get(before["url"]).status_code == 200
 
 
 def test_photo_writes_are_admin_only_and_reject_other_formats(

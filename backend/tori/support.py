@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from tori.admin_audit import audit_change
 from tori.auth import require_origin, token_hash
 from tori.checkout import lock_login_user
 from tori.db import Database
@@ -361,5 +362,6 @@ def edit_hours(data: Hours, person: Principal, db: Database) -> Hours:
             schedule=data.model_dump(mode="json", exclude={"revision"}),
         )
     )
+    audit_change(db, person.id, "support.hours")
     db.commit()
     return data

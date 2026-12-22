@@ -90,6 +90,7 @@ def create_category(
     if row is None:
         raise HTTPException(409, "Category code already exists")
     result = CategoryView.model_validate(row)
+    audit_change(db, user.id, "category.create", subject_id=row.code)
     db.commit()
     return result
 
@@ -108,6 +109,7 @@ def rename_category(
     row = locked_category(db, code)
     row.name_vi, row.name_en = data.name_vi, data.name_en
     result = CategoryView.model_validate(row)
+    audit_change(db, user.id, "category.rename", subject_id=row.code)
     db.commit()
     return result
 
@@ -117,6 +119,7 @@ def retire_category(code: str, db: Database, user: Administrator) -> CategoryVie
     row = locked_category(db, code)
     row.retired = True
     result = CategoryView.model_validate(row)
+    audit_change(db, user.id, "category.retire", subject_id=row.code)
     db.commit()
     return result
 
@@ -127,6 +130,7 @@ class AuditEntry(BaseModel):
     id: int
     occurred_at: datetime
     actor_id: UUID
+    actor_email: str | None = None
     action: AuditAction
     subject_id: str | None
     store_id: int | None
@@ -170,8 +174,21 @@ def audit_log(
     if before is not None:
         query = query.where(AdminAuditEvent.id < before)
     rows = list(db.scalars(query))
+    emails = {
+        row.id: row.email
+        for row in db.execute(
+            select(User.id, User.email).where(
+                User.id.in_({entry.actor_id for entry in rows})
+            )
+        )
+    }
     return AuditPage(
-        entries=[AuditEntry.model_validate(row) for row in rows[:limit]],
+        entries=[
+            AuditEntry.model_validate(row).model_copy(
+                update={"actor_email": emails.get(row.actor_id)}
+            )
+            for row in rows[:limit]
+        ],
         next_before=rows[limit - 1].id if len(rows) > limit else None,
     )
 

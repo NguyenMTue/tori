@@ -6,6 +6,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
+from tori.admin_audit import audit_change
 from tori.aftercare import action_digest, replay
 from tori.checkout import CashMethod, conflict
 from tori.db import Database
@@ -190,6 +191,7 @@ def cash_pickup(
             appointment_state=appointment_state,
         )
         save_action(db, order, action_key, digest, result)
+        audit_change(db, actor.id, "cash.pickup", subject_id=order.id)
         return result
 
 
@@ -273,6 +275,7 @@ def cash_delivery(
             failed_attempts=shipment.cash_delivery_attempts,
         )
         save_action(db, order, action_key, digest, result)
+        audit_change(db, actor.id, "cash.delivery", subject_id=order.id)
         return result
 
 
@@ -332,4 +335,5 @@ def cash_refund(
         )
         result = CashRefundView.model_validate(refund)
         save_action(db, order, action_key, digest, result)
+        audit_change(db, actor.id, "cash.refund", subject_id=order.id)
         return result

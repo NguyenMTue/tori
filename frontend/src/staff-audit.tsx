@@ -15,9 +15,34 @@ const actions = {
   "delivery.fee_remove": ["Xóa mức phí giao hàng", "Remove delivery fee"],
   "discount.policy": ["Sửa chính sách giảm giá", "Edit discount policy"],
   "discount.code": ["Sửa mã giảm giá", "Edit discount code"],
+  "category.create": ["Thêm danh mục", "Add category"],
+  "category.rename": ["Đổi tên danh mục", "Rename category"],
+  "category.retire": ["Ngừng dùng danh mục", "Retire category"],
+  "photo.upload": ["Tải ảnh lên", "Upload photo"],
+  "photo.reorder": ["Sắp xếp ảnh", "Reorder photos"],
+  "photo.alt": ["Sửa mô tả ảnh", "Edit photo alt text"],
+  "photo.retire": ["Ngừng dùng ảnh", "Retire photo"],
+  "assistant.setting": ["Sửa cài đặt trợ lý AI", "Edit AI assistant settings"],
+  "cash.pickup": ["Thu tiền khi nhận tại cửa hàng", "Cash at pickup"],
+  "cash.delivery": ["Thu tiền khi giao hàng", "Cash on delivery"],
+  "cash.refund": ["Hoàn tiền mặt", "Cash refund"],
+  "return.update": ["Xử lý yêu cầu trả hàng", "Update return claim"],
+  "workshop.day": ["Sửa lịch xưởng", "Edit workshop day"],
+  "booking.action": ["Xử lý lịch hẹn", "Update booking"],
+  "fit.withdraw": ["Thu hồi quy tắc lắp ráp", "Withdraw fit rule"],
+  "pickup.slot": ["Sửa khung giờ nhận hàng", "Edit pickup slot"],
+  "shipment.dispatch": ["Gửi hàng", "Dispatch shipment"],
+  "shipment.deliver": ["Giao hàng xong", "Mark delivered"],
+  "transfer.update": ["Chuyển kho", "Stock transfer"],
+  "order.collect": ["Khách nhận hàng", "Order collected"],
+  "order.handover": ["Bàn giao xe", "Bike handover"],
+  "repair.quote": ["Lập báo giá sửa chữa", "Issue repair quote"],
+  "repair.work": ["Ghi công việc sửa chữa", "Record repair work"],
+  "review.moderate": ["Kiểm duyệt đánh giá", "Moderate review"],
+  "support.hours": ["Sửa giờ hỗ trợ", "Edit support hours"],
 } as const;
 
-type Entry = { id: number; occurred_at: string; actor_id: string; action: keyof typeof actions; subject_id: string | null; store_id: number | null };
+type Entry = { id: number; occurred_at: string; actor_id: string; actor_email: string | null; action: keyof typeof actions; subject_id: string | null; store_id: number | null };
 type AuditPage = { entries: Entry[]; next_before: number | null };
 
 export function StaffAudit({ locale }: { locale: Locale }) {
@@ -65,7 +90,7 @@ export function StaffAudit({ locale }: { locale: Locale }) {
         {data.entries.map((entry) => <li className="admin-panel" key={entry.id}>
           <strong>{actions[entry.action][vi ? 0 : 1]}</strong>
           <p><time dateTime={entry.occurred_at}>{new Date(entry.occurred_at).toLocaleString(locale, { timeZone: "Asia/Ho_Chi_Minh", timeZoneName: "short" })}</time></p>
-          <p>{vi ? "Người thực hiện" : "Actor"}: {entry.actor_id}</p>
+          <p>{vi ? "Người thực hiện" : "Actor"}: {entry.actor_email ?? entry.actor_id}</p>
           {entry.subject_id && <p>{vi ? "Mã đối tượng" : "Subject ID"}: {entry.subject_id}</p>}
           {entry.store_id !== null && <p>{vi ? "Cửa hàng" : "Store"}: {entry.store_id}</p>}
         </li>)}
