@@ -18,7 +18,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import vn.tori.shop.R
 
-// Values from frontend/src/tokens.css.
+// Values from frontend/src/tokens.css. Beside the usual roles: secondaryContainer is a chosen button (--chosen),
+// surfaceContainer* the panels, inverseSurface the dark wheel (--wheel) and tertiary its bright rim (--rim).
 private val Light = lightColorScheme(
     background = Color(0xFFF6F8F9),
     onBackground = Color(0xFF20282D),
@@ -30,6 +31,14 @@ private val Light = lightColorScheme(
     onPrimary = Color(0xFFFFFFFF),
     outline = Color(0xFF65737A),
     outlineVariant = Color(0xFFCBD4D8),
+    secondaryContainer = Color(0xFF1B2226),
+    onSecondaryContainer = Color(0xFFF5F8F9),
+    surfaceContainerLow = Color(0xFFFFFFFF),
+    surfaceContainer = Color(0xFFF6F8F9),
+    inverseSurface = Color(0xFF1B2226),
+    inverseOnSurface = Color(0xFFF5F8F9),
+    tertiary = Color(0xFFD5E67D),
+    onTertiary = Color(0xFF252C0B),
     error = Color(0xFFB3261E),
 )
 
@@ -44,6 +53,14 @@ private val Dark = darkColorScheme(
     onPrimary = Color(0xFF252C0B),
     outline = Color(0xFF9BAFB9),
     outlineVariant = Color(0xFF4A5C66),
+    secondaryContainer = Color(0xFFD5E67D),
+    onSecondaryContainer = Color(0xFF252C0B),
+    surfaceContainerLow = Color(0xFF222A30),
+    surfaceContainer = Color(0xFF171C20),
+    inverseSurface = Color(0xFF0B1014),
+    inverseOnSurface = Color(0xFFF5F8F9),
+    tertiary = Color(0xFFD5E67D),
+    onTertiary = Color(0xFF252C0B),
     error = Color(0xFFFFB4AB),
 )
 
@@ -84,7 +101,7 @@ private val ToriTypography = Typography().run {
 @Composable
 fun ToriTheme(content: @Composable () -> Unit) = MaterialTheme(
     colorScheme = if (isSystemInDarkTheme()) Dark else Light,
-    shapes = Shapes(medium = RoundedCornerShape(16.dp)),
+    shapes = Shapes(medium = RoundedCornerShape(28.dp)),
     typography = ToriTypography,
     content = content,
 )

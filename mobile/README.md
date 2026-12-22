@@ -4,8 +4,8 @@ Kotlin and Jetpack Compose. Needs the Android SDK (platform 37.2) and JDK 17 or 
 
     ./gradlew testDebugUnitTest lintDebug assembleDebug
 
-A debug build talks to the web address on this computer, `http://10.0.2.2:5173`, so start the backend and
-`pnpm dev` first. For another address add `-Ptori.origin=https://...`; a release build needs it.
+A debug build talks to `http://localhost:5173`. Start the backend and `pnpm dev` on the computer, connect the phone or
+emulator, and run `adb reverse tcp:5173 tcp:5173`. For another address add `-Ptori.origin=https://...`; a release build needs it.
 
 ## AR on an emulator
 

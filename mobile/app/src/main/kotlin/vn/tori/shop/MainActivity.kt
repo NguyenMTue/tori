@@ -18,6 +18,7 @@ import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.ui.NavDisplay
 import kotlinx.serialization.Serializable
+import vn.tori.shop.data.api.BikeCard
 import vn.tori.shop.feature.ar.ArScreen
 import vn.tori.shop.feature.bike.Bike3dScreen
 import vn.tori.shop.feature.catalogue.CatalogueScreen
@@ -48,7 +49,7 @@ private fun ToriNav() {
     NavDisplay(
         backStack,
         entryProvider = entryProvider {
-            entry<Catalogue> { CatalogueRoute(onOpen3d = { backStack.add(Bike3d(PILOT_MODEL)) }) }
+            entry<Catalogue> { CatalogueRoute(onOpen = {}, onOpen3dSample = { backStack.add(Bike3d(SAMPLE_MODEL)) }) }
             entry<Bike3d> { key -> Bike3dScreen(key.model, onOpenAr = { backStack.add(BikeAr(key.model)) }) }
             entry<BikeAr> { key -> ArScreen(key.model) }
         },
@@ -56,7 +57,7 @@ private fun ToriNav() {
 }
 
 @Composable
-private fun CatalogueRoute(onOpen3d: () -> Unit) {
+private fun CatalogueRoute(onOpen: (BikeCard) -> Unit, onOpen3dSample: () -> Unit) {
     val api = (LocalContext.current.applicationContext as App).api
     val catalogue = viewModel { CatalogueViewModel(api) }
     val state by catalogue.state.collectAsStateWithLifecycle()
@@ -64,14 +65,16 @@ private fun CatalogueRoute(onOpen3d: () -> Unit) {
     LaunchedEffect(locale) { catalogue.show(locale) }
     CatalogueScreen(
         state = state,
-        onRetry = { catalogue.load(locale) },
+        onFilter = catalogue::filter,
+        onRetry = { catalogue.reload() },
         onSwitchLanguage = {
             val other = if (locale == "vi") "en" else "vi"
             AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags(other))
         },
-        // shortcut: the bundled pilot bike, debug builds only, until the bike page opens each bike's own model
-        onOpen3d = onOpen3d.takeIf { BuildConfig.DEBUG },
+        onOpen = onOpen,
+        // shortcut: a bundled bike, debug builds only, until the shop's data has 3D models
+        onOpen3dSample = onOpen3dSample.takeIf { BuildConfig.DEBUG },
     )
 }
 
-private const val PILOT_MODEL = "models/city.glb"
+private const val SAMPLE_MODEL = "models/city.glb"

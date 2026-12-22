@@ -1,18 +1,48 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- Sent to the shop as `locale`, so its texts match the app. -->
     <string name="api_locale">vi</string>
     <string name="other_language">English</string>
     <string name="bikes">Xe đạp</string>
-    <string name="bikes_empty">Hiện chưa có xe nào để hiển thị.</string>
-    <string name="price_from">Từ %1$s</string>
-    <string name="price_missing">Chưa có giá</string>
+    <string name="all">Tất cả</string>
+    <string name="filters">Bộ lọc</string>
+    <string name="filters_clear">Xóa bộ lọc</string>
+    <string name="filter_remove">Bỏ lọc: %1$s</string>
+    <string name="size">Cỡ</string>
+    <string name="price_vnd">Giá (VND)</string>
+    <string name="price_min">Giá từ (VND)</string>
+    <string name="price_max">Giá tối đa (VND)</string>
+    <string name="price_above">Từ %1$s</string>
+    <string name="price_below">Đến %1$s</string>
+    <string name="price_swapped">Giá từ đang cao hơn giá tối đa.</string>
+    <string name="price_unverified">Giá chưa xác minh</string>
+    <string name="price_no_usd">Chưa có giá USD.</string>
+    <string name="rate_credit">Giá USD chỉ mang tính tham khảo. Xem tổng tiền khi thanh toán. %1$s · %2$s</string>
     <string name="in_stock">Còn hàng</string>
+    <string name="in_stock_at">Còn hàng tại %1$s</string>
+    <string name="in_stock_at_title">Còn hàng tại</string>
     <string name="out_of_stock">Hết hàng</string>
+    <string name="stock_bikes">Còn %1$d xe</string>
+    <string name="stock_at">%1$s tại %2$s</string>
+    <string name="bikes_none_match">Không có sản phẩm phù hợp.</string>
+    <string name="bikes_show">Xem xe</string>
+    <string name="category_road">Đường trường</string>
+    <string name="category_city">Thành phố</string>
+    <string name="category_mtb">Địa hình</string>
+    <string name="category_gravel">Đường sỏi</string>
+    <string name="category_ebike">Xe điện</string>
+    <string name="category_kids">Trẻ em</string>
+    <string name="category_folding">Xe gấp</string>
     <string name="error_offline">Không có kết nối. Kiểm tra mạng rồi thử lại.</string>
     <string name="error_server">Cửa hàng chưa phản hồi. Thử lại sau giây lát.</string>
     <string name="error_busy">Quá nhiều yêu cầu. Đợi một phút rồi thử lại.</string>
+    <string name="error_missing">Xe này không còn trong cửa hàng.</string>
     <string name="retry">Thử lại</string>
     <string name="loading">Đang tải</string>
-    <string name="bike_view_3d">Xem 3D</string>
+    <string name="back">Quay lại</string>
+    <string name="bike_3d_sample">Mẫu 3D</string>
     <string name="bike_view_ar">Xem xe trong phòng bạn</string>
+    <plurals name="bikes_count">
+        <item quantity="other">%1$d xe</item>
+    </plurals>
 </resources>

@@ -28,8 +28,8 @@ android {
     }
 
     buildTypes {
-        // The web origin serves both /api and the pictures. 10.0.2.2 is this computer, seen from the emulator.
-        debug { buildConfigField("String", "ORIGIN", "\"${providers.gradleProperty("tori.origin").getOrElse("http://10.0.2.2:5173")}\"") }
+        // The web origin serves both /api and the pictures. `adb reverse` makes localhost this computer, see README.
+        debug { buildConfigField("String", "ORIGIN", "\"${providers.gradleProperty("tori.origin").getOrElse("http://localhost:5173")}\"") }
         release { buildConfigField("String", "ORIGIN", "\"${providers.gradleProperty("tori.origin").getOrElse("https://tori.invalid")}\"") }
     }
 
