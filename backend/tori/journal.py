@@ -283,8 +283,9 @@ def transition_post(
         cover = stored_cover(post)
         if post.cover_url and (cover is None or not cover_available(db, cover)):
             raise HTTPException(422, "Select an available product photo")
-        post.state = "published"
+        # The query autoflushes, so it must run before the row turns published.
         post.published_at = db.scalar(select(func.now()))
+        post.state = "published"
     elif action == "unpublish" and post.state == "published":
         post.state = "draft"
         post.published_at = None
