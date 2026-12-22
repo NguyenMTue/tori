@@ -12,6 +12,8 @@ import { SiteFooter } from "./site-footer";
 import { DeliveryAreas } from "./delivery-areas";
 import { DeliveryFees } from "./delivery-fees";
 import type { Locale } from "./api";
+import { AdminCsv } from "./admin-csv";
+import { AdminRewards } from "./admin-rewards";
 import { clearDraft } from "./checkout-draft";
 import { StaffOrder, StaffOrders } from "./staff-orders";
 import { ReviewDesk } from "./review-desk";
@@ -317,6 +319,8 @@ export function Admin({ locale, dark, setDark }: { locale: Locale; dark: boolean
         {allowed && <Link to="/admin/products">{vi ? "Sản phẩm" : "Products"}</Link>}
         {profile?.role === "admin" && <Link to="/admin/categories">{vi ? "Danh mục sản phẩm" : "Product categories"}</Link>}
         {profile?.role === "admin" && <Link to="/admin/journal">{vi ? "Nhật ký" : "Journal"}</Link>}
+        {profile?.role === "admin" && <Link to="/admin/rewards">{vi ? "Điểm thưởng" : "Rewards"}</Link>}
+        {allowed && <Link to="/admin/csv">{vi ? "Dữ liệu CSV" : "CSV data"}</Link>}
         {allowed && <Link to="/admin/workshop/assessments">{vi ? "Lịch kiểm tra xe" : "Repair assessments"}</Link>}
         {allowed && <Link to="/admin/support">{vi ? "Hỗ trợ" : "Support"}</Link>}
         <Link to="/">{vi ? "Cửa hàng" : "View shop"} ↗</Link>
@@ -359,6 +363,8 @@ export function Admin({ locale, dark, setDark }: { locale: Locale; dark: boolean
           {profile.role === "admin" && <Route path="/admin/journal" element={<AdminJournalList locale={locale} />} />}
           {profile.role === "admin" && <Route path="/admin/journal/edit/:slug?" element={<AdminJournalEditor locale={locale} />} />}
           {profile.role === "admin" && <Route path="/admin/journal/preview/:slug" element={<AdminJournalPreview locale={locale} />} />}
+          <Route path="/admin/rewards" element={profile.role === "admin" ? <AdminRewards locale={locale} /> : <h1>{vi ? "Bạn không có quyền truy cập" : "Access denied"}</h1>} />
+          <Route path="/admin/csv" element={<AdminCsv locale={locale} canImport={profile.role === "admin"} />} />
           <Route path="/admin/workshop/assessments" element={<AssessmentDesk locale={locale} />} />
           <Route path="/admin/support" element={<Support locale={locale} />} />
           <Route path="*" element={<Navigate to="/admin/products" replace />} />

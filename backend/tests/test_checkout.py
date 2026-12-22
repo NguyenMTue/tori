@@ -29,7 +29,6 @@ from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
 
 from tori.account_mail import FakeMailtrap, deliver_mail
-from tori.aftercare import return_cutoff
 from tori.assistant_tools import Search, search
 from tori.auth import passwords, session_cookie
 from tori.db import database_engine
@@ -93,7 +92,13 @@ from tori.payments import (
     payment_tick,
     run_one,
 )
-from tori.rates import RateObservation, database_time, local_time, refresh_rate
+from tori.rates import (
+    RateObservation,
+    database_time,
+    local_time,
+    refresh_rate,
+    return_cutoff,
+)
 from tori.real_catalogue import Item, seed_real_catalogue, sourced_weight_grams
 from tori.refunds import ChargeSnapshot, ProviderRefund, submit_refund
 from tori.stripe_adapter import StripeAdapter

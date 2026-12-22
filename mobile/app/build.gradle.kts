@@ -1,0 +1,71 @@
+plugins {
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.kotlin.serialization)
+}
+
+kotlin {
+    jvmToolchain {
+        languageVersion = JavaLanguageVersion.of(21)
+        vendor = JvmVendorSpec.ADOPTIUM
+    }
+}
+
+android {
+    namespace = "vn.tori.shop"
+    compileSdk {
+        version = release(37) { minorApiLevel = 2 }
+    }
+
+    defaultConfig {
+        applicationId = "vn.tori.shop"
+        minSdk = 26
+        targetSdk = 36
+        versionCode = 1
+        versionName = "0.1.0"
+        // 32-bit phones do not run ARCore; x86_64 is the emulator.
+        ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+    }
+
+    buildTypes {
+        // The web origin serves both /api and the pictures. `adb reverse` makes localhost this computer, see README.
+        debug { buildConfigField("String", "ORIGIN", "\"${providers.gradleProperty("tori.origin").getOrElse("http://localhost:5173")}\"") }
+        // For testers' phones: the live shop, signed with the debug key and with the testers' 3D menu.
+        create("beta") {
+            initWith(getByName("debug"))
+            buildConfigField("String", "ORIGIN", "\"${providers.gradleProperty("tori.origin").getOrElse("https://18-142-200-120.sslip.io")}\"")
+        }
+        release { buildConfigField("String", "ORIGIN", "\"${providers.gradleProperty("tori.origin").getOrElse("https://tori.invalid")}\"") }
+    }
+
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
+
+    androidResources { localeFilters += listOf("en", "vi") }
+}
+
+dependencies {
+    implementation(platform(libs.compose.bom))
+    implementation(libs.compose.material3)
+    implementation(libs.activity.compose)
+    implementation(libs.lifecycle.runtime.compose)
+    implementation(libs.arsceneview)
+    implementation(libs.arcore)
+    implementation(libs.appcompat)
+    implementation(libs.browser)
+    implementation(libs.lifecycle.viewmodel.compose)
+    implementation(libs.navigation3.runtime)
+    implementation(libs.navigation3.ui)
+    implementation(libs.serialization.json)
+    implementation(libs.retrofit)
+    implementation(libs.retrofit.serialization)
+    implementation(libs.okhttp)
+    implementation(libs.coil.compose)
+    implementation(libs.coil.network.okhttp)
+
+    testImplementation(libs.junit)
+    testImplementation(libs.coroutines.test)
+    testImplementation(libs.okhttp.mockwebserver)
+}
