@@ -11,6 +11,7 @@ from sqlalchemy.sql.elements import ColumnElement
 from tori.db import Database
 from tori.fulfilment import (
     BookingView,
+    CashRefundView,
     ShipmentView,
     TransferView,
     require_store,
@@ -31,6 +32,7 @@ from tori.models import (
     Transfer,
     WorkshopDay,
 )
+from tori.orders import CashPaymentView, cash_view
 from tori.rates import local_time
 from tori.workshop import capacity_states
 
@@ -97,6 +99,9 @@ class DeskReturn(BaseModel):
 
 class DeskOrder(DeskOrderSummary):
     operator_store_id: int | None
+    cash: CashPaymentView | None
+    cash_deadline: datetime | None
+    cash_refunds: list[CashRefundView]
     shipments: list[ShipmentView]
     transfers: list[TransferView]
     units: list[DeskUnit]
@@ -210,11 +215,24 @@ def order_detail(
                 )
             )
         appointment = db.execute(pickup).one_or_none()
+        cash = cash_view(db.get(Payment, order.id))
         return DeskOrder(
             id=order.id,
             state=order.state,
             payment_reviews=review_reasons(db, [order.id])[order.id],
             operator_store_id=store_id,
+            cash=cash,
+            cash_deadline=order.deadline if cash is not None else None,
+            cash_refunds=[
+                CashRefundView.model_validate(refund)
+                for refund in db.scalars(
+                    select(Refund)
+                    .where(Refund.order_id == order.id)
+                    .order_by(Refund.id)
+                )
+            ]
+            if cash is not None and actor.role == "admin"
+            else [],
             shipments=[
                 ShipmentView.model_validate(row)
                 for row in db.scalars(shipments.order_by(Shipment.id))
