@@ -1,3 +1,4 @@
+import asyncio
 import os
 import secrets
 import signal
@@ -17,6 +18,7 @@ from tori.models import MailProof, MailProofToken, Order, OutboxJob
 
 mail_kind = "send_mail_proof"
 max_mail_attempts = 5
+mail_send_deadline = 15.0
 paths = {
     "verify": "/account/verify",
     "reset": "/account/reset",
@@ -64,9 +66,25 @@ class MailtrapSandbox:
         return cls(api_token, sandbox_id)
 
     def send(self, message: MailMessage) -> None:
-        title = mail_placeholders[message.purpose]
+        loop = asyncio.new_event_loop()
         try:
-            response = httpx.post(
+            status = loop.run_until_complete(self._send_status(message))
+        except (httpx.RequestError, TimeoutError):
+            raise OSError("Mailtrap request failed") from None
+        finally:
+            loop.close()
+        if status == 429 or status >= 500:
+            raise OSError("Mailtrap is temporarily unavailable")
+        if not 200 <= status < 300:
+            raise MailRejected("Mailtrap rejected the email")
+
+    async def _send_status(self, message: MailMessage) -> int:
+        title = mail_placeholders[message.purpose]
+        async with (
+            asyncio.timeout(mail_send_deadline),
+            httpx.AsyncClient(timeout=5.0, follow_redirects=False) as client,
+            client.stream(
+                "POST",
                 f"{self.base_url}/api/send/{self.sandbox_id}",
                 headers={"Authorization": f"Bearer {self.api_token}"},
                 json={
@@ -75,15 +93,9 @@ class MailtrapSandbox:
                     "subject": title,
                     "text": f"{title}: {message.link}",
                 },
-                timeout=5.0,
-                follow_redirects=False,
-            )
-        except httpx.RequestError:
-            raise OSError("Mailtrap request failed") from None
-        if response.status_code == 429 or response.status_code >= 500:
-            raise OSError("Mailtrap is temporarily unavailable")
-        if not response.is_success:
-            raise MailRejected("Mailtrap rejected the email")
+            ) as response,
+        ):
+            return response.status_code
 
 
 @dataclass

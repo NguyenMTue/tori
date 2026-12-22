@@ -5,7 +5,8 @@ from collections.abc import Iterator
 from datetime import timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Event, Thread
-from typing import Any
+from time import sleep
+from typing import Any, Literal
 from uuid import uuid4
 
 import pytest
@@ -22,12 +23,17 @@ from tori.account_mail import (
 from tori.db import engine_for
 from tori.models import MailProof, OutboxJob
 
+type SandboxReply = (
+    int | None | Literal["slow_headers", "truncated_success", "truncated_error"]
+)
+type Sandbox = tuple[
+    MailtrapSandbox, deque[SandboxReply], list[tuple[str, str | None, Any]]
+]
+
 
 @pytest.fixture
-def sandbox() -> Iterator[
-    tuple[MailtrapSandbox, deque[int | None], list[tuple[str, str | None, Any]]]
-]:
-    statuses: deque[int | None] = deque()
+def sandbox() -> Iterator[Sandbox]:
+    statuses: deque[SandboxReply] = deque()
     requests: list[tuple[str, str | None, Any]] = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -35,7 +41,21 @@ def sandbox() -> Iterator[
             data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             requests.append((self.path, self.headers.get("Authorization"), data))
             status = statuses.popleft() if statuses else 200
-            if status is not None:
+            if status == "slow_headers":
+                try:
+                    self.wfile.write(b"HTTP/1.0 200 OK\r\n")
+                    for _ in range(8):
+                        sleep(0.1)
+                        self.wfile.write(b"X-Test: slow\r\n")
+                    self.wfile.write(b"Content-Length: 0\r\n\r\n")
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+            elif status in ("truncated_success", "truncated_error"):
+                self.send_response(200 if status == "truncated_success" else 422)
+                self.send_header("Content-Length", "100")
+                self.end_headers()
+                self.wfile.write(b"{")
+            elif isinstance(status, int):
                 self.send_response(status)
                 self.end_headers()
 
@@ -100,9 +120,7 @@ def make_due(engine: Engine, key: str) -> None:
 
 def test_mailtrap_sends_once(
     queued_mail: tuple[Engine, str, str],
-    sandbox: tuple[
-        MailtrapSandbox, deque[int | None], list[tuple[str, str | None, Any]]
-    ],
+    sandbox: Sandbox,
 ) -> None:
     engine, key, recipient = queued_mail
     adapter, _, requests = sandbox
@@ -116,12 +134,42 @@ def test_mailtrap_sends_once(
     assert "/account/verify#token=" in data["text"]
 
 
+@pytest.mark.parametrize(
+    "reply, status", [("truncated_success", "done"), ("truncated_error", "failed")]
+)
+def test_mailtrap_classifies_headers_without_reading_body(
+    queued_mail: tuple[Engine, str, str],
+    sandbox: Sandbox,
+    reply: SandboxReply,
+    status: str,
+) -> None:
+    engine, key, _ = queued_mail
+    adapter, statuses, requests = sandbox
+    statuses.append(reply)
+    assert deliver_mail(engine, adapter)
+    assert job_state(engine, key) == (status, 1)
+    assert not deliver_mail(engine, adapter)
+    assert len(requests) == 1
+
+
+def test_mailtrap_times_out_despite_slow_progress(
+    queued_mail: tuple[Engine, str, str],
+    sandbox: Sandbox,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    engine, key, _ = queued_mail
+    adapter, statuses, requests = sandbox
+    monkeypatch.setattr("tori.account_mail.mail_send_deadline", 0.4, raising=False)
+    statuses.append("slow_headers")
+    assert deliver_mail(engine, adapter)
+    assert job_state(engine, key) == ("pending", 1)
+    assert len(requests) == 1
+
+
 @pytest.mark.parametrize("temporary_status", [None, 429, 503])
 def test_mailtrap_transient_retry(
     queued_mail: tuple[Engine, str, str],
-    sandbox: tuple[
-        MailtrapSandbox, deque[int | None], list[tuple[str, str | None, Any]]
-    ],
+    sandbox: Sandbox,
     temporary_status: int | None,
 ) -> None:
     engine, key, _ = queued_mail
@@ -139,9 +187,7 @@ def test_mailtrap_transient_retry(
 @pytest.mark.parametrize("status, attempts", [(422, 1), (503, max_mail_attempts)])
 def test_mailtrap_failure_is_terminal(
     queued_mail: tuple[Engine, str, str],
-    sandbox: tuple[
-        MailtrapSandbox, deque[int | None], list[tuple[str, str | None, Any]]
-    ],
+    sandbox: Sandbox,
     status: int,
     attempts: int,
 ) -> None:
@@ -160,9 +206,7 @@ def test_mailtrap_failure_is_terminal(
 @pytest.mark.parametrize("generation", [1, max_mail_attempts])
 def test_mailtrap_reclaims_expired_lease(
     queued_mail: tuple[Engine, str, str],
-    sandbox: tuple[
-        MailtrapSandbox, deque[int | None], list[tuple[str, str | None, Any]]
-    ],
+    sandbox: Sandbox,
     generation: int,
 ) -> None:
     engine, key, _ = queued_mail
