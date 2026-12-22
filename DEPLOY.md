@@ -86,6 +86,12 @@ Cửa hàng lúc này còn trống. Nạp danh mục xe và tồn kho giả lậ
 docker compose -p tori-prod --env-file .env.prod -f compose.prod.yaml exec api python -m tori.demo
 ```
 
+Máy đã có đơn hàng thì chỉ thêm các bài nhật ký còn thiếu (không sửa bài đã có):
+
+```sh
+docker compose -p tori-prod --env-file .env.prod -f compose.prod.yaml exec api python -m tori.demo --journal-only
+```
+
 Cửa hàng đã nạp từ bản cũ (ảnh còn trỏ tới trang của hãng) thì chạy lại lệnh trên một lần sau khi cập nhật: chỉ phần ảnh đổi sang ảnh của Tori, không thêm hàng. Nếu cửa hàng đã có đơn, thêm `--allow-orders` vào cuối lệnh.
 
 Không bao giờ nạp các tệp `frontend/e2e/*.sql`: chúng tạo tài khoản có mật khẩu ai cũng đọc được trong kho code.
