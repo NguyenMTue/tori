@@ -170,6 +170,21 @@ def test_admin_csv_round_trip_stale_batches_and_row_errors(
 
         exported = admin.get(f"{export}/products", params={"store_id": second})
         product = next(row for row in rows(exported.content) if row["sku"] == sku)
+        # Delivery cannot be quoted without a weight, so an empty cell never clears one.
+        blank = encode([{**product, "weight_grams": ""}])
+        assert post_file(admin, "weights/preview", blank).json()["errors"] == [
+            {"row": 2, "code": "weight_required"}
+        ]
+        with Session(database_engine()) as db, db.begin():
+            variant = db.get(Variant, variant_id)
+            assert variant is not None
+            variant.weight_grams = None
+        clean = post_file(admin, "weights/preview", blank).json()
+        assert not clean["errors"] and not clean["changes"]
+        with Session(database_engine()) as db, db.begin():
+            variant = db.get(Variant, variant_id)
+            assert variant is not None
+            variant.weight_grams = 5000
         weights = encode([{**product, "weight_grams": "6250"}])
         preview = post_file(admin, "weights/preview", weights).json()
         assert preview["changes"][0]["before"] == "5000"

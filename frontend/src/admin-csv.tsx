@@ -27,6 +27,7 @@ const errors: Record<string, [string, string]> = {
   too_many_rows: ["Tệp có quá 1.000 dòng dữ liệu.", "The file has more than 1,000 data rows."],
   invalid_key: ["Mã cửa hàng, SKU hoặc mã lô không hợp lệ.", "Invalid store, SKU or lot."],
   invalid_number: ["Số lượng, khối lượng hoặc phiên bản không hợp lệ.", "Invalid count, weight or revision."],
+  weight_required: ["SKU này đang có khối lượng. Không được để trống.", "This SKU has a weight. Do not leave it empty."],
   duplicate_row: ["Mục này bị trùng.", "This item is duplicated."],
   invalid_csv: ["Không đọc được CSV UTF-8.", "Could not read UTF-8 CSV."],
   no_rows: ["Tệp không có dữ liệu.", "The file has no data rows."],

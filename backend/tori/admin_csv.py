@@ -428,6 +428,9 @@ def review_csv(
             continue
         if before == row.value:
             continue
+        if row.value is None:
+            errors.append(CsvError(row=row.line, code="weight_required"))
+            continue
         if target.revision == max_integer:
             errors.append(CsvError(row=row.line, code="revision_exhausted"))
             continue
