@@ -19,7 +19,7 @@ Cần có Git, Node.js 24 trở lên, [uv](https://docs.astral.sh/uv/getting-sta
 
 Trên Windows, gõ mọi lệnh trong **Git Bash** (có sẵn khi cài Git), không dùng PowerShell hay CMD. Trên macOS dùng Terminal.
 
-1. Lấy code về, rồi cài pnpm: `npm install -g pnpm@11.8.0`
+1. Lấy code về, rồi cài pnpm: `npm install -g pnpm@12.30.1`
 2. Ở thư mục `tori`, chạy cơ sở dữ liệu và máy chủ, để cửa sổ này mở:
 
    ```sh
