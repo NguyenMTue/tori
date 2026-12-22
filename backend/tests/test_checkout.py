@@ -21,6 +21,7 @@ from alembic.operations import Operations
 from alembic.script import ScriptDirectory
 from fastapi.testclient import TestClient
 from httpx import Response as HTTPResponse
+from sqlalchemy import event as sqlalchemy_event
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
@@ -6027,8 +6028,31 @@ def test_handover_records_later_purchased_part(
             assert claim
             claim.user_id = owner
         assert staff.get(detail_path).json()["units"][0]["owned_bike"]["id"] == bike
-        recorded = staff.post(post, json=body, headers=headers)
+        locked_order_queries: list[tuple[str, Any]] = []
+
+        def capture_order_locks(
+            _connection: Any,
+            _cursor: Any,
+            statement: str,
+            parameters: Any,
+            _context: Any,
+            _executemany: bool,
+        ) -> None:
+            if "FROM orders" in statement and "FOR UPDATE" in statement:
+                locked_order_queries.append((statement, parameters))
+
+        engine = database_engine()
+        sqlalchemy_event.listen(engine, "before_cursor_execute", capture_order_locks)
+        try:
+            recorded = staff.post(post, json=body, headers=headers)
+        finally:
+            sqlalchemy_event.remove(
+                engine, "before_cursor_execute", capture_order_locks
+            )
         assert recorded.status_code == 201, recorded.text
+        statement, parameters = locked_order_queries[0]
+        assert "ORDER BY orders.id FOR UPDATE" in statement
+        assert set(parameters.values()) == {bike_order, part_order}
         assert staff.post(post, json=body, headers=headers).status_code == 409
     cards = buyer.get(f"/api/orders/{bike_order}/handover").json()
     event = next(card["events"][0] for card in cards if card["bike_unit_id"] == bike)

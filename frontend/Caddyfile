@@ -1,0 +1,31 @@
+(tori) {
+	encode zstd gzip
+	header {
+		X-Content-Type-Options nosniff
+		X-Frame-Options SAMEORIGIN
+		?Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+	@api path /api /api/*
+	handle @api {
+		reverse_proxy api:8000
+	}
+	handle /assets/* {
+		root * /srv
+		file_server
+	}
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		file_server
+	}
+}
+
+{$TORI_SITE} {
+	import tori
+}
+
+http://127.0.0.1:8080 {
+	bind 127.0.0.1
+	import tori
+}
