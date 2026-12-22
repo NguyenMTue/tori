@@ -32,6 +32,10 @@ def test_catalogue_demo_translations_and_filters(
     path = f"/api/bikes/{slug}"
     descriptions = next(row["description"] for row in records if row["id"] == slug)
     client = TestClient(app)
+    converted = {row["id"] for row in records if (row["price"] or {}).get("converted")}
+    listed = client.get("/api/products", params={"limit": 100}).json()
+    assert {row["slug"] for row in listed if row["price_converted"]} == converted
+    assert converted and len(converted) < len(listed)
     assert len(client.get("/api/bikes").json()) >= 6
     matches = client.get(
         "/api/bikes",

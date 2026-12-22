@@ -43,6 +43,7 @@ class BikeCard(BaseModel):
     poster_path: str | None
     from_price_vnd: int | None
     from_price_usd_minor: int | None
+    price_converted: bool
     usd_rate: RateView | None
     available: int
 
@@ -142,6 +143,11 @@ def catalogue_poster(product: Product) -> str | None:
     return None
 
 
+def price_converted(product: Product) -> bool:
+    price = product.provenance.get("price")
+    return isinstance(price, dict) and price.get("converted") is True
+
+
 def catalogue_rate(db: Database, locale: Language) -> ExchangeRate | None:
     if locale == "en":
         return latest_rate(db, database_time(db).astimezone(local_time).date())
@@ -215,6 +221,7 @@ def list_catalogue(
             from_price_usd_minor=charge_minor(price, rate)
             if rate and price is not None
             else None,
+            price_converted=price_converted(product),
             usd_rate=rate_view,
             available=stock,
         )
