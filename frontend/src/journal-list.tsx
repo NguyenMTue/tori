@@ -15,7 +15,7 @@ export function JournalList({ locale }: { locale: Locale }) {
       ? <p>{vi ? "Chưa có bài viết." : "No articles yet."}</p>
       : <ul className="grid max-w-5xl grid-cols-1 gap-4 p-0 sm:grid-cols-2">
         {result.data.map((post) => <li key={post.slug} className="list-none">
-          <Card className="h-full break-words">
+          <Card className="h-full wrap-anywhere">
             <CardHeader><CardTitle><Link to={`/journal/${post.slug}`}>{post.title}</Link></CardTitle></CardHeader>
             <CardContent>{post.description}</CardContent>
           </Card>

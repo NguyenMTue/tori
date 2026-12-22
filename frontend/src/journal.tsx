@@ -56,7 +56,7 @@ export function useJournalMetadata(title: string, description: string) {
 }
 
 export function JournalBody({ copy, cover }: { copy: JournalCopy; cover?: string | null }) {
-  return <article className="max-w-3xl space-y-5 break-words">
+  return <article className="max-w-3xl space-y-5 wrap-anywhere">
     <h1>{copy.title}</h1>
     {copy.description && <p className="text-muted-foreground">{copy.description}</p>}
     {cover && <img src={cover} alt="" referrerPolicy="no-referrer" className="w-full rounded-lg" />}
