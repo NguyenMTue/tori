@@ -37,6 +37,7 @@ export async function readAssistant(response: Response, show: (event: AssistantE
       for (const frame of frames) {
         const lines = frame.split(/\r?\n/);
         const name = lines.find((line) => line.startsWith("event:"))?.slice(6).trim();
+        if (name === "error") throw new Error("assistant_error");
         if (!name || !eventNames.has(name)) continue;
         const data = lines.filter((line) => line.startsWith("data:")).map((line) => line.slice(5).replace(/^ /, "")).join("\n");
         if (!data) continue;

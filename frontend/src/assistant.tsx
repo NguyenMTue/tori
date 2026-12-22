@@ -101,6 +101,13 @@ function AssistantChat({ locale, threadId, product, questions, getFilters, manua
 
   useEffect(() => () => controller.current?.abort(), []);
 
+  /** An offer or a card from an answer that failed must not stay on screen. */
+  function clearResults() {
+    setCards([]);
+    setComparison([]);
+    setProposal(undefined);
+  }
+
   async function ask(value: string) {
     const question = value.trim();
     if (!question || controller.current || confirming) return;
@@ -108,9 +115,7 @@ function AssistantChat({ locale, threadId, product, questions, getFilters, manua
     controller.current = active;
     setDraft("");
     setHistory((current) => [...current.slice(-4), { question, answer: "" }]);
-    setCards([]);
-    setComparison([]);
-    setProposal(undefined);
+    clearResults();
     setCartStatus("");
     setTurnId("");
     setHelpful(undefined);
@@ -122,6 +127,7 @@ function AssistantChat({ locale, threadId, product, questions, getFilters, manua
     setPhase("");
     announce(copy.waiting);
     let answer = "";
+    const deadline = window.setTimeout(() => active.abort("timeout"), 30_000); // The server stops at 20 s.
     input.current?.focus();
     try {
       const response = await fetch("/api/chat/stream", {
@@ -144,7 +150,7 @@ function AssistantChat({ locale, threadId, product, questions, getFilters, manua
         } else if (name === "notice") {
           setNotice(data.code);
           if (data.reason && Object.hasOwn(copy.reasons, data.reason)) setStaffTopic(data.reason as keyof typeof copy.reasons);
-          if (data.code !== "handover") { setCards([]); setComparison([]); }
+          if (data.code !== "handover") clearResults();
         } else if (name === "done") {
           recent.current = [...new Set([...data.product_ids, ...recent.current])].slice(0, 8);
           setPhase(data.mode);
@@ -154,17 +160,19 @@ function AssistantChat({ locale, threadId, product, questions, getFilters, manua
       });
       if (active.signal.aborted) throw new Error("stopped");
     } catch (error) {
-      if (active.signal.aborted) {
+      if (active.signal.aborted && active.signal.reason !== "timeout") {
         setPhase("stopped");
         setProposal(undefined);
         announce(copy.stopped);
       } else {
         const code = error instanceof Error ? error.message : "unavailable";
+        clearResults();
         setNotice(code);
         setPhase("fallback");
         announce(code === "bot_paused" ? copy.paused : copy.fallback);
       }
     } finally {
+      window.clearTimeout(deadline);
       if (controller.current === active) controller.current = null;
       setReplying(false);
     }

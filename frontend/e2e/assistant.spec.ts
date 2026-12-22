@@ -160,9 +160,56 @@ test("bike pages suggest questions that the record answers", async ({ page }, in
   await page.screenshot({ path: info.outputPath("bike-chat.png"), fullPage: true });
 });
 
+for (const ending of ["error event", "lost connection", "failure notice", "silence"] as const) {
+  test(`an answer that ends in ${ending} leaves no card or offer`, async ({ page }) => {
+    await page.clock.install();
+    await page.addInitScript((kind) => {
+      localStorage.setItem("tori-locale", "en");
+      const original = window.fetch.bind(window);
+      window.fetch = (resource, init) => {
+        if (resource !== "/api/chat/stream") return original(resource, init);
+        const stream = new ReadableStream({ start(controller) {
+          const send = (name: string, data: unknown) => controller.enqueue(new TextEncoder().encode(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`));
+          init?.signal?.addEventListener("abort", () => controller.error(init.signal?.reason), { once: true });
+          send("cards", { items: [{ slug: "camelbak-podium-620", name: "CamelBak Podium", kind: "accessory", category: "bottle", poster_path: null, from_price_vnd: 249000, available: 3 }], comparison: false });
+          send("proposal", { id: "late", sku: "PODIUM-620", options: {}, unit_vnd: 249000, quantity: 1, previous_quantity: 0, expires_at: "2027-01-01T10:30:00Z" });
+          window.addEventListener("finish", () => {
+            if (kind === "error event") send("error", { code: "broken" });
+            if (kind === "lost connection") controller.close();
+            if (kind === "failure notice") {
+              send("notice", { code: "timeout" });
+              send("done", { mode: "fallback", product_ids: [], turn_id: "t" });
+            }
+          });
+        } });
+        return Promise.resolve(new Response(stream, { headers: { "content-type": "text/event-stream" } }));
+      };
+    }, ending);
+    await page.goto("/gear/camelbak-podium-620");
+    const panel = page.getByRole("region", { name: "Ask Tori AI about this product" });
+    await expect(panel.getByText("Do not enter names, phone numbers")).toBeVisible();
+    await panel.getByRole("textbox", { name: "Question for AI" }).fill("Add the bottle to my cart");
+    await panel.getByRole("button", { name: "Send question" }).click();
+    const offer = panel.getByText("Review before adding to cart");
+    const card = panel.getByRole("link", { name: "CamelBak Podium" });
+    await expect(offer).toBeVisible();
+    await expect(card).toBeVisible();
+    if (ending === "silence") {
+      await page.clock.runFor(29_000);
+      await expect(offer).toBeVisible();
+      await page.clock.runFor(2_000);
+    } else await page.evaluate(() => window.dispatchEvent(new Event("finish")));
+    await expect(panel.locator("[aria-live=polite]")).toContainText("AI could not answer");
+    await expect(offer).toHaveCount(0);
+    await expect(card).toHaveCount(0);
+    await expect(panel.getByRole("button", { name: "Stop answer" })).toHaveCount(0);
+  });
+}
+
 test("no-model chat falls back to the current bike filter", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("tori-locale", "en"));
   await page.goto("/assistant");
+  await expect(page.getByText("Do not enter names, phone numbers")).toBeVisible();
   await page.getByLabel(/Maximum budget/).fill("14790000");
   const question = page.getByRole("textbox", { name: "Question for AI" });
   await question.fill("Show me a bike");

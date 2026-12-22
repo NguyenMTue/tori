@@ -294,6 +294,7 @@ def test_proposal_requires_explicit_confirm(
         monkeypatch,
         Server(
             [
+                [("get_products", {"product_ids": [sku]})],
                 [("propose_cart_item", {"sku": sku, "quantity": 1})],
                 ["Bấm xác nhận để thêm vào giỏ."],
             ]
@@ -307,6 +308,39 @@ def test_proposal_requires_explicit_confirm(
         client.post(path, json={"confirmed": True}, headers=headers).status_code == 200
     )
     assert client.get("/api/cart").json()["lines"][0]["quantity"] == 1
+
+
+@pytest.mark.parametrize(
+    ("message", "look_up", "error"),
+    [
+        ("Thêm xe vào giỏ", False, "look_up_the_product_first"),
+        ("Xe này nặng bao nhiêu?", True, "visitor_did_not_ask_to_add"),
+        ("Đừng thêm xe này vào giỏ", True, "visitor_did_not_ask_to_add"),
+        ("Don't add it to my cart", True, "visitor_did_not_ask_to_add"),
+        ("Có nên mua xe này không?", True, "visitor_did_not_ask_to_add"),
+        ("Không lấy màu đỏ, lấy màu đen", True, None),
+        ("Cho 2 cái vào giỏ", True, None),
+        ("them xe nay vao gio", True, None),
+    ],
+)
+def test_proposal_needs_a_lookup_and_a_request(
+    shop: Data,
+    monkeypatch: pytest.MonkeyPatch,
+    message: str,
+    look_up: bool,
+    error: str | None,
+) -> None:
+    client, sku, _ = shop
+    propose: Block = ("propose_cart_item", {"sku": sku, "quantity": 1})
+    script: list[list[Block]] = [[propose], ["Vâng."]]
+    if look_up:
+        script.insert(0, [("get_products", {"product_ids": [sku]})])
+    server = Server(script)
+    use_server(monkeypatch, server)
+    answer = ask(client, message)
+    result = json.loads(server.requests[-1]["messages"][-1]["content"][0]["content"])
+    assert result.get("error") == error
+    assert len(of(answer, "proposal")) == (error is None)
 
 
 def test_follow_up_uses_earlier_turns_of_this_session_only(
@@ -580,7 +614,11 @@ def test_rejects_invalid_or_unavailable_cart_item(
     use_server(
         monkeypatch,
         Server(
-            [[("propose_cart_item", {"sku": sku, **arguments})], ["Không thể thêm."]]
+            [
+                [("get_products", {"product_ids": [sku]})],
+                [("propose_cart_item", {"sku": sku, **arguments})],
+                ["Không thể thêm."],
+            ]
         ),
     )
     assert of(ask(client, "Mua xe"), "proposal") == []
