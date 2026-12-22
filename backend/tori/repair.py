@@ -151,7 +151,9 @@ def assessments(
         if actor.role != "admin":
             query = query.where(Booking.store_id == actor.store_id)
         return [
-            StaffAssessment(**booking_detail(db, booking).model_dump(), contact=contact)
+            StaffAssessment(
+                **booking_detail(db, booking, staff=True).model_dump(), contact=contact
+            )
             for booking, contact in db.execute(query)
         ]
 

@@ -304,7 +304,7 @@ class BookingDetail(BaseModel):
 
 
 def booking_detail(
-    db: Database, booking: Booking, refund_minor: int = 0
+    db: Database, booking: Booking, refund_minor: int = 0, *, staff: bool = False
 ) -> BookingDetail:
     detail = BookingDetail.model_validate(booking)
     store = db.get(Store, booking.store_id)
@@ -317,6 +317,11 @@ def booking_detail(
     notice = db.get(FitNotice, booking.id)
     if notice is not None:
         detail.fit_notice = FitNoticeView.model_validate(notice)
+        if not staff:
+            for name in ("resolution", "staff_attestation"):
+                kept = dict(getattr(detail.fit_notice, name) or {})
+                if kept.pop("actor_id", None):
+                    setattr(detail.fit_notice, name, kept)
     for link in db.scalars(
         select(BookingUnit)
         .where(BookingUnit.booking_id == booking.id)
@@ -832,7 +837,7 @@ def change_booking(
                 keep_guest_access(db, request, response, booking, assessment.principal)
         if actor is not None:
             audit_change(db, actor.id, "booking.action", subject_id=booking.id)
-        return booking_detail(db, booking, refund_minor)
+        return booking_detail(db, booking, refund_minor, staff=staff)
 
 
 @router.post("/bookings/{booking_id}/{action}", dependencies=mutation)

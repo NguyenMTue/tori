@@ -242,6 +242,7 @@ def test_guest_cart_revision_stock_csrf_and_isolation(
 
 def test_saved_setup_replays_and_rechecks_without_checkout_writes(
     checkout_data: tuple[TestClient, str, list[int]],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     client, sku, stores = checkout_data
     email = f"{sku}@example.test"
@@ -300,6 +301,13 @@ def test_saved_setup_replays_and_rechecks_without_checkout_writes(
     assert saved["items"][0]["options"] == {"size": "M", "finish": "black"}
     assert saved["items"][1]["position"] == "handlebar"
     assert saved["items"][1]["fit_at_save"]["reason"] == "exact_stock_lots_required"
+    with monkeypatch.context() as small:
+        small.setattr("tori.setups.max_setups", 1)
+        more = {**headers, "Idempotency-Key": str(uuid4())}
+        full = client.post("/api/setups", json=body, headers=more)
+        assert full.status_code == 409
+        assert full.json()["detail"]["code"] == "setup_limit"
+        assert client.post("/api/setups", json=body, headers=key).json() == saved
     path = f"/api/setups/{saved['id']}?pickup_store_id={stores[0]}"
     response = client.get(path)
     assert response.headers["cache-control"] == "no-store"
@@ -4891,6 +4899,7 @@ def test_withdrawal_races_issued_capture_and_fences_only_fitted_goods(
                 assert attestation["reason"] == halt_reason
                 assert attestation["actor_id"] and attestation["recorded_at"]
                 booking_data = buyer.get(booking_path).json()
+                assert "actor_id" not in booking_data["fit_notice"]["staff_attestation"]
                 assert booking_data["fitted_unit_ids"] == [fitted_id]
                 assert [
                     refund["amount_minor"]
@@ -4970,10 +4979,10 @@ def test_withdrawal_races_issued_capture_and_fences_only_fitted_goods(
                 assert resolved.json()["refund_minor"] == expected_refund
                 if first in ("after_start", "checked_in"):
                     assert resolved.json()["reason"] == halt_reason
-                    assert (
-                        resolved.json()["fit_notice"]["staff_attestation"]
-                        == attestation
-                    )
+                    # The customer reads the same record without the staff account id.
+                    shown = resolved.json()["fit_notice"]["staff_attestation"]
+                    assert {**shown, "actor_id": attestation["actor_id"]} == attestation
+                    assert "actor_id" not in shown
                 assert (
                     resolved.json()["fit_notice"]["resolution"]["kind"]
                     == "loose_consent"
@@ -5114,6 +5123,7 @@ def test_loose_consent_preserves_settled_service(
         assert accepted.json()["reason"] == settled.json()["reason"]
         assert accepted.json()["refund_minor"] == 0
         assert accepted.json()["fit_notice"]["resolution"]["kind"] == "loose_consent"
+        assert "actor_id" not in accepted.text
     with Session(database_engine()) as db:
         assert (
             db.scalar(
