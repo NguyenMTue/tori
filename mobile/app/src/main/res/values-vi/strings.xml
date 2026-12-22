@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="api_locale">vi</string>
+    <string name="other_language">English</string>
+    <string name="bikes">Xe đạp</string>
+    <string name="bikes_empty">Hiện chưa có xe nào để hiển thị.</string>
+    <string name="price_from">Từ %1$s</string>
+    <string name="price_missing">Chưa có giá</string>
+    <string name="in_stock">Còn hàng</string>
+    <string name="out_of_stock">Hết hàng</string>
+    <string name="error_offline">Không có kết nối. Kiểm tra mạng rồi thử lại.</string>
+    <string name="error_server">Cửa hàng chưa phản hồi. Thử lại sau giây lát.</string>
+    <string name="error_busy">Quá nhiều yêu cầu. Đợi một phút rồi thử lại.</string>
+    <string name="retry">Thử lại</string>
+    <string name="loading">Đang tải</string>
+    <string name="bike_view_3d">Xem 3D</string>
+    <string name="bike_view_ar">Xem xe trong phòng bạn</string>
+</resources>

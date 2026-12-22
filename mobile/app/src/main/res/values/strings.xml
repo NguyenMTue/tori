@@ -1,5 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Tori</string>
+    <string name="app_name" translatable="false">Tori</string>
+    <!-- Sent to the shop as `locale`, so its texts match the app. -->
+    <string name="api_locale">en</string>
+    <string name="other_language">Tiếng Việt</string>
+    <string name="bikes">Bikes</string>
+    <string name="bikes_empty">No bikes to show right now.</string>
+    <string name="price_from">From %1$s</string>
+    <string name="price_missing">Price not available</string>
+    <string name="in_stock">In stock</string>
+    <string name="out_of_stock">Out of stock</string>
+    <string name="error_offline">No connection. Check your network and try again.</string>
+    <string name="error_server">The shop could not answer. Try again in a moment.</string>
+    <string name="error_busy">Too many requests. Wait a minute, then try again.</string>
+    <string name="retry">Try again</string>
+    <string name="loading">Loading</string>
+    <string name="bike_view_3d">3D view</string>
     <string name="bike_view_ar">See it in your room</string>
 </resources>

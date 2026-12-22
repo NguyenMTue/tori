@@ -1,6 +1,7 @@
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.kotlin.serialization)
 }
 
 kotlin {
@@ -26,7 +27,18 @@ android {
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
 
-    buildFeatures { compose = true }
+    buildTypes {
+        // The web origin serves both /api and the pictures. 10.0.2.2 is this computer, seen from the emulator.
+        debug { buildConfigField("String", "ORIGIN", "\"${providers.gradleProperty("tori.origin").getOrElse("http://10.0.2.2:5173")}\"") }
+        release { buildConfigField("String", "ORIGIN", "\"${providers.gradleProperty("tori.origin").getOrElse("https://tori.invalid")}\"") }
+    }
+
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
+
+    androidResources { localeFilters += listOf("en", "vi") }
 }
 
 dependencies {
@@ -36,4 +48,18 @@ dependencies {
     implementation(libs.lifecycle.runtime.compose)
     implementation(libs.arsceneview)
     implementation(libs.arcore)
+    implementation(libs.appcompat)
+    implementation(libs.lifecycle.viewmodel.compose)
+    implementation(libs.navigation3.runtime)
+    implementation(libs.navigation3.ui)
+    implementation(libs.serialization.json)
+    implementation(libs.retrofit)
+    implementation(libs.retrofit.serialization)
+    implementation(libs.okhttp)
+    implementation(libs.coil.compose)
+    implementation(libs.coil.network.okhttp)
+
+    testImplementation(libs.junit)
+    testImplementation(libs.coroutines.test)
+    testImplementation(libs.okhttp.mockwebserver)
 }
