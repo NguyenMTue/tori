@@ -36,6 +36,7 @@ x-worker: &worker
   healthcheck:
     test: [CMD, test, '!', -e, /tmp/gave-up]
     interval: 30s
+    retries: 1
 
 services:
   postgres:
