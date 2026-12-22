@@ -1184,7 +1184,7 @@ def positive_lines(allocations: list[Allocation]) -> dict[tuple[str, int], int]:
 
 
 def validate_targets(db: Database, checkout: Checkout, cart: Cart) -> None:
-    from tori.handover import owned_bike
+    from tori.handover import lock_handover_orders, owned_bike
 
     targets = db.scalars(
         select(CartLine.bike_unit_id)
@@ -1193,9 +1193,17 @@ def validate_targets(db: Database, checkout: Checkout, cart: Cart) -> None:
         )
         .distinct()
         .order_by(CartLine.bike_unit_id)
-    )
+    ).all()
+    if not targets:
+        return
+    if not checkout.user_id:
+        raise conflict("bike_unavailable")
+    order_ids: set[UUID] = set()
     for target in targets:
         assert target is not None
-        if not checkout.user_id:
-            raise conflict("bike_unavailable")
+        order, _, _ = owned_bike(db, checkout.user_id, target, lock=False)
+        order_ids.add(order.id)
+    lock_handover_orders(db, order_ids)
+    for target in targets:
+        assert target is not None
         owned_bike(db, checkout.user_id, target)
