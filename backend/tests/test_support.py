@@ -5,6 +5,7 @@ from threading import Barrier
 from uuid import UUID, uuid4
 
 import pytest
+import test_checkout
 from alembic.config import Config
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
@@ -18,8 +19,9 @@ from sqlalchemy.orm import Session
 from tori.auth import session_cookie, token_hash
 from tori.db import database_engine
 from tori.main import app
+from tori.models import OrderAccessGrant, OrderClaim, Store, SupportThread, User
 from tori.models import Session as Login
-from tori.models import Store, SupportThread, User
+from tori.order_access import grant_cookie
 from tori.rates import local_time
 from tori.support import require_bot_allowed
 
@@ -27,6 +29,8 @@ pytestmark = pytest.mark.skipif(
     "TORI_TEST_DATABASE_URL" not in os.environ, reason="Disposable PostgreSQL required"
 )
 root = "/api/support/threads"
+checkout_data = test_checkout.checkout_data
+full_cap = test_checkout.full_cap
 origin = "https://tori.test"
 
 
@@ -145,6 +149,58 @@ def test_downgrade_refuses_support_data_but_allows_empty_tables() -> None:
         revision.module.downgrade()
         revision.module.upgrade()
         transaction.rollback()
+
+
+def test_claimed_order_support(
+    checkout_data: tuple[TestClient, str, list[int]], full_cap: None
+) -> None:
+    guest, sku, stores = checkout_data
+    data = test_checkout.pay_request(
+        guest,
+        sku,
+        2,
+        discount_codes=[test_checkout.add_code(sku)],
+        pickup_store_id=stores[0],
+    )
+    order = guest.post(
+        "/api/orders",
+        headers={"Origin": origin, "Idempotency-Key": "claimable"},
+        json=data,
+    ).json()
+    assert order["state"] == "kept"
+    order_id = UUID(order["order_id"])
+    token = uuid4().hex
+    with Session(database_engine()) as db, db.begin():
+        grant = OrderAccessGrant(
+            token_hash=token_hash(token),
+            order_id=order_id,
+            expires_at=datetime.now(UTC) + timedelta(hours=1),
+        )
+        db.add(grant)
+    guest.cookies.set(grant_cookie, token)
+    created = guest.post(
+        root,
+        headers=test_checkout.headers,
+        json={**message("Help"), "order_id": str(order_id)},
+    )
+    thread = created.json()["id"]
+    url = f"{root}/{thread}/messages"
+    owner, stranger = actor(), actor()
+    assert owner.get(url).status_code == 404
+    with Session(database_engine()) as db, db.begin():
+        login = db.get(Login, token_hash(owner.cookies[session_cookie]))
+        assert login is not None
+        db.add(OrderClaim(order_id=order_id, user_id=login.user_id))
+        db.delete(grant)
+    assert [t["id"] for t in owner.get(root).json()["threads"]] == [thread]
+    assert stranger.get(root).json()["threads"] == []
+    assert stranger.get(url).status_code == 404
+    assert stranger.post(url, json=message("Private")).status_code == 404
+    assert owner.post(url, json=message("Follow-up")).status_code == 200
+    assert [m["body"] for m in owner.get(url).json()["messages"]] == [
+        "Help",
+        "Follow-up",
+    ]
 
 
 def test_private_reconnect() -> None:

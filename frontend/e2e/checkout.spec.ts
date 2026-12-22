@@ -64,6 +64,17 @@ async function selectPickup(page: Page, free: boolean) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
 }
 
+for (const [status, code] of [[404, "bike_not_found"], [409, "bike_unavailable"]] as const) {
+  test(`explains how to continue checkout when the linked bike returns ${code}`, async ({ page }) => {
+    await addPickupItem(page);
+    await enterContact(page);
+    await page.getByRole("combobox", { name: "Cửa hàng", exact: true }).selectOption({ label: "Thành phố Hồ Chí Minh" });
+    await page.route("**/api/quotes/preview", (route) => route.fulfill({ status, json: { detail: { code } } }));
+    await page.getByRole("button", { name: "Kiểm tra đơn", exact: true }).click();
+    await expect(page.getByRole("alert")).toHaveText("Xe đạp liên kết không còn khả dụng. Hãy xóa phụ tùng liên kết đó khỏi giỏ hàng rồi thử lại.");
+  });
+}
+
 test("reviews pickup then retries a lost zero-payment response without duplicating the sale", async ({ page, isMobile, browser }) => {
   await page.emulateMedia({ reducedMotion: "reduce", colorScheme: isMobile ? "dark" : "light" });
   const stock = await reviewPickup(page, true);
