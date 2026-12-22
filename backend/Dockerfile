@@ -1,13 +1,18 @@
-FROM ghcr.io/astral-sh/uv:0.13.13 AS uv
-FROM python:3.12-slim-bookworm
+FROM ghcr.io/astral-sh/uv:0.13.13@sha256:b22461f453ec935bce4a4c3f81f6a0b108868936a28d19ba268187a561bb27af AS uv
+FROM python:3.12-slim-bookworm@sha256:632b142d1919e68b62ff253ce73cec78dc0ea7ae7809f096f50e36311ac3d0b2
 
 WORKDIR /app
 ENV PATH="/app/.venv/bin:$PATH" PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 UV_PYTHON_DOWNLOADS=never
+# ImageMagick decodes uploaded product photos. The volume mounted on the photo folder takes its owner.
+RUN apt-get update && apt-get install -y --no-install-recommends imagemagick \
+    && rm -rf /var/lib/apt/lists/* \
+    && install -d -o 10001 -g 10001 /var/lib/tori/product-photos
 COPY pyproject.toml uv.lock ./
 RUN --mount=from=uv,source=/uv,target=/bin/uv uv sync --locked --no-dev --no-install-project
 COPY alembic.ini ./
+COPY data data
 COPY migrations migrations
 COPY tori tori
 
 USER 10001:10001
-CMD ["uvicorn", "tori.main:app", "--host", "0.0.0.0", "--forwarded-allow-ips", "*"]
+CMD ["uvicorn", "tori.main:app", "--host", "0.0.0.0", "--forwarded-allow-ips", "*", "--no-access-log"]
