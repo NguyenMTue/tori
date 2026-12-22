@@ -42,7 +42,10 @@ AuditAction = Literal[
     "review.moderate",
     "shipment.deliver",
     "shipment.dispatch",
+    "support.claim",
+    "support.close",
     "support.hours",
+    "support.reply",
     "transfer.update",
     "workshop.day",
 ]

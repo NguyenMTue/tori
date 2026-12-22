@@ -45,6 +45,9 @@ const actions = {
   "repair.work": ["Ghi công việc sửa chữa", "Record repair work"],
   "review.moderate": ["Kiểm duyệt đánh giá", "Moderate review"],
   "support.hours": ["Sửa giờ hỗ trợ", "Edit support hours"],
+  "support.claim": ["Nhận hỗ trợ", "Claim support thread"],
+  "support.close": ["Đóng hỗ trợ", "Close support thread"],
+  "support.reply": ["Trả lời khách", "Reply to customer"],
 } as const;
 
 type Entry = { id: number; occurred_at: string; actor_id: string; actor_email: string | null; action: keyof typeof actions; subject_id: string | null; store_id: number | null };

@@ -7,7 +7,12 @@ from fastapi.routing import APIRoute
 
 from tori.main import app
 
-staff_writes_outside_admin = {"/api/support/hours"}
+staff_writes_outside_admin = {
+    "/api/support/hours",
+    "/api/support/threads/{thread_id}/claim",
+    "/api/support/threads/{thread_id}/close",
+    "/api/support/threads/{thread_id}/messages",
+}
 
 
 def routes(items: list[Any], prefix: str = "") -> Iterator[tuple[str, APIRoute]]:
