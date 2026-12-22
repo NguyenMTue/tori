@@ -12,12 +12,14 @@ from uuid import uuid4
 
 import pytest
 from sqlalchemy import Engine, delete, func, select, update
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from tori.account_mail import (
     MailMessage,
     MailtrapSandbox,
     deliver_mail,
+    main,
     max_mail_attempts,
     parse_retry_after,
     queue_proof,
@@ -133,7 +135,7 @@ def retry_wait(engine: Engine, key: str) -> float:
     with Session(engine) as db:
         job = db.get(OutboxJob, key)
         assert job is not None
-        now = db.scalars(select(func.clock_timestamp())).one()
+        now: datetime = db.scalars(select(func.clock_timestamp())).one()
         return (job.next_run_at - now).total_seconds()
 
 
@@ -424,6 +426,84 @@ def test_mailtrap_missing_settings(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("MAILTRAP_SANDBOX_ID", raising=False)
     with pytest.raises(ValueError, match="MAILTRAP_API_TOKEN and MAILTRAP_SANDBOX_ID"):
         MailtrapSandbox.from_env()
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_refused_key_stops_the_worker_and_keeps_the_mail(
+    queued_mail: tuple[Engine, str, str],
+    sandbox: Sandbox,
+    monkeypatch: pytest.MonkeyPatch,
+    status: int,
+) -> None:
+    engine, key, recipient = queued_mail
+    adapter, statuses, requests = sandbox
+    monkeypatch.setattr(MailtrapSandbox, "from_env", lambda: adapter)
+    monkeypatch.setattr("tori.db.database_engine", lambda: engine)
+    monkeypatch.setattr("tori.account_mail.signal.signal", lambda *_: None)
+    # More restarts than attempts: a wrong key must never use up the mail.
+    for restart in range(1, max_mail_attempts + 2):
+        statuses.append(status)
+        with pytest.raises(SystemExit) as stopped:
+            main()
+        text = str(stopped.value.code)
+        assert str(status) in text and "MAILTRAP_API_TOKEN" in text
+        assert adapter.api_token not in text and recipient not in text
+        assert job_state(engine, key) == ("pending", restart)
+        assert len(requests) == restart
+    assert deliver_mail(engine, adapter)
+    assert job_state(engine, key)[0] == "done"
+
+
+def test_mail_worker_waits_out_database_errors(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    engine = engine_for("postgresql+psycopg://unused/unused")
+    outcomes: deque[Exception | bool] = deque(
+        [OperationalError("SELECT 'buyer@example.test'", {}, Exception()), True, False]
+    )
+    waits: list[float | None] = []
+
+    class Stop(Event):
+        def wait(self, timeout: float | None = None) -> bool:
+            waits.append(timeout)
+            if not outcomes:
+                self.set()
+            return self.is_set()
+
+    def deliver(*_: object) -> bool:
+        outcome = outcomes.popleft()
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    monkeypatch.setattr("tori.account_mail.deliver_mail", deliver)
+    run_mail_worker(engine, MailtrapSandbox("test-token", "123"), Stop())
+    assert waits == [5, 1]
+    assert "OperationalError" in caplog.text
+    assert "buyer@example.test" not in caplog.text
+
+
+def test_database_error_after_sending_keeps_the_lease(
+    queued_mail: tuple[Engine, str, str],
+    sandbox: Sandbox,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    engine, key, _ = queued_mail
+    adapter, _, requests = sandbox
+
+    def lost(*_: object) -> None:
+        raise OperationalError("UPDATE", {}, Exception())
+
+    with monkeypatch.context() as patch:
+        patch.setattr("tori.account_mail.record_send", lost)
+        with pytest.raises(OperationalError):
+            deliver_mail(engine, adapter)
+    with Session(engine) as db:
+        job = db.get(OutboxJob, key)
+        assert job is not None and job.status == "leased"
+        assert job.lease_until is not None
+    assert not deliver_mail(engine, adapter)
+    assert len(requests) == 1
 
 
 def test_mail_worker_stops_when_requested(monkeypatch: pytest.MonkeyPatch) -> None:

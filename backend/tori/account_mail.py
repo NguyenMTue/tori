@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import os
 import secrets
 import signal
@@ -11,11 +12,13 @@ from uuid import UUID, uuid4
 
 import httpx
 from sqlalchemy import Engine, func, or_, select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from tori.auth import token_hash
 from tori.models import MailProof, MailProofToken, Order, OutboxJob
 
+logger = logging.getLogger(__name__)
 mail_kind = "send_mail_proof"
 max_mail_attempts = 5
 mail_send_deadline = 15.0
@@ -54,6 +57,10 @@ class MailAdapter(Protocol):
 
 class MailRejected(Exception):
     pass
+
+
+class MailAccessDenied(Exception):
+    """Our key is wrong, so every mail would be refused."""
 
 
 class MailThrottled(Exception):
@@ -104,6 +111,11 @@ class MailtrapSandbox:
             raise OSError("Mailtrap request failed") from None
         finally:
             loop.close()
+        if status in (401, 403):
+            raise MailAccessDenied(
+                f"Mailtrap refused access ({status}). "
+                "Check MAILTRAP_API_TOKEN and MAILTRAP_SANDBOX_ID"
+            )
         if status == 429:
             raise MailThrottled(parse_retry_after(retry_after))
         if status >= 500:
@@ -204,10 +216,12 @@ def deliver_mail(engine: Engine, adapter: MailAdapter) -> bool:
     error: Exception | None = None
     try:
         adapter.send(message)
-    except (MailRejected, MailThrottled, OSError) as failure:
+    except (MailRejected, MailAccessDenied, MailThrottled, OSError) as failure:
         error = failure
     with Session(engine) as db, db.begin():
         record_send(db, key, generation, error)
+    if isinstance(error, MailAccessDenied):
+        raise error
     return True
 
 
@@ -236,7 +250,10 @@ def record_send(
         return
     now = db.scalars(select(func.clock_timestamp())).one()
     uncounted = uncounted_sends(job)
-    if isinstance(error, MailThrottled):
+    if isinstance(error, MailAccessDenied):
+        job.payload = {**job.payload, "uncounted_sends": uncounted + 1}
+        job.status = "pending"
+    elif isinstance(error, MailThrottled):
         job.next_run_at = now + (error.retry_after or backoff(uncounted))
         payload = {**job.payload, "uncounted_sends": uncounted + 1}
         if job.kind == mail_kind:
@@ -255,7 +272,14 @@ def record_send(
 
 def run_mail_worker(engine: Engine, adapter: MailAdapter, stop: Event) -> None:
     while not stop.is_set():
-        if not deliver_mail(engine, adapter):
+        try:
+            delivered = deliver_mail(engine, adapter)
+        except SQLAlchemyError as error:
+            # The error text can hold mail addresses, so log only its type.
+            logger.warning("Mail worker database error: %s", type(error).__name__)
+            stop.wait(5)
+            continue
+        if not delivered:
             stop.wait(1)
 
 
@@ -276,6 +300,8 @@ def main() -> None:
     engine = database_engine()
     try:
         run_mail_worker(engine, adapter, stop)
+    except MailAccessDenied as error:
+        raise SystemExit(str(error)) from None
     finally:
         engine.dispose()
 
