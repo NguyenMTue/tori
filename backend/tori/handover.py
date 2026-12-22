@@ -336,7 +336,7 @@ def append(
         return {"id": event.id}
 
 
-def owned_orders(user_id: UUID) -> Select[tuple[Order]]:
+def owned_orders(user_id: UUID) -> Select[Order]:
     return (
         select(Order)
         .outerjoin(OrderClaim)
