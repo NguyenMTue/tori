@@ -149,6 +149,8 @@ The API runs the exchange-rate task by default. This stack does not start the
 mail or payment worker and does not set the Stripe keys. Social sign-up that
 requires an email confirmation needs a separately running mail worker.
 
+mail or payment worker and does not set the Stripe keys.
+
 ## Withdrawn workshop fits
 
 Pause checkout and workshop fulfilment when upgrading a populated database to
