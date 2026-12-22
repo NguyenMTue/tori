@@ -135,6 +135,36 @@ function ProductEditor({ locale, role }: { locale: Locale; role: string }) {
   </>;
 }
 
+function AssistantSettings({ locale }: { locale: Locale }) {
+  const vi = locale === "vi";
+  const { data, error, setData } = useAdminData<{ enabled: boolean }>("/admin/assistant");
+  const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState(false);
+
+  async function toggle() {
+    if (!data || saving) return;
+    setSaving(true);
+    setFailed(false);
+    try {
+      setData(await request("/admin/assistant", { method: "PATCH", body: JSON.stringify({ enabled: !data.enabled }) }));
+    } catch {
+      setFailed(true);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return <section className="admin-panel">
+    <h1>{vi ? "Trợ lý AI" : "AI assistant"}</h1>
+    <p>{vi ? "Tắt AI sẽ dừng lượt mới. Bộ lọc xe và hỗ trợ của nhân viên vẫn hoạt động." : "Turning off AI blocks new AI turns. The bike filter and staff chat stay available."}</p>
+    {data && <button type="button" role="switch" aria-checked={data.enabled} disabled={saving} onClick={() => void toggle()}>
+      {vi ? "Cho phép trợ lý AI" : "Enable AI assistant"}
+    </button>}
+    {!data && !error && <p role="status">{vi ? "Đang tải…" : "Loading…"}</p>}
+    {(error || failed) && <p role="alert">{vi ? "Không thể lưu hoặc tải cài đặt." : "Could not load or save the setting."}</p>}
+  </section>;
+}
+
 export function Admin({ locale, dark, setDark }: { locale: Locale; dark: boolean; setDark: (dark: boolean) => void }) {
   const vi = locale === "vi";
   const [profile, setProfile] = useState<Profile | null>();
@@ -192,6 +222,7 @@ export function Admin({ locale, dark, setDark }: { locale: Locale; dark: boolean
         {allowed && <Link to="/admin/workshop-calendar">{vi ? "Lịch xưởng" : "Workshop calendar"}</Link>}
         {profile?.role === "admin" && <Link to="/admin/users">{vi ? "Người dùng" : "Users"}</Link>}
         {profile?.role === "admin" && <Link to="/admin/revenue">{vi ? "Doanh thu" : "Revenue"}</Link>}
+        {profile?.role === "admin" && <Link to="/admin/assistant">{vi ? "Trợ lý AI" : "AI assistant"}</Link>}
         {allowed && <Link to="/admin/products">{vi ? "Sản phẩm" : "Products"}</Link>}
         {allowed && <Link to="/admin/workshop/assessments">{vi ? "Lịch kiểm tra xe" : "Repair assessments"}</Link>}
         {allowed && <Link to="/admin/support">{vi ? "Hỗ trợ" : "Support"}</Link>}
@@ -222,6 +253,7 @@ export function Admin({ locale, dark, setDark }: { locale: Locale; dark: boolean
           <Route path="/admin/workshop-calendar" element={<StaffCalendar key="workshop" locale={locale} role={profile.role} mode="workshop" />} />
           <Route path="/admin/users" element={profile.role === "admin" ? <StaffUsers locale={locale} email={profile.email} /> : <h1>{vi ? "Bạn không có quyền truy cập" : "Access denied"}</h1>} />
           <Route path="/admin/revenue" element={profile.role === "admin" ? <StaffRevenue locale={locale} /> : <h1>{vi ? "Bạn không có quyền truy cập" : "Access denied"}</h1>} />
+          <Route path="/admin/assistant" element={profile.role === "admin" ? <AssistantSettings locale={locale} /> : <h1>{vi ? "Bạn không có quyền truy cập" : "Access denied"}</h1>} />
           <Route path="/admin/products" element={<ProductList locale={locale} />} />
           <Route path="/admin/products/:slug" element={<ProductEditor locale={locale} role={profile.role} />} />
           <Route path="/admin/workshop/assessments" element={<AssessmentDesk locale={locale} />} />

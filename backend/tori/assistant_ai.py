@@ -297,9 +297,11 @@ async def rounds(
             messages=messages,
             cache_control={"type": "ephemeral"},
             output_config={"effort": "low"},
-            tool_choice={
-                "type": "none" if turn.handover or round_index == ROUNDS - 1 else "auto"
-            },
+            tool_choice=(
+                {"type": "none"}
+                if turn.handover or round_index == ROUNDS - 1
+                else {"type": "auto"}
+            ),
         ) as stream:
             async for piece in stream.text_stream:
                 *sentences, buffer = _sentence.split(buffer + piece)

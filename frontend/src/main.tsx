@@ -201,6 +201,7 @@ function BikePage({ locale, currency }: Display) {
           <Link to={`/stores?${new URLSearchParams({ sku: variant.sku })}`}>{vi ? "Xem tồn kho theo cửa hàng" : "Check stock by store"}</Link>
         </>}
         <FitPrompt locale={locale}>{vi ? "Bạn cần giúp chọn cỡ xe?" : "Need help choosing a size?"}</FitPrompt>
+        <Link to="/assistant" state={{ product: { slug: bike.slug, name: bike.name } }}>{vi ? "Hỏi AI Tori về xe này" : "Ask Tori AI about this bike"}</Link>
       </div>
     </article>
     <ProductReviews key={slug} slug={slug} locale={locale} />

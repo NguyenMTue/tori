@@ -194,15 +194,15 @@ def search(db: Session, data: Search, locale: Language) -> list[Card]:
             query = query.where(haystack.contains(word, autoescape=True))
     return [
         Card(
-            slug=p.slug,
-            kind=p.kind,
-            category=p.category,
+            slug=product.slug,
+            kind=product.kind,
+            category=product.category,
             name=name,
-            poster_path=catalogue_poster(p),
+            poster_path=catalogue_poster(product),
             from_price_vnd=amount,
             available=stock,
         )
-        for p, name, amount, stock in db.execute(query)
+        for product, name, amount, stock in db.execute(query)
     ]
 
 

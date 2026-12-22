@@ -151,6 +151,7 @@ export function GearPage({ locale, currency }: Display) {
           <p role="status">{variant.available > 0 ? text.stock(variant.available) : text.soldOut}</p>
           {variant.purchasable && <AddToCart key={variant.sku} sku={variant.sku} locale={locale} loose />}
         </> : <p role="status">{text.noVariants}</p>}
+        <Link to="/assistant" state={{ product: { slug: product.slug, name: product.name } }}>{locale === "vi" ? "Hỏi AI Tori về sản phẩm này" : "Ask Tori AI about this product"}</Link>
       </div>
     </article>
   </>;
