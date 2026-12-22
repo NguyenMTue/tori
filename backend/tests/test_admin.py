@@ -425,8 +425,16 @@ def test_largest_photo_is_accepted_and_failed_commit_leaves_nothing(
             client.post(path, headers=headers, params=alt, content=png())
     assert not list(tmp_path.iterdir())
     assert client.get(path).json() == []
+    with product_photos.decoder:
+        busy = client.post(path, headers=headers, params=alt, content=png())
+    assert busy.status_code == 503
+    assert not list(tmp_path.iterdir())
     response = client.post(path, headers=headers, params=alt, content=png(4096, 4096))
     assert response.status_code == 201, response.text
+    with monkeypatch.context() as patch:
+        patch.setattr(product_photos, "max_uploads", 1)
+        full = client.post(path, headers=headers, params=alt, content=png())
+    assert full.status_code == 409
     stored = client.get(response.json()["url"])
     assert stored.headers["X-Content-Type-Options"] == "nosniff"
     start = stored.content.index(b"\xff\xc0")

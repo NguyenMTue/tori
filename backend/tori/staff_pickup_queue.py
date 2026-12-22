@@ -47,6 +47,8 @@ def pickup_queue(
     store_id: int, request: Request, response: Response, db: Database
 ) -> PickupQueue:
     response.headers["Cache-Control"] = "no-store"
+    with db.begin():
+        require_store(staff_user(request, db), store_id)
     expire_due(db.get_bind(), cash_only=True)
     with db.begin():
         require_store(staff_user(request, db), store_id)

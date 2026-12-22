@@ -21,6 +21,7 @@ from test_checkout import (
     staff_login,
 )
 
+from tori import staff_pickup_queue
 from tori.aftercare import reserve_refund
 from tori.auth import passwords
 from tori.db import database_engine
@@ -1385,6 +1386,14 @@ def test_pickup_queue_shows_cash_as_unpaid_until_paid_or_expired(
             slot = db.get(PickupSlot, appointment.slot_id)
             assert slot is not None
             slot.starts_at = database_time(db) - timedelta(hours=1)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            staff_pickup_queue, "expire_due", lambda *_, **__: pytest.fail("swept")
+        )
+        stranger = TestClient(app, base_url=origin)
+        response = stranger.get(f"/api/admin/pickup-queue/{stores[0]}")
+        assert response.status_code == 403
 
     with TestClient(app, base_url=origin) as staff:
         staff_login(staff, stores[0])

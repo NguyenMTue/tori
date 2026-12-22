@@ -35,6 +35,8 @@ router = APIRouter()
 write = [Depends(require_origin)]
 max_bytes = 8 * 1024 * 1024
 max_photos = 12
+# shortcut: retired photos keep their files and count here, delete them when a product hits this.
+max_uploads = 100
 # One decoder at a time: its memory ceiling is most of the API container's.
 decoder = Lock()
 Alt = Annotated[
@@ -124,7 +126,10 @@ def store_photo(
     try:
         with TemporaryDirectory(dir=root) as temporary:
             output = Path(temporary) / "photo.jpg"
-            with decoder:
+            # Never queue: a waiting request keeps its database connection.
+            if not decoder.acquire(blocking=False):
+                raise HTTPException(503, "Another photo is being processed")
+            try:
                 subprocess.run(
                     [
                         command,
@@ -153,9 +158,12 @@ def store_photo(
                     check=True,
                     timeout=20,
                 )
+            finally:
+                decoder.release()
             product = find_product(db, slug, lock=True)
             current = photos(db, product.id)
-            if len(current) >= max_photos:
+            uploaded = len(photos(db, product.id, include_retired=True))
+            if len(current) >= max_photos or uploaded >= max_uploads:
                 raise HTTPException(409, "Product gallery is full")
             position = current[-1].position + 1 if current else 0
             row = ProductPhoto(
