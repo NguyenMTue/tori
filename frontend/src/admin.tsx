@@ -1,4 +1,7 @@
 import { Support } from "./support";
+import { AdminJournalEditor } from "./admin-journal-editor";
+import { AdminJournalList } from "./admin-journal-list";
+import { AdminJournalPreview } from "./admin-journal-preview";
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { Link, Navigate, Route, Routes, useParams } from "react-router";
@@ -193,6 +196,7 @@ export function Admin({ locale, dark, setDark }: { locale: Locale; dark: boolean
         {profile?.role === "admin" && <Link to="/admin/users">{vi ? "Người dùng" : "Users"}</Link>}
         {profile?.role === "admin" && <Link to="/admin/revenue">{vi ? "Doanh thu" : "Revenue"}</Link>}
         {allowed && <Link to="/admin/products">{vi ? "Sản phẩm" : "Products"}</Link>}
+        {profile?.role === "admin" && <Link to="/admin/journal">{vi ? "Nhật ký" : "Journal"}</Link>}
         {allowed && <Link to="/admin/workshop/assessments">{vi ? "Lịch kiểm tra xe" : "Repair assessments"}</Link>}
         {allowed && <Link to="/admin/support">{vi ? "Hỗ trợ" : "Support"}</Link>}
         <Link to="/">{vi ? "Cửa hàng" : "View shop"} ↗</Link>
@@ -224,6 +228,9 @@ export function Admin({ locale, dark, setDark }: { locale: Locale; dark: boolean
           <Route path="/admin/revenue" element={profile.role === "admin" ? <StaffRevenue locale={locale} /> : <h1>{vi ? "Bạn không có quyền truy cập" : "Access denied"}</h1>} />
           <Route path="/admin/products" element={<ProductList locale={locale} />} />
           <Route path="/admin/products/:slug" element={<ProductEditor locale={locale} role={profile.role} />} />
+          {profile.role === "admin" && <Route path="/admin/journal" element={<AdminJournalList locale={locale} />} />}
+          {profile.role === "admin" && <Route path="/admin/journal/edit/:slug?" element={<AdminJournalEditor locale={locale} />} />}
+          {profile.role === "admin" && <Route path="/admin/journal/preview/:slug" element={<AdminJournalPreview locale={locale} />} />}
           <Route path="/admin/workshop/assessments" element={<AssessmentDesk locale={locale} />} />
           <Route path="/admin/support" element={<Support locale={locale} />} />
           <Route path="*" element={<Navigate to="/admin/products" replace />} />

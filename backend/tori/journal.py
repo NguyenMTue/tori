@@ -3,7 +3,7 @@ from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Response
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
@@ -34,6 +34,15 @@ class Copy(BaseModel):
     title: str = Field(default="", max_length=180)
     description: str = Field(default="", max_length=320)
     body: str = Field(default="", max_length=30_000)
+
+    @field_validator("title", "description", "body")
+    @classmethod
+    def valid_text(cls, value: str) -> str:
+        if "\x00" in value or any(
+            0xD800 <= ord(character) <= 0xDFFF for character in value
+        ):
+            raise ValueError("Invalid Unicode text")
+        return value
 
     def complete(self) -> bool:
         return bool(self.title and self.description and self.body)

@@ -17,6 +17,8 @@ import { Bikes, PartViewer } from "./handover";
 import { BirdControls } from "./bird-controls";
 import { BrandLink } from "./bird-mark";
 import { SiteFooter } from "./site-footer";
+import { JournalArticle } from "./journal-article";
+import { JournalList } from "./journal-list";
 import { Workshop, WorkshopBooking } from "./workshop";
 import { ShopMenu, entries, gearEntries } from "./shop-menu";
 import { GearCatalogue, GearPage } from "./gear";
@@ -359,12 +361,14 @@ function App() {
           <Route path="/orders/:orderId/result" element={<CustomerOrder locale={locale} result />} />
           <Route path="/orders/:orderId" element={<CustomerOrder locale={locale} />} />
           <Route path="/stores" element={<Stores locale={locale} />} />
+          <Route path="/journal" element={<JournalList locale={locale} />} />
+          <Route path="/journal/:slug" element={<JournalArticle locale={locale} />} />
           <Route path="/me/bikes" element={<Bikes locale={locale} />} />
           <Route path="/orders/:orderId/handover" element={<Bikes locale={locale} />} />
           <Route path="*" element={<h1>{copy.unknown}</h1>} />
         </Routes>
       </main>
-      <SiteFooter />
+      <SiteFooter locale={locale} />
     </>
   );
 }

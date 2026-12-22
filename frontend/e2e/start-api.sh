@@ -43,6 +43,7 @@ from tori.db import database_engine
 
 with database_engine().begin() as connection:
     connection.exec_driver_sql(Path("../frontend/e2e/checkout-fixture.sql").read_text())
+    connection.exec_driver_sql(Path("../frontend/e2e/journal-fixture.sql").read_text())
 PY
 uv run --locked python -m uvicorn local-api:app --app-dir ../frontend/e2e --host 127.0.0.1 --port "${TORI_E2E_API_PORT:-18080}" &
 api_pid=$!
