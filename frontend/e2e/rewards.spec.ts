@@ -31,6 +31,12 @@ test("an administrator turns rewards on, a customer spends and earns points", as
   // The launch terms are filled in, and stay off until this button is used.
   await expect(page.getByLabel("Số tiền đã trả để tích 1 điểm (đồng)")).toHaveValue("1000");
   await expect(page.getByLabel("Giảm tối đa mỗi đơn (đồng)")).toHaveValue("500000");
+  // A typo that would give everything back is refused.
+  await page.getByLabel("Số tiền đã trả để tích 1 điểm (đồng)").fill("10");
+  await page.getByRole("button", { name: "Bật điểm thưởng" }).click();
+  await expect(page.getByText("Chưa lưu: mức ưu đãi quá cao.")).toBeVisible();
+  await expect(page.getByText("Đang tắt", { exact: true })).toBeVisible();
+  await page.getByLabel("Số tiền đã trả để tích 1 điểm (đồng)").fill("1000");
   await page.getByLabel("Số ngày điểm có hạn").focus();
   await page.keyboard.press("Tab");
   await expect(page.getByRole("button", { name: "Bật điểm thưởng" })).toBeFocused();

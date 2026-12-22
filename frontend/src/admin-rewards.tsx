@@ -40,6 +40,8 @@ export function AdminRewards({ locale }: { locale: Locale }) {
     } catch (failure) {
       if (failure instanceof RequestError && failure.status === 409) {
         setMessage(vi ? "Quy tắc đã thay đổi. Hãy tải lại trang." : "The rule changed. Reload the page.");
+      } else if (failure instanceof RequestError && failure.status === 422) {
+        setMessage(vi ? "Chưa lưu: mức ưu đãi quá cao. Giảm tối đa 50% tiền hàng, và giá trị 1 điểm không quá 10% số tiền để tích 1 điểm." : "Not saved: these terms give back too much. The highest share is 50% of the goods, and a point may be worth at most 10% of the amount that earns it.");
       } else {
         setMessage(vi ? "Không thể lưu quy tắc." : "Could not save the rule.");
       }

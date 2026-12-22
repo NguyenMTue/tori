@@ -40,7 +40,7 @@ class RuleTerms(BaseModel):
     earn_vnd: int | None = Field(default=None, gt=0, le=max_integer)
     redeem_vnd: int | None = Field(default=None, gt=0, le=max_integer)
     min_points: int | None = Field(default=None, gt=0, le=max_integer)
-    max_percent: int | None = Field(default=None, gt=0, le=100)
+    max_percent: int | None = Field(default=None, gt=0, le=50)
     max_vnd: int | None = Field(default=None, gt=0, le=max_integer)
     expires_days: int | None = Field(default=None, gt=0, le=3650)
 
@@ -49,6 +49,8 @@ class RuleTerms(BaseModel):
         given = self.model_dump(exclude={"revision"}, exclude_none=True)
         if given and len(given) != 6:
             raise ValueError("Provide all terms to enable rewards, or none to disable")
+        if self.earn_vnd and self.redeem_vnd and self.redeem_vnd * 10 > self.earn_vnd:
+            raise ValueError("Points may give back at most 10 percent")
         return self
 
 

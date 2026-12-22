@@ -50,6 +50,7 @@ from tori.models import (
 from tori.orders import close_without_capture, decide_capture, expire_due, locked_order
 from tori.rates import database_time
 from tori.rewards import (
+    RuleTerms,
     balance,
     earned_points,
     reserve_rewards,
@@ -293,12 +294,15 @@ def test_only_an_administrator_publishes_complete_versioned_terms(
         assert admin.post(rules, json=full).status_code == 403
         for wrong in (
             {"revision": revision, "earn_vnd": 1_000},
-            {**full, "max_percent": 101},
+            {**full, "max_percent": 51},
+            {**full, "earn_vnd": 10},
+            {**full, "redeem_vnd": 101},
             {**full, "min_points": 0},
             {**full, "redeem_vnd": 0.5},
         ):
             assert admin.post(rules, headers=headers, json=wrong).status_code == 422
         assert audit_actions(mark) == set()
+        RuleTerms(revision=0, **{**terms, "redeem_vnd": 100, "max_percent": 50})
         # Two administrators save at once: one version wins.
         assert together(
             (admin, rules, "first", dict(full)), (admin, rules, "second", dict(full))
@@ -395,7 +399,7 @@ def test_card_order_earns_once_when_collected_under_its_own_terms(
 ) -> None:
     buyer, admin, sku, stores = shop
     order_id = card_order(buyer, sku, stores[0])
-    publish(admin, {**terms, "earn_vnd": 1, "expires_days": 1})
+    publish(admin, {**terms, "earn_vnd": 100, "expires_days": 1})
     capture(order_id)
     capture(order_id)
     settle_again(order_id)

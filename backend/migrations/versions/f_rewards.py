@@ -33,7 +33,8 @@ def upgrade() -> None:
         ),
         sa.CheckConstraint(
             "earn_vnd > 0 AND redeem_vnd > 0 AND min_points > 0 AND max_vnd > 0 "
-            "AND max_percent BETWEEN 1 AND 100 AND expires_days BETWEEN 1 AND 3650",
+            "AND max_percent BETWEEN 1 AND 50 AND expires_days BETWEEN 1 AND 3650 "
+            "AND redeem_vnd * 10 <= earn_vnd",
             name="terms",
         ),
     )
