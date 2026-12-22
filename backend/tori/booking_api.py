@@ -21,9 +21,11 @@ from tori.auth import client_address, count_attempt, rate_limit
 from tori.checkout import (
     CartRevision,
     conflict,
+    guest_cookie,
     issue_guest,
     lock_guest,
     lock_login_user,
+    set_guest_cookie,
 )
 from tori.db import Database
 from tori.fulfilment import (
@@ -358,6 +360,27 @@ def assessment_principals(db: Database, request: Request) -> list[UUID]:
     return principals
 
 
+def keep_guest_access(
+    db: Database,
+    request: Request,
+    response: Response,
+    booking: Booking,
+    principal: UUID,
+) -> None:
+    """The guest session is the only key to a guest's assessment, quote and approval."""
+    guest = lock_guest(request, db)
+    if (
+        guest is None
+        or guest.id != principal
+        or booking.state not in ("booked", "checked_in", "completed")
+    ):
+        return
+    now = database_time(db)
+    until = max(now, booking.ends_at) + timedelta(days=30)
+    guest.expires_at = max(guest.expires_at, until)
+    set_guest_cookie(response, request.cookies[guest_cookie], guest.expires_at - now)
+
+
 def count_assessment(db: Database, request: Request, now: datetime) -> None:
     """Counted in the booking's transaction, so only a booked assessment uses it up."""
     # Two stores offer eight a day: one address can never fill the calendar for good.
@@ -402,6 +425,8 @@ def create_assessment(
         if previous is not None:
             if previous.request_data != payload:
                 raise conflict("idempotency_conflict")
+            booking = db.get_one(Booking, previous.booking_id)
+            keep_guest_access(db, request, response, booking, previous.principal)
             return BookingDetail.model_validate(previous.response_data)
         service = db.get(Service, "repair-assessment", with_for_update={"read": True})
         if service is None or not service.assessment or service.price_vnd != 0:
@@ -463,6 +488,7 @@ def create_assessment(
                 response_data=detail.model_dump(mode="json"),
             )
         )
+        keep_guest_access(db, request, response, booking, principals[0])
         return detail
 
 
@@ -513,6 +539,9 @@ def get_booking(
         booking, _ = booking_access(
             db, booking_id, request, staff=False, allow_grant=True
         )
+        assessment = db.get(Assessment, booking_id)
+        if assessment is not None:
+            keep_guest_access(db, request, response, booking, assessment.principal)
         return booking_detail(db, booking)
 
 
@@ -799,6 +828,8 @@ def change_booking(
                     "recorded_at": now.isoformat(),
                 },
             ]
+            if not staff:
+                keep_guest_access(db, request, response, booking, assessment.principal)
         if actor is not None:
             audit_change(db, actor.id, "booking.action", subject_id=booking.id)
         return booking_detail(db, booking, refund_minor)

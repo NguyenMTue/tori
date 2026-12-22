@@ -304,6 +304,17 @@ def lock_guest(request: Request, db: Database) -> GuestSession | None:
     )
 
 
+def set_guest_cookie(response: Response, token: str, lifetime: timedelta) -> None:
+    response.set_cookie(
+        guest_cookie,
+        token,
+        max_age=int(lifetime.total_seconds()),
+        secure=True,
+        httponly=True,
+        samesite="lax",
+    )
+
+
 def issue_guest(
     response: Response, db: Database, *, request: Request | None = None
 ) -> GuestSession:
@@ -314,14 +325,7 @@ def issue_guest(
     )
     db.add(guest)
     db.flush()
-    response.set_cookie(
-        guest_cookie,
-        guest_token,
-        max_age=int(session_lifetime.total_seconds()),
-        secure=True,
-        httponly=True,
-        samesite="lax",
-    )
+    set_guest_cookie(response, guest_token, session_lifetime)
     if request is not None:
         request.cookies[guest_cookie] = guest_token
     return guest

@@ -10,9 +10,11 @@ from httpx2 import Response
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
+from tori.auth import token_hash
+from tori.checkout import guest_cookie
 from tori.db import database_engine
 from tori.main import app
-from tori.models import Booking, LoginLimit, WorkshopDay
+from tori.models import Booking, GuestSession, LoginLimit, WorkshopDay
 from tori.rates import database_time, local_time
 
 pytestmark = pytest.mark.skipif(
@@ -183,3 +185,50 @@ def test_staff_see_open_assessments_first_and_page_through_the_rest(
             for row in staff.get(f"{url}?view=completed").json()
         )
         assert staff.get(f"{url}?view=all").status_code == 422
+
+
+def guest_expiry(client: TestClient) -> datetime:
+    """When the session ends, which must also be when the browser drops the cookie."""
+    cookie = next(item for item in client.cookies.jar if item.name == guest_cookie)
+    assert cookie.value is not None and cookie.expires is not None
+    with Session(database_engine()) as db:
+        ends = db.scalars(
+            select(GuestSession.expires_at).where(
+                GuestSession.token_hash == token_hash(cookie.value)
+            )
+        ).one()
+    assert abs(ends.timestamp() - cookie.expires) < 60
+    return ends
+
+
+def test_guest_keeps_the_assessment_until_the_work_is_done(stores: list[int]) -> None:
+    day, later = open_days(stores[0], 2)
+    with visitor(uuid4().hex) as client:
+        booked = book(client, stores[0], at(day, 0)).json()
+        path = f"/api/bookings/{booked['id']}"
+        month = timedelta(days=30)
+        assert guest_expiry(client) >= datetime.fromisoformat(booked["ends_at"]) + month
+        moved = client.post(
+            f"{path}/reschedule", json={"revision": 1, "starts_at": at(later, 0)}
+        ).json()
+        ends = datetime.fromisoformat(moved["ends_at"])
+        assert guest_expiry(client) >= ends + month
+        with Session(database_engine()) as db, db.begin():
+            # The inspection is over, and the session is about to end.
+            booking = db.get_one(Booking, UUID(booked["id"]))
+            now = database_time(db)
+            booking.starts_at = now - timedelta(days=40, hours=1)
+            booking.ends_at = now - timedelta(days=40)
+            booking.state = "completed"
+            session = db.scalars(
+                select(GuestSession).where(
+                    GuestSession.token_hash == token_hash(client.cookies[guest_cookie])
+                )
+            ).one()
+            session.expires_at = now + timedelta(hours=1)
+        assert client.get(path).status_code == 200
+        kept = guest_expiry(client)
+        assert kept > now + timedelta(days=29)
+        with Session(database_engine()) as db, db.begin():
+            db.get_one(Booking, UUID(booked["id"])).state = "cancelled_by_shop"
+        assert "set-cookie" not in client.get(path).headers
