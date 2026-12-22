@@ -2,7 +2,6 @@ import { CheckoutElementsProvider, PaymentElement, useCheckoutElements } from "@
 import type { Stripe } from "@stripe/stripe-js";
 import { loadStripe } from "@stripe/stripe-js/pure";
 import { useRef, useState } from "react";
-import type { FormEvent } from "react";
 import type { Locale } from "./api";
 import { Button } from "./components/ui/button";
 import type { CardConfirmation } from "./payment-confirmation";
@@ -40,8 +39,7 @@ function CardForm({ locale, onSubmitted }: { locale: Locale; onSubmitted: () => 
   const [error, setError] = useState<string>();
   const submitting = useRef(false);
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  async function submit() {
     if (checkout.type !== "success" || !ready || !checkout.checkout.canConfirm || submitting.current) return;
     submitting.current = true;
     setBusy(true);
@@ -60,13 +58,13 @@ function CardForm({ locale, onSubmitted }: { locale: Locale; onSubmitted: () => 
 
   if (checkout.type === "error") return <p role="alert">{text.unavailable}</p>;
   if (checkout.type !== "success") return <p role="status">{text.loading}</p>;
-  return <form onSubmit={(event) => void submit(event)}>
+  return <div>
     <PaymentElement onReady={() => setReady(true)} onLoadError={() => setError(text.unavailable)} />
     {error && <p role="alert">{error}</p>}
-    <Button type="submit" disabled={!ready || !checkout.checkout.canConfirm || busy}>
+    <Button type="button" disabled={!ready || !checkout.checkout.canConfirm || busy} onClick={() => void submit()}>
       {busy ? text.paying : text.pay(checkout.checkout.total.total.amount)}
     </Button>
-  </form>;
+  </div>;
 }
 
 export const cardConfirmation: CardConfirmation | undefined = typeof key === "string" && /^pk_test_.+/.test(key)
