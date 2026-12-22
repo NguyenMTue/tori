@@ -435,7 +435,7 @@ def test_late_guest_answer_never_reaches_the_next_person(
         TestClient(app, base_url=origin) as late,
     ):
         # The late turn holds only the guest cookie of the same browser.
-        late.cookies.set(guest_cookie, guest, domain="testserver.local", path="/")
+        late.cookies.set(guest_cookie, guest)
         use_server(monkeypatch, SlowServer([["Câu trả lời riêng tư."]]))
         slow = pool.submit(ask, late, "Câu hỏi riêng tư", product_ids=[sku])
         try:
@@ -448,9 +448,10 @@ def test_late_guest_answer_never_reaches_the_next_person(
         finally:
             release.set()
         assert of(slow.result(timeout=9), "done")[0]["mode"] == "model"
+        assert late.cookies.get(guest_cookie) == guest
     assert spend() - before == 250_000
     if not sign_out:
-        client.post("/api/logout", headers=headers)
+        client.cookies.delete(session_cookie)  # The sign-in ended by its time limit.
     assert client.cookies.get(guest_cookie) == guest
     server = Server([["Chào bạn."]])
     use_server(monkeypatch, server)
@@ -535,8 +536,8 @@ def test_only_the_session_that_got_an_answer_rates_it(
         stale = client.cookies.get(session_cookie)
         client.post("/api/logout", headers=headers)
         assert rate(client, signed_in) == rate(client, as_guest) == 404
-        assert stale is not None
-        client.cookies.set(session_cookie, stale, domain="testserver.local", path="/")
+        assert stale is not None and client.cookies.get(session_cookie) is None
+        client.cookies.set(session_cookie, stale)
         assert rate(client, signed_in) == 404
 
 
