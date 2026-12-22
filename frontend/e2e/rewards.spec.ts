@@ -116,7 +116,7 @@ test("an administrator turns rewards on, a customer spends and earns points", as
     await page.goto("/account");
     const earned = Math.floor(quote.total_minor / 1000);
     await expect(page.getByText(`Balance: ${(20_000 - most).toLocaleString("en-US")}`)).toBeVisible();
-    await expect(page.getByText(`${earned.toLocaleString("en-US")} points waiting, usable from`)).toBeVisible();
+    await expect(page.getByText(new RegExp(`^${earned.toLocaleString("en-US")} points waiting, usable from`))).toBeVisible();
     await expect(page.getByText(`Used on an order: −${most.toLocaleString("en-US")}`)).toBeVisible();
     await check(page, "rewards-account-en", size);
     await customer.close();
