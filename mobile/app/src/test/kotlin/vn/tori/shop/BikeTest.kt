@@ -20,12 +20,14 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import vn.tori.shop.data.Photo
 import vn.tori.shop.data.Question
 import vn.tori.shop.data.allSpecs
 import vn.tori.shop.data.api.BikeDetail
 import vn.tori.shop.data.api.Load
 import vn.tori.shop.data.api.LoadError
 import vn.tori.shop.data.api.Media
+import vn.tori.shop.data.api.PublicPhoto
 import vn.tori.shop.data.api.Variant
 import vn.tori.shop.data.api.data
 import vn.tori.shop.data.api.toriApi
@@ -70,7 +72,7 @@ class BikeTest {
         Variant("$finish-$size", mapOf("finish" to finish, "size" to size), media, 1, null, available > 0, available)
 
     private fun bike(vararg variants: Variant, provenance: JsonObject = json("{}")) =
-        BikeDetail("a", "A", "city", "", false, provenance, json("{}"), null, variants.toList())
+        BikeDetail("a", "A", "city", "City", "", false, provenance, emptyList(), json("{}"), null, variants.toList())
 
     @Test
     fun `colour is asked first and size last`() {
@@ -91,6 +93,8 @@ class BikeTest {
         assertEquals(listOf("/photos/b.webp", "/photos/a.webp"), photos(bike, blue).map { it.url })
         val own = variant("Red", "M", 1, Media("/pilot/city.webp", listOf("/pilot/city-side.webp")))
         assertEquals(listOf("/pilot/city.webp", "/pilot/city-side.webp"), photos(bike, own).map { it.url })
+        val staff = bike.copy(photos = listOf(PublicPhoto("/api/photos/1", "Front")))
+        assertEquals(listOf(Photo("/api/photos/1", null, "Front")), photos(staff, own))
     }
 
     @Test
@@ -129,7 +133,7 @@ class BikeTest {
     fun `a colour without the chosen size says which size it took, and the choice survives a reload`() {
         fun variant(finish: String, size: String) =
             """{"sku":"$finish-$size","options":{"finish":"$finish","size":"$size"},"media":null,"price_vnd":1,"price_usd_minor":null,"purchasable":true,"available":1}"""
-        answers["/api/bikes/a?locale=vi"] = """{"slug":"a","name":"A","category":"city","description":"","demo":false,"provenance":{},"specs":{},
+        answers["/api/bikes/a?locale=vi"] = """{"slug":"a","name":"A","category":"city","category_name":"City","photos":[],"description":"","demo":false,"provenance":{},"specs":{},
             "usd_rate":null,"variants":[${variant("Red", "S")},${variant("Red", "M")},${variant("Blue", "M")}]}"""
         val model = BikeViewModel(api, "a").apply { show("vi") }
         assertEquals("Red-S", model.settled().variant!!.sku)

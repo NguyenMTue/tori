@@ -61,7 +61,6 @@ import vn.tori.shop.data.photos
 import vn.tori.shop.data.questionName
 import vn.tori.shop.data.questions
 import vn.tori.shop.data.sizeName
-import vn.tori.shop.feature.catalogue.categoryName
 import vn.tori.shop.ui.common.BackButton
 import vn.tori.shop.ui.common.Centred
 import vn.tori.shop.ui.common.Choice
@@ -116,8 +115,7 @@ private fun Head(bike: BikeDetail, state: BikeState, onChoose: (String, String) 
         val model = variant?.media?.glbPath
         if (model != null) OutlinedButton({ onOpen3d(model) }) { Text(stringResource(R.string.bike_view_3d)) }
         Column {
-            val category = categoryName(bike.category)
-            Soft(if (bike.demo) "$category · ${stringResource(R.string.demo)}" else category)
+            Soft(if (bike.demo) "${bike.categoryName} · ${stringResource(R.string.demo)}" else bike.categoryName)
             Text(bike.name, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineMedium)
         }
         questions(bike.variants).filter { it.key != "size" }.forEach { question ->
@@ -148,7 +146,7 @@ private fun Photos(photos: List<Photo>, name: String) {
     // The makers' photos have a white ground, in the dark theme too.
     HorizontalPager(pager, Modifier.fillMaxWidth().aspectRatio(4f / 3f).background(Color.White)) { page ->
         photos.getOrNull(page)?.let {
-            ShopImage(it.url, stringResource(R.string.photo_of, page + 1, photos.size, name), Modifier.fillMaxSize())
+            ShopImage(it.url, stringResource(R.string.photo_of, page + 1, photos.size, it.alt ?: name), Modifier.fillMaxSize())
         }
     }
     if (photos.size > 1) {

@@ -53,6 +53,7 @@ data class BikeCard(
     val slug: String,
     val name: String,
     val category: String,
+    @SerialName("category_name") val categoryName: String,
     @SerialName("poster_path") val posterPath: String?,
     @SerialName("from_price_vnd") val fromPriceVnd: Long?,
     @SerialName("from_price_usd_minor") val fromPriceUsdMinor: Long?,
@@ -68,13 +69,19 @@ data class BikeDetail(
     val slug: String,
     val name: String,
     val category: String,
+    @SerialName("category_name") val categoryName: String,
     val description: String,
     val demo: Boolean,
     val provenance: JsonObject,
+    val photos: List<PublicPhoto>,
     val specs: JsonObject,
     @SerialName("usd_rate") val usdRate: UsdRate?,
     val variants: List<Variant>,
 )
+
+/** A photo the shop's staff added; [alt] says what it shows. */
+@Serializable
+data class PublicPhoto(val url: String, val alt: String)
 
 @Serializable
 data class Variant(

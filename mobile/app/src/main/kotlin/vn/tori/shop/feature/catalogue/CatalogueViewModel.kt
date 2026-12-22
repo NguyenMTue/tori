@@ -42,7 +42,9 @@ data class CatalogueState(
     val all: List<BikeCard> = emptyList(),
     val stores: List<Store> = emptyList(),
 ) {
-    val categories get() = categoryOrder.filter { key -> all.any { it.category == key } }
+    /** The types that have a bike, as key and name; types the shop added itself come last. */
+    val categories get() = all.associate { it.category to it.categoryName }.toList()
+        .sortedBy { (key) -> categoryOrder.indexOf(key).takeIf { it >= 0 } ?: categoryOrder.size }
 
     fun sizeFilters(vi: Boolean): List<SizeFilter> =
         filterSizes(all.filter { filters.category == null || it.category == filters.category }.flatMap { it.sizes.orEmpty() }, vi)

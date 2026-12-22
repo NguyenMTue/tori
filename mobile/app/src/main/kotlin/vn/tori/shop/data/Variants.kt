@@ -49,10 +49,11 @@ fun questionName(question: Question, vi: Boolean) = when {
     else -> question.key
 }
 
-data class Photo(val url: String, val colour: String?)
+data class Photo(val url: String, val colour: String?, val alt: String? = null)
 
-/** The reviewed photos of this colour, or else the catalogue's with the chosen colour first. */
+/** The staff's own photos, else the reviewed ones of this colour, else the catalogue's with the chosen colour first. */
 fun photos(bike: BikeDetail, variant: Variant?): List<Photo> {
+    if (bike.photos.isNotEmpty()) return bike.photos.map { Photo(it.url, null, it.alt) }
     variant?.media?.let { media -> return (listOf(media.posterPath) + media.anglePaths).map { Photo(it, null) } }
     val finish = variant?.options?.get("finish")
     return cataloguePhotos(bike).sortedBy { it.colour == null || it.colour != finish }.distinctBy { it.url }

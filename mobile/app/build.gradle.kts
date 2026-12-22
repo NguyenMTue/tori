@@ -30,6 +30,11 @@ android {
     buildTypes {
         // The web origin serves both /api and the pictures. `adb reverse` makes localhost this computer, see README.
         debug { buildConfigField("String", "ORIGIN", "\"${providers.gradleProperty("tori.origin").getOrElse("http://localhost:5173")}\"") }
+        // For testers' phones: the live shop, signed with the debug key and with the testers' 3D menu.
+        create("beta") {
+            initWith(getByName("debug"))
+            buildConfigField("String", "ORIGIN", "\"${providers.gradleProperty("tori.origin").getOrElse("https://18-142-200-120.sslip.io")}\"")
+        }
         release { buildConfigField("String", "ORIGIN", "\"${providers.gradleProperty("tori.origin").getOrElse("https://tori.invalid")}\"") }
     }
 

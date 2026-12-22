@@ -112,13 +112,12 @@ fun CatalogueScreen(
 
 /** The four pilot models on the shop's site. No product uses them, so only testers see this menu. */
 @Composable
-private fun Samples(onOpen: (model: String, name: String) -> Unit) {
+private fun Samples(categories: List<Pair<String, String>>, onOpen: (model: String, name: String) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
         TextButton({ open = true }) { Text(stringResource(R.string.bike_3d_sample)) }
         DropdownMenu(open, { open = false }) {
-            listOf("city", "road", "gravel", "mtb").forEach { key ->
-                val name = categoryName(key)
+            categories.filter { (key) -> key in setOf("city", "road", "gravel", "mtb") }.forEach { (key, name) ->
                 DropdownMenuItem({ Text(name) }, { open = false; onOpen("/pilot/$key.glb", name) })
             }
         }
@@ -144,8 +143,8 @@ private fun FilterBar(
             // A size of another type would only give an empty list, so it goes with the type.
             fun pick(category: String?) = onFilter(filters.copy(category = category, sizes = emptyList()))
             Choice(stringResource(R.string.all), filters.category == null, { pick(null) })
-            state.categories.forEach { key ->
-                Choice(categoryName(key), filters.category == key, { pick(key.takeIf { it != filters.category }) })
+            state.categories.forEach { (key, name) ->
+                Choice(name, filters.category == key, { pick(key.takeIf { it != filters.category }) })
             }
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
@@ -161,11 +160,11 @@ private fun FilterBar(
                 else -> if (filters.swapped) stringResource(R.string.price_swapped) else ""
             }
             Text(status, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-            onOpen3dSample?.let { Samples(it) }
+            onOpen3dSample?.let { Samples(state.categories, it) }
         }
         if (filters.count > 0) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                filters.category?.let { Active(categoryName(it)) { onFilter(filters.copy(category = null, sizes = emptyList())) } }
+                state.categories.find { it.first == filters.category }?.let { (_, name) -> Active(name) { onFilter(filters.copy(category = null, sizes = emptyList())) } }
                 if (filters.sizes.isNotEmpty()) {
                     val label = state.sizeFilters(vi).find { it.values == filters.sizes }?.label ?: filters.sizes.first()
                     Active("${stringResource(R.string.size)} $label") { onFilter(filters.copy(sizes = emptyList())) }
@@ -204,7 +203,7 @@ private fun BikeTile(bike: BikeCard, store: Store?, onClick: () -> Unit) {
             bike.posterPath?.let { ShopImage(it, description = null, Modifier.fillMaxSize()) }
         }
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Small(categoryName(bike.category))
+            Small(bike.categoryName)
             Text(bike.name, style = MaterialTheme.typography.titleMedium)
             Text(priceText(bike.fromPriceVnd, bike.fromPriceUsdMinor, bike.priceConverted), style = MaterialTheme.typography.labelLarge)
             if (!bike.sizes.isNullOrEmpty()) Small(sizeRange(bike.sizes, vi))

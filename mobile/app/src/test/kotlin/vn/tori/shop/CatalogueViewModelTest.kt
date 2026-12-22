@@ -56,7 +56,7 @@ class CatalogueViewModelTest {
     private fun list(vararg bikes: String) = reply(bikes.joinToString(",", "[", "]"))
 
     private fun bike(slug: String, category: String = "city", extra: String = "") =
-        """{"kind":"bike","slug":"$slug","category":"$category","name":"Xe $slug","demo":false,"revision":1,"poster_path":null,
+        """{"kind":"bike","slug":"$slug","category":"$category","category_name":"Loại $category","name":"Xe $slug","demo":false,"revision":1,"poster_path":null,
             "from_price_vnd":12500000,"from_price_usd_minor":null,"usd_rate":null,"available":2$extra}"""
 
     private fun model() = CatalogueViewModel(toriApi(server.url("/").toString()))
@@ -131,9 +131,10 @@ class CatalogueViewModelTest {
 
     @Test
     fun `size and store filters appear only with a server that knows them`() {
-        answer = { list(bike("a"), bike("k", "kids")) }
+        answer = { list(bike("n", "tandem"), bike("a"), bike("k", "kids")) }
         val old = model().apply { show("vi") }.settled { it.stores.isNotEmpty() }
-        assertEquals(listOf("kids", "city"), old.categories)
+        assertEquals(listOf("kids", "city", "tandem"), old.categories.map { it.first })
+        assertEquals("Loại kids", old.categories.first().second)
         assertTrue(old.sizeFilters(true).isEmpty() && old.storeFilters.isEmpty())
 
         answer = { list(bike("a", extra = ""","sizes":["M","Small"],"price_converted":true""")) }

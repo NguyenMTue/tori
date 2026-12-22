@@ -26,13 +26,6 @@
     <string name="stock_at">%1$s tại %2$s</string>
     <string name="bikes_none_match">Không có sản phẩm phù hợp.</string>
     <string name="bikes_show">Xem xe</string>
-    <string name="category_road">Đường trường</string>
-    <string name="category_city">Thành phố</string>
-    <string name="category_mtb">Địa hình</string>
-    <string name="category_gravel">Đường sỏi</string>
-    <string name="category_ebike">Xe điện</string>
-    <string name="category_kids">Trẻ em</string>
-    <string name="category_folding">Xe gấp</string>
     <string name="error_offline">Không có kết nối. Kiểm tra mạng rồi thử lại.</string>
     <string name="error_server">Cửa hàng chưa phản hồi. Thử lại sau giây lát.</string>
     <string name="error_busy">Quá nhiều yêu cầu. Đợi một phút rồi thử lại.</string>

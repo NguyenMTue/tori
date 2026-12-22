@@ -27,13 +27,6 @@
     <string name="stock_at">%1$s in %2$s</string>
     <string name="bikes_none_match">No matching products.</string>
     <string name="bikes_show">Show bikes</string>
-    <string name="category_road">Road</string>
-    <string name="category_city">City</string>
-    <string name="category_mtb">Trail</string>
-    <string name="category_gravel">Gravel</string>
-    <string name="category_ebike">E-bike</string>
-    <string name="category_kids">Kids</string>
-    <string name="category_folding">Folding</string>
     <string name="error_offline">No connection. Check your network and try again.</string>
     <string name="error_server">The shop could not answer. Try again in a moment.</string>
     <string name="error_busy">Too many requests. Wait a minute, then try again.</string>

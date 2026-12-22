@@ -7,6 +7,8 @@ Kotlin and Jetpack Compose. Needs the Android SDK (platform 37.2) and JDK 17 or 
 A debug build talks to `http://localhost:5173`. Start the backend and `pnpm dev` on the computer, connect the phone or
 emulator, and run `adb reverse tcp:5173 tcp:5173`. For another address add `-Ptori.origin=https://...`; a release build needs it.
 
+`./gradlew assembleBeta` makes the APK for testers' phones. It talks to the live shop, `https://18-142-200-120.sslip.io`.
+
 ## AR on an emulator
 
 AR needs a real ARCore phone or exactly this set-up (checked on 22 December 2026):
