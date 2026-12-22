@@ -9,8 +9,9 @@ from fastapi.testclient import TestClient
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from tori.auth import VerifiedIdentity, login_provider, passwords
+from tori.auth import login_provider, passwords
 from tori.db import database_engine
+from tori.login_providers import ProviderError, VerifiedIdentity
 from tori.main import app
 from tori.models import User
 
@@ -141,9 +142,11 @@ def test_oauth_state_verified_email_and_linking(
         def exchange(self, code: str, verifier: str) -> VerifiedIdentity:
             assert verifier == self.verifier
             if code == "missing":
-                return VerifiedIdentity("unverified", None, False)
+                return VerifiedIdentity("unverified", f"new-{email}", False)
             if code == "existing":
                 return VerifiedIdentity("collision", email, True)
+            if code == "down":
+                raise ProviderError("provider_unavailable")
             assert code == "new"
             return VerifiedIdentity("fake-subject", f"new-{email}", True)
 
@@ -151,31 +154,44 @@ def test_oauth_state_verified_email_and_linking(
     app.dependency_overrides[login_provider] = lambda: adapter
     path = f"/api/auth/{provider}"
     assert client.get(f"{path}/start", follow_redirects=False).status_code == 303
-    assert (
-        client.get(
-            f"{path}/callback", params={"state": "wrong", "code": "new"}
-        ).status_code
-        == 400
+    wrong = client.get(
+        f"{path}/callback",
+        params={"state": "wrong", "code": "new"},
+        follow_redirects=False,
     )
-    assert (
-        client.get(f"{path}/callback", params={"state": adapter.state}).status_code
-        == 400
+    assert wrong.status_code == 303
+    assert wrong.headers["location"] == "/account/login?oauth_error=invalid_state"
+    cases = (
+        ({"error": "access_denied", "error_description": "do not reflect"}, "declined"),
+        ({"code": "missing"}, "email_unverified"),
+        ({"code": "existing"}, "email_in_use"),
+        ({"code": "down"}, "provider_unavailable"),
     )
-    for code, status in [("missing", 400), ("existing", 409), ("new", 303)]:
-        assert (
-            client.get(
-                f"{path}/callback",
-                params={"state": adapter.state, "code": code},
-                follow_redirects=False,
-            ).status_code
-            == status
-        )
-    assert client.get("/api/me").json() == {"email": f"new-{email}", "role": "customer"}
-    assert (
-        client.get(
+    for params, error in cases:
+        assert client.get(f"{path}/start", follow_redirects=False).status_code == 303
+        response = client.get(
             f"{path}/callback",
-            params={"state": adapter.state, "code": "new"},
+            params={"state": adapter.state, **params},
             follow_redirects=False,
-        ).status_code
-        == 400
+        )
+        assert response.status_code == 303
+        assert response.headers["location"] == f"/account/login?oauth_error={error}"
+        assert response.headers["cache-control"] == "no-store"
+        assert response.headers["referrer-policy"] == "no-referrer"
+        assert client.cookies.get(f"__Host-tori-{provider}") is None
+        assert client.get("/api/me").status_code == 401
+    assert client.get(f"{path}/start", follow_redirects=False).status_code == 303
+    success = client.get(
+        f"{path}/callback",
+        params={"state": adapter.state, "code": "new"},
+        follow_redirects=False,
     )
+    assert success.status_code == 303
+    assert success.headers["location"] == "/"
+    assert client.get("/api/me").json() == {"email": f"new-{email}", "role": "customer"}
+    replay = client.get(
+        f"{path}/callback",
+        params={"state": adapter.state, "code": "new"},
+        follow_redirects=False,
+    )
+    assert replay.headers["location"] == "/account/login?oauth_error=invalid_state"

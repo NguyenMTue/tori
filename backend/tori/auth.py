@@ -1,11 +1,10 @@
 import hashlib
 import os
 import secrets
-from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Annotated, Literal, Protocol
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
 from pwdlib import PasswordHash
 from pydantic import BaseModel, Field
@@ -14,6 +13,14 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from tori.db import Database
+from tori.login_providers import (
+    FacebookLogin,
+    GoogleLogin,
+    LoginProvider,
+    ProviderError,
+    ProviderErrorCode,
+    ProviderName,
+)
 from tori.models import CartProposal, GuestSession, Identity, LoginLimit, User
 from tori.models import Session as LoginSession
 
@@ -22,24 +29,36 @@ passwords = PasswordHash.recommended()
 dummy_hash = passwords.hash(secrets.token_urlsafe())
 session_cookie = "__Host-tori"
 session_lifetime = timedelta(days=7)
-ProviderName = Literal["google", "facebook"]
+LoginErrorCode = (
+    ProviderErrorCode
+    | Literal[
+        "invalid_state",
+        "declined",
+        "rate_limited",
+        "email_unverified",
+        "email_in_use",
+        "identity_in_use",
+        "account_unavailable",
+    ]
+)
 
 
-@dataclass(frozen=True)
-class VerifiedIdentity:
-    subject: str
-    email: str | None
-    email_verified: bool
-
-
-class LoginProvider(Protocol):
-    def authorization_url(self, state: str, verifier: str) -> str: ...
-
-    def exchange(self, code: str, verifier: str) -> VerifiedIdentity: ...
-
-
-def login_provider(provider: ProviderName) -> LoginProvider:
-    raise HTTPException(503, f"{provider} login is unavailable")
+def login_provider(provider: ProviderName) -> LoginProvider | None:
+    origin = os.environ.get("APP_ORIGIN", "http://localhost:5173").rstrip("/")
+    callback = f"{origin}/api/auth/{provider}/callback"
+    if provider == "google":
+        client_id = os.environ.get("GOOGLE_CLIENT_ID", "").strip()
+        client_secret = os.environ.get("GOOGLE_CLIENT_SECRET", "").strip()
+        return (
+            GoogleLogin(client_id, client_secret, callback)
+            if client_id and client_secret
+            else None
+        )
+    app_id = os.environ.get("FACEBOOK_APP_ID", "").strip()
+    app_secret = os.environ.get("FACEBOOK_APP_SECRET", "").strip()
+    return (
+        FacebookLogin(app_id, app_secret, callback) if app_id and app_secret else None
+    )
 
 
 class Credentials(BaseModel):
@@ -184,13 +203,32 @@ def logout(request: Request, db: Database) -> Response:
     return response
 
 
+oauth_headers = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
+
+
+def oauth_error(
+    code: LoginErrorCode, cookie_name: str | None = None
+) -> RedirectResponse:
+    response = RedirectResponse(
+        f"/account/login?oauth_error={code}", status_code=303, headers=oauth_headers
+    )
+    if cookie_name is not None:
+        response.delete_cookie(cookie_name, secure=True, httponly=True, samesite="lax")
+    return response
+
+
 @router.get("/auth/{provider}/start")
 def oauth_start(
-    provider: ProviderName, adapter: Annotated[LoginProvider, Depends(login_provider)]
+    provider: ProviderName,
+    adapter: Annotated[LoginProvider | None, Depends(login_provider)],
 ) -> RedirectResponse:
+    if adapter is None:
+        return oauth_error("provider_unavailable")
     state, verifier = secrets.token_urlsafe(32), secrets.token_urlsafe(48)
     response = RedirectResponse(
-        adapter.authorization_url(state, verifier), status_code=303
+        adapter.authorization_url(state, verifier),
+        status_code=303,
+        headers=oauth_headers,
     )
     response.set_cookie(
         f"__Host-tori-{provider}",
@@ -208,22 +246,39 @@ def oauth_callback(
     provider: ProviderName,
     request: Request,
     db: Database,
-    adapter: Annotated[LoginProvider, Depends(login_provider)],
-    state: Annotated[str | None, Query(max_length=128)] = None,
-    code: Annotated[str | None, Query(max_length=4096)] = None,
+    adapter: Annotated[LoginProvider | None, Depends(login_provider)],
+    state: str | None = None,
+    code: str | None = None,
+    error: str | None = None,
 ) -> RedirectResponse:
     cookie_name = f"__Host-tori-{provider}"
     expected, _, verifier = request.cookies.get(cookie_name, "").partition(".")
     if (
         not verifier
         or not state
+        or len(state) > 128
         or not secrets.compare_digest(expected.encode(), state.encode())
     ):
-        raise HTTPException(400, "Invalid provider state")
-    if not code:
-        raise HTTPException(400, "Provider authorization was declined")
-    rate_limit(db, request)
-    identity = adapter.exchange(code, verifier)
+        return oauth_error("invalid_state")
+    if error == "access_denied" or (not error and not code):
+        return oauth_error("declined", cookie_name)
+    if error or not code or len(code) > 4096:
+        return oauth_error("provider_error", cookie_name)
+    if adapter is None:
+        return oauth_error("provider_unavailable", cookie_name)
+    try:
+        rate_limit(db, request)
+    except HTTPException as exc:
+        if exc.status_code != 429:
+            raise
+        return oauth_error("rate_limited", cookie_name)
+    try:
+        identity = adapter.exchange(code, verifier)
+    except ProviderError as exc:
+        return oauth_error(exc.code, cookie_name)
+    email = (identity.email or "").strip().lower()
+    if provider == "google" and not (identity.email_verified and email):
+        return oauth_error("email_unverified", cookie_name)
     user = db.scalar(
         select(User)
         .join(Identity)
@@ -231,9 +286,8 @@ def oauth_callback(
         .with_for_update(of=User)
     )
     if user is None:
-        email = (identity.email or "").strip().lower()
         if not identity.email_verified or not email:
-            raise HTTPException(400, "Verified provider email required")
+            return oauth_error("email_unverified", cookie_name)
         user_id = db.scalar(
             insert(User)
             .values(email=email, email_verified_at=func.now())
@@ -241,7 +295,7 @@ def oauth_callback(
             .returning(User.id)
         )
         if user_id is None:
-            raise HTTPException(409, "Sign in to your existing account first")
+            return oauth_error("email_in_use", cookie_name)
         user = db.get(User, user_id)
         assert user is not None
         linked = db.scalar(
@@ -251,10 +305,11 @@ def oauth_callback(
             .returning(Identity.user_id)
         )
         if linked is None:
-            raise HTTPException(409, "Provider identity already registered")
+            db.rollback()
+            return oauth_error("identity_in_use", cookie_name)
     if not user.active:
-        raise HTTPException(401, "Sign-in required")
-    response = RedirectResponse("/", status_code=303)
+        return oauth_error("account_unavailable", cookie_name)
+    response = RedirectResponse("/", status_code=303, headers=oauth_headers)
     response.delete_cookie(cookie_name, secure=True, httponly=True, samesite="lax")
     issue_session(db, request, response, user)
     return response
