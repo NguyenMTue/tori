@@ -22,6 +22,8 @@ main:has(> .wheel-top) > :not(.wheel-top), .cart-page > :not(.wheel-top) {
   .wheel-items button:hover img { translate: 0 -.35rem; }
 }
 .wheel-text.on-wheel { position: relative; display: grid; justify-items: center; gap: .5rem; max-width: 44rem; margin-inline: auto; padding: calc(var(--band) + 1.2rem) var(--edge) 1.6rem; background: none; text-align: center; }
+/* Room for the outermost labels and their focus ring. */
+@media (min-width: 761px) { .wheel-items[role="group"] ~ .wheel-text.on-wheel { padding-bottom: 3.2rem; } }
 .wheel-text :is(h1, p) { margin: 0; }
 .wheel-text h1 { font-size: clamp(2rem, 5vw, 4.4rem); }
 .wheel-text p { color: var(--on-wheel-soft); }

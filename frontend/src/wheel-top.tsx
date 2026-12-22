@@ -21,7 +21,8 @@ export function WheelTop({ items, label, children }: { items: WheelItem[]; label
   // A bike takes a whole place on the wheel, anything else half of one.
   const places = shown.map(({ cutout }) => buttons || bikeCutout(cutout) ? 1 : .55);
   const total = places.reduce((sum, place) => sum + place, 0);
-  const size = buttons && phone ? 128 : Math.min(phone ? 190 : 300, width * (buttons ? .97 : .84) / Math.max(1, total));
+  // On a very wide screen the products stay together, or the outer names would sink below the edge.
+  const size = buttons && phone ? 128 : Math.min(phone ? 190 : 300, Math.min(width, 1440) * (buttons ? .97 : .84) / Math.max(1, total));
   const crest = Math.max(phone ? 118 : 150, Math.min(size, phone ? 190 : 300) * .68 + 14);
   const degrees = (length: number) => length / (radius + size * .25) * 180 / Math.PI;
   const angles = places.map((place, index) => degrees(size * 1.04 * (places.slice(0, index).reduce((sum, each) => sum + each, 0) + place / 2 - total / 2)));

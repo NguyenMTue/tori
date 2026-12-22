@@ -139,6 +139,15 @@ test("ignores a store the shop does not have", async ({ page }) => {
   await expect(page.getByRole("status")).toHaveText("4 xe");
 });
 
+test("shows every type name whole on a very wide screen", async ({ page, isMobile }) => {
+  test.skip(isMobile, "Only a desktop is this wide");
+  await page.setViewportSize({ width: 1920, height: 1000 });
+  await page.goto("/bikes");
+  const names = page.getByRole("group", { name: "Chọn trên vành để lọc theo loại." }).getByRole("button").locator("span");
+  await expect(names).toHaveCount(7);
+  for (const name of await names.all()) await expect(name).toBeInViewport({ ratio: .99 });
+});
+
 test("keeps the type that has the keyboard focus on the screen", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/bikes");
