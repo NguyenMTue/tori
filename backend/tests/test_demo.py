@@ -187,7 +187,6 @@ def test_a_chain_sold_longer_than_the_weighed_one_has_no_weight() -> None:
     assert chain not in read_variant_weights(weights_path)
 
 
-
 def test_only_a_plain_maker_figure_counts_for_the_whole_model(tmp_path: Path) -> None:
     row = {
         "sku": "BIKE-1",
