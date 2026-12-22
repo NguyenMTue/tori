@@ -35,7 +35,7 @@ from tori.assistant_tools import (
     details,
     run_tool,
 )
-from tori.auth import require_origin, session_cookie, token_hash
+from tori.auth import rate_limit, require_origin, session_cookie, token_hash
 from tori.catalogue import Language
 from tori.checkout import issue_guest, lock_guest, lock_login_user
 from tori.db import Database, database_engine
@@ -102,6 +102,7 @@ class Turn:
     history: list[Exchange] = field(default_factory=list)
     cards: dict[str, Card] = field(default_factory=dict)
     facts: Grounding = field(default_factory=Grounding)
+    corrected: bool = False
     proposed: bool = False
     handover: bool = False
     spend: int = 0
@@ -125,6 +126,8 @@ def guest_owner(guest: GuestSession) -> Owner:
 def start_turn(
     data: ChatMessage, request: Request, response: Response, db: Database
 ) -> Turn:
+    # A visitor can drop the cookie and be a new guest, but keeps the address.
+    rate_limit(db, request, chat=True)
     with db.begin():
         user = lock_login_user(request, db)
         customer_id = user.id if user and user.role == "customer" else None
@@ -154,8 +157,12 @@ def start_turn(
 
 
 def checked(turn: Turn, sentence: str) -> str:
+    """The sentence, or one note per answer in place of what no record backs."""
     if turn.facts.allows(sentence):
         return sentence
+    if turn.corrected:
+        return ""
+    turn.corrected = True
     return (
         "Hãy xem giá đã xác minh trên thẻ sản phẩm hoặc hỏi nhân viên."
         if turn.data.locale == "vi"
@@ -325,16 +332,16 @@ async def rounds(
                 for sentence in sentences:
                     if sentence.strip():
                         answered = True
-                        yield ServerSentEvent(
-                            event="text", data=checked(turn, sentence.strip())
-                        )
+                        if shown := checked(turn, sentence.strip()):
+                            yield ServerSentEvent(event="text", data=shown)
             reply = await stream.get_final_message()
         turn.spend += round_cost(reply.usage)
         turn.reserved_round = False
         turn.stops.append(reply.stop_reason or "none")
         if buffer.strip():
             answered = True
-            yield ServerSentEvent(event="text", data=checked(turn, buffer.strip()))
+            if shown := checked(turn, buffer.strip()):
+                yield ServerSentEvent(event="text", data=shown)
         if reply.stop_reason == "end_turn" and not answered and not turn.handover:
             if not retried and round_index < ROUNDS - 1:
                 retried = True

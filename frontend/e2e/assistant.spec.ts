@@ -225,7 +225,7 @@ for (const locale of ["vi", "en"] as const) {
     const vi = locale === "vi";
     await page.addInitScript((language) => localStorage.setItem("tori-locale", language), locale);
     await page.route("**/api/me", (route) => route.fulfill({ json: { email: "admin@tori.test", role: "admin" } }));
-    let setting = { enabled: true, daily_nanodollars: 5e8, monthly_nanodollars: 5e9 };
+    let setting: Record<string, unknown> = { enabled: true, daily_nanodollars: null, monthly_nanodollars: null };
     await page.route("**/api/admin/assistant", (route) => {
       if (route.request().method() === "PATCH") setting = { ...setting, ...route.request().postDataJSON() };
       return route.fulfill({ json: setting });
@@ -243,9 +243,16 @@ for (const locale of ["vi", "en"] as const) {
     await expect(page.getByRole("row").nth(1)).toContainText("search_products, get_products");
     await expect(page.getByRole("row").nth(2)).toContainText(vi ? "Dự phòng (unavailable)" : "Fallback (unavailable)");
     await expect(page.getByText("US$0.0340")).toBeVisible();
-    await page.getByLabel(vi ? /mỗi tháng/ : /Monthly/).fill("4.5");
-    await page.getByRole("button", { name: vi ? "Lưu mức chi" : "Save caps" }).press("Enter");
-    await expect.poll(() => setting).toEqual({ enabled: true, daily_nanodollars: 5e8, monthly_nanodollars: 4.5e9 });
+    const monthly = page.getByLabel(vi ? /mỗi tháng/ : /Monthly/);
+    const save = page.getByRole("button", { name: vi ? "Lưu mức chi" : "Save caps" });
+    await expect(monthly).toHaveValue("");
+    await monthly.fill("4.5");
+    await save.press("Enter");
+    await expect.poll(() => setting).toEqual({ enabled: true, daily_nanodollars: null, monthly_nanodollars: 4.5e9 });
+    await expect(save).toBeEnabled();
+    await monthly.fill("");
+    await save.press("Enter");
+    await expect.poll(() => setting).toEqual({ enabled: true, daily_nanodollars: null, monthly_nanodollars: null });
     await page.getByRole("switch").press("Enter");
     await expect(page.getByRole("switch")).toHaveAttribute("aria-checked", "false");
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

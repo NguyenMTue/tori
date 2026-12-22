@@ -49,36 +49,45 @@ offer up to three questions whose answers are recorded for that product, and a
 question box.
 
 The assistant uses the public catalogue, current stock, recorded fit rules, and
-a minimal view of the signed-in customer's own orders. It never receives
-account or order contact fields or review text. Before sending a question the
-backend removes phone numbers, email addresses, links, order codes, addresses,
-long identity, card and account numbers, and announced names by pattern, and
-writes shop shorthand as clear values ("1tr5" becomes 1.500.000 VND, "1m7"
-becomes 170 cm). Every other word reaches the model, so a bare personal name
-can pass; the panel asks people not to type private details. Conversation text
-is not logged. The last six answered turns (filtered question, checked answer,
-product slugs) are stored with the login or guest session, are filtered again
-on every read, and are deleted with that session or at sign-in. Follow-up
-requests re-read the recent products; neither the browser nor an old turn can
-supply price evidence. A proposal still needs the customer's cart confirmation;
-there are no payment or order action tools.
+a minimal view of the signed-in customer's own orders. It never receives account
+or order contact fields or review text. Before sending a question the backend
+removes phone numbers, email addresses (also spelled out), links, order codes,
+street addresses, labelled or long identity, card and account numbers, and
+announced names by pattern, and writes shop shorthand as clear values ("1tr5"
+becomes 1.500.000 VND, "1m7" becomes 170 cm). Every other word reaches the
+model, so a bare personal name can pass, and an unlabelled round number is read
+as an amount; the panel asks people not to type private details. Conversation
+text is not logged. The last six answered turns (filtered question, checked
+answer, product slugs) are stored with the login or guest session, are filtered
+again on every read, and are deleted with that session. A guest conversation
+ends at sign-in and at sign-out: an answer that arrives later is dropped.
+Follow-up requests re-read the recent products; neither the browser nor an old
+turn can supply price evidence. The model can propose only an SKU that was read
+in this turn, after a message that asks to add or buy; the proposal still needs
+the customer's cart confirmation; there are no payment or order action tools.
 
 The model makes at most four calls per turn within 20 seconds. PostgreSQL
-reserves a conservative upper bound against the shop day's cap (US$0.50) and the
-shop month's cap (US$5); an admin can change both at `/admin/assistant`;
-each session principal gets 30 admitted turns a day, including timed-out and
-interrupted turns. Complete calls settle from reported input, cache and output
+reserves a conservative upper bound (US$0.024) for each turn and records the
+spend per shop day and month. There is no spending cap by default; an admin can
+set or remove a daily and a monthly cap, and switch the assistant off, at
+`/admin/assistant`. Each account or guest session gets 30 admitted turns a day,
+including timed-out and interrupted turns, and each network address can send 12
+questions a minute. Complete calls settle from reported input, cache and output
 usage; interrupted calls without final usage are charged their reservation.
 Set a provider spending limit too if the same key is used outside Tori.
 
-The price guard checks common numeric currency formats in streamed sentences;
-cards are authoritative. The visitor's own budget passes only when worded as a
-limit ("no bike under 10 million"), never as a price or a discount. It is not a general fact verifier for prose stock,
-fit, spelled-out prices, or prices attributed to the wrong product. Use the
-stock page and recorded size chart, or ask staff before relying on fit advice.
+The cards are authoritative, and the model is told to leave numbers to them. A
+streamed sentence that still states a price, a stock level or a size must match
+the record, read in this turn, of the product it is said about; spelled-out
+prices and advice on a size without a size-chart result never pass. Other
+sentences are replaced by one note to check the card or ask staff. The check is
+strict, so a true but unclear sentence can be replaced too. The visitor's own
+budget passes only when worded as a limit ("no bike under 10 million"), never as
+a price or a discount. Other facts, such as weight or material, are not checked.
 
 Each turn records its result, tools, stop reasons, time, cost and thumbs up or
-down, without the text or the person; admins see the newest 50 turns. For staff
+down, without the text or the person; admins see the newest 50 turns. A hash of
+the turn and its session lets only that session rate it. For staff
 help the panel shows the reason, the products, the customer's own last two
 questions and the last answer. Nothing is attached until the customer ticks the
 box, and they can still edit the message before sending it.
@@ -86,7 +95,8 @@ box, and they can still edit the message before sending it.
 `backend/tests/assistant_eval.py` asks 120 questions through the real chat
 route, each on a fresh database copy. From `backend/`, `PYTHONPATH=. uv run
 --locked python tests/assistant_eval.py --fake` checks the questions and their
-checks without a key (it needs Docker, or `DATABASE_URL` for a server where it
+checks, and that swapped prices and invented stock or sizes are not shown,
+without a key (it needs Docker, or `DATABASE_URL` for a server where it
 may create databases). `--live` uses `ANTHROPIC_API_KEY` from the process,
 costs real money, and stops before US$1.
 

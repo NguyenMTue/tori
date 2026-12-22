@@ -138,7 +138,7 @@ function ProductEditor({ locale, role }: { locale: Locale; role: string }) {
   </>;
 }
 
-type AssistantSetting = { enabled: boolean; daily_nanodollars: number; monthly_nanodollars: number };
+type AssistantSetting = { enabled: boolean; daily_nanodollars: number | null; monthly_nanodollars: number | null };
 type AssistantReport = {
   today_nanodollars: number; month_nanodollars: number; helpful: number; unhelpful: number;
   turns: { id: string; at: string; mode: string; reason: string | null; tools: string[]; stops: string[]; milliseconds: number; nanodollars: number; helpful: boolean | null }[];
@@ -178,13 +178,14 @@ function AssistantSettings({ locale }: { locale: Locale }) {
       <form onSubmit={(event) => {
         event.preventDefault();
         const values = new FormData(event.currentTarget);
-        const cap = (name: string) => Math.round(Number(values.get(name)) * 100) * 1e7;
+        const cap = (name: string) => values.get(name) ? Math.round(Number(values.get(name)) * 100) * 1e7 : null;
         void save({ daily_nanodollars: cap("daily"), monthly_nanodollars: cap("monthly") });
       }}>
         <label>{vi ? "Mức chi tối đa mỗi ngày (US$)" : "Daily spending cap (US$)"}
-          <Input name="daily" type="number" required min="0" max="100" step="0.01" defaultValue={data.daily_nanodollars / 1e9} /></label>
+          <Input name="daily" type="number" min="0" max="100" step="0.01" defaultValue={data.daily_nanodollars === null ? "" : data.daily_nanodollars / 1e9} /></label>
         <label>{vi ? "Mức chi tối đa mỗi tháng (US$)" : "Monthly spending cap (US$)"}
-          <Input name="monthly" type="number" required min="0" max="100" step="0.01" defaultValue={data.monthly_nanodollars / 1e9} /></label>
+          <Input name="monthly" type="number" min="0" max="100" step="0.01" defaultValue={data.monthly_nanodollars === null ? "" : data.monthly_nanodollars / 1e9} /></label>
+        <small>{vi ? "Để trống là không giới hạn." : "Leave empty for no cap."}</small>
         <Button type="submit" disabled={saving}>{vi ? "Lưu mức chi" : "Save caps"}</Button>
       </form>
     </>}

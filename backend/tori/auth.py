@@ -66,10 +66,14 @@ def require_origin(request: Request) -> None:
         raise HTTPException(403, "Origin rejected")
 
 
-def rate_limit(db: Session, request: Request, *, assessment: bool = False) -> None:
+def rate_limit(
+    db: Session, request: Request, *, assessment: bool = False, chat: bool = False
+) -> None:
     client = request.client.host if request.client else "unknown"
     if assessment:
         client = f"assessment:{client}"
+    elif chat:
+        client = f"chat:{client}"
     window = datetime.now(UTC).replace(second=0, microsecond=0)
     db.execute(delete(LoginLimit).where(LoginLimit.window_start < window))
     query = insert(LoginLimit).values(client=client, window_start=window, attempts=1)
@@ -89,6 +93,8 @@ def rate_limit(db: Session, request: Request, *, assessment: bool = False) -> No
         message = (
             "Too many assessment requests"
             if assessment
+            else "Too many questions"
+            if chat
             else "Too many sign-in attempts"
         )
         raise HTTPException(429, message, {"Retry-After": "60"})

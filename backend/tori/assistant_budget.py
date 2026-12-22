@@ -54,9 +54,9 @@ def reserve(principal: UUID, maximum: int) -> Reservation | str:
         db.execute(insert(AssistantDailySpend).values(day=day).on_conflict_do_nothing())
         spend = db.get(AssistantDailySpend, day, with_for_update=True)
         assert spend is not None
-        if (
-            spend.nanodollars + maximum > settings.daily_nanodollars
-            or month_spend(db, day) + maximum > settings.monthly_nanodollars
+        daily, monthly = settings.daily_nanodollars, settings.monthly_nanodollars
+        if (daily is not None and spend.nanodollars + maximum > daily) or (
+            monthly is not None and month_spend(db, day) + maximum > monthly
         ):
             return "budget"
         usage = db.get(AssistantDailyTurn, (day, principal))
@@ -95,12 +95,14 @@ Cap = Annotated[int, Field(strict=True, ge=0, le=100_000_000_000)]
 
 class Setting(Input):
     enabled: StrictBool
-    daily_nanodollars: Cap
-    monthly_nanodollars: Cap
+    daily_nanodollars: Cap | None
+    monthly_nanodollars: Cap | None
 
 
 class SettingChange(Input):
-    enabled: StrictBool | None = None
+    """Only the fields that are sent change; null removes a cap."""
+
+    enabled: StrictBool = True
     daily_nanodollars: Cap | None = None
     monthly_nanodollars: Cap | None = None
 
@@ -156,7 +158,7 @@ def set_setting(
     data: SettingChange, request: Request, response: Response, db: Database
 ) -> Setting:
     settings = admin_setting(request, response, db, write=True)
-    for name, value in data.model_dump(exclude_none=True).items():
+    for name, value in data.model_dump(exclude_unset=True).items():
         setattr(settings, name, value)
     view = setting_view(settings)
     db.commit()

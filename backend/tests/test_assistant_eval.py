@@ -65,6 +65,7 @@ def test_fake_run_passes_good_answers_and_catches_bad_ones(tmp_path: Path) -> No
         DATABASE_URL=os.environ["TORI_TEST_DATABASE_URL"],
     )
     assert "bad answers that were not caught: none" in result.stdout, result.stderr
+    assert "size that was shown: none" in result.stdout
     assert "wrong" not in result.stdout and "8 answers" in result.stdout
     assert len((tmp_path / "assistant-eval-good.jsonl").read_text().splitlines()) == 8
 

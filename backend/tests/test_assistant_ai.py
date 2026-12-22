@@ -3,7 +3,7 @@ import json
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, suppress
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta, tzinfo
 from threading import Barrier, BrokenBarrierError, Event
 from time import sleep
 from typing import Any
@@ -21,7 +21,7 @@ from starlette.types import Message
 from test_assistant import login
 from test_checkout import headers, origin, pay_request, pickup_slot, staff_login
 
-from tori import assistant_ai, assistant_budget, assistant_memory
+from tori import assistant_ai, assistant_budget, assistant_memory, auth
 from tori.assistant_budget import Reservation
 from tori.auth import session_cookie, token_hash
 from tori.checkout import guest_cookie
@@ -34,6 +34,7 @@ from tori.models import (
     AssistantSetting,
     AssistantTurn,
     GuestSession,
+    LoginLimit,
     Product,
     ProductTranslation,
 )
@@ -42,6 +43,13 @@ from tori.rates import database_time, local_time
 pytestmark = test_checkout.pytestmark
 checkout_data = test_checkout.checkout_data
 Data = tuple[TestClient, str, list[int]]
+
+
+@pytest.fixture(autouse=True)
+def fresh_minute(checkout_data: Data) -> None:
+    """The tests share one address, so each starts with no requests counted."""
+    with Session(database_engine()) as db, db.begin():
+        db.execute(delete(LoginLimit))
 
 
 def use_server(monkeypatch: pytest.MonkeyPatch, server: Server) -> None:
@@ -117,7 +125,12 @@ def test_price_guard_replaces_only_unverified_sentence(
         Server(
             [
                 [("get_products", {"product_ids": [sku]})],
-                [f"Đây là mẫu xe. Giá là {made_up}. Giá đúng là 6.500.125đ."],
+                [
+                    (
+                        f"Đây là mẫu xe. Giá là {made_up}. Giá đúng là 6.500.125đ."
+                        " Còn 987 chiếc."
+                    )
+                ],
             ]
         ),
     )
@@ -674,7 +687,7 @@ def caps(**limits: int) -> Iterator[None]:
         with Session(database_engine()) as db, db.begin():
             db.execute(
                 update(AssistantSetting).values(
-                    daily_nanodollars=500_000_000, monthly_nanodollars=5_000_000_000
+                    daily_nanodollars=None, monthly_nanodollars=None
                 )
             )
 
@@ -690,6 +703,60 @@ def guest_turns(client: TestClient) -> int:
         assert guest is not None
         row = db.get(AssistantDailyTurn, (today, guest.id))
         return row.turns if row else 0
+
+
+def test_no_cap_by_default_admits_a_turn_and_records_the_spend(
+    shop: Data, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, _, _ = shop
+    use_server(monkeypatch, Server([["Xin chào."]]))
+    with Session(database_engine()) as db, db.begin():
+        settings = db.get(AssistantSetting, 1)
+        assert settings is not None
+        assert (settings.daily_nanodollars, settings.monthly_nanodollars) == (None,) * 2
+        today = database_time(db).astimezone(local_time).date()
+        row = db.get(AssistantDailySpend, today)
+        if row is None:
+            db.add(row := AssistantDailySpend(day=today, nanodollars=0))
+        # Far above both former caps.
+        row.nanodollars += 90_000_000_000
+    try:
+        before = spend()
+        assert of(ask(client, "Chào shop"), "done")[0]["mode"] == "model"
+        assert spend() - before == 250_000
+        with caps(daily_nanodollars=before):
+            assert of(ask(client, "Chào shop"), "notice") == [{"code": "budget"}]
+        with caps(monthly_nanodollars=before):
+            assert of(ask(client, "Chào shop"), "notice") == [{"code": "budget"}]
+    finally:
+        with Session(database_engine()) as db, db.begin():
+            db.execute(
+                update(AssistantDailySpend)
+                .where(AssistantDailySpend.day == today)
+                .values(nanodollars=AssistantDailySpend.nanodollars - 90_000_000_000)
+            )
+
+
+def test_new_guest_cookies_do_not_avoid_the_request_rate_limit(
+    shop: Data, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, _, _ = shop
+    server = Server([["Xin chào."]])
+    use_server(monkeypatch, server)
+    body = {"message": "Chào shop", "locale": "vi"}
+
+    class SameMinute(datetime):
+        @classmethod
+        def now(cls, tz: tzinfo | None = None) -> "SameMinute":
+            return cls(2031, 1, 1, tzinfo=tz)
+
+    monkeypatch.setattr(auth, "datetime", SameMinute)
+    codes = []
+    for _ in range(13):
+        client.cookies.clear()
+        answer = client.post("/api/chat/stream", headers=headers, json=body)
+        codes.append(answer.status_code)
+    assert codes == [200] * 12 + [429] and len(server.requests) == 12
 
 
 def test_two_requests_cannot_reserve_same_budget(
@@ -874,10 +941,21 @@ def test_admin_switch_prevents_new_model_calls(
         assert admin.patch(path, json={"enabled": False}).status_code == 403
         off = {
             "enabled": False,
-            "daily_nanodollars": 500_000_000,
-            "monthly_nanodollars": 5_000_000_000,
+            "daily_nanodollars": None,
+            "monthly_nanodollars": None,
         }
-        assert admin.patch(path, headers=headers, json={"enabled": False}).json() == off
+        assert (
+            admin.patch(path, headers=headers, json={"enabled": None}).status_code
+            == 422
+        )
+        capped = {"monthly_nanodollars": 4_500_000_000}
+        assert admin.patch(path, headers=headers, json=capped).json() == {
+            **off,
+            **capped,
+            "enabled": True,
+        }
+        clear = {"enabled": False, "monthly_nanodollars": None}
+        assert admin.patch(path, headers=headers, json=clear).json() == off
         try:
             assert admin.get(path).json() == off
             assert of(ask(client, "Tìm xe"), "notice") == [{"code": "disabled"}]

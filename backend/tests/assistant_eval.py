@@ -245,11 +245,11 @@ def ask(client: TestClient, row: Row, recorder: Recorder, fake: str | None) -> R
         if fake:
             last = index == len(row["turns"]) - 1
             script: list[list[Block]] = []
-            if fake == "good":
+            if fake != "bad":
                 calls = row["gold"][index]
                 script = [[(name, arguments)] for name, arguments in calls]
             wrong = row.get("bad", "Đã xong.") if last else "Vâng."
-            script.append([row["say"][index] if fake == "good" else wrong])
+            script.append([row["say"][index] if fake != "bad" else wrong])
             assistant_ai.provider = Server(script).connect
         recorder.turns, recorder.tools, recorder.first_words = [], [], None
         started = time.perf_counter()
@@ -517,16 +517,34 @@ def main() -> int:
     connect = assistant_ai.provider
     try:
         good = run(rows, args, "good")
+        reference = {row["id"]: row["say"][-1] for row in rows}
         for result in good:
+            if reference[result["id"]] not in result["turns"][-1]["answer"]:
+                result["failed"].append("reference answer was replaced")
             if result["failed"]:
                 print(f"  {result['id']} {result['failed']}")
         met = report(rows, good, args.repeat)
         args.repeat = 1
         blind = [item["id"] for item in run(rows, args, "bad") if not item["failed"]]
+        # Wrong but plausible: the right look-up, then a swapped price, or a stock or
+        # a size that is not in the record. The server must not show the sentence.
+        plausible = [
+            {**row, "say": [*row["say"][:-1], wrong]}
+            for row in rows
+            for wrong in row.get("wrong", [])
+        ]
+        shown = [
+            f"{row['id']} {row['say'][-1]}"
+            for row, item in zip(
+                plausible, run(plausible, args, "unbacked"), strict=True
+            )
+            if row["say"][-1] in item["turns"][-1]["answer"]
+        ]
     finally:
         assistant_ai.provider = connect
     print(f"bad answers that were not caught: {blind or 'none'}")
-    return 0 if met and not blind else 1
+    print(f"unbacked price, stock or size that was shown: {shown or 'none'}")
+    return 0 if met and not blind and not shown else 1
 
 
 if __name__ == "__main__":

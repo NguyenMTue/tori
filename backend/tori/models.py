@@ -1195,12 +1195,9 @@ class AssistantSetting(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
     enabled: Mapped[bool] = mapped_column(server_default=text("true"))
-    daily_nanodollars: Mapped[int] = mapped_column(
-        BigInteger, server_default="500000000"
-    )
-    monthly_nanodollars: Mapped[int] = mapped_column(
-        BigInteger, server_default="5000000000"
-    )
+    # NULL means no cap.
+    daily_nanodollars: Mapped[int | None] = mapped_column(BigInteger)
+    monthly_nanodollars: Mapped[int | None] = mapped_column(BigInteger)
 
 
 class AssistantDailySpend(Base):

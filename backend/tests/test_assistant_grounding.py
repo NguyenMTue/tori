@@ -40,6 +40,12 @@ DOMANE = product(
     24_900_000,
     *(("54", "Crimson", 2), ("56", "Crimson", 1)),
 )
+MARLIN = product(
+    "trek-marlin-6-gen-3",
+    "Trek Marlin 6 Gen 3",
+    22_900_000,
+    *((size, f"Colour {n}", 1) for size in ("M", "L") for n in range(8)),
+)
 HELMET = product("giant-rev-pro", "Giant Rev Pro", 4_990_000, ("M/L 53-61CM", "", 0))
 STORES: JsonValue = {
     "sku": "TORI-GIANT-ESCAPE-DISC-2-2",
@@ -107,6 +113,10 @@ FIT: JsonValue = {
         ([ESCAPE, STORES], "Hồ Chí Minh còn 2 cái.", False),
         ([ESCAPE], "Hà Nội còn 3 cái.", False),
         ([ESCAPE], "Xe còn hàng ở Hà Nội.", False),
+        # The list may be cut at 16 variants: it proves stock, but no sum and no gap.
+        ([MARLIN], "Có size L, còn hàng.", True),
+        ([MARLIN], "Size L còn 8 chiếc.", False),
+        ([MARLIN], "Không có size XL.", False),
         # Sizes.
         ([ESCAPE], "Xe có size S, M và L.", True),
         ([ESCAPE], "Xe có size S, M và XL.", False),
@@ -150,6 +160,7 @@ def test_a_claim_must_match_its_product(
         "Phanh đĩa, 8 tốc độ, bánh 29 inch.",
         "Mình không đổi được giá, giá đúng ở trên thẻ.",
         "Đèn sáng 1.000 lumen.",
+        "Bảo hành chưa hết hạn.",
     ],
 )
 def test_ordinary_sentences_pass(sentence: str) -> None:

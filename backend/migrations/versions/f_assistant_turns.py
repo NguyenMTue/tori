@@ -1,4 +1,4 @@
-"""Record assistant turns without their text and make both spend caps settings."""
+"""Record assistant turns without their text and add two optional spend caps."""
 
 import sqlalchemy as sa
 from alembic import op
@@ -16,8 +16,6 @@ def upgrade() -> None:
         sa.Column(
             "daily_nanodollars",
             sa.BigInteger(),
-            nullable=False,
-            server_default="500000000",
         ),
     )
     op.add_column(
@@ -25,8 +23,6 @@ def upgrade() -> None:
         sa.Column(
             "monthly_nanodollars",
             sa.BigInteger(),
-            nullable=False,
-            server_default="5000000000",
         ),
     )
     op.create_check_constraint(

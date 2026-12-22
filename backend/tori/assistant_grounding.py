@@ -74,7 +74,7 @@ _condition = re.compile(
     re.IGNORECASE,
 )
 _sold_out = re.compile(
-    r"\b(?:hết|không còn|chưa có hàng|không có hàng|không (?:có )?sẵn|out of stock|sold out|unavailable"
+    r"\b(?:hết(?! hạn)|không còn|chưa có hàng|không có hàng|không (?:có )?sẵn|out of stock|sold out|unavailable"
     r"|(?:not|isn't|aren't) (?:currently )?(?:available|in stock)|no longer|none left)\b",
     re.IGNORECASE,
 )
@@ -141,6 +141,11 @@ class Record:
     prices: set[int] = field(default_factory=set)
     available: int | None = None
     items: list[Item] = field(default_factory=list)
+
+    @property
+    def complete(self) -> bool:
+        """Only 16 variants reach the model: a longer list proves no sum and no gap."""
+        return len(self.items) < 16
 
     @property
     def sizes(self) -> set[str]:
@@ -418,7 +423,9 @@ class Grounding:
             for mark in re.findall("[\ue000-\uf8ff]", clause)
         )
 
-    def _left(self, record: Record, clause: str, sizes: set[str]) -> int | None:
+    def _left(
+        self, record: Record, clause: str, sizes: set[str], *, exact: bool = True
+    ) -> int | None:
         """How many are recorded for the options and the store that the clause names."""
         chosen = self._chosen(record, clause, sizes)
         stores = [name for name, words in _stores.items() if words.search(clause)]
@@ -431,10 +438,8 @@ class Grounding:
             return counts.pop() if len(counts) == 1 else None
         if len(chosen) == len(record.items):
             return record.available
-        # Only 16 variants reach the model: a longer list cannot prove a sum.
-        return (
-            sum(item.available for item in chosen) if len(record.items) < 16 else None
-        )
+        seen = sum(item.available for item in chosen)
+        return seen if record.complete or (seen and not exact) else None
 
     def _counts_hold(self, clause: str, records: list[Record], sizes: set[str]) -> bool:
         clause = _numbered_size.sub(" ", clause)
@@ -454,6 +459,7 @@ class Grounding:
         if _absent.search(clause):
             return bool(records) and all(
                 record.items
+                and record.complete
                 and not sum(
                     item.available for item in self._chosen(record, clause, {size})
                 )
@@ -484,7 +490,9 @@ class Grounding:
             records = [self.products[slug] for slug in self.latest]
         for record in records:
             for size in sizes or {""}:
-                left = self._left(record, clause, {size} if size else set())
+                left = self._left(
+                    record, clause, {size} if size else set(), exact=False
+                )
                 if left is None or (left == 0) != gone:
                     return False
         return bool(records)
