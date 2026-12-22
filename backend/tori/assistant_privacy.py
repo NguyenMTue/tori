@@ -18,7 +18,7 @@ _shop_words = frozenset(
     lực trợ đi làm chạy dạo tập thể thao leo núi xa gần trường trẻ con bé lớn người nam nữ
     dành phù hợp gợi ý tìm xem hỏi kiểm tra giới thiệu chọn loại kiểu mẫu hiệu cho giúp với
     và hay hoặc hơn nhất ở tới đến đâu dưới trên tầm khoảng trong ngoài qua lại cùng chỉ mỗi
-    chiếc cái bộ đôi lấy mua rẻ mắc đắt thấp cao tối đa thiểu thay sửa được dùng sử dụng
+    chiếc cái bộ đôi lấy mua rẻ mắc đắt thấp cao tối đa thiểu thay sửa được dùng sử dụng mang
     giá ngân sách tiền giá bán triệu nghìn ngàn tr củ k vnd đồng bao nhiêu mấy nặng nhẹ ký kg
     cao chiều dài rộng cơ thể số cỡ kích thước size vừa khung vành carbon nhôm thép inch mm cm
     m xs s ml l xl xxs xxl one màu đen trắng đỏ xanh vàng bạc xám tím hồng cam

@@ -14,6 +14,7 @@ from tori.admin import router as admin_router
 from tori.aftercare import router as aftercare_router
 from tori.assistant import router as assistant_router
 from tori.assistant_ai import router as assistant_ai_router
+from tori.assistant_budget import router as assistant_budget_router
 from tori.auth import router as auth_router
 from tori.booking_api import router as booking_router
 from tori.catalogue import router as catalogue_router
@@ -76,6 +77,7 @@ app.include_router(staff_desk_router, prefix="/api")
 app.include_router(staff_operations_router, prefix="/api")
 app.include_router(assistant_router, prefix="/api")
 app.include_router(assistant_ai_router, prefix="/api")
+app.include_router(assistant_budget_router, prefix="/api")
 app.include_router(support_router, prefix="/api")
 app.include_router(reviews_router, prefix="/api")
 app.include_router(handover_router, prefix="/api")

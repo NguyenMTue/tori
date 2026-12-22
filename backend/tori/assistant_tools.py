@@ -75,7 +75,7 @@ class Handover(Input):
 TOOLS: dict[str, tuple[type[Input], str]] = {
     "search_products": (
         Search,
-        "Search all seven shop departments. Categories use catalogue slugs such as city, road, mtb, gravel, kids, chain, and tyre. Keywords are optional AND terms for brand, model or specification. Use mtb for mountain bikes.",
+        "Search all seven departments. Categories use exact slugs: e.g. folding, city, road, mtb, gravel and e-bike for bikes; adult and kids for helmets; rear-light, lock and bottle for accessories; mini-pump and floor-pump for tools; jersey for wear. Prefer a category to Vietnamese keywords for item types. Keywords are optional AND terms for brand, model or specification.",
     ),
     "get_products": (
         Details,
@@ -282,7 +282,12 @@ def own_orders(db: Session, customer_id: UUID | None) -> ToolResult:
     )
     return ToolResult(
         [
-            {"state": state, "date": deadline.astimezone(local_time).date().isoformat()}
+            {
+                "state": state,
+                "payment_due_on": deadline.astimezone(local_time).date().isoformat()
+                if state == "pending"
+                else None,
+            }
             for state, deadline in rows
         ]
     )

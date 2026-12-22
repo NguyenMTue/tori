@@ -1,6 +1,8 @@
 import asyncio
 import json
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 from typing import Any
 from uuid import uuid4
 
@@ -11,12 +13,23 @@ import test_checkout
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from starlette.types import Message
 from test_assistant import login
-from test_checkout import headers, origin, pay_request, pickup_slot
-from tori import assistant_ai
+from test_checkout import headers, origin, pay_request, pickup_slot, staff_login
+
+from tori import assistant_ai, assistant_budget
+from tori.auth import token_hash
+from tori.checkout import guest_cookie
 from tori.db import database_engine
 from tori.main import app
-from tori.models import Product, ProductTranslation
+from tori.models import (
+    AssistantDailySpend,
+    AssistantDailyTurn,
+    GuestSession,
+    Product,
+    ProductTranslation,
+)
+from tori.rates import database_time, local_time
 
 pytestmark = test_checkout.pytestmark
 checkout_data = test_checkout.checkout_data
@@ -183,7 +196,9 @@ def test_server_cards_and_previous_true_price(
     ]
 
 
-@pytest.mark.parametrize("made_up", ["1.000đ", "VND 1,000", "1 triệu", "$10"])
+@pytest.mark.parametrize(
+    "made_up", ["1.000đ", "VND 1,000", "1 triệu", "$10", "1,000 **VND**"]
+)
 def test_price_guard_replaces_only_unverified_sentence(
     shop: Data, monkeypatch: pytest.MonkeyPatch, made_up: str
 ) -> None:
@@ -292,6 +307,28 @@ def test_proposal_requires_explicit_confirm(
     assert client.get("/api/cart").json()["lines"][0]["quantity"] == 1
 
 
+def test_handover_allows_final_answer_but_no_more_tools(
+    shop: Data, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, _, _ = shop
+    server = Server(
+        [
+            [
+                ("find_size", {"chart": "gravel", "height_cm": 185}),
+                ("handover_to_staff", {"reason": "fit"}),
+            ],
+            ["Bảng cỡ xe gợi ý ML và L."],
+        ]
+    )
+    use_server(monkeypatch, server)
+    result = ask(client, "Cao 185cm chạy gravel size nào vừa")
+    assert "Bảng cỡ xe gợi ý ML và L." in of(result, "text")
+    assert of(result, "notice") == [{"code": "handover", "reason": "fit"}]
+    assert of(result, "done")[0]["mode"] == "handover"
+    assert server.requests[-1]["tool_choice"] == {"type": "none"}
+    assert server.requests[-1]["output_config"] == {"effort": "low"}
+
+
 @pytest.mark.parametrize(
     "arguments",
     [
@@ -346,3 +383,174 @@ def test_latest_filter_survives_model_failure(
     ] == [card["slug"] for card in expected_cards]
     expected = {"no-key": 0, "loop": 4}.get(failure, 1)
     assert len(server.requests) == expected
+
+
+def spend() -> int:
+    with Session(database_engine()) as db:
+        today = database_time(db).astimezone(local_time).date()
+        daily = db.get(AssistantDailySpend, today)
+        return daily.nanodollars if daily else 0
+
+
+def guest_turns(client: TestClient) -> int:
+    cookie = client.cookies.get(guest_cookie)
+    assert cookie is not None
+    with Session(database_engine()) as db:
+        today = database_time(db).astimezone(local_time).date()
+        guest = db.scalar(
+            select(GuestSession).where(GuestSession.token_hash == token_hash(cookie))
+        )
+        assert guest is not None
+        row = db.get(AssistantDailyTurn, (today, guest.id))
+        return row.turns if row else 0
+
+
+def test_two_requests_cannot_reserve_same_budget(
+    shop: Data, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, _, _ = shop
+    active, release = Event(), Event()
+
+    class SlowServer(Server):
+        async def handle(self, request: httpx2.Request) -> httpx2.Response:
+            active.set()
+            assert await asyncio.to_thread(release.wait, 5)
+            return await super().handle(request)
+
+    server = SlowServer([["Xin chào."]])
+    use_server(monkeypatch, server)
+    before = spend()
+    monkeypatch.setattr(
+        assistant_budget, "DAILY_SPEND", before + assistant_ai.MAX_TURN_COST
+    )
+    with (
+        ThreadPoolExecutor(max_workers=2) as pool,
+        TestClient(app, base_url=origin) as other,
+    ):
+        first = pool.submit(ask, client, "Chào shop")
+        try:
+            assert active.wait(5)
+            second = pool.submit(ask, other, "Xin chào").result(timeout=4)
+            assert of(second, "notice") == [{"code": "budget"}]
+            assert guest_turns(other) == 0
+        finally:
+            release.set()
+        assert of(first.result(timeout=5), "done")[0]["mode"] == "model"
+    assert len(server.requests) == 1
+    assert spend() - before == 250_000
+
+
+def test_admin_switch_prevents_new_model_calls(
+    shop: Data, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, _, stores = shop
+    server = Server([["Xin chào."]])
+    use_server(monkeypatch, server)
+    path = "/api/admin/assistant"
+    with (
+        TestClient(app, base_url=origin) as admin,
+        TestClient(app, base_url=origin) as staff,
+    ):
+        staff_login(admin, None)
+        staff_login(staff, stores[0])
+        assert client.get(path).status_code == 401
+        assert (
+            staff.patch(path, headers=headers, json={"enabled": False}).status_code
+            == 403
+        )
+        assert admin.patch(path, json={"enabled": False}).status_code == 403
+        assert admin.patch(path, headers=headers, json={"enabled": False}).json() == {
+            "enabled": False
+        }
+        try:
+            assert admin.get(path).json() == {"enabled": False}
+            assert of(ask(client, "Tìm xe"), "notice") == [{"code": "disabled"}]
+            assert not server.requests and guest_turns(client) == 0
+        finally:
+            assert (
+                admin.patch(path, headers=headers, json={"enabled": True}).status_code
+                == 200
+            )
+
+
+def test_timeout_counts_against_turn_limit(
+    shop: Data, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, _, _ = shop
+    server = Server([["Muộn."]], delay=1)
+    use_server(monkeypatch, server)
+    monkeypatch.setattr(assistant_ai, "DEADLINE", 0.18)
+    monkeypatch.setattr(assistant_budget, "DAILY_TURNS", 1)
+    before = spend()
+    assert of(ask(client, "Tìm xe"), "notice") == [{"code": "timeout"}]
+    assert guest_turns(client) == 1 and spend() - before == assistant_ai.MAX_ROUND_COST
+    assert of(ask(client, "Tìm mũ"), "notice") == [{"code": "turn_limit"}]
+    assert len(server.requests) == 1
+
+
+def test_disconnect_cancels_model_and_counts_turn(
+    shop: Data, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, _, _ = shop
+    assert client.get("/api/cart").is_success
+    token = client.cookies.get(guest_cookie)
+    assert token is not None
+    before = spend()
+
+    async def disconnect() -> None:
+        entered, cancelled = asyncio.Event(), asyncio.Event()
+
+        class DisconnectedServer(Server):
+            async def handle(self, request: httpx2.Request) -> httpx2.Response:
+                entered.set()
+                try:
+                    await asyncio.Future[None]()
+                finally:
+                    cancelled.set()
+                raise AssertionError("provider was not cancelled")
+
+        use_server(monkeypatch, DisconnectedServer([]))
+        first = True
+
+        async def receive() -> Message:
+            nonlocal first
+            if first:
+                first = False
+                return {
+                    "type": "http.request",
+                    "body": b'{"locale":"en","message":"Show bikes"}',
+                    "more_body": False,
+                }
+            await entered.wait()
+            return {"type": "http.disconnect"}
+
+        async def send(message: Message) -> None:
+            assert b"event: done" not in message.get("body", b"")
+
+        await asyncio.wait_for(
+            app(
+                {
+                    "type": "http",
+                    "asgi": {"version": "3.0", "spec_version": "2.3"},
+                    "http_version": "1.1",
+                    "method": "POST",
+                    "path": "/api/chat/stream",
+                    "root_path": "",
+                    "scheme": "https",
+                    "query_string": b"",
+                    "server": ("tori.test", 443),
+                    "headers": [
+                        (b"origin", origin.encode()),
+                        (b"content-type", b"application/json"),
+                        (b"cookie", f"{guest_cookie}={token}".encode()),
+                    ],
+                },
+                receive,
+                send,
+            ),
+            timeout=3,
+        )
+        assert cancelled.is_set()
+
+    asyncio.run(disconnect())
+    assert guest_turns(client) == 1 and spend() - before == assistant_ai.MAX_ROUND_COST

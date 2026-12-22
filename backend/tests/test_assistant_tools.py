@@ -5,6 +5,7 @@ import pytest
 import test_checkout
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+
 from tori.assistant_tools import Details, Search, details, search
 from tori.db import database_engine
 from tori.models import Product, ProductTranslation, Variant

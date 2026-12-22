@@ -39,6 +39,37 @@ during an outage. The storefront shows the rate date and displays USD as
 unavailable before the first successful refresh. The theme and language
 settings persist in the browser.
 
+## Shopping assistant
+
+Set `ANTHROPIC_API_KEY` in the backend process to enable Claude Haiku 5.5.
+Without a key, the same panel offers the existing catalogue filter and staff
+chat. The admin assistant switch (`GET`/`PATCH /api/admin/assistant`) pauses
+new model requests without disabling the filter or staff inbox.
+
+The assistant uses the public catalogue, current stock, recorded fit rules,
+and a minimal view of the signed-in customer's own orders. It never receives
+account or order contact fields or review text. Before sending a question the
+backend removes recognised contact fields, URLs, and order references, and
+retains only shopping vocabulary, public product-name tokens and short
+measurements. Free text cannot reliably distinguish every ordinary word that
+is also a name; do not enter personal details. Conversation text is not logged
+or stored on the server. Follow-up requests send recent product slugs, which
+the server re-reads; the browser cannot supply price evidence. A proposal still
+needs the customer's cart confirmation; there are no payment or order action
+tools.
+
+The model makes at most four calls per turn within 20 seconds. PostgreSQL
+reserves a conservative upper bound against the VND shop day's US$0.50 cap;
+each session principal gets 30 admitted turns a day, including timed-out and
+interrupted turns. Complete calls settle from reported input, cache and output
+usage; interrupted calls without final usage are charged their reservation.
+Set a provider spending limit too if the same key is used outside Tori.
+
+The price guard checks common numeric currency formats in streamed sentences;
+cards are authoritative. It is not a general fact verifier for prose stock,
+fit, spelled-out prices, or prices attributed to the wrong product. Use the
+stock page and recorded size chart, or ask staff before relying on fit advice.
+
 ## Withdrawn workshop fits
 
 Pause checkout and workshop fulfilment when upgrading a populated database to

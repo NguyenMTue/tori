@@ -1180,6 +1180,31 @@ class SupportMessage(Base):
     )
 
 
+class AssistantSetting(Base):
+    __tablename__ = "assistant_settings"
+    __table_args__ = (CheckConstraint("id = 1", name="singleton"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    enabled: Mapped[bool] = mapped_column(server_default=text("true"))
+
+
+class AssistantDailySpend(Base):
+    __tablename__ = "assistant_daily_spend"
+    __table_args__ = (CheckConstraint("nanodollars >= 0", name="nonnegative"),)
+
+    day: Mapped[date] = mapped_column(primary_key=True)
+    nanodollars: Mapped[int] = mapped_column(BigInteger, server_default="0")
+
+
+class AssistantDailyTurn(Base):
+    __tablename__ = "assistant_daily_turns"
+    __table_args__ = (CheckConstraint("turns > 0", name="positive"),)
+
+    day: Mapped[date] = mapped_column(primary_key=True)
+    principal: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    turns: Mapped[int]
+
+
 class SupportHours(Base):
     __tablename__ = "support_hours"
 
