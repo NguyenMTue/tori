@@ -2,7 +2,7 @@
 
 Tori is a bilingual bicycle shop built with FastAPI, PostgreSQL and React.
 
-Use Python 3.12, uv, Node.js 24, pnpm 11 and Docker Compose.
+Use Python 3.12, uv, Node.js 24, pnpm 12 and Docker Compose.
 
 ```sh
 cp .env.example .env
@@ -11,11 +11,13 @@ set -a
 . ./.env
 set +a
 (cd backend && uv run --locked alembic upgrade head)
-(cd backend && uv run --locked uvicorn tori.main:app --reload)
+(cd backend && uv run --locked uvicorn tori.main:app --reload --no-access-log)
 ```
 
 In another terminal, run `cd frontend && pnpm install --frozen-lockfile && pnpm dev`.
 Vite proxies `/api` to FastAPI. The health endpoint is `/api/health`.
+Keep Uvicorn access logging off and omit OAuth callback query strings from
+reverse-proxy access logs. They can contain authorization codes and state.
 
 Run backend checks from `backend/` with `uv run --locked ruff check .`,
 `uv run --locked ruff format --check .`, `uv run --locked mypy tori tests migrations`
@@ -26,10 +28,41 @@ Run the database-backed tests only against a disposable migrated database by
 setting `TORI_TEST_DATABASE_URL` and running `uv run --locked pytest` in
 `backend/`. Google and Facebook sign-in tests inject local fake providers.
 
-To load the source-backed catalogue with simulated store inventory locally, run
+To send outbox email to a Mailtrap sandbox, export `MAILTRAP_API_TOKEN`,
+`MAILTRAP_SANDBOX_ID`, `DATABASE_URL`, and the public `APP_ORIGIN`, then run
+`uv run --locked python -m tori.account_mail` in `backend/`. The worker stops on
+SIGINT or SIGTERM. Permanent rejections and exhausted retries appear as `failed`
+in `outbox_jobs`. A 429 does not count as an attempt: the worker waits for
+`Retry-After`, or backs off up to five minutes, until the link in the mail expires
+or, for order mail, for 24 hours. A 401 or 403 means the token or sandbox ID is
+wrong: the mail stays pending and the worker exits with status 1. Database errors
+are logged and waited out. Delivery is at-least-once: an accepted send with a lost
+response or interrupted acknowledgment can be retried.
+
+To make a migrated database ready for orders, run
 `uv run --locked python -m tori.demo` in `backend/` with `DATABASE_URL` exported.
-Do not run the demo seed against production. People, orders, inventory quantities
-and test reviews in fixtures are simulated, not live customer or store data.
+It adds the source-backed catalogue and simulated stock, delivery to all 34
+provinces with weight-based fees, and four weeks of pickup times and workshop
+hours. Everything except the catalogue facts is demonstration data, not live
+customer or store data. Running it again keeps existing rows and fills the
+following weeks. It stops without changes when the database has orders;
+`--allow-orders` adds the missing data anyway.
+
+The same command creates the demo accounts whose passwords (12 to 256
+characters) are in its environment. An existing account keeps its password.
+
+| Variable | Accounts |
+| --- | --- |
+| `TORI_DEMO_ADMIN_PASSWORD` | `demo-admin@example.test` |
+| `TORI_DEMO_STAFF_PASSWORD` | `demo-staff-hcmc@example.test`, `demo-staff-hanoi@example.test` |
+| `TORI_DEMO_CUSTOMER_PASSWORD` | `demo-customer@example.test` |
+
+Checkout offers a delivery area when its code is a province code from
+`backend/data/provinces.json` and the area is active. Delivery needs a known
+weight: products without one can only be collected.
+
+Sign-in allows 12 attempts a minute for one account from one address, and 120 for
+all accounts from that address, so a class can share a connection.
 
 The shop provides Vietnamese/VND and English/USD settings. Enable
 `TORI_REFRESH_RATES=1` on one backend process after migrating the database.
@@ -39,43 +72,152 @@ during an outage. The storefront shows the rate date and displays USD as
 unavailable before the first successful refresh. The theme and language
 settings persist in the browser.
 
-## Deploy
+## Shopping assistant
 
-On the Linux Compose host, allow inbound TCP 80 and 443. Set `TORI_SITE` to
-the public hostname (for example, `<ip-with-dashes>.sslip.io`) and `APP_ORIGIN`
-to its exact `https://` origin. Confirm the hostname resolves to the host before
-deploying; Caddy obtains and renews the certificate automatically.
+Set `ANTHROPIC_API_KEY` in the backend process to enable Claude Haiku 5.5.
+Without a key, the same panel offers the existing catalogue filter and staff
+chat. The admin assistant switch (`GET`/`PATCH /api/admin/assistant`) pauses
+new model requests without disabling the filter or staff inbox. Product pages
+offer up to three questions whose answers are recorded for that product, and a
+question box.
+
+The assistant uses the public catalogue, current stock, recorded fit rules, and
+a minimal view of the signed-in customer's own orders. It never receives account
+or order contact fields or review text. Before sending a question the backend
+removes phone numbers, email addresses (also spelled out), links, order codes,
+street addresses, labelled or long identity, card and account numbers, and
+announced names by pattern, and writes shop shorthand as clear values ("1tr5"
+becomes 1.500.000 VND, "1m7" becomes 170 cm). Every other word reaches the
+model, so a bare personal name can pass, and an unlabelled round number is read
+as an amount; the panel asks people not to type private details. Conversation
+text is not logged. The last six answered turns (filtered question, checked
+answer, product slugs) are stored with the login or guest session, are filtered
+again on every read, and are deleted with that session. A guest conversation
+ends at sign-in and at sign-out: an answer that arrives later is dropped.
+Follow-up requests re-read the recent products; neither the browser nor an old
+turn can supply price evidence. The model can propose only an SKU that was read
+in this turn, after a message that asks to add or buy; the proposal still needs
+the customer's cart confirmation; there are no payment or order action tools.
+
+The model makes at most four calls per turn within 20 seconds. PostgreSQL
+reserves a conservative upper bound (US$0.024) for each turn and records the
+spend per shop day and month. There is no spending cap by default; an admin can
+set or remove a daily and a monthly cap, and switch the assistant off, at
+`/admin/assistant`. Each account or guest session gets 30 admitted turns a day,
+including timed-out and interrupted turns, and each network address can send 12
+questions a minute (`TORI_CHAT_PER_MINUTE`; raise it when a class shares one address). Complete calls settle from reported input, cache and output
+usage; interrupted calls without final usage are charged their reservation.
+Set a provider spending limit too if the same key is used outside Tori.
+
+The cards are authoritative, and the model is told to leave numbers to them. A
+streamed sentence that still states a price, a stock level or a size must match
+the record, read in this turn, of the product it is said about; spelled-out
+prices and advice on a size without a size-chart result never pass. Other
+sentences are replaced by one note to check the card or ask staff. The check is
+strict, so a true but unclear sentence can be replaced too. The visitor's own
+budget passes only when worded as a limit ("no bike under 10 million"), never as
+a price or a discount. Other facts, such as weight or material, are not checked.
+
+Each turn records its result, tools, stop reasons, time, cost and thumbs up or
+down, without the text or the person; admins see the newest 50 turns. A hash of
+the turn and its session lets only that session rate it. For staff
+help the panel shows the reason, the products, the customer's own last two
+questions and the last answer. Nothing is attached until the customer ticks the
+box, and they can still edit the message before sending it.
+
+`backend/tests/assistant_eval.py` asks 120 questions through the real chat
+route, each on a fresh database copy. From `backend/`, `PYTHONPATH=. uv run
+--locked python tests/assistant_eval.py --fake` checks the questions and their
+checks, and that swapped prices and invented stock or sizes are not shown,
+without a key (it needs Docker, or `DATABASE_URL` for a server where it
+may create databases). `--live` uses `ANTHROPIC_API_KEY` from the process,
+costs real money, and stops before US$1.
+
+## Social sign-in
+
+Enable Google sign-in with `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, or
+Facebook with `FACEBOOK_APP_ID` and `FACEBOOK_APP_SECRET`. Register the exact
+callback at `<APP_ORIGIN>/api/auth/<provider>/callback`. Facebook and Google
+accounts without provider-proved email need a confirmation email before sign-up.
+
+## Stripe test payments
+
+Tori only accepts Stripe test-mode credentials. In a [Stripe sandbox](https://docs.stripe.com/keys), get the secret test key (`sk_test_…`) and test publishable key (`pk_test_…`). Set `STRIPE_SECRET_KEY` for the API and worker, and `VITE_STRIPE_PUBLISHABLE_KEY` for Vite before starting it or building the frontend. Do not put the secret or webhook signing key in a `VITE_` variable or commit them. Leave `STRIPE_LOG` unset: Stripe debug output can include response data, so the API and the worker refuse to use Stripe while it is set. Set `APP_ORIGIN` to the exact storefront origin so authentication can return customers to their order.
+
+For local webhooks, authenticate the [Stripe CLI](https://docs.stripe.com/stripe-cli) to the same sandbox and keep this running:
 
 ```sh
-install -m 600 .env.prod.example .env.prod
-# Edit .env.prod on the host; use the same random URL-safe password in both fields.
-./deploy.sh <commit>
-curl --fail "https://<hostname>/api/health"
+stripe listen --forward-to http://127.0.0.1:8000/api/webhooks/stripe \
+  --events checkout.session.completed,checkout.session.expired,payment_intent.succeeded,payment_intent.payment_failed,refund.created,refund.updated,refund.failed,charge.refunded,charge.dispute.created,charge.dispute.updated,charge.dispute.closed
 ```
 
-Deploy builds the committed files, backs up PostgreSQL and migrates before
-switching the API and storefront. If activation fails, it restarts the old
-images. Use `./rollback.sh` to return to the previous release; it does not
-downgrade the database. Keep migrations compatible with the running and prior
-releases. Schedule maintenance for incompatible changes (including the populated
-database upgrade to `0018` below). Handle PostgreSQL image upgrades separately.
-Keep `.tori-deploy/` and the active and previous image tags for rollback.
+Set the listener's `whsec_…` signing secret as `STRIPE_WEBHOOK_SECRET` for the API and restart it. For a remote sandbox endpoint, use that endpoint's signing secret instead of the CLI secret. Run the payment worker alongside the API, with the same database and Stripe test key:
 
-Add this entry to the deployment user's crontab (replace the checkout path):
-
-```cron
-0 2 * * * cd /srv/tori && ./backup.sh
+```sh
+(cd backend && uv run --locked python -m tori.worker)
 ```
 
-The same seven-file retention applies to daily and pre-deploy backups under
-`.tori-deploy/backups/`. Keep protected off-host copies as well. Run
-`./restore.sh <backup-file> <new-database>` to restore into a new database in
-the same PostgreSQL instance without replacing the live database. Verify the
-restore before deliberately switching the app to it; a failed restore can
-leave an empty database with the requested name.
+The worker creates and expires sessions, reconciles payment events and sends refunds. Tori uses its own hold deadline; the worker explicitly expires open Stripe sessions when they can no longer be used. VND is sent as whole dong. Without a secret key the API refuses orders that need a card payment, and without a publishable key the storefront disables that button; free orders still work. Stripe enforces the account's settlement-currency minimum, including after conversion (for example, the equivalent of USD 0.50 for a USD settlement account).
 
-The API runs the exchange-rate task by default. Mail and payment have no
-runnable delivery workers yet; this stack does not activate those integrations.
+Stock is held for 30 minutes. At that deadline Tori releases it, even if Stripe has not given a final answer yet, and keeps the order closed to a second payment. A payment that arrives later keeps the order only if everything is still available; otherwise Tori refunds it in full. The exception is an order already flagged for review before its deadline: its stock stays held until the review ends.
+
+Tori flags a payment for review when a Stripe record cannot be read or does not match the order, when Stripe collected a different amount, or when there is no final answer after 23 hours. It never opens a second session or sends a second refund because of a review. Flagged orders come first in the staff order list with the reason. The worker keeps checking and clears the flag once the Stripe record is correct, for example after its metadata is corrected. A payment of a different amount stays flagged until Stripe reports the matching payment or you close the order as described below.
+
+### Recover a record that stays missing or wrong
+
+Work in the same Stripe sandbox as the configured key. Tori has no staff button for this, because a wrong decision can lose a payment.
+
+1. **Order.** Wait 24 hours after the order was placed. Search the Stripe Dashboard for `metadata:order_id=<order-id>`. If a payment exists for a different amount, refund it in full there. Continue only when no session is open and no money is left to return. Then close the order, which releases any held stock and frees the cart:
+
+   ```sh
+   (cd backend && uv run --locked python -c '
+   import sys
+   from uuid import UUID
+   from sqlalchemy.orm import Session
+   from tori.db import database_engine
+   from tori.orders import close_without_capture
+   with Session(database_engine()) as db, db.begin():
+       close_without_capture(db, UUID(sys.argv[1]))
+   ' <order-id>)
+   ```
+
+2. **Refund.** Confirm with Stripe support that the original refund does not exist and will not be processed. Read the latest attempt for the refund and clear its missing Stripe reference:
+
+   ```sql
+   UPDATE refund_attempts SET provider_refund_id = NULL WHERE key = 'tori-refund:<refund-id>:<generation>';
+   ```
+
+   Create the refund at Stripe for exactly the same amount with the metadata `tori_refund_key` set to that key. The worker finds it and settles the refund without sending another one.
+
+Try these [test cards](https://docs.stripe.com/testing) in Stripe's payment form with a future expiry and any three-digit CVC: `4242 4242 4242 4242` succeeds, `4000 0000 0000 0002` declines, and `4000 0025 0000 3155` prompts for authentication. Use Stripe's test authentication dialog; never enter a real card.
+
+## Deploy
+
+[DEPLOY.md](DEPLOY.md) (Vietnamese) has every step from an empty Ubuntu server to
+a running site, with keys, backups and restores.
+
+`./deploy.sh <commit>` builds the committed files, backs up, migrates, and then
+switches the API and storefront. If activation fails, it restarts the old images.
+Deploying the active commit again only applies a changed `.env.prod`. The server
+keeps the active and the previous release; `./rollback.sh` returns to the previous
+one and does not downgrade the database. Keep migrations compatible with the
+running and prior releases. Schedule maintenance for incompatible changes
+(including the populated database upgrade to `0018` below). Handle PostgreSQL
+image upgrades separately.
+
+`./backup.sh` writes the database and the uploaded photos into one file under
+`.tori-deploy/backups/` and keeps seven. `./restore.sh <backup> <new-database>`
+rehearses a restore beside the live database. `./restore.sh <backup> --live`
+replaces the live data and keeps the old database under a new name.
+
+The API runs the exchange-rate task by default. The mail and payment workers
+always run; without a key they stay idle. A worker that stops five times stays
+idle and shows as unhealthy until the next deployment; the site is not affected.
+An empty provider key leaves that feature off.
+
+Actions are pinned by commit and images by digest. When you change a version,
+change its pin in the same commit; `postgres` is pinned in `compose.yaml`,
+`compose.prod.yaml`, `ci.yml` and `frontend/e2e/start-api.sh`.
 
 ## Withdrawn workshop fits
 

@@ -43,7 +43,7 @@ class Purchase(BaseModel):
     sku: str
 
 
-def received_lines(slug: str, author: UUID) -> Select[tuple[OrderLine]]:
+def received_lines(slug: str, author: UUID) -> Select[OrderLine]:
     # Split shipments can deliver one unit before the rest of the same line.
     delivered = (
         exists()

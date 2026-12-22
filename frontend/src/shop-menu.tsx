@@ -11,11 +11,13 @@ export const entries = [
   ...gearEntries,
   ["workshop", { vi: "Xưởng", en: "Workshop" }],
   ["stores", { vi: "Cửa hàng", en: "Stores" }],
+  ["launch", { vi: "Bình chọn", en: "Vote" }],
   ["account", { vi: "Tài khoản", en: "Account" }],
 ] as const;
 
+// The phone menu lists every entry; the wide header keeps the account beside the cart and voting in the footer.
 export function ShopMenu({ locale }: { locale: Locale }) {
   return <nav aria-label={locale === "vi" ? "Danh mục cửa hàng" : "Shop navigation"}>
-    {entries.map(([path, name]) => <NavLink key={path} to={`/${path}`}>{name[locale]}</NavLink>)}
+    {entries.filter(([path]) => path !== "launch" && path !== "account").map(([path, name]) => <NavLink key={path} to={`/${path}`}>{name[locale]}</NavLink>)}
   </nav>;
 }

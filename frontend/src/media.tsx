@@ -1,17 +1,34 @@
-import { createElement, useState, type ReactNode } from "react";
+import { createElement, useState, type ComponentProps, type ReactNode } from "react";
 import type { BikeDetail, BikeMedia, Locale } from "./api";
+import { cutouts } from "./cutouts";
 import { Button } from "./components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "./components/ui/toggle-group";
 
-export function Poster({ path, name, locale, eager = false }: {
-  path?: string; name: string; locale: Locale; eager?: boolean;
+export function Poster({ path, name, locale, eager = false, onError }: {
+  path?: string; name: string; locale: Locale; eager?: boolean; onError?: () => void;
 }) {
   if (!path) return <div className="no-photo">{locale === "vi" ? "Chưa có ảnh xe" : "Photo unavailable"}</div>;
   const srcSet = path.startsWith("/pilot/")
     ? `${path.replace(".webp", "-640.webp")} 640w, ${path} 1440w`
     : undefined;
   return <img className="poster" src={path} srcSet={srcSet} sizes="(max-width: 700px) 95vw, 60vw"
-    width="1440" height="900" alt={name} referrerPolicy="no-referrer" loading={eager ? "eager" : "lazy"} fetchPriority={eager ? "high" : "auto"} />;
+    width="1440" height="900" alt={name} referrerPolicy="no-referrer" loading={eager ? "eager" : "lazy"} fetchPriority={eager ? "high" : "auto"} onError={onError} />;
+}
+
+/** The cut-out photo of a product, or its catalogue photo on a white disc when there is no cut-out. */
+export function ProductPhoto({ slug, path, name, locale, sizes, ...image }: {
+  slug: string; path?: string | null; name: string; locale: Locale; sizes?: string;
+} & Pick<ComponentProps<"img">, "style" | "loading" | "fetchPriority">) {
+  const [failed, setFailed] = useState<string[]>([]);
+  const cutout = cutouts[slug];
+  const source = `/cutouts/${slug}`;
+  const fail = (key: string) => () => setFailed((known) => [...known, key]);
+  if (cutout && !failed.includes(slug)) return <img className="cutout" src={`${source}.webp`} width={cutout.w} height={cutout.h}
+    srcSet={cutout.ground ? `${source}-280.webp 280w, ${source}-600.webp 600w${cutout.w > 600 ? `, ${source}.webp ${cutout.w}w` : ""}` : undefined}
+    sizes={cutout.ground ? sizes : undefined} alt={name} onError={fail(slug)} {...image} />;
+  return <span className="photo-disc" style={image.style}>
+    <Poster path={path && !failed.includes(path) ? path : undefined} name={name} locale={locale} onError={path ? fail(path) : undefined} />
+  </span>;
 }
 
 export function Viewer({ media, name, locale, initialAngle = 0, transitionName, gear = false, children }: {
@@ -81,7 +98,7 @@ export function Viewer({ media, name, locale, initialAngle = 0, transitionName, 
 export function cataloguePhotos({ provenance }: BikeDetail, finish?: string | null): BikeMedia | undefined {
   const photos = provenance.photos;
   if (!Array.isArray(photos)) return;
-  const urls = photos.filter(photo => typeof photo?.url === "string" && photo.url.startsWith("https://"))
+  const urls = photos.filter(photo => typeof photo?.url === "string" && photo.url.startsWith("/photos/"))
     .sort((a, b) => Number(b.color === finish) - Number(a.color === finish))
     .map(photo => photo.url);
   const [poster_path, ...angle_paths] = new Set(urls);

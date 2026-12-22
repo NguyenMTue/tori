@@ -1,9 +1,9 @@
 from datetime import date, datetime
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import BaseModel, ConfigDict, Field
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy import String, cast, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from starlette.routing import NoMatchFound
@@ -24,6 +24,7 @@ from tori.models import (
     OrderHistory,
     OrderLine,
     OrderUnit,
+    Payment,
     PickupSlot,
     Refund,
     Shipment,
@@ -33,7 +34,16 @@ from tori.models import (
     User,
 )
 from tori.order_access import grant_cookie, has_grant
-from tori.orders import expire_due, lock_units, locked_order, queue, restore_stock, view
+from tori.orders import (
+    CashPaymentView,
+    cash_view,
+    expire_due,
+    lock_units,
+    locked_order,
+    queue,
+    restore_stock,
+    view,
+)
 from tori.rates import database_time
 from tori.workshop import earliest_pickup, has_dependent_work, occupied, slot_available
 
@@ -50,6 +60,7 @@ class ShipmentView(BaseModel):
     tracking: str | None
     shipped_at: datetime | None
     delivered_at: datetime | None
+    cash_delivery_attempts: int
 
 
 class TransferView(BaseModel):
@@ -111,6 +122,10 @@ class RefundView(BaseModel):
     includes_delivery_fee: bool
 
 
+class CashRefundView(RefundView):
+    id: UUID
+
+
 class ReturnUnitView(BaseModel):
     unit_id: UUID
     cutoff_at: datetime
@@ -140,6 +155,7 @@ class OrderDetail(BaseModel):
     deadline: datetime
     currency: str
     total_minor: int
+    cash: CashPaymentView | None
     fee_minor: int
     discount_minor: int
     refunds: list["RefundView"]
@@ -194,6 +210,36 @@ class ZoneView(BaseModel):
     revision: int
 
 
+class CoverageView(ZoneView):
+    active: bool
+
+
+class LocalityEdit(BaseModel):
+    name_vi: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)
+    ]
+    name_en: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)
+    ]
+    revision: int = Field(ge=0)
+    active: bool
+
+
+class LocalityView(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    code: str
+    name_vi: str | None
+    name_en: str | None
+    active: bool
+    revision: int
+    coverage: list[CoverageView]
+
+
+class LocalityPage(BaseModel):
+    items: list[LocalityView]
+    has_next: bool
+
+
 class WeightBandEdit(BaseModel):
     fee_vnd: int = Field(ge=0, le=9_223_372_036_854_775_807)
     revision: int = Field(ge=0)
@@ -202,6 +248,12 @@ class WeightBandEdit(BaseModel):
 class PublicWeightBand(WeightBandEdit):
     model_config = ConfigDict(from_attributes=True)
     max_weight_grams: int
+
+
+class WeightBandUpdate(WeightBandEdit):
+    new_max_weight_grams: int | None = Field(
+        default=None, gt=0, le=9_223_372_036_854_775_807
+    )
 
 
 class DispatchRequest(BaseModel):
@@ -349,12 +401,22 @@ def order_pickup_earliest(db: Database, order: Order, now: datetime) -> datetime
 
 
 def record(
-    db: Database, order: Order, operation: str, actor: UUID, now: datetime
+    db: Database,
+    order: Order,
+    operation: str,
+    actor: UUID,
+    now: datetime,
+    *,
+    details: dict[str, str | int] | None = None,
 ) -> None:
     order.revision += 1
     db.add(
         OrderHistory(
-            order_id=order.id, operation=operation, actor_id=actor, recorded_at=now
+            order_id=order.id,
+            operation=operation,
+            actor_id=actor,
+            recorded_at=now,
+            details=details,
         )
     )
 
@@ -410,6 +472,7 @@ def get_order(
             deadline=order.deadline,
             currency=order.currency,
             total_minor=order.total_minor,
+            cash=cash_view(db.get(Payment, order.id)),
             fee_minor=quote.fee_minor,
             discount_minor=quote.discount_minor,
             refunds=[
@@ -497,10 +560,108 @@ def book_appointment(
 def zones(db: Database) -> list[ZoneView]:
     rows = db.scalars(
         select(DeliveryCoverage)
-        .where(DeliveryCoverage.active)
+        .join(DeliveryLocality)
+        .where(DeliveryCoverage.active, DeliveryLocality.active)
         .order_by(DeliveryCoverage.locality, DeliveryCoverage.store_id)
     )
     return [ZoneView.model_validate(row) for row in rows]
+
+
+def locality_views(db: Database, rows: list[DeliveryLocality]) -> list[LocalityView]:
+    coverage: dict[str, list[CoverageView]] = {row.code: [] for row in rows}
+    if coverage:
+        for route in db.scalars(
+            select(DeliveryCoverage)
+            .where(DeliveryCoverage.locality.in_(coverage))
+            .order_by(DeliveryCoverage.store_id)
+        ):
+            coverage[route.locality].append(CoverageView.model_validate(route))
+    return [
+        LocalityView(
+            code=row.code,
+            name_vi=row.name_vi,
+            name_en=row.name_en,
+            active=row.active,
+            revision=row.revision,
+            coverage=coverage[row.code],
+        )
+        for row in rows
+    ]
+
+
+@router.get("/admin/zones")
+def admin_zones(
+    request: Request,
+    db: Database,
+    search: Annotated[str, Query(alias="q", max_length=128)] = "",
+    status: Literal["all", "active", "inactive"] = "all",
+    offset: Annotated[int, Query(ge=0, le=2_147_483_647)] = 0,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+) -> LocalityPage:
+    with db.begin():
+        staff_user(request, db)
+        query = select(DeliveryLocality)
+        if term := search.strip():
+            query = query.where(
+                or_(
+                    *(
+                        column.icontains(term, autoescape=True)
+                        for column in (
+                            DeliveryLocality.code,
+                            DeliveryLocality.name_vi,
+                            DeliveryLocality.name_en,
+                        )
+                    )
+                )
+            )
+        if status != "all":
+            query = query.where(DeliveryLocality.active == (status == "active"))
+        rows = list(
+            db.scalars(
+                query.order_by(DeliveryLocality.code).offset(offset).limit(limit + 1)
+            )
+        )
+        return LocalityPage(
+            items=locality_views(db, rows[:limit]), has_next=len(rows) > limit
+        )
+
+
+@router.put("/admin/zones/{locality}", dependencies=mutation)
+def update_locality(
+    locality: str, data: LocalityEdit, request: Request, db: Database
+) -> LocalityView:
+    if not locality.strip() or len(locality) > 128:
+        raise HTTPException(422, detail={"code": "invalid_zone"})
+    with db.begin():
+        staff_user(request, db, admin_only=True)
+        if data.revision == 0:
+            if not locality.isascii() or not all(
+                part.isalnum() for part in locality.split("-")
+            ):
+                raise HTTPException(422, detail={"code": "invalid_zone"})
+            created = db.scalar(
+                insert(DeliveryLocality)
+                .values(
+                    code=locality,
+                    name_vi=data.name_vi,
+                    name_en=data.name_en,
+                    active=data.active,
+                )
+                .on_conflict_do_nothing()
+                .returning(DeliveryLocality)
+            )
+            if created is not None:
+                return locality_views(db, [created])[0]
+        row = db.get(DeliveryLocality, locality, with_for_update=True)
+        if row is None:
+            raise HTTPException(404, detail={"code": "zone_not_found"})
+        if row.revision != data.revision:
+            raise conflict("zone_changed", revision=row.revision)
+        row.name_vi = data.name_vi
+        row.name_en = data.name_en
+        row.active = data.active
+        row.revision += 1
+        return locality_views(db, [row])[0]
 
 
 class StoreView(BaseModel):
@@ -577,7 +738,7 @@ def add_slot(data: SlotEdit, request: Request, db: Database) -> SlotView:
 @router.put("/admin/zones/{locality}/{store_id}", dependencies=mutation)
 def update_coverage(
     locality: str, store_id: int, data: ZoneEdit, request: Request, db: Database
-) -> ZoneView:
+) -> CoverageView:
     if (
         not locality.strip()
         or len(locality) > 128
@@ -606,14 +767,14 @@ def update_coverage(
         route.lead_days = data.lead_days
         route.service_days = sorted(data.service_days)
         route.active = data.active
-        return ZoneView.model_validate(route)
+        return CoverageView.model_validate(route)
 
 
 @router.get("/zones/{locality}/weight-bands")
 def get_weight_bands(locality: str, db: Database) -> list[PublicWeightBand]:
     rows = db.scalars(
         select(ShippingWeightBand)
-        .where(ShippingWeightBand.locality == locality)
+        .where(ShippingWeightBand.locality == locality, ShippingWeightBand.active)
         .order_by(ShippingWeightBand.max_weight_grams)
     )
     return [PublicWeightBand.model_validate(row) for row in rows]
@@ -625,7 +786,7 @@ def get_weight_bands(locality: str, db: Database) -> list[PublicWeightBand]:
 def update_weight_band(
     locality: str,
     max_weight_grams: int,
-    data: WeightBandEdit,
+    data: WeightBandUpdate,
     request: Request,
     db: Database,
 ) -> PublicWeightBand:
@@ -638,16 +799,42 @@ def update_weight_band(
         band = db.get(
             ShippingWeightBand, (locality, max_weight_grams), with_for_update=True
         )
-        revision = band.revision if band is not None else 0
+        revision = band.revision if band is not None and band.active else 0
         if revision != data.revision:
             raise conflict("weight_band_changed", revision=revision)
+        new_max = data.new_max_weight_grams or max_weight_grams
+        next_revision = (band.revision if band is not None else 0) + 1
+        if new_max != max_weight_grams:
+            if band is None or not band.active:
+                raise HTTPException(404, detail={"code": "weight_band_not_found"})
+            lower, upper = sorted((max_weight_grams, new_max))
+            if (
+                db.scalar(
+                    select(ShippingWeightBand.max_weight_grams)
+                    .where(
+                        ShippingWeightBand.locality == locality,
+                        ShippingWeightBand.active,
+                        ShippingWeightBand.max_weight_grams != max_weight_grams,
+                        ShippingWeightBand.max_weight_grams.between(lower, upper),
+                    )
+                    .limit(1)
+                )
+                is not None
+            ):
+                raise conflict("weight_band_overlap", revision=band.revision)
+            band.active = False
+            band.revision = next_revision
+            band = db.get(ShippingWeightBand, (locality, new_max), with_for_update=True)
         if band is None:
             band = ShippingWeightBand(
-                locality=locality, max_weight_grams=max_weight_grams
+                locality=locality,
+                max_weight_grams=new_max,
+                revision=0,
             )
             db.add(band)
         band.fee_vnd = data.fee_vnd
-        band.revision = revision + 1
+        band.revision = max(next_revision, band.revision + 1)
+        band.active = True
         return PublicWeightBand.model_validate(band)
 
 
@@ -668,11 +855,12 @@ def remove_weight_band(
         band = db.get(
             ShippingWeightBand, (locality, max_weight_grams), with_for_update=True
         )
-        if band is None:
+        if band is None or not band.active:
             raise HTTPException(404, detail={"code": "weight_band_not_found"})
         if band.revision != revision:
             raise conflict("weight_band_changed", revision=band.revision)
-        db.delete(band)
+        band.active = False
+        band.revision += 1
     return Response(status_code=204)
 
 
@@ -741,6 +929,9 @@ def dispatch(
         require_accepted(order)
         if shipment.shipped_at is not None and shipment.tracking == data.tracking:
             return ShipmentView.model_validate(shipment)
+        payment = cash_view(db.get(Payment, order.id))
+        if payment is not None and database_time(db) >= order.deadline:
+            raise conflict("cash_deadline_passed")
         if shipment.status != "preparing":
             raise conflict("shipment_not_dispatchable", revision=order.revision)
         unit_ids = set(
@@ -773,6 +964,8 @@ def deliver(
         order = staff_order(db, order_id)
         shipment = locked_shipment(db, order_id, shipment_id, actor)
         require_accepted(order)
+        if cash_view(db.get(Payment, order.id)) is not None:
+            raise conflict("cash_confirmation_required")
         if shipment.status == "delivered":
             return ShipmentView.model_validate(shipment)
         if shipment.status != "shipped":
@@ -850,15 +1043,21 @@ def collect(
             raise HTTPException(404, detail={"code": "fulfilment_not_found"})
         require_store(actor, store_id)
         require_accepted(order)
+        if cash_view(db.get(Payment, order.id)) is not None:
+            raise conflict("cash_confirmation_required")
         appointment = db.get(Appointment, order.id, with_for_update=True)
         if appointment is None or appointment.state not in ("booked", "collected"):
             raise conflict("pickup_not_ready")
         if appointment.state == "booked":
-            unit_ids = {unit.id for unit, _ in lock_units(db, order)}
-            require_fit_cleared(db, unit_ids)
-            if has_dependent_work(db, unit_ids):
-                raise conflict("goods_needed_by_booking")
-            db.get(PickupSlot, appointment.slot_id, with_for_update=True)
-            appointment.state = "collected"
+            complete_pickup(db, order, appointment)
             record(db, order, "collect", actor.id, database_time(db))
         return BookingView(slot_id=appointment.slot_id, state=appointment.state)
+
+
+def complete_pickup(db: Database, order: Order, appointment: Appointment) -> None:
+    unit_ids = {unit.id for unit, _ in lock_units(db, order)}
+    require_fit_cleared(db, unit_ids)
+    if has_dependent_work(db, unit_ids):
+        raise conflict("goods_needed_by_booking")
+    db.get(PickupSlot, appointment.slot_id, with_for_update=True)
+    appointment.state = "collected"

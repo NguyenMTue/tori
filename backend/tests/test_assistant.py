@@ -6,8 +6,13 @@ from uuid import uuid4
 
 import pytest
 import test_checkout
+from alembic.config import Config
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
+from alembic.script import ScriptDirectory
 from fastapi.testclient import TestClient
-from sqlalchemy import select, update
+from sqlalchemy import select, text, update
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 from test_checkout import headers, origin, pay_request, pickup_slot, staff_login
 
@@ -110,6 +115,55 @@ def proposal(client: TestClient, sku: str) -> str:
 
 
 confirm = {"confirmed": True}
+
+
+def test_downgrade_blocks_only_active_proposals(assistant_data: Data) -> None:
+    client, sku, _ = assistant_data
+    proposal(client, sku)
+    revision = ScriptDirectory.from_config(Config("alembic.ini")).get_revision(
+        "f_assistant"
+    )
+    assert revision is not None
+    with (
+        database_engine().connect() as connection,
+        connection.begin() as transaction,
+        Operations.context(MigrationContext.configure(connection)),
+    ):
+        with (
+            pytest.raises(DBAPIError, match="Cannot discard cart proposals"),
+            connection.begin_nested(),
+        ):
+            revision.module.downgrade()
+
+        with connection.begin_nested() as savepoint:
+            connection.execute(text("UPDATE cart_proposals SET consumed = true"))
+            revision.module.downgrade()
+            savepoint.rollback()
+
+        connection.execute(text("UPDATE cart_proposals SET expires_at = now()"))
+        revision.module.downgrade()
+        transaction.rollback()
+
+
+@pytest.mark.parametrize(
+    ("limit", "value", "code"),
+    [
+        ("cart_full", lambda *_: True, "cart_full"),
+        ("max_line_quantity", 0, "stock_unavailable"),
+    ],
+)
+def test_proposal_keeps_the_cart_limits(
+    assistant_data: Data,
+    monkeypatch: pytest.MonkeyPatch,
+    limit: str,
+    value: object,
+    code: str,
+) -> None:
+    client, sku, _ = assistant_data
+    path = proposal(client, sku)
+    monkeypatch.setattr(f"tori.assistant.{limit}", value)
+    refused = client.post(path, headers=headers, json=confirm)
+    assert refused.status_code == 409 and refused.json()["detail"]["code"] == code
 
 
 def test_confirm_once(assistant_data: Data) -> None:

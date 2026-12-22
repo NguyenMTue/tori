@@ -1,8 +1,8 @@
-import hashlib
-import hmac
-import json
+import logging
+import os
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from functools import lru_cache
 from typing import Annotated, Any, Literal, Protocol
 from uuid import UUID
 
@@ -10,7 +10,12 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import Engine, delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.exc import (
+    IntegrityError,
+    InterfaceError,
+    OperationalError,
+    SQLAlchemyError,
+)
 from sqlalchemy.orm import Session
 
 from tori.db import Database
@@ -27,6 +32,7 @@ from tori.rates import database_time
 from tori.refunds import RefundEventAdapter, observe_charge, refund_tick
 
 router = APIRouter()
+log = logging.getLogger(__name__)
 lease_time = timedelta(minutes=1)
 retry_time = timedelta(seconds=30)
 safe_send_age = timedelta(hours=23)
@@ -63,41 +69,26 @@ class PaymentAdapter(Protocol):
     def observe_event(self, event: ProviderEvent) -> SessionObservation: ...
 
 
+@lru_cache(maxsize=1)
+def configured_adapter(key: str, webhook_secret: str) -> PaymentAdapter:
+    from tori.stripe_adapter import StripeAdapter
+
+    return StripeAdapter(key, webhook_secret)
+
+
 def payment_adapter() -> PaymentAdapter:
-    raise HTTPException(503, detail={"code": "payment_adapter_unavailable"})
+    try:
+        return configured_adapter(
+            os.environ.get("STRIPE_SECRET_KEY", ""),
+            os.environ.get("STRIPE_WEBHOOK_SECRET", ""),
+        )
+    except ValueError:
+        raise HTTPException(
+            503, detail={"code": "payment_adapter_unavailable"}
+        ) from None
 
 
 Adapter = Annotated[PaymentAdapter, Depends(payment_adapter)]
-
-
-def verify_test_event(
-    body: bytes, signature: str, now: datetime, signing_key: bytes
-) -> ProviderEvent:
-    """Verify a local signed fixture using the Stripe timestamp and HMAC envelope."""
-    try:
-        parts = [part.split("=", 1) for part in signature.split(",")]
-        timestamps = [int(value) for name, value in parts if name == "t"]
-        if len(timestamps) != 1 or abs(now.timestamp() - timestamps[0]) > 300:
-            raise ValueError("Invalid signature timestamp")
-        signatures = [value for name, value in parts if name == "v1"]
-        signed = str(timestamps[0]).encode() + b"." + body
-        expected = hmac.new(signing_key, signed, hashlib.sha256).hexdigest()
-        if not any(
-            hmac.compare_digest(expected, candidate) for candidate in signatures
-        ):
-            raise ValueError("Invalid signature")
-        event = json.loads(body)
-        if event["livemode"] is not False or event["object"] != "event":
-            raise ValueError("Invalid fixture context")
-        return ProviderEvent.model_validate(
-            {
-                "id": event["id"],
-                "kind": event["type"],
-                "object_id": event["data"]["object"]["id"],
-            }
-        )
-    except (KeyError, TypeError, UnicodeError) as error:
-        raise ValueError("Malformed fixture") from error
 
 
 @router.post("/webhooks/stripe", status_code=204)
@@ -124,6 +115,10 @@ async def stripe_webhook(request: Request, db: Database, adapter: Adapter) -> Re
             )
     except (ValueError, ValidationError) as error:
         raise HTTPException(400, detail={"code": "invalid_webhook"}) from error
+    except LookupError:
+        raise HTTPException(
+            503, detail={"code": "payment_adapter_unavailable"}
+        ) from None
     except SQLAlchemyError as error:
         raise HTTPException(
             503, detail={"code": "webhook_persistence_failed"}
@@ -146,6 +141,10 @@ class LostLease(Exception):
 
 class ObservationMismatch(ValueError):
     pass
+
+
+class SettlementMismatch(ObservationMismatch):
+    """Stripe finally collected a different amount or currency than the order."""
 
 
 class CreationRejected(Exception):
@@ -261,7 +260,15 @@ def matching_order(
         raise ObservationMismatch("Unknown checkout references")
     payment = db.get(Payment, order.id, with_for_update=True)
     if (
+        payment is not None
+        and result.status == "paid"
+        and (result.currency, result.amount_minor)
+        != (payment.currency, payment.expected_minor)
+    ):
+        raise SettlementMismatch("Collected payment does not match the order")
+    if (
         payment is None
+        or payment.method != "card"
         or payment.expected_minor <= 0
         or result.currency != payment.currency
         or result.amount_minor != payment.expected_minor
@@ -277,6 +284,41 @@ def matching_order(
     return order, payment
 
 
+def review_overdue(order: Order, payment: Payment, now: datetime) -> None:
+    """Surface an order that blocks its cart long after any session can stay open."""
+    if (
+        order.state == "checking"
+        and payment.review_reason is None
+        and payment.first_sent_at is not None
+        and now - payment.first_sent_at >= safe_send_age
+    ):
+        payment.review_reason = "payment_unresolved"
+
+
+def record_check(db: Session, order_id: UUID, review_reason: str | None = None) -> None:
+    """Move an unresolved order to the back of the queue; keep any earlier reason."""
+    order = locked_order(db, order_id)
+    payment = db.get(Payment, order_id, with_for_update=True)
+    if payment is None or order is None or order.state not in ("pending", "checking"):
+        return
+    payment.last_checked_at = database_time(db)
+    if review_reason is not None and payment.review_reason != "settlement_mismatch":
+        payment.review_reason = review_reason
+    review_overdue(order, payment, payment.last_checked_at)
+
+
+def reject_record(db: Session, order_id: UUID, error: Exception) -> None:
+    # The type only: a message can carry provider or customer data.
+    log.warning("Order %s needs payment review: %s", order_id, type(error).__name__)
+    record_check(
+        db,
+        order_id,
+        "settlement_mismatch"
+        if isinstance(error, SettlementMismatch)
+        else "invalid_provider_record",
+    )
+
+
 def apply_observation(
     db: Session, result: SessionObservation, expected_order: UUID | None = None
 ) -> None:
@@ -285,6 +327,10 @@ def apply_observation(
     if result.intent_id is not None:
         payment.provider_intent_id = result.intent_id
     payment.last_checked_at = database_time(db)
+    if payment.review_reason == "settlement_mismatch" and result.status != "paid":
+        # The collected money is final, so this read is older: keep flag and stock.
+        return
+    payment.review_reason = None
     if result.status == "paid":
         assert result.intent_id is not None
         decide_capture(
@@ -294,6 +340,7 @@ def apply_observation(
         close_without_capture(db, order.id)
     elif result.status == "expired":
         observe_expired_session(db, order.id)
+    review_overdue(order, payment, payment.last_checked_at)
 
 
 @dataclass(frozen=True)
@@ -384,6 +431,7 @@ def process_job(engine: Engine, adapter: PaymentAdapter, work: Work) -> None:
         ):
             status = "pending"
         if result is None and prep.review_if_missing:
+            record_check(db, work.order_id, "session_not_found")
             status = "needs_review"
         finish_work(db, work, status)
 
@@ -447,13 +495,31 @@ def run_one(
                 finish_work(db, work, "done")
         except LostLease:
             pass
-    except (ValueError, IntegrityError, OSError, LookupError) as error:
-        terminal = isinstance(error, ValueError | IntegrityError)
-        with Session(engine) as db, db.begin():
-            try:
-                finish_work(db, work, "quarantined" if terminal else "pending")
-            except LostLease:
-                pass
+    except (OperationalError, InterfaceError):
+        raise
+    except Exception as error:  # noqa: BLE001 - one bad record must not stop the rest
+        temporary = isinstance(error, OSError | LookupError)
+        try:
+            with Session(engine) as db, db.begin():
+                order_id = work.order_id
+                if work.event is not None:
+                    order_id = db.scalar(
+                        select(Payment.order_id).where(
+                            or_(
+                                Payment.provider_session_id == work.event.object_id,
+                                Payment.provider_intent_id == work.event.object_id,
+                            )
+                        )
+                    )
+                if not temporary and order_id is not None:
+                    reject_record(db, order_id, error)
+                # A day of tries every 30 seconds: an event of another app never resolves.
+                hopeless = work.event is not None and work.generation > 2880
+                finish_work(
+                    db, work, "pending" if temporary and not hopeless else "quarantined"
+                )
+        except LostLease:
+            pass
     return True
 
 
@@ -499,13 +565,15 @@ def payment_tick(
                 if result is not None:
                     apply_observation(db, result, order_id)
                 else:
-                    order = locked_order(db, order_id)
-                    if order is not None:
-                        payment = db.get(Payment, order_id, with_for_update=True)
-                        if payment is not None:
-                            payment.last_checked_at = database_time(db)
-        except (ObservationMismatch, IntegrityError, OSError, LookupError):
-            continue
+                    record_check(db, order_id)
+        except (OperationalError, InterfaceError):
+            raise
+        except Exception as error:  # noqa: BLE001 - one bad record must not stop the rest
+            with Session(engine) as db, db.begin():
+                if isinstance(error, OSError | LookupError):
+                    record_check(db, order_id)
+                else:
+                    reject_record(db, order_id, error)
 
     with Session(engine) as db, db.begin():
         db.execute(
@@ -584,5 +652,5 @@ def resume_session(
             return ResumeView(
                 state="checking" if order.state == "pending" else order.state
             )
-    except (OSError, LookupError, ObservationMismatch, IntegrityError):
+    except (OSError, LookupError, ValueError, IntegrityError):
         return ResumeView(state="checking")

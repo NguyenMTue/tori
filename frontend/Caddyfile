@@ -1,21 +1,72 @@
+{
+	# Every log line, errors too: sign-in answers carry a one-time code in the query,
+	# and the page address of the visitor can hold the same query.
+	log {
+		format filter {
+			request>uri regexp \?.* ""
+			request>headers>Referer delete
+			resp_headers>Location delete
+		}
+	}
+}
+
 (tori) {
-	encode zstd gzip
+	log
+	encode zstd gzip {
+		# Caddy's default list for what this site serves, plus 3D models.
+		match {
+			header Content-Type text/*
+			header Content-Type application/javascript*
+			header Content-Type application/json*
+			header Content-Type image/svg+xml*
+			header Content-Type model/gltf*
+		}
+	}
 	header {
 		X-Content-Type-Options nosniff
 		X-Frame-Options SAMEORIGIN
 		?Referrer-Policy strict-origin-when-cross-origin
+		# One day while the address can still change.
+		Strict-Transport-Security max-age=86400
+		# Stripe card form, YouTube videos, redirects to Google and Facebook sign-in, and
+		# the 3D viewer (data: and blob:). Photos are our own files. Report-only: browsers log
+		# violations, block nothing.
+		Content-Security-Policy-Report-Only "default-src 'self'; script-src 'self' https://js.stripe.com https://*.js.stripe.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' data: blob: https://api.stripe.com; worker-src 'self' blob:; frame-src https://js.stripe.com https://*.js.stripe.com https://hooks.stripe.com https://www.youtube-nocookie.com https://www.youtube.com; form-action 'self' https://accounts.google.com https://www.facebook.com; object-src 'none'; base-uri 'self'; frame-ancestors 'self'"
 		-Server
+	}
+	# The API caps photos at 8 MiB itself and answers with its own message.
+	@photo {
+		method POST
+		path_regexp ^/api/admin/products/[^/]+/photos$
+	}
+	handle @photo {
+		request_body {
+			max_size 9MB
+		}
+		reverse_proxy api:8000
 	}
 	@api path /api /api/*
 	handle @api {
+		request_body {
+			max_size 1MB
+		}
 		reverse_proxy api:8000
 	}
 	handle /assets/* {
 		root * /srv
+		# Hashed names. A missing file must not be cached for a year.
+		@found file
+		header @found Cache-Control "public, max-age=31536000, immutable"
 		file_server
 	}
 	handle {
 		root * /srv
+		@static {
+			file
+			not path / /index.html
+		}
+		header @static Cache-Control "public, max-age=86400"
+		header ?Cache-Control no-cache
 		try_files {path} /index.html
 		file_server
 	}

@@ -6,10 +6,42 @@ x-runtime: &runtime
       max-size: "10m"
       max-file: "3"
 
+x-postgres-image: &postgres-image postgres:18.7@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
+
+x-api-image: &api-image ${COMPOSE_PROJECT_NAME:-tori-prod}-api:${TORI_RELEASE:-local}
+
+# A worker without a key stays idle. One whose provider refuses the key exits. It gets
+# five tries 30 seconds apart, then stays idle and unhealthy. Docker's on-failure:5 would not come back after a reboot.
+x-worker-loop: &worker-loop |
+  rm -f /tmp/gave-up
+  if [ -z "$$MAILTRAP_API_TOKEN$$STRIPE_SECRET_KEY" ]; then
+    echo "No key for $$0: this feature is off."
+    exec sleep infinity
+  fi
+  trap 'exit 0' TERM INT
+  for attempt in 1 2 3 4 5; do
+    python -m "$$0"
+    sleep 30
+  done
+  echo "$$0 stopped five times, giving up. Check its keys, then run deploy.sh again." >&2
+  touch /tmp/gave-up
+  exec sleep infinity
+
+x-worker: &worker
+  <<: *runtime
+  image: *api-image
+  mem_limit: 256m
+  init: true
+  networks: [default, database]
+  healthcheck:
+    test: [CMD, test, '!', -e, /tmp/gave-up]
+    interval: 30s
+    retries: 1
+
 services:
   postgres:
     <<: *runtime
-    image: postgres:18.7
+    image: *postgres-image
     mem_limit: 1g
     environment:
       POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB}
@@ -20,39 +52,79 @@ services:
     networks: [database]
     healthcheck:
       test: [CMD-SHELL, 'pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
-      interval: 5s
+      interval: 30s
       timeout: 3s
-      retries: 12
+      start_period: 60s
+      start_interval: 2s
 
+  # An empty provider key leaves that feature off.
   api:
     <<: *runtime
-    image: ${COMPOSE_PROJECT_NAME:-tori-prod}-api:${TORI_RELEASE:-local}
+    image: *api-image
     build: ./backend
     mem_limit: 768m
     environment:
       DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL}
       APP_ORIGIN: ${APP_ORIGIN:?Set APP_ORIGIN}
       TORI_REFRESH_RATES: ${TORI_REFRESH_RATES:-1}
+      TORI_CASH_ENABLED: ${TORI_CASH_ENABLED:-0}
+      TORI_LOW_STOCK_THRESHOLD: ${TORI_LOW_STOCK_THRESHOLD:-0}
+      TORI_PRODUCT_PHOTO_DIR: /var/lib/tori/product-photos
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      FACEBOOK_APP_ID: ${FACEBOOK_APP_ID:-}
+      FACEBOOK_APP_SECRET: ${FACEBOOK_APP_SECRET:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      TORI_CHAT_PER_MINUTE: ${TORI_CHAT_PER_MINUTE:-12}
+      TORI_ORDERS_PER_HALF_HOUR: ${TORI_ORDERS_PER_HALF_HOUR:-10}
+    volumes:
+      - product_photos:/var/lib/tori/product-photos
     networks: [default, database]
     depends_on:
       postgres:
         condition: service_healthy
     healthcheck:
-      test: [CMD, python, -c, 'from urllib.request import urlopen; from tori.db import database_engine; urlopen("http://127.0.0.1:8000/api/health", timeout=2).close(); database_engine().connect().close()']
-      interval: 5s
-      timeout: 4s
-      retries: 12
+      test: [CMD, python, -c, 'import os, psycopg; from urllib.request import urlopen; urlopen("http://127.0.0.1:8000/api/health", timeout=4).close(); psycopg.connect(os.environ["DATABASE_URL"].replace("+psycopg", ""), connect_timeout=4).close()']
+      interval: 30s
+      timeout: 10s
+      start_period: 60s
+      start_interval: 2s
+
+  mail-worker:
+    <<: *worker
+    command: [sh, -c, *worker-loop, tori.account_mail]
+    environment:
+      TINI_KILL_PROCESS_GROUP: "1"
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL}
+      APP_ORIGIN: ${APP_ORIGIN:?Set APP_ORIGIN}
+      MAILTRAP_API_TOKEN: ${MAILTRAP_API_TOKEN:-}
+      MAILTRAP_SANDBOX_ID: ${MAILTRAP_SANDBOX_ID:-}
+
+  payment-worker:
+    <<: *worker
+    command: [sh, -c, *worker-loop, tori.worker]
+    environment:
+      TINI_KILL_PROCESS_GROUP: "1"
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL}
+      APP_ORIGIN: ${APP_ORIGIN:?Set APP_ORIGIN}
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
 
   web:
     <<: *runtime
     image: ${COMPOSE_PROJECT_NAME:-tori-prod}-web:${TORI_RELEASE:-local}
-    build: ./frontend
+    build:
+      context: ./frontend
+      args:
+        VITE_STRIPE_PUBLISHABLE_KEY: ${VITE_STRIPE_PUBLISHABLE_KEY:-}
     mem_limit: 256m
     environment:
       TORI_SITE: ${TORI_SITE:?Set TORI_SITE}
     ports:
       - "${TORI_HTTP_BIND:-80}:80"
       - "${TORI_HTTPS_BIND:-443}:443"
+      - "${TORI_HTTPS_BIND:-443}:443/udp"
     volumes:
       - caddy_data:/data
       - caddy_config:/config
@@ -61,9 +133,19 @@ services:
         condition: service_healthy
     healthcheck:
       test: [CMD-SHELL, 'wget -qO /dev/null http://127.0.0.1:8080/ && wget -qO /dev/null http://127.0.0.1:8080/api/health']
-      interval: 5s
+      interval: 30s
       timeout: 4s
-      retries: 12
+      start_period: 60s
+      start_interval: 2s
+
+  # Only backup.sh and restore.sh run this, to read or write the photo volume with tar.
+  photos:
+    image: *postgres-image
+    profiles: [tools]
+    network_mode: none
+    entrypoint: [tar, -C, /photos]
+    volumes:
+      - product_photos:/photos
 
 networks:
   database:
@@ -73,3 +155,4 @@ volumes:
   postgres:
   caddy_data:
   caddy_config:
+  product_photos:

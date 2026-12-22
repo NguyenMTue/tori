@@ -14,7 +14,13 @@ from tori.catalogue import (
     variant_media_id,
     visible_variants,
 )
-from tori.checkout import active_checkout, conflict, locked_cart
+from tori.checkout import (
+    active_checkout,
+    cart_full,
+    conflict,
+    locked_cart,
+    max_line_quantity,
+)
 from tori.db import Database
 from tori.models import (
     Appointment,
@@ -127,6 +133,7 @@ def recommendations(data: Preferences, db: Database) -> list[Choice]:
             poster_path=poster,
         )
         for v, slug, name, poster in rows
+        if v.price_vnd is not None
     ]
 
 
@@ -295,7 +302,13 @@ def confirm(
             reason = "variant_changed"
         elif line is not None and line.bike_unit_id is not None:
             reason = "bike_item_quantity_fixed"
-        elif row.quantity <= 0 or not available(db, variant, total):
+        elif line is None and cart_full(db, checkout.id):
+            reason = "cart_full"
+        elif (
+            row.quantity <= 0
+            or total > max_line_quantity
+            or not available(db, variant, total)
+        ):
             reason = "stock_unavailable"
         elif database_time(db) >= row.expires_at:
             reason = "proposal_expired"

@@ -1,11 +1,11 @@
+import asyncio
 from collections.abc import AsyncGenerator
 from datetime import datetime
+from time import monotonic
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Response
 from fastapi.responses import StreamingResponse
-from psycopg import AsyncConnection, sql
-from psycopg import Error as ListenError
 from pydantic import BaseModel
 from sqlalchemy import and_, func, select, true
 from sqlalchemy.exc import SQLAlchemyError
@@ -26,8 +26,9 @@ from tori.models import (
 router = APIRouter()
 StoreCode = Literal["hcmc", "hanoi"]
 Locale = Literal["vi", "en"]
-store_codes = ("hcmc", "hanoi")
-timeout = 15
+store_codes: tuple[StoreCode, ...] = ("hcmc", "hanoi")
+heartbeat_seconds = 15
+poll_seconds = 1
 
 
 class PublicStore(BaseModel):
@@ -143,38 +144,37 @@ def stock(
         ) from error
 
 
+shared: dict[tuple[StoreCode, Locale], tuple[float, asyncio.Task[StockSnapshot]]] = {}
+
+
+async def shared_snapshot(store: StoreCode, locale: Locale) -> StockSnapshot:
+    """Read a store at most once per poll, however many streams are open."""
+    started, reading = shared.get((store, locale), (0.0, None))
+    if reading is None or (reading.done() and monotonic() - started >= poll_seconds):
+        reading = asyncio.create_task(run_in_threadpool(snapshot, store, locale, None))
+        shared[store, locale] = monotonic(), reading
+    # A buyer who leaves must not cancel the read for the others.
+    return await asyncio.shield(reading)
+
+
 async def stock_events(
     store: StoreCode, locale: Locale, sku: str | None
 ) -> AsyncGenerator[str, None]:
+    previous = None
+    sent = monotonic()
     try:
-        url = database_engine().url.set(drivername="postgresql")
-        async with await AsyncConnection.connect(
-            url.render_as_string(hide_password=False),
-            autocommit=True,
-            connect_timeout=5,
-        ) as listener:
-            cursor = await listener.execute(
-                "SELECT id FROM stores WHERE code = %s", (store,)
-            )
-            shop = await cursor.fetchone()
-            if shop is None:
-                raise HTTPException(404)
-            await listener.execute(
-                sql.SQL("LISTEN {}").format(sql.Identifier(f"tori_stock_{shop[0]}"))
-            )
-            previous = None
-            while True:
-                current = await run_in_threadpool(snapshot, store, locale, sku)
-                if previous != current.entries:
-                    yield f"retry: 5000\nevent: snapshot\ndata: {current.model_dump_json()}\n\n"
-                    previous = current.entries
-                else:
-                    yield "event: heartbeat\ndata: {}\n\n"
-                async for _notification in listener.notifies(
-                    timeout=timeout, stop_after=1
-                ):
-                    pass
-    except (ListenError, SQLAlchemyError, HTTPException):
+        while True:
+            current = await shared_snapshot(store, locale)
+            entries = [row for row in current.entries if sku is None or row.sku == sku]
+            if previous != entries:
+                payload = current.model_copy(update={"entries": entries})
+                yield f"retry: 5000\nevent: snapshot\ndata: {payload.model_dump_json()}\n\n"
+                previous, sent = entries, monotonic()
+            elif monotonic() - sent >= heartbeat_seconds:
+                yield "event: heartbeat\ndata: {}\n\n"
+                sent = monotonic()
+            await asyncio.sleep(poll_seconds)
+    except (SQLAlchemyError, HTTPException):
         yield "retry: 5000\nevent: unconfirmed\ndata: {}\n\n"
 
 

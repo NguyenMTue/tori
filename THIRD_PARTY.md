@@ -45,3 +45,32 @@ On 2026-12-16 the rest of the Base Nova components were added with
 `frontend/src/hooks` and `frontend/src/lib/highlighter.tsx`. Same source and MIT
 license as above. Icons come from `lucide-react` (ISC), animation classes from
 `tw-animate-css` (MIT).
+
+## Vietnamese provinces and wards
+
+`frontend/src/provinces.json` and `backend/data/provinces.json` come from
+[vietnamese-provinces-database](https://github.com/thanglequoc/vietnamese-provinces-database)
+v5.2.0 (21 September 2026), file `json/full_json_generated_data_vn_units.json`.
+Only codes and names are kept; `nearest_store` is added by Tori for the
+demonstration delivery times. To update the checkout list, run:
+
+```sh
+jq -r '"[\n" + ([.[] | {code: (.CodeName | gsub("_"; "-")), name_vi: .FullName, name_en: .FullNameEn, wards: [.Wards[].FullName]} | tojson] | join(",\n")) + "\n]"' \
+  full_json_generated_data_vn_units.json > frontend/src/provinces.json
+```
+
+MIT License, Copyright (c) 2021 Thang Le Quoc. The permission notice above applies.
+
+## Motion on the home page
+
+- GSAP 3.15.1 with ScrollTrigger, https://gsap.com. Standard "no charge" license, text in
+  `frontend/public/licenses/gsap.txt`.
+- Lenis 1.3.32, https://github.com/darkroomengineering/lenis. MIT license, text in
+  `frontend/public/licenses/lenis.txt`.
+
+## Product photos
+
+The pictures in `frontend/public/cutouts` are the manufacturers' product photos with
+the background removed. The pictures in `frontend/public/photos` are resized copies of the
+makers' and shops' product photos; `backend/data/catalogue-real.json` records where each came
+from (`source_url`). All of them belong to the brands and are not covered by the licenses above.
