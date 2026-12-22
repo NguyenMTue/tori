@@ -8,6 +8,7 @@ import type { HomeMotion } from "./home-motion";
 import { ProductPhoto } from "./media";
 import { RateCredit } from "./rate-credit";
 import { Tyre, type TyreHandle } from "./tyre";
+import { storeName, useStores } from "./use-stores";
 import { sizeRange } from "./variant-choices";
 import "./home.css";
 
@@ -198,6 +199,8 @@ function Ride({ locale, currency, catalogue, failed, retry, still, go, handle }:
     if (!go(index)) turn(index);
   }
 
+  const stores = useStores();
+  const places = stores?.length ? stores.map((store) => storeName(store, locale)).join(vi ? " hoặc " : " or ") : undefined;
   const current = riding[active];
   const price = bikePrice(current.slug, catalogue, { locale, currency });
   return <section className="ride" aria-label={vi ? "Xe nổi bật" : "Featured bikes"} style={still ? undefined : { height: `${riding.length * 100}svh` }}>
@@ -247,13 +250,17 @@ function Ride({ locale, currency, catalogue, failed, retry, still, go, handle }:
         </> : null}
         <Link className="link" to={`/bikes?category=${encodeURIComponent(current.category)}`}>{current.all[locale]}</Link>
       </div>
-      <div className="hub on-wheel" style={{ top: ground + (narrow ? 50 : 100) }}>
+      <div className="hub on-wheel" style={{ top: ground + (narrow ? 50 : 84) }}>
         <h1>{riding.map(({ category, line }, index) =>
           <span key={category} data-state={index === active ? "now" : index < active ? "past" : undefined}><span>{line[locale]}</span></span>)}</h1>
         <div className="hub-actions">
           <Link className="button inverse" to="/bikes">{vi ? "Xem xe" : "Shop bikes"} <span className="dot" aria-hidden="true" /></Link>
           <Link className="button button-line" to="/bench">{vi ? "Ráp thử" : "Ride Bench"}</Link>
         </div>
+        <p className="hub-promise">
+          <span>{vi ? `Nhận miễn phí tại ${places ?? "cửa hàng"}.` : `Free pickup in ${places ?? "store"}.`}</span>{" "}
+          <span>{vi ? "Đổi ý trả trong 7 ngày, trừ món xưởng đã lắp." : "7-day returns, except workshop-fitted items."}</span>
+        </p>
       </div>
     </div>
   </section>;

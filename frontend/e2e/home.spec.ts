@@ -109,3 +109,21 @@ test("shows the catalogue photo when a cut-out is missing", async ({ page }) => 
   await page.goto("/");
   await expect(page.getByRole("link", { name: "Giant Defy Advanced 2" }).locator(".photo-disc")).toBeVisible();
 });
+
+test("says where to pick up and how long a return may take, without moving the main buttons", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => { answer = resolve; });
+  await page.route("**/api/stores", async (route) => { await held; await route.continue(); });
+  await page.goto("/");
+  await expect(page.getByText("Nhận miễn phí tại cửa hàng.")).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  const shop = page.getByRole("link", { name: "Xem xe", exact: true });
+  const before = await shop.boundingBox();
+  answer();
+  await expect(page.getByText("Nhận miễn phí tại TP. Hồ Chí Minh hoặc Hà Nội.")).toBeVisible();
+  await expect(page.getByText("Đổi ý trả trong 7 ngày, trừ món xưởng đã lắp.")).toBeVisible();
+  expect(await shop.boundingBox()).toEqual(before);
+  await expect(shop).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole("main").getByRole("link", { name: "Ráp thử" })).toBeInViewport({ ratio: 1 });
+});

@@ -10,6 +10,7 @@ import type { BikeCutout, Cutout } from "./cutouts";
 import { useBox, useReducedMotion } from "./home";
 import { RateCredit } from "./rate-credit";
 import { Tyre, type TyreHandle } from "./tyre";
+import { storeName, type Store } from "./use-stores";
 import { choiceName, chooseVariant, isRealSize, pairedVariant, sizeName, variantChoices } from "./variant-choices";
 import "./product.css";
 
@@ -55,7 +56,6 @@ export function firstVariant({ slug, variants }: BikeDetail): Variant | undefine
 
 const photoHeight = (width: number) => Math.min(400, Math.max(240, width * .62));
 
-type Store = { id: number; code: string; name_vi: string; name_en: string };
 type Slot = { starts_at: string; available: number };
 type Nearby = { stores: { name: string; count?: number; slot?: string }[]; lead?: number };
 
@@ -76,7 +76,7 @@ function useNearby(sku: string | undefined, bike: boolean, locale: Locale) {
           orNothing(shopRequest<Slot[]>(`/pickup-slots?store_id=${store.id}`)),
         ]);
         return {
-          name: locale === "vi" ? store.name_vi.replace(/^Thành phố /, "TP. ") : store.name_en,
+          name: storeName(store, locale),
           count: stock && (stock.entries.find((entry) => entry.sku === sku)?.available ?? 0),
           slot: slots?.find(({ starts_at, available }) => available > 0 && Date.parse(starts_at) >= ready)?.starts_at,
         };
