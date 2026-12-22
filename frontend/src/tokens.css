@@ -132,8 +132,8 @@ body {
 
 #root { display: flex; flex-direction: column; min-height: 100dvh; }
 /* On a page that opens with the wheel, the sky runs up behind the header. */
-#root:has(.product-top) { background: linear-gradient(var(--sky) 12rem, transparent 0); }
-#root:has(.product-top) .site-header { --bird-eye: var(--sky); }
+#root:has(.product-top, .wheel-top) { background: linear-gradient(var(--sky) 12rem, transparent 0); }
+#root:has(.product-top, .wheel-top) .site-header { --bird-eye: var(--sky); }
 main { width: 100%; max-width: var(--page); margin-inline: auto; flex: 1; }
 
 nav, .settings, label {
@@ -370,10 +370,6 @@ button[aria-pressed="true"] { background: var(--chosen); color: var(--on-chosen)
 .cart-tray[role="dialog"] { width: min(100%, 26rem); max-width: none; height: 100dvh; overflow: hidden; }
 .cart-tray-items { overflow-y: auto; padding-inline: 1rem; }
 .cart-tray [data-slot="sheet-header"] > button, .cart-tray [data-slot="sheet-footer"] > a { align-self: start; }
-.cart-page { max-width: 52rem; margin-inline: auto; }
-.cart-lines { display: grid; gap: .75rem; list-style: none; padding: 0; }
-.cart-lines .card { overflow-wrap: anywhere; }
-.cart-lines h2 { margin-top: 0; }
 .checkout-page { width: 100%; max-width: 38rem; margin-inline: auto; overflow-wrap: anywhere; }
 .checkout-steps { list-style: none; padding: 0; color: var(--muted); }
 .checkout-steps [aria-current="step"] { color: var(--text); font-weight: 700; }
