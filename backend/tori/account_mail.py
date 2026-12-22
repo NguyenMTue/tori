@@ -13,7 +13,6 @@ from sqlalchemy import Engine, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from tori.auth import token_hash
-from tori.db import database_engine
 from tori.models import MailProof, MailProofToken, Order, OutboxJob
 
 mail_kind = "send_mail_proof"
@@ -201,6 +200,8 @@ def run_mail_worker(engine: Engine, adapter: MailAdapter, stop: Event) -> None:
 
 
 def main() -> None:
+    from tori.db import database_engine
+
     try:
         adapter = MailtrapSandbox.from_env()
     except ValueError as error:
