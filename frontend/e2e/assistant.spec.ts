@@ -264,6 +264,7 @@ for (const locale of ["vi", "en"] as const) {
     await monthly.fill("");
     await save.press("Enter");
     await expect.poll(() => setting).toEqual({ enabled: true, daily_nanodollars: null, monthly_nanodollars: null });
+    await expect(save).toBeEnabled();
     await page.getByRole("switch").press("Enter");
     await expect(page.getByRole("switch")).toHaveAttribute("aria-checked", "false");
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
