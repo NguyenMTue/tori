@@ -8,6 +8,7 @@ import type { BikeCard, BikeDetail, Currency, Locale } from "./api";
 import { specValue } from "./bike-facts";
 import { RateCredit } from "./rate-credit";
 import { cataloguePhotos, finishPhotos, Poster } from "./media";
+import { ProductList } from "./product-list";
 import { firstVariant, ProductFacts, ProductStage } from "./product-stage";
 import { FitFinder } from "./fit";
 import { Admin } from "./admin";
@@ -96,77 +97,23 @@ function FitPrompt({ locale, children }: { locale: Locale; children: string }) {
     <span className="sr-only">{locale === "vi" ? "Tìm cỡ xe" : "Find my fit"}</span></Link>;
 }
 
-function CatalogueBike({ bike, locale, currency }: Display & { bike: BikeCard }) {
-  const vi = locale === "vi";
-  return <li className="card bike-card">
-    <Link className="card-link" to={`/bikes/${encodeURIComponent(bike.slug)}`} viewTransition>
-      <div className="bike-card-media" style={{ viewTransitionName: transitionName(bike.slug) }}>
-        <Poster path={bike.poster_path ?? undefined} name="" locale={locale} />
-      </div>
-      <span className="eyebrow">{categoryName(bike.category, locale)}</span>
-      <h2>{bike.name}</h2>
-    </Link>
-    <strong>{shopPrice(bike.from_price_vnd, bike.from_price_usd_minor, { locale, currency })}</strong>
-    <small>{messages[locale].stock(bike.available)}</small>
-    <div className="card-actions">
-      <Link to={`/compare?bike=${encodeURIComponent(bike.slug)}`}>{vi ? "So sánh" : "Compare"}</Link>
-    </div>
-  </li>;
-}
+// One bike per type stands on the wheel of the list, smallest to largest load.
+const bikeGroups = [
+  ["kids", "trek-precaliber-20-7-speed"], ["city", "trek-fx-2-gen-4"], ["road", "giant-defy-advanced-2"], ["gravel", "canyon-grizl-6"],
+  ["mtb", "giant-talon-1"], ["folding", "brompton-c-line-4-speed"], ["e-bike", "canyon-precede-on-comfort-5"],
+];
 
 function Catalogue({ locale, currency }: Display) {
-  const copy = messages[locale];
   const vi = locale === "vi";
-  const [params, setParams] = useSearchParams();
-  const category = params.get("category") ?? "";
-  const [size, setSize] = useState("");
-  const [price, setPrice] = useState("");
-  const [inStock, setInStock] = useState(false);
-  const result = useResource(useCallback((signal) => getBikes(locale, signal, {
-    ...(category ? { category } : {}),
-    ...(size.trim() ? { size: size.trim().toUpperCase() } : {}),
-    ...(price ? { max_price_vnd: price } : {}),
-    ...(inStock ? { in_stock: "true" } : {}),
-  }), [locale, category, size, price, inStock]));
-  const filtersLabel = vi ? "Bộ lọc" : "Filters";
-  const activeCount = Number(Boolean(category)) + Number(Boolean(size.trim())) + Number(Boolean(price)) + Number(inStock);
-  const categoryButtons = <div className="toolbar" role="group" aria-label={vi ? "Loại xe" : "Bike category"}>
-    {["", ...Object.keys(categories)].map((key) => <Button variant="outline" key={key} aria-pressed={category === key}
-      onClick={() => setParams(key ? { category: key } : {})}>
-      {key ? categoryName(key, locale) : vi ? "Tất cả" : "All bikes"}
-    </Button>)}
-  </div>;
-  const filterFields = <div className="catalogue-filter-fields">
-    <label>{vi ? "Cỡ xe" : "Size"} <Input value={size} maxLength={30} onChange={(event) => setSize(event.target.value)} /></label>
-    <label>{vi ? "Giá tối đa (VND)" : "Maximum price (VND)"} <Input value={price} inputMode="numeric" maxLength={15} onChange={(event) => setPrice(event.target.value.replace(/\D/g, ""))} /></label>
-    <label><input type="checkbox" checked={inStock} onChange={(event) => setInStock(event.target.checked)} /> {vi ? "Còn hàng" : "In stock"}</label>
-  </div>;
-  return <>
-    <h1 className="page-title">{vi ? "Khám phá xe đạp." : "Shop bikes."}</h1>
-    <div className="catalogue-desktop-filters">
-      {categoryButtons}
-      {filterFields}
-    </div>
-    <div className="catalogue-mobile-filters">
-      <Sheet>
-        <SheetTrigger render={<Button variant="outline" />}>
-          {filtersLabel}{activeCount > 0 && ` (${activeCount})`}
-        </SheetTrigger>
-        <SheetContent side="bottom" className="catalogue-filter-sheet">
-          <SheetHeader><SheetTitle>{filtersLabel}</SheetTitle></SheetHeader>
-          {categoryButtons}
-          {filterFields}
-          <SheetFooter><SheetClose render={<Button />}>{vi ? "Xem xe" : "Show bikes"}</SheetClose></SheetFooter>
-        </SheetContent>
-      </Sheet>
-    </div>
-    {result.status !== "ready" ? <p role="status">{copy[result.status]}</p>
-      : result.data.length ? <ul className="cards catalogue">
-        {result.data.map((bike) => <CatalogueBike key={bike.slug} bike={bike} locale={locale} currency={currency} />)}
-      </ul> : <p>{copy.empty}</p>}
-    {currency === "USD" && result.status === "ready" && <RateCredit locale={locale} rate={result.data[0]?.usd_rate} />}
+  const load = useCallback((group: string | undefined, filters: Record<string, string>, signal: AbortSignal) =>
+    getBikes(locale, signal, { ...(group ? { category: group } : {}), ...filters }), [locale]);
+  return <ProductList title={vi ? "Khám phá xe đạp." : "Shop bikes."} groupBy="category" load={load} locale={locale} currency={currency}
+    groups={bikeGroups.map(([key, cutout]) => ({ key, cutout, name: categoryName(key, locale) }))}
+    stockLabel={vi ? "Còn hàng" : "In stock"} count={(items) => vi ? `${items} xe` : `${items} ${items === 1 ? "bike" : "bikes"}`} stock={messages[locale].stock} show={vi ? "Xem xe" : "Show bikes"}
+    path={({ slug }) => `/bikes/${encodeURIComponent(slug)}`} tag={({ category }) => categoryName(category, locale)} transitionName={transitionName}
+    actions={({ slug }) => <Link className="shop-compare" to={`/compare?bike=${encodeURIComponent(slug)}`}>{vi ? "So sánh" : "Compare"}</Link>}>
     <FitPrompt locale={locale}>{vi ? "Bạn cần giúp chọn cỡ xe?" : "Need help choosing which size to filter for?"}</FitPrompt>
-  </>;
+  </ProductList>;
 }
 
 const transitionName = (slug: string) => "bike-" + encodeURIComponent(slug).replace(/%/g, "_");

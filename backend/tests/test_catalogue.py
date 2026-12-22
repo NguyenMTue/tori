@@ -50,6 +50,12 @@ def test_catalogue_demo_translations_and_filters(
     card = next(bike for bike in matches if bike["slug"] == slug)
     assert card["name"] == "Giant Escape Disc 2"
     assert not card["demo"] and card["available"] == 8
+    # The card of an unfiltered list names every size once, so the shop can offer them.
+    whole = next(row for row in listed if row["slug"] == slug)
+    assert sorted(whole["sizes"]) == ["L", "M", "S"]
+    assert (
+        next(row for row in listed if row["slug"] == "shimano-pd-r550")["sizes"] == []
+    )
     assert client.get("/api/bikes", params={"size": "no-such-size"}).json() == []
     assert (
         client.get(

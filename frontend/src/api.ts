@@ -17,6 +17,7 @@ export interface BikeCard {
   from_price_usd_minor: number | null;
   /** True when the price is converted from the maker's price abroad; the shop marks it with ≈. */
   price_converted: boolean;
+  sizes: string[];
   usd_rate: UsdRate | null;
   available: number;
 }
@@ -72,7 +73,7 @@ async function request<T>(path: string, locale: Locale, signal: AbortSignal, fil
 }
 
 export const getBikes = (locale: Locale, signal: AbortSignal, filters?: Record<string, string>) =>
-  request<BikeCard[]>("/bikes", locale, signal, { limit: "100", ...filters });
+  request<ProductCard[]>("/bikes", locale, signal, { limit: "100", ...filters });
 
 export const getBike = (slug: string, locale: Locale, signal: AbortSignal) =>
   request<BikeDetail>(`/bikes/${encodeURIComponent(slug)}`, locale, signal);

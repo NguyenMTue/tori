@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 for (const colorScheme of ["light", "dark"] as const) {
-  test(`filters gear and opens a persisted SKU in ${colorScheme} mode`, async ({ page }) => {
+  test(`filters gear and opens a persisted SKU in ${colorScheme} mode`, async ({ page, isMobile }) => {
     await page.route("https://cdn.hstatic.net/**", (route) => route.fulfill({
       contentType: "image/svg+xml",
       body: '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>',
@@ -9,16 +9,30 @@ for (const colorScheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
     await page.goto("/riding-gear");
     await expect(page.getByRole("heading", { name: "Đồ đi xe", exact: true })).toBeVisible();
-    await page.getByRole("combobox", { name: "Loại sản phẩm" }).selectOption("helmet");
-    await page.getByRole("textbox", { name: "Cỡ", exact: true }).fill("L");
-    const maximum = page.getByRole("textbox", { name: "Giá tối đa (VND)" });
+    const sheet = page.getByRole("dialog", { name: "Bộ lọc" });
+    if (isMobile) await page.getByRole("button", { name: /^Bộ lọc/ }).click();
+    const filters = isMobile ? sheet : page;
+    await filters.getByRole("button", { name: "Mũ bảo hiểm", exact: true }).click();
+    await filters.getByRole("button", { name: "L", exact: true }).click();
+    const maximum = filters.getByRole("textbox", { name: "Giá tối đa (VND)" });
     await maximum.fill("7499999");
-    await expect(page.getByRole("status")).toHaveText("Không có sản phẩm phù hợp.");
+    await filters.getByRole("textbox", { name: "Giá từ (VND)" }).fill("7000000");
+    await expect(page.getByText("Không có sản phẩm phù hợp.")).toBeVisible();
+    await maximum.fill("6000000");
+    await expect(filters.getByRole("alert")).toHaveText("Giá từ đang cao hơn giá tối đa.");
     await maximum.fill("7500000");
-    const inStock = page.getByRole("checkbox", { name: "Chỉ hiện hàng có sẵn" });
+    const inStock = filters.getByRole("checkbox", { name: "Chỉ hiện hàng có sẵn" });
     await inStock.click();
     await expect(inStock).toBeChecked();
     await expect(page).toHaveURL(/in_stock=true/);
+    if (isMobile) {
+      await filters.getByRole("button", { name: "Xem sản phẩm (1)" }).click();
+      await expect(sheet).toBeHidden();
+    }
+    // A reload keeps the filters, and the list says what is on.
+    await page.reload();
+    await expect(page.getByRole("status")).toHaveText("1 sản phẩm");
+    await expect(page.getByRole("button", { name: "Bỏ lọc: Cỡ L" })).toBeVisible();
 
     const helmet = page.getByRole("link", { name: /Fizik Kudo MIPS/ });
     await expect(helmet).toContainText("Còn 12 sản phẩm");
@@ -63,4 +77,30 @@ test("shows the missing photo message for gear without verified photos", async (
   await page.goto("/gear/giant-race-day-short-sleeve-jersey");
   await expect(page.getByRole("heading", { name: "Giant Race Day Short Sleeve Jersey" })).toBeVisible();
   await expect(page.getByText("Chưa có ảnh sản phẩm")).toBeVisible();
+});
+
+test("drops one filter or all of them, and marks converted prices", async ({ page }) => {
+  await page.goto("/bikes?category=road&size=M&min_price_vnd=60000000");
+  const status = page.getByRole("status");
+  await expect(status).toHaveText("1 xe");
+  await expect(page.getByRole("listitem").getByText(/^≈\s86\.526\.000\s*₫$/)).toBeVisible();
+  await page.getByRole("button", { name: /^Bỏ lọc: Từ 60\.000\.000/ }).click();
+  await expect(status).toHaveText("2 xe");
+  await page.getByRole("button", { name: "Xóa bộ lọc" }).click();
+  await expect(status).toHaveText("25 xe");
+  await expect(page).toHaveURL(/\/bikes$/);
+  await expect(page.getByRole("listitem").getByText(/^14\.790\.000\s*₫$/)).toBeVisible();
+  // Every bike has a cut-out: no photo of another site stands in the list.
+  await expect(page.getByRole("listitem").locator("img:not([src^='/cutouts/'])")).toHaveCount(0);
+});
+
+test("offers one button for a size that makers write in two ways", async ({ page, isMobile }) => {
+  await page.goto("/bikes?category=folding");
+  if (isMobile) await page.getByRole("button", { name: /^Bộ lọc/ }).click();
+  const filters = isMobile ? page.getByRole("dialog", { name: "Bộ lọc" }) : page;
+  await expect(filters.getByRole("button", { name: "S", exact: true })).toHaveCount(1);
+  await filters.getByRole("button", { name: "Cao", exact: true }).click();
+  if (isMobile) await page.keyboard.press("Escape");
+  await expect(page.getByRole("heading", { name: "Brompton C Line - 4-speed" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Brompton P Line - 4-speed" })).toBeVisible();
 });

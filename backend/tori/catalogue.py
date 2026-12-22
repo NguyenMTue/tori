@@ -44,6 +44,7 @@ class BikeCard(BaseModel):
     from_price_vnd: int | None
     from_price_usd_minor: int | None
     price_converted: bool
+    sizes: list[str]
     usd_rate: RateView | None
     available: int
 
@@ -100,6 +101,7 @@ availability = (
     .subquery()
 )
 quantity = func.coalesce(availability.c.quantity, 0)
+size_option = Variant.options["size"].astext
 visible_variants = Variant.archived.is_(False)
 variant_media_id = (
     select(ProductMedia.id)
@@ -179,6 +181,7 @@ def list_catalogue(
             ProductTranslation.name,
             func.min(Variant.price_vnd),
             func.sum(quantity),
+            func.array_agg(size_option.distinct()).filter(size_option != ""),
         )
         .outerjoin(Bike, Product.bike_id == Bike.id)
         .join(ProductTranslation, ProductTranslation.product_id == Product.id)
@@ -199,7 +202,7 @@ def list_catalogue(
     if category is not None:
         query = query.where(Product.category == category)
     if size is not None:
-        query = query.where(Variant.options["size"].astext == size)
+        query = query.where(size_option == size)
     if min_price_vnd is not None:
         query = query.where(Variant.price_vnd >= min_price_vnd)
     if max_price_vnd is not None:
@@ -222,10 +225,11 @@ def list_catalogue(
             if rate and price is not None
             else None,
             price_converted=price_converted(product),
+            sizes=sizes or [],
             usd_rate=rate_view,
             available=stock,
         )
-        for product, demo, name, price, stock in db.execute(query)
+        for product, demo, name, price, stock, sizes in db.execute(query)
     ]
 
 
