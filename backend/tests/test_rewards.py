@@ -222,7 +222,20 @@ def collect(admin: TestClient, order_id: UUID) -> None:
     assert done.status_code == 200, done.text
 
 
-def return_unit(buyer: TestClient, admin: TestClient, order_id: UUID, unit: int) -> int:
+def settle_again(order_id: UUID) -> None:
+    with Session(database_engine()) as db, db.begin():
+        order = locked_order(db, order_id)
+        assert order is not None
+        sync_rewards(db, order)
+
+
+def return_unit(
+    buyer: TestClient,
+    admin: TestClient,
+    order_id: UUID,
+    unit: int,
+    issue: str = "unused",
+) -> int:
     path = f"/api/orders/{order_id}"
     detail = buyer.get(path).json()
     asked = buyer.post(
@@ -243,7 +256,7 @@ def return_unit(buyer: TestClient, admin: TestClient, order_id: UUID, unit: int)
             json={
                 "action": action,
                 "condition": "saleable",
-                "verified_issue": "unused",
+                "verified_issue": issue,
                 "reason": "Unused",
             },
         )
@@ -380,6 +393,7 @@ def test_card_order_earns_once_when_collected_under_its_own_terms(
     publish(admin, {**terms, "earn_vnd": 1, "expires_days": 1})
     capture(order_id)
     capture(order_id)
+    settle_again(order_id)
     assert ledger(order_id) == [] and points(buyer) == 0
     path = f"/api/admin/orders/{order_id}/collect"
     assert together((admin, path, "a", {}), (admin, path, "b", {})) == [200, 200]
@@ -403,6 +417,7 @@ def test_cash_order_earns_only_when_the_money_is_received(
     buyer, admin, sku, stores = shop
     order_id, amount = pickup_order(buyer, sku, stores[0])
     # The order is accepted at once, but nobody has paid yet.
+    settle_again(order_id)
     assert ledger(order_id) == [] and points(buyer) == 0
     path = f"/api/admin/orders/{order_id}/cash/pickup"
     receipt: dict[str, object] = {"action": "collect", "amount_minor": amount}
@@ -514,13 +529,32 @@ def test_returns_refund_money_paid_and_settle_points_by_unit(
     assert points(buyer) == 4_000 + 5_000 + 950
     assert return_unit(buyer, admin, order_id, 1) == 950_000
     assert points(buyer) == 14_000
-    with Session(database_engine()) as db, db.begin():
-        order = locked_order(db, order_id)
-        assert order is not None
-        before = ledger(order_id)
-        sync_rewards(db, order)
+    before = ledger(order_id)
+    settle_again(order_id)
     assert ledger(order_id) == before
     assert sum(change for _, change in before) == 0
+
+
+def test_a_refused_return_keeps_the_points(
+    shop: tuple[TestClient, TestClient, str, list[int]],
+) -> None:
+    buyer, admin, sku, stores = shop
+    grant(sku, 1_000)
+    order_id = card_order(buyer, sku, stores[0], 2, reward_points=1_000)
+    capture(order_id)
+    collect(admin, order_id)
+    before = ledger(order_id)
+    assert before == [("earn", 12_990), ("redeem", -1_000)]
+    assert return_unit(buyer, admin, order_id, 0, "ineligible") == 0
+    assert ledger(order_id) == before
+    # A later accepted return settles only its own unit.
+    assert return_unit(buyer, admin, order_id, 1) == 6_495_125
+    assert ledger(order_id) == [
+        ("earn", 12_990),
+        ("redeem", -1_000),
+        ("restore", 500),
+        ("reverse", -6_495),
+    ]
 
 
 def test_points_spent_before_a_return_become_a_debt_not_a_smaller_refund(
