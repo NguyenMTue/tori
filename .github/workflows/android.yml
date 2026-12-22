@@ -1,18 +1,25 @@
 name: Android
 
+# Runs only for a pull request that touches the app and is ready for review. By hand: Actions, Android, Run workflow.
 on:
-  push:
-    paths: ["mobile/**", ".github/workflows/android.yml"]
   pull_request:
-    paths: ["mobile/**", ".github/workflows/android.yml"]
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths: ["mobile/**", "!**.md", ".github/workflows/android.yml"]
+  workflow_dispatch:
+
+# A new commit cancels the older run of its pull request.
+concurrency:
+  group: android-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
   apk:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: mobile
@@ -23,8 +30,12 @@ jobs:
           distribution: temurin
           java-version: "21"
       - uses: gradle/actions/setup-gradle@v6
+        with:
+          # By default only the default branch writes the cache, and this never runs there.
+          cache-read-only: false
       - run: ./gradlew testDebugUnitTest lintDebug assembleDebug
       - uses: actions/upload-artifact@v7
         with:
           name: tori-debug-apk
           path: mobile/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 7
