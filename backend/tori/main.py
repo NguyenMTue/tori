@@ -8,7 +8,6 @@ from fastapi import FastAPI, Request, Response
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from sqlalchemy.exc import SQLAlchemyError
 from starlette.middleware.base import RequestResponseEndpoint
 
 from tori.account import router as account_router
@@ -46,9 +45,14 @@ async def sweep_cash_orders() -> None:
     while True:
         await asyncio.sleep(30)
         try:
-            await asyncio.to_thread(expire_due, database_engine(), cash_only=True)
-        except (KeyError, SQLAlchemyError):
-            logging.getLogger(__name__).exception("Cash expiry sweep failed")
+            # No limit: orders that keep failing must not crowd out later ones.
+            await asyncio.to_thread(
+                expire_due, database_engine(), limit=None, cash_only=True
+            )
+        except Exception as error:  # noqa: BLE001 - keep expiring the other orders
+            logging.getLogger(__name__).error(
+                "Cash expiry sweep failed: error=%s", type(error).__name__
+            )
 
 
 @asynccontextmanager

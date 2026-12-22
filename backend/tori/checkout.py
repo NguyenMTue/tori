@@ -72,6 +72,7 @@ PaymentMethod = Literal["card", "no_charge", "cash_pickup", "cash_delivery"]
 
 class PaymentMethods(BaseModel):
     cash_methods: list[CashMethod]
+    cash_sign_in_required: bool
 
 
 def cash_enabled() -> bool:
@@ -79,10 +80,18 @@ def cash_enabled() -> bool:
 
 
 @router.get("/checkout/payment-methods")
-def payment_methods(response: Response) -> PaymentMethods:
+def payment_methods(
+    request: Request, response: Response, db: Database
+) -> PaymentMethods:
     response.headers["Cache-Control"] = "no-store"
+    with db.begin():
+        try:
+            user = lock_login_user(request, db)
+        except HTTPException:
+            user = None
     return PaymentMethods(
-        cash_methods=["cash_pickup", "cash_delivery"] if cash_enabled() else []
+        cash_methods=["cash_pickup", "cash_delivery"] if cash_enabled() else [],
+        cash_sign_in_required=user is None or user.role != "customer",
     )
 
 
@@ -261,6 +270,14 @@ def lock_login_user(request: Request, db: Database) -> User | None:
     if user is None:
         raise HTTPException(401, detail={"code": "session_required"})
     return user
+
+
+def require_cash_customer(request: Request, db: Database) -> None:
+    user = lock_login_user(request, db)
+    if user is None or user.role != "customer":
+        raise HTTPException(401, detail={"code": "cash_sign_in_required"})
+    if user.email_verified_at is None:
+        raise HTTPException(403, detail={"code": "cash_email_unverified"})
 
 
 def lock_guest(request: Request, db: Database) -> GuestSession | None:
@@ -716,6 +733,8 @@ def project_checkout(
     *,
     preview: bool,
 ) -> tuple[Checkout, CartView, CheckoutOffer, PickupSlot | None, datetime | None]:
+    if data.payment_method is not None:
+        require_cash_customer(request, db)
     checkout = active_checkout(request, response, db, create=not preview)
     if checkout.id != data.checkout_id:
         raise HTTPException(404, detail={"code": "checkout_not_found"})

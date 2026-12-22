@@ -1,4 +1,5 @@
 import hashlib
+import logging
 from collections import Counter
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
@@ -31,6 +32,7 @@ from tori.checkout import (
     fit_snapshot,
     locked_cart,
     quote_view,
+    require_cash_customer,
     service_offers,
     shipping_bands,
     validate_targets,
@@ -688,6 +690,8 @@ def pay(
     for retry in (True, False):
         try:
             with db.begin():
+                if data.payment_method is not None:
+                    require_cash_customer(request, db)
                 checkout = active_checkout(
                     request, response, db, pay_checkout_id=data.checkout_id
                 )
@@ -952,18 +956,33 @@ def expire_due(
         )
     expired = 0
     for order_id in candidates:
-        with Session(engine) as db, db.begin():
-            order = locked_order(db, order_id)
-            if order is not None and order.state == "pending":
-                locked = lock_reservations(db, order)
-                if database_time(db) >= order.deadline:
-                    release(db, order, locked)
-                    order.state = "checking"
-                    queue(db, order, "expire_session")
-                    expired += 1
-            elif order is not None and order.state == "kept":
-                expired += expire_cash_order(db, order)
+        try:
+            with Session(engine) as db, db.begin():
+                changed = expire_order(db, order_id)
+        except Exception as error:  # noqa: BLE001 - keep expiring the other orders
+            # Database errors can quote customer data, so log only the class.
+            logging.getLogger(__name__).error(
+                "Order expiry failed: order=%s error=%s",
+                order_id,
+                type(error).__name__,
+            )
+            continue
+        expired += changed
     return expired
+
+
+def expire_order(db: Session, order_id: UUID) -> bool:
+    order = locked_order(db, order_id)
+    if order is not None and order.state == "pending":
+        locked = lock_reservations(db, order)
+        if database_time(db) >= order.deadline:
+            release(db, order, locked)
+            order.state = "checking"
+            queue(db, order, "expire_session")
+            return True
+    elif order is not None and order.state == "kept":
+        return expire_cash_order(db, order)
+    return False
 
 
 def expire_cash_order(db: Session, order: Order) -> bool:

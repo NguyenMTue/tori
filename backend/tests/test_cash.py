@@ -1,8 +1,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from threading import Barrier
-from urllib.parse import parse_qs, urlsplit
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 import test_checkout
@@ -22,7 +21,6 @@ from test_checkout import (
     staff_login,
 )
 
-from tori.account_mail import FakeMailtrap, deliver_mail
 from tori.aftercare import reserve_refund
 from tori.auth import passwords
 from tori.db import database_engine
@@ -52,17 +50,39 @@ pytestmark = test_checkout.pytestmark
 checkout_data = test_checkout.checkout_data
 
 
+def sign_in(
+    client: TestClient, *, email: str | None = None, verified: bool = True
+) -> str:
+    email = email or f"{uuid4().hex}@example.test"
+    with Session(database_engine()) as db, db.begin():
+        db.add(
+            User(
+                email=email,
+                password_hash=passwords.hash("local-test"),
+                email_verified_at=database_time(db) if verified else None,
+            )
+        )
+    login = client.post(
+        "/api/auth/login",
+        headers=headers,
+        json={"email": email, "password": "local-test"},
+    )
+    assert login.status_code == 200, login.text
+    return email
+
+
 def cash_headers(key: str) -> dict[str, str]:
     return {**headers, "Idempotency-Key": key}
 
 
 @pytest.mark.parametrize("pickup_index", [0, 1])
-def test_cash_guest_pickup_exact_amount_store_and_replay(
+def test_cash_pickup_exact_amount_store_and_replay(
     checkout_data: tuple[TestClient, str, list[int]],
     monkeypatch: pytest.MonkeyPatch,
     pickup_index: int,
 ) -> None:
     guest, sku, stores = checkout_data
+    sign_in(guest, email=f"{sku}@example.test")
     store = stores[pickup_index]
     slot_id = pickup_slot(store)
     body = pay_request(guest, sku, 1, pickup_store_id=store, pickup_slot_id=slot_id)
@@ -76,7 +96,7 @@ def test_cash_guest_pickup_exact_amount_store_and_replay(
         "payment_method": "cash_pickup",
     }
     monkeypatch.delenv("TORI_CASH_ENABLED", raising=False)
-    assert guest.get("/api/checkout/payment-methods").json() == {"cash_methods": []}
+    assert guest.get("/api/checkout/payment-methods").json()["cash_methods"] == []
     disabled = guest.post("/api/quotes", headers=headers, json=selection)
     assert (
         disabled.status_code == 409
@@ -198,31 +218,8 @@ def test_cash_guest_pickup_exact_amount_store_and_replay(
         ] == [("cash", amount)]
     with TestClient(app, base_url=origin, client=(f"cash-guest-{sku}", 5000)) as fresh:
         assert fresh.get(f"/api/orders/{order_id}").status_code == 401
-        assert (
-            fresh.post(
-                "/api/order-access",
-                headers=headers,
-                json={"order_id": str(order_id), "email": body["email"]},
-            ).status_code
-            == 202
-        )
-        mail = FakeMailtrap()
-        while deliver_mail(database_engine(), mail):
-            pass
-        (access,) = [
-            message
-            for message in mail.messages
-            if message.purpose == "access" and message.recipient == body["email"]
-        ]
-        token = parse_qs(urlsplit(access.link).fragment)["token"][0]
-        redeemed = fresh.post(
-            "/api/order-access/redeem", headers=headers, json={"token": token}
-        )
-        assert redeemed.status_code == 200, redeemed.text
-        assert (
-            fresh.get(f"/api/orders/{order_id}").json()["cash"]["state"]
-            == "cash_received"
-        )
+    detail = guest.get(f"/api/orders/{order_id}").json()
+    assert detail["cash"]["state"] == "cash_received"
 
 
 def test_cash_last_unit_and_expiry_racing_collection(
@@ -237,6 +234,8 @@ def test_cash_last_unit_and_expiry_racing_collection(
         TestClient(app, base_url=origin, client=(f"cash-race-{sku}", 5000)) as staff,
         ThreadPoolExecutor(max_workers=2) as pool,
     ):
+        sign_in(guest)
+        sign_in(second)
         bodies = [
             {
                 **pay_request(
@@ -327,6 +326,7 @@ def test_cash_delivery_policy_and_failed_receipt(
 ) -> None:
     guest, sku, stores = checkout_data
     monkeypatch.setenv("TORI_CASH_ENABLED", "1")
+    sign_in(guest)
     with Session(database_engine()) as db, db.begin():
         db.add(DeliveryLocality(code=sku))
         db.flush()
@@ -486,14 +486,7 @@ def test_cash_refund_cap_counter_payout_and_revenue(
 ) -> None:
     guest, sku, stores = checkout_data
     monkeypatch.setenv("TORI_CASH_ENABLED", "1")
-    email = f"{sku}@example.test"
-    password = "sample member password"
-    with Session(database_engine()) as db, db.begin():
-        db.add(User(email=email, password_hash=passwords.hash(password)))
-    login = guest.post(
-        "/api/auth/login", headers=headers, json={"email": email, "password": password}
-    )
-    assert login.status_code == 200, login.text
+    sign_in(guest)
     code = add_code(sku, kind="fixed", value=125)
     body = pay_request(
         guest,
@@ -720,6 +713,7 @@ def test_cash_pickup_has_no_cap_but_needs_stock_at_the_store(
 ) -> None:
     buyer, sku, stores = checkout_data
     monkeypatch.setenv("TORI_CASH_ENABLED", "1")
+    sign_in(buyer)
     # Cash must keep working when card payment is not configured.
     monkeypatch.delenv("STRIPE_SECRET_KEY", raising=False)
     set_price(sku, 250_000_000)
@@ -727,6 +721,7 @@ def test_cash_pickup_has_no_cap_but_needs_stock_at_the_store(
     assert amount == 250_000_000
     assert on_hand(sku) == [(0, 0), (1, 0)]
     with TestClient(app, base_url=origin) as late:
+        sign_in(late)
         cart = late.get("/api/cart").json()
         cart = late.put(
             f"/api/cart/lines/{sku}",
@@ -769,6 +764,7 @@ def test_cash_delivery_refuses_every_other_kind(
 ) -> None:
     buyer, sku, stores = checkout_data
     monkeypatch.setenv("TORI_CASH_ENABLED", "1")
+    sign_in(buyer)
     delivery_zone(sku, stores[0])
     set_price(sku, 200_000)
     card = pay_request(
@@ -796,6 +792,7 @@ def test_cash_pickup_refusal_restores_once_and_records_who(
 ) -> None:
     buyer, sku, stores = checkout_data
     monkeypatch.setenv("TORI_CASH_ENABLED", "1")
+    sign_in(buyer)
     order_id, amount = pickup_order(buyer, sku, stores[0])
     path = f"/api/admin/orders/{order_id}/cash/pickup"
     refusal: dict[str, object] = {"action": "refuse", "reason": "Changed mind"}
@@ -846,6 +843,7 @@ def test_two_staff_collect_the_same_cash_once(
 ) -> None:
     buyer, sku, stores = checkout_data
     monkeypatch.setenv("TORI_CASH_ENABLED", "1")
+    sign_in(buyer)
     order_id, amount = pickup_order(buyer, sku, stores[0])
     path = f"/api/admin/orders/{order_id}/cash/pickup"
     receipt: dict[str, object] = {"action": "collect", "amount_minor": amount}
@@ -880,6 +878,7 @@ def test_two_staff_report_one_absence_once_and_damage_is_quarantined(
 ) -> None:
     buyer, sku, stores = checkout_data
     monkeypatch.setenv("TORI_CASH_ENABLED", "1")
+    sign_in(buyer)
     delivery_zone(sku, stores[0])
     set_price(sku, 200_000)
     with (
@@ -953,6 +952,7 @@ def test_cash_delivery_not_dispatched_in_time_expires(
 ) -> None:
     buyer, sku, stores = checkout_data
     monkeypatch.setenv("TORI_CASH_ENABLED", "1")
+    sign_in(buyer)
     delivery_zone(sku, stores[0])
     set_price(sku, 200_000)
     order_id, path, _ = delivery_order(buyer, sku)
@@ -978,6 +978,7 @@ def test_expiry_racing_collection_has_one_outcome(
 ) -> None:
     buyer, sku, stores = checkout_data
     monkeypatch.setenv("TORI_CASH_ENABLED", "1")
+    sign_in(buyer)
     engine = database_engine()
     order_id, amount = pickup_order(buyer, sku, stores[0])
     assert expire_due(engine, cash_only=True) == 0
@@ -1028,6 +1029,7 @@ def test_same_checkout_can_order_again_after_cash_cancel(
 ) -> None:
     buyer, sku, stores = checkout_data
     monkeypatch.setenv("TORI_CASH_ENABLED", "1")
+    sign_in(buyer)
     body = pay_request(
         buyer,
         sku,
@@ -1071,6 +1073,7 @@ def test_cash_refund_is_admin_only_partial_and_paid_once(
 ) -> None:
     buyer, sku, stores = checkout_data
     monkeypatch.setenv("TORI_CASH_ENABLED", "1")
+    sign_in(buyer)
     with Session(database_engine()) as db, db.begin():
         stock = db.scalar(
             select(Inventory)
@@ -1145,3 +1148,156 @@ def test_cash_refund_is_admin_only_partial_and_paid_once(
     assert actor in actors
     assert details == {"store_id": stores[0], "amount_minor": half}
     assert on_hand(sku) == [(1, 0), (1, 0)]
+
+
+def cash_selection(body: dict[str, str | int], store: int) -> dict[str, object]:
+    return {
+        "checkout_id": body["checkout_id"],
+        "revision": body["revision"],
+        "locale": "vi",
+        "pickup_store_id": store,
+        "pickup_slot_id": pickup_slot(store),
+        "payment_method": "cash_pickup",
+    }
+
+
+def test_cash_needs_a_signed_in_customer_with_a_verified_email(
+    checkout_data: tuple[TestClient, str, list[int]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    buyer, sku, stores = checkout_data
+    monkeypatch.setenv("TORI_CASH_ENABLED", "1")
+    store = stores[0]
+    card = pay_request(
+        buyer, sku, 1, pickup_store_id=store, pickup_slot_id=pickup_slot(store)
+    )
+    selection = cash_selection(card, store)
+    order: dict[str, object] = {**card, "payment_method": "cash_pickup"}
+    steps = (
+        ("/api/quotes/preview", selection),
+        ("/api/quotes", selection),
+        ("/api/orders", order),
+    )
+
+    def refused(client: TestClient, status: int, code: str) -> None:
+        for path, body in steps:
+            result = client.post(path, headers=cash_headers("refused"), json=body)
+            assert (result.status_code, result.json()["detail"]["code"]) == (
+                status,
+                code,
+            )
+        assert on_hand(sku) == [(1, 0), (1, 0)]
+
+    methods = "/api/checkout/payment-methods"
+    assert buyer.get(methods).json() == {
+        "cash_methods": ["cash_pickup", "cash_delivery"],
+        "cash_sign_in_required": True,
+    }
+    refused(buyer, 401, "cash_sign_in_required")
+
+    with TestClient(app, base_url=origin, client=(f"unverified-{sku}", 5000)) as new:
+        sign_in(new, verified=False)
+        assert new.get(methods).json()["cash_sign_in_required"] is False
+        refused(new, 403, "cash_email_unverified")
+    with TestClient(app, base_url=origin, client=(f"desk-{sku}", 5000)) as staff:
+        staff_login(staff, store)
+        assert staff.get(methods).json()["cash_sign_in_required"] is True
+        refused(staff, 401, "cash_sign_in_required")
+
+    # The guest signs in: the old quote no longer counts, a new one does.
+    sign_in(buyer)
+    assert buyer.get(methods).json()["cash_sign_in_required"] is False
+    stale = buyer.post("/api/orders", headers=cash_headers("stale"), json=order)
+    assert stale.status_code == 409
+    assert buyer.post("/api/quotes/preview", headers=headers, json=selection).is_success
+    quoted = buyer.post("/api/quotes", headers=headers, json=selection)
+    assert quoted.status_code == 201, quoted.text
+    order["quote_id"] = quoted.json()["quote_id"]
+
+    with TestClient(app, base_url=origin, client=(f"stranger-{sku}", 5000)) as other:
+        sign_in(other)
+        for path, body in (steps[1], ("/api/orders", order)):
+            foreign = other.post(path, headers=cash_headers("foreign"), json=body)
+            assert foreign.status_code == 404
+            assert foreign.json()["detail"]["code"] == "checkout_not_found"
+
+    # Signing out between the quote and the order must not leave a way through.
+    cookies = dict(buyer.cookies)
+    assert buyer.post("/api/logout", headers=headers).is_success
+    signed_out = buyer.post("/api/orders", headers=cash_headers("out"), json=order)
+    assert signed_out.status_code == 401
+    assert signed_out.json()["detail"]["code"] == "cash_sign_in_required"
+    with TestClient(app, base_url=origin, cookies=cookies) as revoked:
+        reused = revoked.post("/api/orders", headers=cash_headers("out"), json=order)
+        assert reused.status_code == 401
+        assert reused.json()["detail"]["code"] == "session_required"
+        assert revoked.get(methods).json()["cash_sign_in_required"] is True
+    assert on_hand(sku) == [(1, 0), (1, 0)]
+
+
+def test_verification_is_checked_again_when_ordering(
+    checkout_data: tuple[TestClient, str, list[int]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    buyer, sku, stores = checkout_data
+    monkeypatch.setenv("TORI_CASH_ENABLED", "1")
+    email = sign_in(buyer)
+    body = pay_request(
+        buyer,
+        sku,
+        1,
+        pickup_store_id=stores[0],
+        pickup_slot_id=pickup_slot(stores[0]),
+        payment_method="cash_pickup",
+    )
+    body["payment_method"] = "cash_pickup"
+    for verified, status in ((False, 403), (True, 201)):
+        with Session(database_engine()) as db, db.begin():
+            user = db.scalar(select(User).where(User.email == email))
+            assert user is not None
+            user.email_verified_at = database_time(db) if verified else None
+        ordered = buyer.post("/api/orders", headers=cash_headers("again"), json=body)
+        assert ordered.status_code == status, ordered.text
+
+
+def test_one_failing_expiry_does_not_block_later_orders(
+    checkout_data: tuple[TestClient, str, list[int]],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    buyer, sku, stores = checkout_data
+    monkeypatch.setenv("TORI_CASH_ENABLED", "1")
+    sign_in(buyer)
+    broken, _ = pickup_order(buyer, sku, stores[0])
+    with TestClient(app, base_url=origin) as second:
+        sign_in(second)
+        good, _ = pickup_order(second, sku, stores[1])
+
+    def fill_store(quantity: int) -> None:
+        with Session(database_engine()) as db, db.begin():
+            stock = db.scalar(
+                select(Inventory)
+                .join(Variant, Variant.id == Inventory.variant_id)
+                .where(Variant.sku == sku, Inventory.store_id == stores[0])
+            )
+            assert stock is not None
+            stock.on_hand = quantity
+
+    # Restoring one unit to a full counter overflows the column in the database.
+    fill_store(2_147_483_647)
+    make_overdue(broken)
+    make_overdue(good)
+    assert expire_due(database_engine(), cash_only=True) == 1
+    with Session(database_engine()) as db:
+        states = [db.get_one(Order, row).state for row in (broken, good)]
+        assert states == ["kept", "closed"]
+    (record,) = caplog.records
+    assert record.getMessage() == (
+        f"Order expiry failed: order={broken} error=DataError"
+    )
+    assert record.exc_info is None
+
+    fill_store(0)
+    assert expire_due(database_engine(), cash_only=True) == 1
+    assert on_hand(sku) == [(1, 0), (1, 0)]
+    assert expire_due(database_engine(), cash_only=True) == 0
