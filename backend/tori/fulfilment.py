@@ -206,7 +206,7 @@ class ZoneEdit(BaseModel):
     active: bool
 
 
-class ZoneView(BaseModel):
+class CoverageTerms(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     locality: str
     store_id: int
@@ -215,8 +215,13 @@ class ZoneView(BaseModel):
     revision: int
 
 
-class CoverageView(ZoneView):
+class CoverageView(CoverageTerms):
     active: bool
+
+
+class ZoneView(CoverageTerms):
+    name_vi: str | None
+    name_en: str | None
 
 
 class LocalityEdit(BaseModel):
@@ -566,13 +571,20 @@ def book_appointment(
 
 @router.get("/zones")
 def zones(db: Database) -> list[ZoneView]:
-    rows = db.scalars(
-        select(DeliveryCoverage)
+    rows = db.execute(
+        select(DeliveryCoverage, DeliveryLocality.name_vi, DeliveryLocality.name_en)
         .join(DeliveryLocality)
         .where(DeliveryCoverage.active, DeliveryLocality.active)
         .order_by(DeliveryCoverage.locality, DeliveryCoverage.store_id)
     )
-    return [ZoneView.model_validate(row) for row in rows]
+    return [
+        ZoneView(
+            **CoverageTerms.model_validate(route).model_dump(),
+            name_vi=name_vi,
+            name_en=name_en,
+        )
+        for route, name_vi, name_en in rows
+    ]
 
 
 def locality_views(db: Database, rows: list[DeliveryLocality]) -> list[LocalityView]:
@@ -761,10 +773,6 @@ def update_coverage(
         actor = staff_user(request, db, admin_only=True)
         if db.get(Store, store_id) is None:
             raise HTTPException(422, detail={"code": "unknown_store"})
-        if data.revision == 0:
-            db.execute(
-                insert(DeliveryLocality).values(code=locality).on_conflict_do_nothing()
-            )
         parent = db.get(DeliveryLocality, locality, with_for_update=True)
         if parent is None:
             raise HTTPException(404, detail={"code": "zone_not_found"})
