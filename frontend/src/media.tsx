@@ -103,7 +103,7 @@ export function cataloguePhotos({ provenance, photos: managed }: BikeDetail, fin
   if (reviewed) return reviewed;
   const photos = provenance.photos;
   if (!Array.isArray(photos)) return;
-  const urls = photos.filter(photo => typeof photo?.url === "string" && photo.url.startsWith("https://"))
+  const urls = photos.filter(photo => typeof photo?.url === "string" && photo.url.startsWith("/photos/"))
     .sort((a, b) => Number(b.color === finish) - Number(a.color === finish))
     .map(photo => photo.url);
   const [poster_path, ...angle_paths] = new Set(urls);

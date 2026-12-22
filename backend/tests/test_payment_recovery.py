@@ -815,6 +815,28 @@ def test_malformed_payment_intent_lookup_does_not_stop_other_payments(
     assert order_and_payment(order_id)[0].state == "kept"
 
 
+@pytest.mark.parametrize(("tries", "status"), [(5, "pending"), (2880, "quarantined")])
+def test_an_event_nobody_can_resolve_stops_after_a_day(
+    checkout_data: Data,
+    stripe_fake: FakeStripe,
+    monkeypatch: pytest.MonkeyPatch,
+    tries: int,
+    status: str,
+) -> None:
+    engine, order_id = database_engine(), place(checkout_data)
+    receive(f"evt_x_{order_id}", "payment_intent.succeeded", f"pi_x_{order_id}")
+    with Session(engine) as db, db.begin():
+        db.get_one(EventInbox, f"evt_x_{order_id}").lease_generation = tries
+
+    def unknown(*_: object, **__: object) -> None:
+        raise LookupError("no Checkout Session")
+
+    monkeypatch.setattr(stripe_fake, "observe_event", unknown)
+    payment_tick(engine, stripe_fake)
+    with Session(engine) as db:
+        assert db.get_one(EventInbox, f"evt_x_{order_id}").status == status
+
+
 def test_a_value_the_database_refuses_only_affects_its_own_order(
     checkout_data: Data, stripe_fake: FakeStripe, monkeypatch: pytest.MonkeyPatch
 ) -> None:

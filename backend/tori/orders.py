@@ -14,7 +14,7 @@ from sqlalchemy import Connection, Engine, String, and_, cast, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from tori.auth import require_origin
+from tori.auth import rate_limit, require_origin
 from tori.catalogue import photo_url, variant_media_id
 from tori.checkout import (
     CartRevision,
@@ -705,6 +705,7 @@ def pay(
     db: Database,
     key: IdempotencyKey,
 ) -> PayView:
+    rate_limit(db, request, order=True)
     # Use independent transactions and drop every purchase lock before re-sweeping.
     bind = db.get_bind()
     expire_due(bind, checkout_id=data.checkout_id, quote_id=data.quote_id, limit=None)

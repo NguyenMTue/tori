@@ -145,6 +145,27 @@ def test_downgrade_blocks_only_active_proposals(assistant_data: Data) -> None:
         transaction.rollback()
 
 
+@pytest.mark.parametrize(
+    ("limit", "value", "code"),
+    [
+        ("cart_full", lambda *_: True, "cart_full"),
+        ("max_line_quantity", 0, "stock_unavailable"),
+    ],
+)
+def test_proposal_keeps_the_cart_limits(
+    assistant_data: Data,
+    monkeypatch: pytest.MonkeyPatch,
+    limit: str,
+    value: object,
+    code: str,
+) -> None:
+    client, sku, _ = assistant_data
+    path = proposal(client, sku)
+    monkeypatch.setattr(f"tori.assistant.{limit}", value)
+    refused = client.post(path, headers=headers, json=confirm)
+    assert refused.status_code == 409 and refused.json()["detail"]["code"] == code
+
+
 def test_confirm_once(assistant_data: Data) -> None:
     client, sku, _ = assistant_data
     path = proposal(client, sku)

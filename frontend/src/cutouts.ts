@@ -23,7 +23,6 @@ export const cutouts: Record<string, Cutout> = {
   "giant-gateway-sidecar": { w: 200, h: 383 },
   "giant-path-mips": { w: 640, h: 364 },
   "giant-podium-gel-gloves": { w: 255, h: 331 },
-  "giant-race-day-short-sleeve-jersey": { w: 220, h: 328 },
   "giant-race-day-socks": { w: 237, h: 373 },
   "giant-recon-hl-900": { w: 235, h: 203 },
   "giant-recon-tl-100": { w: 271, h: 224 },

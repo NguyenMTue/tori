@@ -1,13 +1,9 @@
 import { expect, test } from "@playwright/test";
 
-const kudoPoster = "https://cdn.hstatic.net/products/1000092436/fhe000001003d_1_fizik-kudo-bronze-helmet_bf4f6a9458b44490be35ff97d022953c_master.jpeg";
+const kudoPoster = "/photos/fizik-kudo-mips/91b4858ef4e5fa1d.webp";
 
 for (const colorScheme of ["light", "dark"] as const) {
   test(`filters gear and opens a persisted SKU in ${colorScheme} mode`, async ({ page }) => {
-    await page.route(kudoPoster, (route) => route.fulfill({
-      contentType: "image/svg+xml",
-      body: '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>',
-    }));
     await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
     await page.goto("/riding-gear");
     await expect(page.getByRole("heading", { name: "Đồ đi xe", exact: true })).toBeVisible();

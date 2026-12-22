@@ -113,7 +113,7 @@ def confirm_social_signup(
 def signup(
     data: Mailbox, request: Request, response: Response, db: Database
 ) -> dict[str, bool]:
-    rate_limit(db, request)
+    rate_limit(db, request, account=data.email)
     with db.begin():
         if (
             db.scalar(select(User.id).where(func.lower(User.email) == data.email))
@@ -147,7 +147,7 @@ def verify(data: PasswordProof, request: Request, db: Database) -> Response:
 
 @router.post("/auth/email/forgot", status_code=202)
 def forgot(data: Mailbox, request: Request, db: Database) -> Response:
-    rate_limit(db, request)
+    rate_limit(db, request, account=data.email)
     with db.begin():
         user_id = db.scalar(
             select(User.id).where(

@@ -21,6 +21,7 @@ from tori.checkout import (
     CartView,
     QuoteRequest,
     StoreStock,
+    cart_full,
     cart_view,
     conflict,
     locked_edit_cart,
@@ -657,6 +658,8 @@ def add_item(
             raise conflict("stock_unavailable")
         if db.get(CartLine, (cart.checkout_id, item.id)):
             raise conflict("item_already_in_cart")
+        if cart_full(db, cart.checkout_id):
+            raise conflict("cart_full")
         db.add(
             CartLine(
                 checkout_id=cart.checkout_id,
