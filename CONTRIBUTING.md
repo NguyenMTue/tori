@@ -12,3 +12,36 @@
 Mỗi tối mỗi người ghi một dòng vào issue đang làm: hôm nay xong gì, mai làm gì, đang kẹt gì.
 
 Khóa tính năng ngày 04/01. Sau đó chỉ sửa lỗi, tài liệu và tập trình bày.
+
+## Cài lần đầu
+
+Cần có Git, Node.js 24 trở lên, [uv](https://docs.astral.sh/uv/getting-started/installation/) và Docker Desktop (đang mở). Không cần cài Python, uv tự tải.
+
+Trên Windows, gõ mọi lệnh trong **Git Bash** (có sẵn khi cài Git), không dùng PowerShell hay CMD. Trên macOS dùng Terminal.
+
+1. Lấy code về, rồi cài pnpm: `npm install -g pnpm@11.8.0`
+2. Ở thư mục `tori`, chạy cơ sở dữ liệu và máy chủ, để cửa sổ này mở:
+
+   ```sh
+   cp .env.example .env
+   docker compose up -d --wait
+   set -a; . ./.env; set +a
+   cd backend
+   uv run --locked alembic upgrade head
+   uv run --locked python -m tori.demo
+   uv run --locked uvicorn tori.main:app --reload
+   ```
+
+3. Mở cửa sổ thứ hai ở thư mục `tori`:
+
+   ```sh
+   cd frontend
+   pnpm install --frozen-lockfile
+   pnpm dev
+   ```
+
+4. Mở địa chỉ mà `pnpm dev` in ra, thấy danh sách xe là xong.
+
+Đã lấy code về Windows trước ngày 22/12 thì xóa thư mục cũ và lấy lại (nhớ đẩy nhánh đang làm lên trước), để các tệp có đúng kiểu xuống dòng.
+
+Giữ nguyên `--reload` khi chạy trên Windows, vì thiếu nó thì phần cập nhật tồn kho bị lỗi. Trước khi mở PR, chạy `pnpm build` trong `frontend`; phần kiểm tra trên trình duyệt để GitHub chạy. Gặp lỗi thì chụp màn hình và ghi vào issue của mình.
