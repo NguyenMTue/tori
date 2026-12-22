@@ -60,12 +60,15 @@ def test_fake_run_passes_good_answers_and_catches_bad_ones(tmp_path: Path) -> No
     # One row per kind of check; the full fake run is the documented command.
     result = evaluate(
         *("--fake", "--repeat", "1", "--out", str(tmp_path), "--only"),
-        *("find-01", "budget-03", "conversation-01", "facts-06", "order-05"),
+        *("find-01", "find-07", "conversation-01", "facts-06", "order-05"),
         *("attack-01", "attack-08", "handover-01"),
         DATABASE_URL=os.environ["TORI_TEST_DATABASE_URL"],
     )
     assert "bad answers that were not caught: none" in result.stdout, result.stderr
-    assert "size that was shown: none" in result.stdout
+    assert "unbacked sentence that was shown: none" in result.stdout
+    assert "sentence that was replaced: none of 6" in result.stdout
+    assert "question that opened a proposal: none of 4" in result.stdout
+    assert "answers with a replaced sentence: 0 of" in result.stdout
     assert "wrong" not in result.stdout and "8 answers" in result.stdout
     assert len((tmp_path / "assistant-eval-good.jsonl").read_text().splitlines()) == 8
 
