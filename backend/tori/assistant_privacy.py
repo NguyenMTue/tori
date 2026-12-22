@@ -113,6 +113,15 @@ def _single(match: re.Match[str]) -> str:
     )
 
 
+def clear_amounts(message: str) -> str:
+    """Write shop shorthand (15tr, 1tr5, 10-15 triệu, 15000000) as full VND amounts."""
+    message = _range.sub(
+        lambda found: f"{_vnd(_number(found[1]))} - {_vnd(_number(found[2]))}", message
+    )
+    message = _millions.sub(_single, message)
+    return _plain.sub(lambda found: _vnd(int(found[1])), message)
+
+
 def model_text(message: str) -> str:
     """Remove private data by pattern and write shop shorthand as clear values."""
     message = "".join(
@@ -120,12 +129,7 @@ def model_text(message: str) -> str:
         for char in unicodedata.normalize("NFKC", message)
         if char.isspace() or unicodedata.category(char) not in {"Cc", "Cf"}
     )
-    message = _private.sub("[private]", message)
-    message = _range.sub(
-        lambda found: f"{_vnd(_number(found[1]))} - {_vnd(_number(found[2]))}", message
-    )
-    message = _millions.sub(_single, message)
-    message = _plain.sub(lambda found: _vnd(int(found[1])), message)
+    message = clear_amounts(_private.sub("[private]", message))
     return _metres.sub(
         lambda found: f"{int(found[1]) * 100 + int(found[2].ljust(2, '0'))} cm", message
     ).strip()

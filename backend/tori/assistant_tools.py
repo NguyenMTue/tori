@@ -1,4 +1,5 @@
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Annotated, Literal
 from uuid import UUID
@@ -111,6 +112,11 @@ TOOLS: dict[str, tuple[type[Input], str]] = {
     ),
 }
 
+_needed = {
+    "distinct_active_variants_required": "The exact SKU (part number) of both parts, from this shop's catalogue.",
+    "exact_stock_lots_required": "The lot code on each of the two parts; workshop staff can read it.",
+}
+
 _accents = "àáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵđ"
 _unaccented = "a" * 17 + "e" * 11 + "i" * 5 + "o" * 17 + "u" * 11 + "y" * 5 + "d"
 
@@ -215,6 +221,18 @@ class ToolResult:
     comparison: bool = False
 
 
+def recorded_weight(provenance: Mapping[str, JsonValue] | None) -> str | None:
+    """The source's own weight. Bare numbers are skipped: some sources give pounds."""
+    weight = (provenance or {}).get("weight")
+    if isinstance(weight, dict) and isinstance(weight.get("kg"), int | float):
+        return " ".join(
+            str(part) for part in (weight.get("qualifier"), weight["kg"], "kg") if part
+        )
+    if isinstance(weight, str) and re.search(r"\d\s*kg\b", weight, re.IGNORECASE):
+        return " ".join(weight.split())
+    return None
+
+
 def details(db: Session, data: Details, locale: Language) -> ToolResult:
     cards: list[Card] = []
     facts: list[JsonValue] = []
@@ -256,6 +274,8 @@ def details(db: Session, data: Details, locale: Language) -> ToolResult:
         )
         cards.append(card)
         product_facts = card.facts()
+        if weight := recorded_weight(product.provenance):
+            product_facts["recorded_weight"] = weight
         product_facts["variants"] = [
             {
                 "sku": item.sku,
@@ -307,7 +327,10 @@ def run_tool(
     try:
         args = TOOLS[name][0].model_validate(arguments)
     except ValidationError:
-        return ToolResult({"error": "invalid_tool_arguments"})
+        invalid: dict[str, JsonValue] = {"error": "invalid_tool_arguments"}
+        if name == "check_part_fit":
+            invalid["needed"] = _needed["distinct_active_variants_required"]
+        return ToolResult(invalid)
 
     if isinstance(args, Search):
         hits = search(db, args, locale)
@@ -334,7 +357,13 @@ def run_tool(
         return ToolResult(find_fit(args.chart, args.height_cm).model_dump(mode="json"))
     if isinstance(args, HardwareCheck):
         decision = check_hardware(db, args)
-        return ToolResult({"result": decision.result, "reason": decision.reason})
+        return ToolResult(
+            {
+                "result": decision.result,
+                "reason": decision.reason,
+                "needed": _needed.get(decision.reason),
+            }
+        )
     if isinstance(args, CartItem):
         proposal = propose(
             ProposalRequest(intent="propose", **args.model_dump()),

@@ -1,3 +1,4 @@
+import json
 from collections.abc import Iterator
 from uuid import uuid4
 
@@ -5,9 +6,19 @@ import pytest
 import test_checkout
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from starlette.requests import Request
+from starlette.responses import Response
 
-from tori.assistant_tools import Details, Search, details, search
+from tori.assistant_tools import (
+    Details,
+    Search,
+    details,
+    recorded_weight,
+    run_tool,
+    search,
+)
 from tori.db import database_engine
+from tori.demo import catalogue_path
 from tori.models import Product, ProductTranslation, Variant
 
 pytestmark = test_checkout.pytestmark
@@ -82,3 +93,49 @@ def test_details_ignore_archived_variants_and_carry_server_prices(
     variant.archived = True
     db.flush()
     assert details(db, Details(product_ids=[part]), "vi").cards == []
+
+
+@pytest.mark.usefixtures("checkout_data")
+def test_recorded_weight_and_missing_part_number_are_told(
+    catalogue: tuple[Session, str],
+) -> None:
+    db, marker = catalogue
+    slug = f"part-{marker}"
+    product = db.scalar(select(Product).where(Product.slug == slug))
+    assert product is not None
+    product.provenance = {"weight": {"kg": 11.3, "qualifier": "from"}}
+    db.flush()
+    (facts,) = json.loads(
+        json.dumps(details(db, Details(product_ids=[slug]), "vi").facts)
+    )
+    assert facts["recorded_weight"] == "from 11.3 kg"
+
+    request = Request({"type": "http", "headers": []})
+    arguments = {
+        "host_sku": "unknown",
+        "attachment_sku": slug,
+        "interface": "valve",
+    }
+    answer = run_tool(
+        db, request, Response(), None, "vi", "check_part_fit", arguments
+    ).facts
+    assert isinstance(answer, dict) and answer["result"] == "unknown"
+    assert "part number" in str(answer["needed"])
+    del arguments["host_sku"]
+    answer = run_tool(
+        db, request, Response(), None, "vi", "check_part_fit", arguments
+    ).facts
+    assert "part number" in str(answer)
+
+
+def test_weights_without_a_unit_are_not_facts() -> None:
+    told = {
+        item["id"]: recorded_weight(item)
+        for item in json.loads(catalogue_path.read_text())
+        if item["department"] == "bikes" and item["weight"] is not None
+    }
+    # Canyon records bare pounds; 19.58 must never be told as kilograms.
+    assert [slug for slug, weight in told.items() if weight is None] == [
+        slug for slug in told if slug.startswith("canyon-")
+    ]
+    assert len([weight for weight in told.values() if weight]) == 13

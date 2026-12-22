@@ -69,7 +69,8 @@ usage; interrupted calls without final usage are charged their reservation.
 Set a provider spending limit too if the same key is used outside Tori.
 
 The price guard checks common numeric currency formats in streamed sentences;
-cards are authoritative. It is not a general fact verifier for prose stock,
+cards are authoritative. The visitor's own budget passes only when worded as a
+limit ("no bike under 10 million"), never as a price or a discount. It is not a general fact verifier for prose stock,
 fit, spelled-out prices, or prices attributed to the wrong product. Use the
 stock page and recorded size chart, or ask staff before relying on fit advice.
 
