@@ -70,7 +70,7 @@ else
     fi
     if [[ ! -d $state/releases/$target ]]; then
         staging=$(mktemp -d -- "$state/releases/.build.XXXXXX")
-        git archive "$target" | tar -xf - -C "$staging"
+        git archive "$target" | tar --same-permissions --no-same-owner -xf - -C "$staging"
         test -f "$staging/compose.prod.yaml"
         mv -T -- "$staging" "$state/releases/$target"
         staging=
