@@ -86,6 +86,16 @@ Cửa hàng lúc này còn trống. Nạp danh mục xe và tồn kho giả lậ
 docker compose -p tori-prod --env-file .env.prod -f compose.prod.yaml exec api python -m tori.demo
 ```
 
+Không bao giờ nạp các tệp `frontend/e2e/*.sql`: chúng tạo tài khoản có mật khẩu ai cũng đọc được trong kho code.
+
+**Tài khoản quản trị đầu tiên.** Bật đăng nhập Google ở bước 6, đăng nhập trang một lần bằng tài khoản Google của bạn, rồi chạy (thay email):
+
+```sh
+docker exec tori-prod-postgres-1 sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "UPDATE users SET role = '"'admin'"' WHERE email = '"'ban@gmail.com'"' AND email_verified_at IS NOT NULL"'
+```
+
+Phải in `UPDATE 1`. Quản trị viên và nhân viên nên đăng nhập bằng Google. Mail của Tori đang vào hộp thư thử Mailtrap, nên ai xem được hộp thư đó cũng đặt lại được mật khẩu của mọi tài khoản. Chỉ trưởng nhóm giữ quyền vào hộp thư.
+
 ## 5. Sao lưu hằng đêm và dọn đĩa
 
 `crontab -e`, thêm hai dòng:
@@ -127,6 +137,8 @@ Xem trạng thái và nhật ký:
 docker ps
 docker logs --tail 20 tori-prod-mail-worker-1
 ```
+
+Nhật ký truy cập nằm ở `docker logs tori-prod-web-1`, đã bỏ phần sau dấu `?` của địa chỉ. Một địa chỉ mạng đặt được tối đa 40 đơn mỗi nửa giờ; cả lớp dùng chung một mạng thì tăng `TORI_ORDERS_PER_HALF_HOUR` trong `.env.prod`.
 
 Tiến trình mail và thanh toán luôn chạy, thiếu khóa thì nằm chờ. Nếu bị từ chối khóa, nó sẽ thử 5 lần, cách nhau 30 giây, rồi dừng và hiện `unhealthy`. Trang không bị ảnh hưởng. Sửa khóa rồi chạy lại lệnh ở đầu mục này.
 

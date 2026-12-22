@@ -78,6 +78,7 @@ services:
       FACEBOOK_APP_SECRET: ${FACEBOOK_APP_SECRET:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       TORI_CHAT_PER_MINUTE: ${TORI_CHAT_PER_MINUTE:-12}
+      TORI_ORDERS_PER_HALF_HOUR: ${TORI_ORDERS_PER_HALF_HOUR:-40}
     volumes:
       - product_photos:/var/lib/tori/product-photos
     networks: [default, database]

@@ -66,6 +66,7 @@ from tori.workshop import (
 
 router = APIRouter()
 guest_cookie = "__Host-tori-guest"
+max_cart_lines = 20
 CashMethod = Literal["cash_pickup", "cash_delivery"]
 PaymentMethod = Literal["card", "no_charge", "cash_pickup", "cash_delivery"]
 
@@ -140,7 +141,7 @@ class CartVersion(CartRevision):
 
 
 class CartEdit(CartVersion):
-    quantity: int = Field(gt=0, le=2_147_483_647)
+    quantity: int = Field(gt=0, le=10)
 
 
 class QuoteRequest(CartRevision):
@@ -596,6 +597,13 @@ def edit_line(
             if quantity > stock:
                 raise conflict("stock_unavailable", sku=sku, revision=cart.revision)
             if line is None:
+                lines = db.scalar(
+                    select(func.count())
+                    .select_from(CartLine)
+                    .where(CartLine.checkout_id == cart.checkout_id)
+                )
+                if (lines or 0) >= max_cart_lines:
+                    raise conflict("cart_full", sku=sku, revision=cart.revision)
                 db.add(
                     CartLine(
                         checkout_id=cart.checkout_id,

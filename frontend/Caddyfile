@@ -1,4 +1,17 @@
+{
+	# Every log line, errors too: sign-in answers carry a one-time code in the query,
+	# and the page address of the visitor can hold the same query.
+	log {
+		format filter {
+			request>uri regexp \?.* ""
+			request>headers>Referer delete
+			resp_headers>Location delete
+		}
+	}
+}
+
 (tori) {
+	log
 	encode zstd gzip {
 		# Caddy's default list for what this site serves, plus 3D models.
 		match {
