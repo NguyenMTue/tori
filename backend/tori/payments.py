@@ -1,6 +1,3 @@
-import hashlib
-import hmac
-import json
 import os
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -85,36 +82,6 @@ def payment_adapter() -> PaymentAdapter:
 
 
 Adapter = Annotated[PaymentAdapter, Depends(payment_adapter)]
-
-
-def verify_test_event(
-    body: bytes, signature: str, now: datetime, signing_key: bytes
-) -> ProviderEvent:
-    """Verify a local signed fixture using the Stripe timestamp and HMAC envelope."""
-    try:
-        parts = [part.split("=", 1) for part in signature.split(",")]
-        timestamps = [int(value) for name, value in parts if name == "t"]
-        if len(timestamps) != 1 or abs(now.timestamp() - timestamps[0]) > 300:
-            raise ValueError("Invalid signature timestamp")
-        signatures = [value for name, value in parts if name == "v1"]
-        signed = str(timestamps[0]).encode() + b"." + body
-        expected = hmac.new(signing_key, signed, hashlib.sha256).hexdigest()
-        if not any(
-            hmac.compare_digest(expected, candidate) for candidate in signatures
-        ):
-            raise ValueError("Invalid signature")
-        event = json.loads(body)
-        if event["livemode"] is not False or event["object"] != "event":
-            raise ValueError("Invalid fixture context")
-        return ProviderEvent.model_validate(
-            {
-                "id": event["id"],
-                "kind": event["type"],
-                "object_id": event["data"]["object"]["id"],
-            }
-        )
-    except (KeyError, TypeError, UnicodeError) as error:
-        raise ValueError("Malformed fixture") from error
 
 
 @router.post("/webhooks/stripe", status_code=204)

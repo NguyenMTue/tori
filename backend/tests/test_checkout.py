@@ -83,11 +83,11 @@ from tori.payments import (
     payment_adapter,
     payment_tick,
     run_one,
-    verify_test_event,
 )
 from tori.rates import RateObservation, database_time, local_time, refresh_rate
 from tori.real_catalogue import seed_real_catalogue
 from tori.refunds import ChargeSnapshot, ProviderRefund, submit_refund
+from tori.stripe_adapter import StripeAdapter
 
 pytestmark = pytest.mark.skipif(
     "TORI_TEST_DATABASE_URL" not in os.environ,
@@ -2244,16 +2244,19 @@ def test_session_request_is_frozen_with_opaque_metadata_and_total(
 
 
 class FakeStripe:
-    signing_key = b"local-test-fixture-signature"
+    signing_key = b"whsec_local_test_fixture_signature"
 
     def __init__(self) -> None:
+        self.signature_verifier = StripeAdapter(
+            "sk_test_fixture", self.signing_key.decode()
+        )
         self.sessions: dict[str, SessionObservation] = {}
         self.requests: dict[str, dict[str, Any]] = {}
         self.creates: dict[UUID, int] = {}
         self.lose_response_for: UUID | None = None
 
     def verify(self, body: bytes, signature: str, now: datetime) -> ProviderEvent:
-        return verify_test_event(body, signature, now, self.signing_key)
+        return self.signature_verifier.verify(body, signature, now)
 
     def create(self, request: dict[str, Any], key: str) -> SessionObservation:
         refs = request["metadata"]
