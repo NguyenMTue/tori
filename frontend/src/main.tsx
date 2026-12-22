@@ -46,14 +46,14 @@ import "./bench.css";
 const messages = {
   vi: {
     bikes: "Xe đạp", language: "Ngôn ngữ", dark: "Giao diện tối", demo: "Mẫu thử",
-    loading: "Đang tải…", error: "Không thể tải dữ liệu.", empty: "Chưa có xe đạp.",
-    unknown: "Không tìm thấy trang.", usdUnavailable: "Chưa có giá USD.",
+    loading: "Đang tải…", error: "Không thể tải dữ liệu.",
+    unknown: "Không tìm thấy trang.",
     stock: (n: number) => `Còn ${n} xe`,
   },
   en: {
     bikes: "Bicycles", language: "Language", dark: "Dark theme", demo: "Demo",
-    loading: "Loading…", error: "Could not load data.", empty: "No bicycles available.",
-    unknown: "Page not found.", usdUnavailable: "USD pricing is unavailable.",
+    loading: "Loading…", error: "Could not load data.",
+    unknown: "Page not found.",
     stock: (n: number) => `${n} in stock`,
   },
 };

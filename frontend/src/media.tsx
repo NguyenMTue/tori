@@ -159,9 +159,3 @@ export function finishPhotos(product: BikeDetail, finish?: string | null): { med
     shown: cutouts[key].finish,
   };
 }
-
-export function CataloguePhotoNotice({ locale }: { locale: Locale }) {
-  return <p className="muted">{locale === "vi"
-    ? "Ảnh tham khảo có thể khác màu bạn chọn."
-    : "Reference photos may show a different finish."}</p>;
-}
