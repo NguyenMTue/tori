@@ -642,6 +642,22 @@ for (const leave of ["back", "cart"] as const) {
   });
 }
 
+test("a saved discount code does not reach a checkout with workshop services only", async ({ page }) => {
+  const services = [{ id: "fixture", service: "Tune-up", service_revision: 1, store_id: 1, starts_at: "2099-01-01T02:00:00Z", ends_at: "2099-01-01T03:00:00Z", net_vnd: 200000 }];
+  await page.route("**/api/cart", (route) => route.fulfill({ json: { checkout_id: "fixture", revision: 3, usd_rate: null, lines: [], services } }));
+  await page.route("**/api/quotes", (route) => route.fulfill({ status: 503, json: {} }));
+  await page.goto("/");
+  await page.evaluate(() => sessionStorage.setItem("tori-checkout", JSON.stringify({ checkout_id: "fixture", draft: {
+    contact: { name: "Buyer", email: "buyer@example.test", phone: "0900000000" }, ready: true, method: "pickup",
+    store: "", province: "", ward: null, address: "", codes: ["NOT-A-CODE"], slots: [], slot: "",
+  } })));
+  await page.goto("/checkout?step=2");
+  await expect(page.getByText("NOT-A-CODE")).toHaveCount(0);
+  const asked = page.waitForRequest("**/api/quotes");
+  await page.getByRole("button", { name: "Kiểm tra đơn", exact: true }).click();
+  expect((await asked).postDataJSON().discount_codes).toEqual([]);
+});
+
 test("a step opened without its details falls back to the first one", async ({ page }) => {
   await addPickupItem(page);
   await page.goto("/checkout?step=3");

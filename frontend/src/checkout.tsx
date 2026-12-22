@@ -348,7 +348,7 @@ function CheckoutForm({ locale, cardReady, checkoutId }: { locale: Locale; cardR
     // The customer may go elsewhere before the answer comes.
     const left = () => place.current !== location.key;
     const base = {
-      checkout_id: cart.checkout_id, revision: cart.revision, locale, discount_codes: allCodes,
+      checkout_id: cart.checkout_id, revision: cart.revision, locale, discount_codes: physical ? allCodes : [],
       ...(physical && points ? { reward_points: Number(points) } : {}),
       ...(physical && method === "pickup" ? { pickup_store_id: Number(store) } : {}),
       ...(physical && method === "delivery" ? { delivery_locality: province?.code, delivery_address: fullAddress } : {}),
