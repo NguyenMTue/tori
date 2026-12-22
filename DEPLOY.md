@@ -86,6 +86,8 @@ Cửa hàng lúc này còn trống. Nạp danh mục xe và tồn kho giả lậ
 docker compose -p tori-prod --env-file .env.prod -f compose.prod.yaml exec api python -m tori.demo
 ```
 
+Cửa hàng đã nạp từ bản cũ (ảnh còn trỏ tới trang của hãng) thì chạy lại lệnh trên một lần sau khi cập nhật: chỉ phần ảnh đổi sang ảnh của Tori, không thêm hàng.
+
 ## 5. Sao lưu hằng đêm và dọn đĩa
 
 `crontab -e`, thêm hai dòng:

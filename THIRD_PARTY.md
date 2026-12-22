@@ -56,4 +56,6 @@ license as above. Icons come from `lucide-react` (ISC), animation classes from
 ## Product photos
 
 The pictures in `frontend/public/cutouts` are the manufacturers' product photos with
-the background removed. They belong to the brands and are not covered by the licenses above.
+the background removed. The pictures in `frontend/public/photos` are resized copies of the
+makers' and shops' product photos; `backend/data/catalogue-real.json` records where each came
+from (`source_url`). All of them belong to the brands and are not covered by the licenses above.
