@@ -51,15 +51,17 @@ test("product photos upload, reorder, edit alt text, and retire by keyboard", as
   expect(photos[0].alt_en).toBe("Black bike frame");
   await top.getByRole("button", { name: "Ngừng dùng" }).press("Enter");
   await expect(second.getByRole("heading", { name: "Ảnh 2 · Đã ngừng dùng" })).toBeVisible();
-  if (info.project.name === "phone") {
-    await page.getByRole("button", { name: "Giao diện tối" }).click();
-    await expect(page.locator(".admin-shell")).toHaveAttribute("data-admin-theme", "dark");
-  } else {
+  if (info.project.name === "desktop") {
     await page.evaluate(() => localStorage.setItem("tori-locale", "en"));
     await page.reload();
-    await expect(page.getByRole("img", { name: "Black bike frame" })).toBeVisible();
+    await expect(page.getByRole("img", { name).toBeVisible();
   }
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(await page.evaluate(() => innerWidth));
   const directory = process.env.TORI_ADMIN_SCREENSHOTS;
-  await page.screenshot({ path: directory ? join(directory, `photos-${info.project.name}.png`) : info.outputPath("photos.png"), fullPage: true });
+  for (const theme of ["light", "dark"]) {
+    if (theme === "dark") await page.getByRole("button", { name: /Giao diện tối|Dark theme/ }).click();
+    await expect(page.locator(".admin-shell")).toHaveAttribute("data-admin-theme", theme);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(await page.evaluate(() => innerWidth));
+    const file = `photos-${info.project.name}-${theme}.png`;
+    await page.screenshot({ path: directory ? join(directory, file) : info.outputPath(file), fullPage: true });
+  }
 });

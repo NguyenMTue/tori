@@ -4,6 +4,7 @@ import shutil
 from collections.abc import Iterator
 from pathlib import Path
 from struct import pack, unpack
+from typing import Any
 from uuid import UUID, uuid4
 from zlib import compress, crc32
 
@@ -304,7 +305,7 @@ def test_photo_writes_are_admin_only_and_reject_other_formats(
     alt = {"alt_vi": "Khung xe", "alt_en": "Frame"}
     photo = f"{product_path}/photos/{uuid4()}"
     category = "/api/admin/categories/kids"
-    writes: list[tuple[str, str, dict[str, object] | None]] = [
+    writes: list[tuple[str, str, Any]] = [
         ("POST", f"{product_path}/photos", None),
         ("PUT", f"{product_path}/photos/order", {"previous": [], "ids": []}),
         ("PATCH", photo, alt),
