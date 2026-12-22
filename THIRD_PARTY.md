@@ -45,3 +45,15 @@ On 2026-12-16 the rest of the Base Nova components were added with
 `frontend/src/hooks` and `frontend/src/lib/highlighter.tsx`. Same source and MIT
 license as above. Icons come from `lucide-react` (ISC), animation classes from
 `tw-animate-css` (MIT).
+
+## Motion on the home page
+
+- GSAP 3.15.1 with ScrollTrigger, https://gsap.com. Standard "no charge" license, text in
+  `frontend/public/licenses/gsap.txt`.
+- Lenis 1.3.32, https://github.com/darkroomengineering/lenis. MIT license, text in
+  `frontend/public/licenses/lenis.txt`.
+
+## Product photos
+
+The pictures in `frontend/public/cutouts` are the manufacturers' product photos with
+the background removed. They belong to the brands and are not covered by the licenses above.
