@@ -2223,8 +2223,10 @@ def test_session_request_is_frozen_with_opaque_metadata_and_total(
         }
         assert request["return_url"] == f"{origin}/orders/{order_id}"
         assert request["mode"] == "payment" and request["ui_mode"] == "elements"
+        assert request["customer_email"] == body["email"]
         assert (
-            request["payment_method_types"] == ["card"] and "expires_at" not in request
+            request["allowed_payment_method_types"] == ["card"]
+            and "expires_at" not in request
         )
         assert len(request["line_items"]) == 1
         item = request["line_items"][0]

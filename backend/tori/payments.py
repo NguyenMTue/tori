@@ -1,8 +1,10 @@
 import hashlib
 import hmac
 import json
+import os
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from functools import lru_cache
 from typing import Annotated, Any, Literal, Protocol
 from uuid import UUID
 
@@ -63,8 +65,23 @@ class PaymentAdapter(Protocol):
     def observe_event(self, event: ProviderEvent) -> SessionObservation: ...
 
 
+@lru_cache(maxsize=1)
+def configured_adapter(key: str, webhook_secret: str) -> PaymentAdapter:
+    from tori.stripe_adapter import StripeAdapter
+
+    return StripeAdapter(key, webhook_secret)
+
+
 def payment_adapter() -> PaymentAdapter:
-    raise HTTPException(503, detail={"code": "payment_adapter_unavailable"})
+    try:
+        return configured_adapter(
+            os.environ.get("STRIPE_SECRET_KEY", ""),
+            os.environ.get("STRIPE_WEBHOOK_SECRET", ""),
+        )
+    except ValueError:
+        raise HTTPException(
+            503, detail={"code": "payment_adapter_unavailable"}
+        ) from None
 
 
 Adapter = Annotated[PaymentAdapter, Depends(payment_adapter)]
@@ -124,6 +141,10 @@ async def stripe_webhook(request: Request, db: Database, adapter: Adapter) -> Re
             )
     except (ValueError, ValidationError) as error:
         raise HTTPException(400, detail={"code": "invalid_webhook"}) from error
+    except LookupError:
+        raise HTTPException(
+            503, detail={"code": "payment_adapter_unavailable"}
+        ) from None
     except SQLAlchemyError as error:
         raise HTTPException(
             503, detail={"code": "webhook_persistence_failed"}

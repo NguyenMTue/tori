@@ -636,7 +636,7 @@ def start_order(
                 order_id=order.id,
                 payload={
                     "idempotency_key": f"tori-session:{order.id}",
-                    "request": session_request(order.id, offered, labels),
+                    "request": session_request(order.id, offered, labels, data.email),
                 },
             )
         )

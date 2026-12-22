@@ -21,7 +21,7 @@ class LineItem(TypedDict):
 
 
 def session_request(
-    order_id: UUID, quote: QuoteView, labels: dict[str, str]
+    order_id: UUID, quote: QuoteView, labels: dict[str, str], customer_email: str
 ) -> dict[str, object]:
     amounts = positive_lines(quote.allocations)
     currency = quote.currency.lower()
@@ -76,7 +76,8 @@ def session_request(
         "mode": "payment",
         "ui_mode": "elements",
         "currency": currency,
-        "payment_method_types": ["card"],
+        "allowed_payment_method_types": ["card"],
+        "customer_email": customer_email,
         "line_items": lines,
         "automatic_tax": {"enabled": False},
         "allow_promotion_codes": False,
