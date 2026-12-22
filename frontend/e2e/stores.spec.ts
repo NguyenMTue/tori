@@ -17,9 +17,9 @@ for (const colorScheme of ["light", "dark"] as const) {
     test("reads scoped stock by keyboard and polls until the stream reconnects", async ({ page }) => {
       const stream = "**/api/stock/events?*";
       const snapshot = "**/api/stock?*";
-      const item = page.getByRole("listitem").filter({ hasText: "DEMO-CITY-M" });
+      const item = page.getByRole("listitem").filter({ hasText: "TORI-GIANT-ESCAPE-DISC-2-3" });
       await page.route(stream, (route) => route.abort());
-      await page.goto("/stores?sku=DEMO-CITY-M");
+      await page.goto("/stores?sku=TORI-GIANT-ESCAPE-DISC-2-3");
       await expect(item).toBeVisible();
       const hanoi = page.getByRole("button", { name: "Hà Nội", exact: true });
       await hanoi.focus();

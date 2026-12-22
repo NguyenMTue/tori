@@ -3,6 +3,11 @@ import { expect, test } from "@playwright/test";
 test.beforeEach(async ({ page, baseURL }) => {
   await page.route("**/*", (route) => {
     const url = new URL(route.request().url());
+    if (url.origin !== baseURL && route.request().resourceType() === "image" &&
+      ["giant.vn", "cdn11.bigcommerce.com", "www.topeak.com", "dma.canyon.com", "resources.specialized.com",
+        "cdn.hstatic.net", "product.hstatic.net", "images2.giant-bicycles.com"].includes(url.hostname)) {
+      return route.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>' });
+    }
     return url.origin === baseURL ? route.fallback() : route.abort();
   });
 });
@@ -11,7 +16,7 @@ test("labels converted cart prices as estimates before checkout", async ({ page 
   await page.addInitScript(() => localStorage.setItem("tori-locale", "en"));
   await page.route("**/api/cart", (route) => route.fulfill({ json: {
     checkout_id: "fixture", revision: 2, services: [], usd_rate: { source: "Fixture", effective_on: "2026-12-20" },
-    lines: [{ sku: "item", quantity: 1, name_en: "Helmet", unit_vnd: 250000, unit_usd_minor: 1000, options: {}, stock: [{ store_id: 1, available: 1 }] }],
+    lines: [{ sku: "TORI-WAHOO-RPM-CADENCE-SENSOR-1", quantity: 1, name_en: "Wahoo RPM Cadence Sensor", unit_vnd: 1100000, unit_usd_minor: 4400, options: {}, stock: [{ store_id: 1, available: 1 }] }],
   } }));
   await page.goto("/cart");
   await expect(page.getByText(/USD prices are estimates.*Fixture.*2026-12-20/)).toBeVisible();
@@ -26,7 +31,7 @@ test("finds a bike from home, filters the catalogue and compares two bikes", asy
     await page.getByRole("link", { name: "Xe đạp", exact: true }).click();
   }
   await expect(page.getByRole("heading", { name: "Khám phá xe đạp." })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Phố Mây" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Giant Escape Disc 2" })).toBeVisible();
   const filtersTrigger = page.getByRole("button", { name: /^Bộ lọc/ });
   const filtersSheet = page.getByRole("dialog", { name: "Bộ lọc" });
   if (isMobile) {
@@ -42,21 +47,21 @@ test("finds a bike from home, filters the catalogue and compares two bikes", asy
     await expect(filtersTrigger).toHaveAccessibleName("Bộ lọc (2)");
     await expect(filtersTrigger).toBeFocused();
   }
-  await expect(page.getByRole("heading", { name: "Gió Sớm" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Phố Mây" })).toHaveCount(0);
-  await page.getByRole("link", { name: /Gió Sớm/ }).click();
-  await expect(page.getByRole("heading", { name: "Gió Sớm", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Giant Defy Advanced 2" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Giant Escape Disc 2" })).toHaveCount(0);
+  await page.getByRole("link", { name: /Giant Defy Advanced 2/ }).click();
+  await expect(page.getByRole("heading", { name: "Giant Defy Advanced 2", level: 1 })).toBeVisible();
   await page.goBack();
-  await page.getByRole("link", { name: "So sánh", exact: true }).click();
+  await page.getByRole("listitem").filter({ hasText: "Giant Defy Advanced 2" }).getByRole("link", { name: "So sánh", exact: true }).click();
   const secondBike = page.getByRole("combobox", { name: "Xe 2" });
-  await expect(secondBike.getByRole("option", { name: "Gió Sớm" })).toBeDisabled();
+  await expect(secondBike.getByRole("option", { name: "Giant Defy Advanced 2" })).toBeDisabled();
   await secondBike.focus();
   await expect(secondBike).toBeFocused();
-  await secondBike.selectOption({ label: "Phố Mây" });
-  await expect(page).toHaveURL(/bike=demo-road&bike=demo-city/);
-  await expect(page.getByRole("columnheader", { name: "Gió Sớm" })).toBeVisible();
-  await expect(page.getByRole("columnheader", { name: "Phố Mây" })).toBeVisible();
-  await expect(page.getByRole("row", { name: /Giá.*23.*6/ })).toBeVisible();
+  await secondBike.selectOption({ label: "Giant Escape Disc 2" });
+  await expect(page).toHaveURL(/bike=giant-defy-advanced-2&bike=giant-escape-disc-2/);
+  await expect(page.getByRole("columnheader", { name: "Giant Defy Advanced 2" })).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: "Giant Escape Disc 2" })).toBeVisible();
+  await expect(page.getByRole("row", { name: /Giá.*86\.526\.000.*14\.790\.000/ })).toBeVisible();
 });
 
 test("gets a fit result and switches from Vietnamese VND to English USD", async ({ page, isMobile }) => {
@@ -81,10 +86,10 @@ test("gets a fit result and switches from Vietnamese VND to English USD", async 
   } else {
     await page.getByRole("link", { name: "Xe đạp", exact: true }).click();
   }
-  await expect(page.getByText(/6\.500\.000\s*₫/)).toBeVisible();
+  await expect(page.getByText(/14\.790\.000\s*₫/)).toBeVisible();
   await page.getByRole("combobox", { name: "Ngôn ngữ" }).selectOption({ label: "English · USD" });
   await expect(page.getByRole("heading", { name: "Shop bikes." })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Cloud Lane" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Giant Escape Disc 2" })).toBeVisible();
   await expect(page.getByText("USD pricing is unavailable.").first()).toBeVisible();
 });
 
@@ -102,55 +107,61 @@ test("opens riding gear with the keyboard under reduced motion", async ({ page }
   await expect(page.getByRole("heading", { name: "Đồ đi xe", exact: true, level: 1 })).toBeVisible();
 });
 
-test("keeps the still available if the 3D model fails", async ({ page }) => {
-  await page.route("**/pilot/*.glb", (route) => route.abort());
-  await page.goto("/bikes/demo-road");
-  const still = page.getByRole("img", { name: "Gió Sớm" });
-  await expect(still).toBeVisible();
-  await page.getByRole("button", { name: "Mở mô hình 3D" }).click();
-  await expect(page.getByText("Không tải được mô hình 3D. Bạn vẫn có thể xem ảnh xe.")).toBeVisible();
-  await expect(still).toBeVisible();
-});
+test.describe("reviewed Sirrus media", () => {
+  test.beforeEach(async ({ page }) => {
+    await page.route("**/sirrus.jpg", route => route.fulfill({ path: "e2e/sirrus.jpg" }));
+    await page.route("**/api/bikes/specialized-sirrus-x-2-0?*", async (route) => {
+      const response = await route.fetch();
+      const bike = await response.json();
+      const media = {
+        id: 1, version: "v1", glb_path: "/sirrus.glb",
+        poster_path: "/sirrus.jpg", angle_paths: [], reference_size: null,
+      };
+      await route.fulfill({ response, json: {
+        ...bike, demo: false, media,
+        variants: bike.variants.map((variant: object) => ({ ...variant, media })),
+      } });
+    });
+  });
 
-test("returns from a reviewed single-poster 3D model to its still by keyboard", async ({ page }) => {
-  await page.route("**/api/bikes/demo-road?*", async (route) => {
-    const response = await route.fetch();
-    const bike = await response.json();
-    const media = {
-      id: 1, version: "v1", glb_path: "/pilot/road.glb",
-      poster_path: "/pilot/road-poster.webp", angle_paths: [], reference_size: null,
-    };
-    await route.fulfill({ response, json: {
-      ...bike, demo: false, media,
-      variants: bike.variants.map((variant: object) => ({ ...variant, media })),
-    } });
+  test("keeps the still available if the 3D model fails", async ({ page }) => {
+    await page.route("**/sirrus.glb", (route) => route.abort());
+    await page.goto("/bikes/specialized-sirrus-x-2-0");
+    const still = page.getByRole("img", { name: "Specialized Sirrus X 2.0" });
+    await expect(still).toBeVisible();
+    await page.getByRole("button", { name: "Mở mô hình 3D" }).click();
+    await expect(page.getByText("Không tải được mô hình 3D. Bạn vẫn có thể xem ảnh xe.")).toBeVisible();
+    await expect(still).toBeVisible();
   });
-  let releaseModel: () => void = () => {};
-  const modelReady = new Promise<void>((resolve) => { releaseModel = resolve; });
-  await page.route("**/pilot/road.glb", async (route) => {
-    await modelReady;
-    await route.continue();
-  });
-  await page.goto("/bikes/demo-road");
-  const still = page.getByRole("img", { name: "Gió Sớm", exact: true });
-  const open = page.getByRole("button", { name: "Mở mô hình 3D" });
-  const back = page.getByRole("button", { name: "Quay lại ảnh xe" });
-  await expect(still).toBeVisible();
-  await expect(page.getByRole("button", { name: "Góc chính" })).toHaveCount(0);
-  await open.focus();
-  await page.keyboard.press("Enter");
-  try {
-    await expect(page.getByText("Đang tải mô hình…")).toBeVisible();
+
+  test("returns from a reviewed single-poster 3D model to its still by keyboard", async ({ page }) => {
+    let releaseModel: () => void = () => {};
+    const modelReady = new Promise<void>((resolve) => { releaseModel = resolve; });
+    await page.route("**/sirrus.glb", async (route) => {
+      await modelReady;
+      await route.fulfill({ path: "e2e/sirrus.glb", contentType: "model/gltf-binary" });
+    });
+    await page.goto("/bikes/specialized-sirrus-x-2-0");
+    const still = page.getByRole("img", { name: "Specialized Sirrus X 2.0", exact: true });
+    const open = page.getByRole("button", { name: "Mở mô hình 3D" });
+    const back = page.getByRole("button", { name: "Quay lại ảnh xe" });
+    await expect(still).toBeVisible();
+    await expect(page.getByRole("button", { name: "Góc chính" })).toHaveCount(0);
+    await open.focus();
+    await page.keyboard.press("Enter");
+    try {
+      await expect(page.getByText("Đang tải mô hình…")).toBeVisible();
+      await expect(back).toBeFocused();
+    } finally {
+      releaseModel();
+    }
+    await expect(page.getByRole("button", { name: "Xoay 45°" })).toBeVisible({ timeout: 12_000 });
     await expect(back).toBeFocused();
-  } finally {
-    releaseModel();
-  }
-  await expect(page.getByRole("button", { name: "Xoay 45°" })).toBeVisible({ timeout: 12_000 });
-  await expect(back).toBeFocused();
-  await page.keyboard.press("Space");
-  await expect(open).toBeFocused();
-  await expect(page.locator("model-viewer")).toHaveCount(0);
-  await expect(still).toBeVisible();
+    await page.keyboard.press("Space");
+    await expect(open).toBeFocused();
+    await expect(page.locator("model-viewer")).toHaveCount(0);
+    await expect(still).toBeVisible();
+  });
 });
 
 test("shows the admin sign-in to a logged-out visitor", async ({ page }) => {
@@ -158,7 +169,7 @@ test("shows the admin sign-in to a logged-out visitor", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Đăng nhập quản trị" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Đăng nhập" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Sản phẩm", exact: true })).toHaveCount(0);
-  await expect(page.getByText("Gió Sớm")).toHaveCount(0);
+  await expect(page.getByText("Giant Defy Advanced 2")).toHaveCount(0);
 });
 
 const publicPageGroups = {
@@ -168,17 +179,17 @@ const publicPageGroups = {
     ["/missing", "Không tìm thấy trang."],
   ],
   "road, city and mountain bikes": [
-    ["/bikes/demo-road", "Gió Sớm"],
-    ["/bikes/demo-city", "Phố Mây"],
-    ["/bikes/demo-mountain", "Dốc Nắng"],
+    ["/bikes/giant-defy-advanced-2", "Giant Defy Advanced 2"],
+    ["/bikes/giant-escape-disc-2", "Giant Escape Disc 2"],
+    ["/bikes/giant-talon-1", "Giant Talon 1"],
   ],
-  "gravel, hybrid and folding bikes": [
-    ["/bikes/demo-gravel", "Đường Đá"],
-    ["/bikes/demo-hybrid", "Sông Xanh"],
-    ["/bikes/demo-folding", "Cánh Nhỏ"],
+  "gravel, city and folding bikes": [
+    ["/bikes/liv-devote-2", "Liv Devote 2"],
+    ["/bikes/trek-fx-2-gen-4", "Trek FX 2 Gen 4"],
+    ["/bikes/brompton-c-line-4-speed", "Brompton C Line - 4-speed"],
   ],
   "comparison, fit and riding gear": [
-    ["/compare?bike=demo-road&bike=demo-city", "So sánh xe đạp."],
+    ["/compare?bike=giant-defy-advanced-2&bike=giant-escape-disc-2", "So sánh xe đạp."],
     ["/fit", "Tìm cỡ xe."],
     ["/riding-gear", "Đồ đi xe"],
   ],
@@ -226,7 +237,7 @@ for (const theme of ["light", "dark"] as const) {
 
     await page.goto("/bikes");
     await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
-    await expect(page.getByRole("heading", { name: "Phố Mây" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Giant Escape Disc 2" })).toBeVisible();
     await checkLayout("list");
     const filtersTrigger = page.getByRole("button", { name: /^Bộ lọc/ });
     if (isMobile) {
@@ -246,16 +257,19 @@ for (const theme of ["light", "dark"] as const) {
       await page.keyboard.press("Escape");
       await expect(filtersTrigger).toBeFocused();
     }
-    await expect(page.getByRole("heading", { name: "Phố Mây" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Giant Escape Disc 2" })).toBeVisible();
 
-    const bike = page.getByRole("link", { name: /Gió Sớm/ });
+    const bike = page.getByRole("link", { name: /Giant Defy Advanced 2/ });
     await bike.focus();
     await page.keyboard.press("Enter");
-    await expect(page.getByRole("heading", { name: "Gió Sớm", level: 1 })).toBeVisible();
-    await expect(page.getByRole("img", { name: "Gió Sớm" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Giant Defy Advanced 2", level: 1 })).toBeVisible();
+    const poster = page.getByRole("img", { name: "Giant Defy Advanced 2" });
+    await expect(poster).toBeVisible();
+    await expect(poster).toHaveAttribute("src", /^https:\/\//);
+    await expect.poll(() => poster.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
     await checkLayout("detail");
     const mainView = page.getByRole("button", { name: "Góc chính" });
-    const sideView = page.getByRole("button", { name: "Góc ngang" });
+    const sideView = page.getByRole("button", { name: "Góc 2" });
     await mainView.focus();
     await page.keyboard.press("ArrowRight");
     await expect(sideView).toBeFocused();
@@ -268,6 +282,6 @@ for (const theme of ["light", "dark"] as const) {
     await buy.focus();
     await page.keyboard.press("Enter");
     await expect(page.getByText("Đã thêm vào giỏ hàng.")).toBeVisible();
-    await expect(page.getByRole("img", { name: "Gió Sớm" })).toBeVisible();
+    await expect(page.getByRole("img", { name: "Giant Defy Advanced 2" })).toBeVisible();
   });
 }

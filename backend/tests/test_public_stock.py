@@ -22,7 +22,7 @@ pytestmark = pytest.mark.skipif(
 
 def test_stock_scope_and_atomic_stream(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("DATABASE_URL", os.environ["TORI_TEST_DATABASE_URL"])
-    sku = "DEMO-CITY-M"
+    sku = "TORI-GIANT-ESCAPE-DISC-2-3"
     with Session(database_engine()) as db:
         seed_demo(db)
         variant = db.scalar(select(Variant).where(Variant.sku == sku))

@@ -216,7 +216,7 @@ button:disabled { cursor: default; box-shadow: none; color: var(--muted); backgr
 .collections { margin-top: clamp(1.5rem, 4vw, 3.5rem); }
 .cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(.65rem, 1.8vw, 1.3rem); }
 .catalogue { list-style: none; margin: 1.25rem 0; padding: 0; }
-.card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: clamp(.5rem, 1.4vw, 1rem); min-width: 0; }
+.card { overflow-wrap: anywhere; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: clamp(.5rem, 1.4vw, 1rem); min-width: 0; }
 .card .poster, .card .no-photo { border-radius: .55rem; }
 .card-link, .collection { display: block; text-decoration: none; }
 .collection > strong { display: flex; justify-content: space-between; padding: .65rem 0 .1rem; }
@@ -249,10 +249,11 @@ button:disabled { cursor: default; box-shadow: none; color: var(--muted); backgr
 .media-controls [data-slot="toggle-group-item"] { background: transparent; color: var(--muted); border-color: transparent; }
 .media-controls [data-slot="toggle-group-item"][aria-pressed="true"] { background: var(--stage); color: var(--text); border-color: var(--line); }
 .media-controls [data-slot="toggle-group-item"]:focus-visible { outline: 2px solid var(--inverse); outline-offset: 3px; }
-.buy-panel { padding: clamp(1rem, 2.7vw, 2rem); border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
+.buy-panel { overflow-wrap: anywhere; padding: clamp(1rem, 2.7vw, 2rem); border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
 .buy-panel h1 { font-size: clamp(2.4rem, 5.5vw, 5rem); margin-top: .5rem; }
 .price { font-size: 1.3rem; font-weight: 700; }
-.variants { padding: 0; border: 0; margin: 0 0 .75rem; }
+.variants { min-width: 0; padding: 0; border: 0; margin: 0 0 .75rem; }
+.variants button { max-width: 100%; height: auto; white-space: normal; }
 .variants legend { margin-bottom: .4rem; }
 .price, .admin-stock { font-variant-numeric: tabular-nums; }
 .purchase p { margin: .65rem 0 0; }

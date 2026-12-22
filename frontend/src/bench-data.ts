@@ -1,4 +1,3 @@
-import { getBike } from "./api";
 import type { Locale } from "./api";
 
 export type Mount = "bell" | "lamp" | "bottle";
@@ -35,13 +34,3 @@ export const demoBench: BenchOffer = {
       fit: { state: "unknown", reason: { vi: "Chưa có số đo của ngàm đèn.", en: "The light bracket measurement is missing." } } },
   ],
 };
-
-export async function getBench(locale: Locale, signal: AbortSignal): Promise<BenchOffer> {
-  // Published hardware-fit decisions will replace the sample offer as a unit.
-  const bike = await getBike("demo-city", locale, signal);
-  const prices = bike.variants.flatMap(({ available, price_vnd }) =>
-    available > 0 && price_vnd !== null ? [price_vnd] : [],
-  );
-  const price = Math.min(...prices);
-  return Number.isFinite(price) ? { ...demoBench, bikePrice: price } : demoBench;
-}
