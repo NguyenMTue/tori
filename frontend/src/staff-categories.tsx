@@ -1,0 +1,73 @@
+import { useState, type FormEvent } from "react";
+import type { Locale } from "./api";
+import { Button } from "./components/ui/button";
+import { Input } from "./components/ui/input";
+import { request, RequestError, useAdminData } from "./staff-request";
+
+export type Category = { code: string; name_vi: string; name_en: string; retired: boolean };
+
+export function StaffCategories({ locale }: { locale: Locale }) {
+  const vi = locale === "vi";
+  const { data, error, setData } = useAdminData<Category[]>("/admin/categories");
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState("");
+  const nameVi = vi ? "Tên tiếng Việt" : "Vietnamese name";
+  const nameEn = vi ? "Tên tiếng Anh" : "English name";
+
+  async function mutate(method: string, path: string, body?: object) {
+    if (!data || busy) return false;
+    setBusy(true);
+    setStatus("");
+    try {
+      const saved = await request<Category>(path, { method, body: body ? JSON.stringify(body) : undefined });
+      setData([...data.filter(({ code }) => code !== saved.code), saved].sort((left, right) => Number(left.retired) - Number(right.retired) || left.code.localeCompare(right.code)));
+      setStatus(vi ? "Đã lưu danh mục." : "Category saved.");
+      return true;
+    } catch (failure) {
+      setStatus(failure instanceof RequestError && failure.status === 409
+        ? (vi ? "Mã danh mục đã tồn tại." : "Category code already exists.")
+        : (vi ? "Không thể lưu danh mục." : "Could not save the category."));
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function save(event: FormEvent<HTMLFormElement>, code?: string) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const fields = new FormData(form);
+    const names = { name_vi: fields.get("name_vi"), name_en: fields.get("name_en") };
+    if (code) await mutate("PATCH", `/admin/categories/${encodeURIComponent(code)}`, names);
+    else if (await mutate("POST", "/admin/categories", { code: fields.get("code"), ...names })) form.reset();
+  }
+
+  return <>
+    <h1>{vi ? "Danh mục sản phẩm" : "Product categories"}</h1>
+    <p>{vi ? "Ngừng dùng sẽ ẩn danh mục khỏi bộ lọc và giữ nguyên các sản phẩm đã gán." : "Retiring hides the category from filters and keeps existing product assignments."}</p>
+    <form className="admin-panel" onSubmit={(event) => void save(event)}>
+      <h2>{vi ? "Thêm danh mục" : "Add category"}</h2>
+      <fieldset disabled={busy || !data}>
+        <label>{vi ? "Mã danh mục (ví dụ: xe-gap)" : "Category code (e.g. folding-bikes)"}<Input name="code" required maxLength={80} pattern="[a-z0-9]+(?:-[a-z0-9]+)*" /></label>
+        <label>{nameVi}<Input name="name_vi" required maxLength={180} /></label>
+        <label>{nameEn}<Input name="name_en" required maxLength={180} /></label>
+        <Button type="submit">{vi ? "Thêm danh mục" : "Add category"}</Button>
+      </fieldset>
+    </form>
+    <p className="my-3" role="status">{status}</p>
+    {error ? <p role="alert">{vi ? "Không tải được danh mục." : "Could not load categories."}</p>
+      : !data ? <p role="status">{vi ? "Đang tải…" : "Loading…"}</p>
+      : <div className="grid gap-3 lg:grid-cols-2">{data.map((row) => <form className="admin-panel wrap-anywhere" aria-label={row.code} key={row.code} onSubmit={(event) => void save(event, row.code)}>
+        <h2>{row[vi ? "name_vi" : "name_en"]}</h2>
+        <p>{row.code}{row.retired && (vi ? " · Đã ngừng dùng" : " · Retired")}</p>
+        <fieldset disabled={busy}>
+          <label>{nameVi}<Input name="name_vi" key={row.name_vi} required maxLength={180} defaultValue={row.name_vi} /></label>
+          <label>{nameEn}<Input name="name_en" key={row.name_en} required maxLength={180} defaultValue={row.name_en} /></label>
+          <div className="flex flex-wrap gap-2">
+            <Button type="submit">{vi ? "Lưu tên" : "Save names"}</Button>
+            {!row.retired && <Button variant="outline" type="button" onClick={() => void mutate("POST", `/admin/categories/${encodeURIComponent(row.code)}/retire`)}>{vi ? "Ngừng dùng" : "Retire"}</Button>}
+          </div>
+        </fieldset>
+      </form>)}</div>}
+  </>;
+}

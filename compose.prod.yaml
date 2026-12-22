@@ -62,13 +62,14 @@ services:
     <<: *runtime
     image: *api-image
     build: ./backend
-    mem_limit: 768m
+    # One photo decode may take 640 MiB.
+    mem_limit: 1g
     environment:
       DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL}
       APP_ORIGIN: ${APP_ORIGIN:?Set APP_ORIGIN}
       TORI_REFRESH_RATES: ${TORI_REFRESH_RATES:-1}
-      TORI_CASH_ENABLED: ${TORI_CASH_ENABLED:-0}
       TORI_LOW_STOCK_THRESHOLD: ${TORI_LOW_STOCK_THRESHOLD:-0}
+      TORI_CASH_ENABLED: ${TORI_CASH_ENABLED:-0}
       TORI_PRODUCT_PHOTO_DIR: /var/lib/tori/product-photos
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}

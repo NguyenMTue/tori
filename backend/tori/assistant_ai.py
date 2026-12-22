@@ -17,13 +17,13 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import Field, JsonValue, StrictBool
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from tori.assistant import Input, Preferences, recommendations
 from tori.assistant_budget import Reservation, record, reserve, settle
-from tori.assistant_grounding import Grounding
+from tori.assistant_grounding import Grounding, Kind
 from tori.assistant_memory import Exchange, Owner, recall, remember
 from tori.assistant_privacy import model_text
 from tori.assistant_tools import (
@@ -39,7 +39,7 @@ from tori.auth import rate_limit, require_origin, session_cookie, token_hash
 from tori.catalogue import Language
 from tori.checkout import issue_guest, lock_guest, lock_login_user
 from tori.db import Database, database_engine
-from tori.models import AssistantTurn, GuestSession
+from tori.models import AssistantTurn, GuestSession, Product, ProductTranslation
 from tori.rates import database_time, local_time
 from tori.support import require_bot_allowed
 
@@ -67,17 +67,61 @@ tool_specs: list[ToolParam] = [
 ]
 prompt_overhead = len((PROMPT + json.dumps(tool_specs, ensure_ascii=False)).encode())
 
-_sentence = re.compile(r"(?<=[.!?…])\s+|\n+")
-_add_request = re.compile(
-    r"\b(?:cho|bỏ|bo|put)\b[^.?!]*\b(?:giỏ|gio|cart|basket)\b|\b(?:chốt|chot|thêm|them|đặt|dat|mua|lấy|lay|add|order|buy|purchase|take|get me)\b",
+_sentence = re.compile(
+    r"(?<=[.!?…])(?<!\bTP\.)(?<!\bTp\.)\s+|\n+"
+)  # "TP. HCM" is one name.
+_verb = r"(?:chốt|chot|thêm|them|đặt|dat|mua|lấy|lay|add|order|buy|purchase|take|get)"
+_to_cart = re.compile(
+    rf"\b(?:{_verb}|cho|bỏ|bo|put)\b[^.?!]*\b(?:vào|vao|vô|vo|to|into|in)\s+(?:(?:my|the)\s+)?(?:giỏ|gio|cart|basket)\b"
+    rf"|\b{_verb} (?:giỏ hàng|gio hang)\b",
+    re.IGNORECASE,
+)
+_buy = re.compile(rf"\b{_verb}\b", re.IGNORECASE)
+_option = re.compile(
+    r"\b(?:size|cỡ|màu|colou?r)\s+(?!nào|nao\b|gì|gi\b|mấy|may\b|bao\b)[\w/]+"
+    r"|\bmau (?:den|trang|do|vang|hong|xam|nau|tim|xanh|cam|bac)\b"
+    r"|\bTORI-[\w-]+|\b(?-i:XXS|2XS|XS|XXL|2XL|XL|M/L|ML|S|M|L)\b"
+    r"|\b(?:đen|trắng|đỏ|vàng|hồng|xám|nâu|tím|xanh|black|white|red|blue|green|yellow|orange|pink|gr[ae]y|silver|purple)\b",
     re.IGNORECASE,
 )
 _no_request = re.compile(
     r"\b(?:không|khong|ko|chưa|chua|đừng|dung|khỏi|khoi|don't|do not|never|not)\s+(?:\w+\s+){0,2}?"
     r"(?:thêm|them|đặt|dat|mua|lấy|lay|chốt|chot|bỏ vào|add|order|buy|take|want)\b"
-    r"|\b(?:nên|có nên|hay) mua\b|\bxem thêm\b|\bmua được\b|\bshould i\b",
+    r"|\b(?:nên|có nên|hay) mua\b|\bxem thêm\b|\bmua được\b|\bshould i\b"
+    r"|\bthêm (?:thông tin|chi tiết|về|hình|ảnh)\b|\bđặt lịch\b|\bmy order\b",
     re.IGNORECASE,
 )
+# What the visitor reads in place of an unbacked sentence, in Vietnamese and English.
+NOTES: dict[Kind, tuple[str, str]] = {
+    "price": (
+        "Hãy xem giá đã xác minh trên thẻ sản phẩm hoặc hỏi nhân viên.",
+        "Check the verified price on the product card or ask staff.",
+    ),
+    "stock": (
+        "Hãy xem số lượng còn hàng trên thẻ sản phẩm hoặc hỏi nhân viên.",
+        "Check the stock on the product card or ask staff.",
+    ),
+    "size": (
+        "Hãy xem các cỡ trên trang sản phẩm hoặc hỏi nhân viên để chọn cỡ.",
+        "Check the sizes on the product page or ask staff about your size.",
+    ),
+    "offer": (
+        "Mình chưa có thông tin ưu đãi nào được xác minh, bạn hỏi nhân viên nhé.",
+        "I have no verified offer for this, please ask staff.",
+    ),
+    "warranty": (
+        "Shop chưa ghi thời hạn bảo hành, bạn hỏi nhân viên nhé.",
+        "The shop has not recorded a warranty period, please ask staff.",
+    ),
+    "product": (
+        "Mình chưa xác minh được sản phẩm đó, bạn xem thẻ sản phẩm hoặc hỏi nhân viên.",
+        "I could not verify that product, check the product cards or ask staff.",
+    ),
+    "length": (
+        "Hãy xem thông tin trên thẻ sản phẩm hoặc hỏi nhân viên.",
+        "Check the details on the product card or ask staff.",
+    ),
+}
 
 
 class ChatMessage(Input):
@@ -102,7 +146,7 @@ class Turn:
     history: list[Exchange] = field(default_factory=list)
     cards: dict[str, Card] = field(default_factory=dict)
     facts: Grounding = field(default_factory=Grounding)
-    corrected: bool = False
+    corrections: list[Kind] = field(default_factory=list)
     proposed: bool = False
     handover: bool = False
     spend: int = 0
@@ -157,27 +201,41 @@ def start_turn(
 
 
 def checked(turn: Turn, sentence: str) -> str:
-    """The sentence, or one note per answer in place of what no record backs."""
-    if turn.facts.allows(sentence):
+    """The sentence, or a note in place of what no record backs, once per kind."""
+    kind = turn.facts.unbacked(sentence)
+    if kind is None:
         return sentence
-    if turn.corrected:
+    turn.corrections.append(kind)
+    if turn.corrections.count(kind) > 1:
         return ""
-    turn.corrected = True
-    return (
-        "Hãy xem giá đã xác minh trên thẻ sản phẩm hoặc hỏi nhân viên."
-        if turn.data.locale == "vi"
-        else "Check the verified price on the product card or ask staff."
-    )
+    return NOTES[kind][0 if turn.data.locale == "vi" else 1]
 
 
 def asked_to_add(turn: Turn) -> bool:
     """The visitor asks now, or asked just before and now only picks a size or colour."""
+    finishes = {
+        item.finish
+        for record in turn.facts.products.values()
+        for item in record.items
+        if item.finish
+    }
+
+    def asks(words: str) -> bool:
+        if _to_cart.search(words):
+            return True
+        for part in re.split(r"[.?!\n]", words):
+            if (verb := _buy.search(part)) and (
+                _option.search(part, verb.end())
+                or any(name in part[verb.end() :].casefold() for name in finishes)
+            ):
+                return True
+        return False
+
     now = _no_request.sub("", turn.message)
-    if _add_request.search(now) or now != turn.message:
-        return _add_request.search(now) is not None
+    if asks(now) or now != turn.message:
+        return asks(now)
     return any(
-        _add_request.search(_no_request.sub("", exchange.question))
-        for exchange in turn.history[-2:]
+        asks(_no_request.sub("", exchange.question)) for exchange in turn.history[-2:]
     )
 
 
@@ -231,10 +289,17 @@ def execute_tool(turn: Turn, name: str, arguments: object) -> ToolResult:
 
 def context_facts(turn: Turn) -> ToolResult:
     product_ids = turn.recent_products()
-    if not product_ids:
-        return ToolResult([])
     with Session(database_engine()) as db, db.begin():
         db.execute(text("SET LOCAL statement_timeout = '2s'"))
+        names = select(Product.slug, ProductTranslation.name).join(
+            ProductTranslation, ProductTranslation.product_id == Product.id
+        )
+        turn.facts.catalogue = {
+            slug: name
+            for slug, name in db.execute(
+                names.where(ProductTranslation.locale == turn.data.locale)
+            )
+        }
         facts: list[JsonValue] = []
         for offset in range(0, len(product_ids), 3):
             batch = details(
@@ -426,6 +491,7 @@ def turn_record(
         reason=reason,
         tools=turn.tools,
         stops=turn.stops,
+        corrections=turn.corrections,
         milliseconds=round((perf_counter() - started) * 1000),
         nanodollars=cost,
         owner_proof=turn.owner.proof(turn.id),

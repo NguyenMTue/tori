@@ -111,15 +111,22 @@ Set a provider spending limit too if the same key is used outside Tori.
 
 The cards are authoritative, and the model is told to leave numbers to them. A
 streamed sentence that still states a price, a stock level or a size must match
-the record, read in this turn, of the product it is said about; spelled-out
-prices and advice on a size without a size-chart result never pass. Other
-sentences are replaced by one note to check the card or ask staff. The check is
-strict, so a true but unclear sentence can be replaced too. The visitor's own
-budget passes only when worded as a limit ("no bike under 10 million"), never as
-a price or a discount. Other facts, such as weight or material, are not checked.
+the record, read in this turn, of the product it is said about; counts are checked
+per store. Spelled-out prices, advice on a size without a size-chart result,
+offers and percentages off, warranty periods (the shop records none), and a price
+or stock level next to a product that was not read never pass. Such a sentence is
+replaced by a note that fits the kind of claim, once per kind in an answer. The
+check is strict, so a true but unclear sentence can be replaced too. The visitor's
+own budget passes as a limit ("no bike under 10 million") or as an opening ("with
+16 million, you can ..."), never as a price or a discount. Other facts, such as
+weight or material, are not checked. A cart proposal needs a request that names
+the cart, or a size, colour or SKU.
 
 Each turn records its result, tools, stop reasons, time, cost and thumbs up or
-down, without the text or the person; admins see the newest 50 turns. A hash of
+down, and the kind of each replaced sentence, without the text or the person;
+admins see the newest 50 turns and how many answers were corrected this month.
+The first admitted turn of a day deletes turns older than 90 days, turn counts of
+past days, and expired guest sessions without a checkout, order or booking. A hash of
 the turn and its session lets only that session rate it. For staff
 help the panel shows the reason, the products, the customer's own last two
 questions and the last answer. Nothing is attached until the customer ticks the
@@ -128,10 +135,11 @@ box, and they can still edit the message before sending it.
 `backend/tests/assistant_eval.py` asks 120 questions through the real chat
 route, each on a fresh database copy. From `backend/`, `PYTHONPATH=. uv run
 --locked python tests/assistant_eval.py --fake` checks the questions and their
-checks, and that swapped prices and invented stock or sizes are not shown,
+checks, that unbacked sentences are not shown, and that correct ones are kept,
 without a key (it needs Docker, or `DATABASE_URL` for a server where it
 may create databases). `--live` uses `ANTHROPIC_API_KEY` from the process,
-costs real money, and stops before US$1.
+costs real money, and stops before US$1. Its report counts the answers with a
+replaced sentence and prints each one, so a person can judge if it was wrong.
 
 ## Social sign-in
 
@@ -258,6 +266,19 @@ Configure `APP_ORIGIN` to the exact first-party storefront origin used for both
 email links and mutation checks. Link tokens live in the URL fragment and must
 be submitted explicitly before they can be used.
 
+## Staff pickup and stock
+
+The pickup queue uses Vietnam time. It puts booked handovers due today or
+earlier first, then shows undated preparation and transfers; bookings for later
+days are not listed until their day. Open the order to
+use its existing fulfillment actions. An unpaid cash order shows the amount
+and deadline, and is not offered as collected until the cash is recorded.
+
+Set `TORI_LOW_STOCK_THRESHOLD` on the API to classify a positive sellable
+balance at or below that number as low. The default `0` disables the low
+classification. Balances subtract held units across a store's lots; a SKU
+without any lot at that store is unrecorded, not zero.
+
 ## Browser tests
 
 With Docker, Python 3.12 and uv available, run this from `frontend/` after
@@ -274,3 +295,21 @@ end. To use an existing disposable test database, set
 `TORI_E2E_DATABASE_URL` before the run. Traces for failed tests are in
 `frontend/test-results/` and can be opened with
 `pnpm exec playwright show-trace <path-to-trace.zip>`.
+
+### Uploaded product photos
+
+The API needs ImageMagick (`magick`, or the ImageMagick 6 `convert` command) and
+an existing writable directory outside the source tree. For local development,
+create the directory yourself and set `TORI_PRODUCT_PHOTO_DIR` to its absolute
+path before starting the API. PNG and JPEG uploads are limited to 8 MiB and
+4096 × 4096 input pixels; the API re-encodes them as metadata-free JPEGs.
+
+In `compose.prod.yaml`, add `TORI_PRODUCT_PHOTO_DIR: /var/lib/tori/product-photos`
+to the API service's environment and mount a persistent volume there (for example,
+`tori_product_photos:/var/lib/tori/product-photos`, with `tori_product_photos:`
+under top-level `volumes`). Make the mount writable by the API service UID and
+include ImageMagick in the API image. Point every API replica at the same storage
+and configure the reverse proxy to allow 8 MiB request bodies on photo uploads.
+Back up and restore the volume with PostgreSQL. Do not delete retired files:
+past orders may still reference them. A failed database commit can leave an
+unreferenced file; verify against the database before cleaning up any file.

@@ -8,6 +8,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 from sqlalchemy import String, cast, func, select
 from sqlalchemy.dialects.postgresql import insert
 
+from tori.admin_audit import audit_change
 from tori.aftercare import capture_for_refund, reserve_refund
 from tori.auth import rate_limit
 from tori.checkout import (
@@ -194,7 +195,7 @@ def edit_workshop_day(
 ) -> WorkshopDayEdit:
     response.headers["Cache-Control"] = "no-store"
     with db.begin():
-        staff_user(request, db, admin_only=True)
+        actor = staff_user(request, db, admin_only=True)
         if db.get(Store, store_id) is None:
             raise HTTPException(404, detail={"code": "unknown_store"})
         intervals = sorted(data.intervals)
@@ -211,6 +212,7 @@ def edit_workshop_day(
                 .returning(WorkshopDay.revision)
             )
             if created is not None:
+                audit_change(db, actor.id, "workshop.day", store_id=store_id)
                 return WorkshopDayEdit(revision=created, intervals=intervals)
         calendar = db.get(WorkshopDay, (store_id, day), with_for_update=True)
         revision = calendar.revision if calendar else 0
@@ -223,6 +225,7 @@ def edit_workshop_day(
         ):
             raise conflict("workshop_day_has_bookings", revision=revision)
         calendar.revision += 1
+        audit_change(db, actor.id, "workshop.day", store_id=store_id)
         return WorkshopDayEdit(revision=calendar.revision, intervals=intervals)
 
 
@@ -703,6 +706,8 @@ def change_booking(
                     "recorded_at": now.isoformat(),
                 },
             ]
+        if actor is not None:
+            audit_change(db, actor.id, "booking.action", subject_id=booking.id)
         return booking_detail(db, booking, refund_minor)
 
 

@@ -6,6 +6,7 @@ from fastapi import APIRouter, HTTPException, Path, Request
 from pydantic import BaseModel, StringConstraints
 from sqlalchemy import select
 
+from tori.admin_audit import audit_change
 from tori.checkout import conflict
 from tori.db import Database
 from tori.fulfilment import mutation, record, staff_user
@@ -180,5 +181,6 @@ def withdraw_fit(
                 db, evidence_id, actor_id=actor.id, reason=data.reason
             )
             if withdrawn_at is not None:
+                audit_change(db, actor.id, "fit.withdraw", subject_id=evidence_id)
                 return WithdrawalView(withdrawn_at=withdrawn_at)
     raise conflict("fit_withdrawal_retry")
