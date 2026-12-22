@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { startTransition, useEffect, useOptimistic, useState } from "react";
 import type { ReactNode } from "react";
 import { Link, useSearchParams } from "react-router";
 import { formatPrice, priceText } from "./api";
@@ -38,7 +38,8 @@ export function ProductList<Card extends ProductCard>({ title, groupBy, groups, 
   path: (card: Card) => string; tag: (card: Card) => string; actions?: (card: Card) => ReactNode; transitionName?: (slug: string) => string; children?: ReactNode;
 }) {
   const copy = text[locale];
-  const [params, setParams] = useSearchParams();
+  const [address, setAddress] = useSearchParams();
+  const [params, showParams] = useOptimistic(address);
   const group = groups.find(({ key }) => key === params.get(groupBy))?.key;
   const size = (params.get("size") ?? "").trim().slice(0, 30);
   const amount = (name: string) => (params.get(name) ?? "").replace(/\D/g, "").slice(0, 15);
@@ -86,14 +87,16 @@ export function ProductList<Card extends ProductCard>({ title, groupBy, groups, 
   }, [key, load, group, min, max, inStock, store, swapped]);
 
   function set(changes: Record<string, string>) {
-    setParams((current) => {
-      const next = new URLSearchParams(current);
-      for (const [name, value] of Object.entries(changes)) {
-        if (value) next.set(name, value);
-        else next.delete(name);
-      }
-      return next;
-    }, { replace: true });
+    // The router's own parameters are those of the last render: two quick choices would lose the first.
+    const next = new URLSearchParams(window.location.search);
+    for (const [name, value] of Object.entries(changes)) {
+      if (value) next.set(name, value);
+      else next.delete(name);
+    }
+    startTransition(() => {
+      showParams(next);
+      setAddress(next, { replace: true });
+    });
   }
 
   const items = swapped ? undefined : result?.key === key ? result.items : undefined;

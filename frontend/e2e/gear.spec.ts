@@ -139,6 +139,25 @@ test("ignores a store the shop does not have", async ({ page }) => {
   await expect(page.getByRole("status")).toHaveText("4 xe");
 });
 
+test("keeps every filter when they are chosen faster than the page draws", async ({ page, isMobile }) => {
+  await page.goto("/riding-gear");
+  if (isMobile) await page.getByRole("button", { name: /^Bộ lọc/ }).click();
+  const filters = isMobile ? page.getByRole("dialog", { name: "Bộ lọc" }) : page.locator(".list-filters-wide");
+  await expect(filters.getByRole("button", { name: "Hà Nội" })).toBeVisible();
+  await expect(filters.getByRole("button", { name: "L", exact: true })).toBeVisible();
+  // One task for all three clicks: React cannot draw in between.
+  await filters.evaluate((root) => {
+    for (const name of ["L", "Hà Nội"]) [...root.querySelectorAll("button")].find((button) => button.textContent === name)!.click();
+    root.querySelector<HTMLInputElement>("input[type=checkbox]")!.click();
+  });
+  await expect(filters.getByRole("checkbox")).toBeChecked();
+  await expect(page).toHaveURL((url) => url.searchParams.get("size") === "L" && url.searchParams.get("store") === "hanoi" && url.searchParams.get("in_stock") === "true");
+  const from = filters.getByRole("textbox", { name: "Giá từ (VND)" });
+  await from.pressSequentially("1234567");
+  await expect(from).toHaveValue("1234567");
+  await expect(page).toHaveURL(/size=L.*min_price_vnd=1234567/);
+});
+
 test("shows every type name whole on a very wide screen", async ({ page, isMobile }) => {
   test.skip(isMobile, "Only a desktop is this wide");
   await page.setViewportSize({ width: 1920, height: 1000 });
