@@ -8,7 +8,7 @@ import test_checkout
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from httpx import Response as HTTPResponse
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 from test_checkout import (
     add_code,
@@ -1150,29 +1150,40 @@ def test_cash_refund_is_admin_only_partial_and_paid_once(
     assert on_hand(sku) == [(1, 0), (1, 0)]
 
 
-def cash_selection(body: dict[str, str | int], store: int) -> dict[str, object]:
-    return {
-        "checkout_id": body["checkout_id"],
-        "revision": body["revision"],
-        "locale": "vi",
-        "pickup_store_id": store,
-        "pickup_slot_id": pickup_slot(store),
-        "payment_method": "cash_pickup",
-    }
+both_methods = pytest.mark.parametrize(
+    ("checkout_data", "method"),
+    [("bike", "cash_pickup"), ("accessory", "cash_delivery")],
+    indirect=["checkout_data"],
+)
 
 
+def cash_destination(method: str, sku: str, store: int) -> dict[str, int | str]:
+    if method == "cash_pickup":
+        return {"pickup_store_id": store, "pickup_slot_id": pickup_slot(store)}
+    set_price(sku, 200_000)
+    delivery_zone(sku, store)
+    return {"delivery_locality": sku, "delivery_address": "Test address"}
+
+
+@both_methods
 def test_cash_needs_a_signed_in_customer_with_a_verified_email(
     checkout_data: tuple[TestClient, str, list[int]],
     monkeypatch: pytest.MonkeyPatch,
+    method: str,
 ) -> None:
     buyer, sku, stores = checkout_data
     monkeypatch.setenv("TORI_CASH_ENABLED", "1")
     store = stores[0]
-    card = pay_request(
-        buyer, sku, 1, pickup_store_id=store, pickup_slot_id=pickup_slot(store)
-    )
-    selection = cash_selection(card, store)
-    order: dict[str, object] = {**card, "payment_method": "cash_pickup"}
+    destination = cash_destination(method, sku, store)
+    card = pay_request(buyer, sku, 1, **destination)
+    selection = {
+        "checkout_id": card["checkout_id"],
+        "revision": card["revision"],
+        "locale": "vi",
+        "payment_method": method,
+        **destination,
+    }
+    order: dict[str, object] = {**card, "payment_method": method}
     steps = (
         ("/api/quotes/preview", selection),
         ("/api/quotes", selection),
@@ -1235,22 +1246,18 @@ def test_cash_needs_a_signed_in_customer_with_a_verified_email(
     assert on_hand(sku) == [(1, 0), (1, 0)]
 
 
+@both_methods
 def test_verification_is_checked_again_when_ordering(
     checkout_data: tuple[TestClient, str, list[int]],
     monkeypatch: pytest.MonkeyPatch,
+    method: str,
 ) -> None:
     buyer, sku, stores = checkout_data
     monkeypatch.setenv("TORI_CASH_ENABLED", "1")
     email = sign_in(buyer)
-    body = pay_request(
-        buyer,
-        sku,
-        1,
-        pickup_store_id=stores[0],
-        pickup_slot_id=pickup_slot(stores[0]),
-        payment_method="cash_pickup",
-    )
-    body["payment_method"] = "cash_pickup"
+    destination = cash_destination(method, sku, stores[0])
+    body = pay_request(buyer, sku, 1, **destination, payment_method=method)
+    body["payment_method"] = method
     for verified, status in ((False, 403), (True, 201)):
         with Session(database_engine()) as db, db.begin():
             user = db.scalar(select(User).where(User.email == email))
@@ -1258,6 +1265,54 @@ def test_verification_is_checked_again_when_ordering(
             user.email_verified_at = database_time(db) if verified else None
         ordered = buyer.post("/api/orders", headers=cash_headers("again"), json=body)
         assert ordered.status_code == status, ordered.text
+
+
+@pytest.mark.parametrize("checkout_data", ["accessory"], indirect=True)
+@pytest.mark.parametrize(
+    "model", [DeliveryLocality, DeliveryCoverage, ShippingWeightBand]
+)
+@pytest.mark.parametrize("method", [None, "cash_delivery"])
+def test_switched_off_delivery_stops_cash_like_card(
+    checkout_data: tuple[TestClient, str, list[int]],
+    monkeypatch: pytest.MonkeyPatch,
+    model: type[DeliveryLocality | DeliveryCoverage | ShippingWeightBand],
+    method: str | None,
+) -> None:
+    buyer, sku, stores = checkout_data
+    monkeypatch.setenv("TORI_CASH_ENABLED", "1")
+    sign_in(buyer)
+    destination = cash_destination("cash_delivery", sku, stores[0])
+    choice = {"payment_method": method} if method else {}
+    body = {**pay_request(buyer, sku, 1, **destination, **choice), **choice}
+    key = (
+        DeliveryLocality.code
+        if model is DeliveryLocality
+        else DeliveryCoverage.locality
+        if model is DeliveryCoverage
+        else ShippingWeightBand.locality
+    )
+    with Session(database_engine()) as db, db.begin():
+        db.execute(update(model).where(key == sku).values(active=False))
+    ordered = buyer.post("/api/orders", headers=cash_headers("off"), json=body)
+    assert ordered.status_code == 409, ordered.text
+    quoted = buyer.post(
+        "/api/quotes",
+        headers=headers,
+        json={
+            "checkout_id": body["checkout_id"],
+            "revision": body["revision"],
+            "locale": "vi",
+            **destination,
+            **choice,
+        },
+    )
+    assert quoted.status_code == 409, quoted.text
+    assert quoted.json()["detail"]["code"] == (
+        "delivery_weight_unserved"
+        if model is ShippingWeightBand
+        else "delivery_unserved"
+    )
+    assert on_hand(sku) == [(1, 0), (1, 0)]
 
 
 def test_one_failing_expiry_does_not_block_later_orders(

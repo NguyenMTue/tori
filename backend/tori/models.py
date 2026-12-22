@@ -407,6 +407,10 @@ class Quote(Base):
 class DeliveryLocality(Base):
     __tablename__ = "delivery_localities"
     code: Mapped[str] = mapped_column(Text, primary_key=True)
+    name_vi: Mapped[str | None] = mapped_column(Text)
+    name_en: Mapped[str | None] = mapped_column(Text)
+    active: Mapped[bool] = mapped_column(server_default=text("true"))
+    revision: Mapped[int] = mapped_column(server_default="1")
 
 
 class DeliveryCoverage(Base):
@@ -646,6 +650,20 @@ class MailProofToken(Base):
     proof_id: Mapped[UUID] = mapped_column(
         ForeignKey("mail_proofs.id", ondelete="CASCADE"), index=True
     )
+
+
+class SocialSignupProof(Base):
+    __tablename__ = "social_signup_proofs"
+    __table_args__ = (
+        Index("ix_social_signup_proofs_provider_subject", "provider", "subject"),
+    )
+
+    proof_id: Mapped[UUID] = mapped_column(
+        ForeignKey("mail_proofs.id", ondelete="CASCADE"), primary_key=True
+    )
+    provider: Mapped[str] = mapped_column(Text)
+    subject: Mapped[str] = mapped_column(Text)
+    browser_token_hash: Mapped[bytes]
 
 
 class OrderAccessGrant(Base):
@@ -957,6 +975,7 @@ class ShippingWeightBand(Base):
     max_weight_grams: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     fee_vnd: Mapped[int] = mapped_column(BigInteger)
     revision: Mapped[int] = mapped_column(server_default="1")
+    active: Mapped[bool] = mapped_column(server_default=text("true"))
 
 
 class HardwareFitEvidence(Base):

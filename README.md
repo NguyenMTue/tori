@@ -11,11 +11,13 @@ set -a
 . ./.env
 set +a
 (cd backend && uv run --locked alembic upgrade head)
-(cd backend && uv run --locked uvicorn tori.main:app --reload)
+(cd backend && uv run --locked uvicorn tori.main:app --reload --no-access-log)
 ```
 
 In another terminal, run `cd frontend && pnpm install --frozen-lockfile && pnpm dev`.
 Vite proxies `/api` to FastAPI. The health endpoint is `/api/health`.
+Keep Uvicorn access logging off and omit OAuth callback query strings from
+reverse-proxy access logs. They can contain authorization codes and state.
 
 Run backend checks from `backend/` with `uv run --locked ruff check .`,
 `uv run --locked ruff format --check .`, `uv run --locked mypy tori tests migrations`
@@ -25,6 +27,17 @@ build from `frontend/` with `pnpm build`.
 Run the database-backed tests only against a disposable migrated database by
 setting `TORI_TEST_DATABASE_URL` and running `uv run --locked pytest` in
 `backend/`. Google and Facebook sign-in tests inject local fake providers.
+
+To send outbox email to a Mailtrap sandbox, export `MAILTRAP_API_TOKEN`,
+`MAILTRAP_SANDBOX_ID`, `DATABASE_URL`, and the public `APP_ORIGIN`, then run
+`uv run --locked python -m tori.account_mail` in `backend/`. The worker stops on
+SIGINT or SIGTERM. Permanent rejections and exhausted retries appear as `failed`
+in `outbox_jobs`. A 429 does not count as an attempt: the worker waits for
+`Retry-After`, or backs off up to five minutes, until the link in the mail expires
+or, for order mail, for 24 hours. A 401 or 403 means the token or sandbox ID is
+wrong: the mail stays pending and the worker exits with status 1. Database errors
+are logged and waited out. Delivery is at-least-once: an accepted send with a lost
+response or interrupted acknowledgment can be retried.
 
 To load the source-backed catalogue with simulated store inventory locally, run
 `uv run --locked python -m tori.demo` in `backend/` with `DATABASE_URL` exported.
@@ -38,6 +51,13 @@ checkout read the same PostgreSQL rates and keep using the last stored rate
 during an outage. The storefront shows the rate date and displays USD as
 unavailable before the first successful refresh. The theme and language
 settings persist in the browser.
+
+## Social sign-in
+
+Enable Google sign-in with `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, or
+Facebook with `FACEBOOK_APP_ID` and `FACEBOOK_APP_SECRET`. Register the exact
+callback at `<APP_ORIGIN>/api/auth/<provider>/callback`. Facebook and Google
+accounts without provider-proved email need a confirmation email before sign-up.
 
 ## Stripe test payments
 
@@ -125,9 +145,9 @@ the same PostgreSQL instance without replacing the live database. Verify the
 restore before deliberately switching the app to it; a failed restore can
 leave an empty database with the requested name.
 
-The API runs the exchange-rate task by default. Mail has no runnable delivery
-worker yet. This stack does not start the payment worker or set the Stripe keys,
-so it does not activate either integration.
+The API runs the exchange-rate task by default. This stack does not start the
+mail or payment worker and does not set the Stripe keys. Social sign-up that
+requires an email confirmation needs a separately running mail worker.
 
 ## Withdrawn workshop fits
 
