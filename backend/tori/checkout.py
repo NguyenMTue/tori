@@ -255,7 +255,9 @@ def lock_guest(request: Request, db: Database) -> GuestSession | None:
     )
 
 
-def issue_guest(response: Response, db: Database) -> GuestSession:
+def issue_guest(
+    response: Response, db: Database, *, request: Request | None = None
+) -> GuestSession:
     guest_token = secrets.token_urlsafe(32)
     guest = GuestSession(
         token_hash=token_hash(guest_token),
@@ -271,6 +273,8 @@ def issue_guest(response: Response, db: Database) -> GuestSession:
         httponly=True,
         samesite="lax",
     )
+    if request is not None:
+        request.cookies[guest_cookie] = guest_token
     return guest
 
 

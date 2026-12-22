@@ -122,7 +122,7 @@ class Card(Input):
     name: str
     poster_path: str | None
     from_price_vnd: int | None
-    available: int
+    available: int | None
     specs: dict[str, JsonValue] | None = None
 
     def facts(self) -> dict[str, JsonValue]:
