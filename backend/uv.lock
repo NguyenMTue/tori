@@ -1132,6 +1132,7 @@ source = { virtual = "." }
 dependencies = [
     { name = "alembic" },
     { name = "fastapi" },
+    { name = "httpx" },
     { name = "psycopg", extra = ["binary"] },
     { name = "pwdlib", extra = ["argon2"] },
     { name = "pyjwt", extra = ["crypto"] },
@@ -1141,7 +1142,6 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
-    { name = "httpx" },
     { name = "mypy" },
     { name = "pytest" },
     { name = "ruff" },
@@ -1151,6 +1151,7 @@ dev = [
 requires-dist = [
     { name = "alembic", specifier = "==1.20.1" },
     { name = "fastapi", specifier = "==0.168.4" },
+    { name = "httpx", specifier = "==0.29.0" },
     { name = "psycopg", extras = ["binary"], specifier = "==3.3.10" },
     { name = "pwdlib", extras = ["argon2"], specifier = "==0.4.2" },
     { name = "pyjwt", extras = ["crypto"], specifier = "==2.15.1" },
@@ -1160,7 +1161,6 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "httpx", specifier = "==0.29.0" },
     { name = "mypy", specifier = "==2.5.0" },
     { name = "pytest", specifier = "==9.2.0" },
     { name = "ruff", specifier = "==0.17.8" },
