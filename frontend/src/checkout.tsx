@@ -29,6 +29,7 @@ interface PayResult { order_id: string; state: string }
 
 const messages = {
   vi: {
+    linkedBikeUnavailable: "Xe đạp liên kết không còn khả dụng. Hãy xóa phụ tùng liên kết đó khỏi giỏ hàng rồi thử lại.",
     checkout: "Thanh toán", steps: ["Liên hệ", "Nhận hàng", "Kiểm tra đơn"], cart: "Quay lại giỏ hàng", back: "Quay lại", next: "Tiếp tục", review: "Kiểm tra đơn", empty: "Giỏ hàng đang trống.",
     goodsOnly: "Mã giảm giá chỉ áp dụng cho sản phẩm, không áp dụng cho dịch vụ xưởng.", remainder: "Số tiền hoàn lại nếu vắng hẹn", minutes: (value: number) => `${value} phút`,
     workshopTerms: "Bạn có thể tự đổi lịch đến 24 giờ trước giờ hẹn; sau đó hãy nhờ xưởng hỗ trợ. Hủy trước giờ hẹn được hoàn toàn bộ tiền dịch vụ. Phí vắng hẹn là 30% số tiền dịch vụ đã trả và chỉ áp dụng khi nhân viên ghi nhận lý do từ 15 phút sau giờ hẹn.",
@@ -40,6 +41,7 @@ const messages = {
     discount: "Giảm giá", fee: "Phí giao hàng", total: "Tổng thanh toán", expiry: "Báo giá có hiệu lực đến", reserved: "Hàng và lịch được giữ trong 30 phút khi bắt đầu thanh toán. Nếu xác nhận đến muộn, đơn chỉ được giữ khi vẫn còn hàng và chỗ; nếu không, khoản thanh toán được hoàn lại toàn bộ.", pay: "Tiếp tục thanh toán bằng thẻ", free: "Đặt đơn không cần thanh toán", errors: "Hãy kiểm tra lại các thông tin đã nhập.", consent: "Tôi đã đọc và đồng ý với điều kiện trả hàng đối với phụ kiện đã lắp.", noShow: "Phí vắng hẹn", promised: "Dự kiến giao", workshopOnly: "Đơn này chỉ gồm dịch vụ xưởng.", kept: "Đơn hàng đã được xác nhận", pending: "Đơn hàng đang chờ xác nhận", reference: "Mã đơn hàng", unresolved: "Chưa xác nhận đã thanh toán. Không thanh toán lại cho cùng đơn hàng.",
   },
   en: {
+    linkedBikeUnavailable: "The linked bike is no longer available. Remove the linked part from your cart and try again.",
     checkout: "Checkout", steps: ["Contact", "Fulfilment", "Review"], cart: "Back to cart", back: "Back", next: "Continue", review: "Review order", empty: "Your cart is empty.",
     goodsOnly: "Discount codes apply to goods only, not workshop services.", remainder: "No-show refund", minutes: (value: number) => `${value} min`,
     workshopTerms: "Move your booking online up to 24 hours before it starts. After that, ask the shop. Cancel before the start for a full service refund. The 30% no-show fee applies only if staff record a reason at least 15 minutes after the scheduled start.",
@@ -83,7 +85,7 @@ function CheckoutForm({ locale, cardReady }: { locale: Locale; cardReady: boolea
   const [consent, setConsent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
-  const [error, setError] = useState<keyof Pick<typeof messages.en, "error" | "changed" | "unavailable" | "rate" | "deliveryError" | "discountError" | "cardUnavailable" | "errors">>();
+  const [error, setError] = useState<keyof Pick<typeof messages.en, "error" | "changed" | "unavailable" | "linkedBikeUnavailable" | "rate" | "deliveryError" | "discountError" | "cardUnavailable" | "errors">>();
   const requestKey = useRef<string | undefined>(undefined);
   const pending = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -137,7 +139,8 @@ function CheckoutForm({ locale, cardReady }: { locale: Locale; cardReady: boolea
     } else if (code === "payment_unavailable") {
       requestKey.current = undefined;
       setError("cardUnavailable");
-    } else if (code.includes("rate")) setError("rate");
+    } else if (code === "bike_not_found" || code === "bike_unavailable") setError("linkedBikeUnavailable");
+    else if (code.includes("rate")) setError("rate");
     else if (code.includes("shipping") || code.includes("delivery") || code.includes("weight")) setError("deliveryError");
     else if (code.includes("discount")) setError("discountError");
     else if (caught.status === 409) setError("unavailable");

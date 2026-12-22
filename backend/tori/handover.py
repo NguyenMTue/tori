@@ -34,6 +34,7 @@ from tori.models import (
     Booking,
     BookingUnit,
     CartLine,
+    Checkout,
     FitNotice,
     HandoverEvent,
     Inventory,
@@ -163,6 +164,16 @@ class DeskBike(BaseModel):
     last_event_id: int
 
 
+def lock_handover_orders(db: Session, order_ids: set[UUID]) -> None:
+    db.scalars(
+        select(Order)
+        .where(Order.id.in_(order_ids))
+        .order_by(Order.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).all()
+
+
 def last_event_id(db: Session, target: UUID) -> int:
     return (
         db.scalar(
@@ -204,7 +215,13 @@ def append(
 ) -> dict[str, int]:
     with db.begin():
         actor = staff_user(request, db)
-        order = staff_order(db, order_id)
+        checkout_id = db.scalar(select(Order.checkout_id).where(Order.id == order_id))
+        if checkout_id is None:
+            raise HTTPException(404, detail={"code": "order_not_found"})
+        db.get(Checkout, checkout_id, with_for_update=True)
+        order = db.get(Order, order_id)
+        if order is None:
+            raise HTTPException(404, detail={"code": "order_not_found"})
         rows = {
             u.id: (u, l)
             for u, l in db.execute(
@@ -226,14 +243,18 @@ def append(
         if target is not None:
             if data.kind != "installed" or target != data.bike_unit_id:
                 raise missing()
-            bike_order, bike, host = linked_bike(
-                db, order, data.bike_unit_id, lock=True
-            )
+            bike_order, _, _ = linked_bike(db, order, target, lock=False)
+            lock_handover_orders(db, {order_id, bike_order.id})
+            bike_order, bike, host = linked_bike(db, order, target, lock=True)
         elif data.bike_unit_id in rows:
+            order = staff_order(db, order_id)
             bike, host = rows[data.bike_unit_id]
             bike_order = order
+            db.refresh(bike)
         else:
             raise missing()
+        db.refresh(unit)
+        require_accepted(order)
         if host.size is None or handover_store(bike) != store:
             raise missing()
         if not available(db, order, unit) or not available(db, bike_order, bike):
