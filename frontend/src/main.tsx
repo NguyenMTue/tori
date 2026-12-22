@@ -20,7 +20,7 @@ import { SiteFooter } from "./site-footer";
 import { Workshop, WorkshopBooking } from "./workshop";
 import { ShopMenu, entries, gearEntries } from "./shop-menu";
 import { GearCatalogue, GearPage } from "./gear";
-import { AddToCart, CartPage, CartProvider, CartTray } from "./cart";
+import { AddToCart, PickupOnly, CartPage, CartProvider, CartTray } from "./cart";
 import { CheckoutPage } from "./checkout";
 import { cardConfirmation } from "./card-confirmation";
 import { CustomerOrder } from "./customer-order";
@@ -199,6 +199,7 @@ function BikePage({ locale, currency }: Display) {
             </Button>)}</div>
           </fieldset>
           <p role="status">{copy.stock(variant.available)}</p>
+          {variant.pickup_only && <PickupOnly locale={locale} />}
           {variant.purchasable && <AddToCart key={variant.sku} sku={variant.sku} locale={locale} />}
           <Link to={`/stores?${new URLSearchParams({ sku: variant.sku })}`}>{vi ? "Xem tồn kho theo cửa hàng" : "Check stock by store"}</Link>
         </>}

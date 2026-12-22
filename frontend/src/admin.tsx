@@ -8,6 +8,7 @@ import { SiteFooter } from "./site-footer";
 import { DeliveryAreas } from "./delivery-areas";
 import { DeliveryFees } from "./delivery-fees";
 import type { Locale } from "./api";
+import { clearDraft } from "./checkout-draft";
 import { StaffOrder, StaffOrders } from "./staff-orders";
 import { ReviewDesk } from "./reviews";
 import { StaffCalendar, StaffRevenue, StaffStock, StaffUsers } from "./staff-operations";
@@ -255,6 +256,7 @@ export function Admin({ locale, dark, setDark }: { locale: Locale; dark: boolean
     setError(false);
     try {
       await request("/logout", { method: "POST" });
+      clearDraft();
       setProfile(null);
     } catch {
       setError(true);

@@ -28,8 +28,10 @@ test("switching accounts refreshes equal-revision carts before adding", async ({
   await expect(page.getByRole("link", { name: "Fizik Kudo MIPS" })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("button", { name: "Cart (2)", exact: true })).toBeVisible();
+  await page.evaluate(() => sessionStorage.setItem("tori-checkout", "{}"));
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(page.getByRole("button", { name: "Cart (0)", exact: true })).toBeVisible();
+  expect(await page.evaluate(() => sessionStorage.getItem("tori-checkout"))).toBeNull();
   await page.getByLabel("Email address").fill("test@example.test");
   await page.getByLabel("Password", { exact: true }).fill("password");
   await page.getByRole("button", { name: "Sign in" }).click();

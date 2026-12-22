@@ -9,7 +9,7 @@ import { NativeSelect, NativeSelectOption } from "./components/ui/native-select"
 import { cataloguePhotos, CataloguePhotoNotice, Poster, Viewer } from "./media";
 import { gearEntries } from "./shop-menu";
 import { ProductQuestions } from "./assistant";
-import { AddToCart } from "./cart";
+import { AddToCart, PickupOnly } from "./cart";
 import { RateCredit } from "./rate-credit";
 
 const sections = {
@@ -150,6 +150,7 @@ export function GearPage({ locale, currency }: Display) {
           </fieldset>}
           {product.variants.length === 1 && !!Object.keys(variant.options).length && <p>{Object.values(variant.options).join(" · ")}</p>}
           <p role="status">{variant.available > 0 ? text.stock(variant.available) : text.soldOut}</p>
+          {variant.pickup_only && <PickupOnly locale={locale} />}
           {variant.purchasable && <AddToCart key={variant.sku} sku={variant.sku} locale={locale} loose />}
         </> : <p role="status">{text.noVariants}</p>}
       </div>

@@ -51,6 +51,7 @@ export interface BikeDetail {
     purchasable: boolean;
     price_usd_minor: number | null;
     available: number;
+    pickup_only: boolean;
   }[];
 }
 
@@ -103,6 +104,8 @@ export interface CartLine {
   quantity: number;
   unit_vnd: number | null;
   unit_usd_minor: number | null;
+  /** Null when no usable weight is recorded: the item can only be picked up. */
+  weight_grams: number | null;
   includes_bike: boolean;
   stock: { store_id: number; available: number }[];
 }
@@ -116,7 +119,7 @@ export interface Cart {
 }
 
 export class ShopApiError extends Error {
-  constructor(readonly status: number, readonly code?: string, readonly order?: { id: string; state: string }) {
+  constructor(readonly status: number, readonly code?: string, readonly order?: { id: string; state: string }, readonly sku?: string, readonly fields: string[] = []) {
     super(code ?? `HTTP ${status}`);
   }
 }
@@ -132,7 +135,9 @@ export async function shopRequest<T>(path: string, method = "GET", body?: unknow
     const error = await response.json().catch(() => null);
     const detail = error?.detail;
     throw new ShopApiError(response.status, typeof detail?.code === "string" ? detail.code : undefined,
-      typeof detail?.order_id === "string" && typeof detail?.state === "string" ? { id: detail.order_id, state: detail.state } : undefined);
+      typeof detail?.order_id === "string" && typeof detail?.state === "string" ? { id: detail.order_id, state: detail.state } : undefined,
+      typeof detail?.sku === "string" ? detail.sku : undefined,
+      Array.isArray(detail) ? detail.map((item) => String(item?.loc?.[1])) : []);
   }
   return response.json() as Promise<T>;
 }

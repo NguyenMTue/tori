@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { Link } from "react-router";
 import { ShoppingBag } from "lucide-react";
 import { changeCartLine, formatPrice, getCart, removeCartService, ShopApiError } from "./api";
-import type { Cart, Currency, Locale } from "./api";
+import type { Cart, CartLine, Currency, Locale } from "./api";
 import { RateCredit } from "./rate-credit";
 import { Button } from "./components/ui/button";
 import { Sheet, SheetClose, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle, SheetTrigger } from "./components/ui/sheet";
@@ -104,6 +104,31 @@ export function useCart() {
   return state;
 }
 
+const lineName = (line: CartLine, locale: Locale) => (locale === "vi" ? line.name_vi : line.name_en) ?? line.sku;
+const inStock = (line: CartLine) => line.stock.reduce((total, store) => total + store.available, 0);
+
+/** One sentence for each line that cannot be bought as it is now. */
+export function cartProblems(cart: Cart, locale: Locale) {
+  const vi = locale === "vi";
+  return cart.lines.flatMap((line) => {
+    const name = lineName(line, locale);
+    const available = inStock(line);
+    if (available === 0) return vi ? `${name} đã hết hàng.` : `${name} is sold out.`;
+    if (available < line.quantity) return vi ? `${name} chỉ còn ${available}, trong giỏ có ${line.quantity}.` : `Only ${available} of ${name} left; your cart has ${line.quantity}.`;
+    if (line.unit_vnd === null) return vi ? `${name} chưa có giá xác minh.` : `${name} has no verified price.`;
+    return [];
+  });
+}
+
+/** Said wherever an item without a usable weight is shown, before the customer picks a delivery method. */
+export function PickupOnly({ locale, names }: { locale: Locale; names?: string[] }) {
+  const vi = locale === "vi";
+  return <p><strong>{vi ? "Chỉ nhận tại cửa hàng" : "Store pickup only"}{names && `: ${names.join(", ")}`}.</strong>{" "}
+    {vi ? "Chưa có cân nặng chính thức để tính phí giao hàng." : "There is no official weight to work out a delivery fee."}</p>;
+}
+
+export const pickupOnlyNames = (cart: Cart, locale: Locale) => cart.lines.filter((line) => line.weight_grams === null).map((line) => lineName(line, locale));
+
 export function AddToCart({ sku, locale, loose = false }: { sku: string; locale: Locale; loose?: boolean }) {
   const { busy, run, notice } = useCart();
   const [result, setResult] = useState<"added" | "failed">();
@@ -133,11 +158,11 @@ function CartContents({ locale, currency, onNavigate }: Display & { onNavigate?:
     {cart && !cart.lines.length && !cart.services.length && <p>{text.empty}</p>}
     {!!cart?.lines.length && <ul className="cart-lines" aria-label={text.title}>
       {cart.lines.map((line) => {
-        const name = (vi ? line.name_vi : line.name_en) ?? line.sku;
+        const name = lineName(line, locale);
         const path = line.product_slug ? `/${line.includes_bike ? "bikes" : "gear"}/${encodeURIComponent(line.product_slug)}` : null;
         const options = Object.values(line.options).filter(Boolean).join(" · ");
         const price = currency === "VND" ? line.unit_vnd : line.unit_usd_minor;
-        const available = line.stock.reduce((total, store) => total + store.available, 0);
+        const available = inStock(line);
         const setQuantity = (quantity: number) => void run(() => changeCartLine(cart.checkout_id, cart.revision, line.sku, quantity));
         return <li className="card" key={line.sku}>
           <h2>{path ? <Link to={path} onClick={onNavigate}>{name}</Link> : name}</h2>
@@ -145,6 +170,7 @@ function CartContents({ locale, currency, onNavigate }: Display & { onNavigate?:
           <small>{line.sku}</small>
           <p>{price === null ? (line.unit_vnd === null ? text.priceUnknown : text.currencyUnknown) : `${formatPrice(price, locale, currency)} · ${text.perUnit}`}</p>
           <small>{available < line.quantity ? text.noStock : text.stock(available)}</small>
+          {line.weight_grams === null && <PickupOnly locale={locale} />}
           <div className="toolbar">
             <Button variant="outline" disabled={busy || !!line.bike_unit_id || line.quantity <= 1} aria-label={`${text.decrease}: ${name}`} onClick={() => setQuantity(line.quantity - 1)}>−</Button>
             <span><span className="sr-only">{text.quantity}: </span>{line.quantity}</span>
@@ -193,10 +219,13 @@ export function CartPage({ locale, currency }: Display) {
   const { cart, busy, refresh } = useCart();
   const text = messages[locale];
   useEffect(() => { void refresh(); }, [refresh]);
+  const problems = cart ? cartProblems(cart, locale) : [];
   return <section className="cart-page">
     <h1>{text.title}</h1>
     <p>{text.noHold}</p>
     <CartContents locale={locale} currency={currency} />
-    {!busy && cart && (cart.lines.length > 0 || cart.services.length > 0) && <p><Link to="/checkout">{locale === "vi" ? "Tiếp tục thanh toán" : "Continue to checkout"}</Link></p>}
+    {!busy && cart && (cart.lines.length > 0 || cart.services.length > 0) && (problems.length
+      ? <p role="status">{problems.join(" ")} {locale === "vi" ? "Hãy giảm số lượng hoặc xóa món đó để thanh toán." : "Reduce the quantity or remove the item to check out."}</p>
+      : <p><Link to="/checkout">{locale === "vi" ? "Tiếp tục thanh toán" : "Continue to checkout"}</Link></p>)}
   </section>;
 }
