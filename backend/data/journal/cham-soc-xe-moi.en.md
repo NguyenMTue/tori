@@ -24,7 +24,7 @@ Giant's manual says dealers typically suggest a first checkup at 30 days. Anothe
 
 Do not wait for that point if the brakes are weak, gears slip, a wheel wobbles, you see a crack or hear a new noise. Stop riding and have the bike checked.
 
-Under [Workshop](/workshop) you can book a quick check, or a free repair assessment if you are not sure what the bike needs. Tools and spares are under [Parts & tools](/gear/parts-tools).
+Under [Workshop](/workshop) you can book a quick check, or a free repair assessment if you are not sure what the bike needs. Tools and spares are under [Parts & tools](/parts-tools).
 
 ## Sources
 

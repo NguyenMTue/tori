@@ -30,7 +30,7 @@ Thay mũ sau khi đã va chạm, kể cả khi nhìn bên ngoài vẫn lành, v�
 
 Luật Trật tự, an toàn giao thông đường bộ quy định người điều khiển và người được chở trên xe đạp máy phải đội mũ bảo hiểm theo đúng quy chuẩn kỹ thuật quốc gia và cài quai đúng cách. Quy định này nói về xe đạp máy. Với xe đạp thường, chúng tôi vẫn khuyên bạn đội mũ trong mỗi chuyến đi.
 
-Bạn có thể xem [Giant Relay MIPS](/gear/giant-relay-mips) hoặc các món khác trong mục [Đồ đi xe](/gear/riding-gear). Hãy đo đầu trước khi chọn.
+Bạn có thể xem [Giant Relay MIPS](/gear/giant-relay-mips) hoặc các món khác trong mục [Đồ đi xe](/riding-gear). Hãy đo đầu trước khi chọn.
 
 ## Nguồn tham khảo
 

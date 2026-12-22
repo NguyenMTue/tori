@@ -30,7 +30,7 @@ Replace a helmet after a crash, even if it looks fine, because damage is not alw
 
 The Law on Road Traffic Order and Safety requires riders and passengers of motorised bicycles (xe đạp máy) to wear a helmet that meets the national technical regulation, with the strap properly fastened. That rule is about motorised bicycles. On an ordinary bicycle we still advise wearing a helmet on every ride.
 
-See the [Giant Relay MIPS](/gear/giant-relay-mips) or other items under [Riding gear](/gear/riding-gear). Measure your head before you choose.
+See the [Giant Relay MIPS](/gear/giant-relay-mips) or other items under [Riding gear](/riding-gear). Measure your head before you choose.
 
 ## Sources
 

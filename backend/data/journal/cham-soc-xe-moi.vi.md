@@ -24,7 +24,7 @@ Theo sổ tay của Giant, cửa hàng thường đề nghị kiểm tra lần �
 
 Đừng đợi đến mốc đó nếu phanh yếu, sang số trượt, bánh đảo, khung có vết nứt hay có tiếng lạ. Dừng đạp và mang xe đi kiểm tra.
 
-Tại mục [Xưởng](/workshop), bạn có thể đặt lịch kiểm tra nhanh, hoặc buổi đánh giá sửa chữa miễn phí nếu chưa rõ xe cần làm gì. Dụng cụ và phụ tùng nằm ở mục [Phụ tùng & dụng cụ](/gear/parts-tools).
+Tại mục [Xưởng](/workshop), bạn có thể đặt lịch kiểm tra nhanh, hoặc buổi đánh giá sửa chữa miễn phí nếu chưa rõ xe cần làm gì. Dụng cụ và phụ tùng nằm ở mục [Phụ tùng & dụng cụ](/parts-tools).
 
 ## Nguồn tham khảo
 
