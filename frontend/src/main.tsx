@@ -14,34 +14,41 @@ import { firstVariant, ProductFacts, ProductStage } from "./product-stage";
 import { sizeName, sortSizes } from "./variant-choices";
 import { WheelTop } from "./wheel-top";
 import { FitFinder } from "./fit";
-import { Admin } from "./admin";
-import { Account } from "./account";
 import { Assistant, ProductQuestions } from "./assistant";
-import { Support } from "./support";
 import { ProductReviews } from "./reviews";
 import { Bikes, PartViewer } from "./handover";
 import { ChatButton } from "./bird-controls";
 import { BrandLink } from "./bird-mark";
 import { SiteFooter } from "./site-footer";
-import { Workshop, WorkshopBooking } from "./workshop";
+import { lazyPage, PageBoundary } from "./lazy-page";
 import { ShopMenu, entries, gearEntries } from "./shop-menu";
 import { GearCatalogue, GearPage } from "./gear";
 import { CartPage, CartProvider, CartTray } from "./cart";
-import { CheckoutPage } from "./checkout";
-import { cardConfirmation } from "./card-confirmation";
-import { CustomerOrder } from "./customer-order";
 import { Stores } from "./stores";
-import { Launch } from "./launch";
 import { useTheme } from "./use-theme";
-import { RideBench } from "./ride-bench";
 import { Home } from "./home";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
 import { NativeSelect, NativeSelectOption } from "./components/ui/native-select";
 import { Sheet, SheetClose, SheetContent, SheetFooter, SheetHeader, SheetTitle, SheetTrigger } from "./components/ui/sheet";
 import { Switch } from "./components/ui/switch";
+// The styles of the lazy pages stay here: tokens.css must come after them.
+import "./staff-desk.css";
+import "./account.css";
+import "./support.css";
+import "./workshop.css";
 import "./tokens.css";
 import "./bench.css";
+
+const Admin = lazyPage(async () => (await import("./admin")).Admin);
+const Account = lazyPage(async () => (await import("./account")).Account);
+const Support = lazyPage(async () => (await import("./support")).Support);
+const Workshop = lazyPage(async () => (await import("./workshop")).Workshop);
+const WorkshopBooking = lazyPage(async () => (await import("./workshop")).WorkshopBooking);
+const CheckoutPage = lazyPage(async () => (await import("./checkout")).CheckoutPage);
+const CustomerOrder = lazyPage(async () => (await import("./customer-order")).CustomerOrder);
+const Launch = lazyPage(async () => (await import("./launch")).Launch);
+const RideBench = lazyPage(async () => (await import("./ride-bench")).RideBench);
 
 const messages = {
   vi: {
@@ -250,7 +257,7 @@ function App() {
     document.documentElement.lang = locale;
     localStorage.setItem("tori-locale", locale);
   }, [locale]);
-  if (admin) return <Admin locale={locale} dark={dark} setDark={setDark} />;
+  if (admin) return <PageBoundary locale={locale} path={pathname}><Admin locale={locale} dark={dark} setDark={setDark} /></PageBoundary>;
 
   return (
     <>
@@ -292,7 +299,7 @@ function App() {
         </div>
       </header>
       <main id="main" tabIndex={-1}>
-        <Routes>
+        <PageBoundary locale={locale} path={pathname}><Routes>
           <Route index element={<Home locale={locale} currency={currency} />} />
           <Route path="/bench" element={<RideBench locale={locale} />} />
           <Route path="/bikes" element={<Catalogue locale={locale} currency={currency} />} />
@@ -307,7 +314,7 @@ function App() {
           {gearEntries.map(([path, name]) => <Route key={path} path={path} element={<GearCatalogue key={path} section={path} title={name[locale]} locale={locale} currency={currency} />} />)}
           <Route path="/gear/:slug" element={<GearPage locale={locale} currency={currency} />} />
           <Route path="/cart" element={<CartPage locale={locale} currency={currency} />} />
-          <Route path="/checkout" element={<CheckoutPage locale={locale} dark={dark} confirmation={cardConfirmation} />} />
+          <Route path="/checkout" element={<CheckoutPage locale={locale} dark={dark} />} />
           <Route path="/orders/:orderId/result" element={<CustomerOrder locale={locale} result />} />
           <Route path="/orders/:orderId" element={<CustomerOrder locale={locale} />} />
           <Route path="/stores" element={<Stores locale={locale} />} />
@@ -315,7 +322,7 @@ function App() {
           <Route path="/me/bikes" element={<Bikes locale={locale} />} />
           <Route path="/orders/:orderId/handover" element={<Bikes locale={locale} />} />
           <Route path="*" element={<h1>{copy.unknown}</h1>} />
-        </Routes>
+        </Routes></PageBoundary>
       </main>
       <SiteFooter locale={locale} />
     </>

@@ -134,7 +134,8 @@ body {
 /* On a page that opens with the wheel, the sky runs up behind the header. */
 #root:has(.product-top, .wheel-top) { background: linear-gradient(var(--sky) 12rem, transparent 0); }
 #root:has(.product-top, .wheel-top) .site-header { --bird-eye: var(--sky); }
-main { width: 100%; max-width: var(--page); margin-inline: auto; flex: 1; }
+/* A full screen high, so that the footer starts below it and does not jump when the page arrives. */
+main { width: 100%; min-height: 100svh; max-width: var(--page); margin-inline: auto; flex: 1; }
 
 nav, .settings, label {
   display: flex;

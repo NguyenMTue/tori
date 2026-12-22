@@ -10,7 +10,7 @@ import { FieldError } from "./components/ui/field";
 import { Input } from "./components/ui/input";
 import { NativeSelect, NativeSelectOption } from "./components/ui/native-select";
 import { PaymentConfirmation } from "./payment-confirmation";
-import type { CardConfirmation } from "./payment-confirmation";
+import { cardConfirmation as confirmation } from "./card-confirmation";
 import { PlacePicker } from "./place-picker";
 import type { Province } from "./place-picker";
 
@@ -94,7 +94,7 @@ function timestamp(value: string, locale: Locale) {
   return new Intl.DateTimeFormat(locale === "vi" ? "vi-VN" : "en-US", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Ho_Chi_Minh" }).format(new Date(value));
 }
 
-export function CheckoutPage({ locale, dark, confirmation }: { locale: Locale; dark: boolean; confirmation?: CardConfirmation }) {
+export function CheckoutPage({ locale, dark }: { locale: Locale; dark: boolean }) {
   const [params] = useSearchParams();
   const orderId = params.get("payment");
   if (orderId) return <PaymentConfirmation key={orderId} orderId={orderId} locale={locale} dark={dark} confirmation={confirmation} />;

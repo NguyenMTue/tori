@@ -10,7 +10,7 @@ import { DeliveryFees } from "./delivery-fees";
 import type { Locale } from "./api";
 import { clearDraft } from "./checkout-draft";
 import { StaffOrder, StaffOrders } from "./staff-orders";
-import { ReviewDesk } from "./reviews";
+import { ReviewDesk } from "./review-desk";
 import { StaffCalendar, StaffRevenue, StaffStock, StaffUsers } from "./staff-operations";
 import { AdminDiscounts } from "./admin-discounts";
 import { request, RequestError, useAdminData } from "./staff-request";

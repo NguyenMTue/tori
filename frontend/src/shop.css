@@ -80,7 +80,6 @@ main:has(> .wheel-top) > :not(.wheel-top), .cart-page > :not(.wheel-top) {
 @media (min-width: 861px) { .cart-checkout > strong { display: none; } }
 
 /* Lists */
-main:has(> .list-filters) { min-height: 100svh; }
 .list-filters { display: grid; gap: .8rem; padding-block: 1.1rem .4rem; }
 .list-filters-wide { display: flex; flex-wrap: wrap; align-items: center; gap: .7rem 1.6rem; }
 .list-filters-phone { display: none; }
