@@ -1,4 +1,5 @@
 import hashlib
+import os
 from collections import Counter
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -65,7 +66,7 @@ from tori.models import (
     WorkshopDay,
 )
 from tori.rates import database_time, local_time
-from tori.stripe_request import session_request
+from tori.stripe_request import session_request, stripe_ready
 from tori.workshop import (
     day_key,
     earliest_pickup,
@@ -517,6 +518,10 @@ def start_order(
     ):
         raise conflict("slot_unavailable", revision=cart.revision)
 
+    if latest.total_minor > 0 and not stripe_ready(
+        os.environ.get("STRIPE_SECRET_KEY", "")
+    ):
+        raise HTTPException(503, detail={"code": "payment_unavailable"})
     order = Order(
         checkout_id=checkout.id,
         quote_id=quote.id,
@@ -852,7 +857,12 @@ def expire_due(
     engine = bind.engine
     with Session(engine) as db:
         query = select(Order.id).where(
-            Order.state == "pending", Order.deadline <= func.clock_timestamp()
+            Order.state == "pending",
+            Order.deadline <= func.clock_timestamp(),
+            # The provider outcome is unknown under review, so keep the stock held.
+            Order.id.not_in(
+                select(Payment.order_id).where(Payment.review_reason.is_not(None))
+            ),
         )
         if checkout_id is not None:
             cart_variants = select(CartLine.variant_id).where(
@@ -901,7 +911,12 @@ def expire_due(
     for order_id in candidates:
         with Session(engine) as db, db.begin():
             order = locked_order(db, order_id)
-            if order is not None and order.state == "pending":
+            payment = db.get(Payment, order_id)
+            if (
+                order is not None
+                and order.state == "pending"
+                and (payment is None or payment.review_reason is None)
+            ):
                 locked = lock_reservations(db, order)
                 if database_time(db) >= order.deadline:
                     release(db, order, locked)

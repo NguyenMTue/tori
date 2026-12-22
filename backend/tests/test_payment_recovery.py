@@ -1,0 +1,641 @@
+import json
+import os
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
+from threading import Barrier
+from typing import Any
+from urllib.parse import parse_qs, urlsplit
+from uuid import UUID, uuid4
+
+import pytest
+import stripe
+import test_checkout
+from fastapi.testclient import TestClient
+from sqlalchemy import func, select, update
+from sqlalchemy.orm import Session
+from test_checkout import (
+    FakeStripe,
+    add_code,
+    headers,
+    make_overdue,
+    pay_request,
+    pickup_slot,
+    staff_login,
+)
+
+from tori.db import database_engine
+from tori.models import (
+    CaptureDecision,
+    EventInbox,
+    Hold,
+    Inventory,
+    Order,
+    OutboxJob,
+    Payment,
+    Refund,
+    RefundAttempt,
+    StockMovement,
+    Variant,
+)
+from tori.orders import decide_capture
+from tori.payments import SessionObservation, payment_tick, run_one
+from tori.rates import database_time
+from tori.refunds import (
+    ChargeSnapshot,
+    ProviderRefund,
+    RefundStatus,
+    refund_tick,
+    submit_refund,
+)
+from tori.stripe_adapter import StripeAdapter
+
+pytestmark = pytest.mark.skipif(
+    "TORI_TEST_DATABASE_URL" not in os.environ,
+    reason="Set TORI_TEST_DATABASE_URL to a migrated disposable PostgreSQL database",
+)
+checkout_data = test_checkout.checkout_data
+full_cap = test_checkout.full_cap
+stripe_fake = test_checkout.stripe_fake
+Data = tuple[TestClient, str, list[int]]
+price = 6_500_125
+
+
+@pytest.fixture(autouse=True)
+def only_this_tests_work(checkout_data: Data) -> None:
+    """Park rows left by other tests; every test shares one database."""
+    with Session(database_engine()) as db, db.begin():
+        later = database_time(db) + timedelta(days=1)
+        db.execute(update(Refund).values(next_attempt_at=later))
+        db.execute(update(OutboxJob).values(next_run_at=later))
+        db.execute(update(EventInbox).values(next_run_at=later))
+        db.execute(update(Payment).values(last_checked_at=later))
+        variant = select(Variant.id).where(Variant.sku == checkout_data[1])
+        db.execute(
+            update(Inventory).where(Inventory.variant_id.in_(variant)).values(on_hand=5)
+        )
+
+
+def card_body(data: Data) -> dict[str, str | int]:
+    client, sku, stores = data
+    slot = pickup_slot(stores[0])
+    return pay_request(client, sku, 1, pickup_store_id=stores[0], pickup_slot_id=slot)
+
+
+def place(data: Data) -> UUID:
+    client, body = data[0], card_body(data)
+    response = client.post(
+        "/api/orders", headers={**headers, "Idempotency-Key": uuid4().hex}, json=body
+    )
+    assert response.status_code == 201, response.text
+    return UUID(response.json()["order_id"])
+
+
+def refund_for(data: Data, *amounts: int, prefix: str = "") -> tuple[str, list[UUID]]:
+    order_id, intent = place(data), f"pi_{uuid4().hex}"
+    ids = [UUID(prefix + uuid4().hex[len(prefix) :]) for _ in amounts]
+    with Session(database_engine()) as db, db.begin():
+        assert decide_capture(db, order_id, intent, price, "VND") == "sale"
+        db.add_all(
+            Refund(
+                id=refund_id,
+                order_id=order_id,
+                intent_id=intent,
+                operation=uuid4().hex,
+                amount_minor=amount,
+            )
+            for refund_id, amount in zip(ids, amounts, strict=True)
+        )
+    return intent, ids
+
+
+def held(order_id: UUID) -> set[str]:
+    with Session(database_engine()) as db:
+        return set(db.scalars(select(Hold.state).where(Hold.order_id == order_id)))
+
+
+def order_and_payment(order_id: UUID) -> tuple[Order, Payment]:
+    with Session(database_engine(), expire_on_commit=False) as db:
+        order, payment = db.get(Order, order_id), db.get(Payment, order_id)
+        assert order is not None and payment is not None
+        return order, payment
+
+
+def due_now(order_id: UUID) -> None:
+    with Session(database_engine()) as db, db.begin():
+        now = database_time(db)
+        db.execute(
+            update(OutboxJob)
+            .where(OutboxJob.order_id == order_id)
+            .values(next_run_at=now)
+        )
+        db.execute(
+            update(Payment)
+            .where(Payment.order_id == order_id)
+            .values(last_checked_at=None)
+        )
+
+
+class RefundProvider:
+    """Idempotent like Stripe: one refund per key, whatever the number of sends."""
+
+    def __init__(self) -> None:
+        self.refunds: dict[str, ProviderRefund] = {}
+        self.sent: list[str] = []
+        self.disputed: set[str] = set()
+        self.status: RefundStatus = "succeeded"
+        self.listed = True
+        self.after_submit: Callable[[], None] = lambda: None
+
+    def check_charge(self, intent_id: str) -> ChargeSnapshot:
+        found = tuple(self.refunds.values()) if self.listed else ()
+        return ChargeSnapshot(
+            intent_id, "VND", price, intent_id in self.disputed, found
+        )
+
+    def submit(self, intent_id: str, amount_minor: int, key: str) -> ProviderRefund:
+        self.sent.append(key)
+        refund = self.refunds.setdefault(
+            key, ProviderRefund(f"re_{uuid4().hex}", key, amount_minor, self.status)
+        )
+        self.after_submit()
+        return refund
+
+
+def refund_state(refund_id: UUID) -> tuple[str, str | None]:
+    with Session(database_engine()) as db:
+        refund = db.get(Refund, refund_id)
+        assert refund is not None
+        return refund.status, refund.review_reason
+
+
+def test_blocked_refunds_do_not_starve_later_ones(checkout_data: Data) -> None:
+    provider, engine = RefundProvider(), database_engine()
+    disputed, stuck = refund_for(checkout_data, *[1] * 10, prefix="00000000")
+    provider.disputed.add(disputed)
+    _, [waiting] = refund_for(checkout_data, 100, prefix="ffffffff")
+    refund_tick(engine, provider, limit=10)
+    refund_tick(engine, provider, limit=10)
+    assert refund_state(waiting) == ("succeeded", None)
+    assert {refund_state(row) for row in stuck} == {("blocked", "dispute_open")}
+
+    # A blocked refund is still rechecked, so a won dispute lets it continue.
+    provider.disputed.clear()
+    provider.refunds.clear()
+    with Session(engine) as db, db.begin():
+        db.execute(
+            update(Refund)
+            .where(Refund.id == stuck[0])
+            .values(next_attempt_at=database_time(db))
+        )
+    refund_tick(engine, provider, limit=10)
+    assert refund_state(stuck[0]) == ("succeeded", None)
+
+
+def test_unknown_refund_outcome_goes_to_review_and_is_never_resent(
+    checkout_data: Data,
+) -> None:
+    client, _, _ = checkout_data
+    provider, engine = RefundProvider(), database_engine()
+    _, [refund_id] = refund_for(checkout_data, price)
+
+    def lose_response() -> None:
+        raise TimeoutError
+
+    provider.after_submit = lose_response
+    provider.listed = False
+    submit_refund(engine, provider, refund_id)
+    with Session(engine) as db, db.begin():
+        attempt = db.scalar(
+            select(RefundAttempt).where(RefundAttempt.refund_id == refund_id)
+        )
+        refund = db.get(Refund, refund_id)
+        assert attempt is not None and attempt.status == "sending"
+        assert refund is not None
+        attempt.first_sent_at -= timedelta(hours=23)
+        order_id = refund.order_id
+    for _ in range(2):
+        submit_refund(engine, provider, refund_id)
+        assert refund_state(refund_id) == ("needs_review", "refund_outcome_unknown")
+    assert len(provider.sent) == 1
+    staff_login(client, None)
+    first = client.get("/api/admin/orders").json()
+    assert str(order_id) in {row["id"] for row in first}
+    detail = client.get(f"/api/admin/orders/{order_id}").json()
+    assert detail["payment_reviews"] == ["refund_outcome_unknown"]
+
+    # Provider evidence settles it without another send.
+    provider.listed = True
+    submit_refund(engine, provider, refund_id)
+    assert refund_state(refund_id) == ("succeeded", None)
+    assert len(provider.sent) == 1
+
+
+def test_pending_full_refund_is_not_counted_twice(checkout_data: Data) -> None:
+    provider, engine = RefundProvider(), database_engine()
+    provider.status = "pending"
+    _, [refund_id] = refund_for(checkout_data, price)
+    for _ in range(3):
+        submit_refund(engine, provider, refund_id)
+        assert refund_state(refund_id) == ("checking", None)
+    assert len(provider.sent) == 1
+
+
+@pytest.mark.parametrize("listed", [True, False])
+def test_crash_after_a_successful_refund_never_refunds_twice(
+    checkout_data: Data, listed: bool
+) -> None:
+    class Crash(BaseException):
+        pass
+
+    provider, engine = RefundProvider(), database_engine()
+    _, [refund_id] = refund_for(checkout_data, price)
+
+    def crash() -> None:
+        raise Crash
+
+    provider.after_submit = crash
+    with pytest.raises(Crash):
+        submit_refund(engine, provider, refund_id)
+    provider.after_submit = lambda: None
+    # Stripe may not list the refund yet; the repeated send must reuse the key.
+    provider.listed = listed
+    submit_refund(engine, provider, refund_id)
+    assert refund_state(refund_id) == ("succeeded", None)
+    assert len(provider.refunds) == 1
+    assert len(provider.sent) == (1 if listed else 2) and len(set(provider.sent)) == 1
+
+
+def test_two_refund_workers_send_one_refund(checkout_data: Data) -> None:
+    provider, engine = RefundProvider(), database_engine()
+    _, [refund_id] = refund_for(checkout_data, price)
+    both = Barrier(2)
+
+    def worker() -> None:
+        both.wait(timeout=5)
+        refund_tick(engine, provider)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        for running in [pool.submit(worker) for _ in range(2)]:
+            running.result(timeout=10)
+    assert refund_state(refund_id) == ("succeeded", None)
+    assert len(provider.refunds) == 1 and len(set(provider.sent)) == 1
+
+
+def test_worker_that_outlives_its_lease_does_not_open_a_second_session(
+    checkout_data: Data, stripe_fake: FakeStripe, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    engine, order_id = database_engine(), place(checkout_data)
+    create = stripe_fake.create
+
+    def slow_create(request: dict[str, Any], key: str) -> SessionObservation:
+        result = create(request, key)
+        with Session(engine) as db, db.begin():
+            job = db.get(OutboxJob, f"create_session:{order_id}")
+            assert job is not None
+            job.lease_until = database_time(db)
+        # The second worker takes over between Stripe's answer and our commit.
+        assert run_one(engine, stripe_fake)
+        return result
+
+    monkeypatch.setattr(stripe_fake, "create", slow_create)
+    assert run_one(engine, stripe_fake)
+    assert stripe_fake.creates[order_id] == 1
+    with Session(engine) as db:
+        job = db.get(OutboxJob, f"create_session:{order_id}")
+        assert job is not None and job.status == "done" and job.lease_generation == 2
+    order, payment = order_and_payment(order_id)
+    assert order.state == "pending" and payment.provider_session_id is not None
+
+
+@pytest.mark.parametrize("known_session", [True, False])
+def test_malformed_record_is_reviewed_without_stopping_the_worker(
+    checkout_data: Data,
+    stripe_fake: FakeStripe,
+    monkeypatch: pytest.MonkeyPatch,
+    known_session: bool,
+) -> None:
+    client, _, _ = checkout_data
+    engine = database_engine()
+    broken = place(checkout_data)
+    if known_session:
+        payment_tick(engine, stripe_fake)
+    client.cookies.clear()
+    healthy = place(checkout_data)
+    if known_session:
+        due_now(broken)
+
+    def damaged(value: SessionObservation) -> SessionObservation:
+        if value.order_id == broken:
+            raise ValueError("Invalid Stripe Checkout metadata")
+        return value
+
+    create, retrieve = stripe_fake.create, stripe_fake.retrieve
+    with monkeypatch.context() as patches:
+        patches.setattr(stripe_fake, "create", lambda *a: damaged(create(*a)))
+        patches.setattr(stripe_fake, "retrieve", lambda key: damaged(retrieve(key)))
+        patches.setattr(stripe_fake, "find", lambda order_id: None)
+        payment_tick(engine, stripe_fake)
+        order, payment = order_and_payment(broken)
+        assert payment.review_reason == "invalid_provider_record"
+        assert payment.last_checked_at is not None
+        _, other = order_and_payment(healthy)
+        assert other.provider_session_id is not None and other.review_reason is None
+
+        # The customer may have paid: the stock stays held after the deadline.
+        make_overdue(broken)
+        payment_tick(engine, stripe_fake)
+        assert order_and_payment(broken)[0].state == "pending"
+        assert held(broken) == {"active"}
+        assert stripe_fake.creates[broken] == 1
+        staff_login(client, None)
+        rows = client.get("/api/admin/orders").json()
+        assert next(row for row in rows if row["id"] == str(broken))[
+            "payment_reviews"
+        ] == ["invalid_provider_record"]
+
+    # Once the record reads correctly, the normal expiry path resumes.
+    due_now(broken)
+    payment_tick(engine, stripe_fake)
+    assert order_and_payment(broken)[1].review_reason is None
+    payment_tick(engine, stripe_fake)
+    order, payment = order_and_payment(broken)
+    assert order.state == "closed" and held(broken) == {"released"}
+
+
+def test_resume_survives_a_malformed_record(
+    checkout_data: Data, stripe_fake: FakeStripe, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, _, _ = checkout_data
+    order_id = place(checkout_data)
+    payment_tick(database_engine(), stripe_fake)
+
+    def malformed(session_id: str) -> SessionObservation:
+        raise ValueError("Invalid Stripe Checkout metadata")
+
+    monkeypatch.setattr(stripe_fake, "retrieve", malformed)
+    resumed = client.get(f"/api/orders/{order_id}/session")
+    assert resumed.json() == {"state": "checking", "client_secret": None}
+
+
+def test_missing_session_after_the_safe_window_is_reviewed_not_recreated(
+    checkout_data: Data, stripe_fake: FakeStripe, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    engine, order_id = database_engine(), place(checkout_data)
+    sent: list[str] = []
+
+    def lost(request: dict[str, Any], key: str) -> SessionObservation:
+        sent.append(key)
+        raise TimeoutError
+
+    monkeypatch.setattr(stripe_fake, "create", lost)
+    payment_tick(engine, stripe_fake)
+    with Session(engine) as db, db.begin():
+        payment = db.get(Payment, order_id)
+        assert payment is not None and payment.first_sent_at is not None
+        payment.first_sent_at -= timedelta(hours=23)
+    due_now(order_id)
+    payment_tick(engine, stripe_fake)
+    assert order_and_payment(order_id)[1].review_reason == "session_not_found"
+    make_overdue(order_id)
+    payment_tick(engine, stripe_fake)
+    assert order_and_payment(order_id)[0].state == "pending"
+    assert held(order_id) == {"active"}
+    assert sent == [f"tori-session:{order_id}"]
+
+
+class StripeHTTP:
+    """Answer the Stripe SDK at its HTTP boundary."""
+
+    def __init__(self) -> None:
+        self.sessions: dict[str, dict[str, Any]] = {}
+        self.create_error: tuple[int, dict[str, str]] | None = None
+        self.creates = 0
+        self.on_expire: Callable[[dict[str, Any]], None] = lambda session: None
+
+    def request(
+        self,
+        client: object,
+        method: str,
+        url: str,
+        headers: object,
+        post_data: str | None = None,
+    ) -> tuple[str, int, dict[str, str]]:
+        parts = urlsplit(url)
+        path = parts.path.removeprefix("/v1/checkout/sessions").strip("/")
+        if method == "post" and path.endswith("/expire"):
+            session = self.sessions[path.removesuffix("/expire")]
+            self.on_expire(session)
+            if session["status"] != "open":
+                return self.error(400, {"type": "invalid_request_error"})
+            session.update(status="expired")
+            return self.reply(session)
+        if method == "post":
+            self.creates += 1
+            if self.create_error is not None:
+                return self.error(*self.create_error)
+            sent = {key: value[0] for key, value in parse_qs(post_data or "").items()}
+            session_id = f"cs_test_{uuid4().hex}"
+            self.sessions[session_id] = {
+                "id": session_id,
+                "object": "checkout.session",
+                "livemode": False,
+                "mode": sent["mode"],
+                "ui_mode": sent["ui_mode"],
+                "client_reference_id": sent["client_reference_id"],
+                "metadata": {
+                    name: sent[f"metadata[{name}]"]
+                    for name in ("order_id", "checkout_id", "attempt_id")
+                },
+                "currency": sent["currency"],
+                "amount_total": price,
+                "status": "open",
+                "payment_status": "unpaid",
+                "payment_intent": None,
+                "client_secret": "fixture",
+            }
+            return self.reply(self.sessions[session_id])
+        if path:
+            return self.reply(self.sessions[path])
+        rows = list(self.sessions.values())
+        return self.reply(
+            {
+                "object": "list",
+                "url": "/v1/checkout/sessions",
+                "data": rows,
+                "has_more": False,
+            }
+        )
+
+    @staticmethod
+    def reply(body: dict[str, Any]) -> tuple[str, int, dict[str, str]]:
+        return json.dumps(body), 200, {}
+
+    @staticmethod
+    def error(status: int, error: dict[str, str]) -> tuple[str, int, dict[str, str]]:
+        return json.dumps({"error": error}), status, {"stripe-should-retry": "false"}
+
+    @staticmethod
+    def pay(session: dict[str, Any]) -> None:
+        session.update(
+            status="complete",
+            payment_status="paid",
+            payment_intent={
+                "id": f"pi_{session['id']}",
+                "object": "payment_intent",
+                "livemode": False,
+                "amount": price,
+                "amount_received": price,
+                "currency": session["currency"],
+                "status": "succeeded",
+            },
+        )
+
+
+@pytest.fixture
+def stripe_http(monkeypatch: pytest.MonkeyPatch) -> StripeHTTP:
+    http = StripeHTTP()
+    monkeypatch.setattr(
+        stripe.RequestsClient,
+        "request",
+        lambda client, method, url, headers, post_data=None: http.request(
+            client, method, url, headers, post_data
+        ),
+    )
+    return http
+
+
+def test_rejected_creation_closes_the_order_and_frees_the_cart(
+    checkout_data: Data, stripe_http: StripeHTTP
+) -> None:
+    adapter, engine = StripeAdapter("sk_test_fixture"), database_engine()
+    order_id = place(checkout_data)
+    stripe_http.create_error = (
+        400,
+        {
+            "type": "invalid_request_error",
+            "code": "email_invalid",
+            "param": "customer_email",
+        },
+    )
+    payment_tick(engine, adapter)
+    order, payment = order_and_payment(order_id)
+    assert (order.state, payment.state) == ("closed", "closed")
+    assert held(order_id) == {"released"}
+    stripe_http.create_error = None
+    replacement = place(checkout_data)
+    payment_tick(engine, adapter)
+    assert order_and_payment(replacement)[1].provider_session_id is not None
+
+
+def test_ambiguous_creation_keeps_the_order_and_its_stock(
+    checkout_data: Data, stripe_http: StripeHTTP
+) -> None:
+    order_id = place(checkout_data)
+    stripe_http.create_error = (500, {"type": "api_error"})
+    payment_tick(database_engine(), StripeAdapter("sk_test_fixture"))
+    order, payment = order_and_payment(order_id)
+    assert (order.state, payment.state) == ("pending", "pending")
+    assert held(order_id) == {"active"}
+
+
+@pytest.mark.parametrize("sold_out", [False, True])
+def test_expiry_racing_a_capture_settles_the_payment_once(
+    checkout_data: Data, stripe_http: StripeHTTP, sold_out: bool
+) -> None:
+    _, sku, _ = checkout_data
+    adapter, engine = StripeAdapter("sk_test_fixture"), database_engine()
+    order_id = place(checkout_data)
+    payment_tick(engine, adapter)
+
+    def captured_first(session: dict[str, Any]) -> None:
+        stripe_http.pay(session)
+        with Session(engine) as db, db.begin():
+            if sold_out:
+                variant = select(Variant.id).where(Variant.sku == sku)
+                db.execute(
+                    update(Inventory)
+                    .where(Inventory.variant_id.in_(variant))
+                    .values(on_hand=0)
+                )
+            db.add(
+                EventInbox(
+                    event_id=f"evt_{order_id}",
+                    kind="checkout.session.completed",
+                    object_id=session["id"],
+                )
+            )
+        # A second worker handles the webhook while the first is still expiring.
+        assert run_one(engine, adapter, inbox=True)
+
+    stripe_http.on_expire = captured_first
+    make_overdue(order_id)
+    payment_tick(engine, adapter)
+    payment_tick(engine, adapter)
+    order, payment = order_and_payment(order_id)
+    assert stripe_http.creates == 1
+    with Session(engine) as db:
+        assert db.scalars(
+            select(CaptureDecision.outcome).where(CaptureDecision.order_id == order_id)
+        ).all() == ["reversal" if sold_out else "sale"]
+        refunds = db.scalars(
+            select(Refund.amount_minor).where(Refund.order_id == order_id)
+        ).all()
+        consumed = db.scalar(
+            select(func.sum(StockMovement.physical_delta)).where(
+                StockMovement.order_id == order_id,
+                StockMovement.operation == "consume",
+            )
+        )
+    if sold_out:
+        assert (order.state, payment.state) == ("closed", "reversal_due")
+        assert refunds == [price] and consumed is None
+    else:
+        assert (order.state, payment.state) == ("kept", "captured")
+        assert not refunds and consumed == -1
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("STRIPE_SECRET_KEY", ""),
+        ("STRIPE_SECRET_KEY", "sk_live_fixture"),
+        ("STRIPE_LOG", "debug"),
+    ],
+)
+def test_card_orders_need_payment_configuration_but_free_orders_do_not(
+    checkout_data: Data,
+    full_cap: None,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    value: str,
+) -> None:
+    client, sku, stores = checkout_data
+    monkeypatch.setenv(name, value)
+    body = card_body(checkout_data)
+    refused = client.post(
+        "/api/orders", headers={**headers, "Idempotency-Key": "card"}, json=body
+    )
+    assert refused.status_code == 503
+    assert refused.json() == {"detail": {"code": "payment_unavailable"}}
+    with Session(database_engine()) as db:
+        assert (
+            db.scalar(
+                select(func.count())
+                .select_from(Order)
+                .where(Order.checkout_id == UUID(str(body["checkout_id"])))
+            )
+            == 0
+        )
+    free = pay_request(
+        client,
+        sku,
+        1,
+        pickup_store_id=stores[0],
+        pickup_slot_id=pickup_slot(stores[0]),
+        discount_codes=[add_code(sku)],
+    )
+    placed = client.post(
+        "/api/orders", headers={**headers, "Idempotency-Key": "free"}, json=free
+    )
+    assert placed.status_code == 201 and placed.json()["state"] == "kept"

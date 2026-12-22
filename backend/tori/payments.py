@@ -265,6 +265,17 @@ def matching_order(
     return order, payment
 
 
+def record_check(db: Session, order_id: UUID, review_reason: str | None = None) -> None:
+    """Move an unresolved order to the back of the queue; keep any earlier reason."""
+    order = locked_order(db, order_id)
+    payment = db.get(Payment, order_id, with_for_update=True)
+    if payment is None or order is None or order.state not in ("pending", "checking"):
+        return
+    payment.last_checked_at = database_time(db)
+    if review_reason is not None:
+        payment.review_reason = review_reason
+
+
 def apply_observation(
     db: Session, result: SessionObservation, expected_order: UUID | None = None
 ) -> None:
@@ -273,6 +284,7 @@ def apply_observation(
     if result.intent_id is not None:
         payment.provider_intent_id = result.intent_id
     payment.last_checked_at = database_time(db)
+    payment.review_reason = None
     if result.status == "paid":
         assert result.intent_id is not None
         decide_capture(
@@ -372,6 +384,7 @@ def process_job(engine: Engine, adapter: PaymentAdapter, work: Work) -> None:
         ):
             status = "pending"
         if result is None and prep.review_if_missing:
+            record_check(db, work.order_id, "session_not_found")
             status = "needs_review"
         finish_work(db, work, status)
 
@@ -437,11 +450,13 @@ def run_one(
             pass
     except (ValueError, IntegrityError, OSError, LookupError) as error:
         terminal = isinstance(error, ValueError | IntegrityError)
-        with Session(engine) as db, db.begin():
-            try:
+        try:
+            with Session(engine) as db, db.begin():
+                if terminal and work.order_id is not None:
+                    record_check(db, work.order_id, "invalid_provider_record")
                 finish_work(db, work, "quarantined" if terminal else "pending")
-            except LostLease:
-                pass
+        except LostLease:
+            pass
     return True
 
 
@@ -487,13 +502,13 @@ def payment_tick(
                 if result is not None:
                     apply_observation(db, result, order_id)
                 else:
-                    order = locked_order(db, order_id)
-                    if order is not None:
-                        payment = db.get(Payment, order_id, with_for_update=True)
-                        if payment is not None:
-                            payment.last_checked_at = database_time(db)
-        except (ObservationMismatch, IntegrityError, OSError, LookupError):
-            continue
+                    record_check(db, order_id)
+        except (ValueError, IntegrityError, OSError, LookupError) as error:
+            invalid = isinstance(error, ValueError | IntegrityError)
+            with Session(engine) as db, db.begin():
+                record_check(
+                    db, order_id, "invalid_provider_record" if invalid else None
+                )
 
     with Session(engine) as db, db.begin():
         db.execute(
@@ -572,5 +587,5 @@ def resume_session(
             return ResumeView(
                 state="checking" if order.state == "pending" else order.state
             )
-    except (OSError, LookupError, ObservationMismatch, IntegrityError):
+    except (OSError, LookupError, ValueError, IntegrityError):
         return ResumeView(state="checking")

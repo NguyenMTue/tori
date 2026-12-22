@@ -3,12 +3,16 @@ from datetime import timedelta
 from typing import Literal, Protocol
 from uuid import UUID
 
-from sqlalchemy import Engine, select
+from sqlalchemy import Engine, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from tori.models import CaptureDecision, Payment, Refund, RefundAttempt
 from tori.orders import locked_order
 from tori.rates import database_time
+
+check_interval = timedelta(seconds=30)
+review_interval = timedelta(minutes=10)
 
 RefundStatus = Literal[
     "pending", "requires_action", "succeeded", "failed", "canceled", "unknown"
@@ -73,17 +77,17 @@ def observe_charge(db: Session, snapshot: ChargeSnapshot) -> None:
     )
     by_key = {row.key: row for row in attempts}
     by_id = {row.provider_refund_id: row for row in attempts if row.provider_refund_id}
-    blocked = snapshot.dispute_open
+    blocked = "dispute_open" if snapshot.dispute_open else None
     for remote in snapshot.refunds:
         attempt = by_id.get(remote.id) or by_key.get(remote.key or "")
         if attempt is not None:
             apply_remote(attempt, refunds[attempt.refund_id], remote)
         elif remote.status not in negative:
-            blocked = True
+            blocked = "unknown_refund"
     if blocked:
         for refund in refunds.values():
             if refund.status != "succeeded":
-                refund.status = "blocked"
+                hold_refund(refund, "blocked", blocked)
 
 
 @dataclass(frozen=True)
@@ -98,6 +102,13 @@ class RefundLease:
 
 
 negative = {"failed", "canceled"}
+
+
+def hold_refund(
+    refund: Refund, status: Literal["blocked", "needs_review"], reason: str
+) -> None:
+    refund.status = status
+    refund.review_reason = reason
 
 
 def lock_payment(db: Session, order_id: UUID) -> Payment | None:
@@ -117,10 +128,16 @@ def lease_refund(engine: Engine, refund_id: UUID) -> RefundLease | None:
         refund = db.get(Refund, refund_id, with_for_update=True)
         if refund is None or refund.status == "succeeded":
             return None
+        now = database_time(db)
+        # Reschedule before any early return or crash so no refund stays first in line.
+        refund.next_attempt_at = now + (
+            review_interval
+            if refund.status in ("blocked", "needs_review")
+            else check_interval
+        )
         capture = db.get(CaptureDecision, refund.intent_id)
         if capture is None:
             return None
-        now = database_time(db)
         if payment.refund_lease_until is not None and payment.refund_lease_until > now:
             return None
         payment.refund_generation += 1
@@ -166,8 +183,10 @@ def apply_remote(
     attempt.status = remote.status
     if remote.status == "succeeded":
         refund.status = "succeeded"
+        refund.review_reason = None
     elif refund.status != "succeeded":
         refund.status = "due" if remote.status in negative else "checking"
+        refund.review_reason = None
 
 
 def prepare_submission(
@@ -194,7 +213,7 @@ def prepare_submission(
             or observed.captured_minor != lease.captured_minor
             or sum(row.amount_minor for row in refunds.values()) > lease.captured_minor
         ):
-            refund.status = "blocked"
+            hold_refund(refund, "blocked", "capture_mismatch")
             return None
         attempts = list(
             db.scalars(
@@ -211,16 +230,17 @@ def prepare_submission(
         }
         by_key = {attempt.key: attempt for attempt in attempts}
         seen: set[str] = set()
-        blocked = observed.dispute_open
+        blocked = "dispute_open" if observed.dispute_open else None
         external = 0
         for remote in observed.refunds:
             if remote.id in seen:
-                blocked = True
+                blocked = "unknown_refund"
                 continue
             seen.add(remote.id)
             attempt = by_remote_id.get(remote.id) or by_key.get(remote.key or "")
             if attempt is None:
-                blocked = blocked or remote.status not in negative
+                if remote.status not in negative:
+                    blocked = "unknown_refund"
             else:
                 apply_remote(attempt, refunds[attempt.refund_id], remote)
             if remote.status not in negative:
@@ -228,15 +248,11 @@ def prepare_submission(
 
         if refund.status == "succeeded":
             return None
-        if blocked or external + refund.amount_minor > observed.captured_minor:
-            refund.status = "blocked"
+        if blocked:
+            hold_refund(refund, "blocked", blocked)
             return None
-        # Do not overlap an unresolved send against the same captured funds.
-        if any(
-            attempt.refund_id != refund.id
-            and attempt.status not in (*negative, "succeeded")
-            for attempt in attempts
-        ):
+        # Provider evidence above may have cleared the review; without it, never resend.
+        if refund.status == "needs_review":
             return None
         latest = next(
             (
@@ -246,16 +262,31 @@ def prepare_submission(
             ),
             None,
         )
+        if (
+            latest is not None
+            and latest.status not in negative
+            and latest.provider_refund_id is not None
+        ):
+            # Already part of `external`; counting it again would exceed the capture.
+            return None
+        if external + refund.amount_minor > observed.captured_minor:
+            hold_refund(refund, "blocked", "exceeds_capture")
+            return None
+        # Do not overlap an unresolved send against the same captured funds.
+        if any(
+            attempt.refund_id != refund.id
+            and attempt.status not in (*negative, "succeeded")
+            for attempt in attempts
+        ):
+            return None
         now = database_time(db)
         if latest is not None and latest.status not in negative:
-            if latest.provider_refund_id is not None or latest.status == "succeeded":
-                return None
             if now - latest.first_sent_at >= timedelta(hours=23):
-                refund.status = "needs_review"
+                hold_refund(refund, "needs_review", "refund_outcome_unknown")
                 return None
             return latest.key
         if latest is not None and latest.provider_refund_id not in seen:
-            refund.status = "needs_review"
+            hold_refund(refund, "needs_review", "provider_refund_missing")
             return None
         generation = latest.generation + 1 if latest else 1
         key = f"tori-refund:{refund.id}:{generation}"
@@ -269,6 +300,7 @@ def prepare_submission(
             )
         )
         refund.status = "checking"
+        refund.review_reason = None
         return key
 
 
@@ -289,12 +321,12 @@ def submit_refund(engine: Engine, adapter: RefundAdapter, refund_id: UUID) -> No
                 attempt = db.get(RefundAttempt, key, with_for_update=True)
                 assert refund is not None and attempt is not None
                 apply_remote(attempt, refund, result)
-    except ValueError:
+    except (ValueError, IntegrityError):
         with Session(engine) as db, db.begin():
             if current_lease(db, lease) is not None:
                 refund = db.get(Refund, refund_id, with_for_update=True)
                 if refund is not None and refund.status != "succeeded":
-                    refund.status = "blocked"
+                    hold_refund(refund, "blocked", "invalid_provider_record")
     except (OSError, LookupError):
         # A subsequent attempt must reconcile before deciding whether to resend.
         pass
@@ -310,8 +342,11 @@ def refund_tick(engine: Engine, adapter: RefundAdapter, *, limit: int = 100) -> 
         refunds = list(
             db.scalars(
                 select(Refund.id)
-                .where(Refund.status != "succeeded")
-                .order_by(Refund.id)
+                .where(
+                    Refund.status != "succeeded",
+                    Refund.next_attempt_at <= func.clock_timestamp(),
+                )
+                .order_by(Refund.next_attempt_at, Refund.id)
                 .limit(limit)
             )
         )

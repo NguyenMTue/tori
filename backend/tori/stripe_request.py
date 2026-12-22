@@ -20,6 +20,15 @@ class LineItem(TypedDict):
     quantity: int
 
 
+def is_test_secret_key(key: str) -> bool:
+    return key.startswith(("sk_test_", "rk_test_")) and bool(key[8:])
+
+
+def stripe_ready(key: str) -> bool:
+    # Any STRIPE_LOG level makes the SDK print provider data straight to stderr.
+    return is_test_secret_key(key) and not os.environ.get("STRIPE_LOG")
+
+
 def session_request(
     order_id: UUID, quote: QuoteView, labels: dict[str, str], customer_email: str
 ) -> dict[str, object]:

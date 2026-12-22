@@ -1,14 +1,20 @@
 import json
-from collections.abc import Callable
+import logging
 from datetime import UTC, datetime, timedelta
-from typing import Any, cast
+from typing import Any
 from uuid import uuid4
 
 import pytest
 import stripe
 from fastapi import HTTPException
 
-from tori.payments import CreationRejected, ProviderEvent, payment_adapter
+from tori import worker
+from tori.payments import (
+    CreationRejected,
+    ProviderEvent,
+    configured_adapter,
+    payment_adapter,
+)
 from tori.stripe_adapter import StripeAdapter
 
 
@@ -149,22 +155,68 @@ def test_stripe_session_state_and_frozen_vnd_request(
         adapter.retrieve(opened.session_id)
 
 
-def test_below_minimum_is_a_definitive_rejection(
+@pytest.mark.parametrize(
+    ("status", "error", "definitive"),
+    [
+        (400, {"code": "amount_too_small", "param": "line_items"}, True),
+        (400, {"code": "amount_too_large", "param": "line_items"}, True),
+        (400, {"code": "email_invalid", "param": "customer_email"}, True),
+        (400, {"param": "allowed_payment_method_types"}, True),
+        (400, {"type": "idempotency_error"}, False),
+        (400, {"code": "rate_limit"}, False),
+        (401, {}, False),
+        (404, {"code": "resource_missing"}, False),
+        (409, {"type": "idempotency_error"}, False),
+        (429, {"code": "lock_timeout"}, False),
+        (500, {"type": "api_error"}, False),
+    ],
+)
+def test_only_a_validation_error_rules_out_creation(
+    adapter: StripeAdapter,
+    monkeypatch: pytest.MonkeyPatch,
+    status: int,
+    error: dict[str, str],
+    definitive: bool,
+) -> None:
+    def respond(*args: object, **kwargs: object) -> tuple[str, int, dict[str, str]]:
+        body = {"error": {"type": "invalid_request_error", "message": "No", **error}}
+        return json.dumps(body), status, {"stripe-should-retry": "false"}
+
+    monkeypatch.setattr(stripe.RequestsClient, "request", respond)
+    with pytest.raises(CreationRejected if definitive else OSError):
+        adapter.create({"currency": "vnd"}, "frozen-key")
+
+
+def test_malformed_provider_objects_are_value_errors(
     adapter: StripeAdapter, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def reject(*args: object, **kwargs: object) -> None:
-        invalid_request = cast(
-            Callable[..., stripe.InvalidRequestError], stripe.InvalidRequestError
-        )
-        raise invalid_request(
-            "Fixture: no eligible method",
-            "allowed_payment_method_types",
-            http_status=400,
-        )
+    def respond(*args: object, **kwargs: object) -> tuple[str, int, dict[str, str]]:
+        body = {"id": "cs_test_fixture", "object": "checkout.session"}
+        return json.dumps({**body, "livemode": False}), 200, {}
 
-    monkeypatch.setattr(adapter.client.v1.checkout.sessions, "create", reject)
-    with pytest.raises(CreationRejected):
-        adapter.create({"currency": "vnd"}, "frozen-key")
+    monkeypatch.setattr(stripe.RequestsClient, "request", respond)
+    with pytest.raises(ValueError):
+        adapter.retrieve("cs_test_fixture")
+
+
+@pytest.mark.parametrize("level", ["debug", "info"])
+def test_sdk_logging_never_prints_provider_bodies(
+    level: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert logging.getLogger("stripe").level == logging.WARNING
+    monkeypatch.setenv("STRIPE_SECRET_KEY", "sk_test_fixture")
+    monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://unused")
+    monkeypatch.setenv("STRIPE_LOG", level)
+    configured_adapter.cache_clear()
+    with pytest.raises(HTTPException) as failure:
+        payment_adapter()
+    assert failure.value.status_code == 503
+
+    def unreachable(*args: object, **kwargs: object) -> None:
+        raise AssertionError("The worker started with SDK logging on")
+
+    monkeypatch.setattr(worker, "payment_tick", unreachable)
+    assert worker.main() == 1
 
 
 def test_partial_refund_replays_the_same_idempotency_key(

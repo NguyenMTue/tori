@@ -1,4 +1,5 @@
 import json
+import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime
@@ -10,13 +11,13 @@ from stripe.params.checkout import SessionCreateParams
 
 from tori.payments import CreationRejected, ProviderEvent, SessionObservation
 from tori.refunds import ChargeSnapshot, ProviderRefund, RefundStatus
+from tori.stripe_request import stripe_ready
 
 api_version = "2026-12-16.endive"
 signature_tolerance = 300
-
-
-def is_test_secret_key(key: str) -> bool:
-    return key.startswith(("sk_test_", "rk_test_")) and bool(key[8:])
+log = logging.getLogger(__name__)
+# Below WARNING the SDK logs response bodies, which include client secrets.
+logging.getLogger("stripe").setLevel(logging.WARNING)
 
 
 @contextmanager
@@ -24,14 +25,20 @@ def provider_call(*, creating_session: bool = False) -> Iterator[None]:
     try:
         yield
     except stripe.InvalidRequestError as error:
-        if creating_session and (
-            error.code in ("amount_too_small", "amount_too_large")
-            or error.param == "allowed_payment_method_types"
-        ):
+        # Only a 400 proves that no session exists for this key. The SDK reports
+        # key conflicts, rate limits, 5xx and lost responses as other errors.
+        if creating_session and error.http_status == 400:
+            log.warning(
+                "Stripe rejected a Checkout Session: code=%s param=%s",
+                error.code,
+                error.param,
+            )
             raise CreationRejected() from None
         raise OSError("Stripe rejected the request") from None
     except stripe.StripeError:
         raise OSError("Stripe request failed") from None
+    except (AttributeError, KeyError, TypeError):
+        raise ValueError("Malformed Stripe object") from None
 
 
 def require_test(obj: stripe.StripeObject, *, declares_mode: bool = True) -> None:
@@ -50,8 +57,8 @@ def related_id(value: str | stripe.StripeObject | None) -> str:
 
 class StripeAdapter:
     def __init__(self, key: str, webhook_secret: str = "") -> None:
-        if not is_test_secret_key(key):
-            raise ValueError("Stripe requires a test secret key")
+        if not stripe_ready(key):
+            raise ValueError("Stripe requires a test secret key and no STRIPE_LOG")
         self.webhook_secret = webhook_secret
         self.client = stripe.StripeClient(
             key,
@@ -99,6 +106,7 @@ class StripeAdapter:
         ):
             raise ValueError("Invalid Stripe event") from None
 
+    @provider_call()
     def _observe(self, session: stripe.checkout.Session) -> SessionObservation:
         require_test(session)
         if session.mode != "payment" or session.ui_mode != "elements":
@@ -230,6 +238,7 @@ class StripeAdapter:
         raise ValueError("Unsupported Stripe payment event")
 
     @staticmethod
+    @provider_call()
     def _refund(refund: stripe.Refund, intent_id: str) -> ProviderRefund:
         require_test(refund, declares_mode=False)
         if related_id(refund.payment_intent) != intent_id or refund.amount <= 0:

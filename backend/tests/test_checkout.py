@@ -105,6 +105,8 @@ def checkout_data(
 ) -> Iterator[tuple[TestClient, str, list[int]]]:
     monkeypatch.setenv("DATABASE_URL", os.environ["TORI_TEST_DATABASE_URL"])
     monkeypatch.setenv("APP_ORIGIN", origin)
+    monkeypatch.setenv("STRIPE_SECRET_KEY", "sk_test_fixture")
+    monkeypatch.delenv("STRIPE_LOG", raising=False)
     sku = uuid4().hex
     with Session(database_engine()) as db:
         kind = getattr(request, "param", "bike")

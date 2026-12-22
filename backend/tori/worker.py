@@ -14,13 +14,13 @@ log = logging.getLogger(__name__)
 
 def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
-    logging.getLogger("stripe").setLevel(logging.WARNING)
     try:
         adapter = StripeAdapter(os.environ.get("STRIPE_SECRET_KEY", ""))
         engine = database_engine()
     except (KeyError, ValueError, SQLAlchemyError):
         log.error(
-            "Configure DATABASE_URL and a Stripe test secret key before starting the worker"
+            "Configure DATABASE_URL and a Stripe test secret key, and unset STRIPE_LOG, "
+            "before starting the worker"
         )
         return 1
 
