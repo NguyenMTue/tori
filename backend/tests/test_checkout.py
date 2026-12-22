@@ -750,6 +750,27 @@ def pickup_slot(store: int) -> int:
         return slot.id
 
 
+def test_local_pickup_requires_a_slot_only_for_final_quote(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    client, sku, stores = checkout_data
+    body = pay_request(
+        client, sku, 1, pickup_store_id=stores[0], pickup_slot_id=pickup_slot(stores[0])
+    )
+    request = {
+        "checkout_id": body["checkout_id"],
+        "revision": body["revision"],
+        "locale": "vi",
+        "pickup_store_id": stores[0],
+    }
+    preview = client.post("/api/quotes/preview", headers=headers, json=request)
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["first_pickup_slot_id"] is not None
+    final = client.post("/api/quotes", headers=headers, json=request)
+    assert final.status_code == 409, final.text
+    assert final.json()["detail"]["code"] == "slot_unavailable"
+
+
 def pay_request(
     client: Client,
     sku: str,
@@ -806,7 +827,13 @@ def test_one_address_cannot_keep_placing_orders(
     for minute in (0, 14, 29, 30):
         Clock.minute_now = minute
         with TestClient(app, base_url=origin, client=(sku, 5000)) as client:
-            body = {**pay_request(client, sku, 1, pickup_store_id=stores[0])}
+            body = pay_request(
+                client,
+                sku,
+                1,
+                pickup_store_id=stores[0],
+                pickup_slot_id=pickup_slot(stores[0]),
+            )
             answer = client.post(
                 "/api/orders",
                 headers={**headers, "Idempotency-Key": f"{sku}-{minute}"},
@@ -1922,6 +1949,41 @@ def test_local_pickup_booking_races_slot_closure(
             assert denied.status_code == 409
 
 
+@pytest.mark.parametrize("lead_days", [0, 1])
+def test_delivery_quote_keeps_promised_date_across_midnight(
+    checkout_data: tuple[TestClient, str, list[int]],
+    monkeypatch: pytest.MonkeyPatch,
+    lead_days: int,
+) -> None:
+    client, sku, stores = checkout_data
+    with Session(database_engine()) as db, db.begin():
+        now = (database_time(db).astimezone(local_time) + timedelta(days=1)).replace(
+            hour=23, minute=55, second=0, microsecond=0
+        )
+        db.add(DeliveryLocality(code=sku))
+        db.flush()
+        db.add(DeliveryCoverage(locality=sku, store_id=stores[0], lead_days=lead_days))
+        db.add(ShippingWeightBand(locality=sku, max_weight_grams=5000, fee_vnd=50_000))
+    monkeypatch.setattr("tori.checkout.database_time", lambda db: now)
+    body = pay_request(
+        client, sku, 1, delivery_locality=sku, delivery_address="Example address"
+    )
+    promised = (now.date() + timedelta(days=lead_days)).isoformat()
+    now += timedelta(minutes=6)
+    placed = client.post(
+        "/api/orders",
+        headers={**headers, "Idempotency-Key": "after-midnight"},
+        json=body,
+    )
+    if lead_days == 0:
+        assert placed.status_code == 409, placed.text
+        assert placed.json()["detail"]["code"] == "quote_changed"
+    else:
+        assert placed.status_code == 201, placed.text
+        order = client.get(f"/api/orders/{placed.json()['order_id']}").json()
+        assert order["shipments"][0]["promised_on"] == promised
+
+
 def test_shipping_calendar_edit_forces_requote(
     checkout_data: tuple[TestClient, str, list[int]],
 ) -> None:
@@ -1939,6 +2001,16 @@ def test_shipping_calendar_edit_forces_requote(
             "revision": 0,
             "active": True,
         }
+        assert admin.put(
+            f"/api/admin/zones/{sku}",
+            headers=headers,
+            json={
+                "name_vi": "Tỉnh thử",
+                "name_en": "Test province",
+                "revision": 0,
+                "active": True,
+            },
+        ).is_success
         assert admin.put(path, headers=headers, json=terms).json()["revision"] == 1
         band = f"/api/admin/zones/{sku}/weight-bands/5000"
         assert (
@@ -2000,6 +2072,10 @@ def test_admin_locality_search_coverage_and_retirement(
         staff_login(staff, stores[0])
         assert staff.put(path, headers=headers, json=local).status_code == 403
         assert admin.put(path, json=local).status_code == 403
+        for unknown in (store_path, f"/api/admin/zones/bad_code/{stores[0]}"):
+            missing = admin.put(unknown, headers=headers, json=coverage)
+            assert missing.status_code == 404, missing.text
+            assert missing.json()["detail"]["code"] == "zone_not_found"
         mark = audit_mark()
         created = admin.put(path, headers=headers, json=local)
         assert created.status_code == 200, created.text
@@ -2046,6 +2122,13 @@ def test_admin_locality_search_coverage_and_retirement(
             headers=headers,
             json={"revision": 0, "fee_vnd": 0},
         ).is_success
+        public = next(
+            row for row in buyer.get("/api/zones").json() if row["locality"] == prefix
+        )
+        assert (public["name_vi"], public["name_en"]) == (
+            local["name_vi"],
+            local["name_en"],
+        )
         body = pay_request(
             buyer, sku, 1, delivery_locality=prefix, delivery_address="Example address"
         )
@@ -2123,6 +2206,16 @@ def test_admin_weight_boundaries_requote_without_rewriting_order(
     ):
         staff_login(admin, None)
         staff_login(staff, stores[0])
+        assert admin.put(
+            f"/api/admin/zones/{sku}",
+            headers=headers,
+            json={
+                "name_vi": "Tỉnh thử",
+                "name_en": "Test province",
+                "revision": 0,
+                "active": True,
+            },
+        ).is_success
         assert admin.put(
             f"/api/admin/zones/{sku}/{stores[0]}",
             headers=headers,
@@ -4370,6 +4463,7 @@ def quote_mixed_workshop(
                         locality=sku, max_weight_grams=20_000, fee_vnd=150_000
                     ),
                     DeliveryCoverage(locality=sku, store_id=stores[0], lead_days=7),
+                    DeliveryCoverage(locality=sku, store_id=stores[1], lead_days=1),
                 ]
             )
     cart = client.get("/api/cart").json()
@@ -4422,6 +4516,16 @@ def quote_mixed_workshop(
         },
     )
     return cart, quote, start
+
+
+def test_delivery_uses_the_store_doing_the_workshop_service(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    _, _, stores = checkout_data
+    _, quote, _ = quote_mixed_workshop(checkout_data, delivery=True)
+    assert quote.status_code == 201, quote.text
+    assert [row["store_id"] for row in quote.json()["allocations"]] == [stores[0]]
+    assert [row["store_id"] for row in quote.json()["delivery_routes"]] == [stores[0]]
 
 
 def test_untrusted_fit_pin_cannot_be_quoted_but_goods_can_sell_loose(
@@ -6424,6 +6528,7 @@ def test_handover_ownership_and_scope(
         "checkout_id": cart["checkout_id"],
         "locale": "vi",
         "pickup_store_id": stores[0],
+        "pickup_slot_id": pickup_slot(stores[0]),
     }
     priced = client.post("/api/quotes", json=quote, headers=headers)
     assert priced.status_code == 201, priced.text

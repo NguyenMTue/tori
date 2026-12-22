@@ -44,7 +44,7 @@ from tori.models import (
     Variant,
 )
 from tori.orders import decide_capture, expire_due
-from tori.rates import database_time
+from tori.rates import database_time, local_time
 from tori.refunds import ChargeSnapshot, ProviderRefund, submit_refund
 
 pytestmark = test_checkout.pytestmark
@@ -944,6 +944,29 @@ def test_two_staff_report_one_absence_once_and_damage_is_quarantined(
     unit = buyer.get(f"/api/orders/{order_id}").json()["units"][0]
     assert unit["disposition"] == "quarantined"
     assert len(history(order_id, "cash:absent")) == 1
+
+
+@pytest.mark.parametrize("checkout_data", ["accessory"], indirect=True)
+def test_same_day_cash_delivery_gets_a_full_day(
+    checkout_data: tuple[TestClient, str, list[int]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    buyer, sku, stores = checkout_data
+    monkeypatch.setenv("TORI_CASH_ENABLED", "1")
+    sign_in(buyer)
+    set_price(sku, 500_000)
+    delivery_zone(sku, stores[0])
+    with Session(database_engine()) as db, db.begin():
+        route = db.get(DeliveryCoverage, (sku, stores[0]))
+        assert route is not None
+        route.lead_days = 0
+        now = (database_time(db).astimezone(local_time) + timedelta(days=1)).replace(
+            hour=23, minute=59, second=0, microsecond=0
+        )
+    monkeypatch.setattr("tori.checkout.database_time", lambda db: now)
+    order_id, _, _ = delivery_order(buyer, sku)
+    with Session(database_engine()) as db:
+        order = db.get(Order, order_id)
+        assert order is not None and order.deadline == now + timedelta(hours=24)
 
 
 @pytest.mark.parametrize("checkout_data", ["accessory"], indirect=True)

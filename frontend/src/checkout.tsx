@@ -64,6 +64,7 @@ const wrongContact = (contact: Draft["contact"]) => contactFields.filter((field)
 const messages = {
   vi: {
     linkedBikeUnavailable: "Xe đạp liên kết không còn khả dụng. Hãy xóa phụ tùng liên kết đó khỏi giỏ hàng rồi thử lại.",
+    fullStreetAddress: "Số nhà, tên đường và phường, xã hoặc đặc khu",
     rewards: "Điểm thưởng", rewardPoints: "Điểm muốn dùng", rewardBalance: "Điểm đang có", rewardMost: "Đơn này dùng được tối đa", rewardFew: "Chưa đủ điểm hoặc tiền hàng để dùng điểm cho đơn này.", rewardOrCode: "Chỉ dùng được điểm hoặc mã giảm giá. Hãy để trống một trong hai.", rewardDiscount: "Giảm từ điểm thưởng", rewardEarn: "Điểm sẽ tích khi hoàn tất đơn", rewardError: "Không thể dùng số điểm này. Hãy xem số dư và điều kiện dùng điểm rồi thử lại.",
     checkout: "Thanh toán", steps: ["Liên hệ", "Nhận hàng", "Kiểm tra đơn"], cart: "Quay lại giỏ hàng", back: "Quay lại", next: "Tiếp tục", review: "Kiểm tra đơn", empty: "Giỏ hàng đang trống.", fixCart: "Hãy sửa giỏ hàng rồi tiếp tục.",
     goodsOnly: "Mã giảm giá chỉ áp dụng cho sản phẩm, không áp dụng cho dịch vụ xưởng.", remainder: "Số tiền hoàn lại nếu vắng hẹn", minutes: (value: number) => `${value} phút`,
@@ -78,6 +79,7 @@ const messages = {
   },
   en: {
     linkedBikeUnavailable: "The linked bike is no longer available. Remove the linked part from your cart and try again.",
+    fullStreetAddress: "House number, street, and ward, commune or special zone",
     rewards: "Reward points", rewardPoints: "Points to use", rewardBalance: "Available points", rewardMost: "Most you can use on this order", rewardFew: "You do not have enough points, or enough goods in the cart, to use points on this order.", rewardOrCode: "Use either points or discount codes. Leave one of them empty.", rewardDiscount: "Points discount", rewardEarn: "Points you earn when the order is finished", rewardError: "These points cannot be used. Check your balance and the terms, then try again.",
     checkout: "Checkout", steps: ["Contact", "Fulfilment", "Review"], cart: "Back to cart", back: "Back", next: "Continue", review: "Review order", empty: "Your cart is empty.", fixCart: "Change your cart, then continue.",
     goodsOnly: "Discount codes apply to goods only, not workshop services.", remainder: "No-show refund", minutes: (value: number) => `${value} min`,
@@ -190,11 +192,18 @@ function CheckoutForm({ locale, cardReady, checkoutId }: { locale: Locale; cardR
   }, []);
   useEffect(() => {
     let active = true;
-    void Promise.all([shopRequest<Store[]>("/stores"), shopRequest<{ locality: string }[]>("/zones"), import("./provinces.json")]).then(([locations, zones, places]) => {
+    void Promise.all([shopRequest<Store[]>("/stores"), shopRequest<{ locality: string; name_vi: string | null; name_en: string | null }[]>("/zones"), import("./provinces.json")]).then(([locations, zones, places]) => {
       if (!active) return;
       setStores(locations);
-      const served = new Set(zones.map((zone) => zone.locality));
-      setProvinces(places.default.filter((place) => served.has(place.code)));
+      const served = new Map(zones.map((zone) => [zone.locality, zone]));
+      const known = new Set(places.default.map((place) => place.code));
+      setProvinces([
+        ...places.default.filter((place) => served.has(place.code)),
+        ...Array.from(served.values()).flatMap(({ locality, name_vi, name_en }) =>
+          !known.has(locality) && name_vi && name_en
+            ? [{ code: locality, name_vi, name_en, wards: [] }]
+            : []),
+      ]);
     }, () => { if (active) setLoadFailed(true); });
     return () => { active = false; };
   }, []);
@@ -304,7 +313,7 @@ function CheckoutForm({ locale, cardReady, checkoutId }: { locale: Locale; cardR
     const allCodes = withTypedCode();
     const missing: Field[] = !physical ? [] : method === "pickup"
       ? [...(!store ? ["store" as const] : []), ...(preview && slots.length && !slot ? ["slot" as const] : [])]
-      : [...(!province ? ["province" as const] : !ward ? ["ward" as const] : []), ...(!address.trim() ? ["address" as const] : [])];
+      : [...(!province ? ["province" as const] : province.wards.length && !ward ? ["ward" as const] : []), ...(!address.trim() ? ["address" as const] : [])];
     if (!allCodes) missing.push("code");
     if (rewardTerms && points && !(Number.isInteger(Number(points)) && Number(points) >= rewardTerms.min_points && Number(points) <= usablePoints)) missing.push("points");
     if (missing.length || !allCodes) return markWrong(missing);
@@ -389,7 +398,7 @@ function CheckoutForm({ locale, cardReady, checkoutId }: { locale: Locale; cardR
   };
   const provinceName = (place: Province) => place[locale === "vi" ? "name_vi" : "name_en"];
   // Couriers read the Vietnamese names, whatever the page language.
-  const fullAddress = [address.trim(), ward, province?.name_vi].filter(Boolean).join(", ");
+  const fullAddress = [address.trim(), province?.wards.length ? ward : null, province?.name_vi].filter(Boolean).join(", ");
   const problems = cart && step < 2 ? cartProblems(cart, locale) : [];
   const failedLine = cart?.lines.find((line) => line.sku === error?.sku);
   const failedName = failedLine && ((locale === "vi" ? failedLine.name_vi : failedLine.name_en) ?? failedLine.sku);
@@ -430,9 +439,9 @@ function CheckoutForm({ locale, cardReady, checkoutId }: { locale: Locale; cardR
             </> : <>
               <PlacePicker key={locale} label={text.province} placeholder={text.placeSearch} empty={text.noPlace} field="province" places={provinces} name={provinceName}
                 value={province} onChange={(place) => { setProvinceCode(place?.code ?? ""); setWard(null); if (place) fixed("province"); clearOffer(); }} {...mark("province")} />{hint("province")}
-              {province && <PlacePicker key={province.code} label={text.ward} placeholder={text.placeSearch} empty={text.noPlace} field="ward" places={province.wards} name={String}
+              {!!province?.wards.length && <PlacePicker key={province.code} label={text.ward} placeholder={text.placeSearch} empty={text.noPlace} field="ward" places={province.wards} name={String}
                 value={ward} onChange={(place) => { setWard(place); if (place) fixed("ward"); clearOffer(); }} {...mark("ward")} />}{hint("ward")}
-              <label>{text.address}<Input {...mark("address")} required autoComplete="street-address" maxLength={400} value={address} onChange={(event) => { setAddress(event.target.value); fixed("address"); clearOffer(); }} /></label>{hint("address")}
+              <label>{province && !province.wards.length ? text.fullStreetAddress : text.address}<Input {...mark("address")} required autoComplete="street-address" maxLength={400} value={address} onChange={(event) => { setAddress(event.target.value); fixed("address"); clearOffer(); }} /></label>{hint("address")}
             </>}
           </> : <p>{text.workshopOnly}</p>}
           <p>{text.goodsOnly}</p>
