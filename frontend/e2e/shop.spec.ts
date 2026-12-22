@@ -289,7 +289,7 @@ for (const theme of ["light", "dark"] as const) {
     await expect(page.getByRole("heading", { name: "Giant Defy Advanced 2", level: 1 })).toBeVisible();
     const poster = page.getByRole("img", { name: "Giant Defy Advanced 2" });
     await expect(poster).toBeVisible();
-    await expect(poster).toHaveAttribute("src", /^https:\/\//);
+    await expect(poster).toHaveAttribute("src", /^\/photos\/giant-defy-advanced-2\//);
     await expect.poll(() => poster.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
     await checkLayout("detail");
     const mainView = page.getByRole("button", { name: "Góc chính" });
