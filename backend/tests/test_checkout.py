@@ -20,6 +20,7 @@ from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from alembic.script import ScriptDirectory
 from fastapi.testclient import TestClient
+from httpx import Client
 from httpx import Response as HTTPResponse
 from sqlalchemy import delete, func, select, text
 from sqlalchemy import event as sqlalchemy_event
@@ -714,7 +715,7 @@ def pickup_slot(store: int) -> int:
 
 
 def pay_request(
-    client: TestClient,
+    client: Client,
     sku: str,
     quantity: int,
     **destination: int | str | list[str],
