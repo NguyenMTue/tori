@@ -75,6 +75,7 @@ class StoreStock(BaseModel):
 
 
 class CartItem(BaseModel):
+    bike_unit_id: UUID | None = None
     sku: str
     product_slug: str | None = None
     name_vi: str | None = None
@@ -428,7 +429,7 @@ def cart_view(
         .outerjoin(Inventory, Inventory.variant_id == Variant.id)
         .where(CartLine.checkout_id == cart.checkout_id)
         .order_by(Variant.sku, Inventory.store_id, Inventory.lot)
-    )
+    ).all()
     now = database_time(db)
     rate = latest_rate(db, now.astimezone(local_time).date())
     items = goods_view(
@@ -439,6 +440,9 @@ def cart_view(
         rate=rate,
         locked_stock=locked_stock,
     )
+    targets = {line.variant_id: line.bike_unit_id for line, *_ in rows}
+    for item in items:
+        item.bike_unit_id = targets[item.variant_id]
     return CartView(
         checkout_id=cart.checkout_id,
         revision=cart.revision,
@@ -557,6 +561,8 @@ def edit_line(
                 )
                 cart.revision += 1
             elif line.quantity != quantity:
+                if line.bike_unit_id:
+                    raise conflict("bike_item_quantity_fixed")
                 line.quantity = quantity
                 cart.revision += 1
         elif line is not None:
@@ -693,6 +699,7 @@ def project_checkout(
     cart = locked_cart(db, checkout)
     check_revision(cart, data.revision)
     snapshot = cart_view(db, cart)
+    validate_targets(db, checkout, snapshot)
     now = snapshot.server_time
     rate = quote_rate(db, data.locale, now)
     services = service_offers(db, snapshot, data, rate)
@@ -1174,3 +1181,14 @@ def positive_lines(allocations: list[Allocation]) -> dict[tuple[str, int], int]:
                 key = (item.sku, price)
                 grouped[key] = grouped.get(key, 0) + count
     return grouped
+
+
+def validate_targets(db: Database, checkout: Checkout, cart: CartView) -> None:
+    from tori.handover import owned_bike
+
+    for target in sorted(
+        {line.bike_unit_id for line in cart.lines if line.bike_unit_id}
+    ):
+        if not checkout.user_id:
+            raise conflict("bike_unavailable")
+        owned_bike(db, checkout.user_id, target)

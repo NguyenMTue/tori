@@ -363,6 +363,7 @@ class SetupItem(Base):
 
 
 class CartLine(Base):
+    bike_unit_id: Mapped[UUID | None] = mapped_column(ForeignKey("order_units.id"))
     __tablename__ = "cart_lines"
     __table_args__ = (CheckConstraint("quantity > 0", name="quantity"),)
 
@@ -1215,3 +1216,28 @@ class ReviewChange(Base):
     recorded_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+
+
+class HandoverEvent(Base):
+    __tablename__ = "handover_events"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    bike_unit_id: Mapped[UUID] = mapped_column(ForeignKey("order_units.id"), index=True)
+    unit_id: Mapped[UUID] = mapped_column(ForeignKey("order_units.id"))
+    actor_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
+    store_id: Mapped[int] = mapped_column(ForeignKey("stores.id"))
+    recorded_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.clock_timestamp()
+    )
+    facts: Mapped[dict[str, Any]] = mapped_column(JSONB)
+
+
+class PartHotspot(Base):
+    __tablename__ = "part_hotspots"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    variant_id: Mapped[int] = mapped_column(ForeignKey("variants.id"), index=True)
+    revision: Mapped[int]
+    media_id: Mapped[int] = mapped_column(ForeignKey("product_media.id"))
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    details: Mapped[dict[str, Any]] = mapped_column(JSONB)

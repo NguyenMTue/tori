@@ -1,0 +1,79 @@
+import { test, expect } from "@playwright/test";
+
+const bike = "c72ab860-582c-44a0-a838-62ca74cc8fec";
+const order = "e0af9251-d199-4575-b2ca-59a20ae39ab2";
+const card = {
+  bike_unit_id: bike, order_id: order, sku: "CITY", ordinal: 1, name: "City", active: true,
+  size: "M", finish: "Black", revision: 2, lot: "B12", received_at: "2026-12-01",
+  media: { poster_path: "/pilot/city-poster.webp", glb_path: "/pilot/city.glb", angle_paths: [] },
+  events: [], notices: [], returns: [],
+};
+
+for (const colorScheme of ["light", "dark"] as const) {
+  test("bike history and keyboard part selection " + colorScheme, async ({page}) => {
+    const vi = colorScheme === "dark";
+    await page.addInitScript(v => localStorage.setItem("tori-locale", v ? "vi" : "en"), vi);
+    await page.emulateMedia({colorScheme, reducedMotion:"reduce"});
+    await page.route("**/api/me/bikes", r => r.fulfill({json:[card]}));
+    await page.route("**/api/orders/*/handover", r => r.fulfill({json:[card]}));
+    await page.route("**/api/me/bikes/*/parts?*", r => r.fulfill({json:[{
+      id:1, vi:"Van", en:"Valve", interface:"valve", position:null, dimension:null,
+      options:[{sku:"PART", previews:[], available:true, result:"unknown"}], services:[],
+    }]}));
+    await page.route("**/api/cart", r => r.fulfill({json:{checkout_id:order,revision:3}}));
+    await page.route("**/api/me/bikes/*/items", r => {
+      expect(r.request().postDataJSON()).toEqual({checkout_id:order,revision:3,sku:"PART",loose:true});
+      return r.fulfill({status:201,json:{}});
+    });
+    await page.goto("/me/bikes");
+    await expect(page.getByText(vi ? "Chưa có xác nhận lắp đặt." : "Installation unconfirmed.")).toBeVisible();
+    await page.getByRole("button",{name:vi?"Van":"Valve",exact:true}).press("Enter");
+    await expect(page.getByText(vi?/loại van/:/valve type/)).toBeVisible();
+    await page.getByRole("button",{name:vi?/Thêm vào giỏ/:/Add loose/}).first().press("Enter");
+    await expect(page.getByText(vi?/Đã thêm sản phẩm/:/Item added/)).toBeVisible();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+    await page.getByRole("link",{name:vi?"Phiếu bàn giao":"Handover Card"}).press("Enter");
+    await expect(page.getByRole("heading",{name:"City"})).toBeVisible();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  });
+}
+
+for (const colorScheme of ["light", "dark"] as const) {
+  test("staff record a later part on its linked bike " + colorScheme, async ({page}) => {
+    await page.emulateMedia({colorScheme, reducedMotion:"reduce"});
+    await page.route("**/api/me", r => r.fulfill({json:{email:"staff@example.test",role:"staff"}}));
+    await page.route("**/api/admin/orders/" + order, r => r.fulfill({json:{
+      id:order, state:"kept", operator_store_id:1, shipments:[], transfers:[], returns:[], pickup:null,
+      units:[{id:"part-unit", sku:"PART", size:null, name:"Valve", disposition:"active",
+        owned_bike:{id:bike, sku:"CITY", last_event_id:7}}],
+    }}));
+    await page.route("**/api/admin/orders/*/handover", r => {
+      expect(r.request().postDataJSON()).toEqual({kind:"installed",bike_unit_id:bike,unit_id:"part-unit",previous:7,position:"valve"});
+      return r.fulfill({status:201,json:{id:8}});
+    });
+    await page.goto("/admin/orders/" + order);
+    await page.getByLabel("Vị trí lắp").fill("valve");
+    await page.getByRole("button",{name:"Ghi nhận lắp đặt"}).press("Enter");
+    await expect(page.getByText("Đã lưu thay đổi.")).toBeVisible();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  });
+
+  test("staff record a loose unit " + colorScheme, async ({page}) => {
+    await page.emulateMedia({colorScheme, reducedMotion:"reduce"});
+    await page.route("**/api/me", r => r.fulfill({json:{email:"staff@example.test",role:"staff"}}));
+    await page.route("**/api/admin/orders/" + order, r => r.fulfill({json:{
+      id:order, state:"kept", operator_store_id:1, shipments:[], transfers:[], returns:[], pickup:null,
+      units:[{id:bike, sku:"CITY", size:"M", name:"City", last_event_id:7, disposition:"active"},
+        {id:"part-unit", sku:"PART", size:null,name:"Bell", disposition:"active"}],
+    }}));
+    await page.route("**/api/admin/orders/*/handover", r => {
+      expect(r.request().postDataJSON()).toEqual({kind:"loose",bike_unit_id:bike,unit_id:"part-unit",previous:7});
+      return r.fulfill({status:201,json:{id:8}});
+    });
+    await page.goto("/admin/orders/" + order);
+    await page.getByLabel("Thực tế bàn giao").selectOption("loose");
+    await page.getByRole("button",{name:"Ghi nhận bàn giao"}).press("Enter");
+    await expect(page.getByText("Đã lưu thay đổi.")).toBeVisible();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  });
+}

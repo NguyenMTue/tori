@@ -6,13 +6,14 @@ import { BrowserRouter, Link, Route, Routes, useMatch, useLocation, useParams, u
 import { formatPrice, getBike, getBikes } from "./api";
 import type { BikeCard, BikeDetail, Currency, Locale } from "./api";
 import { RateCredit } from "./rate-credit";
-import { pilotMedia, Poster, Viewer } from "./media";
+import { pilotMedia, Poster } from "./media";
 import { FitFinder } from "./fit";
 import { Admin } from "./admin";
 import { Account } from "./account";
 import { Assistant } from "./assistant";
 import { Support } from "./support";
 import { ProductReviews } from "./reviews";
+import { Bikes, PartViewer } from "./handover";
 import { BirdControls } from "./bird-controls";
 import { BrandLink } from "./bird-mark";
 import { SiteFooter } from "./site-footer";
@@ -191,7 +192,7 @@ function BikePage({ locale, currency }: Display) {
   return <>
     <Link className="back-link" to="/bikes">← {copy.bikes}</Link>
     <article className="detail">
-      <Viewer key={media?.id ?? variant?.sku ?? bike.slug} media={media} name={bike.name} locale={locale} initialAngle={angle} transitionName={pilot ? transitionName(slug) : undefined} />
+      <PartViewer key={`${variant?.sku ?? bike.slug}:${media?.id ?? "pilot"}`} path={variant ? `/products/${encodeURIComponent(bike.slug)}/parts?sku=${encodeURIComponent(variant.sku)}` : null} media={media} name={bike.name} locale={locale} initialAngle={angle} transitionName={pilot ? transitionName(slug) : undefined} />
       <div className="buy-panel">
         <div className="eyebrow">{categoryName(bike.category, locale)}{bike.demo && ` · ${copy.demo}`}</div>
         <h1>{bike.name}</h1>
@@ -369,6 +370,8 @@ function App() {
           <Route path="/orders/:orderId/result" element={<CustomerOrder locale={locale} result />} />
           <Route path="/orders/:orderId" element={<CustomerOrder locale={locale} />} />
           <Route path="/stores" element={<Stores locale={locale} />} />
+          <Route path="/me/bikes" element={<Bikes locale={locale} />} />
+          <Route path="/orders/:orderId/handover" element={<Bikes locale={locale} />} />
           <Route path="*" element={<h1>{copy.unknown}</h1>} />
         </Routes>
       </main>

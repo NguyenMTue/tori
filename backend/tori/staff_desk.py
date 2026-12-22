@@ -15,6 +15,7 @@ from tori.fulfilment import (
     require_store,
     staff_user,
 )
+from tori.handover import DeskBike, desk_bike, last_event_id
 from tori.models import (
     Appointment,
     Booking,
@@ -39,6 +40,8 @@ class DeskOrderSummary(BaseModel):
 
 
 class DeskUnit(BaseModel):
+    last_event_id: int
+    owned_bike: DeskBike | None
     id: UUID
     name: str
     sku: str
@@ -187,6 +190,8 @@ def order_detail(
             ],
             units=[
                 DeskUnit(
+                    last_event_id=last_event_id(db, unit.id),
+                    owned_bike=desk_bike(db, order, unit, line, store_id),
                     id=unit.id,
                     name=line.name,
                     sku=line.sku,

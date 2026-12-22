@@ -203,6 +203,8 @@ def propose(
     if variant is None:
         raise HTTPException(404, detail={"code": "unknown_sku"})
     line = db.get(CartLine, (checkout.id, variant.id))
+    if line is not None and line.bike_unit_id is not None:
+        raise conflict("bike_item_quantity_fixed")
     before = line.quantity if line else 0
     if not available(db, variant, before + data.quantity):
         raise conflict("stock_unavailable")
@@ -291,6 +293,8 @@ def confirm(
             or variant.price_vnd != row.unit_vnd
         ):
             reason = "variant_changed"
+        elif line is not None and line.bike_unit_id is not None:
+            reason = "bike_item_quantity_fixed"
         elif row.quantity <= 0 or not available(db, variant, total):
             reason = "stock_unavailable"
         elif database_time(db) >= row.expires_at:
