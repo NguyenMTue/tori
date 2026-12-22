@@ -569,6 +569,36 @@ test("Back, Forward and reload keep the typed details until the order is placed"
   expect(await savedDraft(page)).not.toContain("buyer@example.test");
 });
 
+test("a reload after a lost response leads to the free order that was placed", async ({ page }) => {
+  await reviewPickup(page, true);
+  const place = page.getByRole("button", { name: "Đặt đơn không cần thanh toán" });
+  const failed = page.getByRole("alert").filter({ hasText: "Không thể hoàn tất yêu cầu. Hãy thử lại." });
+  // The request never arrived, so nothing was placed: the reload shows the same review again.
+  await page.route("**/api/orders", (route) => route.abort());
+  await place.click();
+  await expect(failed).toBeVisible();
+  await page.reload();
+  await expect(place).toBeEnabled();
+  await page.unroute("**/api/orders");
+
+  let order = "";
+  await page.route("**/api/orders", async (route) => {
+    if (!order) order = (await (await route.fetch()).json()).order_id;
+    await route.abort();
+  });
+  await place.click();
+  await expect(failed).toBeVisible();
+  expect(order).toMatch(/^[0-9a-f-]{36}$/);
+  // Still offline: the order is not forgotten.
+  await page.reload();
+  await expect(failed).toBeVisible();
+  await page.unroute("**/api/orders");
+  await page.getByRole("button", { name: "Thử lại", exact: true }).click();
+  await expect(page).toHaveURL(`/orders/${order}/result`);
+  await expect(page.getByRole("heading", { name: "Đơn hàng đã được xác nhận" })).toBeVisible();
+  expect(await savedDraft(page)).toBeNull();
+});
+
 test("a step opened without its details falls back to the first one", async ({ page }) => {
   await addPickupItem(page);
   await page.goto("/checkout?step=3");
