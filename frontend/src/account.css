@@ -16,7 +16,6 @@
 .account-panel form, .account-panel label { display: grid; gap: .5rem; width: 100%; }
 .account-panel form { gap: 1rem; }
 .account-panel button { min-height: 2.75rem; height: auto; white-space: normal; justify-self: start; }
-.account-panel input { min-height: 2.75rem; }
 .account-panel nav { display: flex; flex-wrap: wrap; gap: .5rem 1rem; }
 .account-panel a { text-decoration: underline; text-underline-offset: .18em; }
 .account-orders { margin: 0; padding-inline-start: 1.25rem; }

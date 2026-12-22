@@ -32,6 +32,7 @@ import { cardConfirmation } from "./card-confirmation";
 import { CustomerOrder } from "./customer-order";
 import { Stores } from "./stores";
 import { Launch } from "./launch";
+import { Look } from "./look";
 import { useTheme } from "./use-theme";
 import { RideBench } from "./ride-bench";
 import { Home } from "./home";
@@ -41,6 +42,7 @@ import { NativeSelect, NativeSelectOption } from "./components/ui/native-select"
 import { Sheet, SheetClose, SheetContent, SheetFooter, SheetHeader, SheetTitle, SheetTrigger } from "./components/ui/sheet";
 import { Switch } from "./components/ui/switch";
 import "./tokens.css";
+import "virtual:theme.css";
 import "./bench.css";
 
 const messages = {
@@ -250,10 +252,10 @@ function App() {
     document.documentElement.lang = locale;
     localStorage.setItem("tori-locale", locale);
   }, [locale]);
-  if (admin) return <Admin locale={locale} dark={dark} setDark={setDark} />;
+  if (admin) return <Look locale={locale} dark={dark}><Admin locale={locale} dark={dark} setDark={setDark} /></Look>;
 
   return (
-    <>
+    <Look locale={locale} dark={dark}>
       <a className="skip-link" href="#main">{locale === "vi" ? "Tới nội dung" : "Skip to content"}</a>
       <header className="site-header">
         <BrandLink to="/" />
@@ -318,7 +320,7 @@ function App() {
         </Routes>
       </main>
       <SiteFooter locale={locale} />
-    </>
+    </Look>
   );
 }
 

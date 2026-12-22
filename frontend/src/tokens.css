@@ -1,7 +1,8 @@
-@layer theme, base, components, utilities;
+@layer reset, theme, base, astryx-base, astryx-theme, components, utilities;
 @import "tailwindcss/theme.css" layer(theme);
 @import "tailwindcss/utilities.css" layer(utilities);
 @import "tw-animate-css";
+@import "@astryxdesign/core/astryx.css";
 @import "@fontsource-variable/manrope";
 @import "@fontsource/be-vietnam-pro/400.css";
 @import "@fontsource/be-vietnam-pro/600.css";
@@ -42,11 +43,12 @@
 
 :root {
   color-scheme: light;
-  --surface: #f6f8f9;
-  --text: #20282d;
-  --muted: #4e5b63;
-  --panel: #ffffff;
-  --header: #f6f8f9;
+  /* Tori's names for the values of theme.ts, which hold for light and dark. */
+  --surface: var(--color-background-body);
+  --text: var(--color-text-primary);
+  --muted: var(--color-text-secondary);
+  --panel: var(--color-background-surface);
+  --header: var(--surface);
   --stage: #e7ecee;
   --sky: #e7ecee;
   --wheel: #1b2226;
@@ -56,12 +58,12 @@
   --on-rim: #252c0b;
   --chosen: var(--wheel);
   --on-chosen: var(--on-wheel);
-  --inverse: #50591b;
-  --on-inverse: #ffffff;
-  --border: #65737a;
-  --line: #cbd4d8;
-  --radius: 1.75rem;
-  --display: "Manrope Variable", system-ui, sans-serif;
+  --inverse: var(--color-accent);
+  --on-inverse: var(--color-on-accent);
+  --border: var(--color-border-control);
+  --line: var(--color-border);
+  --radius: var(--radius-container);
+  --display: var(--font-family-heading);
   --h-hero: clamp(2.9rem, 5.9vw, 5.9rem);
   --h-1: clamp(2.5rem, 5.6vw, 5.25rem);
   --h-2: clamp(1.6rem, 2.6vw, 2.4rem);
@@ -75,7 +77,7 @@
   --s-6: clamp(5rem, 10vw, 9rem);
   --page: 90rem;
   --edge: clamp(1.25rem, 4.45vw, 4rem);
-  --round: 999px;
+  --round: var(--radius-full);
   --roll: cubic-bezier(.22, .9, .24, 1);
   --quick: .22s;
   --turn: .9s;
@@ -90,7 +92,7 @@
   --muted-foreground: var(--muted);
   --input: var(--border);
   --ring: var(--inverse);
-  --destructive: #b3261e;
+  --destructive: var(--color-error);
   --bench-night: #10161f;
   --bench-deep: #344b62;
   --bench-halo: #f9f7ed;
@@ -102,74 +104,103 @@
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --surface: #171c20;
-  --text: #f5f8f9;
-  --muted: #c0ccd2;
-  --panel: #222a30;
-  --header: #171c20;
   --stage: #48545b;
   --sky: #2b3a48;
   --wheel: #0b1014;
   --chosen: var(--rim);
   --on-chosen: var(--on-rim);
-  --inverse: #d5e67d;
-  --on-inverse: #252c0b;
-  --border: #9bafb9;
-  --line: #4a5c66;
-  --destructive: #ffb4ab;
   --bench-shadow: #10151880;
   --bench-halo: #64747b;
   --bench-beam: #78929f2e;
 }
 
-body {
-  margin: 0;
-  background: var(--surface);
-  color: var(--text);
-  font: 1rem/1.55 "Be Vietnam Pro", system-ui, sans-serif;
-  -webkit-font-smoothing: antialiased;
+/* Bare elements. In a layer, so that Astryx's components and Tailwind classes win over them. */
+@layer base {
+  body {
+    margin: 0;
+    background: var(--surface);
+    color: var(--text);
+    font: 1rem/1.55 var(--font-family-body);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  main { width: 100%; max-width: var(--page); margin-inline: auto; flex: 1; }
+
+  nav, .settings, label {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+  }
+
+  a {
+    color: inherit;
+    text-underline-offset: 0.15em;
+  }
+
+  select, input, textarea {
+    font: inherit;
+    accent-color: var(--inverse);
+  }
+
+  select, textarea, input:not([type="checkbox"], [type="radio"]) {
+    min-width: 0;
+    min-height: 3.25rem;
+    padding: .7rem 1.25rem;
+    color: var(--text);
+    background: var(--panel);
+    border: 1.5px solid var(--border);
+    border-radius: var(--round);
+  }
+  textarea { border-radius: calc(var(--radius) * .7); }
+  input[type="file"] { border-radius: calc(var(--radius) * .7); }
+  :is(select, textarea, input):not([type="checkbox"], [type="radio"]):focus-visible { border-color: var(--text); outline: 2px solid var(--text); outline-offset: 1px; }
+  :is(input, select, textarea)[aria-invalid="true"] { border-color: var(--destructive); }
+  input:is([type="checkbox"], [type="radio"]) { width: 1.25rem; height: 1.25rem; flex: none; }
+
+  ::placeholder { color: var(--muted); opacity: 1; }
+
+  * { box-sizing: border-box; }
+  main { padding: clamp(1.25rem, 4vw, 3.5rem) var(--edge) var(--s-5); }
+
+  h1, h2, h3 { font-family: var(--display); font-weight: 800; text-wrap: balance; }
+  h1, h2, p { margin-top: 0; }
+  h1 { font-size: var(--h-1); line-height: 1.08; letter-spacing: -.05em; margin-bottom: var(--s-2); }
+  h2 { font-size: var(--h-2); line-height: 1.15; letter-spacing: -.035em; }
+  h3 { font-size: var(--h-3); line-height: 1.3; letter-spacing: -.02em; }
+
+  button, .button {
+    font: inherit;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: .5rem;
+    min-height: 2.75rem;
+    padding: .55rem 1.1rem;
+    color: var(--text);
+    background: var(--panel);
+    border: 1.5px solid var(--border);
+    border-radius: var(--round);
+    text-decoration: none;
+    cursor: pointer;
+    transition: scale var(--quick) var(--roll), background-color var(--quick), color var(--quick);
+  }
+  button:hover, .button:hover { box-shadow: inset 0 0 0 1px currentColor; }
+  button:active, .button:active { scale: .97; }
+  button:disabled { cursor: default; scale: none; box-shadow: none; color: var(--muted); background: var(--panel); border-color: var(--border); }
+  .inverse, button:where([data-slot="button"][data-variant="default"]) { min-height: 3.25rem; padding: .7rem 1.6rem; background: var(--primary); color: var(--primary-foreground); border-color: var(--primary); }
+  button[data-slot="button"][data-variant="default"]:disabled { color: var(--muted); background: var(--panel); border-color: var(--border); }
+  button[aria-pressed="true"] { background: var(--chosen); color: var(--on-chosen); border-color: var(--chosen); }
+  .button-line { background: transparent; color: inherit; border-color: currentColor; min-height: 3.25rem; padding: .7rem 1.6rem; }
+
+  :focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
 }
 
 #root { display: flex; flex-direction: column; min-height: 100dvh; }
 /* On a page that opens with the wheel, the sky runs up behind the header. */
 #root:has(.product-top, .wheel-top) { background: linear-gradient(var(--sky) 12rem, transparent 0); }
 #root:has(.product-top, .wheel-top) .site-header { --bird-eye: var(--sky); }
-main { width: 100%; max-width: var(--page); margin-inline: auto; flex: 1; }
-
-nav, .settings, label {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.75rem;
-}
-
-a {
-  color: inherit;
-  text-underline-offset: 0.15em;
-}
-
-select, input, textarea {
-  font: inherit;
-  accent-color: var(--inverse);
-}
-
-select, textarea, input:not([type="checkbox"], [type="radio"]) {
-  min-width: 0;
-  min-height: 3.25rem;
-  padding: .7rem 1.25rem;
-  color: var(--text);
-  background: var(--panel);
-  border: 1.5px solid var(--border);
-  border-radius: var(--round);
-}
-textarea { border-radius: calc(var(--radius) * .7); }
-input[type="file"] { border-radius: calc(var(--radius) * .7); }
-:is(select, textarea, input):not([type="checkbox"], [type="radio"]):focus-visible { border-color: var(--text); outline: 2px solid var(--text); outline-offset: 1px; }
-:is(input, select, textarea)[aria-invalid="true"] { border-color: var(--destructive); }
-input:is([type="checkbox"], [type="radio"]) { width: 1.25rem; height: 1.25rem; flex: none; }
-
-::placeholder { color: var(--muted); opacity: 1; }
-
 .shadcn-switch {
   display: inline-flex;
   align-items: center;
@@ -192,9 +223,6 @@ input:is([type="checkbox"], [type="radio"]) { width: 1.25rem; height: 1.25rem; f
 
 .shadcn-switch[data-checked], .shadcn-switch[data-checked]:hover { border-color: var(--primary); background: var(--primary); }
 .shadcn-switch[data-checked] [data-slot="switch-thumb"] { margin-inline-start: auto; background: var(--primary-foreground); }
-
-* { box-sizing: border-box; }
-main { padding: clamp(1.25rem, 4vw, 3.5rem) var(--edge) var(--s-5); }
 
 .skip-link { position: fixed; left: 1rem; top: -5rem; z-index: 99; padding: .8rem 1.2rem; border-radius: var(--round); background: var(--wheel); color: var(--on-wheel); font-weight: 600; }
 .skip-link:focus { top: 1rem; }
@@ -267,36 +295,6 @@ main { padding: clamp(1.25rem, 4vw, 3.5rem) var(--edge) var(--s-5); }
 .site-footer p { max-width: 70ch; margin: 0; color: var(--on-wheel-soft); font-size: var(--small); }
 .admin-shell .site-footer { grid-column: 1 / -1; padding: 1.1rem 1rem; }
 
-h1, h2, h3 { font-family: var(--display); font-weight: 800; text-wrap: balance; }
-h1, h2, p { margin-top: 0; }
-h1 { font-size: var(--h-1); line-height: 1.08; letter-spacing: -.05em; margin-bottom: var(--s-2); }
-h2 { font-size: var(--h-2); line-height: 1.15; letter-spacing: -.035em; }
-h3 { font-size: var(--h-3); line-height: 1.3; letter-spacing: -.02em; }
-
-button, .button {
-  font: inherit;
-  font-weight: 600;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: .5rem;
-  min-height: 2.75rem;
-  padding: .55rem 1.1rem;
-  color: var(--text);
-  background: var(--panel);
-  border: 1.5px solid var(--border);
-  border-radius: var(--round);
-  text-decoration: none;
-  cursor: pointer;
-  transition: scale var(--quick) var(--roll), background-color var(--quick), color var(--quick);
-}
-button:hover, .button:hover { box-shadow: inset 0 0 0 1px currentColor; }
-button:active, .button:active { scale: .97; }
-button:disabled { cursor: default; scale: none; box-shadow: none; color: var(--muted); background: var(--panel); border-color: var(--border); }
-.inverse, button:where([data-slot="button"][data-variant="default"]) { min-height: 3.25rem; padding: .7rem 1.6rem; background: var(--primary); color: var(--primary-foreground); border-color: var(--primary); }
-button[data-slot="button"][data-variant="default"]:disabled { color: var(--muted); background: var(--panel); border-color: var(--border); }
-button[aria-pressed="true"] { background: var(--chosen); color: var(--on-chosen); border-color: var(--chosen); }
-.button-line { background: transparent; color: inherit; border-color: currentColor; min-height: 3.25rem; padding: .7rem 1.6rem; }
 .on-wheel { background: var(--wheel); color: var(--on-wheel); --primary: var(--rim); --primary-foreground: var(--on-rim); }
 .on-wheel .inverse { background: var(--rim); color: var(--on-rim); border-color: var(--rim); }
 /* The small wheel inside a main button. It turns once when the button is pointed at. */
@@ -306,7 +304,6 @@ button[aria-pressed="true"] { background: var(--chosen); color: var(--on-chosen)
 .link:hover { background-size: 0 1.5px; background-position: 100% 100%; }
 .back-link { text-decoration: none; }
 .back-link:hover { text-decoration: underline; }
-:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
 .toolbar + section > h2 { margin-top: var(--s-3); }
 .toolbar { display: flex; flex-wrap: wrap; gap: .45rem; align-items: center; }
 .hero, .detail { display: grid; gap: clamp(1rem, 3vw, 2.75rem); align-items: start; }

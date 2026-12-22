@@ -22,7 +22,7 @@
 .support-editor fieldset { border: 0; min-width: 0; padding: 0; max-width: 38rem; }
 .support-shift { flex-wrap: wrap; padding: .85rem 0; border-bottom: 1px solid var(--line); }
 .support-shift strong { flex: 1; min-width: 7rem; }
-.support-editor input { width: auto; min-height: 2.75rem; max-width: 100%; }
+.support-editor input { width: auto; max-width: 100%; }
 .support-editor h3 { margin-top: 1.5rem; }
 .support-editor .support-actions { margin-block: 1rem; flex-wrap: wrap; justify-content: flex-start; }
 @media (max-width: 48rem) {

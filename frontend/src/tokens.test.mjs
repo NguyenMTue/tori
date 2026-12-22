@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
+import { theme } from "./theme.ts";
+
 const stylesheet = readFileSync(new URL("./tokens.css", import.meta.url), "utf8");
 const palettes = stylesheet.matchAll(/color-scheme: (light|dark);([^}]+)/g);
 
@@ -20,8 +22,10 @@ const byMode = new Map(Array.from(palettes, ([, mode, css]) => [
 /** The colour of a token; dark keeps the light value of what it does not set. */
 function colour(mode, name) {
   const value = byMode.get(mode).get(name) ?? byMode.get("light").get(name);
-  const alias = value?.match(/^var\(--([\w-]+)\)$/);
-  return alias ? colour(mode, alias[1]) : value;
+  const alias = value?.match(/^var\(--([\w-]+)\)$/)?.[1];
+  const [, light, dark] = theme.tokens[`--${alias}`]?.match(/^light-dark\((#[\da-f]+), (#[\da-f]+)\)$/i) ?? [];
+  if (light) return mode === "dark" ? dark : light;
+  return alias ? colour(mode, alias) : value;
 }
 
 test("home sky colours keep their text readable", () => {
@@ -50,6 +54,8 @@ for (const mode of ["light", "dark"]) {
       ["rim", "wheel"],
       ["on-rim", "rim"],
       ["on-chosen", "chosen"],
+      ["destructive", "panel"],
+      ["destructive", "surface"],
     ];
     const controls = [
       ...surfaces.flatMap((background) => ["border", "inverse"].map((ink) => [ink, background])),

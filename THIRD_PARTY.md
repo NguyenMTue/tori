@@ -46,6 +46,14 @@ On 2026-12-16 the rest of the Base Nova components were added with
 license as above. Icons come from `lucide-react` (ISC), animation classes from
 `tw-animate-css` (MIT).
 
+## Astryx design system
+
+`@astryxdesign/core` 0.7.31 (MIT, Meta Platforms, https://github.com/meta/astryx) gives the
+base styles and components, and `@stylexjs/stylex` 0.19.1 (MIT, Meta Platforms,
+https://github.com/facebook/stylex) is its styling runtime. Both are npm packages pinned in
+`frontend/package.json`; no source is copied. `frontend/src/theme.ts` holds Tori's own look.
+The package's install script is refused in `frontend/pnpm-workspace.yaml`.
+
 ## Vietnamese provinces and wards
 
 `frontend/src/provinces.json` and `backend/data/provinces.json` come from

@@ -1,6 +1,6 @@
 FROM node:24-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS build
 WORKDIR /app
-COPY package.json pnpm-lock.yaml ./
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN npm install --global pnpm@12.30.1 && pnpm install --frozen-lockfile
 COPY index.html tsconfig.json vite.config.ts ./
 COPY public public
