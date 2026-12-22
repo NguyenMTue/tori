@@ -117,6 +117,7 @@ FIT: JsonValue = {
         ([MARLIN], "Có size L, còn hàng.", True),
         ([MARLIN], "Size L còn 8 chiếc.", False),
         ([MARLIN], "Không có size XL.", False),
+        ([ESCAPE], "Bạn xem size XXL đang còn hàng nhé.", False),
         # Sizes.
         ([ESCAPE], "Xe có size S, M và L.", True),
         ([ESCAPE], "Xe có size S, M và XL.", False),

@@ -70,7 +70,7 @@ _recommended = re.compile(
     re.IGNORECASE,
 )
 _condition = re.compile(
-    r"\b(?:nếu|kiểm tra|xem|if|whether|check|see)\b|\bcòn (?:hàng )?(?:không|ko|hay)\b",
+    r"\b(?:nếu|kiểm tra|if|whether)\b|\bcòn (?:hàng )?(?:không|ko|hay)\b",
     re.IGNORECASE,
 )
 _sold_out = re.compile(
@@ -298,6 +298,8 @@ class Grounding:
 
     def allows(self, sentence: str) -> bool:
         """False when the sentence states a price, stock or size that no record backs."""
+        if len(sentence) > 1000:  # An answer has at most 80 words.
+            return False
         text = clear_amounts(sentence.translate(str.maketrans("", "", "*_`~")))
         parts: list[tuple[int, list[frozenset[str]]]] = []
         mentions = self._mentions(text)
