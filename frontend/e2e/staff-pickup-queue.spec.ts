@@ -3,6 +3,7 @@ import { expect, test } from "@playwright/test";
 const earlier = "fc9aa5b0-6da9-4daf-8a83-56dace17bf45";
 const later = "fc9aa5b0-6da9-4daf-8a83-56dace17bf46";
 const pending = "fc9aa5b0-6da9-4daf-8a83-56dace17bf47";
+const paid = { unpaid_vnd: null, pay_by: null };
 
 for (const [locale, colorScheme] of [["vi", "light"], ["en", "dark"]] as const) {
   test(`pickup queue and stock levels in ${locale} ${colorScheme}`, async ({ page }, testInfo) => {
@@ -13,9 +14,9 @@ for (const [locale, colorScheme] of [["vi", "light"], ["en", "dark"]] as const) 
     await page.route("**/api/admin/desk-stores", (route) => route.fulfill({ json: [{ id: 1, name_vi: "Hà Nội", name_en: "Hanoi" }] }));
     await page.route((url) => url.pathname === "/api/admin/pickup-queue/1", (route) => route.fulfill({ json: {
       day: "2030-01-03", items: [
-        { order_id: earlier, step: "collect", sku: "TEST-A", quantity: 2, state: "booked", due_at: "2030-01-03T01:00:00Z" },
-        { order_id: later, step: "collect", sku: "TEST-B", quantity: 1, state: "booked", due_at: "2030-01-03T03:00:00Z" },
-        { order_id: pending, step: "receive", sku: "TEST-C", quantity: 1, state: "in_transit", due_at: null },
+        { order_id: earlier, step: "collect", sku: "TEST-A", quantity: 2, state: "booked", due_at: "2030-01-03T01:00:00Z", ...paid },
+        { order_id: later, step: "collect", sku: "TEST-B", quantity: 1, state: "booked", due_at: "2030-01-03T03:00:00Z", ...paid },
+        { order_id: pending, step: "receive", sku: "TEST-C", quantity: 1, state: "in_transit", due_at: null, ...paid },
       ],
     } }));
     await page.route(`**/api/admin/orders/${earlier}`, (route) => route.fulfill({ json: {
@@ -61,5 +62,48 @@ for (const [locale, colorScheme] of [["vi", "light"], ["en", "dark"]] as const) 
     await lot.press("Enter");
     await expect(page.getByLabel(vi ? "Lọc lô theo SKU" : "Filter lots by SKU")).toBeFocused();
     await expect(page.getByRole("heading", { name: "TEST-B · TEST-LOT" })).toBeVisible();
+  });
+}
+
+for (const [locale, colorScheme] of [["vi", "dark"], ["en", "light"]] as const) {
+  test(`cash row unpaid, paid and expired in ${locale} ${colorScheme}`, async ({ page }, testInfo) => {
+    const vi = locale === "vi";
+    await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+    await page.addInitScript((language) => localStorage.setItem("tori-locale", language), locale);
+    await page.route("**/api/me", (route) => route.fulfill({ json: { email: "staff@example.test", role: "staff" } }));
+    await page.route("**/api/admin/desk-stores", (route) => route.fulfill({ json: [{ id: 1, name_vi: "Hà Nội", name_en: "Hanoi" }] }));
+    const row = { order_id: earlier, step: "collect", sku: "TEST-A", quantity: 1, state: "booked", due_at: "2030-01-03T01:00:00Z" };
+    let items: object[] = [{ ...row, unpaid_vnd: 6500125, pay_by: "2030-01-04T02:00:00Z" }];
+    await page.route((url) => url.pathname === "/api/admin/pickup-queue/1", (route) => route.fulfill({ json: { day: "2030-01-03", items } }));
+    await page.route(`**/api/admin/orders/${earlier}`, (route) => route.fulfill({ json: {
+      id: earlier, state: "kept", payment_reviews: [], operator_store_id: 1, shipments: [], transfers: [], units: [], returns: [],
+      pickup: { store_id: 1, starts_at: "2030-01-03T01:00:00Z", state: "booked" }, cash: { state: "cash_due" },
+    } }));
+
+    const collected = page.getByRole("heading", { name: vi ? "Xác nhận đã nhận hàng" : "Mark collected" });
+    const unpaid = page.getByText(vi ? "Chưa thanh toán" : "Unpaid", { exact: true });
+    const refresh = page.getByRole("button", { name: vi ? "Tải lại" : "Refresh" });
+    await page.goto("/admin/pickup-queue");
+    await expect(unpaid).toBeVisible();
+    await expect(page.getByRole("heading", { name: vi ? "Thu tiền rồi giao hàng" : "Take payment, then hand over" })).toBeVisible();
+    await expect(page.getByText(vi ? "Phải thu tiền trước khi giao hàng." : "Take payment before handing over the items.")).toBeVisible();
+    await expect(page.getByText(/6[.,]500[.,]125/)).toBeVisible();
+    await expect(page.locator('time[datetime="2030-01-04T02:00:00Z"]')).toBeVisible();
+    await expect(collected).toHaveCount(0);
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.screenshot({ path: testInfo.outputPath("cash-unpaid.png"), fullPage: true });
+    await page.getByRole("link", { name: new RegExp(earlier) }).click();
+    await expect(page.getByRole("heading", { name: vi ? "Nhận tại cửa hàng" : "Pickup", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: vi ? "Xác nhận đã nhận hàng" : "Mark collected" })).toHaveCount(0);
+
+    await page.goBack();
+    items = [{ ...row, ...paid }];
+    await refresh.click();
+    await expect(collected).toBeVisible();
+    await expect(unpaid).toHaveCount(0);
+
+    items = [];
+    await refresh.click();
+    await expect(page.getByText(vi ? "Không có việc nhận hàng đang chờ." : "No pending pickup work.")).toBeVisible();
   });
 }

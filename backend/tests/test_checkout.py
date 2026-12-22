@@ -20,7 +20,7 @@ from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from alembic.script import ScriptDirectory
 from fastapi.testclient import TestClient
-from httpx import Response as HTTPResponse
+from httpx2 import Response as HTTPResponse
 from sqlalchemy import delete, func, select, text
 from sqlalchemy import event as sqlalchemy_event
 from sqlalchemy.exc import DBAPIError, IntegrityError
@@ -457,15 +457,22 @@ def test_cart_mutations_reject_equal_revision_from_another_account(
         for method, path, input_key, payload in mutations:
             data = {"revision": stale["revision"], **payload}
             for identity in ({}, {"checkout_id": "not-a-uuid"}):
+                invalid_body = {**data, **identity}
                 invalid = client.request(
-                    method, path, headers=headers, **{input_key: {**data, **identity}}
+                    method,
+                    path,
+                    headers=headers,
+                    json=invalid_body if input_key == "json" else None,
+                    params=invalid_body if input_key == "params" else None,
                 )
                 assert invalid.status_code == 422, invalid.text
+            stale_body = {**data, "checkout_id": stale["checkout_id"]}
             rejected = client.request(
                 method,
                 path,
                 headers=headers,
-                **{input_key: {**data, "checkout_id": stale["checkout_id"]}},
+                json=stale_body if input_key == "json" else None,
+                params=stale_body if input_key == "params" else None,
             )
             assert rejected.status_code == 409, rejected.text
             assert rejected.json()["detail"] == {

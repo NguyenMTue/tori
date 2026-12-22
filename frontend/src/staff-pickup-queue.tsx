@@ -14,7 +14,7 @@ const steps = {
   collect: ["Xác nhận đã nhận hàng", "Mark collected"],
 };
 
-type Item = { order_id: string; step: keyof typeof steps; state: string; due_at: string | null; sku: string; quantity: number };
+type Item = { order_id: string; step: keyof typeof steps; state: string; due_at: string | null; sku: string; quantity: number; unpaid_vnd: number | null; pay_by: string | null };
 type Queue = { day: string; items: Item[] };
 
 export function StaffPickupQueue({ locale }: { locale: Locale }) {
@@ -26,6 +26,7 @@ export function StaffPickupQueue({ locale }: { locale: Locale }) {
   const queue = useAdminData<Queue>(store ? `/admin/pickup-queue/${store}?v=${version}` : null);
   const format = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Ho_Chi_Minh" });
   const dateFormat = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: "Asia/Ho_Chi_Minh" });
+  const vnd = new Intl.NumberFormat(locale, { style: "currency", currency: "VND" });
   const groups = new Map<string, Item[]>();
   for (const item of queue.data?.items ?? []) {
     const key = `${item.order_id}:${item.step}`;
@@ -47,8 +48,13 @@ export function StaffPickupQueue({ locale }: { locale: Locale }) {
         {Array.from(groups, ([key, items]) => {
           const first = items[0];
           return <section className="admin-panel" key={key}>
-            <h2>{steps[first.step][vi ? 0 : 1]}</h2>
+            <h2>{first.step === "collect" && first.unpaid_vnd !== null ? (vi ? "Thu tiền rồi giao hàng" : "Take payment, then hand over") : steps[first.step][vi ? 0 : 1]}</h2>
             <p>{first.due_at ? <time dateTime={first.due_at}>{format.format(new Date(first.due_at))}</time> : (vi ? "Chưa có giờ hẹn" : "No appointment time")}</p>
+            {first.unpaid_vnd !== null && first.pay_by && <div>
+              <p><strong>{vi ? "Chưa thanh toán" : "Unpaid"}</strong> · {vi ? "Cần thu" : "Collect"} {vnd.format(first.unpaid_vnd)} · {vi ? "Hạn" : "Deadline"} <time dateTime={first.pay_by}>{format.format(new Date(first.pay_by))}</time></p>
+              <p>{vi ? "Phải thu tiền trước khi giao hàng." : "Take payment before handing over the items."}</p>
+              {/* Issue #11: the button that records the cash goes here. */}
+            </div>}
             <ul className="staff-list">{items.map((item) => <li key={`${item.sku}:${item.state}`}><strong>{item.sku}</strong> × {item.quantity} · {statusLabel(item.state, locale)}</li>)}</ul>
             <Link to={`/admin/orders/${first.order_id}`}>{vi ? "Mở đơn hàng" : "Open order"} <span className="staff-id">{first.order_id}</span></Link>
           </section>;

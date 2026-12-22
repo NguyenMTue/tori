@@ -13,10 +13,12 @@ from tori.models import (
     Order,
     OrderLine,
     OrderUnit,
+    Payment,
     PickupSlot,
     Store,
     Transfer,
 )
+from tori.orders import expire_due
 from tori.rates import database_time, local_time
 
 router = APIRouter()
@@ -30,6 +32,9 @@ class PickupQueueItem(BaseModel):
     due_at: datetime | None
     sku: str
     quantity: int
+    # Cash still to be taken at the counter, and when the order lapses.
+    unpaid_vnd: int | None
+    pay_by: datetime | None
 
 
 class PickupQueue(BaseModel):
@@ -42,6 +47,7 @@ def pickup_queue(
     store_id: int, request: Request, response: Response, db: Database
 ) -> PickupQueue:
     response.headers["Cache-Control"] = "no-store"
+    expire_due(db.get_bind(), cash_only=True)
     with db.begin():
         require_store(staff_user(request, db), store_id)
         if db.get(Store, store_id) is None:
@@ -82,8 +88,21 @@ def pickup_queue(
             else_=OrderUnit.disposition,
         )
         due = case((handover, PickupSlot.starts_at))
+        unpaid = Payment.state == "cash_due"
+        unpaid_vnd = case((unpaid, Payment.expected_minor))
+        pay_by = case((unpaid, Order.deadline))
         rows = db.execute(
-            select(Order.id, step, state, due, OrderLine.sku, func.count(OrderUnit.id))
+            select(
+                Order.id,
+                step,
+                state,
+                due,
+                OrderLine.sku,
+                func.count(OrderUnit.id),
+                unpaid_vnd,
+                pay_by,
+            )
+            .join(Payment, Payment.order_id == Order.id)
             .join(OrderLine, OrderLine.order_id == Order.id)
             .join(OrderUnit, OrderUnit.line_id == OrderLine.id)
             .outerjoin(Transfer, Transfer.id == OrderUnit.transfer_id)
@@ -109,7 +128,7 @@ def pickup_queue(
                     ),
                 ),
             )
-            .group_by(Order.id, step, state, due, OrderLine.sku)
+            .group_by(Order.id, step, state, due, OrderLine.sku, unpaid_vnd, pay_by)
             .order_by(due.asc().nulls_last(), Order.id, step, OrderLine.sku)
         )
         return PickupQueue(
@@ -122,7 +141,9 @@ def pickup_queue(
                     due_at=due_at,
                     sku=sku,
                     quantity=quantity,
+                    unpaid_vnd=amount,
+                    pay_by=deadline,
                 )
-                for order_id, stage, status, due_at, sku, quantity in rows
+                for order_id, stage, status, due_at, sku, quantity, amount, deadline in rows
             ],
         )
