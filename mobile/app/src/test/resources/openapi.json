@@ -1,0 +1,546 @@
+{
+  "answers": {
+    "/api/bikes": {
+      "items": {
+        "$ref": "#/components/schemas/BikeCard"
+      },
+      "type": "array"
+    },
+    "/api/bikes/{slug}": {
+      "$ref": "#/components/schemas/BikeDetail"
+    },
+    "/api/pickup-slots": {
+      "items": {
+        "$ref": "#/components/schemas/SlotView"
+      },
+      "type": "array"
+    },
+    "/api/stock": {
+      "$ref": "#/components/schemas/StockSnapshot"
+    },
+    "/api/stores": {
+      "items": {
+        "$ref": "#/components/schemas/StoreView"
+      },
+      "type": "array"
+    },
+    "/api/zones": {
+      "items": {
+        "$ref": "#/components/schemas/ZoneView"
+      },
+      "type": "array"
+    }
+  },
+  "parameters": {
+    "/api/bikes": {
+      "category": false,
+      "in_stock": false,
+      "limit": false,
+      "locale": false,
+      "max_price_vnd": false,
+      "min_price_vnd": false,
+      "offset": false,
+      "size": false
+    },
+    "/api/bikes/{slug}": {
+      "locale": false,
+      "slug": true
+    },
+    "/api/pickup-slots": {
+      "store_id": true
+    },
+    "/api/stock": {
+      "locale": false,
+      "sku": false,
+      "store": true
+    },
+    "/api/stores": {},
+    "/api/zones": {}
+  },
+  "schemas": {
+    "BikeCard": {
+      "properties": {
+        "available": {
+          "type": "integer"
+        },
+        "category": {
+          "type": "string"
+        },
+        "category_name": {
+          "type": "string"
+        },
+        "demo": {
+          "type": "boolean"
+        },
+        "from_price_usd_minor": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "from_price_vnd": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kind": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "poster_path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "revision": {
+          "type": "integer"
+        },
+        "slug": {
+          "type": "string"
+        },
+        "usd_rate": {
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/RateView"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "slug",
+        "category",
+        "category_name",
+        "name",
+        "demo",
+        "revision",
+        "poster_path",
+        "from_price_vnd",
+        "from_price_usd_minor",
+        "usd_rate",
+        "available"
+      ],
+      "type": "object"
+    },
+    "BikeDetail": {
+      "properties": {
+        "category": {
+          "type": "string"
+        },
+        "category_name": {
+          "type": "string"
+        },
+        "demo": {
+          "type": "boolean"
+        },
+        "description": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "media": {
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/MediaView"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "photos": {
+          "items": {
+            "$ref": "#/components/schemas/PublicPhoto"
+          },
+          "type": "array"
+        },
+        "provenance": {
+          "type": "object"
+        },
+        "revision": {
+          "type": "integer"
+        },
+        "slug": {
+          "type": "string"
+        },
+        "specs": {
+          "type": "object"
+        },
+        "usd_rate": {
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/RateView"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "variants": {
+          "items": {
+            "$ref": "#/components/schemas/VariantView"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "kind",
+        "provenance",
+        "slug",
+        "category",
+        "category_name",
+        "name",
+        "description",
+        "demo",
+        "revision",
+        "specs",
+        "usd_rate",
+        "variants",
+        "media",
+        "photos"
+      ],
+      "type": "object"
+    },
+    "MediaView": {
+      "properties": {
+        "angle_paths": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "glb_path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "type": "integer"
+        },
+        "poster_path": {
+          "type": "string"
+        },
+        "reference_size": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "usdz_path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "glb_path",
+        "poster_path",
+        "angle_paths",
+        "usdz_path",
+        "reference_size"
+      ],
+      "type": "object"
+    },
+    "PublicPhoto": {
+      "properties": {
+        "alt": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "url",
+        "alt"
+      ],
+      "type": "object"
+    },
+    "RateView": {
+      "properties": {
+        "effective_on": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "source",
+        "effective_on"
+      ],
+      "type": "object"
+    },
+    "SlotView": {
+      "properties": {
+        "available": {
+          "type": "integer"
+        },
+        "capacity": {
+          "type": "integer"
+        },
+        "closed": {
+          "type": "boolean"
+        },
+        "ends_at": {
+          "type": "string"
+        },
+        "id": {
+          "type": "integer"
+        },
+        "revision": {
+          "type": "integer"
+        },
+        "starts_at": {
+          "type": "string"
+        },
+        "store_id": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "store_id",
+        "starts_at",
+        "ends_at",
+        "capacity",
+        "revision",
+        "id",
+        "available"
+      ],
+      "type": "object"
+    },
+    "StockEntry": {
+      "properties": {
+        "available": {
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "integer"
+        },
+        "sku": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sku",
+        "name",
+        "available",
+        "revision"
+      ],
+      "type": "object"
+    },
+    "StockSnapshot": {
+      "properties": {
+        "entries": {
+          "items": {
+            "$ref": "#/components/schemas/StockEntry"
+          },
+          "type": "array"
+        },
+        "server_time": {
+          "type": "string"
+        },
+        "store": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "store",
+        "server_time",
+        "entries"
+      ],
+      "type": "object"
+    },
+    "StoreView": {
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "id": {
+          "type": "integer"
+        },
+        "name_en": {
+          "type": "string"
+        },
+        "name_vi": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "code",
+        "name_vi",
+        "name_en"
+      ],
+      "type": "object"
+    },
+    "VariantView": {
+      "properties": {
+        "available": {
+          "type": "integer"
+        },
+        "finish": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "media": {
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/MediaView"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "options": {
+          "type": "object"
+        },
+        "paint_hex": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "price_usd_minor": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "price_vnd": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "purchasable": {
+          "type": "boolean"
+        },
+        "revision": {
+          "type": "integer"
+        },
+        "size": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sku": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sku",
+        "size",
+        "finish",
+        "options",
+        "paint_hex",
+        "media",
+        "price_vnd",
+        "purchasable",
+        "price_usd_minor",
+        "available",
+        "revision"
+      ],
+      "type": "object"
+    },
+    "ZoneView": {
+      "properties": {
+        "lead_days": {
+          "type": "integer"
+        },
+        "locality": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "integer"
+        },
+        "service_days": {
+          "items": {
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "store_id": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "locality",
+        "store_id",
+        "lead_days",
+        "service_days",
+        "revision"
+      ],
+      "type": "object"
+    }
+  }
+}

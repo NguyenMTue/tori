@@ -1,0 +1,73 @@
+package vn.tori.shop.feature.bike
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import vn.tori.shop.data.Nearby
+import vn.tori.shop.data.api.BikeDetail
+import vn.tori.shop.data.api.Load
+import vn.tori.shop.data.api.ToriApi
+import vn.tori.shop.data.api.Variant
+import vn.tori.shop.data.api.data
+import vn.tori.shop.data.api.load
+import vn.tori.shop.data.chooseVariant
+import vn.tori.shop.data.firstVariant
+import vn.tori.shop.data.nearby
+
+/** The buyer picked [picked], which does not exist in [lost]; the page went to [now] instead. */
+data class Moved(val picked: String, val lost: String, val now: String?)
+
+data class BikeState(
+    val bike: Load<BikeDetail> = Load.Loading,
+    val variant: Variant? = null,
+    val moved: Moved? = null,
+    val nearby: Load<Nearby> = Load.Loading,
+)
+
+class BikeViewModel(private val api: ToriApi, private val slug: String) : ViewModel() {
+    private val mutableState = MutableStateFlow(BikeState())
+    val state: StateFlow<BikeState> = mutableState.asStateFlow()
+
+    private var locale: String? = null
+    private var bikeJob: Job? = null
+    private var nearbyJob: Job? = null
+
+    /** Called each time the page opens: price and stock are asked again, the chosen variant stays. */
+    fun show(locale: String) {
+        if (locale != this.locale || state.value.bike is Load.Failed) mutableState.update { it.copy(bike = Load.Loading) }
+        this.locale = locale
+        bikeJob?.cancel()
+        bikeJob = viewModelScope.launch {
+            val bike = load { api.bike(slug, locale) }
+            mutableState.update { old ->
+                val variants = bike.data?.variants.orEmpty()
+                old.copy(bike = bike, variant = variants.find { it.sku == old.variant?.sku } ?: bike.data?.let(::firstVariant))
+            }
+            if (bike is Load.Ready) loadNearby()
+        }
+    }
+
+    fun choose(key: String, value: String) {
+        val old = state.value.variant ?: return
+        val next = chooseVariant(state.value.bike.data?.variants.orEmpty(), old, key, value)
+        if (next.sku == old.sku) return
+        val lost = old.options.keys.find { it != key && next.options[it] != old.options[it] }
+        mutableState.update { it.copy(variant = next, moved = lost?.let { name -> Moved(value, old.options.getValue(name), next.options[name]) }) }
+        loadNearby()
+    }
+
+    fun loadNearby() {
+        val sku = state.value.variant?.sku ?: return
+        nearbyJob?.cancel()
+        mutableState.update { it.copy(nearby = Load.Loading) }
+        nearbyJob = viewModelScope.launch {
+            val nearby = load { nearby(api, sku) }
+            mutableState.update { it.copy(nearby = nearby) }
+        }
+    }
+}
