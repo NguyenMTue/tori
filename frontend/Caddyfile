@@ -16,9 +16,9 @@
 		# One day while the address can still change.
 		Strict-Transport-Security max-age=86400
 		# Stripe card form, YouTube videos, redirects to Google and Facebook sign-in, and
-		# the 3D viewer (data: and blob:). Catalogue photos come from many makers' sites, so any
-		# https image is allowed. Report-only: browsers log violations, block nothing.
-		Content-Security-Policy-Report-Only "default-src 'self'; script-src 'self' https://js.stripe.com https://*.js.stripe.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; connect-src 'self' data: blob: https://api.stripe.com; worker-src 'self' blob:; frame-src https://js.stripe.com https://*.js.stripe.com https://hooks.stripe.com https://www.youtube-nocookie.com https://www.youtube.com; form-action 'self' https://accounts.google.com https://www.facebook.com; object-src 'none'; base-uri 'self'; frame-ancestors 'self'"
+		# the 3D viewer (data: and blob:). Photos are our own files. Report-only: browsers log
+		# violations, block nothing.
+		Content-Security-Policy-Report-Only "default-src 'self'; script-src 'self' https://js.stripe.com https://*.js.stripe.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' data: blob: https://api.stripe.com; worker-src 'self' blob:; frame-src https://js.stripe.com https://*.js.stripe.com https://hooks.stripe.com https://www.youtube-nocookie.com https://www.youtube.com; form-action 'self' https://accounts.google.com https://www.facebook.com; object-src 'none'; base-uri 'self'; frame-ancestors 'self'"
 		-Server
 	}
 	# The API caps photos at 8 MiB itself and answers with its own message.

@@ -1,15 +1,35 @@
 import { expect, test } from "@playwright/test";
 
 test.beforeEach(async ({ page, baseURL }) => {
-  await page.route("**/*", (route) => {
-    const url = new URL(route.request().url());
-    if (url.origin !== baseURL && route.request().resourceType() === "image" &&
-      ["giant.vn", "cdn11.bigcommerce.com", "www.topeak.com", "dma.canyon.com", "resources.specialized.com",
-        "cdn.hstatic.net", "product.hstatic.net", "images2.giant-bicycles.com"].includes(url.hostname)) {
-      return route.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>' });
-    }
-    return url.origin === baseURL ? route.fallback() : route.abort();
+  await page.route("**/*", (route) =>
+    new URL(route.request().url()).origin === baseURL ? route.fallback() : route.abort());
+});
+
+test("shop, product, home and cart pages load photos from our own server only", async ({ page, baseURL }) => {
+  const external: string[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (request.resourceType() === "image" && /^https?:$/.test(url.protocol) && url.origin !== baseURL) external.push(request.url());
   });
+  const loaded = async (name: string) => {
+    const photo = page.getByRole("img", { name, exact: true }).first();
+    await photo.scrollIntoViewIfNeeded();
+    await expect.poll(() => photo.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+    return photo;
+  };
+  await page.goto("/bikes");
+  const card = page.getByRole("listitem").filter({ hasText: "Trek FX 2" }).locator("img").first();
+  await expect(card).toHaveAttribute("src", /^\/photos\/trek-fx-2-gen-4\//);
+  await expect.poll(() => card.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+  await page.goto("/gear/shimano-pd-r550");
+  await expect(await loaded("Shimano PD-R550")).toHaveAttribute("src", /^\/photos\/shimano-pd-r550\//);
+  await page.goto("/gear/giant-rev-pro");
+  await expect(await loaded("Giant Rev Pro")).toHaveAttribute("src", /^\/photos\/giant-rev-pro\//);
+  await page.goto("/");
+  await page.locator("img.cutout").first().waitFor();
+  await page.goto("/cart");
+  await page.waitForLoadState("networkidle");
+  expect(external).toEqual([]);
 });
 
 test("labels converted cart prices as estimates before checkout", async ({ page }) => {
