@@ -399,9 +399,9 @@ function CheckoutForm({ locale, cardReady, checkoutId }: { locale: Locale; cardR
               </NativeSelect></label>{hint("slot")}</> : <p role="status">{text.noSlots}</p>)}
             </> : <>
               <PlacePicker key={locale} label={text.province} placeholder={text.placeSearch} empty={text.noPlace} field="province" places={provinces} name={provinceName}
-                value={province} onChange={(place) => { setProvinceCode(place?.code ?? ""); setWard(null); fixed("province"); clearOffer(); }} {...mark("province")} />{hint("province")}
+                value={province} onChange={(place) => { setProvinceCode(place?.code ?? ""); setWard(null); if (place) fixed("province"); clearOffer(); }} {...mark("province")} />{hint("province")}
               {province && <PlacePicker key={province.code} label={text.ward} placeholder={text.placeSearch} empty={text.noPlace} field="ward" places={province.wards} name={String}
-                value={ward} onChange={(place) => { setWard(place); fixed("ward"); clearOffer(); }} {...mark("ward")} />}{hint("ward")}
+                value={ward} onChange={(place) => { setWard(place); if (place) fixed("ward"); clearOffer(); }} {...mark("ward")} />}{hint("ward")}
               <label>{text.address}<Input {...mark("address")} required autoComplete="street-address" maxLength={400} value={address} onChange={(event) => { setAddress(event.target.value); fixed("address"); clearOffer(); }} /></label>{hint("address")}
             </>}
           </> : <p>{text.workshopOnly}</p>}

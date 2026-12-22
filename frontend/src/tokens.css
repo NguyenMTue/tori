@@ -293,6 +293,7 @@ button:disabled { cursor: default; scale: none; box-shadow: none; color: var(--m
 .inverse, button:where([data-slot="button"][data-variant="default"]) { min-height: 3.25rem; padding: .7rem 1.6rem; background: var(--primary); color: var(--primary-foreground); border-color: var(--primary); }
 button[data-slot="button"][data-variant="default"]:disabled { color: var(--muted); background: var(--panel); border-color: var(--border); }
 button[aria-pressed="true"] { background: var(--chosen); color: var(--on-chosen); border-color: var(--chosen); }
+button[data-slot="button"][data-variant="link"] { padding-inline: 0; background: none; border-color: transparent; box-shadow: none; text-decoration: underline; text-underline-offset: .3em; }
 .button-line { background: transparent; color: inherit; border-color: currentColor; min-height: 3.25rem; padding: .7rem 1.6rem; }
 .on-wheel { background: var(--wheel); color: var(--on-wheel); }
 .on-wheel .inverse { background: var(--rim); color: var(--on-rim); border-color: var(--rim); }
