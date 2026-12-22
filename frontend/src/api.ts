@@ -1,5 +1,6 @@
 export type Locale = "vi" | "en";
 export type Currency = "VND" | "USD";
+export type Display = { locale: Locale; currency: Currency };
 
 export interface UsdRate {
   source: string;
@@ -15,6 +16,9 @@ export interface BikeCard {
   demo: boolean;
   from_price_vnd: number | null;
   from_price_usd_minor: number | null;
+  /** True when the price is converted from the maker's price abroad; the shop marks it with ≈. */
+  price_converted: boolean;
+  sizes: string[];
   usd_rate: UsdRate | null;
   available: number;
 }
@@ -34,7 +38,7 @@ export interface BikeMedia {
 }
 
 export interface BikeDetail {
-  provenance: { photos?: { url: string; color?: string }[]; price?: { converted?: boolean } | null };
+  provenance: { photos?: { url: string; source_url: string; color?: string }[]; price?: { converted?: boolean } | null };
   slug: string;
   name: string;
   description: string;
@@ -47,6 +51,7 @@ export interface BikeDetail {
   usd_rate: UsdRate | null;
   variants: {
     sku: string;
+    options: Record<string, string>;
     size: string | null;
     finish: string | null;
     paint_hex: string | null;
@@ -58,10 +63,7 @@ export interface BikeDetail {
   }[];
 }
 
-export type GearDetail = Omit<BikeDetail, "variants"> & {
-  kind: GearKind | "bike";
-  variants: (BikeDetail["variants"][number] & { options: Record<string, string> })[];
-};
+export type GearDetail = BikeDetail & { kind: GearKind | "bike" };
 
 async function request<T>(path: string, locale: Locale, signal: AbortSignal, filters?: Record<string, string>): Promise<T> {
   const query = new URLSearchParams({ ...filters, locale });
@@ -75,7 +77,7 @@ async function request<T>(path: string, locale: Locale, signal: AbortSignal, fil
 }
 
 export const getBikes = (locale: Locale, signal: AbortSignal, filters?: Record<string, string>) =>
-  request<BikeCard[]>("/bikes", locale, signal, { limit: "100", ...filters });
+  request<ProductCard[]>("/bikes", locale, signal, { limit: "100", ...filters });
 
 export const getBikeCategories = (locale: Locale, signal: AbortSignal) =>
   request<{ code: string; name: string }[]>("/catalogue/categories", locale, signal, { kind: "bike" });
@@ -162,4 +164,12 @@ export function formatPrice(minorUnits: number, locale: Locale, currency: Curren
     style: "currency",
     currency,
   }).format(units);
+}
+
+/** A catalogue price in the buyer's currency, with ≈ when it is converted, or the reason why there is none. */
+export function priceText(vnd: number | null, usdMinor: number | null, converted: boolean | undefined, { locale, currency }: Display) {
+  const amount = currency === "VND" ? vnd : usdMinor;
+  if (amount !== null) return `${converted ? "≈\u00a0" : ""}${formatPrice(amount, locale, currency)}`;
+  if (vnd === null) return locale === "vi" ? "Giá chưa xác minh" : "Price unverified";
+  return locale === "vi" ? "Chưa có giá USD." : "USD pricing is unavailable.";
 }
