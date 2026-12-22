@@ -440,6 +440,12 @@ def test_refused_key_stops_the_worker_and_keeps_the_mail(
     monkeypatch.setattr(MailtrapSandbox, "from_env", lambda: adapter)
     monkeypatch.setattr("tori.db.database_engine", lambda: engine)
     monkeypatch.setattr("tori.account_mail.signal.signal", lambda *_: None)
+
+    class Stop(Event):
+        def wait(self, timeout: float | None = None) -> bool:
+            raise AssertionError("The worker went on without its key")
+
+    monkeypatch.setattr("tori.account_mail.Event", Stop)
     # More restarts than attempts: a wrong key must never use up the mail.
     for restart in range(1, max_mail_attempts + 2):
         statuses.append(status)
