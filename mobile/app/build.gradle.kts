@@ -49,6 +49,7 @@ dependencies {
     implementation(libs.arsceneview)
     implementation(libs.arcore)
     implementation(libs.appcompat)
+    implementation(libs.browser)
     implementation(libs.lifecycle.viewmodel.compose)
     implementation(libs.navigation3.runtime)
     implementation(libs.navigation3.ui)

@@ -21,6 +21,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
@@ -32,6 +34,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -45,21 +48,20 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import coil3.compose.AsyncImage
-import vn.tori.shop.BuildConfig
 import vn.tori.shop.R
 import vn.tori.shop.data.api.BikeCard
 import vn.tori.shop.data.api.Load
 import vn.tori.shop.data.api.Store
-import vn.tori.shop.data.api.assetUrl
 import vn.tori.shop.data.api.data
 import vn.tori.shop.data.sizeRange
 import vn.tori.shop.ui.common.Choice
 import vn.tori.shop.ui.common.ErrorWithRetry
 import vn.tori.shop.ui.common.Loading
 import vn.tori.shop.ui.common.RateCredit
+import vn.tori.shop.ui.common.ShopImage
 import vn.tori.shop.ui.common.formatVnd
 import vn.tori.shop.ui.common.isVietnamese
+import vn.tori.shop.ui.common.pageBar
 import vn.tori.shop.ui.common.priceText
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -70,7 +72,7 @@ fun CatalogueScreen(
     onRetry: () -> Unit,
     onSwitchLanguage: () -> Unit,
     onOpen: (BikeCard) -> Unit,
-    onOpen3dSample: (() -> Unit)?,
+    onOpen3dSample: ((model: String, name: String) -> Unit)?,
 ) {
     var sheet by rememberSaveable { mutableStateOf(false) }
     Scaffold(
@@ -78,9 +80,9 @@ fun CatalogueScreen(
             TopAppBar(
                 title = { Text(stringResource(R.string.bikes)) },
                 actions = {
-                    onOpen3dSample?.let { TextButton(it) { Text(stringResource(R.string.bike_3d_sample)) } }
                     TextButton(onSwitchLanguage) { Text(stringResource(R.string.other_language)) }
                 },
+                colors = pageBar(),
             )
         },
     ) { padding ->
@@ -94,7 +96,7 @@ fun CatalogueScreen(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                item(span = { GridItemSpan(maxLineSpan) }) { FilterBar(state, onFilter, onOpenSheet = { sheet = true }) }
+                item(span = { GridItemSpan(maxLineSpan) }) { FilterBar(state, onFilter, onOpenSheet = { sheet = true }, onOpen3dSample) }
                 if (bikes is Load.Loading && !state.filters.swapped) {
                     item(span = { GridItemSpan(maxLineSpan) }) { Box(Modifier.padding(48.dp), Alignment.Center) { Loading() } }
                 }
@@ -108,9 +110,29 @@ fun CatalogueScreen(
     if (sheet) FilterSheet(state, onFilter, onClose = { sheet = false })
 }
 
+/** The four pilot models on the shop's site. No product uses them, so only testers see this menu. */
+@Composable
+private fun Samples(onOpen: (model: String, name: String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        TextButton({ open = true }) { Text(stringResource(R.string.bike_3d_sample)) }
+        DropdownMenu(open, { open = false }) {
+            listOf("city", "road", "gravel", "mtb").forEach { key ->
+                val name = categoryName(key)
+                DropdownMenuItem({ Text(name) }, { open = false; onOpen("/pilot/$key.glb", name) })
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun FilterBar(state: CatalogueState, onFilter: (Filters) -> Unit, onOpenSheet: () -> Unit) {
+private fun FilterBar(
+    state: CatalogueState,
+    onFilter: (Filters) -> Unit,
+    onOpenSheet: () -> Unit,
+    onOpen3dSample: ((model: String, name: String) -> Unit)?,
+) {
     val filters = state.filters
     val vi = isVietnamese()
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -139,6 +161,7 @@ private fun FilterBar(state: CatalogueState, onFilter: (Filters) -> Unit, onOpen
                 else -> if (filters.swapped) stringResource(R.string.price_swapped) else ""
             }
             Text(status, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            onOpen3dSample?.let { Samples(it) }
         }
         if (filters.count > 0) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -178,7 +201,7 @@ private fun BikeTile(bike: BikeCard, store: Store?, onClick: () -> Unit) {
         // The makers' photos have a white ground, in the dark theme too.
         Box(Modifier.fillMaxWidth().aspectRatio(4f / 3f).background(Color.White), Alignment.Center) {
             // The name right below already says what the picture shows.
-            bike.posterPath?.let { AsyncImage(assetUrl(BuildConfig.ORIGIN, it), contentDescription = null, Modifier.fillMaxSize()) }
+            bike.posterPath?.let { ShopImage(it, description = null, Modifier.fillMaxSize()) }
         }
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Small(categoryName(bike.category))

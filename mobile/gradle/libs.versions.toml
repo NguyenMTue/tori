@@ -7,6 +7,7 @@ lifecycle = "2.11.1"
 sceneview = "4.82.1"
 arcore = "1.58.0"
 appcompat = "1.8.0"
+browser = "1.10.0"
 navigation3 = "1.2.2"
 serialization = "1.13.0"
 retrofit = "3.0.0"
@@ -24,6 +25,7 @@ lifecycle-runtime-compose = { module = "androidx.lifecycle:lifecycle-runtime-com
 arsceneview = { module = "io.github.sceneview:arsceneview", version.ref = "sceneview" }
 arcore = { module = "com.google.ar:core", version.ref = "arcore" }
 appcompat = { module = "androidx.appcompat:appcompat", version.ref = "appcompat" }
+browser = { module = "androidx.browser:browser", version.ref = "browser" }
 lifecycle-viewmodel-compose = { module = "androidx.lifecycle:lifecycle-viewmodel-compose", version.ref = "lifecycle" }
 navigation3-runtime = { module = "androidx.navigation3:navigation3-runtime", version.ref = "navigation3" }
 navigation3-ui = { module = "androidx.navigation3:navigation3-ui", version.ref = "navigation3" }

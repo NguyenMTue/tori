@@ -98,6 +98,28 @@ private val ToriTypography = Typography().run {
     )
 }
 
+/** The dark wheel of the web page, the same in both themes: --wheel, --on-wheel, --on-wheel-soft and --rim. */
+@Composable
+fun OnWheel(content: @Composable () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    MaterialTheme(
+        scheme.copy(
+            surface = scheme.inverseSurface,
+            onSurface = scheme.inverseOnSurface,
+            onSurfaceVariant = Color(0xFFB4C1C8),
+            outline = Color(0xFFB4C1C8),
+            outlineVariant = Color(0xFFB4C1C8),
+            primary = scheme.tertiary,
+            onPrimary = scheme.onTertiary,
+            secondaryContainer = scheme.tertiary,
+            onSecondaryContainer = scheme.onTertiary,
+        ),
+        MaterialTheme.shapes,
+        MaterialTheme.typography,
+        content,
+    )
+}
+
 @Composable
 fun ToriTheme(content: @Composable () -> Unit) = MaterialTheme(
     colorScheme = if (isSystemInDarkTheme()) Dark else Light,
