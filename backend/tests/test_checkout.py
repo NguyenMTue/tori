@@ -30,6 +30,7 @@ from sqlalchemy.orm import Session
 
 from tori.account_mail import FakeMailtrap, deliver_mail
 from tori.aftercare import return_cutoff
+from tori.assistant_tools import Search, search
 from tori.auth import passwords, session_cookie
 from tori.db import database_engine
 from tori.demo import catalogue_path, weights_path
@@ -955,6 +956,11 @@ def test_pay_pins_the_reviewed_photo_and_finishes_can_share_a_model(
     url = f"/api/catalogue/photos/{gallery_id}"
     assert client.get(url).status_code == 200
     assert TestClient(app, base_url=origin).get(url).status_code == 404
+    # Assistant cards show an upload instead of the catalogue's own file.
+    with Session(database_engine()) as db:
+        (card,) = search(db, Search(keywords=sku), "vi")
+    assert card.poster_path is not None and card.poster_path != url
+    assert card.poster_path.startswith("/api/catalogue/photos/")
 
 
 def make_overdue(order_id: UUID) -> None:
@@ -2593,8 +2599,22 @@ def test_repeat_purchase_after_lost_pay_response(
 def test_guest_recovery_and_explicit_claim(
     checkout_data: tuple[TestClient, str, list[int]],
     full_cap: None,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     buyer, sku, stores = checkout_data
+    monkeypatch.setenv("TORI_PRODUCT_PHOTO_DIR", str(tmp_path))
+    with Session(database_engine()) as db, db.begin():
+        product_id = db.scalar(select(Product.id).where(Product.slug == sku))
+        assert product_id is not None
+        pinned = ProductPhoto(
+            product_id=product_id, position=0, alt_vi="Ảnh", alt_en="Photo"
+        )
+        db.add(pinned)
+        db.flush()
+        pinned_id = pinned.id
+    (tmp_path / f"{pinned_id}.jpg").write_bytes(b"fixture")
+    photo = f"/api/catalogue/photos/{pinned_id}"
     data = pay_request(
         buyer, sku, 2, discount_codes=[add_code(sku)], pickup_store_id=stores[0]
     )
@@ -2666,6 +2686,21 @@ def test_guest_recovery_and_explicit_claim(
             and "Secure" in redeemed.headers["set-cookie"]
         )
         assert guest.get(order_path).status_code == 200
+        # A retired photo and a draft product's photo stay visible to the order's
+        # own guest browser and order link, and to nobody else.
+        for retired, lifecycle in ((True, "active"), (False, "draft")):
+            with Session(engine) as db, db.begin():
+                row = db.get(ProductPhoto, pinned_id)
+                product = db.get(Product, product_id)
+                assert row is not None and product is not None
+                row.retired, product.lifecycle = retired, lifecycle
+            assert buyer.get(photo).status_code == 200
+            assert guest.get(photo).status_code == 200
+            assert stranger.get(photo).status_code == 404
+        with Session(engine) as db, db.begin():
+            product = db.get(Product, product_id)
+            assert product is not None
+            product.lifecycle = "active"
         support = "/api/support/threads"
         first = {"client_id": str(uuid4()), "body": "Help", "order_id": order_id}
         assert (
