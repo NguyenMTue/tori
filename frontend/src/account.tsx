@@ -176,7 +176,7 @@ function AccountHome({ locale }: { locale: Locale }) {
     <h1 id="account-title">{copy.account}</h1>
     {failed ? <p role="alert">{copy.error}</p> : !profile && <p role="status">{copy.busy}</p>}
     {profile && <><p>{profile.email}</p><Button variant="outline" onClick={() => void logout()}>{copy.logout}</Button></>}
-    {profile && <Link to="/account/security">{locale === "vi" ? "Bảo mật" : "Security"}</Link>}
+    {profile && <Link to="/account/security">{locale === "vi" ? "Bảo mật và dữ liệu" : "Security and data"}</Link>}
     <Link to="/me/bikes">{locale === "vi" ? "Xe của tôi" : "My bikes"}</Link>
     {orders && <><h2>{copy.orders}</h2>{orders.length ? <ul className="account-orders">
       {orders.map((order) => <li key={order.order_id}>

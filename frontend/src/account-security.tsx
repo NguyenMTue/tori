@@ -105,13 +105,39 @@ function SessionSection({ locale }: { locale: Locale }) {
   </section>;
 }
 
+async function download() {
+  const response = await fetch("/api/me/export", { method: "POST", cache: "no-store" });
+  if (!response.ok) throw new RequestError(response.status);
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(await response.blob());
+  link.download = "tori-data.json";
+  link.click();
+  URL.revokeObjectURL(link.href);
+}
+
+function DataSection({ locale }: { locale: Locale }) {
+  const vi = locale === "vi";
+  const { busy, run, message } = useAction(locale);
+  return <section aria-labelledby="data-title">
+    <h2 id="data-title">{vi ? "Tải dữ liệu của tôi" : "Download my data"}</h2>
+    <p>{vi ? "Một tệp JSON gồm hồ sơ, địa chỉ, đơn hàng, lịch hẹn, đánh giá, tin nhắn hỗ trợ, điểm thưởng và cấu hình xe đã lưu. Tệp được tạo khi bạn bấm và chúng tôi không giữ bản sao." : "One JSON file with your profile, addresses, orders, bookings, reviews, support messages, reward points and saved setups. It is made when you ask, and we keep no copy."}</p>
+    {message}
+    <Button disabled={busy} onClick={() => void run(async () => {
+      await download();
+      return vi ? "Đã tải tệp. Hãy cất tệp ở nơi chỉ bạn mở được." : "File downloaded. Keep it where only you can open it.";
+    }, { 429: vi ? "Bạn vừa tải nhiều lần. Hãy thử lại sau 30 phút." : "You have downloaded it several times just now. Try again in 30 minutes." })}>{vi ? "Tải dữ liệu" : "Download data"}</Button>
+  </section>;
+}
+
 export function AccountSecurity({ locale }: { locale: Locale }) {
   const vi = locale === "vi";
+  const { data: profile } = useAdminData<{ role: string }>("/me");
   const [passwordChanges, setPasswordChanges] = useState(0);
   return <div className="account-panel">
-    <h1>{vi ? "Bảo mật" : "Security"}</h1>
+    <h1>{vi ? "Bảo mật và dữ liệu" : "Security and data"}</h1>
     <Link to="/account">{vi ? "Về tài khoản" : "Back to your account"}</Link>
     <PasswordSection locale={locale} onChanged={() => setPasswordChanges((count) => count + 1)} />
     <SessionSection key={passwordChanges} locale={locale} />
+    {profile?.role === "customer" && <DataSection locale={locale} />}
   </div>;
 }

@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse
 from starlette.middleware.base import RequestResponseEndpoint
 
 from tori.account import router as account_router
+from tori.account_export import router as account_export_router
 from tori.account_security import router as account_security_router
 from tori.admin import router as admin_router
 from tori.admin_csv import router as admin_csv_router
@@ -83,6 +84,7 @@ app = FastAPI(title="Tori", lifespan=lifespan)
 app.include_router(auth_router, prefix="/api")
 app.include_router(account_router, prefix="/api")
 app.include_router(account_security_router, prefix="/api")
+app.include_router(account_export_router, prefix="/api")
 app.include_router(order_access_router, prefix="/api")
 app.include_router(admin_router, prefix="/api")
 app.include_router(photo_router, prefix="/api")
