@@ -81,7 +81,7 @@ class FitPair(BaseModel):
     digest: str
 
 
-def active_variants() -> Select[tuple[Variant]]:
+def active_variants() -> Select[Variant]:
     return (
         select(Variant)
         .join(Product, Product.id == Variant.product_id)
@@ -96,7 +96,7 @@ def latest_evidence(
     interface: str,
     host_lot: str,
     attachment_lot: str,
-) -> Select[tuple[HardwareFitEvidence]]:
+) -> Select[HardwareFitEvidence]:
     return (
         select(HardwareFitEvidence)
         .where(
