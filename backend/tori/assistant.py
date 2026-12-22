@@ -127,6 +127,7 @@ def recommendations(data: Preferences, db: Database) -> list[Choice]:
             poster_path=poster,
         )
         for v, slug, name, poster in rows
+        if v.price_vnd is not None
     ]
 
 

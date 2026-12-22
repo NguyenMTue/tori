@@ -49,7 +49,7 @@ def invalid_proof() -> HTTPException:
     return HTTPException(400, detail={"code": "invalid_mail_proof"})
 
 
-def proof_query(data: TokenBody, purpose: str) -> Select[tuple[MailProof]]:
+def proof_query(data: TokenBody, purpose: str) -> Select[MailProof]:
     return (
         select(MailProof)
         .join(MailProofToken)
