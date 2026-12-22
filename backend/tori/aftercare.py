@@ -128,7 +128,7 @@ def reserve_refund(
     reserved = (
         db.scalar(
             select(func.sum(Refund.amount_minor)).where(
-                Refund.intent_id == capture.intent_id
+                Refund.settlement_key == capture.settlement_key
             )
         )
         or 0
@@ -137,11 +137,12 @@ def reserve_refund(
         raise conflict("refund_balance_unavailable")
     refund = Refund(
         order_id=order.id,
-        intent_id=capture.intent_id,
+        settlement_key=capture.settlement_key,
         amount_minor=amount,
         operation=operation,
         includes_delivery_fee=delivery_fee > 0,
         booking_id=booking_id,
+        status="cash_due" if capture.source == "cash" else "due",
     )
     db.add(refund)
     db.flush()
@@ -206,7 +207,9 @@ def cancel_order(
             raise conflict("order_changed", revision=order.revision)
         if order.state != "kept":
             raise conflict("order_not_accepted")
-        capture = capture_for_refund(db, order)
+        payment = db.get(Payment, order.id, with_for_update=True)
+        unpaid_cash = payment is not None and payment.state == "cash_due"
+        capture = None if unpaid_cash else capture_for_refund(db, order)
         shipments, transfers = lock_fulfilments(db, order)
         units = lock_units(db, order)
         appointment = db.get(Appointment, order.id, with_for_update=True)
@@ -254,13 +257,17 @@ def cancel_order(
                 )
                 restored.append((unit, variant, store))
         operation = f"cancel:{order.revision}"
-        refund = reserve_refund(
-            db,
-            order,
-            capture,
-            f"{order.id}:{operation}",
-            [unit for unit, _ in units],
-            fee,
+        refund = (
+            None
+            if unpaid_cash
+            else reserve_refund(
+                db,
+                order,
+                capture,
+                f"{order.id}:{operation}",
+                [unit for unit, _ in units],
+                fee,
+            )
         )
         restore_stock(db, order, operation, restored)
         for transfer in transfers:
@@ -269,6 +276,10 @@ def cancel_order(
         if appointment is not None and appointment.state == "booked":
             db.get(PickupSlot, appointment.slot_id, with_for_update=True)
             appointment.state = "released"
+        if unpaid_cash:
+            assert payment is not None
+            payment.state = "void"
+            order.state = "closed"
         record(db, order, operation, order.principal, database_time(db))
         result: dict[str, object] = {
             "revision": order.revision,
