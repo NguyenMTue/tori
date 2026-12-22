@@ -309,6 +309,7 @@ function CheckoutForm({ locale, cardReady, checkoutId }: { locale: Locale; cardR
       setError("cardUnavailable");
     } else if (code.includes("reward")) {
       clearOffer();
+      requestKey.current = undefined;
       goTo(1);
       setRewardPoints("");
       setError("rewardError", 1);

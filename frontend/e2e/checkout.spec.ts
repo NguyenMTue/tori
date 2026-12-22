@@ -599,6 +599,16 @@ test("a reload after a lost response leads to the free order that was placed", a
   expect(await savedDraft(page)).toBeNull();
 });
 
+test("points that ran out before payment lead back to fulfilment with the reason", async ({ page }) => {
+  await reviewPickup(page, true);
+  await page.route("**/api/orders", (route) => route.fulfill({ status: 409, json: { detail: { code: "reward_balance_changed" } } }));
+  await page.getByRole("button", { name: "Đặt đơn không cần thanh toán" }).click();
+  await expect(page.getByRole("alert")).toHaveText("Không thể dùng số điểm này. Hãy xem số dư và điều kiện dùng điểm rồi thử lại.");
+  await expect(page.getByRole("heading", { name: "Nhận hàng" })).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "Cửa hàng", exact: true })).toBeEnabled();
+  await expect(page.getByRole("link", { name: "← Quay lại giỏ hàng" })).toBeVisible();
+});
+
 test("a step opened without its details falls back to the first one", async ({ page }) => {
   await addPickupItem(page);
   await page.goto("/checkout?step=3");
