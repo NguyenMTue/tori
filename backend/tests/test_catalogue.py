@@ -88,3 +88,69 @@ def test_catalogue_demo_translations_and_filters(
         finally:
             inventory.held = 0
             db.commit()
+
+
+def test_catalogue_in_stock_at_one_store(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", os.environ["TORI_TEST_DATABASE_URL"])
+    slug = "giant-escape-disc-2"
+    client = TestClient(app)
+
+    def cards(path: str, **params: object) -> dict[str, dict[str, object]]:
+        rows = client.get(path, params={"limit": 100, **params}).json()
+        return {row["slug"]: row for row in rows}
+
+    with Session(database_engine()) as db:
+        seed_demo(db)
+        db.commit()
+        rows = db.execute(
+            select(Inventory, Variant.sku)
+            .join(Variant, Variant.id == Inventory.variant_id)
+            .join(Store, Store.id == Inventory.store_id)
+            .where(
+                Store.code == "hanoi", Variant.sku.like("TORI-GIANT-ESCAPE-DISC-2-%")
+            )
+        ).all()
+        assert len(rows) > 1
+        held = {sku: inventory.held for inventory, sku in rows}
+        both = cards("/api/bikes")
+        # Reserved units are not for sale: with all of them held the store is sold out.
+        for inventory, _ in rows:
+            inventory.held = inventory.on_hand
+        db.commit()
+        try:
+            saigon, hanoi = (
+                cards("/api/bikes", store=code) for code in ("hcmc", "hanoi")
+            )
+            assert slug in saigon and slug not in hanoi
+            assert slug in cards("/api/products", store="hcmc", kind="bike")
+            assert slug in cards("/api/bikes", in_stock=True)
+            shelf = client.get("/api/stock", params={"store": "hcmc"}).json()
+            assert saigon[slug]["available"] == sum(
+                entry["available"]
+                for entry in shelf["entries"]
+                if entry["sku"].startswith("TORI-GIANT-ESCAPE-DISC-2-")
+            )
+            assert both[slug]["available"] != saigon[slug]["available"]
+            assert slug not in cards("/api/bikes", store="hanoi", size="M")
+
+            # Pages of a filtered list hold every product once, without the sold-out one.
+            paged: list[str] = []
+            while page := client.get(
+                "/api/bikes",
+                params={"store": "hanoi", "limit": 7, "offset": len(paged)},
+            ).json():
+                paged += [row["slug"] for row in page]
+            assert paged == sorted(hanoi) and len(paged) > 7
+
+            # One size back on the shelf brings the bike back with that size only.
+            rows[0][0].held = 0
+            db.commit()
+            again = cards("/api/bikes", store="hanoi")[slug]
+            assert again["available"] == rows[0][0].on_hand
+            assert len(again["sizes"]) == 1  # type: ignore[arg-type]
+        finally:
+            for inventory, sku in rows:
+                inventory.held = held[sku]
+            db.commit()
+    for path in ("/api/bikes", "/api/products"):
+        assert client.get(path, params={"store": "danang"}).status_code == 422

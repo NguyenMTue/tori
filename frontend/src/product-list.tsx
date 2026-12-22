@@ -9,6 +9,7 @@ import { Sheet, SheetClose, SheetContent, SheetFooter, SheetHeader, SheetTitle, 
 import { bikeCutout, cutouts } from "./cutouts";
 import { ProductPhoto } from "./media";
 import { RateCredit } from "./rate-credit";
+import { storeName, useStores } from "./use-stores";
 import { filterSizes, sizeRange } from "./variant-choices";
 import { WheelTop } from "./wheel-top";
 
@@ -18,12 +19,12 @@ const text = {
   vi: {
     loading: "Đang tải…", error: "Không thể tải sản phẩm. Chưa xác nhận được tồn kho.", empty: "Không có sản phẩm phù hợp.", hint: "Chọn trên vành để lọc theo loại.",
     filters: "Bộ lọc", all: "Tất cả", size: "Cỡ", price: "Giá (VND)", from: "Giá từ (VND)", to: "Giá tối đa (VND)", swapped: "Giá từ đang cao hơn giá tối đa.",
-    clear: "Xóa bộ lọc", drop: "Bỏ lọc", soldOut: "Hết hàng", above: "Từ", below: "Đến",
+    clear: "Xóa bộ lọc", drop: "Bỏ lọc", soldOut: "Hết hàng", at: "Còn hàng tại", where: "tại", above: "Từ", below: "Đến",
   },
   en: {
     loading: "Loading…", error: "Could not load products. Stock is unconfirmed.", empty: "No matching products.", hint: "Pick a type on the wheel.",
     filters: "Filters", all: "All", size: "Size", price: "Price (VND)", from: "Minimum price (VND)", to: "Maximum price (VND)", swapped: "The minimum price is above the maximum.",
-    clear: "Clear filters", drop: "Remove filter", soldOut: "Out of stock", above: "From", below: "Up to",
+    clear: "Clear filters", drop: "Remove filter", soldOut: "Out of stock", at: "In stock in", where: "in", above: "From", below: "Up to",
   },
 };
 
@@ -44,6 +45,11 @@ export function ProductList<Card extends ProductCard>({ title, groupBy, groups, 
   const min = amount("min_price_vnd");
   const max = amount("max_price_vnd");
   const inStock = params.get("in_stock") === "true";
+  const stores = useStores();
+  const code = params.get("store") ?? "";
+  // A store the shop does not have is no filter; until the stores are known the address is taken as it is.
+  const store = stores && !stores.some((item) => item.code === code) ? "" : code;
+  const place = stores?.find((item) => item.code === store);
   const swapped = !!min && !!max && Number(min) > Number(max);
 
   const [everything, setEverything] = useState<{ locale: Locale; items: Card[] }>();
@@ -53,7 +59,7 @@ export function ProductList<Card extends ProductCard>({ title, groupBy, groups, 
   // Makers write one size in more than one way ("S", "Small"); the button stands for all of them.
   const chosen = sizes.find(({ values }) => values.includes(size));
   const wanted = size ? chosen?.values ?? [size] : [undefined];
-  const key = JSON.stringify([title, group, wanted, min, max, inStock]);
+  const key = JSON.stringify([title, group, wanted, min, max, inStock, store]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -70,13 +76,14 @@ export function ProductList<Card extends ProductCard>({ title, groupBy, groups, 
       ...(min ? { min_price_vnd: min } : {}),
       ...(max ? { max_price_vnd: max } : {}),
       ...(inStock ? { in_stock: "true" } : {}),
+      ...(store ? { store } : {}),
     }, controller.signal))).then((lists) => {
       if (!controller.signal.aborted) setResult({ key, items: [...new Map(lists.flat().map((card) => [card.slug, card])).values()] });
     }, () => {
       if (!controller.signal.aborted) setResult({ key, items: null });
     });
     return () => controller.abort();
-  }, [key, load, group, min, max, inStock, swapped]);
+  }, [key, load, group, min, max, inStock, store, swapped]);
 
   function set(changes: Record<string, string>) {
     setParams((current) => {
@@ -97,8 +104,9 @@ export function ProductList<Card extends ProductCard>({ title, groupBy, groups, 
     ...(min ? [["min_price_vnd", `${copy.above} ${price(min)}`] as [string, string]] : []),
     ...(max ? [["max_price_vnd", `${copy.below} ${price(max)}`] as [string, string]] : []),
     ...(inStock ? [["in_stock", stockLabel] as [string, string]] : []),
+    ...(place ? [["store", `${copy.at} ${storeName(place, locale)}`] as [string, string]] : []),
   ];
-  const clear = () => set({ [groupBy]: "", size: "", min_price_vnd: "", max_price_vnd: "", in_stock: "" });
+  const clear = () => set({ [groupBy]: "", size: "", min_price_vnd: "", max_price_vnd: "", in_stock: "", store: "" });
   // A group without products leaves the wheel; a size of another group would only give an empty list.
   const present = groups.filter(({ key }) => !all || all.some((card) => card[groupBy] === key));
   const pickGroup = (key: string) => set({ [groupBy]: key, size: "" });
@@ -115,6 +123,10 @@ export function ProductList<Card extends ProductCard>({ title, groupBy, groups, 
       {swapped && <p id={`${where}-swapped`} role="alert">{copy.swapped}</p>}
     </fieldset>
     <label><input type="checkbox" checked={inStock} onChange={(event) => set({ in_stock: event.target.checked ? "true" : "" })} /> {stockLabel}</label>
+    {!!stores?.length && <div className="filter-sizes filter-stores" role="group" aria-label={copy.at}>
+      <span aria-hidden="true">{copy.at}</span>
+      {stores.map((item) => <Button variant="outline" key={item.code} aria-pressed={item.code === store} onClick={() => set({ store: item.code === store ? "" : item.code })}>{storeName(item, locale)}</Button>)}
+    </div>}
   </>;
   const allButton = <Button variant="outline" aria-pressed={!group} onClick={() => pickGroup("")}>{copy.all}</Button>;
 
@@ -159,7 +171,7 @@ export function ProductList<Card extends ProductCard>({ title, groupBy, groups, 
           <h2>{card.name}</h2>
           <strong>{priceText(card.from_price_vnd, card.from_price_usd_minor, card.price_converted, { locale, currency })}</strong>
           {!!card.sizes.length && <small>{sizeRange(card.sizes, locale)}</small>}
-          <small data-in={card.available > 0}>{card.available > 0 ? stock(card.available) : copy.soldOut}</small>
+          <small data-in={card.available > 0}>{card.available > 0 ? stock(card.available) : copy.soldOut}{place && ` ${copy.where} ${storeName(place, locale)}`}</small>
         </Link>
         {actions?.(card)}
       </li>)}

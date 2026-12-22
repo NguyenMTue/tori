@@ -104,3 +104,37 @@ test("offers one button for a size that makers write in two ways", async ({ page
   await expect(page.getByRole("heading", { name: "Brompton C Line - 4-speed" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Brompton P Line - 4-speed" })).toBeVisible();
 });
+
+test("lists what is in stock at one store, together with the other filters, and keeps it on reload", async ({ page, isMobile }) => {
+  const asked: string[] = [];
+  // Hanoi has sold out of one bike; the backend test covers the real query.
+  await page.route("**/api/bikes?*", async (route) => {
+    const query = new URL(route.request().url()).searchParams;
+    asked.push(query.toString());
+    const response = await route.fetch();
+    const bikes = await response.json() as { slug: string }[];
+    await route.fulfill({ response, json: query.get("store") === "hanoi" ? bikes.filter(({ slug }) => slug !== "canyon-endurace-cf-6") : bikes });
+  });
+  await page.goto("/bikes?category=road");
+  const status = page.getByRole("status");
+  await expect(status).toHaveText("4 xe");
+  if (isMobile) await page.getByRole("button", { name: /^Bộ lọc/ }).click();
+  const stores = (isMobile ? page.getByRole("dialog", { name: "Bộ lọc" }) : page).getByRole("group", { name: "Còn hàng tại" });
+  await stores.getByRole("button", { name: "Hà Nội" }).focus();
+  await page.keyboard.press("Space");
+  await expect(stores.getByRole("button", { name: "Hà Nội" })).toHaveAttribute("aria-pressed", "true");
+  if (isMobile) await page.getByRole("button", { name: "Xem xe (3)" }).click();
+  await expect(status).toHaveText("3 xe");
+  await expect(page).toHaveURL(/category=road&store=hanoi/);
+  await page.reload();
+  await expect(status).toHaveText("3 xe");
+  await expect(page.getByRole("listitem").getByText(/^Còn \d+ xe tại Hà Nội$/)).toHaveCount(3);
+  expect(asked.some((query) => query.includes("category=road") && query.includes("store=hanoi"))).toBe(true);
+  await page.getByRole("button", { name: "Bỏ lọc: Còn hàng tại Hà Nội" }).click();
+  await expect(status).toHaveText("4 xe");
+});
+
+test("ignores a store the shop does not have", async ({ page }) => {
+  await page.goto("/bikes?category=road&store=danang");
+  await expect(page.getByRole("status")).toHaveText("4 xe");
+});
