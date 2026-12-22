@@ -237,8 +237,9 @@ def details(db: Session, data: Details, locale: Language) -> ToolResult:
     cards: list[Card] = []
     facts: list[JsonValue] = []
     for slug in dict.fromkeys(data.product_ids):
-        variants = dict(
-            db.execute(
+        variants = {
+            sku: grams
+            for sku, grams in db.execute(
                 select(Variant.sku, Variant.weight_grams)
                 .join(Product, Product.id == Variant.product_id)
                 .outerjoin(Bike, Product.bike_id == Bike.id)
@@ -248,9 +249,7 @@ def details(db: Session, data: Details, locale: Language) -> ToolResult:
                     visible_variants,
                 )
             )
-            .tuples()
-            .all()
-        )
+        }
         if not variants:
             continue
         try:

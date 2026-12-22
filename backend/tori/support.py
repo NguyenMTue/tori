@@ -14,6 +14,7 @@ from tori.checkout import lock_login_user
 from tori.db import Database
 from tori.models import (
     OrderAccessGrant,
+    OrderClaim,
     SupportHours,
     SupportMessage,
     SupportThread,
@@ -73,10 +74,13 @@ class Actor:
     def operator(self) -> bool:
         return self.role in ("staff", "admin")
 
-    def owns(self, thread: SupportThread) -> bool:
-        return self.id == (
-            thread.order_id if self.role == "guest" else thread.customer_id
-        )
+    def owns(self, db: Session, thread: SupportThread) -> bool:
+        if self.role == "guest":
+            return self.id == thread.order_id
+        if thread.order_id is None:
+            return self.id == thread.customer_id
+        claim = db.get(OrderClaim, thread.order_id)
+        return claim is not None and claim.user_id == self.id
 
 
 def actor(request: Request, db: Database) -> Actor:
@@ -130,7 +134,7 @@ def participant(db: Session, thread_id: UUID, person: Actor) -> SupportThread:
         person.operator
         and assigned(db, thread) == person.id
         or not person.operator
-        and person.owns(thread)
+        and person.owns(db, thread)
     ):
         raise HTTPException(404, "thread_missing")
     return thread
@@ -151,7 +155,11 @@ def inbox(person: Principal, db: Database) -> Inbox:
     elif person.role == "guest":
         query = query.where(SupportThread.order_id == person.id)
     else:
-        query = query.where(SupportThread.customer_id == person.id)
+        claimed = select(OrderClaim.order_id).where(OrderClaim.user_id == person.id)
+        query = query.where(
+            (SupportThread.customer_id == person.id)
+            | SupportThread.order_id.in_(claimed)
+        )
     waiting = (
         select(SupportThread.id)
         .outerjoin(User, User.id == SupportThread.claimant_id)
