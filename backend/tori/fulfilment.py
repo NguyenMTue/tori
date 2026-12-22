@@ -141,6 +141,7 @@ class ReturnClaimView(BaseModel):
     unit_id: UUID
     status: str
     requested_at: datetime
+    photos: list[UUID] = Field(default_factory=list)
 
 
 class AftercareView(BaseModel):

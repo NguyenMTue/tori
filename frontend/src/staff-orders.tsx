@@ -16,7 +16,7 @@ type Order = Summary & {
   units: { last_event_id: number; owned_bike: OwnedBike | null; id: string; name: string; sku: string; size: string | null; finish: string | null; disposition: string }[];
   pickup: { store_id: number; starts_at: string; state: string } | null;
   cash?: { state: string } | null;
-  returns: { id: string; unit_id: string; status: string; reason: string; condition: string | null; verified_issue: string | null; inspection_reason: string | null }[];
+  returns: { id: string; unit_id: string; status: string; reason: string; condition: string | null; verified_issue: string | null; inspection_reason: string | null; photos?: string[] }[];
 };
 
 const states: Record<string, string> = {
@@ -132,6 +132,9 @@ export function StaffOrder({ locale, role }: { locale: Locale; role: string }) {
       {data.returns.map((claim) => <section key={claim.id} className="admin-panel">
         <h2>{vi ? "Trả hàng" : "Return"} · {data.units.find((unit) => unit.id === claim.unit_id)?.name}</h2>
         <p>{statusLabel(claim.status, locale)} · {claim.reason}</p>
+        {!!claim.photos?.length && <p className="flex flex-wrap gap-2">{claim.photos.map((id, index) => <a key={id} href={`/api${path}/return-photos/${id}`} target="_blank" rel="noreferrer">
+          <img className="h-24 w-24 object-cover" src={`/api${path}/return-photos/${id}`} alt={vi ? `Ảnh lỗi ${index + 1}` : `Fault photo ${index + 1}`} loading="lazy" />
+        </a>)}</p>}
         {claim.inspection_reason && <p>{claim.inspection_reason} · {[claim.condition, claim.verified_issue].filter((value): value is string => !!value).map((value) => statusLabel(value, locale)).join(" · ")}</p>}
         {(claim.status === "approved" || role === "admin" && ["requested", "received"].includes(claim.status)) && <form className="staff-actions" onSubmit={(event) => {
           event.preventDefault();

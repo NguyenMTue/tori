@@ -1,13 +1,19 @@
+import shutil
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
+from threading import Barrier
 from uuid import UUID, uuid4
 
 import pytest
 import test_checkout
 import test_rewards
 from fastapi.testclient import TestClient
+from httpx2 import Response as HTTPResponse
+from sqlalchemy import select
 from sqlalchemy.orm import Session
+from test_admin import png
 from test_cash import cash_headers, history, on_hand, sign_in, together
-from test_checkout import origin
+from test_checkout import headers, origin, staff_login
 from test_rewards import (
     ask_return,
     capture,
@@ -21,9 +27,11 @@ from test_rewards import (
     waiting,
 )
 
+from tori import product_photos, return_photos
 from tori.db import database_engine
 from tori.main import app
-from tori.models import ReturnClaim
+from tori.models import ReturnClaim, ReturnPhoto
+from tori.return_photos import drop_left_photos
 
 pytestmark = test_checkout.pytestmark
 checkout_data = test_checkout.checkout_data
@@ -172,3 +180,194 @@ def test_withdrawal_racing_receipt_has_one_outcome(shop: Shop) -> None:
         + len(history(order_id, "return:receive"))
         == 1
     )
+
+
+needs_decoder = pytest.mark.skipif(
+    not (shutil.which("magick") or shutil.which("convert")),
+    reason="ImageMagick is not installed",
+)
+
+
+def upload(client: TestClient, order_id: UUID, content: bytes) -> HTTPResponse:
+    return client.post(
+        f"/api/orders/{order_id}/return-photos", headers=headers, content=content
+    )
+
+
+def uploaded(client: TestClient, order_id: UUID) -> str:
+    saved = upload(client, order_id, png())
+    assert saved.status_code == 201, saved.text
+    return str(saved.json()["id"])
+
+
+def ask_with_photos(
+    buyer: TestClient,
+    order_id: UUID,
+    photos: list[str],
+    *,
+    issue: str = "faulty",
+    units: int = 1,
+) -> HTTPResponse:
+    detail = buyer.get(f"/api/orders/{order_id}").json()
+    return buyer.post(
+        f"/api/orders/{order_id}/returns",
+        headers=cash_headers(uuid4().hex),
+        json={
+            "unit_ids": [row["id"] for row in detail["units"][:units]],
+            "reason": "Cracked",
+            "issue": issue,
+            "photo_ids": photos,
+        },
+    )
+
+
+def photo_rows(order_id: UUID) -> list[tuple[UUID | None, bool]]:
+    with Session(database_engine()) as db:
+        return [
+            (row.claim_id, row.content is not None)
+            for row in db.scalars(
+                select(ReturnPhoto).where(ReturnPhoto.order_id == order_id)
+            )
+        ]
+
+
+@needs_decoder
+def test_defect_photos_are_clean_and_only_for_the_customer_and_their_store(
+    shop: Shop,
+) -> None:
+    buyer, admin, _, stores = shop
+    order_id = bought(shop, 2)
+    photos = [uploaded(buyer, order_id) for _ in range(3)]
+    own = f"/api/orders/{order_id}/return-photos/{photos[0]}"
+    desk = f"/api/admin/orders/{order_id}/return-photos/{photos[0]}"
+    # Staff see a photo once it is part of a request, not before.
+    assert buyer.get(own).status_code == 200 and admin.get(desk).status_code == 404
+    for wrong, code in (
+        (ask_with_photos(buyer, order_id, photos, issue="wrong"), 422),
+        (ask_with_photos(buyer, order_id, photos, units=2), 422),
+        (ask_with_photos(buyer, order_id, [*photos, photos[0]]), 422),
+        (ask_with_photos(buyer, order_id, [photos[0], photos[0]]), 409),
+        (ask_with_photos(buyer, order_id, [str(uuid4())]), 409),
+    ):
+        assert wrong.status_code == code, wrong.text
+    asked = ask_with_photos(buyer, order_id, photos)
+    assert asked.status_code == 201, asked.text
+    claim = asked.json()["claim_ids"][0]
+    assert photo_rows(order_id) == [(UUID(claim), True)] * 3
+    listed = buyer.get(f"/api/orders/{order_id}").json()["aftercare"]["return_claims"]
+    assert listed[0]["photos"] == photos
+    assert admin.get(f"/api/admin/orders/{order_id}").json()["returns"][0][
+        "photos"
+    ] == (photos)
+    for client, path in ((buyer, own), (admin, desk)):
+        shown = client.get(path)
+        assert shown.content.startswith(b"\xff\xd8\xff")
+        assert b"private-metadata" not in shown.content
+        assert shown.headers["Content-Type"] == "image/jpeg"
+        assert shown.headers["Cache-Control"] == "no-store"
+        assert shown.headers["X-Content-Type-Options"] == "nosniff"
+    # A photo in a request is not a public photo, and cannot be used twice.
+    assert buyer.get(f"/api/catalogue/photos/{photos[0]}").status_code == 404
+    decide_return(admin, order_id, claim, "reject")
+    assert ask_with_photos(buyer, order_id, photos).status_code == 409
+    with (
+        TestClient(app, base_url=origin, client=(uuid4().hex, 5000)) as stranger,
+        TestClient(app, base_url=origin, client=(uuid4().hex, 5000)) as near,
+        TestClient(app, base_url=origin, client=(uuid4().hex, 5000)) as far,
+    ):
+        assert stranger.get(own).status_code == 401
+        assert upload(stranger, order_id, png()).status_code == 401
+        sign_in(stranger)
+        assert stranger.get(own).status_code == 404
+        assert upload(stranger, order_id, png()).status_code == 404
+        assert stranger.get(desk).status_code == 403
+        staff_login(near, stores[0])
+        staff_login(far, stores[1])
+        assert near.get(desk).status_code == 200
+        assert far.get(desk).status_code == 404
+    # The photo belongs to this order only.
+    other = own.replace(str(order_id), str(bought(shop)))
+    assert buyer.get(other).status_code == 404
+
+
+@needs_decoder
+def test_photo_uploads_are_limited_per_person_and_left_behind_ones_are_removed(
+    shop: Shop, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    buyer, _, sku, stores = shop
+    waiting_order = card_order(buyer, sku, stores[0])
+    capture(waiting_order)
+    # Goods that have not arrived cannot be faulty.
+    assert upload(buyer, waiting_order, png()).status_code == 409
+    assert photo_rows(waiting_order) == []
+    collect(shop[1], waiting_order)
+    first, second = waiting_order, bought(shop)
+    path = f"/api/orders/{first}/return-photos"
+    assert buyer.post(path, content=png()).status_code == 403
+    monkeypatch.setattr(return_photos, "max_uploads", 4)
+    assert upload(buyer, first, b"<svg/>").status_code == 415
+    assert upload(buyer, first, png(4097)).status_code == 422
+    too_big = b"0" * (8 * 1024 * 1024 + 1)
+    assert upload(buyer, first, too_big).status_code == 413
+    # The shop's own trouble is not the customer's fault.
+    with product_photos.decoder:
+        assert upload(buyer, first, png()).status_code == 503
+    # Files that failed count, on every order of the same person.
+    kept = uploaded(buyer, second)
+    limited = upload(buyer, first, png())
+    assert limited.status_code == 429
+    assert limited.json()["detail"]["code"] == "photo_limit"
+    assert ask_with_photos(buyer, second, [kept]).status_code == 201
+    drop_left_photos(database_engine())
+    assert [ready for _, ready in photo_rows(first)] == [False] * 3
+    with Session(database_engine()) as db, db.begin():
+        for row in db.scalars(
+            select(ReturnPhoto).where(ReturnPhoto.order_id.in_((first, second)))
+        ):
+            row.created_at -= timedelta(hours=25)
+    abandoned = uploaded(buyer, first)
+    drop_left_photos(database_engine())
+    # Only what was never sent and is a day old goes away.
+    assert len(photo_rows(first)) == 1 and len(photo_rows(second)) == 1
+    assert ask_with_photos(buyer, first, [abandoned]).status_code == 201
+
+
+@needs_decoder
+def test_sending_photos_racing_their_removal_never_loses_a_sent_one(shop: Shop) -> None:
+    buyer, _, _, _ = shop
+    order_id = bought(shop)
+    photo = uploaded(buyer, order_id)
+    with Session(database_engine()) as db, db.begin():
+        db.get_one(ReturnPhoto, UUID(photo)).created_at -= timedelta(hours=25)
+    start = Barrier(2)
+
+    def ask() -> int:
+        start.wait(timeout=10)
+        return ask_with_photos(buyer, order_id, [photo]).status_code
+
+    def drop() -> None:
+        start.wait(timeout=10)
+        drop_left_photos(database_engine())
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        asked, dropped = pool.submit(ask), pool.submit(drop)
+        dropped.result(timeout=30)
+        status = asked.result(timeout=30)
+    assert (status, len(photo_rows(order_id))) in ((201, 1), (409, 0))
+
+
+@needs_decoder
+def test_parallel_uploads_on_two_orders_share_one_limit(
+    shop: Shop, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    buyer, _, _, _ = shop
+    orders = [bought(shop), bought(shop)]
+    monkeypatch.setattr(return_photos, "max_uploads", 1)
+    start = Barrier(2)
+
+    def send(order_id: UUID) -> int:
+        start.wait(timeout=10)
+        return upload(buyer, order_id, png()).status_code
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert sorted(pool.map(send, orders)) == [201, 429]

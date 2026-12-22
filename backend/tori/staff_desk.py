@@ -8,6 +8,7 @@ from sqlalchemy import func, or_, select, union_all
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
+from tori.aftercare import claim_photos
 from tori.db import Database
 from tori.fulfilment import (
     BookingView,
@@ -97,6 +98,7 @@ class DeskReturn(BaseModel):
     condition: str | None
     verified_issue: str | None
     inspection_reason: str | None
+    photos: list[UUID]
 
 
 class DeskOrder(DeskOrderSummary):
@@ -126,6 +128,13 @@ def unit_scope(store_id: int) -> ColumnElement[bool]:
         OrderUnit.shipment_id.in_(select(Shipment.id).where(shipment_scope(store_id))),
         OrderUnit.pickup_store_id == store_id,
         OrderUnit.transfer_id.in_(select(Transfer.id).where(transfer_scope(store_id))),
+    )
+
+
+def claim_scope(store_id: int) -> ColumnElement[bool]:
+    return or_(
+        OrderUnit.pickup_store_id == store_id,
+        OrderUnit.shipment_id.in_(select(Shipment.id).where(shipment_scope(store_id))),
     )
 
 
@@ -208,16 +217,10 @@ def order_detail(
             transfers = transfers.where(transfer_scope(store_id))
             units = units.where(unit_scope(store_id))
             pickup = pickup.where(PickupSlot.store_id == store_id)
-            claims = claims.where(
-                or_(
-                    OrderUnit.pickup_store_id == store_id,
-                    OrderUnit.shipment_id.in_(
-                        select(Shipment.id).where(shipment_scope(store_id))
-                    ),
-                )
-            )
+            claims = claims.where(claim_scope(store_id))
         appointment = db.execute(pickup).one_or_none()
         cash = cash_view(db.get(Payment, order.id))
+        photos = claim_photos(db, order.id)
         return DeskOrder(
             id=order.id,
             state=order.state,
@@ -281,6 +284,7 @@ def order_detail(
                     condition=claim.condition,
                     verified_issue=claim.verified_issue,
                     inspection_reason=claim.inspection_reason,
+                    photos=photos.get(claim.id, []),
                 )
                 for claim in db.scalars(
                     claims.order_by(ReturnClaim.requested_at, ReturnClaim.id)

@@ -1,5 +1,6 @@
+import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Browser, type Page } from "@playwright/test";
 
 test("offers only available pickup times at or after the arrived order's cutoff", async ({ page }) => {
   const path = "/orders/arrived-bike";
@@ -133,6 +134,29 @@ async function placeShipmentOrder(page: Page, origin: string, quantity: number) 
   return placeCapturedOrder(page, origin, await edit.json(), true);
 }
 
+async function staffContext(browser: Browser, baseURL: string, email = "aftercare-staff@example.test") {
+  const staff = await browser.newContext({ baseURL });
+  const login = await staff.request.post("/api/auth/login", {
+    headers: { Origin: baseURL }, data: { email, password: "aftercare-fixture" },
+  });
+  expect(login.status(), await login.text()).toBe(200);
+  return staff;
+}
+
+async function deliver(browser: Browser, baseURL: string, path: string, id: string) {
+  const staff = await staffContext(browser, baseURL);
+  try {
+    const headers = { Origin: baseURL };
+    const shipment = `/api/admin${path}/shipments/${id}`;
+    const dispatch = await staff.request.post(`${shipment}/dispatch`, { headers, data: { tracking: "E2E-DELIVERY" } });
+    expect(dispatch.status(), await dispatch.text()).toBe(200);
+    const delivery = await staff.request.post(`${shipment}/deliver`, { headers });
+    expect(delivery.status(), await delivery.text()).toBe(200);
+  } finally {
+    await staff.close();
+  }
+}
+
 async function openOrderDetails(page: Page, path: string) {
   await page.goto(`${path}/result`);
   await page.getByRole("link", { name: "Xem chi tiết đơn hàng" }).focus();
@@ -170,21 +194,7 @@ test("requests a return for only the selected delivered unit", async ({ page, br
   expect(before.shipments).toMatchObject([{ status: "preparing" }]);
   expect(before.units).toHaveLength(2);
   expect(before.units[0].line_id).toBe(before.units[1].line_id);
-  const staff = await browser.newContext({ baseURL });
-  try {
-    const headers = { Origin: baseURL! };
-    const login = await staff.request.post("/api/auth/login", {
-      headers, data: { email: "aftercare-staff@example.test", password: "aftercare-fixture" },
-    });
-    expect(login.status(), await login.text()).toBe(200);
-    const shipment = `/api/admin${path}/shipments/${before.shipments[0].id}`;
-    const dispatch = await staff.request.post(`${shipment}/dispatch`, { headers, data: { tracking: "E2E-DELIVERY" } });
-    expect(dispatch.status(), await dispatch.text()).toBe(200);
-    const delivery = await staff.request.post(`${shipment}/deliver`, { headers });
-    expect(delivery.status(), await delivery.text()).toBe(200);
-  } finally {
-    await staff.close();
-  }
+  await deliver(browser, baseURL!, path, before.shipments[0].id);
   await openOrderDetails(page, path);
   await expect(page.getByText(/Đã giao.*E2E-DELIVERY/)).toBeVisible();
   await expect(page.getByRole("checkbox", { name: /Kiện hàng 1/ })).toHaveCount(0);
@@ -216,6 +226,51 @@ test("requests a return for only the selected delivered unit", async ({ page, br
   await expect(page.getByRole("button", { name: "Rút yêu cầu" })).toHaveCount(0);
   expect((await (await page.request.get(`/api${path}`)).json()).aftercare.return_units).toHaveLength(2);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
+});
+
+test("sends photos of a fault that only the customer and the shop can open", async ({ page, browser, baseURL, isMobile }) => {
+  test.skip(!!spawnSync("magick", ["-version"]).error && !!spawnSync("convert", ["-version"]).error, "ImageMagick is not installed");
+  await page.emulateMedia({ reducedMotion: "reduce", colorScheme: isMobile ? "dark" : "light" });
+  const path = await placeShipmentOrder(page, baseURL!, 1);
+  const before = await (await page.request.get(`/api${path}`)).json();
+  await deliver(browser, baseURL!, path, before.shipments[0].id);
+  await openOrderDetails(page, path);
+  const picture = await page.screenshot();
+  const file = (name: string, buffer = picture) => ({ name, mimeType: "image/png", buffer });
+  await page.getByRole("combobox", { name: "Loại yêu cầu trả hàng" }).selectOption("faulty");
+  await page.getByRole("checkbox", { name: /Món 1/ }).check();
+  await page.getByRole("textbox", { name: "Lý do trả hàng" }).fill("Cracked");
+  const photos = page.getByLabel(/Ảnh chỗ lỗi/);
+  const send = page.getByRole("button", { name: "Gửi yêu cầu trả hàng" });
+  await photos.setInputFiles(["1.png", "2.png", "3.png", "4.png"].map((name) => file(name)));
+  await expect(page.getByRole("alert")).toHaveText("Chọn tối đa 3 ảnh và chỉ một món.");
+  await expect(send).toBeDisabled();
+  await photos.setInputFiles([file("1.png", Buffer.from("not a photo"))]);
+  await send.click();
+  await expect(page.getByRole("alert")).toContainText("Có ảnh không đọc được");
+  await photos.setInputFiles([file("1.png"), file("2.png")]);
+  await send.click();
+  await expect(page.getByRole("status").getByText(/Đã nhận yêu cầu trả hàng/)).toBeVisible();
+  const shown = page.getByRole("img", { name: /^Ảnh \d$/ });
+  await expect(shown).toHaveCount(2);
+  await shown.first().scrollIntoViewIfNeeded();
+  await expect.poll(() => shown.first().evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
+  const address = (await shown.first().getAttribute("src"))!;
+  const stranger = await browser.newContext({ baseURL });
+  const staff = await staffContext(browser, baseURL!);
+  try {
+    expect((await stranger.request.get(address)).status()).toBe(401);
+    const desk = await staff.newPage();
+    await desk.goto(`/admin${path}`);
+    const fault = desk.getByRole("img", { name: /^(Ảnh lỗi|Fault photo) \d$/ });
+    await expect(fault).toHaveCount(2);
+    await fault.first().scrollIntoViewIfNeeded();
+    await expect.poll(() => fault.first().evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+  } finally {
+    await staff.close();
+    await stranger.close();
+  }
 });
 
 test("opens and cancels a persisted prepaid visit from the order", async ({ page, baseURL, isMobile }) => {

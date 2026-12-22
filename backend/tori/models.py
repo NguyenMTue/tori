@@ -12,6 +12,7 @@ from sqlalchemy import (
     ForeignKey,
     ForeignKeyConstraint,
     Index,
+    LargeBinary,
     Numeric,
     Text,
     UniqueConstraint,
@@ -1097,6 +1098,24 @@ class ReturnClaim(Base):
     condition: Mapped[str | None] = mapped_column(Text)
     verified_issue: Mapped[str | None] = mapped_column(Text)
     inspection_reason: Mapped[str | None] = mapped_column(Text)
+
+
+class ReturnPhoto(Base):
+    __tablename__ = "return_photos"
+    __table_args__ = (
+        CheckConstraint("claim_id IS NULL OR content IS NOT NULL", name="sent"),
+        Index("ix_return_photos_owner_id", "owner_id", "created_at"),
+    )
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    order_id: Mapped[UUID] = mapped_column(ForeignKey("orders.id"), index=True)
+    # Null until a return request uses the photo.
+    claim_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("return_claims.id"), index=True
+    )
+    owner_id: Mapped[UUID] = mapped_column(Uuid)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # In the database, not in the folder of public product photos.
+    content: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
 
 
 class OrderAction(Base):

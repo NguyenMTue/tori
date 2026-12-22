@@ -38,6 +38,7 @@ from tori.models import (
     Refund,
     RefundUnit,
     ReturnClaim,
+    ReturnPhoto,
     Shipment,
     Transfer,
     Variant,
@@ -68,6 +69,7 @@ class ReturnRequest(BaseModel):
     reason: str = Field(min_length=1, max_length=1000)
     issue: ReturnIssue | None = None
     revision: int | None = Field(default=None, gt=0)
+    photo_ids: list[UUID] | None = Field(default=None, max_length=3)
 
 
 class ClaimUpdate(BaseModel):
@@ -83,7 +85,9 @@ def action_digest(action: str, data: BaseModel) -> str:
     excluded = set()
     if isinstance(data, ReturnRequest):
         excluded = {
-            field for field in ("issue", "revision") if getattr(data, field) is None
+            field
+            for field in ("issue", "revision", "photo_ids")
+            if getattr(data, field) is None
         }
     return hashlib.sha256(
         (action + data.model_dump_json(exclude=excluded)).encode()
@@ -371,6 +375,17 @@ def received_units(
     }
 
 
+def claim_photos(db: Session, order_id: UUID) -> dict[UUID | None, list[UUID]]:
+    photos: dict[UUID | None, list[UUID]] = {}
+    for claim_id, photo_id in db.execute(
+        select(ReturnPhoto.claim_id, ReturnPhoto.id)
+        .where(ReturnPhoto.order_id == order_id, ReturnPhoto.claim_id.is_not(None))
+        .order_by(ReturnPhoto.created_at, ReturnPhoto.id)
+    ):
+        photos.setdefault(claim_id, []).append(photo_id)
+    return photos
+
+
 def aftercare_view(
     db: Session,
     order: Order,
@@ -400,6 +415,7 @@ def aftercare_view(
         and unit.id not in claimed
     }
     fitted = fitted_with_terms(db, set(cutoffs)) if cutoffs else set()
+    photos = claim_photos(db, order.id) if claims else {}
     return AftercareView(
         cancel_pickup=not shipments
         and pickup_cancellable(units, appointment)
@@ -420,7 +436,16 @@ def aftercare_view(
             )
             for unit_id, cutoff in cutoffs.items()
         ],
-        return_claims=[ReturnClaimView.model_validate(claim) for claim in claims],
+        return_claims=[
+            ReturnClaimView(
+                id=claim.id,
+                unit_id=claim.unit_id,
+                status=claim.status,
+                requested_at=claim.requested_at,
+                photos=photos.get(claim.id, []),
+            )
+            for claim in claims
+        ],
     )
 
 
@@ -457,6 +482,25 @@ def request_returns(
         )
         if existing is not None:
             raise conflict("return_already_requested")
+        photos: list[ReturnPhoto] = []
+        if data.photo_ids:
+            if data.issue != "faulty" or len(units) != 1:
+                raise HTTPException(422, detail={"code": "photos_need_one_faulty_unit"})
+            photos = list(
+                db.scalars(
+                    select(ReturnPhoto)
+                    .where(
+                        ReturnPhoto.id.in_(data.photo_ids),
+                        ReturnPhoto.order_id == order.id,
+                        ReturnPhoto.claim_id.is_(None),
+                        ReturnPhoto.content.is_not(None),
+                    )
+                    .order_by(ReturnPhoto.id)
+                    .with_for_update()
+                )
+            )
+            if len(photos) != len(data.photo_ids):
+                raise conflict("photos_unavailable")
         now = database_time(db)
         claims = []
         voluntary = data.issue in (None, "change_of_mind")
@@ -484,6 +528,8 @@ def request_returns(
             )
         db.add_all(claims)
         db.flush()
+        for photo in photos:
+            photo.claim_id = claims[0].id
         result: dict[str, object] = {"claim_ids": [str(claim.id) for claim in claims]}
         db.add(OrderAction(order_id=order.id, key=key, digest=digest, response=result))
         record(db, order, f"returns:{claims[0].id}", order.principal, now)
