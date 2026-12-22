@@ -15,13 +15,23 @@ from tori.catalogue import (
     Language,
     availability,
     catalogue_poster,
+    photo_query,
+    photo_url,
     product_detail,
     quantity,
     visible_variants,
 )
 from tori.fit import ChartKey, find_fit
 from tori.hardware_fit import Check, check_hardware
-from tori.models import Bike, Order, OrderClaim, Product, ProductTranslation, Variant
+from tori.models import (
+    Bike,
+    Order,
+    OrderClaim,
+    Product,
+    ProductPhoto,
+    ProductTranslation,
+    Variant,
+)
 from tori.public_stock import StoreCode, snapshot, store_codes, stores
 from tori.rates import database_time, local_time
 from tori.support import availability as staff_availability
@@ -145,8 +155,14 @@ def search(db: Session, data: Search, locale: Language) -> list[Card]:
     ):
         return []
     price = func.min(Variant.price_vnd)
+    poster = (
+        photo_query(Product.id)
+        .with_only_columns(ProductPhoto.id)
+        .limit(1)
+        .scalar_subquery()
+    )
     query = (
-        select(Product, ProductTranslation.name, price, func.sum(quantity))
+        select(Product, ProductTranslation.name, price, func.sum(quantity), poster)
         .outerjoin(Bike, Product.bike_id == Bike.id)
         .join(ProductTranslation, ProductTranslation.product_id == Product.id)
         .join(Variant, Variant.product_id == Product.id)
@@ -204,11 +220,11 @@ def search(db: Session, data: Search, locale: Language) -> list[Card]:
             kind=product.kind,
             category=product.category,
             name=name,
-            poster_path=catalogue_poster(product),
+            poster_path=photo_url(photo_id) if photo_id else catalogue_poster(product),
             from_price_vnd=amount,
             available=stock,
         )
-        for product, name, amount, stock in db.execute(query)
+        for product, name, amount, stock, photo_id in db.execute(query)
     ]
 
 

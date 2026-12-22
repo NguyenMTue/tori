@@ -8,6 +8,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta, tzinfo
 from decimal import Decimal
+from itertools import count
 from pathlib import Path
 from threading import Barrier, Event
 from typing import Any
@@ -29,6 +30,7 @@ from sqlalchemy.orm import Session
 
 from tori.account_mail import FakeMailtrap, deliver_mail
 from tori.aftercare import return_cutoff
+from tori.assistant_tools import Search, search
 from tori.auth import passwords, session_cookie
 from tori.db import database_engine
 from tori.demo import catalogue_path, weights_path
@@ -36,6 +38,7 @@ from tori.discounts import DiscountTerms, allocate_discount, discount_total
 from tori.fit_withdrawal import affected_orders
 from tori.main import app
 from tori.models import (
+    AdminAuditEvent,
     Appointment,
     Bike,
     Booking,
@@ -67,6 +70,7 @@ from tori.models import (
     Product,
     ProductFinish,
     ProductMedia,
+    ProductPhoto,
     ProductTranslation,
     Quote,
     Refund,
@@ -100,6 +104,17 @@ pytestmark = pytest.mark.skipif(
 )
 origin = "https://tori.test"
 headers = {"Origin": origin}
+
+
+def audit_mark() -> int:
+    with Session(database_engine()) as db:
+        return db.scalar(select(func.max(AdminAuditEvent.id))) or 0
+
+
+def audit_actions(after: int) -> set[str]:
+    with Session(database_engine()) as db:
+        query = select(AdminAuditEvent.action).where(AdminAuditEvent.id > after)
+        return set(db.scalars(query))
 
 
 @pytest.fixture
@@ -801,6 +816,8 @@ def test_one_address_cannot_keep_placing_orders(
 
 def test_pay_pins_the_reviewed_photo_and_finishes_can_share_a_model(
     checkout_data: tuple[TestClient, str, list[int]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     client, sku, stores = checkout_data
     with Session(database_engine()) as db, db.begin():
@@ -836,6 +853,12 @@ def test_pay_pins_the_reviewed_photo_and_finishes_can_share_a_model(
         db.add(photo)
         db.flush()
         photo_id = photo.id
+        gallery_photo = ProductPhoto(
+            product_id=product_id, position=0, alt_vi="Khung xe", alt_en="Frame"
+        )
+        db.add(gallery_photo)
+        db.flush()
+        gallery_id = gallery_photo.id
         with pytest.raises(IntegrityError), db.begin_nested():
             db.add(
                 ProductMedia(
@@ -864,6 +887,15 @@ def test_pay_pins_the_reviewed_photo_and_finishes_can_share_a_model(
 
     with Session(database_engine()) as db, db.begin():
         now = database_time(db)
+        uploaded = db.get(ProductPhoto, gallery_id)
+        assert uploaded is not None
+        uploaded.retired = True
+        uploaded.alt_en = "Changed catalogue alt text"
+        db.add(
+            ProductPhoto(
+                product_id=product_id, position=0, alt_vi="Ảnh mới", alt_en="New photo"
+            )
+        )
         db.add_all(
             [
                 ProductMedia(
@@ -905,12 +937,30 @@ def test_pay_pins_the_reviewed_photo_and_finishes_can_share_a_model(
         line = db.scalar(select(OrderLine).where(OrderLine.order_id == order_id))
         assert line is not None and line.media_id == photo_id
         assert line.options == {"size": "M", "finish": "black"}
+        assert line.photos == [
+            {
+                "url": f"/api/catalogue/photos/{gallery_id}",
+                "alt_vi": "Khung xe",
+                "alt_en": "Frame",
+            }
+        ]
         previous = db.get(ProductMedia, line.media_id)
         assert previous is not None and previous.poster_path == "/fixture/black-v1.webp"
         hold_variant = db.scalar(
             select(HoldLine.variant_id).join(Hold).where(Hold.order_id == order_id)
         )
         assert hold_variant == line.variant_id
+    # The retired photo stays readable for the buyer of the order, not for others.
+    (tmp_path / f"{gallery_id}.jpg").write_bytes(b"jpeg")
+    monkeypatch.setenv("TORI_PRODUCT_PHOTO_DIR", str(tmp_path))
+    url = f"/api/catalogue/photos/{gallery_id}"
+    assert client.get(url).status_code == 200
+    assert TestClient(app, base_url=origin).get(url).status_code == 404
+    # Assistant cards show an upload instead of the catalogue's own file.
+    with Session(database_engine()) as db:
+        (card,) = search(db, Search(keywords=sku), "vi")
+    assert card.poster_path is not None and card.poster_path != url
+    assert card.poster_path.startswith("/api/catalogue/photos/")
 
 
 def make_overdue(order_id: UUID) -> None:
@@ -1397,6 +1447,7 @@ def test_split_delivery_one_weight_fee_and_store_scoped_dispatch(
 def test_desk_stock_and_role_changes_persist_and_revoke_sessions(
     checkout_data: tuple[TestClient, str, list[int]],
 ) -> None:
+    mark = audit_mark()
     _, sku, stores = checkout_data
     with (
         TestClient(app, base_url=origin, client=("127.0.0.41", 50000)) as staff,
@@ -1532,6 +1583,7 @@ def test_desk_stock_and_role_changes_persist_and_revoke_sessions(
                 select(DeskRoleChange).where(DeskRoleChange.user_id == staff_id)
             )
             assert audit_role is not None and audit_role.store_id == stores[1]
+    assert audit_actions(mark) >= {"stock.receive", "stock.adjust", "role.change"}
 
 
 def test_transfer_invites_once_and_reserves_booking_only_after_arrival(
@@ -1567,6 +1619,21 @@ def test_transfer_invites_once_and_reserves_booking_only_after_arrival(
     ):
         staff_login(source, stores[1])
         staff_login(destination, stores[0])
+        queue_path = f"/api/admin/pickup-queue/{stores[0]}"
+
+        def steps(client: TestClient, store: int) -> dict[str, int]:
+            response = client.get(f"/api/admin/pickup-queue/{store}")
+            assert response.status_code == 200, response.text
+            return {
+                row["step"]: row["quantity"]
+                for row in response.json()["items"]
+                if row["order_id"] == str(order_id) and row["sku"] == sku
+            }
+
+        assert source.get(queue_path).status_code == 404
+        assert client.get(queue_path).status_code == 403
+        assert steps(source, stores[1]) == {"dispatch": 1}
+        assert steps(destination, stores[0]) == {"pick": 1, "waiting_transfer": 1}
         assert (
             destination.post(f"{action}/dispatch", headers=headers).status_code == 404
         )
@@ -1575,8 +1642,11 @@ def test_transfer_invites_once_and_reserves_booking_only_after_arrival(
             == "in_transit"
         )
         assert source.post(f"{action}/receive", headers=headers).status_code == 404
+        assert steps(source, stores[1]) == {}
+        assert steps(destination, stores[0]) == {"pick": 1, "receive": 1}
         received = destination.post(f"{action}/receive", headers=headers)
         assert received.status_code == 200 and received.json()["status"] == "arrived"
+        assert steps(destination, stores[0]) == {"pick": 2}
         assert (
             destination.post(f"{action}/receive", headers=headers).json()
             == received.json()
@@ -1601,6 +1671,13 @@ def test_transfer_invites_once_and_reserves_booking_only_after_arrival(
         assert too_early.json()["detail"]["code"] == "slot_unavailable"
         response = client.post(f"{path}/appointments", headers=headers, json=booking)
         assert response.json() == {"slot_id": slot_id, "state": "booked"}
+        assert steps(destination, stores[0]) == {}
+        with Session(engine) as db, db.begin():
+            slot = db.get(PickupSlot, slot_id)
+            assert slot is not None
+            slot.starts_at = database_time(db) - timedelta(days=1)
+            slot.ends_at = slot.starts_at + timedelta(hours=1)
+        assert steps(destination, stores[0]) == {"collect": 2}
         assert (
             client.post(f"{path}/appointments", headers=headers, json=booking).json()
             == response.json()
@@ -1611,6 +1688,7 @@ def test_transfer_invites_once_and_reserves_booking_only_after_arrival(
             ).json()["state"]
             == "collected"
         )
+        assert steps(destination, stores[0]) == {}
     with Session(engine) as db:
         invites = db.scalars(
             select(OutboxJob.operation_key).where(
@@ -1624,6 +1702,162 @@ def test_transfer_invites_once_and_reserves_booking_only_after_arrival(
             .where(Variant.sku == sku)
         ).all()
         assert [(stock.on_hand, stock.held) for stock in stocks] == [(0, 0), (0, 0)]
+
+
+def test_stock_balances_distinguish_held_zero_low_and_unrecorded(
+    checkout_data: tuple[TestClient, str, list[int]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, sku, stores = checkout_data
+    store, other = stores
+    path = f"/api/admin/stock-balances/{store}"
+    monkeypatch.setenv("TORI_LOW_STOCK_THRESHOLD", "2")
+    with (
+        TestClient(app, base_url=origin) as staff,
+        TestClient(app, base_url=origin) as admin,
+    ):
+        staff_login(staff, store)
+        staff_login(admin, None)
+
+        def balance(level: str) -> dict[str, Any]:
+            # The seeded catalogue can push this SKU past the first page.
+            for offset in count(0, 50):
+                response = staff.get(path, params={"level": level, "offset": offset})
+                assert response.status_code == 200, response.text
+                assert response.headers["Cache-Control"] == "no-store"
+                data = response.json()
+                assert data["low_threshold"] == 2
+                items: list[dict[str, Any]] = data["items"]
+                assert items, f"{sku} is not listed as {level}"
+                for item in items:
+                    if item["sku"] == sku:
+                        return item
+            raise AssertionError("unreachable")
+
+        assert client.get(path).status_code == 403
+        assert staff.get(f"/api/admin/stock-balances/{other}").status_code == 404
+        assert admin.get(f"/api/admin/stock-balances/{other}").status_code == 200
+        assert staff.get(path, params={"level": "unknown"}).status_code == 422
+        assert balance("low") == {"sku": sku, "sellable": 1, "level": "low"}
+        monkeypatch.delenv("TORI_LOW_STOCK_THRESHOLD")
+        available: list[dict[str, Any]] = []
+        for offset in count(0, 50):
+            disabled = staff.get(
+                path, params={"level": "available", "offset": offset}
+            ).json()
+            assert disabled["low_threshold"] == 0
+            if not disabled["items"]:
+                break
+            available += disabled["items"]
+        assert {"sku": sku, "sellable": 1, "level": "available"} in available
+        monkeypatch.setenv("TORI_LOW_STOCK_THRESHOLD", "2")
+        with Session(database_engine()) as db, db.begin():
+            variant = db.scalar(select(Variant).where(Variant.sku == sku))
+            assert variant is not None
+            variant_id = variant.id
+            row = db.scalar(
+                select(Inventory).where(
+                    Inventory.variant_id == variant_id, Inventory.store_id == store
+                )
+            )
+            assert row is not None
+            row.held = row.on_hand
+            db.add(
+                Inventory(
+                    store_id=store, variant_id=variant_id, lot="test", on_hand=5, held=3
+                )
+            )
+        assert balance("low")["sellable"] == 2
+        with Session(database_engine()) as db, db.begin():
+            first = db.get(Inventory, (store, variant_id, "test"))
+            assert first is not None
+            first.held = first.on_hand
+        assert balance("zero")["sellable"] == 0
+        with Session(database_engine()) as db, db.begin():
+            for row in db.scalars(
+                select(Inventory).where(
+                    Inventory.variant_id == variant_id, Inventory.store_id == store
+                )
+            ):
+                db.delete(row)
+        assert balance("unrecorded")["sellable"] is None
+
+
+def test_pickup_queue_orders_by_booked_due_time_before_undated_work(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    _, sku, stores = checkout_data
+    store = stores[0]
+    engine = database_engine()
+    with Session(engine) as db, db.begin():
+        stock = db.scalar(
+            select(Inventory)
+            .join(Variant)
+            .where(Inventory.store_id == store, Variant.sku == sku)
+        )
+        assert stock is not None
+        stock.on_hand = 4
+
+    def place(slot_id: int) -> str:
+        with TestClient(app, base_url=origin, client=(uuid4().hex, 5000)) as buyer:
+            body = pay_request(
+                buyer, sku, 1, pickup_store_id=store, pickup_slot_id=slot_id
+            )
+            order = buyer.post(
+                "/api/orders",
+                headers={**headers, "Idempotency-Key": "queue"},
+                json=body,
+            )
+            assert order.status_code == 201, order.text
+            order_id = str(order.json()["order_id"])
+        with Session(engine) as db, db.begin():
+            assert (
+                decide_capture(
+                    db, UUID(order_id), f"queue:{order_id}", 6_500_125, "VND"
+                )
+                == "sale"
+            )
+        return order_id
+
+    later_slot = pickup_slot(store)
+    later_order = place(later_slot)
+    earlier_slot = pickup_slot(store)
+    earlier_order = place(earlier_slot)
+    future_order = place(pickup_slot(store))
+    undated_order = place(pickup_slot(store))
+    with Session(engine) as db, db.begin():
+        released = db.get(Appointment, UUID(undated_order))
+        assert released is not None
+        released.state = "released"
+        today = (
+            database_time(db)
+            .astimezone(local_time)
+            .replace(hour=0, minute=0, second=0, microsecond=0)
+        )
+        for slot_id, due in (
+            (earlier_slot, today - timedelta(hours=1)),
+            (later_slot, today + timedelta(hours=8)),
+        ):
+            slot = db.get(PickupSlot, slot_id)
+            assert slot is not None
+            slot.starts_at, slot.ends_at = due, due + timedelta(minutes=30)
+
+    with TestClient(app, base_url=origin) as admin:
+        staff_login(admin, None)
+        response = admin.get(f"/api/admin/pickup-queue/{store}")
+        assert response.status_code == 200, response.text
+        items = [row for row in response.json()["items"] if row["sku"] == sku]
+        assert [(row["order_id"], row["step"]) for row in items] == [
+            (earlier_order, "collect"),
+            (later_order, "collect"),
+            (undated_order, "pick"),
+        ]
+        assert items[0]["due_at"] < items[1]["due_at"]
+        assert items[2]["due_at"] is None
+        other = admin.get(f"/api/admin/pickup-queue/{stores[1]}").json()
+        assert not any(
+            row["order_id"] in {earlier_order, later_order, future_order, undated_order}
+            for row in other["items"]
+        )
 
 
 def test_local_pickup_booking_races_slot_closure(
@@ -1686,6 +1920,7 @@ def test_local_pickup_booking_races_slot_closure(
 def test_shipping_calendar_edit_forces_requote(
     checkout_data: tuple[TestClient, str, list[int]],
 ) -> None:
+    mark = audit_mark()
     client, sku, stores = checkout_data
     with Session(database_engine()) as db:
         today = database_time(db).astimezone(local_time).date()
@@ -1727,6 +1962,13 @@ def test_shipping_calendar_edit_forces_requote(
             json=body,
         )
         assert rejected.json()["detail"]["code"] == "quote_changed"
+    removed = admin.delete(band, headers=headers, params={"revision": 1})
+    assert removed.status_code == 204, removed.text
+    assert audit_actions(mark) >= {
+        "delivery.coverage",
+        "delivery.fee",
+        "delivery.fee_remove",
+    }
 
 
 def test_admin_locality_search_coverage_and_retirement(
@@ -1753,8 +1995,20 @@ def test_admin_locality_search_coverage_and_retirement(
         staff_login(staff, stores[0])
         assert staff.put(path, headers=headers, json=local).status_code == 403
         assert admin.put(path, json=local).status_code == 403
+        mark = audit_mark()
         created = admin.put(path, headers=headers, json=local)
         assert created.status_code == 200, created.text
+        assert audit_actions(mark) == {"delivery.coverage"}
+        mark = audit_mark()
+        edit = {**local, "revision": 1}
+        edited = admin.put(f"/api/admin/zones/{sku}-audit", headers=headers, json=local)
+        assert edited.is_success
+        assert admin.put(
+            f"/api/admin/zones/{sku}-audit", headers=headers, json=edit
+        ).is_success
+        with Session(database_engine()) as db:
+            events = select(func.count()).select_from(AdminAuditEvent)
+            assert db.scalar(events.where(AdminAuditEvent.id > mark)) == 2
         assert created.json() == {
             **local,
             "code": prefix,
@@ -2054,6 +2308,7 @@ def test_discount_rounding_and_stable_unit_ties() -> None:
 def test_discount_stack_and_version_revalidated_on_pay(
     checkout_data: tuple[TestClient, str, list[int]],
 ) -> None:
+    mark = audit_mark()
     client, sku, stores = checkout_data
     set_price(sku, 100_000)
     slot = pickup_slot(stores[0])
@@ -2127,6 +2382,13 @@ def test_discount_stack_and_version_revalidated_on_pay(
     assert (
         stale.status_code == 409 and stale.json()["detail"]["code"] == "quote_changed"
     )
+    with Session(database_engine()) as db:
+        policy = db.get(DiscountPolicy, 1)
+        assert policy is not None
+        cap = {"revision": policy.revision, "cap_bps": policy.cap_bps}
+    changed = admin.put("/api/admin/discount-policy", headers=headers, json=cap)
+    assert changed.status_code == 200, changed.text
+    assert audit_actions(mark) >= {"discount.code", "discount.policy"}
 
 
 @pytest.fixture
@@ -2337,8 +2599,22 @@ def test_repeat_purchase_after_lost_pay_response(
 def test_guest_recovery_and_explicit_claim(
     checkout_data: tuple[TestClient, str, list[int]],
     full_cap: None,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     buyer, sku, stores = checkout_data
+    monkeypatch.setenv("TORI_PRODUCT_PHOTO_DIR", str(tmp_path))
+    with Session(database_engine()) as db, db.begin():
+        product_id = db.scalar(select(Product.id).where(Product.slug == sku))
+        assert product_id is not None
+        pinned = ProductPhoto(
+            product_id=product_id, position=0, alt_vi="Ảnh", alt_en="Photo"
+        )
+        db.add(pinned)
+        db.flush()
+        pinned_id = pinned.id
+    (tmp_path / f"{pinned_id}.jpg").write_bytes(b"fixture")
+    photo = f"/api/catalogue/photos/{pinned_id}"
     data = pay_request(
         buyer, sku, 2, discount_codes=[add_code(sku)], pickup_store_id=stores[0]
     )
@@ -2410,6 +2686,21 @@ def test_guest_recovery_and_explicit_claim(
             and "Secure" in redeemed.headers["set-cookie"]
         )
         assert guest.get(order_path).status_code == 200
+        # A retired photo and a draft product's photo stay visible to the order's
+        # own guest browser and order link, and to nobody else.
+        for retired, lifecycle in ((True, "active"), (False, "draft")):
+            with Session(engine) as db, db.begin():
+                row = db.get(ProductPhoto, pinned_id)
+                product = db.get(Product, product_id)
+                assert row is not None and product is not None
+                row.retired, product.lifecycle = retired, lifecycle
+            assert buyer.get(photo).status_code == 200
+            assert guest.get(photo).status_code == 200
+            assert stranger.get(photo).status_code == 404
+        with Session(engine) as db, db.begin():
+            product = db.get(Product, product_id)
+            assert product is not None
+            product.lifecycle = "active"
         support = "/api/support/threads"
         first = {"client_id": str(uuid4()), "body": "Help", "order_id": order_id}
         assert (
@@ -3574,6 +3865,13 @@ def test_cancelled_transfer_credits_destination_only_after_receipt(
             "restored",
             "awaiting_receipt",
         }
+        queue_path = f"/api/admin/pickup-queue/{stores[0]}"
+        queue = admin.get(queue_path).json()["items"]
+        assert [
+            (row["step"], row["state"], row["quantity"])
+            for row in queue
+            if row["order_id"] == str(order_id)
+        ] == [("receive", "awaiting_receipt", 1)]
         with TestClient(app, base_url=origin) as buyer:
             _, quote, _ = quote_mixed_workshop(
                 (buyer, sku, stores), pin=pin, host_sku=host_sku
@@ -3582,6 +3880,10 @@ def test_cancelled_transfer_credits_destination_only_after_receipt(
             assert quote.json()["detail"]["code"] == "workshop_goods_unavailable"
         for _ in range(2):
             assert admin.post(f"{action}/receive", headers=headers).status_code == 200
+        assert not any(
+            row["order_id"] == str(order_id)
+            for row in admin.get(queue_path).json()["items"]
+        )
     with TestClient(app, base_url=origin) as buyer:
         _, quote, _ = quote_mixed_workshop(
             (buyer, sku, stores), pin=pin, host_sku=host_sku

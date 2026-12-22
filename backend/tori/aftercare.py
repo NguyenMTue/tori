@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from tori.admin_audit import audit_change
 from tori.checkout import QuoteView, conflict
 from tori.db import Database
 from tori.fulfilment import (
@@ -578,6 +579,7 @@ def update_claim(
         result: dict[str, object] = {"status": next_status}
         if actor.role == "admin":
             result["refund_minor"] = amount
+        audit_change(db, actor.id, "return.update", subject_id=claim.id)
         db.add(
             OrderAction(
                 order_id=order.id, key=scoped_key, digest=digest, response=result

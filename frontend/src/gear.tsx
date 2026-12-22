@@ -127,7 +127,7 @@ export function GearPage({ locale, currency }: Display) {
 
   const variant = (selection?.slug === slug && product.variants.find((item) => item.sku === selection.sku))
     || product.variants.find((item) => item.purchasable) || product.variants[0];
-  const media = variant?.media ?? cataloguePhotos(product, variant?.finish);
+  const media = cataloguePhotos(product, variant?.finish, variant?.media);
   const [path, name] = product.kind === "part" || product.kind === "tool" ? gearEntries[1] : gearEntries[0];
   return <>
     <Link className="back-link" to={`/${path}`}>← {name[locale]}</Link>
@@ -137,7 +137,7 @@ export function GearPage({ locale, currency }: Display) {
         <div className="eyebrow">{names[product.kind][locale]}</div>
         <h1>{product.name}</h1>
         <p>{product.description}</p>
-        {media && !variant?.media && variant?.finish && <CataloguePhotoNotice locale={locale} />}
+        {media && !product.photos?.length && !variant?.media && variant?.finish && <CataloguePhotoNotice locale={locale} />}
         {variant ? <>
           <p className="price">{price(variant.price_vnd, variant.price_usd_minor, { locale, currency })}</p>
           {currency === "USD" && <RateCredit locale={locale} rate={product.usd_rate} />}

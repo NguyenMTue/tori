@@ -7,6 +7,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import AwareDatetime, BaseModel, Field, StringConstraints
 from sqlalchemy import select
 
+from tori.admin_audit import audit_change
 from tori.booking_api import (
     BookingDetail,
     assessment_principals,
@@ -416,6 +417,7 @@ def issue_quote(
             )
             for ordinal, line in enumerate(data.lines)
         )
+        audit_change(db, actor.id, "repair.quote", subject_id=booking.id)
         return staff_quote_view(db, booking, [quote, *quotes])
 
 
@@ -585,4 +587,5 @@ def report_work(
         if work is None or work.state != "booked":
             raise conflict("repair_work_not_active")
         release_work(db, booking, quote, work, actor.id, data)
+        audit_change(db, actor.id, "repair.work", subject_id=booking.id)
         return staff_quote_view(db, booking, quotes)

@@ -3,7 +3,7 @@ import { StrictMode, useCallback, useEffect, useLayoutEffect, useState } from "r
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Link, NavLink, Route, Routes, useLocation, useMatch, useNavigationType, useParams, useSearchParams } from "react-router";
 
-import { formatPrice, getBike, getBikes } from "./api";
+import { formatPrice, getBike, getBikeCategories, getBikes } from "./api";
 import type { BikeCard, BikeDetail, Currency, Locale } from "./api";
 import { RateCredit } from "./rate-credit";
 import { cataloguePhotos, CataloguePhotoNotice, Poster } from "./media";
@@ -17,6 +17,8 @@ import { Bikes, PartViewer } from "./handover";
 import { ChatButton } from "./bird-controls";
 import { BrandLink } from "./bird-mark";
 import { SiteFooter } from "./site-footer";
+import { JournalArticle } from "./journal-article";
+import { JournalList } from "./journal-list";
 import { Workshop, WorkshopBooking } from "./workshop";
 import { ShopMenu, entries, gearEntries } from "./shop-menu";
 import { GearCatalogue, GearPage } from "./gear";
@@ -80,15 +82,6 @@ function shopPrice(vnd: number | null, usd: number | null, { locale, currency }:
   return value == null ? messages[locale].usdUnavailable : formatPrice(value, locale, currency);
 }
 
-const categories = {
-  road: ["Đường trường", "Road"], city: ["Thành phố", "City"], mtb: ["Địa hình", "Trail"],
-  gravel: ["Đường sỏi", "Gravel"], "e-bike": ["Xe điện", "E-bike"], kids: ["Trẻ em", "Kids"], folding: ["Xe gấp", "Folding"],
-} as const;
-
-function categoryName(category: string, locale: Locale) {
-  return categories[category as keyof typeof categories]?.[locale === "vi" ? 0 : 1] ?? category;
-}
-
 function FitPrompt({ locale, children }: { locale: Locale; children: string }) {
   return <Link to="/fit" className="fit-prompt"><strong>Tori</strong><span>{children}</span><span aria-hidden="true">↗</span>
     <span className="sr-only">{locale === "vi" ? "Tìm cỡ xe" : "Find my fit"}</span></Link>;
@@ -101,7 +94,7 @@ function CatalogueBike({ bike, locale, currency }: Display & { bike: BikeCard })
       <div className="bike-card-media" style={{ viewTransitionName: transitionName(bike.slug) }}>
         <Poster path={bike.poster_path ?? undefined} name="" locale={locale} />
       </div>
-      <span className="eyebrow">{categoryName(bike.category, locale)}</span>
+      <span className="eyebrow">{bike.category_name ?? bike.category}</span>
       <h2>{bike.name}</h2>
     </Link>
     <strong>{shopPrice(bike.from_price_vnd, bike.from_price_usd_minor, { locale, currency })}</strong>
@@ -120,6 +113,7 @@ function Catalogue({ locale, currency }: Display) {
   const [size, setSize] = useState("");
   const [price, setPrice] = useState("");
   const [inStock, setInStock] = useState(false);
+  const categoryList = useResource(useCallback((signal) => getBikeCategories(locale, signal), [locale]));
   const result = useResource(useCallback((signal) => getBikes(locale, signal, {
     ...(category ? { category } : {}),
     ...(size.trim() ? { size: size.trim().toUpperCase() } : {}),
@@ -129,9 +123,9 @@ function Catalogue({ locale, currency }: Display) {
   const filtersLabel = vi ? "Bộ lọc" : "Filters";
   const activeCount = Number(Boolean(category)) + Number(Boolean(size.trim())) + Number(Boolean(price)) + Number(inStock);
   const categoryButtons = <div className="toolbar" role="group" aria-label={vi ? "Loại xe" : "Bike category"}>
-    {["", ...Object.keys(categories)].map((key) => <Button variant="outline" key={key} aria-pressed={category === key}
-      onClick={() => setParams(key ? { category: key } : {})}>
-      {key ? categoryName(key, locale) : vi ? "Tất cả" : "All bikes"}
+    {[{ code: "", name: vi ? "Tất cả" : "All bikes" }, ...(categoryList.status === "ready" ? categoryList.data : [])].map(({ code, name }) => <Button variant="outline" key={code} aria-pressed={category === code}
+      onClick={() => setParams(code ? { category: code } : {})}>
+      {name}
     </Button>)}
   </div>;
   const filterFields = <div className="catalogue-filter-fields">
@@ -178,16 +172,16 @@ function BikePage({ locale, currency }: Display) {
   if (result.status !== "ready") return <p role="status">{copy[result.status]}</p>;
   const bike = result.data;
   const variant = bike.variants.find((item) => item.sku === sku) ?? bike.variants.find((item) => item.available > 0) ?? bike.variants[0];
-  const media = variant?.media ?? cataloguePhotos(bike, variant?.finish);
+  const media = cataloguePhotos(bike, variant?.finish, variant?.media);
   return <>
     <Link className="back-link" to="/bikes">← {copy.bikes}</Link>
     <article className="detail">
       <PartViewer key={`${variant?.sku ?? bike.slug}:${media?.id ?? "photos"}`} path={variant ? `/products/${encodeURIComponent(bike.slug)}/parts?sku=${encodeURIComponent(variant.sku)}` : null} media={media} name={bike.name} locale={locale} transitionName={transitionName(slug)} />
       <div className="buy-panel">
-        <div className="eyebrow">{categoryName(bike.category, locale)}{bike.demo && ` · ${copy.demo}`}</div>
+        <div className="eyebrow">{bike.category_name ?? bike.category}{bike.demo && ` · ${copy.demo}`}</div>
         <h1>{bike.name}</h1>
         <p>{bike.description}</p>
-        {media && !variant?.media && variant?.finish && <CataloguePhotoNotice locale={locale} />}
+        {media && !bike.photos?.length && !variant?.media && variant?.finish && <CataloguePhotoNotice locale={locale} />}
         {variant && <>
           <p className="price">{shopPrice(variant.price_vnd, variant.price_usd_minor, { locale, currency })}</p>
           {currency === "USD" && <RateCredit locale={locale} rate={bike.usd_rate} />}
@@ -242,7 +236,7 @@ function Comparison({ locale, currency }: Display) {
   const columns = details.status === "ready" ? details.data : [];
   const facts = [...new Set(columns.flatMap(({ bike }) => Object.keys(bike?.specs ?? {})))].sort();
   const rows: { label: string; value: (bike: BikeDetail) => string | undefined }[] = [
-    { label: vi ? "Loại xe" : "Category", value: (bike) => categoryName(bike.category, locale) },
+    { label: vi ? "Loại xe" : "Category", value: (bike) => bike.category_name ?? bike.category },
     { label: vi ? "Giá từ" : "Price from", value: ({ variants }) => {
       const cheapest = variants.reduce<BikeDetail["variants"][number] | undefined>(
         (lowest, variant) => variant.price_vnd !== null &&
@@ -281,7 +275,7 @@ function Comparison({ locale, currency }: Display) {
         <thead><tr><th scope="col">{vi ? "Thông tin" : "Details"}</th>
           {columns.map(({ slug, bike }) => <th scope="col" key={slug}>
             {bike ? <Link className="card-link" to={`/bikes/${encodeURIComponent(slug)}`}>
-              <Poster path={(bike.media ?? cataloguePhotos(bike))?.poster_path} name="" locale={locale} />{bike.name}
+              <Poster path={cataloguePhotos(bike, null, bike.media)?.poster_path} name="" locale={locale} />{bike.name}
             </Link> : (vi ? "Xe không có sẵn" : "Bike unavailable")}
           </th>)}
         </tr></thead>
@@ -378,6 +372,8 @@ function App() {
           <Route path="/orders/:orderId/result" element={<CustomerOrder locale={locale} result />} />
           <Route path="/orders/:orderId" element={<CustomerOrder locale={locale} />} />
           <Route path="/stores" element={<Stores locale={locale} />} />
+          <Route path="/journal" element={<JournalList locale={locale} />} />
+          <Route path="/journal/:slug" element={<JournalArticle locale={locale} />} />
           <Route path="/launch" element={<Launch locale={locale} />} />
           <Route path="/me/bikes" element={<Bikes locale={locale} />} />
           <Route path="/orders/:orderId/handover" element={<Bikes locale={locale} />} />

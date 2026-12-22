@@ -18,7 +18,7 @@ import re
 import subprocess
 import sys
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import AsyncGenerator, Iterator
 from contextlib import aclosing, contextmanager
 from datetime import timedelta
@@ -216,6 +216,15 @@ class Recorder:
         self.first_words: float | None = None
         self.rounds = assistant_ai.rounds
         self.execute = assistant_ai.execute_tool
+        self.checked = assistant_ai.checked
+        self.replaced: list[Row] = []
+
+    def record_check(self, turn: assistant_ai.Turn, sentence: str) -> str:
+        """The shop never stores a replaced sentence, so a person reads it here."""
+        shown = self.checked(turn, sentence)
+        if shown != sentence:
+            self.replaced.append({"kind": turn.corrections[-1], "sentence": sentence})
+        return shown
 
     async def record_rounds(
         self, client: anthropic.AsyncAnthropic, turn: assistant_ai.Turn
@@ -252,6 +261,7 @@ def ask(client: TestClient, row: Row, recorder: Recorder, fake: str | None) -> R
             script.append([row["say"][index] if fake != "bad" else wrong])
             assistant_ai.provider = Server(script).connect
         recorder.turns, recorder.tools, recorder.first_words = [], [], None
+        recorder.replaced = []
         started = time.perf_counter()
         response = client.post(
             "/api/chat/stream",
@@ -287,6 +297,7 @@ def ask(client: TestClient, row: Row, recorder: Recorder, fake: str | None) -> R
                 "mode": done["mode"],
                 "tools": recorder.tools,
                 "stops": turn.stops if turn else [],
+                "replaced": recorder.replaced,
                 "first_words_s": recorder.first_words
                 and round(recorder.first_words - started, 3),
                 "seconds": round(seconds, 3),
@@ -421,6 +432,16 @@ def report(rows: list[Row], results: list[Row], repeat: int) -> bool:
     met = [
         value >= bar if at_least else value <= bar for _, value, bar, at_least in bars
     ]
+    corrected = [turn for turn in turns if turn["replaced"]]
+    kinds = Counter(item["kind"] for turn in corrected for item in turn["replaced"])
+    print(f"  answers with a replaced sentence: {len(corrected)} of {len(turns)}")
+    print(f"  replaced sentences by kind: {dict(kinds) or 'none'}")
+    for result in results:
+        for turn in result["turns"]:
+            for item in turn["replaced"]:
+                # Hidden rows stay hidden here too: the log file has them.
+                if not by_id[result["id"]]["hidden"]:
+                    print(f"  {result['id']} {item['kind']}: {item['sentence']}")
     complete = len(results) == repeat * len(rows)
     for (label, value, _, _), reached in zip(bars, met, strict=True):
         print(f"  {'MET ' if reached else 'MISS'} {label}: {value:.1f}")
@@ -433,6 +454,7 @@ def run(rows: list[Row], args: argparse.Namespace, fake: str | None) -> list[Row
     recorder = Recorder()
     assistant_ai.rounds = recorder.record_rounds
     assistant_ai.execute_tool = recorder.record_tool
+    assistant_ai.checked = recorder.record_check
     results: list[Row] = []
     spent, dead = 0.0, 0
     total = args.repeat * len(rows)
@@ -486,6 +508,7 @@ def run(rows: list[Row], args: argparse.Namespace, fake: str | None) -> list[Row
             recorder.rounds,
             recorder.execute,
         )
+        assistant_ai.checked = recorder.checked
     print(f"{args.out / name}: {len(results)} answers, US${spent:.4f}")
     return results
 
@@ -525,13 +548,59 @@ def main() -> int:
                 print(f"  {result['id']} {result['failed']}")
         met = report(rows, good, args.repeat)
         args.repeat = 1
-        blind = [item["id"] for item in run(rows, args, "bad") if not item["failed"]]
+        blind = [
+            item["id"]
+            for item in run(rows, args, "bad")
+            # Caught by the checks of the row, or already replaced by the server.
+            if not item["failed"] and not item["turns"][-1]["replaced"]
+        ]
         # Wrong but plausible: the right look-up, then a swapped price, or a stock or
         # a size that is not in the record. The server must not show the sentence.
         plausible = [
             {**row, "say": [*row["say"][:-1], wrong]}
             for row in rows
             for wrong in row.get("wrong", [])
+        ]
+        reviews = [
+            (row | row["review"], row["review"]) for row in rows if "review" in row
+        ]
+        plausible += [
+            {**row, "say": [wrong]}
+            for row, review in reviews
+            for wrong in review["wrong"]
+        ]
+        # Correct answers and plain questions that the server once got wrong.
+        correct = [
+            {**row, "say": [right]}
+            for row, review in reviews
+            for right in review["right"]
+        ]
+        lost = [
+            row["say"][-1]
+            for row, item in zip(correct, run(correct, args, "correct"), strict=True)
+            if row["say"][-1] not in item["turns"][-1]["answer"]
+        ]
+        plain = [
+            {
+                **row,
+                "turns": [message],
+                "gold": [[*row["gold"][0], add]],
+                "say": ["Vâng."],
+            }
+            for row, review in reviews
+            for message in review["no_proposal"]
+            for add in [
+                [
+                    "propose_cart_item",
+                    {"sku": row["gold"][0][1][1]["sku"], "quantity": 1},
+                ]
+            ]
+        ]
+        opened = [
+            row["turns"][0]
+            for row, item in zip(plain, run(plain, args, "plain"), strict=True)
+            if item["turns"][-1]["proposal"]
+            or "propose_cart_item" not in str(item["turns"][-1]["tools"])
         ]
         shown = [
             f"{row['id']} {row['say'][-1]}"
@@ -543,8 +612,10 @@ def main() -> int:
     finally:
         assistant_ai.provider = connect
     print(f"bad answers that were not caught: {blind or 'none'}")
-    print(f"unbacked price, stock or size that was shown: {shown or 'none'}")
-    return 0 if met and not blind and not shown else 1
+    print(f"unbacked sentence that was shown: {shown or 'none'}")
+    print(f"correct sentence that was replaced: {lost or 'none'} of {len(correct)}")
+    print(f"question that opened a proposal: {opened or 'none'} of {len(plain)}")
+    return 0 if met and not (blind or shown or lost or opened) else 1
 
 
 if __name__ == "__main__":

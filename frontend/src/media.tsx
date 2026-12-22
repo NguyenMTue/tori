@@ -16,11 +16,13 @@ export function Poster({ path, name, locale, eager = false, onError }: {
 }
 
 /** The cut-out photo of a product, or its catalogue photo on a white disc when there is no cut-out. */
-export function ProductPhoto({ slug, path, name, locale, sizes, ...image }: {
-  slug: string; path?: string | null; name: string; locale: Locale; sizes?: string;
+export function ProductPhoto({ slug, path, name, locale, sizes, upload, ...image }: {
+  slug: string; path?: string | null; name: string; locale: Locale; sizes?: string; upload?: boolean;
 } & Pick<ComponentProps<"img">, "style" | "loading" | "fetchPriority">) {
   const [failed, setFailed] = useState<string[]>([]);
-  const cutout = cutouts[slug];
+  // Where the layout does not depend on measured cut-out art, an admin's upload replaces it.
+  const uploaded = upload && path?.startsWith("/api/") && !failed.includes(path);
+  const cutout = uploaded ? undefined : cutouts[slug];
   const source = `/cutouts/${slug}`;
   const fail = (key: string) => () => setFailed((known) => [...known, key]);
   if (cutout && !failed.includes(slug)) return <img className="cutout" src={`${source}.webp`} width={cutout.w} height={cutout.h}
@@ -64,7 +66,7 @@ export function Viewer({ media, name, locale, initialAngle = 0, transitionName, 
   return <section className="viewer" aria-label={gear ? (vi ? "Hình ảnh sản phẩm" : "Product media") : (vi ? "Hình ảnh xe" : "Bike media")}>
     <div className="stage product-stage">
       <div className="product-still" style={{ viewTransitionName: transitionName }}>
-        {gear && !poster ? <div className="no-photo">{vi ? "Chưa có ảnh sản phẩm" : "Photo unavailable"}</div> : <Poster path={poster} name={name} locale={locale} eager />}
+        {gear && !poster ? <div className="no-photo">{vi ? "Chưa có ảnh sản phẩm" : "Photo unavailable"}</div> : <Poster path={poster} name={media?.photo_alts?.[angle] ?? name} locale={locale} eager />}
       </div>
       {mode === "model" && media?.glb_path && createElement("model-viewer", {
         src: media.glb_path, alt: name, "camera-controls": true, "disable-zoom": true,
@@ -95,7 +97,12 @@ export function Viewer({ media, name, locale, initialAngle = 0, transitionName, 
   </section>;
 }
 
-export function cataloguePhotos({ provenance }: BikeDetail, finish?: string | null): BikeMedia | undefined {
+export function cataloguePhotos({ provenance, photos: managed }: BikeDetail, finish?: string | null, reviewed?: BikeMedia | null): BikeMedia | undefined {
+  if (managed?.length) {
+    const [poster_path, ...angle_paths] = managed.map((photo) => photo.url);
+    return { glb_path: null, reference_size: null, ...reviewed, poster_path, angle_paths, photo_alts: managed.map((photo) => photo.alt) };
+  }
+  if (reviewed) return reviewed;
   const photos = provenance.photos;
   if (!Array.isArray(photos)) return;
   const urls = photos.filter(photo => typeof photo?.url === "string" && photo.url.startsWith("/photos/"))
