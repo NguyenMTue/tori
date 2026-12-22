@@ -8,6 +8,7 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
+from tori.admin_audit import AuditAction, audit_change
 from tori.auth import current_user, require_origin
 from tori.catalogue import Language, catalogue_poster
 from tori.db import Database
@@ -242,7 +243,9 @@ def admin_post(db: Database, slug: Slug) -> PostDetail:
 
 
 @admin.post("/posts", status_code=201, dependencies=write)
-def create_post(db: Database, data: Create) -> PostDetail:
+def create_post(
+    db: Database, data: Create, user: Annotated[User, Depends(current_user)]
+) -> PostDetail:
     post = db.scalar(
         insert(JournalPost)
         .values(slug=data.slug, **values(db, data))
@@ -252,12 +255,15 @@ def create_post(db: Database, data: Create) -> PostDetail:
     if post is None:
         raise HTTPException(409, "Journal slug already exists")
     result = detail(post)
+    audit_change(db, user.id, "journal.create", subject_id=data.slug)
     db.commit()
     return result
 
 
 @admin.put("/posts/{slug}", dependencies=write)
-def update_post(db: Database, slug: Slug, data: Update) -> PostDetail:
+def update_post(
+    db: Database, slug: Slug, data: Update, user: Annotated[User, Depends(current_user)]
+) -> PostDetail:
     post = find_post(db, slug, revision=data.revision)
     if post.state != "draft":
         raise HTTPException(409, "Only drafts can be edited")
@@ -265,8 +271,16 @@ def update_post(db: Database, slug: Slug, data: Update) -> PostDetail:
         setattr(post, name, value)
     post.revision += 1
     result = detail(post)
+    audit_change(db, user.id, "journal.update", subject_id=slug)
     db.commit()
     return result
+
+
+transitions: dict[str, AuditAction] = {
+    "publish": "journal.publish",
+    "unpublish": "journal.unpublish",
+    "archive": "journal.archive",
+}
 
 
 @admin.post("/posts/{slug}/{action}", dependencies=write)
@@ -275,6 +289,7 @@ def transition_post(
     slug: Slug,
     action: Literal["publish", "unpublish", "archive"],
     data: Transition,
+    user: Annotated[User, Depends(current_user)],
 ) -> PostDetail:
     post = find_post(db, slug, revision=data.revision)
     if action == "publish" and post.state == "draft":
@@ -296,6 +311,7 @@ def transition_post(
         raise HTTPException(409, "Invalid journal state transition")
     post.revision += 1
     result = detail(post)
+    audit_change(db, user.id, transitions[action], subject_id=slug)
     db.commit()
     return result
 

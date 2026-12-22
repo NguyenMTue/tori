@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from tori.auth import passwords
 from tori.db import database_engine
 from tori.main import app
-from tori.models import JournalPost, Product, Store, User
+from tori.models import AdminAuditEvent, JournalPost, Product, Store, User
 
 pytestmark = pytest.mark.skipif(
     "TORI_TEST_DATABASE_URL" not in os.environ,
@@ -50,7 +50,7 @@ def journal(monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[str, int]]:
         product = Product(
             slug=slug,
             kind="accessory",
-            category="journal-test",
+            category="kids",
             lifecycle="active",
             provenance={"photos": [{"url": photo}]},
         )
@@ -194,6 +194,16 @@ def test_draft_preview_publication_and_archive(journal: tuple[str, int]) -> None
             == 409
         )
         assert client.delete(url, headers=headers).status_code == 405
+    with Session(database_engine()) as db:
+        events = select(AdminAuditEvent.action).where(
+            AdminAuditEvent.subject_id == slug
+        )
+        assert set(db.scalars(events)) >= {
+            "journal.create",
+            "journal.update",
+            "journal.publish",
+            "journal.archive",
+        }
 
 
 def test_admin_origin_and_cover_validation(journal: tuple[str, int]) -> None:
