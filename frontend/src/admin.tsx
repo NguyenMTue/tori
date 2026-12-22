@@ -1,5 +1,8 @@
 import { Support } from "./support";
 import { StaffAudit } from "./staff-audit";
+import { AdminJournalEditor } from "./admin-journal-editor";
+import { AdminJournalList } from "./admin-journal-list";
+import { AdminJournalPreview } from "./admin-journal-preview";
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { Link, Navigate, Route, Routes, useParams } from "react-router";
@@ -305,6 +308,7 @@ export function Admin({ locale, dark, setDark }: { locale: Locale; dark: boolean
         {profile?.role === "admin" && <Link to="/admin/audit">{vi ? "Nhật ký thay đổi" : "Change log"}</Link>}
         {allowed && <Link to="/admin/products">{vi ? "Sản phẩm" : "Products"}</Link>}
         {profile?.role === "admin" && <Link to="/admin/categories">{vi ? "Danh mục sản phẩm" : "Product categories"}</Link>}
+        {profile?.role === "admin" && <Link to="/admin/journal">{vi ? "Nhật ký" : "Journal"}</Link>}
         {allowed && <Link to="/admin/workshop/assessments">{vi ? "Lịch kiểm tra xe" : "Repair assessments"}</Link>}
         {allowed && <Link to="/admin/support">{vi ? "Hỗ trợ" : "Support"}</Link>}
         <Link to="/">{vi ? "Cửa hàng" : "View shop"} ↗</Link>
@@ -343,6 +347,9 @@ export function Admin({ locale, dark, setDark }: { locale: Locale; dark: boolean
           <Route path="/admin/products/:slug" element={<ProductEditor locale={locale} role={profile.role} />} />
           <Route path="/admin/products/:slug/photos" element={profile.role === "admin" ? <StaffProductPhotos locale={locale} /> : <h1>{vi ? "Bạn không có quyền truy cập" : "Access denied"}</h1>} />
           <Route path="/admin/categories" element={profile.role === "admin" ? <StaffCategories locale={locale} /> : <h1>{vi ? "Bạn không có quyền truy cập" : "Access denied"}</h1>} />
+          {profile.role === "admin" && <Route path="/admin/journal" element={<AdminJournalList locale={locale} />} />}
+          {profile.role === "admin" && <Route path="/admin/journal/edit/:slug?" element={<AdminJournalEditor locale={locale} />} />}
+          {profile.role === "admin" && <Route path="/admin/journal/preview/:slug" element={<AdminJournalPreview locale={locale} />} />}
           <Route path="/admin/workshop/assessments" element={<AssessmentDesk locale={locale} />} />
           <Route path="/admin/support" element={<Support locale={locale} />} />
           <Route path="*" element={<Navigate to="/admin/products" replace />} />

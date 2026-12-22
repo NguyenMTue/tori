@@ -5,7 +5,7 @@ from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB
 
 revision = "admin_media"
-down_revision = "f_assistant_identity"
+down_revision = "f_journal"
 
 
 def upgrade() -> None:

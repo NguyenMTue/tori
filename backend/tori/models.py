@@ -158,6 +158,38 @@ class Product(Base):
     revision: Mapped[int] = mapped_column(server_default="1")
 
 
+class JournalPost(Base):
+    __tablename__ = "journal_posts"
+    __table_args__ = (
+        CheckConstraint("state IN ('draft', 'published', 'archived')", name="state"),
+        CheckConstraint("revision > 0", name="revision"),
+        CheckConstraint(
+            "(state = 'published') = (published_at IS NOT NULL)", name="publication"
+        ),
+        CheckConstraint(
+            "state <> 'published' OR (btrim(title_vi) <> '' AND btrim(title_en) <> '' "
+            "AND btrim(description_vi) <> '' AND btrim(description_en) <> '' "
+            "AND btrim(body_vi) <> '' AND btrim(body_en) <> '')",
+            name="published_copy",
+        ),
+    )
+
+    slug: Mapped[str] = mapped_column(Text, primary_key=True)
+    state: Mapped[str] = mapped_column(Text, server_default="draft")
+    revision: Mapped[int] = mapped_column(server_default="1")
+    title_vi: Mapped[str] = mapped_column(Text)
+    description_vi: Mapped[str] = mapped_column(Text)
+    body_vi: Mapped[str] = mapped_column(Text)
+    title_en: Mapped[str] = mapped_column(Text)
+    description_en: Mapped[str] = mapped_column(Text)
+    body_en: Mapped[str] = mapped_column(Text)
+    cover_product_id: Mapped[int | None] = mapped_column(
+        ForeignKey("products.id", ondelete="SET NULL")
+    )
+    cover_url: Mapped[str | None] = mapped_column(Text)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class ProductTranslation(Base):
     __tablename__ = "product_translations"
     __table_args__ = (CheckConstraint("locale IN ('vi', 'en')", name="locale"),)
