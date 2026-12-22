@@ -31,6 +31,9 @@ const states: Record<string, string> = {
 
 const reviewReasons: Record<string, { vi: string; en: string }> = {
   invalid_provider_record: { vi: "Dữ liệu Stripe không khớp với đơn hàng", en: "The Stripe record does not match the order" },
+  settlement_mismatch: { vi: "Stripe đã thu số tiền khác với đơn hàng", en: "Stripe collected a different amount than the order" },
+  payment_unresolved: { vi: "Stripe chưa có kết quả thanh toán cuối cùng", en: "Stripe has no final payment result yet" },
+  other_refund_in_review: { vi: "Chờ xử lý khoản hoàn tiền khác của đơn này", en: "Waiting for another refund of this order" },
   session_not_found: { vi: "Không tìm thấy phiên thanh toán trên Stripe", en: "No payment session was found at Stripe" },
   refund_outcome_unknown: { vi: "Chưa rõ Stripe đã hoàn tiền hay chưa", en: "Stripe did not confirm whether the refund went through" },
   provider_refund_missing: { vi: "Không tìm thấy khoản hoàn tiền trên Stripe", en: "The refund was not found at Stripe" },

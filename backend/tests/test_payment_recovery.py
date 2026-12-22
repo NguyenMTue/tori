@@ -2,6 +2,7 @@ import json
 import os
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import timedelta
 from threading import Barrier
 from typing import Any
@@ -11,8 +12,12 @@ from uuid import UUID, uuid4
 import pytest
 import stripe
 import test_checkout
+from alembic.config import Config
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
+from alembic.script import ScriptDirectory
 from fastapi.testclient import TestClient
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select, text, update
 from sqlalchemy.orm import Session
 from test_checkout import (
     FakeStripe,
@@ -38,7 +43,7 @@ from tori.models import (
     StockMovement,
     Variant,
 )
-from tori.orders import decide_capture
+from tori.orders import close_without_capture, decide_capture
 from tori.payments import SessionObservation, payment_tick, run_one
 from tori.rates import database_time
 from tori.refunds import (
@@ -134,6 +139,14 @@ def due_now(order_id: UUID) -> None:
             .where(Payment.order_id == order_id)
             .values(last_checked_at=None)
         )
+
+
+def age_payment(order_id: UUID) -> None:
+    with Session(database_engine()) as db, db.begin():
+        payment = db.get(Payment, order_id)
+        assert payment is not None and payment.first_sent_at is not None
+        payment.first_sent_at -= timedelta(hours=23)
+    due_now(order_id)
 
 
 class RefundProvider:
@@ -239,6 +252,38 @@ def test_pending_full_refund_is_not_counted_twice(checkout_data: Data) -> None:
         submit_refund(engine, provider, refund_id)
         assert refund_state(refund_id) == ("checking", None)
     assert len(provider.sent) == 1
+
+
+def test_known_refund_that_disappears_is_reviewed_and_not_resent(
+    checkout_data: Data,
+) -> None:
+    provider, engine = RefundProvider(), database_engine()
+    provider.status = "pending"
+    _, [missing, later] = refund_for(checkout_data, 100, 200)
+    submit_refund(engine, provider, missing)
+    provider.listed = False
+    submit_refund(engine, provider, missing)
+    submit_refund(engine, provider, later)
+    assert refund_state(missing) == ("needs_review", "provider_refund_missing")
+    assert refund_state(later) == ("blocked", "other_refund_in_review")
+    submit_refund(engine, provider, missing)
+    assert len(provider.sent) == 1
+
+    # The README recovery: forget the lost reference, then refund with the same key.
+    [key] = provider.sent
+    with Session(engine) as db, db.begin():
+        attempt = db.get(RefundAttempt, key)
+        assert attempt is not None
+        attempt.provider_refund_id = None
+    submit_refund(engine, provider, missing)
+    assert refund_state(missing) == ("needs_review", "provider_refund_missing")
+    assert len(provider.sent) == 1
+    provider.refunds = {key: ProviderRefund(f"re_{uuid4().hex}", key, 100, "succeeded")}
+    provider.listed, provider.status = True, "succeeded"
+    submit_refund(engine, provider, missing)
+    submit_refund(engine, provider, later)
+    assert refund_state(missing) == refund_state(later) == ("succeeded", None)
+    assert len(provider.sent) == 2
 
 
 @pytest.mark.parametrize("listed", [True, False])
@@ -378,9 +423,10 @@ def test_resume_survives_a_malformed_record(
     assert resumed.json() == {"state": "checking", "client_secret": None}
 
 
-def test_missing_session_after_the_safe_window_is_reviewed_not_recreated(
+def test_missing_session_is_reviewed_not_recreated_and_can_be_closed_by_hand(
     checkout_data: Data, stripe_fake: FakeStripe, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    client, _, _ = checkout_data
     engine, order_id = database_engine(), place(checkout_data)
     sent: list[str] = []
 
@@ -390,18 +436,24 @@ def test_missing_session_after_the_safe_window_is_reviewed_not_recreated(
 
     monkeypatch.setattr(stripe_fake, "create", lost)
     payment_tick(engine, stripe_fake)
-    with Session(engine) as db, db.begin():
-        payment = db.get(Payment, order_id)
-        assert payment is not None and payment.first_sent_at is not None
-        payment.first_sent_at -= timedelta(hours=23)
-    due_now(order_id)
-    payment_tick(engine, stripe_fake)
-    assert order_and_payment(order_id)[1].review_reason == "session_not_found"
     make_overdue(order_id)
     payment_tick(engine, stripe_fake)
-    assert order_and_payment(order_id)[0].state == "pending"
-    assert held(order_id) == {"active"}
+    order, payment = order_and_payment(order_id)
+    assert (order.state, payment.review_reason) == ("checking", None)
+    assert held(order_id) == {"released"}
+    age_payment(order_id)
+    payment_tick(engine, stripe_fake)
+    assert order_and_payment(order_id)[1].review_reason == "session_not_found"
     assert sent == [f"tori-session:{order_id}"]
+
+    # The README recovery, after an operator proved that no payment exists.
+    with Session(engine) as db, db.begin():
+        close_without_capture(db, order_id)
+    order, payment = order_and_payment(order_id)
+    assert (order.state, payment.review_reason) == ("closed", None)
+    staff_login(client, None)
+    detail = client.get(f"/api/admin/orders/{order_id}").json()
+    assert detail["payment_reviews"] == []
 
 
 class StripeHTTP:
@@ -413,6 +465,7 @@ class StripeHTTP:
         self.creates = 0
         self.sent: dict[str, str] = {}
         self.on_expire: Callable[[dict[str, Any]], None] = lambda session: None
+        self.broken_list = False
 
     def request(
         self,
@@ -459,6 +512,8 @@ class StripeHTTP:
             return self.reply(self.sessions[session_id])
         if path:
             return self.reply(self.sessions[path])
+        if self.broken_list:
+            return self.reply({"object": "list"})
         rows = list(self.sessions.values())
         return self.reply(
             {
@@ -664,3 +719,164 @@ def test_card_orders_need_payment_configuration_but_free_orders_do_not(
         "/api/orders", headers={**headers, "Idempotency-Key": "free"}, json=free
     )
     assert placed.status_code == 201 and placed.json()["state"] == "kept"
+
+
+def receive(event_id: str, kind: str, object_id: str) -> None:
+    with Session(database_engine()) as db, db.begin():
+        db.add(EventInbox(event_id=event_id, kind=kind, object_id=object_id))
+
+
+def test_malformed_payment_intent_lookup_does_not_stop_other_payments(
+    checkout_data: Data, stripe_http: StripeHTTP
+) -> None:
+    adapter, engine = StripeAdapter("sk_test_fixture"), database_engine()
+    order_id = place(checkout_data)
+    payment_tick(engine, adapter)
+    [session] = stripe_http.sessions.values()
+    stripe_http.pay(session)
+    stripe_http.broken_list = True
+    receive(f"evt_a_{order_id}", "payment_intent.succeeded", f"pi_{session['id']}")
+    receive(f"evt_b_{order_id}", "checkout.session.completed", session["id"])
+    payment_tick(engine, adapter)
+    with Session(engine) as db:
+        broken = db.get(EventInbox, f"evt_a_{order_id}")
+        assert broken is not None and broken.status == "quarantined"
+    assert order_and_payment(order_id)[0].state == "kept"
+
+
+def test_a_value_the_database_refuses_only_affects_its_own_order(
+    checkout_data: Data, stripe_fake: FakeStripe, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    engine, broken = database_engine(), place(checkout_data)
+    checkout_data[0].cookies.clear()
+    healthy = place(checkout_data)
+    create = stripe_fake.create
+
+    def damaged(request: dict[str, Any], key: str) -> SessionObservation:
+        result = create(request, key)
+        if result.order_id == broken:
+            return replace(result, session_id="cs_test_\x00")
+        return result
+
+    monkeypatch.setattr(stripe_fake, "create", damaged)
+    monkeypatch.setattr(stripe_fake, "find", lambda order_id: None)
+    payment_tick(engine, stripe_fake)
+    assert order_and_payment(broken)[1].review_reason == "invalid_provider_record"
+    assert order_and_payment(healthy)[1].provider_session_id is not None
+
+
+@pytest.mark.parametrize("seen_by", ["webhook", "reconciliation"])
+@pytest.mark.parametrize("session_status", ["paid", "unpaid"])
+@pytest.mark.parametrize(
+    "collected", [{"amount_received": price - 1}, {"currency": "usd"}]
+)
+def test_settled_mismatch_is_reviewed_and_keeps_its_stock(
+    checkout_data: Data,
+    stripe_http: StripeHTTP,
+    collected: dict[str, object],
+    session_status: str,
+    seen_by: str,
+) -> None:
+    client, _, _ = checkout_data
+    adapter, engine = StripeAdapter("sk_test_fixture"), database_engine()
+    order_id = place(checkout_data)
+    payment_tick(engine, adapter)
+    [session] = stripe_http.sessions.values()
+    stripe_http.pay(session)
+    session["payment_status"] = session_status
+    session["payment_intent"].update(collected)
+    if seen_by == "webhook":
+        # Reconciliation has just run, so only the event can reveal the mismatch.
+        receive(f"evt_{order_id}", "checkout.session.completed", session["id"])
+    else:
+        due_now(order_id)
+    payment_tick(engine, adapter)
+    assert order_and_payment(order_id)[1].review_reason == "settlement_mismatch"
+
+    make_overdue(order_id)
+    payment_tick(engine, adapter)
+    order, payment = order_and_payment(order_id)
+    assert (order.state, payment.state) == ("pending", "pending")
+    assert held(order_id) == {"active"} and stripe_http.creates == 1
+    with Session(engine) as db:
+        for model in (CaptureDecision, Refund):
+            assert (
+                db.scalar(
+                    select(func.count())
+                    .select_from(model)
+                    .where(model.order_id == order_id)
+                )
+                == 0
+            )
+    staff_login(client, None)
+    detail = client.get(f"/api/admin/orders/{order_id}").json()
+    assert detail["payment_reviews"] == ["settlement_mismatch"]
+
+
+def test_temporary_settlement_state_is_flagged_only_when_it_persists(
+    checkout_data: Data, stripe_http: StripeHTTP
+) -> None:
+    adapter, engine = StripeAdapter("sk_test_fixture"), database_engine()
+    order_id = place(checkout_data)
+    payment_tick(engine, adapter)
+    [session] = stripe_http.sessions.values()
+    stripe_http.pay(session)
+    session["payment_intent"]["status"] = "processing"
+    make_overdue(order_id)
+    due_now(order_id)
+    payment_tick(engine, adapter)
+    order, payment = order_and_payment(order_id)
+    assert (order.state, payment.review_reason) == ("checking", None)
+    age_payment(order_id)
+    payment_tick(engine, adapter)
+    assert order_and_payment(order_id)[1].review_reason == "payment_unresolved"
+    session["payment_intent"]["status"] = "succeeded"
+    due_now(order_id)
+    payment_tick(engine, adapter)
+    order, payment = order_and_payment(order_id)
+    assert (order.state, payment.review_reason) == ("kept", None)
+
+
+def test_migration_round_trip_keeps_payment_and_refund_rows(
+    checkout_data: Data,
+) -> None:
+    refund_for(checkout_data, 100, 200)
+    revision = ScriptDirectory.from_config(Config("alembic.ini")).get_revision(
+        "f_payment_review"
+    )
+    assert revision is not None
+    rows = {
+        "payments": "SELECT order_id, state, expected_minor FROM payments ORDER BY 1",
+        "refunds": "SELECT id, status, amount_minor, intent_id FROM refunds ORDER BY 1",
+    }
+    with (
+        database_engine().connect() as connection,
+        connection.begin() as transaction,
+        Operations.context(MigrationContext.configure(connection)),
+    ):
+        connection.execute(text("UPDATE payments SET review_reason = 'fixture'"))
+        connection.execute(
+            text("UPDATE refunds SET status = 'blocked', review_reason = 'fixture'")
+        )
+        before = {name: connection.execute(text(q)).all() for name, q in rows.items()}
+        assert before["payments"] and len(before["refunds"]) >= 2
+        revision.module.downgrade()
+        columns = set(
+            connection.scalars(
+                text(
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_name IN ('payments', 'refunds')"
+                )
+            )
+        )
+        assert not columns & {"review_reason", "next_attempt_at"}
+        revision.module.upgrade()
+        after = {name: connection.execute(text(q)).all() for name, q in rows.items()}
+        assert after == before
+        assert connection.scalar(
+            text(
+                "SELECT bool_and(next_attempt_at <= clock_timestamp() "
+                "AND review_reason IS NULL) FROM refunds"
+            )
+        )
+        transaction.rollback()

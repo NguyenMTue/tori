@@ -1,6 +1,9 @@
 import json
 import logging
+import signal
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from threading import Event
 from typing import Any
 from uuid import uuid4
 
@@ -187,16 +190,82 @@ def test_only_a_validation_error_rules_out_creation(
         adapter.create({"currency": "vnd"}, "frozen-key")
 
 
-def test_malformed_provider_objects_are_value_errors(
-    adapter: StripeAdapter, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    "read",
+    [
+        lambda adapter: adapter.create({"currency": "vnd"}, "key"),
+        lambda adapter: adapter.find(uuid4()),
+        lambda adapter: adapter.retrieve("cs_test_fixture"),
+        lambda adapter: adapter.observe_event(
+            ProviderEvent(id="evt", kind="payment_intent.succeeded", object_id="pi")
+        ),
+        lambda adapter: adapter.observe_event(
+            ProviderEvent(id="evt", kind="checkout.session.completed", object_id="cs")
+        ),
+        lambda adapter: adapter.check_charge("pi_fixture"),
+        lambda adapter: adapter.submit("pi_fixture", 1, "key"),
+        lambda adapter: adapter.refund_event_intent("charge.refunded", "ch"),
+        lambda adapter: adapter.refund_event_intent("charge.dispute.created", "dp"),
+        lambda adapter: adapter.refund_event_intent("refund.updated", "re"),
+    ],
+)
+@pytest.mark.parametrize(
+    "body", [{}, {"livemode": False}, {"object": "list", "livemode": False}]
+)
+def test_malformed_responses_are_always_value_errors(
+    adapter: StripeAdapter,
+    monkeypatch: pytest.MonkeyPatch,
+    read: Callable[[StripeAdapter], object],
+    body: dict[str, object],
 ) -> None:
     def respond(*args: object, **kwargs: object) -> tuple[str, int, dict[str, str]]:
-        body = {"id": "cs_test_fixture", "object": "checkout.session"}
-        return json.dumps({**body, "livemode": False}), 200, {}
+        return json.dumps(body), 200, {}
 
     monkeypatch.setattr(stripe.RequestsClient, "request", respond)
     with pytest.raises(ValueError):
-        adapter.retrieve("cs_test_fixture")
+        read(adapter)
+
+
+def test_malformed_expiry_response_is_a_value_error(
+    adapter: StripeAdapter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def respond(*args: object, **kwargs: object) -> tuple[str, int, dict[str, str]]:
+        return "{}", 200, {}
+
+    monkeypatch.setattr(stripe.RequestsClient, "request", respond)
+    with pytest.raises(ValueError):
+        adapter.expire("cs_test_fixture")
+
+
+def test_worker_loop_outlives_an_unexpected_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class NoWait(Event):
+        def wait(self, timeout: float | None = None) -> bool:
+            return self.is_set()
+
+    ticks: list[int] = []
+
+    def tick(*args: object, **kwargs: object) -> None:
+        ticks.append(1)
+        if len(ticks) == 1:
+            raise AttributeError("unexpected")
+        signal.raise_signal(signal.SIGTERM)
+
+    monkeypatch.setenv("STRIPE_SECRET_KEY", "sk_test_fixture")
+    monkeypatch.delenv("STRIPE_LOG", raising=False)
+    monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://unused")
+    monkeypatch.setattr(worker, "Event", NoWait)
+    monkeypatch.setattr(worker, "payment_tick", tick)
+    previous = {
+        name: signal.getsignal(name) for name in (signal.SIGTERM, signal.SIGINT)
+    }
+    try:
+        assert worker.main() == 0
+    finally:
+        for name, handler in previous.items():
+            signal.signal(name, handler)
+    assert len(ticks) == 2
 
 
 @pytest.mark.parametrize("level", ["debug", "info"])

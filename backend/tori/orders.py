@@ -954,6 +954,7 @@ def close_without_capture(
         order.state = "closed"
         if payment is not None:
             payment.state = "closed"
+            payment.review_reason = None
 
 
 def decide_capture(

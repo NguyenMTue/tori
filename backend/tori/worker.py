@@ -36,8 +36,9 @@ def main() -> int:
         while not stop.is_set():
             try:
                 payment_tick(engine, adapter, refunds=adapter, limit=10)
-            except SQLAlchemyError:
-                log.error("Payment worker database operation failed; will retry")
+            except Exception as error:  # noqa: BLE001 - keep serving other payments
+                # The type only: a message can carry provider or customer data.
+                log.error("Payment worker failed: %s; will retry", type(error).__name__)
             stop.wait(5)
     finally:
         engine.dispose()

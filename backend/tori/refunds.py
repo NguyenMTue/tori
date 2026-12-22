@@ -4,7 +4,7 @@ from typing import Literal, Protocol
 from uuid import UUID
 
 from sqlalchemy import Engine, func, select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import InterfaceError, OperationalError
 from sqlalchemy.orm import Session
 
 from tori.models import CaptureDecision, Payment, Refund, RefundAttempt
@@ -268,16 +268,22 @@ def prepare_submission(
             and latest.provider_refund_id is not None
         ):
             # Already part of `external`; counting it again would exceed the capture.
+            if latest.provider_refund_id not in seen:
+                hold_refund(refund, "needs_review", "provider_refund_missing")
             return None
         if external + refund.amount_minor > observed.captured_minor:
             hold_refund(refund, "blocked", "exceeds_capture")
             return None
         # Do not overlap an unresolved send against the same captured funds.
-        if any(
-            attempt.refund_id != refund.id
-            and attempt.status not in (*negative, "succeeded")
+        unresolved = {
+            attempt.refund_id
             for attempt in attempts
-        ):
+            if attempt.refund_id != refund.id
+            and attempt.status not in (*negative, "succeeded")
+        }
+        if unresolved:
+            if any(refunds[row].status == "needs_review" for row in unresolved):
+                hold_refund(refund, "blocked", "other_refund_in_review")
             return None
         now = database_time(db)
         if latest is not None and latest.status not in negative:
@@ -321,15 +327,17 @@ def submit_refund(engine: Engine, adapter: RefundAdapter, refund_id: UUID) -> No
                 attempt = db.get(RefundAttempt, key, with_for_update=True)
                 assert refund is not None and attempt is not None
                 apply_remote(attempt, refund, result)
-    except (ValueError, IntegrityError):
+    except (OSError, LookupError):
+        # A subsequent attempt must reconcile before deciding whether to resend.
+        pass
+    except (OperationalError, InterfaceError):
+        raise
+    except Exception:  # noqa: BLE001 - one bad record must not stop the rest
         with Session(engine) as db, db.begin():
             if current_lease(db, lease) is not None:
                 refund = db.get(Refund, refund_id, with_for_update=True)
                 if refund is not None and refund.status != "succeeded":
                     hold_refund(refund, "blocked", "invalid_provider_record")
-    except (OSError, LookupError):
-        # A subsequent attempt must reconcile before deciding whether to resend.
-        pass
     finally:
         with Session(engine) as db, db.begin():
             payment = lock_payment(db, lease.order_id)
