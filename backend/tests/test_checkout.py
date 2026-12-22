@@ -1616,7 +1616,8 @@ def test_stock_balances_distinguish_held_zero_low_and_unrecorded(
             assert response.headers["Cache-Control"] == "no-store"
             data = response.json()
             assert data["low_threshold"] == 2
-            return next(item for item in data["items"] if item["sku"] == sku)
+            items: list[dict[str, Any]] = data["items"]
+            return next(item for item in items if item["sku"] == sku)
 
         assert client.get(path).status_code == 403
         assert staff.get(f"/api/admin/stock-balances/{other}").status_code == 404
