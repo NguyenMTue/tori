@@ -814,6 +814,8 @@ payment_method_constraint = """
         AND expected_minor > 0 AND state IN ('cash_due', 'cash_received', 'void')
         AND provider_session_id IS NULL AND provider_intent_id IS NULL)
 """
+
+
 class Payment(Base):
     __tablename__ = "payments"
     __table_args__ = (

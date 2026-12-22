@@ -55,7 +55,9 @@ async def sweep_cash_orders() -> None:
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     tasks = [asyncio.create_task(sweep_cash_orders())]
     if os.environ.get("TORI_REFRESH_RATES") == "1":
-        tasks.append(asyncio.create_task(refresh_daily(database_engine(), ExchangeRateApi())))
+        tasks.append(
+            asyncio.create_task(refresh_daily(database_engine(), ExchangeRateApi()))
+        )
     try:
         yield
     finally:

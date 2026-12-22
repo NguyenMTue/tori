@@ -257,13 +257,17 @@ def cancel_order(
                 )
                 restored.append((unit, variant, store))
         operation = f"cancel:{order.revision}"
-        refund = None if unpaid_cash else reserve_refund(
-            db,
-            order,
-            capture,
-            f"{order.id}:{operation}",
-            [unit for unit, _ in units],
-            fee,
+        refund = (
+            None
+            if unpaid_cash
+            else reserve_refund(
+                db,
+                order,
+                capture,
+                f"{order.id}:{operation}",
+                [unit for unit, _ in units],
+                fee,
+            )
         )
         restore_stock(db, order, operation, restored)
         for transfer in transfers:

@@ -9,12 +9,15 @@ down_revision = "f_real_catalogue"
 branch_labels = None
 depends_on = None
 
-shipment_status = "status IN ('reserved', 'preparing', 'shipped', 'delivered', 'cancelled'"
+shipment_status = (
+    "status IN ('reserved', 'preparing', 'shipped', 'delivered', 'cancelled'"
+)
 
 
 def upgrade() -> None:
     op.add_column(
-        "payments", sa.Column("method", sa.Text(), server_default="card", nullable=False)
+        "payments",
+        sa.Column("method", sa.Text(), server_default="card", nullable=False),
     )
     op.execute("UPDATE payments SET method = 'no_charge' WHERE state = 'no_charge'")
     op.create_check_constraint(
@@ -29,7 +32,9 @@ def upgrade() -> None:
         """,
     )
     op.create_index(
-        "ix_payments_cash_due", "payments", ["order_id"],
+        "ix_payments_cash_due",
+        "payments",
+        ["order_id"],
         postgresql_where=sa.text("state = 'cash_due'"),
     )
     op.alter_column("capture_decisions", "intent_id", new_column_name="settlement_key")
@@ -40,7 +45,8 @@ def upgrade() -> None:
         "TO fk_refunds_settlement_key_capture_decisions"
     )
     op.add_column(
-        "capture_decisions", sa.Column("source", sa.Text(), server_default="stripe", nullable=False)
+        "capture_decisions",
+        sa.Column("source", sa.Text(), server_default="stripe", nullable=False),
     )
     op.create_check_constraint(
         op.f("ck_capture_decisions_source"),
@@ -49,27 +55,42 @@ def upgrade() -> None:
         "(source = 'cash' AND outcome = 'sale' AND settlement_key LIKE 'cash:%')",
     )
     op.add_column(
-        "shipments", sa.Column("cash_delivery_attempts", sa.Integer(), server_default="0", nullable=False)
+        "shipments",
+        sa.Column(
+            "cash_delivery_attempts", sa.Integer(), server_default="0", nullable=False
+        ),
     )
     op.create_check_constraint(
-        op.f("ck_shipments_cash_attempts"), "shipments", "cash_delivery_attempts BETWEEN 0 AND 2"
+        op.f("ck_shipments_cash_attempts"),
+        "shipments",
+        "cash_delivery_attempts BETWEEN 0 AND 2",
     )
     op.drop_constraint(op.f("ck_shipments_status"), "shipments", type_="check")
     op.create_check_constraint(
-        op.f("ck_shipments_status"), "shipments", shipment_status + ", 'returning', 'returned')"
+        op.f("ck_shipments_status"),
+        "shipments",
+        shipment_status + ", 'returning', 'returned')",
     )
     op.add_column("order_history", sa.Column("details", JSONB(), nullable=True))
 
 
 def downgrade() -> None:
-    if op.get_bind().scalar(sa.text("SELECT EXISTS (SELECT 1 FROM payments WHERE method IN ('cash_pickup', 'cash_delivery'))")):
+    if op.get_bind().scalar(
+        sa.text(
+            "SELECT EXISTS (SELECT 1 FROM payments WHERE method IN ('cash_pickup', 'cash_delivery'))"
+        )
+    ):
         raise RuntimeError("Downgrade would lose cash order records")
     op.drop_column("order_history", "details")
     op.drop_constraint(op.f("ck_shipments_status"), "shipments", type_="check")
-    op.create_check_constraint(op.f("ck_shipments_status"), "shipments", shipment_status + ")")
+    op.create_check_constraint(
+        op.f("ck_shipments_status"), "shipments", shipment_status + ")"
+    )
     op.drop_constraint(op.f("ck_shipments_cash_attempts"), "shipments", type_="check")
     op.drop_column("shipments", "cash_delivery_attempts")
-    op.drop_constraint(op.f("ck_capture_decisions_source"), "capture_decisions", type_="check")
+    op.drop_constraint(
+        op.f("ck_capture_decisions_source"), "capture_decisions", type_="check"
+    )
     op.drop_column("capture_decisions", "source")
     op.execute("ALTER INDEX ix_refunds_settlement_key RENAME TO ix_refunds_intent_id")
     op.execute(

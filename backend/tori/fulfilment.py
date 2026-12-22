@@ -362,13 +362,21 @@ def order_pickup_earliest(db: Database, order: Order, now: datetime) -> datetime
 
 
 def record(
-    db: Database, order: Order, operation: str, actor: UUID, now: datetime,
-    *, details: dict[str, str | int] | None = None,
+    db: Database,
+    order: Order,
+    operation: str,
+    actor: UUID,
+    now: datetime,
+    *,
+    details: dict[str, str | int] | None = None,
 ) -> None:
     order.revision += 1
     db.add(
         OrderHistory(
-            order_id=order.id, operation=operation, actor_id=actor, recorded_at=now,
+            order_id=order.id,
+            operation=operation,
+            actor_id=actor,
+            recorded_at=now,
             details=details,
         )
     )

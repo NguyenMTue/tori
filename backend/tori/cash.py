@@ -31,7 +31,13 @@ from tori.models import (
     Refund,
     Shipment,
 )
-from tori.orders import CashPaymentView, IdempotencyKey, cash_view, lock_units, restore_stock
+from tori.orders import (
+    CashPaymentView,
+    IdempotencyKey,
+    cash_view,
+    lock_units,
+    restore_stock,
+)
 from tori.rates import database_time
 
 router = APIRouter(prefix="/admin/orders")
@@ -46,8 +52,15 @@ class CashCollection(CashAmount):
     action: Literal["collect"]
 
 
-class CashFailure(BaseModel):
-    action: Literal["absent", "refuse"]
+class CashAbsence(BaseModel):
+    action: Literal["absent"]
+    # The count the staff screen showed: two people reporting one missed visit count once.
+    failed_attempts: int = Field(ge=0, le=1, strict=True)
+    reason: str = Field(min_length=1, max_length=500)
+
+
+class CashRefusal(BaseModel):
+    action: Literal["refuse"]
     reason: str = Field(min_length=1, max_length=500)
 
 
@@ -57,13 +70,11 @@ class CashReturn(BaseModel):
     reason: str = Field(min_length=1, max_length=500)
 
 
-class CashPickupRefusal(BaseModel):
-    action: Literal["refuse"]
-    reason: str = Field(min_length=1, max_length=500)
-
-
-PickupAction = Annotated[CashCollection | CashPickupRefusal, Field(discriminator="action")]
-DeliveryAction = Annotated[CashCollection | CashFailure | CashReturn, Field(discriminator="action")]
+PickupAction = Annotated[CashCollection | CashRefusal, Field(discriminator="action")]
+DeliveryAction = Annotated[
+    CashCollection | CashAbsence | CashRefusal | CashReturn,
+    Field(discriminator="action"),
+]
 
 
 class CashActionView(BaseModel):
@@ -71,7 +82,9 @@ class CashActionView(BaseModel):
     revision: int
     recorded_at: datetime
     appointment_state: Literal["collected", "released"] | None = None
-    shipment_status: Literal["shipped", "delivered", "returning", "returned"] | None = None
+    shipment_status: Literal["shipped", "delivered", "returning", "returned"] | None = (
+        None
+    )
     failed_attempts: int | None = None
 
 
@@ -86,20 +99,38 @@ def confirm_cash(db: Database, order: Order, payment: Payment, amount: int) -> N
     if payment.expected_minor != amount:
         raise conflict("cash_amount_mismatch")
     payment.state = "cash_received"
-    db.add(CaptureDecision(
-        settlement_key=f"cash:{order.id}", source="cash", order_id=order.id,
-        outcome="sale", amount_minor=amount,
-    ))
+    db.add(
+        CaptureDecision(
+            settlement_key=f"cash:{order.id}",
+            source="cash",
+            order_id=order.id,
+            outcome="sale",
+            amount_minor=amount,
+        )
+    )
 
 
-def save_action(db: Database, order: Order, key: str, digest: str, result: BaseModel) -> None:
-    db.add(OrderAction(order_id=order.id, key=key, digest=digest, response=result.model_dump(mode="json")))
+def save_action(
+    db: Database, order: Order, key: str, digest: str, result: BaseModel
+) -> None:
+    db.add(
+        OrderAction(
+            order_id=order.id,
+            key=key,
+            digest=digest,
+            response=result.model_dump(mode="json"),
+        )
+    )
 
 
 @router.post("/{order_id}/cash/pickup", dependencies=mutation)
 def cash_pickup(
-    order_id: UUID, data: PickupAction, request: Request, response: Response,
-    db: Database, key: IdempotencyKey,
+    order_id: UUID,
+    data: PickupAction,
+    request: Request,
+    response: Response,
+    db: Database,
+    key: IdempotencyKey,
 ) -> CashActionView:
     response.headers["Cache-Control"] = "no-store"
     with db.begin():
@@ -117,7 +148,11 @@ def cash_pickup(
             return CashActionView.model_validate(prior)
         require_accepted(order)
         appointment = db.get(Appointment, order.id, with_for_update=True)
-        if appointment is None or appointment.state != "booked" or payment.state != "cash_due":
+        if (
+            appointment is None
+            or appointment.state != "booked"
+            or payment.state != "cash_due"
+        ):
             raise conflict("pickup_not_ready")
         now = database_time(db)
         if now >= order.deadline:
@@ -134,9 +169,12 @@ def cash_pickup(
         else:
             operation = "cash:pickup_refused"
             details["reason"] = data.reason
-            restore_stock(db, order, operation, [
-                (unit, variant, store) for unit, variant in lock_units(db, order)
-            ])
+            restore_stock(
+                db,
+                order,
+                operation,
+                [(unit, variant, store) for unit, variant in lock_units(db, order)],
+            )
             db.get(PickupSlot, appointment.slot_id, with_for_update=True)
             appointment.state = "released"
             appointment_state = "released"
@@ -145,16 +183,25 @@ def cash_pickup(
         record(db, order, operation, actor.id, now, details=details)
         cash = cash_view(payment)
         assert cash is not None
-        result = CashActionView(cash=cash, revision=order.revision,
-                                recorded_at=now, appointment_state=appointment_state)
+        result = CashActionView(
+            cash=cash,
+            revision=order.revision,
+            recorded_at=now,
+            appointment_state=appointment_state,
+        )
         save_action(db, order, action_key, digest, result)
         return result
 
 
 @router.post("/{order_id}/shipments/{shipment_id}/cash", dependencies=mutation)
 def cash_delivery(
-    order_id: UUID, shipment_id: UUID, data: DeliveryAction, request: Request,
-    response: Response, db: Database, key: IdempotencyKey,
+    order_id: UUID,
+    shipment_id: UUID,
+    data: DeliveryAction,
+    request: Request,
+    response: Response,
+    db: Database,
+    key: IdempotencyKey,
 ) -> CashActionView:
     response.headers["Cache-Control"] = "no-store"
     with db.begin():
@@ -176,7 +223,10 @@ def cash_delivery(
                 raise conflict("cash_return_unavailable")
             operation = f"cash:return:{shipment.id}"
             details.update(reason=data.reason, condition=data.condition)
-            items = [(unit, variant, shipment.store_id) for unit, variant in lock_units(db, order)]
+            items = [
+                (unit, variant, shipment.store_id)
+                for unit, variant in lock_units(db, order)
+            ]
             if data.condition == "saleable":
                 restore_stock(db, order, operation, items, inspected=True)
             else:
@@ -195,8 +245,15 @@ def cash_delivery(
             shipment_status = "delivered"
             shipment.delivered_at = now
         else:
+            if (
+                isinstance(data, CashAbsence)
+                and data.failed_attempts != shipment.cash_delivery_attempts
+            ):
+                raise conflict("delivery_attempt_recorded", revision=order.revision)
             shipment.cash_delivery_attempts += 1
-            operation = f"cash:{data.action}:{shipment.id}:{shipment.cash_delivery_attempts}"
+            operation = (
+                f"cash:{data.action}:{shipment.id}:{shipment.cash_delivery_attempts}"
+            )
             details["reason"] = data.reason
             shipment_status = "shipped"
             if data.action == "refuse" or shipment.cash_delivery_attempts == 2:
@@ -208,28 +265,42 @@ def cash_delivery(
         record(db, order, operation, actor.id, now, details=details)
         cash = cash_view(payment)
         assert cash is not None
-        result = CashActionView(cash=cash, revision=order.revision, recorded_at=now,
-                                shipment_status=shipment_status, failed_attempts=shipment.cash_delivery_attempts)
+        result = CashActionView(
+            cash=cash,
+            revision=order.revision,
+            recorded_at=now,
+            shipment_status=shipment_status,
+            failed_attempts=shipment.cash_delivery_attempts,
+        )
         save_action(db, order, action_key, digest, result)
         return result
 
 
 @router.post("/{order_id}/cash/refunds/{refund_id}/pay", dependencies=mutation)
 def cash_refund(
-    order_id: UUID, refund_id: UUID, data: CashAmount, request: Request,
-    response: Response, db: Database, key: IdempotencyKey,
+    order_id: UUID,
+    refund_id: UUID,
+    data: CashAmount,
+    request: Request,
+    response: Response,
+    db: Database,
+    key: IdempotencyKey,
 ) -> RefundView:
     response.headers["Cache-Control"] = "no-store"
     with db.begin():
         actor = staff_user(request, db, admin_only=True)
         order = staff_order(db, order_id)
         payment = db.get(Payment, order.id, with_for_update=True)
-        refund = db.scalar(select(Refund).where(
-            Refund.id == refund_id, Refund.order_id == order.id,
-            Refund.settlement_key == f"cash:{order.id}",
-        ).with_for_update())
-        if (payment is None or payment.state != "cash_received"
-                or refund is None):
+        refund = db.scalar(
+            select(Refund)
+            .where(
+                Refund.id == refund_id,
+                Refund.order_id == order.id,
+                Refund.settlement_key == f"cash:{order.id}",
+            )
+            .with_for_update()
+        )
+        if payment is None or payment.state != "cash_received" or refund is None:
             raise HTTPException(404, detail={"code": "cash_refund_not_found"})
         action_key = f"cash:{key}"
         digest = action_digest(f"refund:{actor.id}:{refund_id}", data)
@@ -244,11 +315,21 @@ def cash_refund(
             select(Shipment.store_id).where(Shipment.order_id == order.id)
         )
         assert store is not None
-        details: dict[str, str | int] = {"store_id": store, "amount_minor": data.amount_minor}
+        details: dict[str, str | int] = {
+            "store_id": store,
+            "amount_minor": data.amount_minor,
+        }
         if data.reference is not None:
             details["reference"] = data.reference
         refund.status = "succeeded"
-        record(db, order, f"cash:refund:{refund.id}", actor.id, database_time(db), details=details)
+        record(
+            db,
+            order,
+            f"cash:refund:{refund.id}",
+            actor.id,
+            database_time(db),
+            details=details,
+        )
         result = RefundView.model_validate(refund)
         save_action(db, order, action_key, digest, result)
         return result

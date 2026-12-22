@@ -310,7 +310,10 @@ def refund_tick(engine: Engine, adapter: RefundAdapter, *, limit: int = 100) -> 
         refunds = list(
             db.scalars(
                 select(Refund.id)
-                .join(CaptureDecision, CaptureDecision.settlement_key == Refund.settlement_key)
+                .join(
+                    CaptureDecision,
+                    CaptureDecision.settlement_key == Refund.settlement_key,
+                )
                 .where(Refund.status != "succeeded")
                 .where(CaptureDecision.source == "stripe")
                 .order_by(Refund.id)

@@ -2,7 +2,8 @@ import hashlib
 from collections import Counter
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
-from typing import Annotated, Literal, cast as typing_cast
+from typing import Annotated, Literal
+from typing import cast as typing_cast
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
@@ -128,7 +129,10 @@ def view(order: Order, now: datetime, payment: Payment | None = None) -> PayView
     if state == "pending" and now >= order.deadline:
         state = "checking"
     return PayView(
-        order_id=order.id, state=state, deadline=order.deadline, server_time=now,
+        order_id=order.id,
+        state=state,
+        deadline=order.deadline,
+        server_time=now,
         cash=cash_view(payment),
     )
 
@@ -654,13 +658,7 @@ def start_order(
             db.scalars(select(Transfer).where(Transfer.order_id == order.id))
         )
         accept_fulfilment(order, shipments, transfers)
-        db.add(
-            OutboxJob(
-                operation_key=f"confirm_order:{checkout.id}",
-                kind="confirm_order",
-                order_id=order.id,
-            )
-        )
+        queue(db, order, "confirm_order")
     else:
         db.add(
             OutboxJob(
@@ -885,19 +883,28 @@ def expire_due(
 ) -> int:
     engine = bind.engine
     with Session(engine) as db:
-        cash_due = select(Payment.order_id).where(
-            Payment.order_id == Order.id,
-            Payment.state == "cash_due",
-            or_(
-                Payment.method == "cash_pickup",
-                select(Shipment.id).where(
-                    Shipment.order_id == Order.id, Shipment.status == "preparing"
-                ).exists(),
-            ),
-        ).exists()
+        cash_due = (
+            select(Payment.order_id)
+            .where(
+                Payment.order_id == Order.id,
+                Payment.state == "cash_due",
+                or_(
+                    Payment.method == "cash_pickup",
+                    select(Shipment.id)
+                    .where(
+                        Shipment.order_id == Payment.order_id,
+                        Shipment.status == "preparing",
+                    )
+                    .exists(),
+                ),
+            )
+            .exists()
+        )
         cash_candidate = and_(Order.state == "kept", cash_due)
         query = select(Order.id).where(
-            cash_candidate if cash_only else or_(Order.state == "pending", cash_candidate),
+            cash_candidate
+            if cash_only
+            else or_(Order.state == "pending", cash_candidate),
             Order.deadline <= func.clock_timestamp(),
         )
         if checkout_id is not None:
@@ -978,8 +985,13 @@ def expire_cash_order(db: Session, order: Order) -> bool:
         shipment.status = "cancelled"
     operation = "cash:expired"
     restore_stock(
-        db, order, operation,
-        [(unit, variant, unit.source_store_id) for unit, variant in lock_units(db, order)],
+        db,
+        order,
+        operation,
+        [
+            (unit, variant, unit.source_store_id)
+            for unit, variant in lock_units(db, order)
+        ],
     )
     if appointment is not None:
         db.get(PickupSlot, appointment.slot_id, with_for_update=True)
@@ -987,9 +999,15 @@ def expire_cash_order(db: Session, order: Order) -> bool:
     order.state = "closed"
     order.revision += 1
     payment.state = "void"
-    db.add(OrderHistory(
-        order_id=order.id, operation=operation, actor_id=order.principal, recorded_at=now,
-    ))
+    db.add(
+        OrderHistory(
+            order_id=order.id,
+            operation=operation,
+            actor_id=order.principal,
+            recorded_at=now,
+            details={"by": "system", "deadline": order.deadline.isoformat()},
+        )
+    )
     return True
 
 

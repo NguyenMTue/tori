@@ -193,9 +193,13 @@ def order_detail(
             cash_refunds=[
                 RefundView.model_validate(refund)
                 for refund in db.scalars(
-                    select(Refund).where(Refund.order_id == order.id).order_by(Refund.id)
+                    select(Refund)
+                    .where(Refund.order_id == order.id)
+                    .order_by(Refund.id)
                 )
-            ] if cash is not None and actor.role == "admin" else [],
+            ]
+            if cash is not None and actor.role == "admin"
+            else [],
             shipments=[
                 ShipmentView.model_validate(row)
                 for row in db.scalars(shipments.order_by(Shipment.id))

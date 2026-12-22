@@ -884,7 +884,9 @@ def quote_rate(db: Database, locale: str, now: datetime) -> ExchangeRate | None:
     return rate
 
 
-def checkout_rate(db: Database, data: QuoteRequest, now: datetime) -> ExchangeRate | None:
+def checkout_rate(
+    db: Database, data: QuoteRequest, now: datetime
+) -> ExchangeRate | None:
     if data.payment_method is not None:
         if not cash_enabled():
             raise conflict("cash_disabled")
@@ -1165,7 +1167,9 @@ def quote_view(
         allocation.unit_discount_minor = base
         allocation.extra_discount_units = extra
     total = gross_minor - saving + fee_minor + sum(row.net_minor for row in services)
-    currency = "USD" if data.locale == "en" and data.payment_method is None else "VND"
+    currency: Literal["VND", "USD"] = (
+        "USD" if data.locale == "en" and data.payment_method is None else "VND"
+    )
     if data.payment_method is None:
         check_charge(
             total,

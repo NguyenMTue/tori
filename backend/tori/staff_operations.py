@@ -261,7 +261,9 @@ def revenue(request: Request, response: Response, db: Database) -> list[Revenue]
                 func.coalesce(func.sum(refunds.c.amount), 0),
             )
             .join(CaptureDecision, CaptureDecision.order_id == Payment.order_id)
-            .outerjoin(refunds, refunds.c.settlement_key == CaptureDecision.settlement_key)
+            .outerjoin(
+                refunds, refunds.c.settlement_key == CaptureDecision.settlement_key
+            )
             .where(CaptureDecision.outcome == "sale")
             .group_by(Payment.currency)
             .order_by(Payment.currency)
