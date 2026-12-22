@@ -4,7 +4,7 @@ import { Link } from "react-router";
 import { priceText, shopRequest } from "./api";
 import type { BikeDetail, Display, Locale } from "./api";
 import { bikeParts, specValue } from "./bike-facts";
-import { AddToCart } from "./cart";
+import { AddToCart, PickupOnly } from "./cart";
 import { bikeCutout, cutouts, finishCutout } from "./cutouts";
 import type { BikeCutout, Cutout } from "./cutouts";
 import { useBox, useReducedMotion } from "./home";
@@ -231,7 +231,7 @@ export function ProductStage({ product, variant, choose, gear = false, shown, ba
       {variant && <div className="product-deal on-wheel">
         {variant.purchasable ? <ul className="promises">
           <li><b>{vi ? "Nhận tại cửa hàng" : "Store pickup"}</b> {!nearby ? null : soon ? (vi ? `sớm nhất ${day(soon.slot!)}, ${soon.name}` : `from ${day(soon.slot!)}, ${soon.name}`) : (vi ? "chưa có giờ trống cho món này" : "no open time for this item yet")}{" "}{stock}</li>
-          {nearby && <li><b>{vi ? "Giao tận nơi" : "Delivery"}</b> {nearby.lead === undefined ? (vi ? "chưa mở khu vực giao" : "no delivery area open yet") : vi ? `chuẩn bị từ ${nearby.lead} ngày, phí tính theo khu vực khi thanh toán` : `ready from ${nearby.lead} ${nearby.lead === 1 ? "day" : "days"}, the fee depends on your area at checkout`}</li>}
+          {variant.pickup_only ? <li><PickupOnly locale={locale} /></li> : nearby && <li><b>{vi ? "Giao tận nơi" : "Delivery"}</b> {nearby.lead === undefined ? (vi ? "chưa mở khu vực giao" : "no delivery area open yet") : vi ? `chuẩn bị từ ${nearby.lead} ngày, phí tính theo khu vực khi thanh toán` : `ready from ${nearby.lead} ${nearby.lead === 1 ? "day" : "days"}, the fee depends on your area at checkout`}</li>}
           {/* The terms stand here because /support asks for a sign-in; link the public policy page when it exists. */}
           <li><b>{vi ? "Đổi ý" : "Changed your mind"}</b> {vi ? "trả hàng trong 7 ngày sau ngày nhận, trừ món xưởng đã lắp theo yêu cầu" : "return it within 7 days of receipt, except items the workshop fitted for you"}</li>
         </ul> : stock}

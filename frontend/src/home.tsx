@@ -226,7 +226,8 @@ function Ride({ locale, currency, catalogue, failed, retry, still, go, handle }:
           }
           const r = radius - (narrow ? 27 : 39);
           const photo = (everyPhoto || index === active) && <ProductPhoto slug={slug} path={card?.poster_path} name={card?.name ?? ""} locale={locale}
-            sizes={`${Math.round(room)}px`} loading="eager" fetchPriority={index ? "auto" : "high"} />;
+            // On a phone a slightly smaller file is a third of the bytes, and the eye does not see it.
+            sizes={`${Math.round(narrow ? room * .87 : room)}px`} loading="eager" fetchPriority={index ? "auto" : "high"} />;
           return <div className="mount" key={category} style={{ transform: `rotate(${index * step}deg)` }} inert={index !== active}>
             <Link to={card ? `/bikes/${encodeURIComponent(slug)}` : "/bikes"} aria-label={card?.name ?? all[locale]} style={style}>{photo}</Link>
             {card && <svg aria-hidden="true">

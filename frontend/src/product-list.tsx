@@ -63,12 +63,6 @@ export function ProductList<Card extends ProductCard>({ title, groupBy, groups, 
   const key = JSON.stringify([title, group, wanted, min, max, inStock, store]);
 
   useEffect(() => {
-    const controller = new AbortController();
-    void load(undefined, {}, controller.signal).then((items) => { if (!controller.signal.aborted) setEverything({ locale, items }); }, () => {});
-    return () => controller.abort();
-  }, [load, locale]);
-
-  useEffect(() => {
     if (swapped) return;
     const controller = new AbortController();
     const [, , each] = JSON.parse(key) as [string, string, (string | null)[]];
@@ -85,6 +79,13 @@ export function ProductList<Card extends ProductCard>({ title, groupBy, groups, 
     });
     return () => controller.abort();
   }, [key, load, group, min, max, inStock, store, swapped]);
+
+  // After the list itself, which takes the answer that theme.js asked for.
+  useEffect(() => {
+    const controller = new AbortController();
+    void load(undefined, {}, controller.signal).then((items) => { if (!controller.signal.aborted) setEverything({ locale, items }); }, () => {});
+    return () => controller.abort();
+  }, [load, locale]);
 
   function set(changes: Record<string, string>) {
     // The router's own parameters are those of the last render: two quick choices would lose the first.
@@ -142,7 +143,10 @@ export function ProductList<Card extends ProductCard>({ title, groupBy, groups, 
     </WheelTop>
     <div className="list-filters">
       {/* Keyword search (issue #8) belongs at the start of this row and the price sort (issue #2) at its end. */}
-      <div className="list-filters-wide">{allButton}{fields("wide")}</div>
+      <div className="list-filters-wide" data-loading={!all || !stores || undefined}>{allButton}
+        {/* A type without a cut-out has no place on the wheel. */}
+        {present.filter(({ cutout }) => !cutout).map(({ key, name }) => <Button variant="outline" key={key} aria-pressed={key === group} onClick={() => pickGroup(key === group ? "" : key)}>{name}</Button>)}
+        {fields("wide")}</div>
       <div className="list-filters-phone">
         <Sheet>
           <SheetTrigger render={<Button variant="outline" />}>{copy.filters}{active.length > 0 && ` (${active.length})`}</SheetTrigger>
@@ -167,10 +171,10 @@ export function ProductList<Card extends ProductCard>({ title, groupBy, groups, 
       </div>
     </div>
     {!!items?.length && <ul className="shop-list" aria-label={title}>
-      {items.map((card) => <li key={card.slug}>
+      {items.map((card, index) => <li key={card.slug}>
         <Link className="shop-tile" to={path(card)} viewTransition={!!transitionName}>
           <span className="shop-photo" data-bike={!!bikeCutout(card.slug) || undefined} data-plain={!cutouts[card.slug] || undefined} style={{ viewTransitionName: transitionName?.(card.slug) }}>
-            <ProductPhoto slug={card.slug} path={card.poster_path} name="" locale={locale} loading="lazy" sizes="(max-width: 760px) 46vw, 23vw" />
+            <ProductPhoto slug={card.slug} path={card.poster_path} name="" locale={locale} upload loading={index < 2 ? "eager" : "lazy"} fetchPriority={index < 2 ? "high" : "auto"} sizes="(max-width: 760px) 38vw, 23vw" />
           </span>
           <small>{tag(card)}</small>
           <h2>{card.name}</h2>
@@ -182,6 +186,6 @@ export function ProductList<Card extends ProductCard>({ title, groupBy, groups, 
       </li>)}
     </ul>}
     {currency === "USD" && <RateCredit locale={locale} rate={items?.[0]?.usd_rate} />}
-    {children}
+    {items !== undefined && children}
   </>;
 }

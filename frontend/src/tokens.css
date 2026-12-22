@@ -6,6 +6,7 @@
 @import "@fontsource/be-vietnam-pro/400.css";
 @import "@fontsource/be-vietnam-pro/600.css";
 @import "@fontsource/be-vietnam-pro/700.css";
+@import "./fonts.css";
 
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
@@ -134,7 +135,8 @@ body {
 /* On a page that opens with the wheel, the sky runs up behind the header. */
 #root:has(.product-top, .wheel-top) { background: linear-gradient(var(--sky) 12rem, transparent 0); }
 #root:has(.product-top, .wheel-top) .site-header { --bird-eye: var(--sky); }
-main { width: 100%; max-width: var(--page); margin-inline: auto; flex: 1; }
+/* A full screen high, so that the footer starts below it and does not jump when the page arrives. */
+main { width: 100%; min-height: 100svh; max-width: var(--page); margin-inline: auto; flex: 1; }
 
 nav, .settings, label {
   display: flex;
@@ -265,6 +267,7 @@ main { padding: clamp(1.25rem, 4vw, 3.5rem) var(--edge) var(--s-5); }
 .footer-links a:not(.wordmark) { display: inline-flex; align-items: center; min-width: 2.75rem; min-height: 2.75rem; text-decoration: none; }
 .footer-links a:not(.wordmark):hover { text-decoration: underline; text-underline-offset: .4em; }
 .site-footer p { max-width: 70ch; margin: 0; color: var(--on-wheel-soft); font-size: var(--small); }
+.site-footer p strong { color: var(--on-wheel); }
 .admin-shell .site-footer { grid-column: 1 / -1; padding: 1.1rem 1rem; }
 
 h1, h2, h3 { font-family: var(--display); font-weight: 800; text-wrap: balance; }
@@ -296,6 +299,7 @@ button:disabled { cursor: default; scale: none; box-shadow: none; color: var(--m
 .inverse, button:where([data-slot="button"][data-variant="default"]) { min-height: 3.25rem; padding: .7rem 1.6rem; background: var(--primary); color: var(--primary-foreground); border-color: var(--primary); }
 button[data-slot="button"][data-variant="default"]:disabled { color: var(--muted); background: var(--panel); border-color: var(--border); }
 button[aria-pressed="true"] { background: var(--chosen); color: var(--on-chosen); border-color: var(--chosen); }
+button[data-slot="button"][data-variant="link"] { padding-inline: 0; background: none; border-color: transparent; box-shadow: none; text-decoration: underline; text-underline-offset: .3em; }
 .button-line { background: transparent; color: inherit; border-color: currentColor; min-height: 3.25rem; padding: .7rem 1.6rem; }
 .on-wheel { background: var(--wheel); color: var(--on-wheel); --primary: var(--rim); --primary-foreground: var(--on-rim); }
 .on-wheel .inverse { background: var(--rim); color: var(--on-rim); border-color: var(--rim); }
