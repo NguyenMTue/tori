@@ -134,7 +134,9 @@ class JournalPost(Base):
     __table_args__ = (
         CheckConstraint("state IN ('draft', 'published', 'archived')", name="state"),
         CheckConstraint("revision > 0", name="revision"),
-        CheckConstraint("(state = 'published') = (published_at IS NOT NULL)", name="publication"),
+        CheckConstraint(
+            "(state = 'published') = (published_at IS NOT NULL)", name="publication"
+        ),
         CheckConstraint(
             "state <> 'published' OR (btrim(title_vi) <> '' AND btrim(title_en) <> '' "
             "AND btrim(description_vi) <> '' AND btrim(description_en) <> '' "
