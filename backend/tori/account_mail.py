@@ -31,6 +31,8 @@ mail_placeholders = {
     "access": "Order access",
     "claim": "Order claim",
     "confirm_order": "Order confirmation",
+    "social_signup": "Confirm your email to create your account",
+    "social_existing": "Use your usual sign-in",
 }
 
 
