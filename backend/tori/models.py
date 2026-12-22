@@ -1205,6 +1205,26 @@ class AssistantDailyTurn(Base):
     turns: Mapped[int]
 
 
+class AssistantExchange(Base):
+    __tablename__ = "assistant_exchanges"
+    __table_args__ = (
+        CheckConstraint(
+            "(session_hash IS NULL) <> (guest_id IS NULL)", name="one_session"
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    session_hash: Mapped[bytes | None] = mapped_column(
+        ForeignKey("sessions.token_hash", ondelete="CASCADE"), index=True
+    )
+    guest_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("guest_sessions.id", ondelete="CASCADE"), index=True
+    )
+    question: Mapped[str] = mapped_column(Text)
+    answer: Mapped[str] = mapped_column(Text)
+    product_ids: Mapped[list[str]] = mapped_column(JSONB)
+
+
 class SupportHours(Base):
     __tablename__ = "support_hours"
 

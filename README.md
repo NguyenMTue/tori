@@ -52,9 +52,11 @@ account or order contact fields or review text. Before sending a question the
 backend removes recognised contact fields, URLs, and order references, and
 retains only shopping vocabulary, public product-name tokens and short
 measurements. Free text cannot reliably distinguish every ordinary word that
-is also a name; do not enter personal details. Conversation text is not logged
-or stored on the server. Follow-up requests send recent product slugs, which
-the server re-reads; the browser cannot supply price evidence. A proposal still
+is also a name; do not enter personal details. Conversation text is not logged.
+The last six answered turns (filtered question, checked answer, product slugs)
+are stored with the login or guest session, are filtered again on every read,
+and are deleted with that session or at sign-in. Follow-up requests re-read the
+recent products; neither the browser nor an old turn can supply price evidence. A proposal still
 needs the customer's cart confirmation; there are no payment or order action
 tools.
 

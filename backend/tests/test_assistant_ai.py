@@ -11,13 +11,13 @@ import httpx2
 import pytest
 import test_checkout
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 from starlette.types import Message
 from test_assistant import login
 from test_checkout import headers, origin, pay_request, pickup_slot, staff_login
 
-from tori import assistant_ai, assistant_budget
+from tori import assistant_ai, assistant_budget, assistant_memory
 from tori.auth import token_hash
 from tori.checkout import guest_cookie
 from tori.db import database_engine
@@ -25,6 +25,7 @@ from tori.main import app
 from tori.models import (
     AssistantDailySpend,
     AssistantDailyTurn,
+    AssistantExchange,
     GuestSession,
     Product,
     ProductTranslation,
@@ -305,6 +306,107 @@ def test_proposal_requires_explicit_confirm(
         client.post(path, json={"confirmed": True}, headers=headers).status_code == 200
     )
     assert client.get("/api/cart").json()["lines"][0]["quantity"] == 1
+
+
+def test_follow_up_uses_earlier_turns_of_this_session_only(
+    shop: Data, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, sku, _ = shop
+    use_server(
+        monkeypatch,
+        Server(
+            [
+                [("get_products", {"product_ids": [sku]})],
+                ["Bạn muốn màu nào?"],
+            ]
+        ),
+    )
+    ask(client, "Thêm xe này vào giỏ")
+
+    follow_up: list[list[Block]] = [
+        [("propose_cart_item", {"sku": sku, "quantity": 1})],
+        ["Bấm xác nhận để thêm vào giỏ."],
+    ]
+    server = Server(follow_up)
+    use_server(monkeypatch, server)
+    # No product ids from the browser: the server remembers what it showed.
+    answer = ask(client, "Màu đen")
+    assert of(answer, "proposal")[0]["sku"] == sku
+    first, reply, current = server.requests[0]["messages"]
+    assert json.loads(first["content"]) == {"question": "Thêm xe này vào giỏ"}
+    assert reply == {"role": "assistant", "content": "Bạn muốn màu nào?"}
+    facts = json.loads(current["content"])["recent_catalogue_facts"]
+    assert [item["slug"] for item in facts] == [sku]
+
+    with TestClient(app, base_url=origin) as other:
+        stranger = Server([["Bạn cần tìm gì?"]])
+        use_server(monkeypatch, stranger)
+        ask(other, "Màu đen")
+        (only,) = stranger.requests[0]["messages"]
+        assert json.loads(only["content"])["recent_catalogue_facts"] == []
+
+
+def test_old_text_is_filtered_again_and_only_six_turns_are_kept(
+    shop: Data, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, _, _ = shop
+    server = Server([["Xin chào."]])
+    use_server(monkeypatch, server)
+    for number in range(8):
+        ask(client, f"Tìm xe {number + 10}")
+    cookie = client.cookies.get(guest_cookie)
+    assert cookie is not None
+    with Session(database_engine()) as db, db.begin():
+        rows = db.scalars(
+            select(AssistantExchange)
+            .join(GuestSession)
+            .where(GuestSession.token_hash == token_hash(cookie))
+            .order_by(AssistantExchange.id)
+        ).all()
+        assert [row.question for row in rows] == [f"Tìm xe {n}" for n in range(12, 18)]
+        rows[-1].question = "Gọi 0912 345 678 hoặc ngoc@example.test"
+    ask(client, "Màu đen")
+    history = server.requests[-1]["messages"]
+    assert len(history) == 2 * assistant_memory.TURNS + 1
+    assert "0912" not in str(history) and "example.test" not in str(history)
+
+
+def test_conversation_is_deleted_with_its_session(
+    shop: Data, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, _, _ = shop
+
+    def questions() -> list[str]:
+        with Session(database_engine()) as db:
+            return list(db.scalars(select(AssistantExchange.question)))
+
+    with Session(database_engine()) as db, db.begin():
+        db.execute(delete(AssistantExchange))
+    server = Server([["Xin chào."]])
+    use_server(monkeypatch, server)
+    ask(client, "Tìm xe 71")
+    assert questions() == ["Tìm xe 71"]
+    login(client)
+    assert questions() == []
+    ask(client, "Tìm xe 72")
+    assert len(server.requests[-1]["messages"]) == 1
+    assert questions() == ["Tìm xe 72"]
+    assert client.post("/api/logout", headers=headers).is_success
+    assert questions() == []
+
+    client.cookies.clear()
+    ask(client, "Tìm xe 73")
+    cookie = client.cookies.get(guest_cookie)
+    assert cookie is not None
+    with Session(database_engine()) as db, db.begin():
+        guest = db.scalar(
+            select(GuestSession).where(GuestSession.token_hash == token_hash(cookie))
+        )
+        assert guest is not None
+        guest.expires_at = database_time(db)
+    with TestClient(app, base_url=origin) as other:
+        ask(other, "Tìm xe 74")
+    assert questions() == ["Tìm xe 74"]
 
 
 def test_handover_allows_final_answer_but_no_more_tools(

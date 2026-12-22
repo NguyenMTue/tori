@@ -14,7 +14,14 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from tori.db import Database
-from tori.models import CartProposal, GuestSession, Identity, LoginLimit, User
+from tori.models import (
+    AssistantExchange,
+    CartProposal,
+    GuestSession,
+    Identity,
+    LoginLimit,
+    User,
+)
 from tori.models import Session as LoginSession
 
 router = APIRouter()
@@ -100,6 +107,9 @@ def issue_session(db: Session, req: Request, res: Response, user: User) -> Profi
         )
         if guest_id is not None:
             db.execute(delete(CartProposal).where(CartProposal.principal == guest_id))
+            db.execute(
+                delete(AssistantExchange).where(AssistantExchange.guest_id == guest_id)
+            )
     old_token = req.cookies.get(session_cookie)
     if old_token:
         db.execute(
