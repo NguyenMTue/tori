@@ -48,7 +48,7 @@ class RefundEventAdapter(RefundAdapter, Protocol):
 
 def observe_charge(db: Session, snapshot: ChargeSnapshot) -> None:
     capture = db.get(CaptureDecision, snapshot.intent_id)
-    if capture is None:
+    if capture is None or capture.source != "stripe":
         raise ValueError("Unknown refund capture")
     payment = lock_payment(db, capture.order_id)
     if (
@@ -142,7 +142,7 @@ def lease_refund(engine: Engine, refund_id: UUID) -> RefundLease | None:
             else check_interval
         )
         capture = db.get(CaptureDecision, refund.intent_id)
-        if capture is None:
+        if capture is None or capture.source != "stripe":
             return None
         if payment.refund_lease_until is not None and payment.refund_lease_until > now:
             return None
@@ -363,7 +363,12 @@ def refund_tick(engine: Engine, adapter: RefundAdapter, *, limit: int = 100) -> 
         refunds = list(
             db.scalars(
                 select(Refund.id)
+                .join(
+                    CaptureDecision,
+                    CaptureDecision.settlement_key == Refund.settlement_key,
+                )
                 .where(
+                    CaptureDecision.source == "stripe",
                     Refund.status != "succeeded",
                     Refund.next_attempt_at <= func.clock_timestamp(),
                 )
