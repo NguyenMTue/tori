@@ -1,85 +1,131 @@
 import re
 import unicodedata
-from collections.abc import Iterable
 
-
-def fold(value: str) -> str:
-    return "".join(
-        char
-        for char in unicodedata.normalize("NFKD", value.casefold().replace("đ", "d"))
-        if not unicodedata.combining(char)
-    )
-
-
-_shop_words = frozenset(
-    fold("""
-    chào tôi tui mình bạn shop bên tori nhà cửa hàng cần muốn có không là này kia nào đây đó
-    đạp xe đường phố trường địa hình đua sỏi đá gấp gọn cất tủ hẹp chung cư chật điện pin
-    lực trợ đi làm chạy dạo tập thể thao leo núi xa gần trường trẻ con bé lớn người nam nữ
-    dành phù hợp gợi ý tìm xem hỏi kiểm tra giới thiệu chọn loại kiểu mẫu hiệu cho giúp với
-    và hay hoặc hơn nhất ở tới đến đâu dưới trên tầm khoảng trong ngoài qua lại cùng chỉ mỗi
-    chiếc cái bộ đôi lấy mua rẻ mắc đắt thấp cao tối đa thiểu thay sửa được dùng sử dụng mang
-    giá ngân sách tiền giá bán triệu nghìn ngàn tr củ k vnd đồng bao nhiêu mấy nặng nhẹ ký kg
-    cao chiều dài rộng cơ thể số cỡ kích thước size vừa khung vành carbon nhôm thép inch mm cm
-    m xs s ml l xl xxs xxl one màu đen trắng đỏ xanh vàng bạc xám tím hồng cam
-    bánh lốp xăm săm van ruột treo gầm tay lái cùi đề phanh bàn đạp đùi đĩa xích líp trục
-    cổ ghi đông ys yên cọc lắp gắn tương thích phụ tùng bao tay găng giày áo quần dài ngắn
-    mũ bảo hiểm an toàn khóa bơm mini dụng cụ bộ sạc đèn hậu trước bình nước chai túi gọng
-    đồng hồ gps máy tính cảm biến tốc độ công suất nhịp dung tích ml lít chứa vật liệu
-    so sánh khác giống theo thông tin không có sẵn còn hết tồn kho hcm tphcm hanoi hcmc hà nội
-    sài gòn hồ chí minh lấy nhận giao chuyển vận đặt đơn của tôi mình thanh toán hủy hoàn
-    giảm lỗi bảo hành đổi trả giờ mở đóng xưởng liên hệ hỗ trợ nhân viên thật chuyện gặp nói
-    xác nhận thêm vào giỏ mua hàng làm ơn nhé dùm luôn mới đang rồi ok english tiếng việt
-    yes no i me my want need find search looking for a an the and or to in on at from with
-    can could would you please have do does is are how what where when which this that it
-    bikes bicycle cycling riding ride mountain road city touring hybrid electric folding
-    commuter gravel trail kids child adult helmet accessory wear jersey pump lock light
-    rear front water bottle cage phone mount gps computer tyre tire pedal saddle seatpost
-    handlebar clamp brake lever tool chain sensor shoes frame wheel fork hi hello hey thanks
-    help compare versus vs price cheap cheapest expensive budget under below over between
-    stock available availability size height weight chart fit compatibility install wide
-    waterproof battery range specs geometry capacity suspension warranty store open hours
-    pickup ship delivery workshop staff support human agent order orders status checkout cart
-    add buy take confirm cancel refund return discount pay minutes today yesterday million
-    thousand usd dollars usd vnd vietnamese english
-    """).split()
+# House number followed by the usual first words of Vietnamese street names. A plain
+# "number + words" rule would also remove "54 Trek Domane" or "2 mũ bảo hiểm".
+_street = (
+    r"(?:nguyễn|nguyen|trần|tran|lê|le|phạm|pham|hoàng|hoang|huỳnh|huynh|phan|vũ|vu|võ|vo"
+    r"|đặng|dang|bùi|bui|đỗ|do|hồ(?! chí minh)|ngô|ngo|dương|duong|lý|ly|đinh|dinh|tôn|ton"
+    r"|trương|truong|hai bà|hai ba|bà triệu|điện biên|dien bien|cách mạng|cach mang"
+    r"|quang trung|pasteur|xô viết|nam kỳ|kim mã|cầu giấy|tây sơn|thái hà|láng|lạc long)"
 )
-_tokens = re.compile(r"[^\W_]+(?:[-.,][0-9]+)*", re.UNICODE)
-_unsafe_punctuation = re.compile(r"[^\w\s,.;!?:+%₫×/\-]", re.UNICODE)
-_private_spans = re.compile(
-    r"[^\s]*@[^\s]*|https?://\S+|\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b"
-    r"|\b(?:tr|order)[-#][\w-]+"
-    r"|(?<!\w)(?:\+?84|0)(?:[ .()\-]*\d){8,10}(?!\d)"
-    r"|\b(?:tên (?:tôi|mình) là|tôi tên(?: là)?|mình tên(?: là)?|my name is|"
-    r"địa chỉ|address|số điện thoại|phone number)\b[^\n;!?]*",
+# Typed without capitals, only names that are not also ordinary words (võ, lý, do, phan).
+_plain_street = r"(?:nguyễn|nguyen|trần|lê|phạm|pham|hoàng|hoang|huỳnh|huynh|bùi|điện biên|cách mạng|hai bà)"
+_house = r"\b\d{1,4}[a-zđ]?(?:/\d{1,4}[a-zđ]?)*"
+_district = r"(?:quận|quan|phường|phuong|huyện|xã|thành phố|tp|[qp]\.?\s*\d)"
+_capital = "[A-ZÀÁÂÃÈÉÊÌÍÒÓÔÕÙÚÝĂĐĨŨƠƯẠ-Ỹ]"
+_private = re.compile(
+    "|".join(
+        (
+            # Email, also spelled out, and links, which can carry an order token.
+            r"[^\s]*@[^\s]*|https?://\S+|\bwww\.\S+",
+            (
+                r"[\w.+-]+\s*[(\[]?\b(?:at|a còng)\b[)\]]?\s*"
+                r"(?:gmail|yahoo|hotmail|outlook|icloud)\s*(?:(?:\.|dot|chấm)\s*\w+)+"
+            ),
+            # Order codes: the shop's UUID or its start, TR-1001, and a labelled code.
+            r"\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b",
+            r"\b(?=[a-f]*\d)(?=\d*[a-f])[0-9a-f]{8,}\b",
+            r"\b(?:tr|dh|đh|order)[-#]\d{3,}[\w-]*",
+            (
+                r"\b(?:mã(?: số)? đơn(?: hàng)?|ma don(?: hang)?|đơn(?: hàng)? (?:số|mã)"
+                r"|order (?:id|code|number|no\.?))\s*(?:là|is)?\s*[:#]?\s*(?=[\w-]*\d)[\w-]{4,}"
+            ),
+            r"\border\s*#\s*[\w-]+",
+            # Phones: Vietnamese numbers never start with 00, so grouped prices are safe.
+            r"(?<!\w)(?:\(?\+?84\)?|\(?0(?=[ ._()\-/,]*[1-9]))(?:[ ._()\-/,]*\d){8,10}(?!\d)",
+            (
+                r"\b(?:(?:không|một|hai|ba|bốn|tư|năm|sáu|bảy|tám|chín)[\s,.-]+){7,}"
+                r"(?:không|một|hai|ba|bốn|tư|năm|sáu|bảy|tám|chín)\b"
+            ),
+            # Cards, identity, passport and account numbers. Round amounts are kept.
+            r"\b\d{4}(?:[ .-]\d{4}){3}\b|\b0\d{3}(?:[ .-]\d{4}){2}\b",
+            r"\b\d{12,}\b|\b0\d{7,}\b|\b[a-z]\d{7,8}\b",
+            r"\b(?!\d*000\b)\d{8,}\b(?!\s*(?:đ|₫|vnd|vnđ|đồng))",
+            r"(?<![\d.,])\d{3}([ .-])\d{3}\1(?!000\b)\d{3,4}\b(?![.,]?\d|\s*(?:đ|₫|vnd|vnđ|đồng))",
+            # Addresses.
+            (
+                rf"\b(?:số nhà|so nha|hẻm|ngõ|ngách|kiệt)\s*{_house[2:]}(?:\s+(?:đường|phố)\b)?"
+                rf"(?-i:(?:\s+{_capital}\w*)*)"
+            ),
+            (
+                rf"{_house}\s+(?:(?:đường|phố|street)\s+)?(?-i:(?={_capital})){_street}"
+                rf"(?-i:(?:\s+{_capital}\w*)+)"
+            ),
+            rf"{_house}\s+(?:(?:đường|phố)\s+)?{_plain_street}(?:\s+\w+){{1,3}}?(?=\s*,?\s*{_district}\b)",
+            rf"\b\d{{1,4}}(?:[a-zđ]|/\d[\da-zđ/]*)\s+{_street}\s+\w+",
+            rf"{_house}\s+(?:nguyễn|trần|lê|huỳnh)\s+\w+",
+            rf"\bsố\s+{_house[2:]}\s+(?:đường|phố)\s+(?!trường|đua|phố|sỏi|dài|đèo|núi)\w+",
+            rf"{_house}\s+(?:đường|phố)(?-i:(?:\s+{_capital}\w*)+)",
+            (
+                r"\b\d{1,5}[a-z]?\s+(?!inch|speed|mm|cm|kg|km|million)(?:[a-z']+\s+){1,2}"
+                r"(?:street|avenue|lane|boulevard)\b(?!\s+(?:bikes?|bicycles?|tyres?|tires?))"
+            ),
+            (
+                r"\b(?:(?:địa chỉ|dia chi)(?:\s+(?:của|cua|tôi|toi|mình|minh|em|nhà|nha|giao|nhận|hàng))+"
+                r"\s*(?:là|la|ở|o|:)|(?:my|home|shipping|delivery) address(?:\s+is|:))"
+                r"(?!\s*(?:đâu|dau|gì|gi)\b)[^\n;!?]+"
+            ),
+            r"\b(?:địa chỉ|dia chi|address)\s*(?:là|is|:)?\s*(?=\d)[^\n;!?]+",
+            # A name is removed only where it is announced; a bare name may pass.
+            (
+                r"\b(?:tên (?:tôi|mình|em|anh|chị) là|(?:tôi|mình|em|anh|chị) tên(?: là)?"
+                rf"|my name is)\s+(?!gì\b|không\b|là gì)(?-i:{_capital}\w*(?:\s+{_capital}\w*){{0,4}}|\w+)"
+            ),
+        )
+    ),
     re.IGNORECASE,
 )
 
+_figure = r"\d{1,4}(?:[.,]\d{1,2})?"
+_million = r"(?:triệu|trieu|tr|củ(?!\s*(?:sạc|đề)))"
+_currency = r"(?:\s*(?:đồng|vnđ|vnd|đ|₫)(?!\w))?"
+_range = re.compile(
+    rf"(?<![\w.,])({_figure})\s*(?:-|–|—|đến|den|tới|toi|to)\s*({_figure})\s*{_million}\b{_currency}",
+    re.IGNORECASE,
+)
+_millions = re.compile(
+    rf"(?<![\w.,])({_figure})\s*(?:{_million}(?:(\d{{1,3}})\b|\s*(rưỡi|ruoi)\b)"
+    rf"|triệu\s+(\d)(?=\s*(?:$|[,.;?!]|đổ|trở|thôi|đồng|vnd))|(?:tr|trieu|củ(?!\s*(?:sạc|đề)))\b)"
+    rf"{_currency}",
+    re.IGNORECASE,
+)
+_plain = re.compile(
+    rf"(?<![\w.,-])(\d{{3,8}}000)\b(?!\s*(?:km|m|mah|wh|w|lumens?|lux|g|gram|vòng|bước)\b){_currency}",
+    re.IGNORECASE,
+)
+_metres = re.compile(r"(?<![\w.,])([12])m\s?(\d{1,2})(?!\w|[.,]\d)", re.IGNORECASE)
 
-def model_text(message: str, public_product_names: Iterable[str]) -> str:
-    message = _private_spans.sub("[private]", unicodedata.normalize("NFKC", message))
-    public = {
-        fold(match.group())
-        for name in public_product_names
-        for match in _tokens.finditer(name)
-    }
 
-    def permitted(match: re.Match[str]) -> str:
-        word = match.group()
-        key = fold(word)
-        if key in _shop_words or key in public or key == "private":
-            return word
-        if re.fullmatch(
-            r"\d{1,4}(?:[.,]\d{1,3}){0,2}(?:cm|mm|kg|k|m\d{2}|x\d{1,3}c?|đ)?",
-            word,
-            re.IGNORECASE,
-        ):
-            return word
-        if re.fullmatch(r"\d{5,9}", word) and re.match(
-            r"\s*(?:vnd|đ|đồng|₫)\b", message[match.end() :], re.IGNORECASE
-        ):
-            return word
-        return "[private]"
+def _vnd(amount: float) -> str:
+    return f"{round(amount):,}".replace(",", ".") + " VND"
 
-    projected = _tokens.sub(permitted, message)
-    return _unsafe_punctuation.sub("", projected).strip()
+
+def _number(value: str) -> float:
+    return float(value.replace(",", ".")) * 1_000_000
+
+
+def _single(match: re.Match[str]) -> str:
+    whole, joined, half, spaced = match.groups()
+    part = joined or spaced
+    return _vnd(
+        _number(whole) + (500_000 if half else float(f"0.{part or 0}") * 1_000_000)
+    )
+
+
+def model_text(message: str) -> str:
+    """Remove private data by pattern and write shop shorthand as clear values."""
+    message = "".join(
+        char
+        for char in unicodedata.normalize("NFKC", message)
+        if char.isspace() or unicodedata.category(char) not in {"Cc", "Cf"}
+    )
+    message = _private.sub("[private]", message)
+    message = _range.sub(
+        lambda found: f"{_vnd(_number(found[1]))} - {_vnd(_number(found[2]))}", message
+    )
+    message = _millions.sub(_single, message)
+    message = _plain.sub(lambda found: _vnd(int(found[1])), message)
+    return _metres.sub(
+        lambda found: f"{int(found[1]) * 100 + int(found[2].ljust(2, '0'))} cm", message
+    ).strip()

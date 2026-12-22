@@ -1,4 +1,3 @@
-from collections.abc import Collection
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -34,7 +33,7 @@ class Exchange:
     product_ids: list[str]
 
 
-def recall(db: Session, owner: Owner, names: Collection[str]) -> list[Exchange]:
+def recall(db: Session, owner: Owner) -> list[Exchange]:
     """Read the last turns, oldest first. Stored text is filtered again: it is untrusted."""
     kept: list[Exchange] = []
     size = 0
@@ -44,8 +43,8 @@ def recall(db: Session, owner: Owner, names: Collection[str]) -> list[Exchange]:
         .order_by(AssistantExchange.id.desc())
         .limit(TURNS)
     ):
-        question = model_text(row.question, names)
-        answer = model_text(row.answer, names)
+        question = model_text(row.question)
+        answer = model_text(row.answer)
         size += len(question.encode()) + len(answer.encode())
         if size > HISTORY_BYTES:
             break
@@ -61,7 +60,7 @@ def remember(owner: Owner, question: str, answer: str, product_ids: list[str]) -
                 session_hash=owner.session_hash,
                 guest_id=owner.guest_id,
                 question=question,
-                answer=answer,
+                answer=model_text(answer),
                 product_ids=product_ids,
             )
         )

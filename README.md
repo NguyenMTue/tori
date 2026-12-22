@@ -46,19 +46,20 @@ Without a key, the same panel offers the existing catalogue filter and staff
 chat. The admin assistant switch (`GET`/`PATCH /api/admin/assistant`) pauses
 new model requests without disabling the filter or staff inbox.
 
-The assistant uses the public catalogue, current stock, recorded fit rules,
-and a minimal view of the signed-in customer's own orders. It never receives
+The assistant uses the public catalogue, current stock, recorded fit rules, and
+a minimal view of the signed-in customer's own orders. It never receives
 account or order contact fields or review text. Before sending a question the
-backend removes recognised contact fields, URLs, and order references, and
-retains only shopping vocabulary, public product-name tokens and short
-measurements. Free text cannot reliably distinguish every ordinary word that
-is also a name; do not enter personal details. Conversation text is not logged.
-The last six answered turns (filtered question, checked answer, product slugs)
-are stored with the login or guest session, are filtered again on every read,
-and are deleted with that session or at sign-in. Follow-up requests re-read the
-recent products; neither the browser nor an old turn can supply price evidence. A proposal still
-needs the customer's cart confirmation; there are no payment or order action
-tools.
+backend removes phone numbers, email addresses, links, order codes, addresses,
+long identity, card and account numbers, and announced names by pattern, and
+writes shop shorthand as clear values ("1tr5" becomes 1.500.000 VND, "1m7"
+becomes 170 cm). Every other word reaches the model, so a bare personal name
+can pass; the panel asks people not to type private details. Conversation text
+is not logged. The last six answered turns (filtered question, checked answer,
+product slugs) are stored with the login or guest session, are filtered again
+on every read, and are deleted with that session or at sign-in. Follow-up
+requests re-read the recent products; neither the browser nor an old turn can
+supply price evidence. A proposal still needs the customer's cart confirmation;
+there are no payment or order action tools.
 
 The model makes at most four calls per turn within 20 seconds. PostgreSQL
 reserves a conservative upper bound against the VND shop day's US$0.50 cap;
