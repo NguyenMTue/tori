@@ -8,11 +8,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends imagemagick \
     && rm -rf /var/lib/apt/lists/* \
     && install -d -o 10001 -g 10001 /var/lib/tori/product-photos
 COPY pyproject.toml uv.lock ./
-RUN --mount=from=uv,source=/uv,target=/bin/uv uv sync --locked --no-dev --no-install-project
+RUN --mount=from=uv,source=/uv,target=/bin/uv uv sync --locked --no-dev --no-install-project --compile-bytecode
 COPY alembic.ini ./
 COPY data data
 COPY migrations migrations
 COPY tori tori
+# The base image ships no bytecode and nothing can write it at run time. Without this every
+# health check and restart compiles the standard library again.
+RUN python -m compileall -q /usr/local/lib/python3.12 tori
 
 USER 10001:10001
 CMD ["uvicorn", "tori.main:app", "--host", "0.0.0.0", "--forwarded-allow-ips", "*", "--no-access-log"]
