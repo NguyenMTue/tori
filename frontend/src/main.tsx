@@ -12,6 +12,7 @@ import { finishPhotos } from "./media";
 import { ProductList } from "./product-list";
 import { firstVariant, ProductFacts, ProductStage } from "./product-stage";
 import { sizeName, sortSizes } from "./variant-choices";
+import { ProductWarranty } from "./warranty";
 import { WheelTop } from "./wheel-top";
 import { FitFinder } from "./fit";
 import { Assistant, ProductQuestions } from "./assistant";
@@ -141,6 +142,7 @@ function BikePage({ locale, currency }: Display) {
             back={<Link className="back-link" to={`/bikes?category=${encodeURIComponent(bike.category)}`}>← {bike.category_name ?? bike.category}{bike.demo && ` · ${copy.demo}`}</Link>}
             extra={<Link className="link" to={`/compare?bike=${encodeURIComponent(bike.slug)}`}>{vi ? "So với xe khác" : "Compare with another"}</Link>} />
           <ProductFacts product={bike} locale={locale} />
+          <ProductWarranty slug={bike.slug} locale={locale} />
         </>} />
     </article>
     <ProductQuestions key={`${locale}:${bike.slug}`} locale={locale} slug={bike.slug} name={bike.name} />
