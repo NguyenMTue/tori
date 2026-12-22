@@ -7,8 +7,8 @@ test("switching accounts refreshes equal-revision carts before adding", async ({
   const cart = () => ({
     checkout_id: identity, revision: 2, usd_rate: null, services: [],
     lines: identity === "guest" ? [] : [{
-      sku: "TORI-E2E-HELMET-1", product_slug: "e2e-helmet", name_vi: "Test Helmet", name_en: "Test Helmet",
-      options: {}, quantity: identity === "first" ? 2 : quantity, unit_vnd: 750000, unit_usd_minor: null,
+      sku: "TORI-FIZIK-KUDO-MIPS-1", product_slug: "fizik-kudo-mips", name_vi: "Fizik Kudo MIPS", name_en: "Fizik Kudo MIPS",
+      options: { size: "M", finish: "Bronze" }, quantity: identity === "first" ? 2 : quantity, unit_vnd: 7500000, unit_usd_minor: null,
       includes_bike: false, stock: [{ store_id: 1, available: 10 }],
     }],
   });
@@ -25,7 +25,7 @@ test("switching accounts refreshes equal-revision carts before adding", async ({
   });
   await page.goto("/account");
   await page.getByRole("button", { name: "Cart", exact: true }).click();
-  await expect(page.getByRole("link", { name: "Test Helmet" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Fizik Kudo MIPS" })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("button", { name: "Cart (2)", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Sign out" }).click();
@@ -34,7 +34,7 @@ test("switching accounts refreshes equal-revision carts before adding", async ({
   await page.getByLabel("Password", { exact: true }).fill("password");
   await page.getByRole("button", { name: "Sign in" }).click();
   await page.getByRole("button", { name: "Cart (1)", exact: true }).click();
-  await page.getByRole("link", { name: "Test Helmet" }).click();
+  await page.getByRole("link", { name: "Fizik Kudo MIPS" }).click();
   await page.getByRole("button", { name: "Add to cart (unfitted)" }).click();
   await expect(page.getByRole("button", { name: "Cart (2)", exact: true })).toBeVisible();
 });
@@ -42,7 +42,7 @@ test("switching accounts refreshes equal-revision carts before adding", async ({
 for (const colorScheme of ["light", "dark"] as const) {
   test(`edits a persisted gear cart by keyboard in ${colorScheme}`, async ({ page }) => {
     await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
-    await page.goto("/gear/e2e-helmet");
+    await page.goto("/gear/fizik-kudo-mips");
     const add = page.getByRole("button", { name: "Thêm vào giỏ (không lắp đặt)" });
     await add.focus();
     await page.keyboard.press("Enter");
@@ -51,7 +51,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await tray.focus();
     await page.keyboard.press("Enter");
     const dialog = page.getByRole("dialog", { name: "Giỏ hàng" });
-    await expect(dialog.getByRole("link", { name: "Test Helmet" })).toBeVisible();
+    await expect(dialog.getByRole("link", { name: "Fizik Kudo MIPS" })).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(tray).toBeFocused();
     await page.keyboard.press("Enter");
@@ -59,7 +59,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(page).toHaveURL(/\/cart$/);
     await expect(dialog).toBeHidden();
 
-    const increase = page.getByRole("button", { name: "Tăng số lượng: Test Helmet" });
+    const increase = page.getByRole("button", { name: "Tăng số lượng: Fizik Kudo MIPS" });
     for (const quantity of [2, 3, 4]) {
       await increase.click();
       await expect(page.getByRole("button", { name: `Giỏ hàng (${quantity})`, exact: true })).toBeVisible();
@@ -68,16 +68,16 @@ for (const colorScheme of ["light", "dark"] as const) {
     const width = await page.evaluate(() => document.documentElement.scrollWidth);
     expect(width).toBeLessThanOrEqual(page.viewportSize()!.width);
 
-    await page.getByRole("link", { name: "Test Helmet" }).click();
+    await page.getByRole("link", { name: "Fizik Kudo MIPS" }).click();
     await add.click();
     await expect(page.getByRole("alert")).toHaveText("Tồn kho đã thay đổi. Hãy xem lại số lượng.");
     await page.goBack();
     await page.reload();
     await expect(page.getByRole("button", { name: "Giỏ hàng (4)", exact: true })).toBeVisible();
     await expect(increase).toBeDisabled();
-    await page.getByRole("button", { name: "Giảm số lượng: Test Helmet" }).click();
+    await page.getByRole("button", { name: "Giảm số lượng: Fizik Kudo MIPS" }).click();
     await expect(page.getByRole("button", { name: "Giỏ hàng (3)", exact: true })).toBeVisible();
-    await page.getByRole("button", { name: "Xóa: Test Helmet" }).click();
+    await page.getByRole("button", { name: "Xóa: Fizik Kudo MIPS" }).click();
     await expect(page.getByText("Giỏ hàng đang trống.")).toBeVisible();
     await page.reload();
     await expect(page.getByText("Giỏ hàng đang trống.")).toBeVisible();
@@ -85,16 +85,16 @@ for (const colorScheme of ["light", "dark"] as const) {
 }
 
 test("refuses a stale edit in another tab and refreshes without silently retrying", async ({ page, context }) => {
-  await page.goto("/gear/e2e-helmet");
+  await page.goto("/gear/fizik-kudo-mips");
   await page.getByRole("button", { name: "Thêm vào giỏ (không lắp đặt)" }).click();
   await expect(page.getByRole("button", { name: "Giỏ hàng (1)", exact: true })).toBeVisible();
   await page.goto("/cart");
-  const increase = page.getByRole("button", { name: "Tăng số lượng: Test Helmet" });
+  const increase = page.getByRole("button", { name: "Tăng số lượng: Fizik Kudo MIPS" });
   await expect(increase).toBeEnabled();
 
   const other = await context.newPage();
   await other.goto("/cart");
-  await other.getByRole("button", { name: "Tăng số lượng: Test Helmet" }).click();
+  await other.getByRole("button", { name: "Tăng số lượng: Fizik Kudo MIPS" }).click();
   await expect(other.getByRole("button", { name: "Giỏ hàng (2)", exact: true })).toBeVisible();
   await other.close();
 

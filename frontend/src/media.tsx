@@ -1,22 +1,7 @@
 import { createElement, useState, type ReactNode } from "react";
-import type { BikeMedia, Locale } from "./api";
+import type { BikeDetail, BikeMedia, Locale } from "./api";
 import { Button } from "./components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "./components/ui/toggle-group";
-
-const pilots: Record<string, string> = {
-  "demo-road": "road", "demo-city": "city", "demo-mountain": "mtb", "demo-gravel": "gravel",
-};
-
-export function pilotMedia(slug: string): BikeMedia | undefined {
-  const pilot = pilots[slug];
-  if (!pilot) return;
-  return {
-    glb_path: `/pilot/${pilot}.glb`,
-    poster_path: `/pilot/${pilot}-poster.webp`,
-    angle_paths: [`/pilot/${pilot}-side.webp`],
-    reference_size: null,
-  };
-}
 
 export function Poster({ path, name, locale, eager = false }: {
   path?: string; name: string; locale: Locale; eager?: boolean;
@@ -26,7 +11,7 @@ export function Poster({ path, name, locale, eager = false }: {
     ? `${path.replace(".webp", "-640.webp")} 640w, ${path} 1440w`
     : undefined;
   return <img className="poster" src={path} srcSet={srcSet} sizes="(max-width: 700px) 95vw, 60vw"
-    width="1440" height="900" alt={name} loading={eager ? "eager" : "lazy"} fetchPriority={eager ? "high" : "auto"} />;
+    width="1440" height="900" alt={name} referrerPolicy="no-referrer" loading={eager ? "eager" : "lazy"} fetchPriority={eager ? "high" : "auto"} />;
 }
 
 export function Viewer({ media, name, locale, initialAngle = 0, transitionName, gear = false, children }: {
@@ -82,7 +67,7 @@ export function Viewer({ media, name, locale, initialAngle = 0, transitionName, 
         value={mode === "poster" ? [String(angle)] : []}
         onValueChange={([value]) => { if (value !== undefined) still(Number(value)); }}>
         {angles.map((path, index) => <ToggleGroupItem key={path} value={String(index)}>
-          {index === 0 ? (vi ? "Góc chính" : "Main view") : index === 1 ? (vi ? "Góc ngang" : "Side view") : `${vi ? "Góc" : "View"} ${index + 1}`}
+          {index === 0 ? (vi ? "Góc chính" : "Main view") : index === 1 && media.id != null ? (vi ? "Góc ngang" : "Side view") : `${vi ? "Góc" : "View"} ${index + 1}`}
         </ToggleGroupItem>)}
       </ToggleGroup>}
       {loaded && <Button variant="outline" onClick={() => setRotation(rotation + 45)}>{vi ? "Xoay 45°" : "Rotate 45°"}</Button>}
@@ -91,4 +76,21 @@ export function Viewer({ media, name, locale, initialAngle = 0, transitionName, 
     {viewingModel && !loaded && <p role="status">{vi ? "Đang tải mô hình…" : "Loading 3D model…"}</p>}
     {mode === "error" && <p role="status">{vi ? (gear ? "Không tải được mô hình 3D. Bạn vẫn có thể xem ảnh sản phẩm." : "Không tải được mô hình 3D. Bạn vẫn có thể xem ảnh xe.") : "The 3D model could not load. You can still browse the photos."}</p>}
   </section>;
+}
+
+export function cataloguePhotos({ provenance }: BikeDetail, finish?: string | null): BikeMedia | undefined {
+  const photos = provenance.photos;
+  if (!Array.isArray(photos)) return;
+  const urls = photos.filter(photo => typeof photo?.url === "string" && photo.url.startsWith("https://"))
+    .sort((a, b) => Number(b.color === finish) - Number(a.color === finish))
+    .map(photo => photo.url);
+  const [poster_path, ...angle_paths] = new Set(urls);
+  if (!poster_path) return;
+  return { poster_path, angle_paths, glb_path: null, reference_size: null };
+}
+
+export function CataloguePhotoNotice({ locale }: { locale: Locale }) {
+  return <p className="muted">{locale === "vi"
+    ? "Ảnh tham khảo có thể khác màu bạn chọn."
+    : "Reference photos may show a different finish."}</p>;
 }

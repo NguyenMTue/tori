@@ -1,12 +1,12 @@
 import { Menu } from "@base-ui/react/menu";
 import { StrictMode, useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { BrowserRouter, Link, Route, Routes, useMatch, useLocation, useParams, useSearchParams } from "react-router";
+import { BrowserRouter, Link, Route, Routes, useMatch, useParams, useSearchParams } from "react-router";
 
 import { formatPrice, getBike, getBikes } from "./api";
 import type { BikeCard, BikeDetail, Currency, Locale } from "./api";
 import { RateCredit } from "./rate-credit";
-import { pilotMedia, Poster } from "./media";
+import { cataloguePhotos, CataloguePhotoNotice, Poster } from "./media";
 import { FitFinder } from "./fit";
 import { Admin } from "./admin";
 import { Account } from "./account";
@@ -79,8 +79,8 @@ function shopPrice(vnd: number | null, usd: number | null, { locale, currency }:
 }
 
 const categories = {
-  road: ["Đường trường", "Road"], city: ["Thành phố", "City"], mountain: ["Địa hình", "Trail"],
-  gravel: ["Đường sỏi", "Gravel"], hybrid: ["Đa dụng", "Hybrid"], folding: ["Xe gấp", "Folding"],
+  road: ["Đường trường", "Road"], city: ["Thành phố", "City"], mtb: ["Địa hình", "Trail"],
+  gravel: ["Đường sỏi", "Gravel"], "e-bike": ["Xe điện", "E-bike"], kids: ["Trẻ em", "Kids"], folding: ["Xe gấp", "Folding"],
 } as const;
 
 function categoryName(category: string, locale: Locale) {
@@ -93,13 +93,11 @@ function FitPrompt({ locale, children }: { locale: Locale; children: string }) {
 }
 
 function CatalogueBike({ bike, locale, currency }: Display & { bike: BikeCard }) {
-  const [alternate, setAlternate] = useState(false);
-  const media = bike.demo ? pilotMedia(bike.slug) : undefined;
   const vi = locale === "vi";
   return <li className="card bike-card">
-    <Link className="card-link" to={`/bikes/${encodeURIComponent(bike.slug)}`} viewTransition state={{ angle: alternate ? 1 : 0 }}>
-      <div className="bike-card-media" style={{ viewTransitionName: media ? transitionName(bike.slug) : undefined }}>
-        <Poster path={alternate ? media?.angle_paths[0] : media?.poster_path} name="" locale={locale} />
+    <Link className="card-link" to={`/bikes/${encodeURIComponent(bike.slug)}`} viewTransition>
+      <div className="bike-card-media" style={{ viewTransitionName: transitionName(bike.slug) }}>
+        <Poster path={bike.poster_path ?? undefined} name="" locale={locale} />
       </div>
       <span className="eyebrow">{categoryName(bike.category, locale)}</span>
       <h2>{bike.name}</h2>
@@ -107,8 +105,6 @@ function CatalogueBike({ bike, locale, currency }: Display & { bike: BikeCard })
     <strong>{shopPrice(bike.from_price_vnd, bike.from_price_usd_minor, { locale, currency })}</strong>
     <small>{messages[locale].stock(bike.available)}</small>
     <div className="card-actions">
-      {media && <Button variant="outline" onClick={() => setAlternate(!alternate)} aria-pressed={alternate}
-        aria-label={vi ? "Đổi góc nhìn" : "Change angle"}>{vi ? "Góc nhìn" : "Angle"}</Button>}
       <Link to={`/compare?bike=${encodeURIComponent(bike.slug)}`}>{vi ? "So sánh" : "Compare"}</Link>
     </div>
   </li>;
@@ -177,26 +173,19 @@ function BikePage({ locale, currency }: Display) {
   const vi = locale === "vi";
   const result = useResource(useCallback((signal) => getBike(slug, locale, signal), [slug, locale]));
   const [sku, setSku] = useState("");
-  const { state } = useLocation();
-  const angle = state?.angle === 1 ? 1 : 0;
-  const pilot = pilotMedia(slug);
-  if (result.status !== "ready") return <>
-    {result.status === "loading" && pilot && <article className="detail"><div style={{ viewTransitionName: transitionName(slug) }}>
-      <Poster path={angle ? pilot.angle_paths[0] : pilot.poster_path} name="" locale={locale} eager />
-    </div></article>}
-    <p role="status">{copy[result.status]}</p>
-  </>;
+  if (result.status !== "ready") return <p role="status">{copy[result.status]}</p>;
   const bike = result.data;
   const variant = bike.variants.find((item) => item.sku === sku) ?? bike.variants.find((item) => item.available > 0) ?? bike.variants[0];
-  const media = variant?.media ?? (bike.demo && variant?.finish === "standard" ? pilotMedia(bike.slug) : undefined);
+  const media = variant?.media ?? cataloguePhotos(bike, variant?.finish);
   return <>
     <Link className="back-link" to="/bikes">← {copy.bikes}</Link>
     <article className="detail">
-      <PartViewer key={`${variant?.sku ?? bike.slug}:${media?.id ?? "pilot"}`} path={variant ? `/products/${encodeURIComponent(bike.slug)}/parts?sku=${encodeURIComponent(variant.sku)}` : null} media={media} name={bike.name} locale={locale} initialAngle={angle} transitionName={pilot ? transitionName(slug) : undefined} />
+      <PartViewer key={`${variant?.sku ?? bike.slug}:${media?.id ?? "photos"}`} path={variant ? `/products/${encodeURIComponent(bike.slug)}/parts?sku=${encodeURIComponent(variant.sku)}` : null} media={media} name={bike.name} locale={locale} transitionName={transitionName(slug)} />
       <div className="buy-panel">
         <div className="eyebrow">{categoryName(bike.category, locale)}{bike.demo && ` · ${copy.demo}`}</div>
         <h1>{bike.name}</h1>
         <p>{bike.description}</p>
+        {media && !variant?.media && variant?.finish && <CataloguePhotoNotice locale={locale} />}
         {variant && <>
           <p className="price">{shopPrice(variant.price_vnd, variant.price_usd_minor, { locale, currency })}</p>
           {currency === "USD" && <RateCredit locale={locale} rate={bike.usd_rate} />}
@@ -289,7 +278,7 @@ function Comparison({ locale, currency }: Display) {
         <thead><tr><th scope="col">{vi ? "Thông tin" : "Details"}</th>
           {columns.map(({ slug, bike }) => <th scope="col" key={slug}>
             {bike ? <Link className="card-link" to={`/bikes/${encodeURIComponent(slug)}`}>
-              <Poster path={(bike.media ?? (bike.demo ? pilotMedia(slug) : undefined))?.poster_path} name="" locale={locale} />{bike.name}
+              <Poster path={(bike.media ?? cataloguePhotos(bike))?.poster_path} name="" locale={locale} />{bike.name}
             </Link> : (vi ? "Xe không có sẵn" : "Bike unavailable")}
           </th>)}
         </tr></thead>

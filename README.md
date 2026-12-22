@@ -26,8 +26,10 @@ Run the database-backed tests only against a disposable migrated database by
 setting `TORI_TEST_DATABASE_URL` and running `uv run --locked pytest` in
 `backend/`. Google and Facebook sign-in tests inject local fake providers.
 
-To load six fictional demo bikes locally, run `uv run --locked python -m tori.demo`
-in `backend/` with `DATABASE_URL` exported. The API marks each demo bike.
+To load the source-backed catalogue with simulated store inventory locally, run
+`uv run --locked python -m tori.demo` in `backend/` with `DATABASE_URL` exported.
+Do not run the demo seed against production. People, orders, inventory quantities
+and test reviews in fixtures are simulated, not live customer or store data.
 
 The shop provides Vietnamese/VND and English/USD settings. Enable
 `TORI_REFRESH_RATES=1` on one backend process after migrating the database.

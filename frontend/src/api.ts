@@ -7,6 +7,7 @@ export interface UsdRate {
 }
 
 export interface BikeCard {
+  poster_path?: string | null;
   slug: string;
   category: string;
   name: string;
@@ -30,6 +31,7 @@ export interface BikeMedia {
 }
 
 export interface BikeDetail {
+  provenance: { photos?: { url: string; color?: string }[] };
   slug: string;
   name: string;
   description: string;

@@ -25,12 +25,12 @@ test("selects only eligible shipment and received unit, reviewing the order afte
   const path = "/orders/aftercare-browser-fixture";
   const returnedUnit = { unit_id: "bike-one", cutoff_at: "2027-01-20T17:00:00Z", change_of_mind: true };
   const order = {
-    id: "aftercare-browser-fixture", state: "kept", revision: 4, currency: "VND", total_minor: 250_000, fee_minor: 50_000, discount_minor: 0,
+    id: "aftercare-browser-fixture", state: "kept", revision: 4, currency: "VND", total_minor: 29_630_000, fee_minor: 50_000, discount_minor: 0,
     appointment: null, pickup_store_id: null, can_book: false,
-    lines: [{ id: "bike", name: "Fixture Bike", quantity: 2, size: "M", finish: null }],
+    lines: [{ id: "bike", name: "Giant Escape Disc 2", quantity: 2, size: "M", finish: "Asphalt Green" }],
     units: [
-      { id: "bike-one", line_id: "bike", shipment_id: "received", disposition: "active", net_minor: 100_000 },
-      { id: "bike-two", line_id: "bike", shipment_id: "unsent", disposition: "active", net_minor: 100_000 },
+      { id: "bike-one", line_id: "bike", shipment_id: "received", disposition: "active", net_minor: 14_790_000 },
+      { id: "bike-two", line_id: "bike", shipment_id: "unsent", disposition: "active", net_minor: 14_790_000 },
     ],
     shipments: [
       { id: "received", status: "delivered", promised_on: "2027-01-11", tracking: "TRACK" },
@@ -56,8 +56,8 @@ test("selects only eligible shipment and received unit, reviewing the order afte
     order.revision = 6;
     order.shipments[1].status = "cancelled";
     order.aftercare.cancel_shipment_ids = [];
-    order.refunds.push({ amount_minor: 100_000, status: "due", includes_delivery_fee: false });
-    return route.fulfill({ json: { revision: 6, refund_minor: 100_000, refund_pending: true } });
+    order.refunds.push({ amount_minor: 14_790_000, status: "due", includes_delivery_fee: false });
+    return route.fulfill({ json: { revision: 6, refund_minor: 14_790_000, refund_pending: true } });
   });
   await page.route(`**/api${path}/returns`, (route) => {
     expect(route.request().headers()["idempotency-key"]).toBeTruthy();
@@ -83,13 +83,13 @@ test("selects only eligible shipment and received unit, reviewing the order afte
   await expect(page.getByText(/Chờ hoàn tiền — chưa hoàn/)).toBeVisible();
   expect(cancelKeys[0]).not.toEqual(cancelKeys[1]);
   await page.getByRole("combobox", { name: "Loại yêu cầu trả hàng" }).selectOption("change_of_mind");
-  await expect(page.getByRole("checkbox", { name: /Fixture Bike.*Món 2/ })).toHaveCount(0);
-  await page.getByRole("checkbox", { name: /Fixture Bike.*Món 1.*Hạn đổi ý/ }).check();
+  await expect(page.getByRole("checkbox", { name: /Giant Escape Disc 2.*Món 2/ })).toHaveCount(0);
+  await page.getByRole("checkbox", { name: /Giant Escape Disc 2.*Món 1.*Hạn đổi ý/ }).check();
   const send = page.getByRole("button", { name: "Gửi yêu cầu trả hàng" });
   await expect(send).toBeDisabled();
   await page.getByRole("textbox", { name: "Lý do trả hàng" }).fill("Wrong size ordered");
   await send.click();
-  await expect(page.getByText(/Fixture Bike.*Món 1.*Chờ xem xét/)).toBeVisible();
+  await expect(page.getByText(/Giant Escape Disc 2.*Món 1.*Chờ xem xét/)).toBeVisible();
   await expect(page.getByText("Đã nhận yêu cầu trả hàng. Việc gửi yêu cầu không đồng nghĩa với hoàn tiền.")).toBeVisible();
   order.refunds[0].status = "succeeded";
   await page.getByRole("button", { name: "Cập nhật trạng thái" }).click();
@@ -126,7 +126,7 @@ async function placeCapturedOrder(page: Page, origin: string, cart: { checkout_i
 async function placeShipmentOrder(page: Page, origin: string, quantity: number) {
   const cart = await page.request.get("/api/cart");
   const currentCart = await cart.json();
-  const edit = await page.request.put("/api/cart/lines/TORI-E2E-CHECKOUT-1", {
+  const edit = await page.request.put("/api/cart/lines/TORI-WAHOO-RPM-CADENCE-SENSOR-1", {
     headers: { Origin: origin }, data: { checkout_id: currentCart.checkout_id, revision: currentCart.revision, quantity },
   });
   expect(edit.ok(), await edit.text()).toBe(true);

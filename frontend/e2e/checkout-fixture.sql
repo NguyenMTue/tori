@@ -3,10 +3,8 @@ SELECT id, date_trunc('day', clock_timestamp()) + interval '2 days 3 hours',
     date_trunc('day', clock_timestamp()) + interval '2 days 4 hours', 12
 FROM stores WHERE code = 'hcmc';
 
-UPDATE variants SET weight_grams = 250 WHERE sku = 'TORI-E2E-CHECKOUT-1';
-
 UPDATE inventory SET on_hand = 14
-WHERE variant_id = (SELECT id FROM variants WHERE sku = 'TORI-E2E-CHECKOUT-1')
+WHERE variant_id = (SELECT id FROM variants WHERE sku = 'TORI-WAHOO-RPM-CADENCE-SENSOR-1')
     AND store_id = (SELECT id FROM stores WHERE code = 'hcmc');
 
 INSERT INTO delivery_localities (code) VALUES ('e2e-aftercare');

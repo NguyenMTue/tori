@@ -23,8 +23,8 @@ def test_fit_requires_current_interface_and_installation_evidence(
     monkeypatch.setenv("DATABASE_URL", os.environ["TORI_TEST_DATABASE_URL"])
     client = TestClient(app)
     request = {
-        "host_sku": "DEMO-CITY-M",
-        "attachment_sku": "DEMO-ROAD-M",
+        "host_sku": "TORI-GIANT-ESCAPE-DISC-2-3",
+        "attachment_sku": "TORI-BONTRAGER-HANDLEBAR-WATER-BOTTLE-CAGE-CLAMP-1",
         "interface": "handlebar_clamp",
     }
 
@@ -46,14 +46,15 @@ def test_fit_requires_current_interface_and_installation_evidence(
         assert result() == ("unknown", "exact_stock_lots_required")
         store = db.scalar(select(Store.id).order_by(Store.id).limit(1))
         assert store is not None
-        db.add_all(
+        lots = [
             Inventory(store_id=store, variant_id=variant, lot=lot, on_hand=1)
             for variant, lot in (
                 (host.id, request["host_lot"]),
                 (attachment.id, request["attachment_lot"]),
                 (attachment.id, "replacement"),
             )
-        )
+        ]
+        db.add_all(lots)
         db.commit()
         assert result() == ("unknown", "no_evidence_for_current_revisions")
         source: dict[str, JsonValue] = {
@@ -105,4 +106,6 @@ def test_fit_requires_current_interface_and_installation_evidence(
             assert result() == ("unknown", "no_evidence_for_current_revisions")
         finally:
             db.delete(row)
+            for stock in lots:
+                db.delete(stock)
             db.commit()

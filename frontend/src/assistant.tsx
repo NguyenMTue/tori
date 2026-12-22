@@ -7,13 +7,13 @@ import { Button } from "./components/ui/button";
 import { Checkbox } from "./components/ui/checkbox";
 import { Input } from "./components/ui/input";
 import { NativeSelect, NativeSelectOption } from "./components/ui/native-select";
-import { pilotMedia, Poster } from "./media";
+import { Poster } from "./media";
 import "./assistant.css";
 
 const styles = {
   city: ["Đường phố", "City"], road: ["Đường trường", "Road"],
-  mountain: ["Địa hình", "Mountain"], gravel: ["Đường sỏi", "Gravel"],
-  hybrid: ["Đa dụng", "Hybrid"], folding: ["Xe gấp", "Folding"],
+  mtb: ["Địa hình", "Mountain"], gravel: ["Đường sỏi", "Gravel"],
+  "e-bike": ["Xe điện", "E-bike"], kids: ["Trẻ em", "Kids"], folding: ["Xe gấp", "Folding"],
 };
 type Choice = { sku: string; slug: string; name: string; options: Record<string, string>; unit_vnd: number; poster_path: string | null };
 type Proposal = Pick<Choice, "sku" | "options" | "unit_vnd"> & { id: string; expires_at: string; quantity: number; previous_quantity: number };
@@ -141,7 +141,7 @@ export function Assistant({ locale }: { locale: Locale }) {
         const review = proposal?.sku === bike.sku ? proposal : undefined;
         const item = review ?? bike;
         return <article key={bike.sku}>
-          <Poster name={bike.name} locale={locale} path={bike.poster_path ?? pilotMedia(bike.slug)?.poster_path} />
+          <Poster name={bike.name} locale={locale} path={bike.poster_path ?? undefined} />
           <div className="bike-answer">
             <h2><Link to={"/bikes/" + bike.slug}>{bike.name}</Link></h2>
             <p>{vi ? "Còn hàng đúng cỡ" : "In stock in size"} {item.options.size} · {item.options.finish} · {bike.sku}</p>

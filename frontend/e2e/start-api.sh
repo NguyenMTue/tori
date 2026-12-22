@@ -36,7 +36,6 @@ export DATABASE_URL="$TORI_E2E_DATABASE_URL"
 export TORI_REFRESH_RATES=0
 uv run --locked alembic upgrade head
 uv run --locked python -m tori.demo
-uv run --locked python -m tori.real_catalogue ../frontend/e2e/gear-fixture.json
 uv run --locked python - <<'PY'
 from pathlib import Path
 
