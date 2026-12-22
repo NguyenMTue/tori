@@ -9,6 +9,8 @@ import { Input } from "./components/ui/input";
 import { NativeSelect, NativeSelectOption } from "./components/ui/native-select";
 import { PaymentConfirmation } from "./payment-confirmation";
 import type { CardConfirmation } from "./payment-confirmation";
+import { PlacePicker } from "./place-picker";
+import type { Province } from "./place-picker";
 
 interface Store { id: number; code: string; name_vi: string; name_en: string }
 interface Slot { id: number; starts_at: string; available: number }
@@ -35,7 +37,7 @@ const messages = {
     workshopTerms: "Bạn có thể tự đổi lịch đến 24 giờ trước giờ hẹn; sau đó hãy nhờ xưởng hỗ trợ. Hủy trước giờ hẹn được hoàn toàn bộ tiền dịch vụ. Phí vắng hẹn là 30% số tiền dịch vụ đã trả và chỉ áp dụng khi nhân viên ghi nhận lý do từ 15 phút sau giờ hẹn.",
     refundTerms: "Tiền hoàn được xử lý sau khi xác nhận hủy hoặc ghi nhận vắng hẹn. Thời điểm tiền về thẻ tùy thuộc vào ngân hàng. Nếu xưởng có lỗi hoặc ghi nhận vắng hẹn nhầm, bạn được hoàn đủ tiền dịch vụ; khoản hoàn trước đó sẽ được trừ khỏi số tiền còn phải hoàn.",
     complaints: "Nếu có tranh chấp về phí vắng hẹn, hãy liên hệ xưởng đã đặt và cung cấp mã đơn hàng để yêu cầu xem xét.",
-    name: "Họ và tên", email: "Email", phone: "Điện thoại", method: "Cách nhận hàng", pickup: "Nhận tại cửa hàng", delivery: "Giao hàng", choose: "Chọn một mục", store: "Cửa hàng", locality: "Khu vực giao hàng", address: "Địa chỉ giao hàng", promos: "Mã giảm giá (tối đa 3)", code: "Mã", slots: "Giờ nhận hàng", noSlots: "Chưa có giờ nhận hàng phù hợp. Hãy chọn cửa hàng khác hoặc giao hàng.",
+    name: "Họ và tên", email: "Email", phone: "Điện thoại", method: "Cách nhận hàng", pickup: "Nhận tại cửa hàng", delivery: "Giao hàng", choose: "Chọn một mục", store: "Cửa hàng", province: "Tỉnh hoặc thành phố", ward: "Phường, xã hoặc đặc khu", placeSearch: "Gõ để tìm", noPlace: "Không tìm thấy", address: "Số nhà, tên đường", promos: "Mã giảm giá (tối đa 3)", code: "Mã", slots: "Giờ nhận hàng", noSlots: "Chưa có giờ nhận hàng phù hợp. Hãy chọn cửa hàng khác hoặc giao hàng.",
     transfer: (minimum: number, maximum: number) => `Chuyển hàng trong ${minimum}–${maximum} ngày. Chọn giờ nhận sau khi cửa hàng báo hàng đã đến.`,
     loading: "Đang tải…", error: "Không thể hoàn tất yêu cầu. Hãy thử lại.", cartError: "Không thể tải giỏ hàng.", changed: "Giỏ hàng hoặc báo giá đã thay đổi. Hãy kiểm tra lại cách nhận hàng.", unavailable: "Lựa chọn này không còn hàng hoặc không còn chỗ. Hãy chọn lại.", rate: "Chưa có tỷ giá USD. Hãy chuyển sang Tiếng Việt · VND để tiếp tục.", stale: "Đang dùng tỷ giá gần nhất có sẵn.", deliveryError: "Không thể giao các sản phẩm này đến khu vực đã chọn. Hãy thử nhận tại cửa hàng.", discountError: "Không thể áp dụng các mã giảm giá đã nhập.", cardUnavailable: "Thanh toán bằng thẻ hiện chưa sẵn sàng. Đơn chưa được đặt và hàng chưa được giữ. Hãy thử lại sau.",
     discount: "Giảm giá", fee: "Phí giao hàng", total: "Tổng thanh toán", expiry: "Báo giá có hiệu lực đến", reserved: "Hàng và lịch được giữ trong 30 phút khi bắt đầu thanh toán. Nếu xác nhận đến muộn, đơn chỉ được giữ khi vẫn còn hàng và chỗ; nếu không, khoản thanh toán được hoàn lại toàn bộ.", pay: "Tiếp tục thanh toán bằng thẻ", free: "Đặt đơn không cần thanh toán", errors: "Hãy kiểm tra lại các thông tin đã nhập.", consent: "Tôi đã đọc và đồng ý với điều kiện trả hàng đối với phụ kiện đã lắp.", noShow: "Phí vắng hẹn", promised: "Dự kiến giao", workshopOnly: "Đơn này chỉ gồm dịch vụ xưởng.", kept: "Đơn hàng đã được xác nhận", pending: "Đơn hàng đang chờ xác nhận", reference: "Mã đơn hàng", unresolved: "Chưa xác nhận đã thanh toán. Không thanh toán lại cho cùng đơn hàng.",
@@ -47,7 +49,7 @@ const messages = {
     workshopTerms: "Move your booking online up to 24 hours before it starts. After that, ask the shop. Cancel before the start for a full service refund. The 30% no-show fee applies only if staff record a reason at least 15 minutes after the scheduled start.",
     refundTerms: "Refunds are processed after cancellation is confirmed or a no-show is recorded. When the credit reaches your card depends on your bank. If the shop is at fault or marked you absent in error, you are entitled to a full service refund, less any amount already refunded.",
     complaints: "To dispute a no-show fee, contact the shop you booked with and give your order reference so they can review it.",
-    name: "Full name", email: "Email", phone: "Phone", method: "Fulfilment method", pickup: "Store pickup", delivery: "Delivery", choose: "Choose an option", store: "Store", locality: "Delivery area", address: "Delivery address", promos: "Discount codes (up to 3)", code: "Code", slots: "Pickup time", noSlots: "No eligible pickup times. Choose another store or try delivery.",
+    name: "Full name", email: "Email", phone: "Phone", method: "Fulfilment method", pickup: "Store pickup", delivery: "Delivery", choose: "Choose an option", store: "Store", province: "Province or city", ward: "Ward, commune or special zone", placeSearch: "Type to search", noPlace: "No match", address: "House number and street", promos: "Discount codes (up to 3)", code: "Code", slots: "Pickup time", noSlots: "No eligible pickup times. Choose another store or try delivery.",
     transfer: (minimum: number, maximum: number) => `Transfer takes ${minimum}–${maximum} days. Choose a pickup time once the store confirms arrival.`,
     loading: "Loading…", error: "Could not complete your request. Try again.", cartError: "Could not load your cart.", changed: "Your cart or quote changed. Review fulfilment again.", unavailable: "Stock or appointments are no longer available for this selection. Choose again.", rate: "USD pricing is unavailable. Switch to Tiếng Việt · VND to continue.", stale: "Using the last available exchange rate.", deliveryError: "These items cannot ship to the selected area. Try store pickup.", discountError: "The entered discount codes cannot be applied.", cardUnavailable: "Card payment is not available right now. No order was placed and nothing is held. Try again later.",
     discount: "Discount", fee: "Delivery fee", total: "Total", expiry: "Quote valid until", reserved: "Stock and appointments are held for 30 minutes when payment starts. A late confirmation keeps the order only if stock and appointments are still available; otherwise, the whole payment is refunded.", pay: "Continue to card payment", free: "Place order without payment", errors: "Check the details you entered.", consent: "I have read and agree to the fitted-accessory return terms.", noShow: "No-show fee", promised: "Estimated delivery", workshopOnly: "This order contains workshop services only.", kept: "Order confirmed", pending: "Order awaiting confirmation", reference: "Order reference", unresolved: "Payment is not confirmed. Do not repay the same order.",
@@ -72,9 +74,10 @@ function CheckoutForm({ locale, cardReady }: { locale: Locale; cardReady: boolea
   const [contact, setContact] = useState({ name: "", email: "", phone: "" });
   const [method, setMethod] = useState<"pickup" | "delivery">("pickup");
   const [stores, setStores] = useState<Store[]>([]);
-  const [localities, setLocalities] = useState<string[]>([]);
+  const [provinces, setProvinces] = useState<Province[]>([]);
   const [store, setStore] = useState("");
-  const [locality, setLocality] = useState("");
+  const [province, setProvince] = useState<Province | null>(null);
+  const [ward, setWard] = useState<string | null>(null);
   const [address, setAddress] = useState("");
   const [codes, setCodes] = useState(["", "", ""]);
   const [slots, setSlots] = useState<Slot[]>([]);
@@ -95,10 +98,11 @@ function CheckoutForm({ locale, cardReady }: { locale: Locale; cardReady: boolea
   useEffect(() => { if (step > 0) heading.current?.focus(); }, [step]);
   useEffect(() => {
     let active = true;
-    void Promise.all([shopRequest<Store[]>("/stores"), shopRequest<{ locality: string }[]>("/zones")]).then(([locations, zones]) => {
+    void Promise.all([shopRequest<Store[]>("/stores"), shopRequest<{ locality: string }[]>("/zones"), import("./provinces.json")]).then(([locations, zones, places]) => {
       if (!active) return;
       setStores(locations);
-      setLocalities([...new Set(zones.map((zone) => zone.locality))]);
+      const served = new Set(zones.map((zone) => zone.locality));
+      setProvinces(places.default.filter((place) => served.has(place.code)));
     }, () => { if (active) setLoadFailed(true); });
     return () => { active = false; };
   }, []);
@@ -158,7 +162,7 @@ function CheckoutForm({ locale, cardReady }: { locale: Locale; cardReady: boolea
     const base = {
       checkout_id: cart.checkout_id, revision: cart.revision, locale, discount_codes: codes.map((code) => code.trim()).filter(Boolean),
       ...(physical && method === "pickup" ? { pickup_store_id: Number(store) } : {}),
-      ...(physical && method === "delivery" ? { delivery_locality: locality, delivery_address: address.trim() } : {}),
+      ...(physical && method === "delivery" ? { delivery_locality: province?.code, delivery_address: fullAddress } : {}),
     };
     try {
       if (physical && method === "pickup" && !preview) {
@@ -220,6 +224,9 @@ function CheckoutForm({ locale, cardReady }: { locale: Locale; cardReady: boolea
     const location = stores.find((item) => item.id === id);
     return location ? location[locale === "vi" ? "name_vi" : "name_en"] : String(id);
   };
+  const provinceName = (place: Province) => place[locale === "vi" ? "name_vi" : "name_en"];
+  // Couriers read the Vietnamese names, whatever the page language.
+  const fullAddress = [address.trim(), ward, province?.name_vi].join(", ");
   const money = (amount: number) => formatPrice(amount, locale, quote?.currency ?? "VND");
   return <section className="checkout-page">
     {!requestKey.current && <Link to="/cart">← {text.cart}</Link>}
@@ -250,11 +257,11 @@ function CheckoutForm({ locale, cardReady }: { locale: Locale; cardReady: boolea
                 {slots.map((item) => <NativeSelectOption key={item.id} value={item.id}>{timestamp(item.starts_at, locale)}</NativeSelectOption>)}
               </NativeSelect></label> : <p role="status">{text.noSlots}</p>)}
             </> : <>
-              <label>{text.locality}<NativeSelect required value={locality} onChange={(event) => { setLocality(event.target.value); clearOffer(); }}>
-                <NativeSelectOption value="">{text.choose}</NativeSelectOption>
-                {localities.map((area) => <NativeSelectOption key={area} value={area}>{area}</NativeSelectOption>)}
-              </NativeSelect></label>
-              <label>{text.address}<Input required autoComplete="street-address" maxLength={500} value={address} onChange={(event) => { setAddress(event.target.value); clearOffer(); }} /></label>
+              <PlacePicker key={locale} label={text.province} placeholder={text.placeSearch} empty={text.noPlace} field="province" places={provinces} name={provinceName}
+                value={province} onChange={(place) => { setProvince(place); setWard(null); clearOffer(); }} />
+              {province && <PlacePicker key={province.code} label={text.ward} placeholder={text.placeSearch} empty={text.noPlace} field="ward" places={province.wards} name={String}
+                value={ward} onChange={(place) => { setWard(place); clearOffer(); }} />}
+              <label>{text.address}<Input required autoComplete="street-address" maxLength={400} value={address} onChange={(event) => { setAddress(event.target.value); clearOffer(); }} /></label>
             </>}
           </> : <p>{text.workshopOnly}</p>}
           <p>{text.goodsOnly}</p>
@@ -270,7 +277,7 @@ function CheckoutForm({ locale, cardReady }: { locale: Locale; cardReady: boolea
       </form>}
       {step === 2 && quote && <form className="checkout-fields" onSubmit={(event) => void pay(event)}>
         <p>{contact.name} · {contact.email} · {contact.phone}</p>
-        {cart.lines.length > 0 && <p>{method === "pickup" ? `${text.pickup} · ${storeName(Number(store))}${slot ? ` · ${timestamp(slots.find((item) => item.id === Number(slot))!.starts_at, locale)}` : ""}` : `${text.delivery} · ${address} · ${locality}`}</p>}
+        {cart.lines.length > 0 && <p>{method === "pickup" ? `${text.pickup} · ${storeName(Number(store))}${slot ? ` · ${timestamp(slots.find((item) => item.id === Number(slot))!.starts_at, locale)}` : ""}` : `${text.delivery} · ${fullAddress}`}</p>}
         {quote.transfer_days && <p>{text.transfer(...quote.transfer_days)}</p>}
         {quote.delivery_routes.map((route) => <p key={route.store_id}>{text.promised} · {storeName(route.store_id)} · <time dateTime={route.promised_on}>{route.promised_on}</time></p>)}
         <ul className="cart-lines">{quote.allocations.map((line) => {

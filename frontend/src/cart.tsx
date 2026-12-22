@@ -16,18 +16,18 @@ const messages = {
     busy: "Đang cập nhật giỏ hàng…", error: "Không thể xác nhận giỏ hàng. Hãy tải lại trước khi chỉnh sửa.", retry: "Tải lại giỏ hàng", changed: "Giỏ hàng đã thay đổi. Hãy xem lại rồi thử lại.",
     stockChanged: "Tồn kho đã thay đổi. Hãy xem lại số lượng.", priceUnknown: "Giá chưa xác minh.", currencyUnknown: "Chưa có giá USD.", perUnit: "mỗi sản phẩm", noHold: "Thêm vào giỏ không giữ hàng.",
     remove: "Xóa", decrease: "Giảm số lượng", increase: "Tăng số lượng", quantity: "Số lượng", stock: (count: number) => `Còn ${count} sản phẩm`,
-    added: "Đã thêm vào giỏ hàng.", services: "Dịch vụ xưởng", noStock: "Không đủ hàng cho số lượng đã chọn.",
+    added: "Đã thêm vào giỏ hàng.", services: "Dịch vụ xưởng", noStock: "Không đủ hàng cho số lượng đã chọn.", full: "Giỏ đã đủ 10 món khác nhau. Hãy đặt đơn này trước.",
   },
   en: {
     title: "Cart", page: "View cart", close: "Close", empty: "Your cart is empty.", add: "Add to cart", addLoose: "Add to cart (unfitted)",
     busy: "Updating cart…", error: "Could not confirm your cart. Refresh it before editing.", retry: "Refresh cart", changed: "Your cart changed. Review it and try again.",
     stockChanged: "Stock changed. Review your quantity.", priceUnknown: "Price unverified.", currencyUnknown: "USD pricing is unavailable.", perUnit: "per item", noHold: "Adding items to your cart does not reserve them.",
     remove: "Remove", decrease: "Decrease quantity", increase: "Increase quantity", quantity: "Quantity", stock: (count: number) => `${count} in stock`,
-    added: "Added to your cart.", services: "Workshop services", noStock: "Not enough stock for the selected quantity.",
+    added: "Added to your cart.", services: "Workshop services", noStock: "Not enough stock for the selected quantity.", full: "Your cart already holds 10 different items. Order these first.",
   },
 };
 
-type CartNotice = "error" | "changed" | "stockChanged" | "priceUnknown";
+type CartNotice = "error" | "changed" | "stockChanged" | "full" | "priceUnknown";
 
 function useCartState() {
   const [cart, setCart] = useState<Cart>();
@@ -62,7 +62,7 @@ function useCartState() {
           const updated = await getCart();
           if (started !== generation.current) return false;
           publish(updated);
-          setNotice(error.code === "cart_changed" ? "changed" : error.code === "stock_unavailable" ? "stockChanged" : error.code === "price_unverified" ? "priceUnknown" : "changed");
+          setNotice(error.code === "cart_changed" ? "changed" : error.code === "stock_unavailable" ? "stockChanged" : error.code === "price_unverified" ? "priceUnknown" : error.code === "cart_full" ? "full" : "changed");
           return false;
         } catch {
           if (started !== generation.current) return false;
@@ -148,7 +148,7 @@ function CartContents({ locale, currency, onNavigate }: Display & { onNavigate?:
           <div className="toolbar">
             <Button variant="outline" disabled={busy || !!line.bike_unit_id || line.quantity <= 1} aria-label={`${text.decrease}: ${name}`} onClick={() => setQuantity(line.quantity - 1)}>−</Button>
             <span><span className="sr-only">{text.quantity}: </span>{line.quantity}</span>
-            <Button variant="outline" disabled={busy || !!line.bike_unit_id || line.quantity >= available || line.unit_vnd === null} aria-label={`${text.increase}: ${name}`} onClick={() => setQuantity(line.quantity + 1)}>+</Button>
+            <Button variant="outline" disabled={busy || !!line.bike_unit_id || line.quantity >= Math.min(available, 10) || line.unit_vnd === null} aria-label={`${text.increase}: ${name}`} onClick={() => setQuantity(line.quantity + 1)}>+</Button>
             <Button variant="ghost" disabled={busy} aria-label={`${text.remove}: ${name}`} onClick={() => setQuantity(0)}>{text.remove}</Button>
           </div>
         </li>;

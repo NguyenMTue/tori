@@ -34,7 +34,6 @@ KINDS = {
     "wear": "wear",
     "electronics": "electronics",
 }
-wrong_jersey_photo = "https://giant.vn/wp-content/uploads/2019/07/liv-race-day-ss-jersey-white-purple.gif"
 
 
 class Price(BaseModel):
@@ -138,22 +137,6 @@ def seed_real_catalogue(
     legacy_weights: dict[str, tuple[int, int]] = {}
     added = 0
     for record in records:
-        photos = record.get("photos")
-        if record.get("id") == "giant-race-day-short-sleeve-jersey" and isinstance(
-            photos, list
-        ):
-            record["photos"] = [
-                photo
-                for photo in photos
-                if not isinstance(photo, dict) or photo.get("url") != wrong_jersey_photo
-            ]
-            missing = record.get("missing")
-            if (
-                not record["photos"]
-                and isinstance(missing, list)
-                and "photos" not in missing
-            ):
-                missing.append("photos")
         item = Item.model_validate(record)
         snapshots[item.id] = record
         kind = KINDS[item.department]
@@ -162,6 +145,14 @@ def seed_real_catalogue(
         # Serialize the importer on the product identity, including items without Bike rows.
         existing = db.scalar(select(Product).where(Product.slug == item.id))
         if existing is not None:
+            if existing.provenance.get("photos") != record.get("photos"):
+                # Photos belong to the snapshot: shops seeded earlier still name
+                # the makers' sites.
+                existing.provenance = {
+                    **existing.provenance,
+                    "photos": record.get("photos"),
+                    "missing": record.get("missing"),
+                }
             if (
                 grams is not None
                 and existing.kind == kind
