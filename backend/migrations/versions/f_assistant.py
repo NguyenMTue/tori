@@ -36,4 +36,12 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.execute("""
+        DO $$ BEGIN
+            LOCK TABLE cart_proposals IN ACCESS EXCLUSIVE MODE;
+            IF EXISTS (SELECT 1 FROM cart_proposals) THEN
+                RAISE EXCEPTION 'Cannot discard cart proposals';
+            END IF;
+        END $$
+    """)
     op.drop_table("cart_proposals")

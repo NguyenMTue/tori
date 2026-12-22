@@ -1,6 +1,7 @@
 import { useState, type ComponentProps } from "react";
 import { Link, useParams } from "react-router";
 import { formatPrice, type BikeMedia, type Locale } from "./api";
+import { useCart } from "./cart";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
 import { Viewer } from "./media";
@@ -31,6 +32,7 @@ type Card = {
 };
 
 function AddItem({ bike, locale, sku }: { bike: string; locale: Locale; sku?: string }) {
+  const { invalidate } = useCart();
   const vi = locale === "vi";
   const [state, setState] = useState<"idle" | "busy" | "error" | "added">("idle");
   return <form className="bike-item" onSubmit={async event => {
@@ -42,6 +44,7 @@ function AddItem({ bike, locale, sku }: { bike: string; locale: Locale; sku?: st
       await request("/me/bikes/" + bike + "/items", {
         method: "POST", body: JSON.stringify({ sku: item, checkout_id, revision, loose: true }),
       });
+      invalidate();
       setState("added");
     } catch { setState("error"); }
   }}>

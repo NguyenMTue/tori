@@ -50,6 +50,7 @@ def upgrade() -> None:
 def downgrade() -> None:
     op.execute("""
         DO $$ BEGIN
+            LOCK TABLE reviews, review_changes IN ACCESS EXCLUSIVE MODE;
             IF EXISTS (SELECT 1 FROM reviews) THEN
                 RAISE EXCEPTION 'Cannot discard buyer reviews';
             END IF;

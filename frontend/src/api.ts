@@ -80,6 +80,7 @@ export const getGearDetail = (slug: string, locale: Locale, signal: AbortSignal)
   request<GearDetail>(`/products/${encodeURIComponent(slug)}`, locale, signal);
 
 export interface CartLine {
+  bike_unit_id: string | null;
   sku: string;
   product_slug: string | null;
   name_vi: string | null;

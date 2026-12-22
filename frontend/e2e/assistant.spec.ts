@@ -17,10 +17,15 @@ for (const locale of ["vi", "en"] as const) {
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       const cart = async () => page.evaluate(async () => (await (await fetch("/api/cart")).json()).lines);
       expect(await cart()).toEqual([]);
+      await page.locator(".cart-trigger").press("Enter");
+      await expect(page.getByText(vi ? "Giỏ hàng đang trống." : "Your cart is empty.")).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(page.locator(".cart-trigger")).toHaveAccessibleName(vi ? "Giỏ hàng (0)" : "Cart (0)");
       await page.screenshot({ path: info.outputPath("review.png"), fullPage: true });
       await confirm.press("Enter");
       await expect(page.getByRole("status")).toHaveText(vi ? "Đã thêm vào giỏ" : "Added to cart");
       expect(await cart()).toMatchObject([{ sku: "DEMO-CITY-M", quantity: 1 }]);
+      await expect(page.locator(".cart-trigger")).toHaveAccessibleName(vi ? "Giỏ hàng (1)" : "Cart (1)");
       const order = "9b046c47-d238-456c-b8bc-bb92fbadd425";
       await page.route("**/api/chat", (route) => route.fulfill({ json: { status: "kept", eta: "2027-01-11" } }));
       await page.locator(".assistant summary").press("Enter");

@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import type { Cart } from "../src/api";
 
 const bike = "c72ab860-582c-44a0-a838-62ca74cc8fec";
 const order = "e0af9251-d199-4575-b2ca-59a20ae39ab2";
@@ -20,10 +21,22 @@ for (const colorScheme of ["light", "dark"] as const) {
       id:1, vi:"Van", en:"Valve", interface:"valve", position:null, dimension:null,
       options:[{sku:"PART", previews:[], available:true, result:"unknown"}], services:[],
     }]}));
-    await page.route("**/api/cart", r => r.fulfill({json:{checkout_id:order,revision:3}}));
+    const cart: Cart = {checkout_id:order,revision:3,usd_rate:null,lines:[],services:[]};
+    await page.route("**/api/cart", r => r.fulfill({json:cart}));
     await page.route("**/api/me/bikes/*/items", r => {
       expect(r.request().postDataJSON()).toEqual({checkout_id:order,revision:3,sku:"PART",loose:true});
-      return r.fulfill({status:201,json:{}});
+      cart.revision++;
+      cart.lines.push({bike_unit_id:bike,sku:"PART",product_slug:null,name_en:null,name_vi:null,options:{},quantity:1,unit_vnd:250000,unit_usd_minor:null,includes_bike:false,stock:[{store_id:1,available:2}]});
+      return r.fulfill({status:201,json:cart});
+    });
+    await page.route("**/api/cart/lines/PART?*", r => {
+      expect(r.request().method()).toBe("DELETE");
+      const params = new URL(r.request().url()).searchParams;
+      expect(params.get("checkout_id")).toBe(order);
+      expect(params.get("revision")).toBe("4");
+      cart.revision++;
+      cart.lines = [];
+      return r.fulfill({json:cart});
     });
     await page.goto("/me/bikes");
     await expect(page.getByText(vi ? "Chưa có xác nhận lắp đặt." : "Installation unconfirmed.")).toBeVisible();
@@ -31,10 +44,15 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(page.getByText(vi?/loại van/:/valve type/)).toBeVisible();
     await page.getByRole("button",{name:vi?/Thêm vào giỏ/:/Add loose/}).first().press("Enter");
     await expect(page.getByText(vi?/Đã thêm sản phẩm/:/Item added/)).toBeVisible();
+    await expect(page.locator(".cart-trigger")).toHaveAccessibleName(vi ? "Giỏ hàng (1)" : "Cart (1)");
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
     await page.getByRole("link",{name:vi?"Phiếu bàn giao":"Handover Card"}).press("Enter");
     await expect(page.getByRole("heading",{name:"City"})).toBeVisible();
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+    await page.goto("/cart");
+    await expect(page.getByRole("button",{name:vi?/Tăng số lượng: PART/:/Increase quantity: PART/})).toBeDisabled();
+    await page.getByRole("button",{name:vi?/Xóa: PART/:/Remove: PART/}).click();
+    await expect(page.locator(".cart-trigger")).toHaveAccessibleName(vi ? "Giỏ hàng (0)" : "Cart (0)");
   });
 }
 

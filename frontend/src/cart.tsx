@@ -146,9 +146,9 @@ function CartContents({ locale, currency, onNavigate }: Display & { onNavigate?:
           <p>{price === null ? (line.unit_vnd === null ? text.priceUnknown : text.currencyUnknown) : `${formatPrice(price, locale, currency)} · ${text.perUnit}`}</p>
           <small>{available < line.quantity ? text.noStock : text.stock(available)}</small>
           <div className="toolbar">
-            <Button variant="outline" disabled={busy || line.quantity <= 1} aria-label={`${text.decrease}: ${name}`} onClick={() => setQuantity(line.quantity - 1)}>−</Button>
+            <Button variant="outline" disabled={busy || !!line.bike_unit_id || line.quantity <= 1} aria-label={`${text.decrease}: ${name}`} onClick={() => setQuantity(line.quantity - 1)}>−</Button>
             <span><span className="sr-only">{text.quantity}: </span>{line.quantity}</span>
-            <Button variant="outline" disabled={busy || line.quantity >= available || line.unit_vnd === null} aria-label={`${text.increase}: ${name}`} onClick={() => setQuantity(line.quantity + 1)}>+</Button>
+            <Button variant="outline" disabled={busy || !!line.bike_unit_id || line.quantity >= available || line.unit_vnd === null} aria-label={`${text.increase}: ${name}`} onClick={() => setQuantity(line.quantity + 1)}>+</Button>
             <Button variant="ghost" disabled={busy} aria-label={`${text.remove}: ${name}`} onClick={() => setQuantity(0)}>{text.remove}</Button>
           </div>
         </li>;

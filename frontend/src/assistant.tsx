@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link, useLocation } from "react-router";
 import { formatPrice, type Locale } from "./api";
 import { BirdMark } from "./bird-mark";
+import { useCart } from "./cart";
 import { Button } from "./components/ui/button";
 import { Checkbox } from "./components/ui/checkbox";
 import { Input } from "./components/ui/input";
@@ -32,6 +33,7 @@ async function send<T>(body: object, path = "/api/chat"): Promise<T> {
 }
 
 export function Assistant({ locale }: { locale: Locale }) {
+  const { invalidate } = useCart();
   const { state } = useLocation();
   const threadId = typeof state?.threadId === "string" ? state.threadId : undefined;
   const vi = locale === "vi";
@@ -149,6 +151,7 @@ export function Assistant({ locale }: { locale: Locale }) {
               <small>{vi ? "Xác nhận trước " : "Confirm before "}{new Date(review.expires_at).toLocaleTimeString(locale)}</small>
               <Button disabled={busy} onClick={() => void run(async () => {
                 await send({ confirmed: true }, "/api/chat/proposals/" + review.id + "/confirm");
+                invalidate();
                 setAdded(bike.sku);
                 setProposal(undefined);
               })}>{vi ? "Xác nhận thêm vào giỏ" : "Confirm add to cart"}</Button>

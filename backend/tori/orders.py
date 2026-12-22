@@ -443,6 +443,7 @@ def start_order(
     offered = QuoteView.model_validate(quote.snapshot["quote"])
     if any(item.variant_id is None for item in offered.allocations):
         raise conflict("quote_changed", revision=cart.revision)
+    validate_targets(db, checkout, cart)
     routes = delivery_routes(db, terms.delivery_locality)
     bands = shipping_bands(db, terms.delivery_locality)
     discounts = load_discounts(db, terms.discount_codes)
@@ -472,7 +473,6 @@ def start_order(
         {day_key(service.store_id, service.starts_at) for service in offered.services},
     )
     current = cart_view(db, cart, locked_stock=inventory)
-    validate_targets(db, checkout, current)
     now = current.server_time
     if now >= quote.expires_at:
         raise conflict("quote_expired", revision=cart.revision)

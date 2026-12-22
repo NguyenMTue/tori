@@ -5824,8 +5824,10 @@ def test_handover_ownership_and_scope(
     )
 
 
+@pytest.mark.parametrize("expires_while_locked", [False, True])
 def test_handover_records_later_purchased_part(
     checkout_data: tuple[TestClient, str, list[int]],
+    expires_while_locked: bool,
 ) -> None:
     buyer, sku, stores = checkout_data
     bike_order = create_paid_split_delivery(buyer, sku, stores)
@@ -5885,17 +5887,72 @@ def test_handover_records_later_purchased_part(
         },
     )
     assert quote.status_code == 201, quote.text
+    pay = {
+        "checkout_id": cart["checkout_id"],
+        "revision": cart["revision"],
+        "quote_id": quote.json()["quote_id"],
+        "name": "Buyer",
+        "email": f"later-{sku}@example.test",
+        "phone": "000123",
+    }
+    if expires_while_locked:
+        engine = database_engine()
+        with Session(engine) as db, db.begin():
+            saved = db.get(Quote, UUID(pay["quote_id"]))
+            assert saved is not None
+            deadline = database_time(db) + timedelta(seconds=3)
+            saved.expires_at = deadline
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            with Session(engine) as blocker, blocker.begin():
+                blocker.get(Order, bike_order, with_for_update=True)
+                lock_pid = blocker.scalar(select(func.pg_backend_pid()))
+                attempt = pool.submit(
+                    buyer.post,
+                    "/api/orders",
+                    headers={**headers, "Idempotency-Key": "later-part"},
+                    json=pay,
+                )
+                while database_time(blocker) < deadline:
+                    blocker.execute(text("SELECT pg_stat_clear_snapshot()"))
+                    if blocker.scalar(
+                        text(
+                            "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE :pid = ANY(pg_blocking_pids(pid)))"
+                        ),
+                        {"pid": lock_pid},
+                    ):
+                        break
+                    blocker.execute(text("SELECT pg_sleep(0.01)"))
+                else:
+                    pytest.fail("Payment did not reach the locked bike before expiry")
+                blocker.execute(
+                    text(
+                        "SELECT pg_sleep(greatest(0, extract(epoch FROM :deadline - clock_timestamp())) + 0.02)"
+                    ),
+                    {"deadline": deadline},
+                )
+            expired = attempt.result(timeout=5)
+        assert expired.status_code == 409, expired.text
+        assert expired.json()["detail"]["code"] == "quote_expired"
+        with Session(engine) as db:
+            assert (
+                db.scalar(
+                    select(Order.id).where(
+                        Order.checkout_id == UUID(cart["checkout_id"])
+                    )
+                )
+                is None
+            )
+            assert (
+                db.scalar(
+                    select(Inventory.held).join(Variant).where(Variant.sku == part)
+                )
+                == 0
+            )
+        return
     paid = buyer.post(
         "/api/orders",
         headers={**headers, "Idempotency-Key": "later-part"},
-        json={
-            "checkout_id": cart["checkout_id"],
-            "revision": cart["revision"],
-            "quote_id": quote.json()["quote_id"],
-            "name": "Buyer",
-            "email": f"later-{sku}@example.test",
-            "phone": "000123",
-        },
+        json=pay,
     )
     assert paid.status_code == 201, paid.text
     part_order = UUID(paid.json()["order_id"])

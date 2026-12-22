@@ -698,8 +698,8 @@ def project_checkout(
         raise HTTPException(404, detail={"code": "checkout_not_found"})
     cart = locked_cart(db, checkout)
     check_revision(cart, data.revision)
+    validate_targets(db, checkout, cart)
     snapshot = cart_view(db, cart)
-    validate_targets(db, checkout, snapshot)
     now = snapshot.server_time
     rate = quote_rate(db, data.locale, now)
     services = service_offers(db, snapshot, data, rate)
@@ -1183,12 +1183,19 @@ def positive_lines(allocations: list[Allocation]) -> dict[tuple[str, int], int]:
     return grouped
 
 
-def validate_targets(db: Database, checkout: Checkout, cart: CartView) -> None:
+def validate_targets(db: Database, checkout: Checkout, cart: Cart) -> None:
     from tori.handover import owned_bike
 
-    for target in sorted(
-        {line.bike_unit_id for line in cart.lines if line.bike_unit_id}
-    ):
+    targets = db.scalars(
+        select(CartLine.bike_unit_id)
+        .where(
+            CartLine.checkout_id == cart.checkout_id, CartLine.bike_unit_id.is_not(None)
+        )
+        .distinct()
+        .order_by(CartLine.bike_unit_id)
+    )
+    for target in targets:
+        assert target is not None
         if not checkout.user_id:
             raise conflict("bike_unavailable")
         owned_bike(db, checkout.user_id, target)
