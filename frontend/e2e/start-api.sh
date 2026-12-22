@@ -16,7 +16,7 @@ trap 'exit 0' INT TERM
 
 if [[ -z "${TORI_E2E_DATABASE_URL:-}" ]]; then
   container=$(docker run --rm --detach --publish 127.0.0.1::5432 \
-    --env POSTGRES_HOST_AUTH_METHOD=trust --env POSTGRES_DB=tori postgres:18.4)
+    --env POSTGRES_HOST_AUTH_METHOD=trust --env POSTGRES_DB=tori postgres:18.7)
   for attempt in {1..30}; do
     if docker exec "$container" pg_isready -q -h 127.0.0.1 -U postgres -d tori; then
       break
