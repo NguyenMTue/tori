@@ -39,6 +39,9 @@ dummy_hash = passwords.hash(secrets.token_urlsafe())
 session_cookie = "__Host-tori"
 social_signup_cookie = "__Host-tori-social-signup"
 session_lifetime = timedelta(days=7)
+# Per minute. A class shares one address, so an address may try many accounts.
+account_attempts = 12
+address_attempts = 120
 LoginErrorCode = (
     ProviderErrorCode
     | Literal[
@@ -85,14 +88,9 @@ def require_origin(request: Request) -> None:
         raise HTTPException(403, "Origin rejected")
 
 
-def rate_limit(db: Session, request: Request, *, assessment: bool = False) -> None:
-    client = request.client.host if request.client else "unknown"
-    if assessment:
-        client = f"assessment:{client}"
-    window = datetime.now(UTC).replace(second=0, microsecond=0)
-    db.execute(delete(LoginLimit).where(LoginLimit.window_start < window))
-    query = insert(LoginLimit).values(client=client, window_start=window, attempts=1)
-    attempts = db.scalar(
+def count_attempt(db: Session, key: str, window: datetime) -> int:
+    query = insert(LoginLimit).values(client=key, window_start=window, attempts=1)
+    return db.scalars(
         query.on_conflict_do_update(
             index_elements=[LoginLimit.client],
             set_={
@@ -102,9 +100,37 @@ def rate_limit(db: Session, request: Request, *, assessment: bool = False) -> No
                 ),
             },
         ).returning(LoginLimit.attempts)
+    ).one()
+
+
+def rate_limit(
+    db: Session,
+    request: Request,
+    *,
+    account: str | None = None,
+    assessment: bool = False,
+) -> None:
+    client = request.client.host if request.client else "unknown"
+    if assessment:
+        client = f"assessment:{client}"
+    window = datetime.now(UTC).replace(second=0, microsecond=0)
+    allowed = True
+    if account is not None:
+        digest = token_hash(account.strip().lower()).hex()
+        allowed = count_attempt(db, f"{client}:{digest}", window) <= account_attempts
+    # Repeats on a blocked account do not use up the shared address.
+    if allowed:
+        limit = account_attempts if assessment else address_attempts
+        allowed = count_attempt(db, client, window) <= limit
+    # Never wait here for rows of other requests: that could deadlock with them.
+    expired = (
+        select(LoginLimit.client)
+        .where(LoginLimit.window_start < window)
+        .with_for_update(skip_locked=True)
     )
+    db.execute(delete(LoginLimit).where(LoginLimit.client.in_(expired)))
     db.commit()
-    if attempts is None or attempts > 12:
+    if not allowed:
         message = (
             "Too many assessment requests"
             if assessment
@@ -157,7 +183,7 @@ def issue_session(db: Session, req: Request, res: Response, user: User) -> Profi
 
 @router.post("/auth/login", dependencies=[Depends(require_origin)])
 def login(data: Credentials, req: Request, res: Response, db: Database) -> Profile:
-    rate_limit(db, req)
+    rate_limit(db, req, account=data.email)
     email = data.email.strip().lower()
     user = db.scalar(
         select(User).where(func.lower(User.email) == email).with_for_update()

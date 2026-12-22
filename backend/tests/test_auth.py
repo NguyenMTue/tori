@@ -6,15 +6,16 @@ from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
+from httpx import Response
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from tori.account_mail import mail_kind
-from tori.auth import login_provider, passwords
+from tori.auth import address_attempts, login_provider, passwords
 from tori.db import database_engine
 from tori.login_providers import ProviderError, VerifiedIdentity
 from tori.main import app
-from tori.models import MailProof, OutboxJob, User
+from tori.models import LoginLimit, MailProof, OutboxJob, User
 
 pytestmark = pytest.mark.skipif(
     "TORI_TEST_DATABASE_URL" not in os.environ,
@@ -87,30 +88,50 @@ def test_password_login_rotation_logout_and_origin(
     assert client.get("/api/me").status_code == 401
 
 
-def test_password_login_rate_limit(
+class FixedClock(datetime):
+    @classmethod
+    def now(cls, tz: tzinfo | None = None) -> Self:
+        return cls(2026, 1, 1, tzinfo=tz)
+
+
+def sign_in(client: TestClient, email: str, password: str) -> Response:
+    response: Response = client.post(
+        "/api/auth/login",
+        json={"email": email, "password": password},
+        headers={"Origin": origin},
+    )
+    return response
+
+
+def test_guessing_one_account_is_blocked_without_blocking_its_neighbours(
     account: tuple[str, TestClient], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    class FixedClock(datetime):
-        @classmethod
-        def now(cls, tz: tzinfo | None = None) -> Self:
-            return cls(2026, 1, 1, tzinfo=tz)
-
     monkeypatch.setattr("tori.auth.datetime", FixedClock)
     email, client = account
-    headers = {"Origin": origin}
-    invalid = {"email": email, "password": "wrong"}
-    for _ in range(12):
-        assert (
-            client.post("/api/auth/login", json=invalid, headers=headers).status_code
-            == 401
-        )
-    response = client.post(
-        "/api/auth/login",
-        json={**invalid, "password": "test-password"},
-        headers=headers,
-    )
-    assert response.status_code == 429
-    assert response.headers["retry-after"] == "60"
+    for spelling in [email, f" {email.upper()} "] * 6:
+        assert sign_in(client, spelling, "wrong").status_code == 401
+    for _ in range(address_attempts):
+        response = sign_in(client, email, "test-password")
+        assert response.status_code == 429
+        assert response.headers["retry-after"] == "60"
+    assert sign_in(client, f"other-{email}", "wrong").status_code == 401
+
+
+def test_class_behind_one_address_signs_in_within_a_higher_ceiling(
+    account: tuple[str, TestClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("tori.auth.datetime", FixedClock)
+    email, client = account
+    address = email.partition("@")[0]
+    for student in range(20):
+        assert sign_in(client, f"{student}-{email}", "wrong").status_code == 401
+    assert sign_in(client, email, "test-password").status_code == 200
+    with Session(database_engine()) as db, db.begin():
+        counted = db.get_one(LoginLimit, address)
+        assert counted.attempts == 21
+        counted.attempts = address_attempts - 1
+    assert sign_in(client, f"last-{email}", "wrong").status_code == 401
+    assert sign_in(client, email, "test-password").status_code == 429
 
 
 def test_role_changes_revoke_existing_sessions(account: tuple[str, TestClient]) -> None:

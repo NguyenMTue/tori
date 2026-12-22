@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 
 from tori.account_mail import FakeMailtrap, MailMessage, deliver_mail, mail_kind
 from tori.auth import (
+    address_attempts,
     login_provider,
     passwords,
     session_cookie,
@@ -201,7 +202,7 @@ def test_confirmation_rate_limit_does_not_consume_proof(
     with TestClient(
         app, base_url=origin, client=(f"{flow.key}-limited", 5000)
     ) as limited:
-        for _ in range(12):
+        for _ in range(address_attempts):
             assert confirm(limited, "a" * 43) == (400, False)
         assert confirm(limited, token) == (429, False)
     flow.assert_unregistered("facebook")
