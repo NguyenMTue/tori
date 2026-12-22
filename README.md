@@ -2,7 +2,7 @@
 
 Tori is a bilingual bicycle shop built with FastAPI, PostgreSQL and React.
 
-Use Python 3.12, uv, Node.js 24, pnpm 11 and Docker Compose.
+Use Python 3.12, uv, Node.js 24, pnpm 12 and Docker Compose.
 
 ```sh
 cp .env.example .env
