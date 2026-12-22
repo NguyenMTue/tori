@@ -2,13 +2,12 @@ import { useEffect, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
 
 import { formatPrice, getGear, getGearDetail } from "./api";
-import type { Currency, GearCard, GearDetail, GearKind, Locale } from "./api";
-import { Button } from "./components/ui/button";
+import type { Display, GearCard, GearDetail, GearKind } from "./api";
 import { Input } from "./components/ui/input";
 import { NativeSelect, NativeSelectOption } from "./components/ui/native-select";
-import { cataloguePhotos, CataloguePhotoNotice, Poster, Viewer } from "./media";
+import { finishPhotos, Poster, Viewer } from "./media";
+import { firstVariant, ProductFacts, ProductStage } from "./product-stage";
 import { gearEntries } from "./shop-menu";
-import { AddToCart } from "./cart";
 import { RateCredit } from "./rate-credit";
 
 const sections = {
@@ -29,8 +28,6 @@ const copy = {
   vi: { loading: "Đang tải…", error: "Không thể tải sản phẩm. Chưa xác nhận được tồn kho.", missing: "Không tìm thấy sản phẩm.", empty: "Không có sản phẩm phù hợp.", all: "Tất cả", kind: "Loại sản phẩm", filter: "Chỉ hiện hàng có sẵn", soldOut: "Hết hàng", stock: (count: number) => `Còn ${count} sản phẩm`, variants: "Phiên bản", noVariants: "Chưa có phiên bản để chọn.", from: "Từ", priceUnknown: "Giá chưa xác minh", usdUnknown: "Chưa có giá USD." },
   en: { loading: "Loading…", error: "Could not load products. Stock is unconfirmed.", missing: "Product not found.", empty: "No matching products.", all: "All", kind: "Product type", filter: "In stock only", soldOut: "Out of stock", stock: (count: number) => `${count} in stock`, variants: "Options", noVariants: "No options available.", from: "From", priceUnknown: "Price unverified", usdUnknown: "USD pricing is unavailable." },
 };
-
-type Display = { locale: Locale; currency: Currency };
 
 function price(vnd: number | null, usd: number | null, { locale, currency }: Display) {
   const amount = currency === "VND" ? vnd : usd;
@@ -125,33 +122,15 @@ export function GearPage({ locale, currency }: Display) {
   if (product === "missing" || product.kind === "bike") return <h1>{text.missing}</h1>;
 
   const variant = (selection?.slug === slug && product.variants.find((item) => item.sku === selection.sku))
-    || product.variants.find((item) => item.purchasable) || product.variants[0];
-  const media = variant?.media ?? cataloguePhotos(product, variant?.finish);
+    || firstVariant(product);
+  const { media, shown } = variant?.media ? { media: variant.media } : finishPhotos(product, variant?.finish);
   const [path, name] = product.kind === "part" || product.kind === "tool" ? gearEntries[1] : gearEntries[0];
   return <>
-    <Link className="back-link" to={`/${path}`}>← {name[locale]}</Link>
-    <article className="detail">
-      <Viewer key={media?.id ?? variant?.sku ?? slug} media={media} name={product.name} locale={locale} gear />
-      <div className="buy-panel">
-        <div className="eyebrow">{names[product.kind][locale]}</div>
-        <h1>{product.name}</h1>
-        <p>{product.description}</p>
-        {media && !variant?.media && variant?.finish && <CataloguePhotoNotice locale={locale} />}
-        {variant ? <>
-          <p className="price">{price(variant.price_vnd, variant.price_usd_minor, { locale, currency })}</p>
-          {currency === "USD" && <RateCredit locale={locale} rate={product.usd_rate} />}
-          {product.variants.length > 1 && <fieldset className="variants">
-            <legend>{text.variants}</legend>
-            <div className="toolbar">{product.variants.map((choice) => <Button key={choice.sku} variant="outline" aria-pressed={choice.sku === variant.sku}
-              onClick={() => setSelection({ slug, sku: choice.sku })}>
-              {Object.values(choice.options).join(" · ") || choice.sku}
-            </Button>)}</div>
-          </fieldset>}
-          {product.variants.length === 1 && !!Object.keys(variant.options).length && <p>{Object.values(variant.options).join(" · ")}</p>}
-          <p role="status">{variant.available > 0 ? text.stock(variant.available) : text.soldOut}</p>
-          {variant.purchasable && <AddToCart key={variant.sku} sku={variant.sku} locale={locale} loose />}
-        </> : <p role="status">{text.noVariants}</p>}
-      </div>
+    <article className="product">
+      <ProductStage product={product} variant={variant} choose={(sku) => setSelection({ slug, sku })} shown={shown} gear locale={locale} currency={currency}
+        back={<Link className="back-link" to={`/${path}?kind=${product.kind}`}>← {names[product.kind][locale]}<span className="sr-only">, {name[locale]}</span></Link>}
+        photos={(stand) => <Viewer key={media?.id ?? media?.poster_path ?? slug} media={media} name={product.name} locale={locale} gear stand={stand} />} />
+      <ProductFacts product={product} gear locale={locale} />
     </article>
   </>;
 }

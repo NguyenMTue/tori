@@ -81,6 +81,8 @@ test("switches language in place and fits 360 px", async ({ page }) => {
   await page.getByRole("combobox", { name: "Ngôn ngữ" }).selectOption({ label: "English · USD" });
   await expect(page.getByRole("heading", { level: 1, name: "Their first real bike." })).toBeVisible();
   await expect(kinds(page).getByRole("button", { name: "Kids" })).toHaveAttribute("aria-current", "true");
+  // The photo's link carries this name too until the English catalogue has loaded.
+  await expect(page.getByRole("link", { name: "All kids’ bikes" })).toHaveCount(1);
   await expect(page.getByRole("link", { name: "All kids’ bikes" })).toBeVisible();
   expect(await fits(page)).toBe(true);
 });

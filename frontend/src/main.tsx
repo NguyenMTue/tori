@@ -5,8 +5,10 @@ import { BrowserRouter, Link, NavLink, Route, Routes, useLocation, useMatch, use
 
 import { formatPrice, getBike, getBikes } from "./api";
 import type { BikeCard, BikeDetail, Currency, Locale } from "./api";
+import { specValue } from "./bike-facts";
 import { RateCredit } from "./rate-credit";
-import { cataloguePhotos, CataloguePhotoNotice, Poster } from "./media";
+import { cataloguePhotos, finishPhotos, Poster } from "./media";
+import { firstVariant, ProductFacts, ProductStage } from "./product-stage";
 import { FitFinder } from "./fit";
 import { Admin } from "./admin";
 import { Account } from "./account";
@@ -20,7 +22,7 @@ import { SiteFooter } from "./site-footer";
 import { Workshop, WorkshopBooking } from "./workshop";
 import { ShopMenu, entries, gearEntries } from "./shop-menu";
 import { GearCatalogue, GearPage } from "./gear";
-import { AddToCart, CartPage, CartProvider, CartTray } from "./cart";
+import { CartPage, CartProvider, CartTray } from "./cart";
 import { CheckoutPage } from "./checkout";
 import { cardConfirmation } from "./card-confirmation";
 import { CustomerOrder } from "./customer-order";
@@ -177,46 +179,20 @@ function BikePage({ locale, currency }: Display) {
   const [sku, setSku] = useState("");
   if (result.status !== "ready") return <p role="status">{copy[result.status]}</p>;
   const bike = result.data;
-  const variant = bike.variants.find((item) => item.sku === sku) ?? bike.variants.find((item) => item.available > 0) ?? bike.variants[0];
-  const media = variant?.media ?? cataloguePhotos(bike, variant?.finish);
+  const variant = bike.variants.find((item) => item.sku === sku) ?? firstVariant(bike);
+  const { media, shown } = variant?.media ? { media: variant.media } : finishPhotos(bike, variant?.finish);
   return <>
-    <Link className="back-link" to="/bikes">← {copy.bikes}</Link>
-    <article className="detail">
-      <PartViewer key={`${variant?.sku ?? bike.slug}:${media?.id ?? "photos"}`} path={variant ? `/products/${encodeURIComponent(bike.slug)}/parts?sku=${encodeURIComponent(variant.sku)}` : null} media={media} name={bike.name} locale={locale} transitionName={transitionName(slug)} />
-      <div className="buy-panel">
-        <div className="eyebrow">{categoryName(bike.category, locale)}{bike.demo && ` · ${copy.demo}`}</div>
-        <h1>{bike.name}</h1>
-        <p>{bike.description}</p>
-        {media && !variant?.media && variant?.finish && <CataloguePhotoNotice locale={locale} />}
-        {variant && <>
-          <p className="price">{shopPrice(variant.price_vnd, variant.price_usd_minor, { locale, currency })}</p>
-          {currency === "USD" && <RateCredit locale={locale} rate={bike.usd_rate} />}
-          <fieldset className="variants">
-            <legend>{vi ? "Cỡ và màu" : "Size and finish"}</legend>
-            <div className="toolbar">{bike.variants.map((choice) => <Button variant="outline" key={choice.sku}
-              aria-pressed={variant.sku === choice.sku} onClick={() => setSku(choice.sku)}>
-              {[choice.size, choice.finish === "standard" ? null : choice.finish].filter(Boolean).join(" · ") || choice.sku}
-            </Button>)}</div>
-          </fieldset>
-          <p role="status">{copy.stock(variant.available)}</p>
-          {variant.purchasable && <AddToCart key={variant.sku} sku={variant.sku} locale={locale} />}
-          <Link to={`/stores?${new URLSearchParams({ sku: variant.sku })}`}>{vi ? "Xem tồn kho theo cửa hàng" : "Check stock by store"}</Link>
-        </>}
-        <FitPrompt locale={locale}>{vi ? "Bạn cần giúp chọn cỡ xe?" : "Need help choosing a size?"}</FitPrompt>
-      </div>
+    <article className="product">
+      <PartViewer path={variant ? `/products/${encodeURIComponent(bike.slug)}/parts?sku=${encodeURIComponent(variant.sku)}` : null} media={media} name={bike.name} locale={locale} transitionName={transitionName(slug)}
+        stage={(viewer) => <>
+          <ProductStage product={bike} variant={variant} choose={setSku} shown={shown} locale={locale} currency={currency} photos={viewer}
+            back={<Link className="back-link" to={`/bikes?category=${encodeURIComponent(bike.category)}`}>← {categoryName(bike.category, locale)}{bike.demo && ` · ${copy.demo}`}</Link>}
+            extra={<Link className="link" to={`/compare?bike=${encodeURIComponent(bike.slug)}`}>{vi ? "So với xe khác" : "Compare with another"}</Link>} />
+          <ProductFacts product={bike} locale={locale} />
+        </>} />
     </article>
     <ProductReviews key={slug} slug={slug} locale={locale} />
   </>;
-}
-
-function specValue(value: unknown, locale: Locale): string | undefined {
-  if (typeof value === "string") return value.trim() || undefined;
-  if (typeof value === "number") return new Intl.NumberFormat(locale === "vi" ? "vi-VN" : "en-US").format(value);
-  if (typeof value === "boolean") return value ? (locale === "vi" ? "Có" : "Yes") : (locale === "vi" ? "Không" : "No");
-  if (Array.isArray(value) && value.length) {
-    const members = value.map((item) => specValue(item, locale));
-    if (members.every((item) => item !== undefined)) return members.join(", ");
-  }
 }
 
 function Comparison({ locale, currency }: Display) {

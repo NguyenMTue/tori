@@ -269,19 +269,9 @@ for (const theme of ["light", "dark"] as const) {
     await expect(page.getByRole("heading", { name: "Giant Defy Advanced 2", level: 1 })).toBeVisible();
     const poster = page.getByRole("img", { name: "Giant Defy Advanced 2" });
     await expect(poster).toBeVisible();
-    await expect(poster).toHaveAttribute("src", /^https:\/\//);
+    await expect(poster).toHaveAttribute("src", "/cutouts/giant-defy-advanced-2--abyss-black-chrome.webp");
     await expect.poll(() => poster.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
     await checkLayout("detail");
-    const mainView = page.getByRole("button", { name: "Góc chính" });
-    const sideView = page.getByRole("button", { name: "Góc 2" });
-    await mainView.focus();
-    await page.keyboard.press("ArrowRight");
-    await expect(sideView).toBeFocused();
-    await page.keyboard.press("Space");
-    await expect(sideView).toHaveAttribute("aria-pressed", "true");
-    await mainView.focus();
-    await page.keyboard.press("Space");
-    await expect(mainView).toHaveAttribute("aria-pressed", "true");
     const buy = page.getByRole("button", { name: "Thêm vào giỏ", exact: true });
     await buy.focus();
     await page.keyboard.press("Enter");
@@ -289,3 +279,68 @@ for (const theme of ["light", "dark"] as const) {
     await expect(page.getByRole("img", { name: "Giant Defy Advanced 2" })).toBeVisible();
   });
 }
+
+test("changes the photo of a bike with the keyboard", async ({ page }) => {
+  await page.goto("/bikes/trek-fx-2-gen-4");
+  const mainView = page.getByRole("button", { name: "Góc chính" });
+  const sideView = page.getByRole("button", { name: "Góc 2" });
+  await mainView.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(sideView).toBeFocused();
+  await page.keyboard.press("Space");
+  await expect(sideView).toHaveAttribute("aria-pressed", "true");
+  await mainView.focus();
+  await page.keyboard.press("Space");
+  await expect(mainView).toHaveAttribute("aria-pressed", "true");
+});
+
+test("keeps colour and size apart and marks a pair that is not made", async ({ page }) => {
+  await page.route("**/api/bikes/giant-defy-advanced-2?*", async (route) => {
+    const response = await route.fetch();
+    const bike = await response.json();
+    await route.fulfill({ response, json: { ...bike, variants: bike.variants
+      .filter(({ options }: { options: Record<string, string> }) => !(options.finish === "Spruce" && options.size === "XL"))
+      .map((variant: { options: Record<string, string> }) => variant.options.finish === "Spruce" && variant.options.size === "L" ? { ...variant, available: 0, purchasable: false } : variant) } });
+  });
+  await page.goto("/bikes/giant-defy-advanced-2");
+  const sizes = page.getByRole("group", { name: "Cỡ", exact: true });
+  await expect(sizes.getByRole("radio")).toHaveCount(6);
+  await sizes.getByRole("radio", { name: "XL", exact: true }).check();
+  // The other colour has no XL: the choice moves to a size that exists, and says so.
+  await page.getByRole("radio", { name: "Spruce" }).check();
+  await expect(page.getByRole("img", { name: "Giant Defy Advanced 2" })).toHaveAttribute("src", "/cutouts/giant-defy-advanced-2.webp");
+  await expect(page.getByText(/Spruce không có cỡ XL\. Đang chọn/)).toBeVisible();
+  await expect(sizes.getByRole("radio", { name: "XL, không có" })).toBeDisabled();
+  await sizes.getByRole("radio", { name: "L, tạm hết" }).check();
+  await expect(page.getByRole("status")).toHaveText("Hết hàng");
+  await expect(page.getByRole("button", { name: "Thêm vào giỏ", exact: true })).toHaveCount(0);
+});
+
+test("says when the photo shows another colour", async ({ page }) => {
+  await page.goto("/bikes/brompton-g-line-8-speed");
+  await expect(page.getByRole("radio", { name: "Brompton Blue" })).toBeChecked();
+  await expect(page.getByText(/Chưa có ảnh màu/)).toHaveCount(0);
+  await page.getByRole("radio", { name: "Forest Green" }).check();
+  await expect(page.getByText("Ảnh đang hiện màu Brompton Blue. Chưa có ảnh màu Forest Green.")).toBeVisible();
+});
+
+test("leaves out a photo that does not load", async ({ page }) => {
+  await page.route("**/*", (route) => /40815-a/.test(route.request().url()) ? route.abort() : route.fallback());
+  await page.goto("/bikes/trek-fx-2-gen-4");
+  await expect(page.getByRole("img", { name: "Trek FX 2 Gen 4" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Góc 2" })).toHaveCount(0);
+});
+
+test("shows price, stock, terms and a whole buy button in the first view", async ({ page }) => {
+  for (const [slug, price] of [["giant-defy-advanced-2", /^≈ 86\.526\.000\s*₫$/], ["brompton-g-line-8-speed", /^≈ 93\.284\.731\s*₫$/], ["trek-fx-2-gen-4", /^19\.900\.000\s*₫$/]] as const) {
+    await page.goto(`/bikes/${slug}`);
+    await expect(page.getByText(price)).toBeVisible();
+    await expect(page.getByText(/Hà Nội còn \d/)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Thêm vào giỏ", exact: true })).toBeInViewport({ ratio: 1 });
+  }
+  await expect(page.getByText(/trả hàng trong 7 ngày sau ngày nhận/)).toBeVisible();
+  await expect(page.locator("article a[href='/support']")).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Bên trong chiếc xe." })).toBeVisible();
+  await expect(page.getByText("Phanh", { exact: true })).toBeVisible();
+  await expect(page.getByText("Phụ tùng và dịch vụ")).toHaveCount(0);
+});

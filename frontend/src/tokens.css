@@ -131,6 +131,9 @@ body {
 }
 
 #root { display: flex; flex-direction: column; min-height: 100dvh; }
+/* On a page that opens with the wheel, the sky runs up behind the header. */
+#root:has(.product-top) { background: linear-gradient(var(--sky) 12rem, transparent 0); }
+#root:has(.product-top) .site-header { --bird-eye: var(--sky); }
 main { width: 100%; max-width: var(--page); margin-inline: auto; flex: 1; }
 
 nav, .settings, label {
@@ -294,7 +297,7 @@ button:disabled { cursor: default; scale: none; box-shadow: none; color: var(--m
 button[data-slot="button"][data-variant="default"]:disabled { color: var(--muted); background: var(--panel); border-color: var(--border); }
 button[aria-pressed="true"] { background: var(--chosen); color: var(--on-chosen); border-color: var(--chosen); }
 .button-line { background: transparent; color: inherit; border-color: currentColor; min-height: 3.25rem; padding: .7rem 1.6rem; }
-.on-wheel { background: var(--wheel); color: var(--on-wheel); }
+.on-wheel { background: var(--wheel); color: var(--on-wheel); --primary: var(--rim); --primary-foreground: var(--on-rim); }
 .on-wheel .inverse { background: var(--rim); color: var(--on-rim); border-color: var(--rim); }
 /* The small wheel inside a main button. It turns once when the button is pointed at. */
 .dot { width: .95rem; height: .95rem; flex: none; border: 2px solid; border-radius: 50%; background: linear-gradient(currentColor, currentColor) 50% / 1.5px 100% no-repeat, linear-gradient(currentColor, currentColor) 50% / 100% 1.5px no-repeat; transition: rotate var(--turn) var(--roll); }
