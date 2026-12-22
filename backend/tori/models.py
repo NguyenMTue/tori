@@ -842,6 +842,7 @@ class Payment(Base):
     last_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     refund_generation: Mapped[int] = mapped_column(server_default="0")
     refund_lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    review_reason: Mapped[str | None] = mapped_column(Text)
 
 
 class EventInbox(Base):
@@ -885,6 +886,10 @@ class Refund(Base):
     amount_minor: Mapped[int] = mapped_column(BigInteger)
     includes_delivery_fee: Mapped[bool] = mapped_column(server_default=text("false"))
     status: Mapped[str] = mapped_column(Text, server_default="due")
+    review_reason: Mapped[str | None] = mapped_column(Text)
+    next_attempt_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.clock_timestamp()
+    )
 
 
 class RefundUnit(Base):

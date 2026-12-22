@@ -1,5 +1,6 @@
 import hashlib
 import logging
+import os
 from collections import Counter
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
@@ -70,7 +71,7 @@ from tori.models import (
     WorkshopDay,
 )
 from tori.rates import database_time, local_time
-from tori.stripe_request import session_request
+from tori.stripe_request import session_request, stripe_ready
 from tori.workshop import (
     day_key,
     earliest_pickup,
@@ -547,6 +548,12 @@ def start_order(
     ):
         raise conflict("slot_unavailable", revision=cart.revision)
 
+    if (
+        data.payment_method is None
+        and latest.total_minor > 0
+        and not stripe_ready(os.environ.get("STRIPE_SECRET_KEY", ""))
+    ):
+        raise HTTPException(503, detail={"code": "payment_unavailable"})
     deadline = min([now + hold_duration, *(service.starts_at for service in services)])
     if data.payment_method == "cash_pickup":
         assert slot is not None
@@ -669,7 +676,7 @@ def start_order(
                 order_id=order.id,
                 payload={
                     "idempotency_key": f"tori-session:{order.id}",
-                    "request": session_request(order.id, offered, labels),
+                    "request": session_request(order.id, offered, labels, data.email),
                 },
             )
         )
@@ -910,6 +917,10 @@ def expire_due(
             if cash_only
             else or_(Order.state == "pending", cash_candidate),
             Order.deadline <= func.clock_timestamp(),
+            # The provider outcome is unknown under review, so keep the stock held.
+            Order.id.not_in(
+                select(Payment.order_id).where(Payment.review_reason.is_not(None))
+            ),
         )
         if checkout_id is not None:
             cart_variants = select(CartLine.variant_id).where(
@@ -974,6 +985,9 @@ def expire_due(
 def expire_order(db: Session, order_id: UUID) -> bool:
     order = locked_order(db, order_id)
     if order is not None and order.state == "pending":
+        payment = db.get(Payment, order.id)
+        if payment is not None and payment.review_reason is not None:
+            return False
         locked = lock_reservations(db, order)
         if database_time(db) >= order.deadline:
             release(db, order, locked)
@@ -1058,6 +1072,7 @@ def close_without_capture(
         order.state = "closed"
         if payment is not None:
             payment.state = "closed"
+            payment.review_reason = None
 
 
 def decide_capture(
