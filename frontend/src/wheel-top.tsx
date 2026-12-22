@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import { bikeCutout, cutouts } from "./cutouts";
 import { useBox } from "./home";
@@ -12,6 +12,7 @@ export type WheelItem = { key: string; cutout: string; label?: string; pressed?:
 export function WheelTop({ items, label, children }: { items: WheelItem[]; label?: string; children: ReactNode }) {
   const top = useRef<HTMLElement>(null);
   const { width } = useBox(top);
+  const [focused, setFocused] = useState<string>();
   const phone = width <= 760;
   const buttons = items.some(({ choose }) => choose);
   const shown = items.filter(({ cutout }) => cutouts[cutout]);
@@ -24,9 +25,9 @@ export function WheelTop({ items, label, children }: { items: WheelItem[]; label
   const crest = Math.max(phone ? 118 : 150, Math.min(size, phone ? 190 : 300) * .68 + 14);
   const degrees = (length: number) => length / (radius + size * .25) * 180 / Math.PI;
   const angles = places.map((place, index) => degrees(size * 1.04 * (places.slice(0, index).reduce((sum, each) => sum + each, 0) + place / 2 - total / 2)));
-  // Too many for the screen: the wheel turns the chosen one to the top.
+  // Too many for the screen: the wheel turns the chosen one to the top, or the one the keyboard is on.
   const wide = total * size > width;
-  const turn = wide ? -(angles[shown.findIndex(({ pressed }) => pressed)] ?? angles[Math.floor(shown.length / 2)] ?? 0) : 0;
+  const turn = wide ? -(angles[shown.findIndex(({ key }) => key === focused)] ?? angles[shown.findIndex(({ pressed }) => pressed)] ?? angles[Math.floor(shown.length / 2)] ?? 0) : 0;
   const tyre = useRoll(turn);
 
   function stand(cutout: string): CSSProperties {
@@ -45,7 +46,8 @@ export function WheelTop({ items, label, children }: { items: WheelItem[]; label
         const style = stand(cutout);
         const photo = <img src={`/cutouts/${cutout}${bikeCutout(cutout) ? "-600" : ""}.webp`} alt="" style={choose ? { ...style, bottom: Number(style.bottom) + band } : style} />;
         return <div key={key} style={{ transform: `rotate(${angles[index]}deg)`, transformOrigin: `50% ${crest + radius}px` }}>
-          {choose ? <button type="button" aria-pressed={pressed} onClick={choose} style={{ width: size, left: `calc(50% - ${size / 2}px)`, bottom: -band, height: size * .62 + band }}>
+          {choose ? <button type="button" aria-pressed={pressed} onClick={choose}
+            onFocus={(event) => { if (event.currentTarget.matches(":focus-visible")) setFocused(key); }} onBlur={() => setFocused(undefined)} style={{ width: size, left: `calc(50% - ${size / 2}px)`, bottom: -band, height: size * .62 + band }}>
             {photo}<span>{name}</span>
           </button> : photo}
         </div>;

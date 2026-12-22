@@ -54,7 +54,7 @@ main:has(> .wheel-top) > :not(.wheel-top), .cart-page > :not(.wheel-top) {
 .cart-summary dd { margin: 0; text-align: right; }
 .cart-summary .cart-subtotal { color: var(--text); font-weight: 600; align-self: baseline; }
 .cart-summary dd.cart-subtotal { font: 800 clamp(1.25rem, 5.2vw, 1.6rem)/1.2 var(--display); letter-spacing: -.035em; font-variant-numeric: tabular-nums; }
-.cart-summary small { display: block; color: var(--muted); }
+.cart-summary small { display: block; color: var(--muted); font-size: var(--small); }
 .cart-checkout { padding-block: .4rem .8rem; }
 .cart-checkout a { width: 100%; }
 .cart-tray .cart-line { grid-template-columns: 4.5rem minmax(0, 1fr); }
@@ -82,9 +82,8 @@ main:has(> .list-filters) { min-height: 100svh; }
 .list-filters { display: grid; gap: .8rem; padding-block: 1.1rem .4rem; }
 .list-filters-wide { display: flex; flex-wrap: wrap; align-items: center; gap: .7rem 1.6rem; }
 .list-filters-phone { display: none; }
-.filter-sizes { order: 1; display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
+.filter-sizes { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
 .filter-sizes > span { margin-right: .4rem; font-weight: 600; }
-.filter-stores { order: 0; }
 .filter-sizes button { min-width: 2.75rem; padding-inline: .7rem; }
 .filter-price { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .9rem; min-width: 0; margin: 0; padding: 0; border: 0; }
 .filter-price legend { float: left; padding: 0; margin-right: .3rem; font-weight: 600; }
@@ -120,7 +119,6 @@ main:has(> .list-filters) { min-height: 100svh; }
   .list-filters-wide { display: none; }
   .list-filters-phone { display: block; }
   .list-filters-phone > button { width: 100%; }
-  .catalogue-filter-sheet .filter-sizes { order: 0; }
   .catalogue-filter-sheet .filter-price { display: grid; grid-template-columns: 1fr 1fr; }
   .catalogue-filter-sheet .filter-price legend { float: none; margin-bottom: .4rem; }
   .catalogue-filter-sheet .filter-price label { display: grid; gap: .25rem; }
@@ -175,4 +173,10 @@ main:has(> .fit-page) { max-width: none; padding: 0; background: var(--sky); }
 .fit-next { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: .8rem 1.4rem; margin-top: 1.2rem; }
 @media (max-width: 860px) {
   .fit-page { grid-template-columns: minmax(0, 1fr); padding-top: 1.2rem; }
+}
+
+/* Text links that stand alone are as tall as a finger on a phone. */
+@media (max-width: 760px) {
+  main :is(.link, .stock-link, .cart-line h2 a, .comparison thead a, .reviews a) { position: relative; }
+  main :is(.link, .stock-link, .cart-line h2 a, .comparison thead a, .reviews a)::after { content: ""; position: absolute; inset: 50% 0 auto; height: max(100%, 2.75rem); translate: 0 -50%; }
 }

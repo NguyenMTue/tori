@@ -74,6 +74,7 @@ main:has(> .product) > .reviews { width: calc(100% - 2 * var(--edge)); max-width
 .product-deal:last-child { padding-bottom: 1.8rem; }
 .product-deal p { margin: 0; }
 .size-hint { color: var(--on-wheel-soft); }
+.stock-link { display: inline-block; }
 .size-hint a, .product-deal .stock-link { color: var(--on-wheel); font-weight: 600; }
 .deal-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: .8rem clamp(1.5rem, 3.4vw, 3.5rem); }
 .deal-row .price { font-size: clamp(1.9rem, 2.9vw, 2.8rem); letter-spacing: -.045em; }

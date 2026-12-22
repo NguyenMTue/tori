@@ -54,7 +54,8 @@ export function firstVariant({ slug, variants }: BikeDetail): Variant | undefine
   return inStock.find(({ finish }) => finish && finishCutout(slug, finish)) ?? inStock[0] ?? variants[0];
 }
 
-const photoHeight = (width: number) => Math.min(400, Math.max(240, width * .62));
+// A low, wide screen gets a smaller photo, so that size and price stay above the pinned buy button.
+const photoHeight = (width: number) => Math.min(400, Math.max(240, Math.min(width * .62, innerHeight * .34)));
 
 type Slot = { starts_at: string; available: number };
 type Nearby = { stores: { name: string; count?: number; slot?: string }[]; lead?: number };
@@ -150,7 +151,7 @@ export function ProductStage({ product, variant, choose, gear = false, shown, ba
     const room = (narrow ? photoHeight(width) : Math.max(120, crest)) - 12;
     if (ground && rear && front) {
       const tall = cutout.h / cutout.w > .7;
-      const w = narrow ? Math.min(width * (tall ? .78 : .94), 620) : Math.min(width * .54, room / (cutout.h / cutout.w * ground));
+      const w = narrow ? Math.min(width * (tall ? .78 : .94), 620, width > 700 ? room / (cutout.h / cutout.w * ground) : Infinity) : Math.min(width * .54, room / (cutout.h / cutout.w * ground));
       return standOn({ ...cutout, ground, rear, front }, w, radius);
     }
     const h = Math.min(room - 14, cutout.h * 1.15, width * (narrow ? .8 : .4) * cutout.h / cutout.w);

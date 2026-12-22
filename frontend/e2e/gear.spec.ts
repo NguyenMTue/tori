@@ -138,3 +138,18 @@ test("ignores a store the shop does not have", async ({ page }) => {
   await page.goto("/bikes?category=road&store=danang");
   await expect(page.getByRole("status")).toHaveText("4 xe");
 });
+
+test("keeps the type that has the keyboard focus on the screen", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/bikes");
+  const wheel = page.getByRole("group", { name: "Chọn trên vành để lọc theo loại." }).first();
+  await wheel.getByRole("button", { name: "Đường sỏi" }).focus();
+  for (const name of ["Đường trường", "Thành phố", "Trẻ em"]) {
+    await page.keyboard.press("Shift+Tab");
+    await expect(wheel.getByRole("button", { name })).toBeFocused();
+    await expect(wheel.getByRole("button", { name })).toBeInViewport({ ratio: .9 });
+  }
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/category=kids/);
+  await expect(page.getByRole("status")).toHaveText("2 xe");
+});

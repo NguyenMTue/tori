@@ -111,11 +111,12 @@ export function ProductList<Card extends ProductCard>({ title, groupBy, groups, 
   const present = groups.filter(({ key }) => !all || all.some((card) => card[groupBy] === key));
   const pickGroup = (key: string) => set({ [groupBy]: key, size: "" });
 
-  const fields = (where: string) => <>
-    {(sizes.length > 0 || size) && <div className="filter-sizes" role="group" aria-label={copy.size}>
-      <span aria-hidden="true">{copy.size}</span>
-      {sizes.map(({ label, values }) => <Button variant="outline" key={label} aria-pressed={values.includes(size)} onClick={() => set({ size: values.includes(size) ? "" : values[0] })}>{label}</Button>)}
-    </div>}
+  const sizeButtons = (sizes.length > 0 || size) && <div className="filter-sizes" role="group" aria-label={copy.size}>
+    <span aria-hidden="true">{copy.size}</span>
+    {sizes.map(({ label, values }) => <Button variant="outline" key={label} aria-pressed={values.includes(size)} onClick={() => set({ size: values.includes(size) ? "" : values[0] })}>{label}</Button>)}
+  </div>;
+  const fields = (where: "wide" | "sheet") => <>
+    {where === "sheet" && sizeButtons}
     <fieldset className="filter-price">
       <legend>{copy.price}</legend>
       {([["min_price_vnd", copy.above, copy.from, min], ["max_price_vnd", copy.below, copy.to, max]] as const).map(([name, short, label, value]) =>
@@ -127,6 +128,7 @@ export function ProductList<Card extends ProductCard>({ title, groupBy, groups, 
       <span aria-hidden="true">{copy.at}</span>
       {stores.map((item) => <Button variant="outline" key={item.code} aria-pressed={item.code === store} onClick={() => set({ store: item.code === store ? "" : item.code })}>{storeName(item, locale)}</Button>)}
     </div>}
+    {where === "wide" && sizeButtons}
   </>;
   const allButton = <Button variant="outline" aria-pressed={!group} onClick={() => pickGroup("")}>{copy.all}</Button>;
 
