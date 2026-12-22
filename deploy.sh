@@ -34,6 +34,26 @@ start() {
     compose "$1" up -d --no-deps --no-build --pull never --wait --wait-timeout 90 api web
 }
 
+# After the site and without waiting: a wrong provider key stops only its own worker.
+start_workers() {
+    compose "$1" up -d --no-deps --no-build --pull never --force-recreate mail-worker payment-worker ||
+        echo 'Could not start the workers; check their logs.' >&2
+}
+
+# Keep only the active and the previous release.
+prune() {
+    local path image
+    for path in "$state"/releases/*; do
+        case ${path##*/} in "$target" | "$previous") ;; *) rm -rf -- "$path" ;; esac
+    done
+    docker image ls --format '{{.Repository}}:{{.Tag}}' \
+        --filter "reference=$COMPOSE_PROJECT_NAME-api" --filter "reference=$COMPOSE_PROJECT_NAME-web" |
+        while read -r image; do
+            case ${image##*:} in "$target" | "$previous") ;; *) docker image rm "$image" ;; esac
+        done
+    docker image prune -f --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME"
+}
+
 staging=
 staged_state=
 switching=0
@@ -64,10 +84,6 @@ if [[ $1 == --rollback ]]; then
     docker image inspect "$COMPOSE_PROJECT_NAME-api:$target" "$COMPOSE_PROJECT_NAME-web:$target" >/dev/null
 else
     target=$(git rev-parse --verify --end-of-options "$1^{commit}")
-    if [[ $target == "$current" ]]; then
-        echo "$target is already active."
-        exit 0
-    fi
     if [[ ! -d $state/releases/$target ]]; then
         staging=$(mktemp -d -- "$state/releases/.build.XXXXXX")
         git archive "$target" | tar --same-permissions --no-same-owner -xf - -C "$staging"
@@ -76,15 +92,21 @@ else
         staging=
     fi
     compose "$target" build api web
-    compose "${current:-$target}" up -d --no-recreate --wait --wait-timeout 90 postgres
-    ./backup.sh
-    compose "$target" run --rm --no-deps --pull never -e 'PGOPTIONS=-c lock_timeout=5s' api alembic upgrade head
+    if [[ $target != "$current" ]]; then
+        compose "${current:-$target}" up -d --no-recreate --wait --wait-timeout 90 postgres
+        ./backup.sh
+        compose "$target" run --rm --no-deps --pull never -e 'PGOPTIONS=-c lock_timeout=5s' api alembic upgrade head
+    fi
 fi
 
+# Deploying the active commit again only applies a changed environment file.
+if [[ $target != "$current" ]]; then previous=$current; fi
 staged_state=$(mktemp -- "$state/.active.XXXXXX")
-printf '%s\n%s\n' "$target" "$current" > "$staged_state"
+printf '%s\n%s\n' "$target" "$previous" > "$staged_state"
 switching=1
 start "$target"
 mv -fT -- "$staged_state" "$state/active"
 switching=0
+start_workers "$target"
+prune >/dev/null || echo 'Could not remove every old release; check docker image ls.' >&2
 echo "Active release: $target"

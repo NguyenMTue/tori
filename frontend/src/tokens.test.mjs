@@ -15,18 +15,41 @@ function luminance(hex) {
 }
 
 const byMode = new Map(Array.from(palettes, ([, mode, css]) => [
-  mode, new Map(Array.from(css.matchAll(/--([\w-]+): (#[\da-f]+);/gi), ([, name, hex]) => [name, hex])),
+  mode, new Map(Array.from(css.matchAll(/--([\w-]+): (#[\da-f]+|var\(--[\w-]+\));/gi), ([, name, value]) => [name, value])),
 ]));
+/** The colour of a token; dark keeps the light value of what it does not set. */
+function colour(mode, name) {
+  const value = byMode.get(mode).get(name) ?? byMode.get("light").get(name);
+  const alias = value?.match(/^var\(--([\w-]+)\)$/);
+  return alias ? colour(mode, alias[1]) : value;
+}
+
+test("home sky colours keep their text readable", () => {
+  const home = readFileSync(new URL("./home.css", import.meta.url), "utf8");
+  const [light, dark] = Array.from(home.matchAll(/\.home \{ (--sky-road[^}]+)\}/g), ([, css]) => Array.from(css.matchAll(/#[\da-f]{6}/gi), ([hex]) => hex));
+  for (const [mode, skies] of [["light", light], ["dark", dark]]) {
+    assert.equal(skies.length, 5);
+    for (const sky of skies) for (const ink of ["text", "muted"]) {
+      const [a, b] = [luminance(colour(mode, ink)), luminance(sky)];
+      const ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+      assert.ok(ratio >= 4.5, `${mode} ${ink} / ${sky}: ${ratio.toFixed(2)}:1`);
+    }
+  }
+});
 
 for (const mode of ["light", "dark"]) {
   test(`${mode} palette meets text and control contrast`, (context) => {
-    const palette = byMode.get(mode);
-    assert.ok(palette);
+    assert.ok(byMode.has(mode));
     const surfaces = ["surface", "panel", "header"];
     const text = [
       ...surfaces.flatMap((background) => ["text", "muted", "inverse"].map((ink) => [ink, background])),
       ["text", "stage"],
       ["on-inverse", "inverse"],
+      ["on-wheel", "wheel"],
+      ["on-wheel-soft", "wheel"],
+      ["rim", "wheel"],
+      ["on-rim", "rim"],
+      ["on-chosen", "chosen"],
     ];
     const controls = [
       ...surfaces.flatMap((background) => ["border", "inverse"].map((ink) => [ink, background])),
@@ -37,8 +60,8 @@ for (const mode of ["light", "dark"]) {
     for (const [pairs, minimum] of [[text, 4.5], [controls, 3]]) {
       let lowest = Infinity;
       for (const [foreground, background] of pairs) {
-        const a = luminance(palette.get(foreground));
-        const b = luminance(palette.get(background));
+        const a = luminance(colour(mode, foreground));
+        const b = luminance(colour(mode, background));
         const ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
         assert.ok(ratio >= minimum, `${mode} ${foreground} / ${background}: ${ratio.toFixed(2)}:1 < ${minimum}:1`);
         lowest = Math.min(lowest, ratio);

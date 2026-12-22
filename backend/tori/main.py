@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
@@ -13,8 +14,12 @@ from tori.account import router as account_router
 from tori.admin import router as admin_router
 from tori.aftercare import router as aftercare_router
 from tori.assistant import router as assistant_router
+from tori.assistant_ai import router as assistant_ai_router
+from tori.assistant_budget import router as assistant_budget_router
+from tori.assistant_questions import router as assistant_questions_router
 from tori.auth import router as auth_router
 from tori.booking_api import router as booking_router
+from tori.cash import router as cash_router
 from tori.catalogue import router as catalogue_router
 from tori.checkout import router as checkout_router
 from tori.db import database_engine
@@ -25,6 +30,7 @@ from tori.fulfilment import router as fulfilment_router
 from tori.handover import router as handover_router
 from tori.hardware_fit import router as hardware_fit_router
 from tori.order_access import router as order_access_router
+from tori.orders import expire_due
 from tori.orders import router as orders_router
 from tori.payments import router as payments_router
 from tori.pricing_api import router as pricing_router
@@ -38,18 +44,35 @@ from tori.staff_operations import router as staff_operations_router
 from tori.support import router as support_router
 
 
+async def sweep_cash_orders() -> None:
+    while True:
+        await asyncio.sleep(30)
+        try:
+            # No limit: orders that keep failing must not crowd out later ones.
+            await asyncio.to_thread(
+                expire_due, database_engine(), limit=None, cash_only=True
+            )
+        except Exception as error:  # noqa: BLE001 - keep expiring the other orders
+            logging.getLogger(__name__).error(
+                "Cash expiry sweep failed: error=%s", type(error).__name__
+            )
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    if os.environ.get("TORI_REFRESH_RATES") != "1":
-        yield
-        return
-    task = asyncio.create_task(refresh_daily(database_engine(), ExchangeRateApi()))
+    tasks = [asyncio.create_task(sweep_cash_orders())]
+    if os.environ.get("TORI_REFRESH_RATES") == "1":
+        tasks.append(
+            asyncio.create_task(refresh_daily(database_engine(), ExchangeRateApi()))
+        )
     try:
         yield
     finally:
-        task.cancel()
-        with suppress(asyncio.CancelledError):
-            await task
+        for task in tasks:
+            task.cancel()
+        for task in tasks:
+            with suppress(asyncio.CancelledError):
+                await task
 
 
 app = FastAPI(title="Tori", lifespan=lifespan)
@@ -69,11 +92,15 @@ app.include_router(fulfilment_router, prefix="/api")
 app.include_router(pricing_router, prefix="/api")
 app.include_router(payments_router, prefix="/api")
 app.include_router(aftercare_router, prefix="/api")
+app.include_router(cash_router, prefix="/api")
 app.include_router(repair_router, prefix="/api")
 app.include_router(booking_router, prefix="/api")
 app.include_router(staff_desk_router, prefix="/api")
 app.include_router(staff_operations_router, prefix="/api")
 app.include_router(assistant_router, prefix="/api")
+app.include_router(assistant_ai_router, prefix="/api")
+app.include_router(assistant_budget_router, prefix="/api")
+app.include_router(assistant_questions_router, prefix="/api")
 app.include_router(support_router, prefix="/api")
 app.include_router(reviews_router, prefix="/api")
 app.include_router(handover_router, prefix="/api")

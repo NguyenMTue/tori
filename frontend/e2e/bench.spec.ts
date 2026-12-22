@@ -6,7 +6,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     test.use({ colorScheme });
 
     test("mounts from a point and the item bar with immediate fit and totals", async ({ page, isMobile }) => {
-      await page.goto("/");
+      await page.goto("/bench");
       await expect(page.getByRole("heading", { name: "Lắp theo ý bạn." })).toBeVisible();
       if (isMobile) {
         expect((await page.locator(".site-header").boundingBox())?.height).toBeLessThanOrEqual(60);
@@ -33,21 +33,18 @@ for (const colorScheme of ["light", "dark"] as const) {
 
     for (const language of ["vi", "en"]) {
       test(`keeps the phone locale and menu inside the viewport in ${language}`, async ({ page, isMobile }) => {
-        await page.goto("/");
+        await page.goto("/bench");
         if (!isMobile) await expect(page.locator(".bird-toggle")).toBeVisible();
         await page.setViewportSize({ width: 360, height: 844 });
         await page.evaluate(() => document.fonts.ready);
         const locale = page.locator(".site-header select");
         await locale.selectOption(language);
         const menu = page.getByRole("button", { name: language === "vi" ? "Mở menu" : "Open menu" });
-        const localeSpace = await locale.evaluate((select: HTMLSelectElement) => {
-          const context = document.createElement("canvas").getContext("2d")!;
-          const style = getComputedStyle(select);
-          context.font = style.font;
-          const textWidth = context.measureText(select.selectedOptions[0].text).width;
-          return select.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - textWidth;
-        });
-        expect(localeSpace).toBeGreaterThanOrEqual(16);
+        // The control shows a short code over the native list, so its touch area is what must fit.
+        await expect(page.locator(".language")).toContainText(language === "vi" ? "VI" : "EN");
+        const touch = (await locale.boundingBox())!;
+        expect(touch.width).toBeGreaterThanOrEqual(44);
+        expect(touch.height).toBeGreaterThanOrEqual(44);
         for (let width = 360; width <= 430; width++) {
           await page.setViewportSize({ width, height: 844 });
           const box = await menu.boundingBox();
@@ -81,7 +78,7 @@ for (const colorScheme of ["light", "dark"] as const) {
         await route.continue();
       });
       try {
-        await page.goto("/", { waitUntil: "domcontentloaded" });
+        await page.goto("/bench", { waitUntil: "domcontentloaded" });
         await expect(page.getByRole("heading", { name: "Lắp theo ý bạn." })).toHaveCSS("opacity", "0");
       } finally {
         releaseFonts();
@@ -134,7 +131,7 @@ for (const colorScheme of ["light", "dark"] as const) {
           return type.startsWith("webgl") ? null : Reflect.apply(getContext, this, [type, ...args]);
         } as typeof getContext;
       });
-      await page.goto("/");
+      await page.goto("/bench");
       await expect(page.getByRole("img", { name: "Xe Tori City" })).toBeVisible();
       await expect(page.locator(".bench-canvas canvas")).toHaveCount(0);
       await page.getByRole("button", { name: "Mở 3D" }).click();
@@ -189,7 +186,7 @@ test.describe("manual WebGL opening", () => {
           return context;
         } as typeof getContext;
       }, scenario);
-      await page.goto("/");
+      await page.goto("/bench");
       await page.getByRole("button", { name: "Mở 3D" }).click();
       await expect(page.getByRole("button", { name: "Xoay xe 30°" })).toBeVisible({ timeout: 12_000 });
       const result = await page.locator(".bench-canvas canvas").evaluate((canvas: HTMLCanvasElement) => {
@@ -251,7 +248,7 @@ test("unlocks the mount buttons when the opening misses its next frame", async (
       } else callback(timestamp);
     });
   });
-  await page.goto("/", { waitUntil: "domcontentloaded" });
+  await page.goto("/bench", { waitUntil: "domcontentloaded" });
   await expect(page.getByRole("button", { name: "Xoay xe 30°" })).toBeVisible({ timeout: 12_000 });
   const handlebar = page.getByRole("button", { name: "Ghi đông", exact: true });
   await expect(handlebar).toBeVisible();
@@ -269,7 +266,7 @@ test("keeps the light opening headline at 3:1 in rendered frames", async ({ page
   await page.route("**/bench-scene-*.js", (route) => route.abort());
   await page.clock.install();
   await page.clock.pauseAt(Date.now() + 1000);
-  await page.goto("/");
+  await page.goto("/bench");
   const heading = page.locator("#bench-heading");
   await expect(heading).toHaveAttribute("data-ready", "true");
   await expect(page.locator(".bench-stage")).toHaveAttribute("data-intro", "true");

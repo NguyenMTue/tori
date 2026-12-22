@@ -26,7 +26,7 @@ from tori.models import (
 router = APIRouter()
 StoreCode = Literal["hcmc", "hanoi"]
 Locale = Literal["vi", "en"]
-store_codes = ("hcmc", "hanoi")
+store_codes: tuple[StoreCode, ...] = ("hcmc", "hanoi")
 timeout = 15
 
 

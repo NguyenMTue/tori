@@ -249,9 +249,9 @@ def revenue(request: Request, response: Response, db: Database) -> list[Revenue]
     with db.begin():
         staff_user(request, db, admin_only=True)
         refunds = (
-            select(Refund.intent_id, func.sum(Refund.amount_minor).label("amount"))
+            select(Refund.settlement_key, func.sum(Refund.amount_minor).label("amount"))
             .where(Refund.status == "succeeded")
-            .group_by(Refund.intent_id)
+            .group_by(Refund.settlement_key)
             .subquery()
         )
         totals = (
@@ -261,7 +261,9 @@ def revenue(request: Request, response: Response, db: Database) -> list[Revenue]
                 func.coalesce(func.sum(refunds.c.amount), 0),
             )
             .join(CaptureDecision, CaptureDecision.order_id == Payment.order_id)
-            .outerjoin(refunds, refunds.c.intent_id == CaptureDecision.intent_id)
+            .outerjoin(
+                refunds, refunds.c.settlement_key == CaptureDecision.settlement_key
+            )
             .where(CaptureDecision.outcome == "sale")
             .group_by(Payment.currency)
             .order_by(Payment.currency)
