@@ -1,0 +1,42 @@
+import { useState } from "react";
+import type { Locale } from "./api";
+import { Button } from "./components/ui/button";
+import { NativeSelect } from "./components/ui/native-select";
+import { LoadStatus, PageButtons } from "./staff-desk-controls";
+import { useAdminData } from "./staff-request";
+
+const labels = {
+  zero: ["Hết hàng có thể bán", "Zero sellable stock"],
+  low: ["Sắp hết hàng", "Low stock"],
+  unrecorded: ["Chưa ghi nhận", "Unrecorded"],
+  available: ["Còn hàng", "In stock"],
+};
+type Level = keyof typeof labels;
+type Balances = { low_threshold: number; items: { sku: string; level: Level; sellable: number | null }[] };
+
+export function StaffStockBalances({ locale, store, version, showLots }: { locale: Locale; store: number; version: number; showLots: (sku: string) => void }) {
+  const vi = locale === "vi";
+  const language = vi ? 0 : 1;
+  const [level, setLevel] = useState("");
+  const [offset, setOffset] = useState(0);
+  const params = new URLSearchParams({ offset: String(offset), v: String(version) });
+  if (level) params.set("level", level);
+  const { data, error } = useAdminData<Balances>(`/admin/stock-balances/${store}?${params}`);
+
+  return <section className="admin-panel">
+    <h2>{vi ? "Tồn kho có thể bán" : "Sellable stock"}</h2>
+    <div className="staff-actions">
+      <label>{vi ? "Mức tồn kho" : "Stock level"}<NativeSelect value={level} onChange={(event) => { setLevel(event.target.value); setOffset(0); }}>
+        <option value="">{vi ? "Tất cả mức tồn kho" : "All stock levels"}</option>
+        {Object.entries(labels).map(([value, label]) => <option key={value} value={value}>{label[language]}</option>)}
+      </NativeSelect></label>
+      {data && <span>{vi ? "Ngưỡng tồn kho thấp" : "Low-stock threshold"}: {data.low_threshold || (vi ? "Tắt" : "Off")}</span>}
+    </div>
+    {!data ? <LoadStatus locale={locale} error={error} /> : data.items.length === 0 ? <p>{vi ? "Không có số liệu ở mức này." : "No stock balances at this level."}</p> :
+      <ul className="staff-list">{data.items.map((item) => <li key={item.sku} className="staff-actions">
+        <strong>{item.sku}</strong><span>{labels[item.level][language]}{item.sellable === null ? "" : ` · ${item.sellable}`}</span>
+        <Button size="sm" variant="outline" onClick={() => showLots(item.sku)}>{vi ? "Xem lô" : "View lots"}<span className="sr-only"> {item.sku}</span></Button>
+      </li>)}</ul>}
+    <PageButtons locale={locale} offset={offset} go={setOffset} size={50} more={data?.items.length === 50} />
+  </section>;
+}

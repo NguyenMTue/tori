@@ -1,12 +1,14 @@
+import os
 from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field, StringConstraints
-from sqlalchemy import delete, func, select, text
+from sqlalchemy import and_, case, delete, func, select, text
 from sqlalchemy.dialects.postgresql import insert
 
 from tori.admin_audit import audit_change
+from tori.availability import sellable_quantity, sellable_variant
 from tori.checkout import conflict
 from tori.db import Database
 from tori.fulfilment import mutation, require_store, staff_user
@@ -16,6 +18,7 @@ from tori.models import (
     DeskStockMovement,
     Inventory,
     Payment,
+    Product,
     Refund,
     Store,
     User,
@@ -59,6 +62,74 @@ class DeskStock(BaseModel):
     on_hand: int
     held: int
     revision: int
+
+
+StockLevel = Literal["zero", "low", "unrecorded", "available"]
+
+
+class StockBalance(BaseModel):
+    sku: str
+    sellable: int | None
+    level: StockLevel
+
+
+class StockBalances(BaseModel):
+    low_threshold: int
+    items: list[StockBalance]
+
+
+@router.get("/stock-balances/{store_id}")
+def stock_balances(
+    store_id: int,
+    request: Request,
+    response: Response,
+    db: Database,
+    level: StockLevel | None = None,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> StockBalances:
+    response.headers["Cache-Control"] = "no-store"
+    with db.begin():
+        require_store(staff_user(request, db), store_id)
+        if db.get(Store, store_id) is None:
+            raise HTTPException(404, detail={"code": "stock_not_found"})
+        threshold = int(os.environ.get("TORI_LOW_STOCK_THRESHOLD", "0"))
+        if threshold < 0:
+            raise ValueError("TORI_LOW_STOCK_THRESHOLD must be non-negative")
+        sellable = func.sum(sellable_quantity())
+        balances = (
+            select(
+                Variant.sku.label("sku"),
+                sellable.label("sellable"),
+                case(
+                    (sellable.is_(None), "unrecorded"),
+                    (sellable == 0, "zero"),
+                    (sellable <= threshold, "low"),
+                    else_="available",
+                ).label("level"),
+            )
+            .join(Product, Product.id == Variant.product_id)
+            .outerjoin(
+                Inventory,
+                and_(
+                    Inventory.variant_id == Variant.id, Inventory.store_id == store_id
+                ),
+            )
+            .where(sellable_variant())
+            .group_by(Variant.sku)
+            .subquery()
+        )
+        query = select(balances)
+        if level is not None:
+            query = query.where(balances.c.level == level)
+        return StockBalances(
+            low_threshold=threshold,
+            items=[
+                StockBalance(sku=sku, sellable=count, level=label)
+                for sku, count, label in db.execute(
+                    query.order_by(balances.c.sku).offset(offset).limit(50)
+                )
+            ],
+        )
 
 
 @router.get("/stock/{store_id}")

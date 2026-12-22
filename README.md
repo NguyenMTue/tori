@@ -258,6 +258,19 @@ Configure `APP_ORIGIN` to the exact first-party storefront origin used for both
 email links and mutation checks. Link tokens live in the URL fragment and must
 be submitted explicitly before they can be used.
 
+## Staff pickup and stock
+
+The pickup queue uses Vietnam time. It puts booked handovers due today or
+earlier first, then shows undated preparation and transfers; bookings for later
+days are not listed until their day. Open the order to
+use its existing fulfillment actions. An unpaid cash order shows the amount
+and deadline, and is not offered as collected until the cash is recorded.
+
+Set `TORI_LOW_STOCK_THRESHOLD` on the API to classify a positive sellable
+balance at or below that number as low. The default `0` disables the low
+classification. Balances subtract held units across a store's lots; a SKU
+without any lot at that store is unrecorded, not zero.
+
 ## Browser tests
 
 With Docker, Python 3.12 and uv available, run this from `frontend/` after
