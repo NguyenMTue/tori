@@ -44,7 +44,9 @@ settings persist in the browser.
 Set `ANTHROPIC_API_KEY` in the backend process to enable Claude Haiku 5.5.
 Without a key, the same panel offers the existing catalogue filter and staff
 chat. The admin assistant switch (`GET`/`PATCH /api/admin/assistant`) pauses
-new model requests without disabling the filter or staff inbox.
+new model requests without disabling the filter or staff inbox. Product pages
+offer up to three questions whose answers are recorded for that product, and a
+question box.
 
 The assistant uses the public catalogue, current stock, recorded fit rules, and
 a minimal view of the signed-in customer's own orders. It never receives
@@ -62,7 +64,8 @@ supply price evidence. A proposal still needs the customer's cart confirmation;
 there are no payment or order action tools.
 
 The model makes at most four calls per turn within 20 seconds. PostgreSQL
-reserves a conservative upper bound against the VND shop day's US$0.50 cap;
+reserves a conservative upper bound against the shop day's cap (US$0.50) and the
+shop month's cap (US$5); an admin can change both at `/admin/assistant`;
 each session principal gets 30 admitted turns a day, including timed-out and
 interrupted turns. Complete calls settle from reported input, cache and output
 usage; interrupted calls without final usage are charged their reservation.
@@ -73,6 +76,19 @@ cards are authoritative. The visitor's own budget passes only when worded as a
 limit ("no bike under 10 million"), never as a price or a discount. It is not a general fact verifier for prose stock,
 fit, spelled-out prices, or prices attributed to the wrong product. Use the
 stock page and recorded size chart, or ask staff before relying on fit advice.
+
+Each turn records its result, tools, stop reasons, time, cost and thumbs up or
+down, without the text or the person; admins see the newest 50 turns. For staff
+help the panel shows the reason, the products, the customer's own last two
+questions and the last answer. Nothing is attached until the customer ticks the
+box, and they can still edit the message before sending it.
+
+`backend/tests/assistant_eval.py` asks 120 questions through the real chat
+route, each on a fresh database copy. From `backend/`, `PYTHONPATH=. uv run
+--locked python tests/assistant_eval.py --fake` checks the questions and their
+checks without a key (it needs Docker, or `DATABASE_URL` for a server where it
+may create databases). `--live` uses `ANTHROPIC_API_KEY` from the process,
+costs real money, and stops before US$1.
 
 ## Deploy
 

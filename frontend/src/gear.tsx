@@ -8,6 +8,7 @@ import { Input } from "./components/ui/input";
 import { NativeSelect, NativeSelectOption } from "./components/ui/native-select";
 import { cataloguePhotos, CataloguePhotoNotice, Poster, Viewer } from "./media";
 import { gearEntries } from "./shop-menu";
+import { ProductQuestions } from "./assistant";
 import { AddToCart } from "./cart";
 import { RateCredit } from "./rate-credit";
 
@@ -151,8 +152,8 @@ export function GearPage({ locale, currency }: Display) {
           <p role="status">{variant.available > 0 ? text.stock(variant.available) : text.soldOut}</p>
           {variant.purchasable && <AddToCart key={variant.sku} sku={variant.sku} locale={locale} loose />}
         </> : <p role="status">{text.noVariants}</p>}
-        <Link to="/assistant" state={{ product: { slug: product.slug, name: product.name } }}>{locale === "vi" ? "Hỏi AI Tori về sản phẩm này" : "Ask Tori AI about this product"}</Link>
       </div>
     </article>
+    <ProductQuestions key={`${locale}:${product.slug}`} locale={locale} slug={product.slug} name={product.name} />
   </>;
 }

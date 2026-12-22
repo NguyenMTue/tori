@@ -49,7 +49,7 @@ for (const locale of ["vi", "en"] as const) {
 }
 
 for (const locale of ["vi", "en"] as const) {
-  test(`Tori AI streams, stops, and presents server cards in ${locale}`, async ({ page }) => {
+  test(`Tori AI streams, stops, and presents server cards in ${locale}`, async ({ page }, info) => {
     const vi = locale === "vi";
     await page.emulateMedia({ colorScheme: vi ? "dark" : "light", reducedMotion: "reduce" });
     await page.addInitScript((language) => {
@@ -76,7 +76,7 @@ for (const locale of ["vi", "en"] as const) {
           const product = { slug: "camelbak-podium-620", name: "CamelBak Podium", kind: "accessory", category: "bottle", poster_path: null, from_price_vnd: 249000, available: 3 };
           controller.enqueue(event("cards", { items: [product], comparison: false }));
           controller.enqueue(event("proposal", { id: "fake-proposal", sku: "PODIUM-620", options: { finish: "black" }, unit_vnd: 249000, quantity: 1, previous_quantity: 0, expires_at: "2027-01-01T10:30:00Z" }));
-          controller.enqueue(event("notice", { code: "handover" }));
+          controller.enqueue(event("notice", { code: "handover", reason: "fit" }));
           controller.enqueue(event("done", { mode: "handover", product_ids: [product.slug], turn_id: "fake-turn" }));
           controller.close();
         }});
@@ -95,9 +95,10 @@ for (const locale of ["vi", "en"] as const) {
       return route.fulfill({ status: 204 });
     });
     await page.goto("/gear/camelbak-podium-620");
-    await page.getByRole("link", { name: vi ? "Hỏi AI Tori về sản phẩm này" : "Ask Tori AI about this product" }).press("Enter");
-    const panel = page.getByRole("region", { name: vi ? "Trò chuyện với AI Tori" : "Chat with Tori AI" });
-    await expect(panel.getByRole("button", { name: /Podium/i }).first()).toBeVisible();
+    const panel = page.getByRole("region", { name: vi ? "Hỏi AI Tori về sản phẩm này" : "Ask Tori AI about this product" });
+    await expect(panel.getByRole("button")).toHaveText(vi
+      ? ["Có những cỡ nào, cỡ nào còn hàng?", "Sản phẩm này nặng bao nhiêu?", "Dung tích của sản phẩm này là bao nhiêu?", "Gửi câu hỏi"]
+      : ["Which sizes are in stock?", "How much does this weigh?", "What is the capacity of this product?", "Send question"]);
     const input = panel.getByRole("textbox", { name: vi ? "Câu hỏi cho AI" : "Question for AI" });
     await input.fill(vi ? "Hỏi về bình nước" : "Ask about a bottle");
     await input.press("Enter");
@@ -123,14 +124,41 @@ for (const locale of ["vi", "en"] as const) {
     expect(rating).toEqual({ helpful: true });
     const summary = panel.getByRole("checkbox");
     await expect(summary).not.toBeChecked();
+    const preview = await panel.locator("blockquote p").allTextContents();
     await summary.press("Space");
+    await page.screenshot({ path: info.outputPath("product-chat.png"), fullPage: true });
     await panel.getByRole("link", { name: vi ? /Trò chuyện với nhân viên/ : /Talk to staff/ }).press("Enter");
     const handoff = await page.evaluate(() => history.state.usr.shoppingChat);
-    expect(handoff).toHaveLength(2);
-    expect(handoff.join(" ")).toContain("CamelBak Podium");
-    expect(handoff.join(" ")).not.toMatch(/vào giỏ|Propose adding/);
+    expect(handoff).toEqual(preview);
+    expect(handoff).toEqual(vi ? [
+      "Yêu cầu nhân viên giúp qua trợ lý AI. Cần kiểm tra cỡ xe hoặc độ tương thích.",
+      "Sản phẩm đã xem: CamelBak Podium",
+      "Khách hỏi: “Hỏi về bình nước” → “Thêm bình vào giỏ”",
+      "AI đã trả lời: Đây là gợi ý đã kiểm tra.",
+    ] : [
+      "Customer requested help from staff via the AI assistant. Help with sizing or compatibility.",
+      "Products viewed: CamelBak Podium",
+      "Customer asked: “Ask about a bottle” → “Propose adding the bottle”",
+      "AI replied: Here is a checked suggestion.",
+    ]);
   });
 }
+
+test("bike pages suggest questions that the record answers", async ({ page }, info) => {
+  await page.addInitScript(() => localStorage.setItem("tori-locale", "en"));
+  let sent: unknown;
+  await page.route("**/api/chat/stream", (route) => {
+    sent = route.request().postDataJSON();
+    return route.fulfill({ contentType: "text/event-stream", body: 'event: done\ndata: {"mode":"model","product_ids":[],"turn_id":"t"}\n\n' });
+  });
+  await page.goto("/bikes/canyon-grizl-6");
+  const panel = page.getByRole("region", { name: "Ask Tori AI about this product" });
+  await expect(panel.getByRole("textbox", { name: "Question for AI" })).toBeVisible();
+  await panel.getByRole("button", { name: "What brakes does this bike have?" }).press("Enter");
+  await expect.poll(() => sent).toMatchObject({ message: "What brakes does this bike have?", product_ids: ["canyon-grizl-6"] });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({ path: info.outputPath("bike-chat.png"), fullPage: true });
+});
 
 test("no-model chat falls back to the current bike filter", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("tori-locale", "en"));

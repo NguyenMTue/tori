@@ -13,6 +13,8 @@
 .assistant-chat :is(h2, p, caption) { margin: 0; }
 .assistant-chat h2 { font: 750 clamp(1.45rem, 3vw, 2.4rem)/1.15 "Manrope Variable", sans-serif; }
 .assistant-chat .handoff { margin-top: 0; }
+.handoff blockquote { margin: 0; color: var(--muted); overflow-wrap: anywhere; }
+.detail + .assistant-chat { margin-block: 1.5rem; }
 .assistant-suggestions { display: flex; flex-wrap: wrap; gap: .55rem; }
 .assistant-chat button { white-space: normal; height: auto; min-height: 2.75rem; text-align: left; }
 .assistant-exchange { display: grid; gap: .65rem; margin-bottom: .65rem; }
@@ -28,9 +30,9 @@
 .assistant h1 { font-size: clamp(2.5rem, 4vw, 4.2rem); line-height: 1.13; margin: 1rem 0 1.75rem; }
 .guide-label, .handoff label { display: flex; gap: .65rem; align-items: center; }
 .guide-label { font-weight: 700; color: var(--inverse); }
-.assistant form, .assistant form label, .handoff, .bike-answer { display: grid; gap: .85rem; }
-.assistant form label { gap: .35rem; font-weight: 600; min-width: 0; }
-.assistant small { color: var(--muted); line-height: 1.55; }
+.assistant form, .assistant form label, .assistant-compose, .assistant-compose label, .handoff, .bike-answer { display: grid; gap: .85rem; }
+.assistant form label, .assistant-compose label { gap: .35rem; font-weight: 600; min-width: 0; }
+.assistant small, .assistant-chat small { color: var(--muted); line-height: 1.55; }
 .assistant details, .handoff { border-top: 1px solid var(--line); margin-top: 1.25rem; padding-top: 1.25rem; }
 .assistant summary { cursor: pointer; font-weight: 600; }
 .assistant details form { padding-top: 1rem; }

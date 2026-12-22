@@ -35,7 +35,7 @@ const chatCopy = {
     stopped: "Đã dừng câu trả lời.", complete: "AI đã trả lời.", empty: "Chưa có sản phẩm phù hợp với bộ lọc.",
     fallback: "AI chưa thể trả lời. Bạn có thể dùng bộ lọc xe hoặc hỏi nhân viên.",
     paused: "AI đã dừng trong cuộc trò chuyện này. Hãy quay lại trang hỗ trợ.",
-    staff: "Trò chuyện với nhân viên", share: "Gửi kèm tóm tắt sản phẩm, không gửi nội dung chat",
+    staff: "Trò chuyện với nhân viên", share: "Gửi kèm tóm tắt này cho nhân viên", asked: "Khách hỏi", replied: "AI đã trả lời",
     summary: "Yêu cầu nhân viên giúp qua trợ lý AI.", products: "Sản phẩm đã xem", comparison: "So sánh sản phẩm",
     reasons: { product: "Cần hỏi về sản phẩm.", fit: "Cần kiểm tra cỡ xe hoặc độ tương thích.", order: "Cần trợ giúp về đơn hàng.", complaint: "Cần trao đổi với nhân viên.", other: "Chưa chọn chủ đề hỗ trợ." },
     product: "Sản phẩm", price: "Giá", stock: "Tồn kho", contact: "Hỏi giá tại cửa hàng", you: "Bạn", ai: "AI Tori",
@@ -44,8 +44,8 @@ const chatCopy = {
     rate: "Đánh giá câu trả lời", helpful: "Hữu ích", unhelpful: "Chưa hữu ích", rated: "Cảm ơn bạn đã đánh giá.", rateFailed: "Chưa gửi được đánh giá. Vui lòng thử lại.",
     cartQuantity: "Số lượng trong giỏ sau khi xác nhận", expires: "Xác nhận trước",
     cartAdded: "Đã thêm vào giỏ.", cartFailed: "Đề xuất không còn hiệu lực. Vui lòng hỏi lại.",
+    productTitle: "Hỏi AI Tori về sản phẩm này", productLead: "Chọn một câu hỏi hoặc tự viết câu của bạn.",
     suggestions: ["Tìm xe đi làm dưới 16 triệu", "Cao 170 cm thì chọn cỡ xe gì?", "Đơn của tôi tới đâu rồi?"],
-    forProduct: (name: string) => [`Cho tôi thông tin về ${name}`, `Kiểm tra tồn kho của ${name}`, `${name} có những cỡ nào?`],
   },
   en: {
     title: "Chat with Tori AI", lead: "Ask about bikes, gear, sizing, availability, or your own orders.",
@@ -54,7 +54,7 @@ const chatCopy = {
     stopped: "Answer stopped.", complete: "AI replied.", empty: "No products match the current filter.",
     fallback: "AI could not answer. Try the bike filter or ask staff.",
     paused: "AI is paused for this conversation. Return to support.",
-    staff: "Talk to staff", share: "Attach a product summary, not the chat",
+    staff: "Talk to staff", share: "Attach this summary for staff", asked: "Customer asked", replied: "AI replied",
     summary: "Customer requested help from staff via the AI assistant.", products: "Products viewed", comparison: "Product comparison",
     reasons: { product: "Help with a product.", fit: "Help with sizing or compatibility.", order: "Help with an order.", complaint: "The customer wants to talk to staff.", other: "No support topic was selected." },
     product: "Product", price: "Price", stock: "Stock", contact: "Ask the shop for pricing", you: "You", ai: "Tori AI",
@@ -63,15 +63,16 @@ const chatCopy = {
     rate: "Rate this answer", helpful: "Helpful", unhelpful: "Not helpful", rated: "Thanks for your rating.", rateFailed: "The rating was not sent. Please try again.",
     cartQuantity: "Quantity in cart after confirmation", expires: "Confirm before",
     cartAdded: "Added to cart.", cartFailed: "This proposal is no longer valid. Please ask again.",
+    productTitle: "Ask Tori AI about this product", productLead: "Pick a question or write your own.",
     suggestions: ["Find a commuter bike under 16 million VND", "What frame size should I try at 170 cm?", "Where are my orders?"],
-    forProduct: (name: string) => [`Show me the details for ${name}`, `Check availability for ${name}`, `What sizes does ${name} come in?`],
   },
 };
 
-function AssistantChat({ locale, threadId, product, getFilters, manualSummary }: {
+function AssistantChat({ locale, threadId, product, questions, getFilters, manualSummary }: {
   locale: Locale;
   threadId?: string;
   product?: { slug: string; name: string };
+  questions?: string[];
   getFilters: () => Filters | undefined;
   manualSummary: string[];
 }) {
@@ -83,6 +84,7 @@ function AssistantChat({ locale, threadId, product, getFilters, manualSummary }:
   const [draft, setDraft] = useState("");
   const [history, setHistory] = useState<{ question: string; answer: string }[]>([]);
   const [cards, setCards] = useState<AssistantCard[]>([]);
+  const [viewed, setViewed] = useState<{ slug: string; name: string }[]>(product ? [product] : []);
   const [comparison, setComparison] = useState<AssistantCard[]>([]);
   const [proposal, setProposal] = useState<AssistantProposal>();
   const [phase, setPhase] = useState("");
@@ -136,6 +138,7 @@ function AssistantChat({ locale, threadId, product, getFilters, manualSummary }:
         } else if (name === "cards") {
           if (data.comparison) setComparison(data.items);
           setCards((previous) => [...new Map([...previous, ...data.items].map((item) => [item.slug, item])).values()]);
+          setViewed((previous) => [...data.items, ...previous.filter(({ slug }) => !data.items.some((item) => item.slug === slug))].slice(0, 4));
         } else if (name === "proposal") {
           setProposal(data);
         } else if (name === "notice") {
@@ -193,16 +196,23 @@ function AssistantChat({ locale, threadId, product, getFilters, manualSummary }:
   const link = (item: AssistantCard) => `${item.kind === "bike" ? "/bikes/" : "/gear/"}${item.slug}`;
   const price = (item: AssistantCard) => item.from_price_vnd === null
     ? copy.contact : `${copy.from} ${formatPrice(item.from_price_vnd, locale, "VND")}`;
-  const summary = cards.length || notice === "handover" ? [copy.summary, cards.length
-    ? `${copy.products}: ${cards.slice(0, 4).map((item) => item.name).join(" · ")}` : copy.reasons[staffTopic]] : manualSummary;
+  // The customer's own last two questions, not a paraphrase: a request for staff alone says little.
+  const replied = history.findLast(({ answer }) => answer)?.answer;
+  const summary = history.length ? [
+    `${copy.summary} ${copy.reasons[staffTopic]}`,
+    ...(viewed.length ? [`${copy.products}: ${viewed.map((item) => item.name).join(" · ")}`] : []),
+    `${copy.asked}: ${history.slice(-2).map(({ question }) => `“${question}”`).join(" → ")}`,
+    ...(replied ? [`${copy.replied}: ${replied.length > 300 ? `${replied.slice(0, 300)}…` : replied}`] : []),
+    ...manualSummary,
+  ] : manualSummary;
   const summaryKey = summary.join("\n");
-  const suggestions = product ? copy.forProduct(product.name) : copy.suggestions;
+  const suggestions = questions ?? copy.suggestions;
   const labels = [...new Set(comparison.flatMap((item) => Object.keys(item.specs ?? {})))].slice(0, 8);
 
   return <section className="assistant-chat" aria-labelledby="assistant-chat-heading">
     <div className="guide-label"><BirdMark /> <span>AI</span></div>
-    <h2 id="assistant-chat-heading">{copy.title}</h2>
-    <p>{copy.lead}</p>
+    <h2 id="assistant-chat-heading">{product ? copy.productTitle : copy.title}</h2>
+    <p>{product ? copy.productLead : copy.lead}</p>
     <div className="assistant-suggestions">
       {suggestions.map((question) => <Button key={question} variant="outline" disabled={replying || confirming || notice === "bot_paused"}
         onClick={() => void ask(question)}>{question}</Button>)}
@@ -266,6 +276,7 @@ function AssistantChat({ locale, threadId, product, getFilters, manualSummary }:
     {cartStatus && <p role="status">{cartStatus}</p>}
     <div className="handoff">
       {!!summaryKey && <label><Checkbox checked={share === summaryKey} onCheckedChange={(checked) => setShare(checked ? summaryKey : "")} />{copy.share}</label>}
+      {!!summaryKey && <blockquote aria-label={copy.share}>{summary.map((line, index) => <p key={index}>{line}</p>)}</blockquote>}
       <Link to="/support" state={{ threadId, ...(summaryKey && share === summaryKey ? { shoppingChat: summary } : {}) }}>{copy.staff} →</Link>
     </div>
   </section>;
@@ -280,11 +291,24 @@ async function send<T>(body: object, path = "/api/chat"): Promise<T> {
   return response.json();
 }
 
+const noFilters = () => undefined;
+
+export function ProductQuestions({ locale, slug, name }: { locale: Locale; slug: string; name: string }) {
+  const [questions, setQuestions] = useState<string[]>([]);
+  useEffect(() => {
+    const controller = new AbortController();
+    // Without suggestions the question box still works.
+    void fetch(`/api/chat/questions/${encodeURIComponent(slug)}?locale=${locale}`, { signal: controller.signal })
+      .then((response) => response.ok ? response.json() : []).then(setQuestions, () => undefined);
+    return () => controller.abort();
+  }, [locale, slug]);
+  return <AssistantChat locale={locale} product={{ slug, name }} questions={questions} getFilters={noFilters} manualSummary={[]} />;
+}
+
 export function Assistant({ locale }: { locale: Locale }) {
   const { invalidate } = useCart();
   const { state } = useLocation();
   const threadId = typeof state?.threadId === "string" ? state.threadId : undefined;
-  const product = typeof state?.product?.slug === "string" && typeof state.product.name === "string" ? state.product as { slug: string; name: string } : undefined;
   const filter = useRef<HTMLFormElement>(null);
   const vi = locale === "vi";
   const language = vi ? 0 : 1;
@@ -338,7 +362,7 @@ export function Assistant({ locale }: { locale: Locale }) {
 
   return <section className="assistant">
     <div className="assistant-main">
-      <AssistantChat key={`${locale}:${threadId ?? ""}:${product?.slug ?? ""}`} locale={locale} threadId={threadId} product={product} getFilters={getFilters} manualSummary={shoppingChat} />
+      <AssistantChat key={`${locale}:${threadId ?? ""}`} locale={locale} threadId={threadId} getFilters={getFilters} manualSummary={shoppingChat} />
     </div>
     <div className="assistant-filter">
       <div className="guide-label"><BirdMark />{vi ? "Trợ lý Tori" : "Tori assistant"}</div>
