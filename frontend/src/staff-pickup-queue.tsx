@@ -1,0 +1,59 @@
+import { useState } from "react";
+import { Link } from "react-router";
+import type { Locale } from "./api";
+import { Button } from "./components/ui/button";
+import { LoadStatus, StoreSelect, type Store } from "./staff-desk-controls";
+import { statusLabel } from "./staff-orders";
+import { useAdminData } from "./staff-request";
+
+const steps = {
+  pick: ["Chuẩn bị hàng", "Prepare items"],
+  dispatch: ["Gửi hàng chuyển kho", "Dispatch transfer"],
+  waiting_transfer: ["Chờ gửi hàng chuyển kho", "Awaiting dispatch"],
+  receive: ["Nhận hàng chuyển kho", "Receive transfer"],
+  collect: ["Xác nhận đã nhận hàng", "Mark collected"],
+};
+
+type Item = { order_id: string; step: keyof typeof steps; state: string; due_at: string | null; sku: string; quantity: number };
+type Queue = { day: string; items: Item[] };
+
+export function StaffPickupQueue({ locale }: { locale: Locale }) {
+  const vi = locale === "vi";
+  const stores = useAdminData<Store[]>("/admin/desk-stores");
+  const [selected, setSelected] = useState(0);
+  const [version, setVersion] = useState(0);
+  const store = selected || stores.data?.[0]?.id;
+  const queue = useAdminData<Queue>(store ? `/admin/pickup-queue/${store}?v=${version}` : null);
+  const format = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Ho_Chi_Minh" });
+  const dateFormat = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: "Asia/Ho_Chi_Minh" });
+  const groups = new Map<string, Item[]>();
+  for (const item of queue.data?.items ?? []) {
+    const key = `${item.order_id}:${item.step}`;
+    const group = groups.get(key);
+    if (group) group.push(item);
+    else groups.set(key, [item]);
+  }
+
+  return <>
+    <h1>{vi ? "Hàng chờ nhận tại cửa hàng" : "Pickup queue"}</h1>
+    {!stores.data ? <LoadStatus locale={locale} error={stores.error} /> : !store ? <p>{vi ? "Không có cửa hàng." : "No stores available."}</p> : <>
+      <div className="staff-actions">
+        <StoreSelect stores={stores.data} locale={locale} value={store} setValue={setSelected} />
+        <Button variant="outline" onClick={() => setVersion((value) => value + 1)}>{vi ? "Tải lại" : "Refresh"}</Button>
+      </div>
+      {!queue.data ? <LoadStatus locale={locale} error={queue.error} /> : <div className="staff-panels">
+        <p>{vi ? "Ngày làm việc (giờ Việt Nam)" : "Queue date (Vietnam time)"}: <time dateTime={queue.data.day}>{dateFormat.format(new Date(`${queue.data.day}T00:00:00+07:00`))}</time></p>
+        {groups.size === 0 && <p>{vi ? "Không có việc nhận hàng đang chờ." : "No pending pickup work."}</p>}
+        {Array.from(groups, ([key, items]) => {
+          const first = items[0];
+          return <section className="admin-panel" key={key}>
+            <h2>{steps[first.step][vi ? 0 : 1]}</h2>
+            <p>{first.due_at ? <time dateTime={first.due_at}>{format.format(new Date(first.due_at))}</time> : (vi ? "Chưa có giờ hẹn" : "No appointment time")}</p>
+            <ul className="staff-list">{items.map((item) => <li key={`${item.sku}:${item.state}`}><strong>{item.sku}</strong> × {item.quantity} · {statusLabel(item.state, locale)}</li>)}</ul>
+            <Link to={`/admin/orders/${first.order_id}`}>{vi ? "Mở đơn hàng" : "Open order"} <span className="staff-id">{first.order_id}</span></Link>
+          </section>;
+        })}
+      </div>}
+    </>}
+  </>;
+}

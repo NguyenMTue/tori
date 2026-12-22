@@ -1510,6 +1510,21 @@ def test_transfer_invites_once_and_reserves_booking_only_after_arrival(
     ):
         staff_login(source, stores[1])
         staff_login(destination, stores[0])
+        queue_path = f"/api/admin/pickup-queue/{stores[0]}"
+
+        def steps(client: TestClient, store: int) -> dict[str, int]:
+            response = client.get(f"/api/admin/pickup-queue/{store}")
+            assert response.status_code == 200, response.text
+            return {
+                row["step"]: row["quantity"]
+                for row in response.json()["items"]
+                if row["order_id"] == str(order_id) and row["sku"] == sku
+            }
+
+        assert source.get(queue_path).status_code == 404
+        assert client.get(queue_path).status_code == 403
+        assert steps(source, stores[1]) == {"dispatch": 1}
+        assert steps(destination, stores[0]) == {"pick": 1, "waiting_transfer": 1}
         assert (
             destination.post(f"{action}/dispatch", headers=headers).status_code == 404
         )
@@ -1518,8 +1533,11 @@ def test_transfer_invites_once_and_reserves_booking_only_after_arrival(
             == "in_transit"
         )
         assert source.post(f"{action}/receive", headers=headers).status_code == 404
+        assert steps(source, stores[1]) == {}
+        assert steps(destination, stores[0]) == {"pick": 1, "receive": 1}
         received = destination.post(f"{action}/receive", headers=headers)
         assert received.status_code == 200 and received.json()["status"] == "arrived"
+        assert steps(destination, stores[0]) == {"pick": 2}
         assert (
             destination.post(f"{action}/receive", headers=headers).json()
             == received.json()
@@ -1544,6 +1562,13 @@ def test_transfer_invites_once_and_reserves_booking_only_after_arrival(
         assert too_early.json()["detail"]["code"] == "slot_unavailable"
         response = client.post(f"{path}/appointments", headers=headers, json=booking)
         assert response.json() == {"slot_id": slot_id, "state": "booked"}
+        assert steps(destination, stores[0]) == {}
+        with Session(engine) as db, db.begin():
+            slot = db.get(PickupSlot, slot_id)
+            assert slot is not None
+            slot.starts_at = database_time(db) - timedelta(days=1)
+            slot.ends_at = slot.starts_at + timedelta(hours=1)
+        assert steps(destination, stores[0]) == {"collect": 2}
         assert (
             client.post(f"{path}/appointments", headers=headers, json=booking).json()
             == response.json()
@@ -1554,6 +1579,7 @@ def test_transfer_invites_once_and_reserves_booking_only_after_arrival(
             ).json()["state"]
             == "collected"
         )
+        assert steps(destination, stores[0]) == {}
     with Session(engine) as db:
         invites = db.scalars(
             select(OutboxJob.operation_key).where(
@@ -1567,6 +1593,148 @@ def test_transfer_invites_once_and_reserves_booking_only_after_arrival(
             .where(Variant.sku == sku)
         ).all()
         assert [(stock.on_hand, stock.held) for stock in stocks] == [(0, 0), (0, 0)]
+
+
+def test_stock_balances_distinguish_held_zero_low_and_unrecorded(
+    checkout_data: tuple[TestClient, str, list[int]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, sku, stores = checkout_data
+    store, other = stores
+    path = f"/api/admin/stock-balances/{store}"
+    monkeypatch.setenv("TORI_LOW_STOCK_THRESHOLD", "2")
+    with (
+        TestClient(app, base_url=origin) as staff,
+        TestClient(app, base_url=origin) as admin,
+    ):
+        staff_login(staff, store)
+        staff_login(admin, None)
+
+        def balance(level: str) -> dict[str, Any]:
+            response = staff.get(path, params={"level": level})
+            assert response.status_code == 200, response.text
+            assert response.headers["Cache-Control"] == "no-store"
+            data = response.json()
+            assert data["low_threshold"] == 2
+            return next(item for item in data["items"] if item["sku"] == sku)
+
+        assert client.get(path).status_code == 403
+        assert staff.get(f"/api/admin/stock-balances/{other}").status_code == 404
+        assert admin.get(f"/api/admin/stock-balances/{other}").status_code == 200
+        assert staff.get(path, params={"level": "unknown"}).status_code == 422
+        assert balance("low") == {"sku": sku, "sellable": 1, "level": "low"}
+        monkeypatch.delenv("TORI_LOW_STOCK_THRESHOLD")
+        disabled = staff.get(path, params={"level": "available"}).json()
+        assert disabled["low_threshold"] == 0
+        assert {"sku": sku, "sellable": 1, "level": "available"} in disabled["items"]
+        monkeypatch.setenv("TORI_LOW_STOCK_THRESHOLD", "2")
+        with Session(database_engine()) as db, db.begin():
+            variant = db.scalar(select(Variant).where(Variant.sku == sku))
+            assert variant is not None
+            variant_id = variant.id
+            row = db.scalar(
+                select(Inventory).where(
+                    Inventory.variant_id == variant_id, Inventory.store_id == store
+                )
+            )
+            assert row is not None
+            row.held = row.on_hand
+            db.add(
+                Inventory(
+                    store_id=store, variant_id=variant_id, lot="test", on_hand=5, held=3
+                )
+            )
+        assert balance("low")["sellable"] == 2
+        with Session(database_engine()) as db, db.begin():
+            first = db.get(Inventory, (store, variant_id, "test"))
+            assert first is not None
+            first.held = first.on_hand
+        assert balance("zero")["sellable"] == 0
+        with Session(database_engine()) as db, db.begin():
+            for row in db.scalars(
+                select(Inventory).where(
+                    Inventory.variant_id == variant_id, Inventory.store_id == store
+                )
+            ):
+                db.delete(row)
+        assert balance("unrecorded")["sellable"] is None
+
+
+def test_pickup_queue_orders_by_booked_due_time_before_undated_work(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    _, sku, stores = checkout_data
+    store = stores[0]
+    engine = database_engine()
+    with Session(engine) as db, db.begin():
+        stock = db.scalar(
+            select(Inventory)
+            .join(Variant)
+            .where(Inventory.store_id == store, Variant.sku == sku)
+        )
+        assert stock is not None
+        stock.on_hand = 4
+
+    def place(slot_id: int) -> str:
+        with TestClient(app, base_url=origin, client=(uuid4().hex, 5000)) as buyer:
+            body = pay_request(
+                buyer, sku, 1, pickup_store_id=store, pickup_slot_id=slot_id
+            )
+            order = buyer.post(
+                "/api/orders",
+                headers={**headers, "Idempotency-Key": "queue"},
+                json=body,
+            )
+            assert order.status_code == 201, order.text
+            order_id = str(order.json()["order_id"])
+        with Session(engine) as db, db.begin():
+            assert (
+                decide_capture(
+                    db, UUID(order_id), f"queue:{order_id}", 6_500_125, "VND"
+                )
+                == "sale"
+            )
+        return order_id
+
+    later_slot = pickup_slot(store)
+    later_order = place(later_slot)
+    earlier_slot = pickup_slot(store)
+    earlier_order = place(earlier_slot)
+    future_order = place(pickup_slot(store))
+    undated_order = place(pickup_slot(store))
+    with Session(engine) as db, db.begin():
+        released = db.get(Appointment, UUID(undated_order))
+        assert released is not None
+        released.state = "released"
+        today = (
+            database_time(db)
+            .astimezone(local_time)
+            .replace(hour=0, minute=0, second=0, microsecond=0)
+        )
+        for slot_id, due in (
+            (earlier_slot, today - timedelta(hours=1)),
+            (later_slot, today + timedelta(hours=8)),
+        ):
+            slot = db.get(PickupSlot, slot_id)
+            assert slot is not None
+            slot.starts_at, slot.ends_at = due, due + timedelta(minutes=30)
+
+    with TestClient(app, base_url=origin) as admin:
+        staff_login(admin, None)
+        response = admin.get(f"/api/admin/pickup-queue/{store}")
+        assert response.status_code == 200, response.text
+        items = [row for row in response.json()["items"] if row["sku"] == sku]
+        assert [(row["order_id"], row["step"]) for row in items] == [
+            (earlier_order, "collect"),
+            (later_order, "collect"),
+            (undated_order, "pick"),
+        ]
+        assert items[0]["due_at"] < items[1]["due_at"]
+        assert items[2]["due_at"] is None
+        other = admin.get(f"/api/admin/pickup-queue/{stores[1]}").json()
+        assert not any(
+            row["order_id"] in {earlier_order, later_order, future_order, undated_order}
+            for row in other["items"]
+        )
 
 
 def test_local_pickup_booking_races_slot_closure(
@@ -3239,6 +3407,13 @@ def test_cancelled_transfer_credits_destination_only_after_receipt(
             "restored",
             "awaiting_receipt",
         }
+        queue_path = f"/api/admin/pickup-queue/{stores[0]}"
+        queue = admin.get(queue_path).json()["items"]
+        assert [
+            (row["step"], row["state"], row["quantity"])
+            for row in queue
+            if row["order_id"] == str(order_id)
+        ] == [("receive", "awaiting_receipt", 1)]
         with TestClient(app, base_url=origin) as buyer:
             _, quote, _ = quote_mixed_workshop(
                 (buyer, sku, stores), pin=pin, host_sku=host_sku
@@ -3247,6 +3422,10 @@ def test_cancelled_transfer_credits_destination_only_after_receipt(
             assert quote.json()["detail"]["code"] == "workshop_goods_unavailable"
         for _ in range(2):
             assert admin.post(f"{action}/receive", headers=headers).status_code == 200
+        assert not any(
+            row["order_id"] == str(order_id)
+            for row in admin.get(queue_path).json()["items"]
+        )
     with TestClient(app, base_url=origin) as buyer:
         _, quote, _ = quote_mixed_workshop(
             (buyer, sku, stores), pin=pin, host_sku=host_sku

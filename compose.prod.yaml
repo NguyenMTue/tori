@@ -33,6 +33,7 @@ services:
       DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL}
       APP_ORIGIN: ${APP_ORIGIN:?Set APP_ORIGIN}
       TORI_REFRESH_RATES: ${TORI_REFRESH_RATES:-1}
+      TORI_LOW_STOCK_THRESHOLD: ${TORI_LOW_STOCK_THRESHOLD:-0}
     networks: [default, database]
     depends_on:
       postgres:

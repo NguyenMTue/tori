@@ -7,6 +7,7 @@ import { BrandLink } from "./bird-mark";
 import { SiteFooter } from "./site-footer";
 import type { Locale } from "./api";
 import { StaffOrder, StaffOrders } from "./staff-orders";
+import { StaffPickupQueue } from "./staff-pickup-queue";
 import { ReviewDesk } from "./reviews";
 import { StaffCalendar, StaffRevenue, StaffStock, StaffUsers } from "./staff-operations";
 import { request, RequestError, useAdminData } from "./staff-request";
@@ -187,6 +188,7 @@ export function Admin({ locale, dark, setDark }: { locale: Locale; dark: boolean
       <BrandLink to="/admin" />
       <nav aria-label={vi ? "Quản trị" : "Administration"}>
         {allowed && <Link to="/admin/orders">{vi ? "Đơn hàng" : "Orders"}</Link>}
+        {allowed && <Link to="/admin/pickup-queue">{vi ? "Hàng chờ nhận tại cửa hàng" : "Pickup queue"}</Link>}
         {allowed && <Link to="/admin/stock">{vi ? "Kho hàng" : "Inventory"}</Link>}
         {allowed && <Link to="/admin/pickup-calendar">{vi ? "Lịch nhận hàng" : "Pickup calendar"}</Link>}
         {allowed && <Link to="/admin/workshop-calendar">{vi ? "Lịch xưởng" : "Workshop calendar"}</Link>}
@@ -216,6 +218,7 @@ export function Admin({ locale, dark, setDark }: { locale: Locale; dark: boolean
         </form> : !allowed ? <h1>{vi ? "Bạn không có quyền truy cập" : "Access denied"}</h1> : <Routes>
           <Route path="/admin" element={<Navigate to="/admin/orders" replace />} />
           <Route path="/admin/orders" element={<StaffOrders locale={locale} />} />
+          <Route path="/admin/pickup-queue" element={<StaffPickupQueue locale={locale} />} />
           <Route path="/admin/orders/:orderId" element={<StaffOrder locale={locale} role={profile.role} />} />
           <Route path="/admin/stock" element={<StaffStock locale={locale} />} />
           <Route path="/admin/pickup-calendar" element={<StaffCalendar key="pickup" locale={locale} role={profile.role} mode="pickup" />} />

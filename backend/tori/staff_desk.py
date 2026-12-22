@@ -29,9 +29,11 @@ from tori.models import (
     WorkshopDay,
 )
 from tori.rates import local_time
+from tori.staff_pickup_queue import router as pickup_queue_router
 from tori.workshop import capacity_states
 
 router = APIRouter(prefix="/admin")
+router.include_router(pickup_queue_router)
 
 
 class DeskOrderSummary(BaseModel):
