@@ -36,7 +36,7 @@ test("category management creates, renames, and retires a bilingual category", a
   if (info.project.name === "desktop") {
     await page.evaluate(() => localStorage.setItem("tori-locale", "en"));
     await page.reload();
-    await expect(page.getByRole("heading", { name).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Whole family" })).toBeVisible();
   }
   const directory = process.env.TORI_ADMIN_SCREENSHOTS;
   for (const theme of ["light", "dark"]) {

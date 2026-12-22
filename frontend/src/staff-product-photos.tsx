@@ -93,7 +93,7 @@ function ProductPhotos({ locale, slug }: { locale: Locale; slug: string }) {
         <Button type="submit">{vi ? "Tải ảnh lên" : "Upload photo"}</Button>
       </fieldset>
     </form>
-    <p role="status">{status}</p>
+    <p className="my-3" role="status">{status}</p>
     {error ? <p role="alert">{vi ? "Không tải được bộ ảnh." : "Could not load the gallery."}</p>
       : !data ? <p role="status">{vi ? "Đang tải…" : "Loading…"}</p>
       : !data.length ? <p>{vi ? "Chưa có ảnh tải lên." : "No uploaded photos yet."}</p>

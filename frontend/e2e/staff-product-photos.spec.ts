@@ -54,7 +54,7 @@ test("product photos upload, reorder, edit alt text, and retire by keyboard", as
   if (info.project.name === "desktop") {
     await page.evaluate(() => localStorage.setItem("tori-locale", "en"));
     await page.reload();
-    await expect(page.getByRole("img", { name).toBeVisible();
+    await expect(page.getByRole("img", { name: "Black bike frame" })).toBeVisible();
   }
   const directory = process.env.TORI_ADMIN_SCREENSHOTS;
   for (const theme of ["light", "dark"]) {

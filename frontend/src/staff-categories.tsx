@@ -54,7 +54,7 @@ export function StaffCategories({ locale }: { locale: Locale }) {
         <Button type="submit">{vi ? "Thêm danh mục" : "Add category"}</Button>
       </fieldset>
     </form>
-    <p role="status">{status}</p>
+    <p className="my-3" role="status">{status}</p>
     {error ? <p role="alert">{vi ? "Không tải được danh mục." : "Could not load categories."}</p>
       : !data ? <p role="status">{vi ? "Đang tải…" : "Loading…"}</p>
       : <div className="grid gap-3 lg:grid-cols-2">{data.map((row) => <form className="admin-panel wrap-anywhere" aria-label={row.code} key={row.code} onSubmit={(event) => void save(event, row.code)}>
