@@ -63,7 +63,9 @@ class Flow:
             follow_redirects=False,
         )
         assert response.status_code == 303
-        return response.headers["Location"]
+        location = response.headers["Location"]
+        assert isinstance(location, str)
+        return location
 
     def delivered(self, email: str | None = None) -> MailMessage:
         with Session(self.engine) as db, db.begin():
