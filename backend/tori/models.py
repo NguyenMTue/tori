@@ -1185,3 +1185,33 @@ class SupportHours(Base):
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
     revision: Mapped[int]
     schedule: Mapped[dict[str, JsonValue]] = mapped_column(JSONB)
+
+
+class Review(Base):
+    __tablename__ = "reviews"
+    __table_args__ = (
+        UniqueConstraint("line_id", "author_id"),
+        CheckConstraint("rating BETWEEN 1 AND 5", name="rating"),
+        CheckConstraint("char_length(body) BETWEEN 1 AND 2000", name="body"),
+    )
+    line_id: Mapped[UUID] = mapped_column(ForeignKey("order_lines.id"))
+    author_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    hidden: Mapped[bool] = mapped_column(server_default=text("false"))
+    rating: Mapped[int]
+    body: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class ReviewChange(Base):
+    __tablename__ = "review_changes"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    review_id: Mapped[UUID] = mapped_column(ForeignKey("reviews.id"))
+    actor_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
+    hidden: Mapped[bool]
+    reason: Mapped[str] = mapped_column(Text)
+    recorded_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )

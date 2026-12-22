@@ -7,6 +7,7 @@ import { BrandLink } from "./bird-mark";
 import { SiteFooter } from "./site-footer";
 import type { Locale } from "./api";
 import { StaffOrder, StaffOrders } from "./staff-orders";
+import { ReviewDesk } from "./reviews";
 import { StaffCalendar, StaffRevenue, StaffStock, StaffUsers } from "./staff-operations";
 import { request, RequestError, useAdminData } from "./staff-request";
 import { AssessmentDesk } from "./workshop";
@@ -129,6 +130,7 @@ function ProductEditor({ locale, role }: { locale: Locale; role: string }) {
             )}</ul> : <p>{vi ? "Chưa có tồn kho." : "No inventory recorded."}</p>}
           </section>
         </div>
+        {!readonly && <ReviewDesk key={slug} slug={slug} locale={locale} />}
       </> : <p role="status">{vi ? "Đang tải…" : "Loading…"}</p>}
   </>;
 }

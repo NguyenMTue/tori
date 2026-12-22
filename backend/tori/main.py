@@ -30,6 +30,7 @@ from tori.pricing_api import router as pricing_router
 from tori.public_stock import router as public_stock_router
 from tori.rates import refresh_daily
 from tori.repair import router as repair_router
+from tori.reviews import router as reviews_router
 from tori.setups import router as setups_router
 from tori.staff_desk import router as staff_desk_router
 from tori.staff_operations import router as staff_operations_router
@@ -73,6 +74,7 @@ app.include_router(staff_desk_router, prefix="/api")
 app.include_router(staff_operations_router, prefix="/api")
 app.include_router(assistant_router, prefix="/api")
 app.include_router(support_router, prefix="/api")
+app.include_router(reviews_router, prefix="/api")
 
 
 @app.middleware("http")
@@ -80,7 +82,8 @@ async def private_response(
     request: Request, call_next: RequestResponseEndpoint
 ) -> Response:
     response = await call_next(request)
-    if request.url.path.startswith(
+    path = request.url.path
+    if path.endswith("/reviews") or path.startswith(
         (
             "/api/auth/",
             "/api/me",
@@ -92,6 +95,7 @@ async def private_response(
             "/api/chat",
             "/api/recommendations",
             "/api/support",
+            "/api/admin/reviews/",
         )
     ):
         response.headers["Cache-Control"] = "no-store"
