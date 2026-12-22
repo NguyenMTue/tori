@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 import os
 import re
 from collections.abc import AsyncGenerator, AsyncIterator
@@ -38,10 +39,11 @@ from tori.auth import require_origin, session_cookie, token_hash
 from tori.catalogue import Language
 from tori.checkout import issue_guest, lock_guest, lock_login_user
 from tori.db import Database, database_engine
-from tori.models import AssistantTurn
+from tori.models import AssistantTurn, GuestSession
 from tori.rates import database_time, local_time
 from tori.support import require_bot_allowed
 
+logger = logging.getLogger(__name__)
 router = APIRouter(dependencies=[Depends(require_origin)])
 MODEL = "claude-haiku-5-5"
 EFFORT: Literal["low", "medium"] = "low"
@@ -132,6 +134,10 @@ class Turn:
         return list(dict.fromkeys(ids))[:8]
 
 
+def guest_owner(guest: GuestSession) -> Owner:
+    return Owner(guest_id=guest.id, conversation=guest.conversation)
+
+
 def start_turn(
     data: ChatMessage, request: Request, response: Response, db: Database
 ) -> Turn:
@@ -150,7 +156,7 @@ def start_turn(
                 response, db, request=request
             )
             principal = guest.id
-            owner = Owner(guest_id=guest.id)
+            owner = guest_owner(guest)
         return Turn(
             data,
             request,
@@ -481,6 +487,7 @@ def turn_record(
         stops=turn.stops,
         milliseconds=round((perf_counter() - started) * 1000),
         nanodollars=cost,
+        owner_proof=turn.owner.proof(turn.id),
     )
 
 
@@ -526,8 +533,15 @@ async def conversation(
             actual = turn.spend + (MAX_ROUND_COST if turn.reserved_round else 0)
             saved = turn_record(turn, mode, reason, started, actual)
             with CancelScope(shield=True):
-                with suppress(SQLAlchemyError):
+                try:
                     await run_in_threadpool(settle, admission, actual)
+                except SQLAlchemyError:
+                    # The whole reservation stays charged: the safe side of the cap.
+                    logger.warning(
+                        "assistant settlement failed turn=%s day=%s",
+                        turn.id,
+                        admission.day,
+                    )
                 with suppress(SQLAlchemyError):
                     await run_in_threadpool(record, saved)
         if reason is None:
@@ -570,10 +584,17 @@ class Rating(Input):
 
 
 @router.post("/chat/turns/{turn_id}/rating", status_code=204)
-def rate(turn_id: UUID, data: Rating, db: Database) -> None:
-    """The random turn id was sent only to the visitor who got the answer."""
+def rate(turn_id: UUID, data: Rating, request: Request, db: Database) -> None:
+    """Only the session that got the answer may rate it."""
+    owner: Owner | None = None
+    if token := request.cookies.get(session_cookie):
+        with suppress(HTTPException):
+            lock_login_user(request, db)
+            owner = Owner(session_hash=token_hash(token))
+    elif guest := lock_guest(request, db):
+        owner = guest_owner(guest)
     turn = db.get(AssistantTurn, turn_id)
-    if turn is None:
+    if turn is None or owner is None or turn.owner_proof != owner.proof(turn_id):
         raise HTTPException(404, "Answer not found")
     turn.helpful = data.helpful
     db.commit()

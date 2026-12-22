@@ -300,6 +300,10 @@ class GuestSession(Base):
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
     token_hash: Mapped[bytes] = mapped_column(unique=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # Changes at sign-in and sign-out: the next person here starts a new conversation.
+    conversation: Mapped[UUID] = mapped_column(
+        Uuid, server_default=func.gen_random_uuid()
+    )
 
 
 class Checkout(Base):
@@ -1237,6 +1241,8 @@ class AssistantTurn(Base):
     milliseconds: Mapped[int]
     nanodollars: Mapped[int] = mapped_column(BigInteger)
     helpful: Mapped[bool | None]
+    # A hash of this id and the asking session: it checks a rating, and names nobody.
+    owner_proof: Mapped[bytes | None]
 
 
 class AssistantExchange(Base):

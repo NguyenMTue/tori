@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, suppress
 from datetime import UTC, date, datetime, timedelta
 from threading import Barrier, BrokenBarrierError, Event
+from time import sleep
 from typing import Any
 from uuid import uuid4
 
@@ -14,6 +15,7 @@ import test_checkout
 from fake_claude import Block, Server, events_of
 from fastapi.testclient import TestClient
 from sqlalchemy import delete, select, update
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 from starlette.types import Message
 from test_assistant import login
@@ -21,7 +23,7 @@ from test_checkout import headers, origin, pay_request, pickup_slot, staff_login
 
 from tori import assistant_ai, assistant_budget, assistant_memory
 from tori.assistant_budget import Reservation
-from tori.auth import token_hash
+from tori.auth import session_cookie, token_hash
 from tori.checkout import guest_cookie
 from tori.db import database_engine
 from tori.main import app
@@ -406,6 +408,136 @@ def test_conversation_is_deleted_with_its_session(
     with TestClient(app, base_url=origin) as other:
         ask(other, "Tìm xe 74")
     assert questions() == ["Tìm xe 74"]
+
+
+@pytest.mark.parametrize("sign_out", [False, True])
+def test_late_guest_answer_never_reaches_the_next_person(
+    shop: Data, monkeypatch: pytest.MonkeyPatch, sign_out: bool
+) -> None:
+    client, sku, _ = shop
+    active, release = Event(), Event()
+
+    class SlowServer(Server):
+        async def handle(self, request: httpx2.Request) -> httpx2.Response:
+            active.set()
+            assert await asyncio.to_thread(release.wait, 9)
+            return await super().handle(request)
+
+    use_server(monkeypatch, Server([["Chào bạn."]]))
+    ask(client, "Câu đầu")
+    if sign_out:
+        login(client)
+    before = spend()
+    guest = client.cookies.get(guest_cookie)
+    assert guest is not None
+    with (
+        ThreadPoolExecutor(max_workers=1) as pool,
+        TestClient(app, base_url=origin) as late,
+    ):
+        # The late turn holds only the guest cookie of the same browser.
+        late.cookies.set(guest_cookie, guest, domain="testserver.local", path="/")
+        use_server(monkeypatch, SlowServer([["Câu trả lời riêng tư."]]))
+        slow = pool.submit(ask, late, "Câu hỏi riêng tư", product_ids=[sku])
+        try:
+            assert active.wait(5)
+            if sign_out:
+                response = client.post("/api/logout", headers=headers)
+                assert response.status_code == 204
+            else:
+                login(client)
+        finally:
+            release.set()
+        assert of(slow.result(timeout=9), "done")[0]["mode"] == "model"
+    assert spend() - before == 250_000
+    if not sign_out:
+        client.post("/api/logout", headers=headers)
+    assert client.cookies.get(guest_cookie) == guest
+    server = Server([["Chào bạn."]])
+    use_server(monkeypatch, server)
+    ask(client, "Người khác")
+    (only,) = server.requests[0]["messages"]
+    assert "riêng tư" not in only["content"] and sku not in only["content"]
+
+
+def test_two_answers_at_once_still_keep_only_six_turns(shop: Data) -> None:
+    with Session(database_engine()) as db, db.begin():
+        guest = GuestSession(
+            token_hash=uuid4().bytes, expires_at=datetime(2040, 1, 1, tzinfo=UTC)
+        )
+        db.add(guest)
+        db.flush()
+        owner = assistant_ai.guest_owner(guest)
+    for number in range(assistant_memory.TURNS):
+        assistant_memory.remember(owner, f"Câu {number}", "Chào.", [])
+    rows = select(AssistantExchange.id).where(owner.rows()).order_by("id")
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        # Both prunes wait for the oldest row, so neither has seen the other's insert.
+        with Session(database_engine()) as db, db.begin():
+            assert db.scalar(rows.limit(1).with_for_update())
+            both = [
+                pool.submit(assistant_memory.remember, owner, name, "Chào.", [])
+                for name in ("Một", "Hai")
+            ]
+            sleep(0.6)
+        for job in both:
+            job.result(timeout=5)
+    with Session(database_engine()) as db:
+        assert len(db.scalars(rows).all()) == assistant_memory.TURNS
+
+
+def test_failed_settlement_is_logged_with_ids_only(
+    shop: Data, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    client, _, _ = shop
+    use_server(monkeypatch, Server([["Xin chào."]]))
+
+    def broken(*_: object) -> None:
+        raise OperationalError("UPDATE private", {}, Exception("private host"))
+
+    monkeypatch.setattr(assistant_ai, "settle", broken)
+    before = spend()
+    (done,) = of(ask(client, "Câu hỏi bí mật"), "done")
+    assert spend() - before == assistant_ai.MAX_TURN_COST
+    (line,) = [item for item in caplog.records if item.name == assistant_ai.__name__]
+    with Session(database_engine()) as db:
+        today = database_time(db).astimezone(local_time).date()
+    assert line.getMessage() == (
+        f"assistant settlement failed turn={done['turn_id']} day={today}"
+    )
+    assert line.exc_info is None
+
+
+def test_only_the_session_that_got_an_answer_rates_it(
+    shop: Data, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, _, _ = shop
+    use_server(monkeypatch, Server([["Xin chào."]]))
+
+    def turn(who: TestClient) -> str:
+        return str(of(ask(who, "Chào shop"), "done")[0]["turn_id"])
+
+    def rate(who: TestClient, turn_id: str) -> int:
+        path = f"/api/chat/turns/{turn_id}/rating"
+        return who.post(path, headers=headers, json={"helpful": True}).status_code
+
+    with TestClient(app, base_url=origin) as other:
+        as_guest = turn(client)
+        assert rate(other, as_guest) == 404
+        turn(other)
+        assert rate(other, as_guest) == 404
+        assert rate(client, as_guest) == 204
+        login(client)
+        login(other)
+        assert rate(client, as_guest) == 404
+        signed_in = turn(client)
+        assert rate(other, signed_in) == 404
+        assert rate(client, signed_in) == 204
+        stale = client.cookies.get(session_cookie)
+        client.post("/api/logout", headers=headers)
+        assert rate(client, signed_in) == rate(client, as_guest) == 404
+        assert stale is not None
+        client.cookies.set(session_cookie, stale, domain="testserver.local", path="/")
+        assert rate(client, signed_in) == 404
 
 
 def test_handover_allows_final_answer_but_no_more_tools(
