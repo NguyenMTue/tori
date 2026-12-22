@@ -1370,6 +1370,8 @@ class AssistantTurn(Base):
     milliseconds: Mapped[int]
     nanodollars: Mapped[int] = mapped_column(BigInteger)
     helpful: Mapped[bool | None]
+    # The kind of each sentence that was replaced because no record backed it.
+    corrections: Mapped[list[str]] = mapped_column(JSONB, server_default="[]")
     # A hash of this id and the asking session: it checks a rating, and names nobody.
     owner_proof: Mapped[bytes | None]
 

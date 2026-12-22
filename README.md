@@ -111,15 +111,22 @@ Set a provider spending limit too if the same key is used outside Tori.
 
 The cards are authoritative, and the model is told to leave numbers to them. A
 streamed sentence that still states a price, a stock level or a size must match
-the record, read in this turn, of the product it is said about; spelled-out
-prices and advice on a size without a size-chart result never pass. Other
-sentences are replaced by one note to check the card or ask staff. The check is
-strict, so a true but unclear sentence can be replaced too. The visitor's own
-budget passes only when worded as a limit ("no bike under 10 million"), never as
-a price or a discount. Other facts, such as weight or material, are not checked.
+the record, read in this turn, of the product it is said about; counts are checked
+per store. Spelled-out prices, advice on a size without a size-chart result,
+offers and percentages off, warranty periods (the shop records none), and a price
+or stock level next to a product that was not read never pass. Such a sentence is
+replaced by a note that fits the kind of claim, once per kind in an answer. The
+check is strict, so a true but unclear sentence can be replaced too. The visitor's
+own budget passes as a limit ("no bike under 10 million") or as an opening ("with
+16 million, you can ..."), never as a price or a discount. Other facts, such as
+weight or material, are not checked. A cart proposal needs a request that names
+the cart, or a size, colour or SKU.
 
 Each turn records its result, tools, stop reasons, time, cost and thumbs up or
-down, without the text or the person; admins see the newest 50 turns. A hash of
+down, and the kind of each replaced sentence, without the text or the person;
+admins see the newest 50 turns and how many answers were corrected this month.
+The first admitted turn of a day deletes turns older than 90 days, turn counts of
+past days, and expired guest sessions without a checkout, order or booking. A hash of
 the turn and its session lets only that session rate it. For staff
 help the panel shows the reason, the products, the customer's own last two
 questions and the last answer. Nothing is attached until the customer ticks the
@@ -128,10 +135,11 @@ box, and they can still edit the message before sending it.
 `backend/tests/assistant_eval.py` asks 120 questions through the real chat
 route, each on a fresh database copy. From `backend/`, `PYTHONPATH=. uv run
 --locked python tests/assistant_eval.py --fake` checks the questions and their
-checks, and that swapped prices and invented stock or sizes are not shown,
+checks, that unbacked sentences are not shown, and that correct ones are kept,
 without a key (it needs Docker, or `DATABASE_URL` for a server where it
 may create databases). `--live` uses `ANTHROPIC_API_KEY` from the process,
-costs real money, and stops before US$1.
+costs real money, and stops before US$1. Its report counts the answers with a
+replaced sentence and prints each one, so a person can judge if it was wrong.
 
 ## Social sign-in
 
