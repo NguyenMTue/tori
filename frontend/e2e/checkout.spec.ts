@@ -595,6 +595,7 @@ paymentTest("Back, reload and a second Pay after a lost response lead to the fir
     await route.abort();
   });
   const pay = page.getByRole("button", { name: "Tiếp tục thanh toán bằng thẻ" });
+  await expect(page.getByText("Chế độ thử: không trừ tiền thật.")).toBeVisible();
   await pay.click();
   await expect(page.getByRole("alert")).toHaveText("Không thể hoàn tất yêu cầu. Hãy thử lại.");
   await page.goBack();

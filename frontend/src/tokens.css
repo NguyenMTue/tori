@@ -266,6 +266,7 @@ main { padding: clamp(1.25rem, 4vw, 3.5rem) var(--edge) var(--s-5); }
 .footer-links a:not(.wordmark) { display: inline-flex; align-items: center; min-width: 2.75rem; min-height: 2.75rem; text-decoration: none; }
 .footer-links a:not(.wordmark):hover { text-decoration: underline; text-underline-offset: .4em; }
 .site-footer p { max-width: 70ch; margin: 0; color: var(--on-wheel-soft); font-size: var(--small); }
+.site-footer p strong { color: var(--on-wheel); }
 .admin-shell .site-footer { grid-column: 1 / -1; padding: 1.1rem 1rem; }
 
 h1, h2, h3 { font-family: var(--display); font-weight: 800; text-wrap: balance; }

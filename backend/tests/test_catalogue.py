@@ -1,5 +1,7 @@
+import itertools
 import json
 import os
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -15,6 +17,21 @@ pytestmark = pytest.mark.skipif(
     "TORI_TEST_DATABASE_URL" not in os.environ,
     reason="Set TORI_TEST_DATABASE_URL to a migrated disposable PostgreSQL database",
 )
+
+
+def cards(
+    client: TestClient, path: str, **params: str | int
+) -> dict[str, dict[str, Any]]:
+    """Every page of a list: other tests leave products in the same database."""
+    found: dict[str, dict[str, Any]] = {}
+    for offset in itertools.count(0, 100):
+        rows = client.get(
+            path, params={"limit": 100, "offset": offset, **params}
+        ).json()
+        found |= {row["slug"]: row for row in rows}
+        if len(rows) < 100:
+            return found
+    raise AssertionError
 
 
 def test_catalogue_demo_translations_and_filters(
@@ -33,7 +50,7 @@ def test_catalogue_demo_translations_and_filters(
     descriptions = next(row["description"] for row in records if row["id"] == slug)
     client = TestClient(app)
     converted = {row["id"] for row in records if (row["price"] or {}).get("converted")}
-    listed = client.get("/api/products", params={"limit": 100}).json()
+    listed = list(cards(client, "/api/products").values())
     assert {row["slug"] for row in listed if row["price_converted"]} == converted
     assert converted and len(converted) < len(listed)
     assert len(client.get("/api/bikes").json()) >= 6
@@ -95,10 +112,6 @@ def test_catalogue_in_stock_at_one_store(monkeypatch: pytest.MonkeyPatch) -> Non
     slug = "giant-escape-disc-2"
     client = TestClient(app)
 
-    def cards(path: str, **params: str | int) -> dict[str, dict[str, object]]:
-        rows = client.get(path, params={"limit": 100, **params}).json()
-        return {row["slug"]: row for row in rows}
-
     with Session(database_engine()) as db:
         seed_demo(db)
         db.commit()
@@ -112,18 +125,18 @@ def test_catalogue_in_stock_at_one_store(monkeypatch: pytest.MonkeyPatch) -> Non
         ).all()
         assert len(rows) > 1
         held = {sku: inventory.held for inventory, sku in rows}
-        both = cards("/api/bikes")
+        both = cards(client, "/api/bikes")
         # Reserved units are not for sale: with all of them held the store is sold out.
         for inventory, _ in rows:
             inventory.held = inventory.on_hand
         db.commit()
         try:
             saigon, hanoi = (
-                cards("/api/bikes", store=code) for code in ("hcmc", "hanoi")
+                cards(client, "/api/bikes", store=code) for code in ("hcmc", "hanoi")
             )
             assert slug in saigon and slug not in hanoi
-            assert slug in cards("/api/products", store="hcmc", kind="bike")
-            assert slug in cards("/api/bikes", in_stock=True)
+            assert slug in cards(client, "/api/products", store="hcmc", kind="bike")
+            assert slug in cards(client, "/api/bikes", in_stock=True)
             shelf = client.get("/api/stock", params={"store": "hcmc"}).json()
             assert saigon[slug]["available"] == sum(
                 entry["available"]
@@ -131,7 +144,7 @@ def test_catalogue_in_stock_at_one_store(monkeypatch: pytest.MonkeyPatch) -> Non
                 if entry["sku"].startswith("TORI-GIANT-ESCAPE-DISC-2-")
             )
             assert both[slug]["available"] != saigon[slug]["available"]
-            assert slug not in cards("/api/bikes", store="hanoi", size="M")
+            assert slug not in cards(client, "/api/bikes", store="hanoi", size="M")
 
             # Pages of a filtered list hold every product once, without the sold-out one.
             paged: list[str] = []
@@ -145,9 +158,9 @@ def test_catalogue_in_stock_at_one_store(monkeypatch: pytest.MonkeyPatch) -> Non
             # One size back on the shelf brings the bike back with that size only.
             rows[0][0].held = 0
             db.commit()
-            again = cards("/api/bikes", store="hanoi")[slug]
+            again = cards(client, "/api/bikes", store="hanoi")[slug]
             assert again["available"] == rows[0][0].on_hand
-            assert len(again["sizes"]) == 1  # type: ignore[arg-type]
+            assert len(again["sizes"]) == 1
         finally:
             for inventory, sku in rows:
                 inventory.held = held[sku]

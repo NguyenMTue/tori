@@ -24,6 +24,8 @@
 	}
 	header {
 		X-Content-Type-Options nosniff
+		# A student demo with real brand names: keep it out of search engines.
+		X-Robots-Tag "noindex, nofollow"
 		X-Frame-Options SAMEORIGIN
 		?Referrer-Policy strict-origin-when-cross-origin
 		# One day while the address can still change.

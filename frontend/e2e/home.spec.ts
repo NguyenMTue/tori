@@ -127,3 +127,15 @@ test("says where to pick up and how long a return may take, without moving the m
   await expect(shop).toBeInViewport({ ratio: 1 });
   await expect(page.getByRole("main").getByRole("link", { name: "Ráp thử" })).toBeInViewport({ ratio: 1 });
 });
+
+test("says on every page that this is coursework in test mode", async ({ page }) => {
+  const notice = { vi: "Đồ án môn học của sinh viên. Không bán hàng thật, thanh toán ở chế độ thử.", en: "Student coursework. Nothing is really sold; payments run in test mode." };
+  for (const locale of ["vi", "en"] as const) {
+    await page.goto("/");
+    await page.evaluate((value) => localStorage.setItem("tori-locale", value), locale);
+    for (const path of ["/", "/bikes", "/cart", "/account/login", "/admin", "/no-such-page"]) {
+      await page.goto(path);
+      await expect(page.getByRole("contentinfo").getByText(notice[locale], { exact: true })).toBeVisible();
+    }
+  }
+});

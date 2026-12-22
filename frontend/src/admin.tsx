@@ -322,6 +322,6 @@ export function Admin({ locale, dark, setDark }: { locale: Locale; dark: boolean
         </Routes>}
       {error && <p role="status">{vi ? "Không thể hoàn tất yêu cầu." : "Could not complete the request."}</p>}
     </main>
-    <SiteFooter admin />
+    <SiteFooter admin locale={locale} />
   </div>;
 }
