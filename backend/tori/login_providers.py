@@ -3,7 +3,9 @@ import hashlib
 import hmac
 import http.client
 import json
+import re
 from dataclasses import dataclass, field
+from time import monotonic
 from typing import Literal, Protocol
 from urllib.parse import urlencode, urlsplit
 
@@ -34,12 +36,13 @@ class ProviderError(Exception):
         super().__init__(code)
 
 
-def provider_json(
+def provider_response(
     url: str,
     *,
     form: dict[str, str] | None = None,
     headers: dict[str, str] | None = None,
-) -> dict[str, object]:
+) -> tuple[dict[str, object], str]:
+    """Return the JSON object and its Cache-Control header."""
     target = urlsplit(url)
     assert target.scheme == "https" and target.hostname
     connection = http.client.HTTPSConnection(target.hostname, timeout=5)
@@ -64,6 +67,7 @@ def provider_json(
         if len(data) > limit:
             raise ProviderError("provider_error")
         result: object = json.loads(data)
+        cache_control = response.getheader("Cache-Control", "")
     except (OSError, http.client.HTTPException):
         raise ProviderError("provider_unavailable") from None
     except ValueError:
@@ -72,7 +76,68 @@ def provider_json(
         connection.close()
     if not isinstance(result, dict):
         raise ProviderError("provider_error")
-    return result
+    return result, cache_control
+
+
+def provider_json(
+    url: str,
+    *,
+    form: dict[str, str] | None = None,
+    headers: dict[str, str] | None = None,
+) -> dict[str, object]:
+    return provider_response(url, form=form, headers=headers)[0]
+
+
+class GoogleKeys:
+    """Google's signing keys, kept in this process for the response's max-age."""
+
+    # Also the least time between fetches for an unknown kid, so forged ones are cheap.
+    shortest_lifetime = 60
+    longest_lifetime = 24 * 60 * 60
+
+    def __init__(self) -> None:
+        self.keys: list[object] = []
+        self.expires_at = 0.0
+        self.refetch_at = 0.0
+
+    def find(self, key_id: str) -> dict[str, object] | None:
+        key = self.cached(key_id)
+        now = monotonic()
+        if now >= self.expires_at or (key is None and now >= self.refetch_at):
+            self.fetch()
+            key = self.cached(key_id)
+        return key
+
+    def cached(self, key_id: str) -> dict[str, object] | None:
+        return next(
+            (
+                key
+                for key in self.keys
+                if isinstance(key, dict)
+                and key.get("kid") == key_id
+                and key.get("kty") == "RSA"
+                and key.get("use", "sig") == "sig"
+                and key.get("alg", "RS256") == "RS256"
+            ),
+            None,
+        )
+
+    def fetch(self) -> None:
+        try:
+            document, cache_control = provider_response(google_jwks)
+            keys = document.get("keys")
+            if not isinstance(keys, list):
+                raise ProviderError("invalid_token")
+            max_age = re.search(r"\bmax-age=(\d{1,9})", cache_control)
+            lifetime = max(int(max_age[1]) if max_age else 0, self.shortest_lifetime)
+            self.keys = keys
+            self.expires_at = monotonic() + min(lifetime, self.longest_lifetime)
+        finally:
+            # Set after the attempt, so a request beside this one fetches for itself.
+            self.refetch_at = monotonic() + self.shortest_lifetime
+
+
+google_keys = GoogleKeys()
 
 
 @dataclass(frozen=True)
@@ -121,21 +186,7 @@ class GoogleLogin:
                 or not key_id
             ):
                 raise ProviderError("invalid_token")
-            keys = provider_json(google_jwks).get("keys")
-            if not isinstance(keys, list):
-                raise ProviderError("invalid_token")
-            key = next(
-                (
-                    candidate
-                    for candidate in keys
-                    if isinstance(candidate, dict)
-                    and candidate.get("kid") == key_id
-                    and candidate.get("kty") == "RSA"
-                    and candidate.get("use", "sig") == "sig"
-                    and candidate.get("alg", "RS256") == "RS256"
-                ),
-                None,
-            )
+            key = google_keys.find(key_id)
             if key is None:
                 raise ProviderError("invalid_token")
             claims = jwt.decode(

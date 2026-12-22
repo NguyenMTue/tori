@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from tori.auth import login_provider
 from tori.login_providers import (
     FacebookLogin,
+    GoogleKeys,
     GoogleLogin,
     ProviderError,
     VerifiedIdentity,
@@ -80,12 +81,18 @@ def test_google_validates_identity_and_uses_pkce(
         headers={"kid": "test-key"},
     )
     verifier = "a" * 64
+    key_fetches = 0
 
     def fake_provider(
-        url: str, *, form: dict[str, str] | None = None
-    ) -> dict[str, Any]:
+        url: str,
+        *,
+        form: dict[str, str] | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> tuple[dict[str, Any], str]:
+        nonlocal key_fetches
         if url == google_jwks:
-            return {"keys": [jwk]}
+            key_fetches += 1
+            return {"keys": [jwk]}, "public, max-age=3600"
         assert url == "https://oauth2.googleapis.com/token"
         assert form == {
             "grant_type": "authorization_code",
@@ -95,9 +102,10 @@ def test_google_validates_identity_and_uses_pkce(
             "client_secret": "client-secret-placeholder",
             "redirect_uri": google_callback,
         }
-        return {"id_token": token}
+        return {"id_token": token}, "no-store"
 
-    monkeypatch.setattr("tori.login_providers.provider_json", fake_provider)
+    monkeypatch.setattr("tori.login_providers.google_keys", GoogleKeys())
+    monkeypatch.setattr("tori.login_providers.provider_response", fake_provider)
     provider = GoogleLogin("client-id", "client-secret-placeholder", google_callback)
     authorization = urlsplit(provider.authorization_url("browser-state", verifier))
     query = parse_qs(authorization.query)
@@ -115,13 +123,115 @@ def test_google_validates_identity_and_uses_pkce(
         ],
         "code_challenge_method": ["S256"],
     }
-    if case not in ("bad_signature", "bad_audience", "bad_issuer", "expired"):
-        assert provider.exchange("authorization-code", verifier) == VerifiedIdentity(
-            "google-subject", str(claims["email"]), case in ("valid", "workspace")
-        )
-    else:
-        with pytest.raises(ProviderError, match="^invalid_token$"):
-            provider.exchange("authorization-code", verifier)
+    for _ in range(2):
+        if case not in ("bad_signature", "bad_audience", "bad_issuer", "expired"):
+            identity = provider.exchange("authorization-code", verifier)
+            assert identity == VerifiedIdentity(
+                "google-subject", str(claims["email"]), case in ("valid", "workspace")
+            )
+        else:
+            with pytest.raises(ProviderError, match="^invalid_token$"):
+                provider.exchange("authorization-code", verifier)
+    assert key_fetches == 1
+
+
+class KeyServer:
+    """Stands in for the HTTPS connection to Google's certs endpoint."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.now = 1000.0
+        self.fetches = 0
+        self.status = 200
+        self.cache_control: str | None = "public, max-age=3600, must-revalidate"
+        self.kids = ["first"]
+        self.store = GoogleKeys()
+        monkeypatch.setattr("tori.login_providers.monotonic", lambda: self.now)
+        monkeypatch.setattr("http.client.HTTPSConnection", self.connect)
+
+    def connect(self, host: str, timeout: int) -> "KeyServer":
+        assert host == "www.googleapis.com"
+        self.fetches += 1
+        return self
+
+    def request(self, method: str, path: str, **_: object) -> None:
+        assert (method, path) == ("GET", "/oauth2/v3/certs")
+
+    def getresponse(self) -> "KeyServer":
+        return self
+
+    def getheader(self, name: str, default: str) -> str:
+        assert name == "Cache-Control"
+        return self.cache_control or default
+
+    def read(self, _: int) -> bytes:
+        return json.dumps(
+            {"keys": [{"kid": kid, "kty": "RSA"} for kid in self.kids]}
+        ).encode()
+
+    def close(self) -> None:
+        pass
+
+    def knows(self, kid: str) -> bool:
+        return self.store.find(kid) is not None
+
+
+def test_google_keys_are_kept_for_max_age(monkeypatch: pytest.MonkeyPatch) -> None:
+    server = KeyServer(monkeypatch)
+    assert server.knows("first") and server.knows("first")
+    server.now += 3599
+    # An outage does not matter while the keys are fresh.
+    server.status = 503
+    assert server.knows("first")
+    assert server.fetches == 1
+    server.now += 1
+    with pytest.raises(ProviderError, match="^provider_unavailable$"):
+        server.knows("first")
+    server.status = 200
+    assert server.knows("first")
+    assert server.fetches == 3
+
+
+@pytest.mark.parametrize(
+    "cache_control, lifetime",
+    [(None, 60), ("no-cache, max-age=0", 60), ("max-age=999999999", 86400)],
+)
+def test_google_key_lifetime_is_bounded(
+    monkeypatch: pytest.MonkeyPatch, cache_control: str | None, lifetime: int
+) -> None:
+    server = KeyServer(monkeypatch)
+    server.cache_control = cache_control
+    assert server.knows("first")
+    server.now += lifetime - 1
+    assert server.knows("first") and server.fetches == 1
+    server.now += 1
+    assert server.knows("first") and server.fetches == 2
+
+
+@pytest.mark.parametrize("status", [200, 503])
+def test_unknown_google_key_refetches_at_most_once_a_minute(
+    monkeypatch: pytest.MonkeyPatch, status: int
+) -> None:
+    server = KeyServer(monkeypatch)
+    for attempt in range(20):
+        assert not server.knows(f"forged-{attempt}")
+    assert server.fetches == 1
+    server.now += 60
+    server.status = status
+    refused = 0
+    for attempt in range(20):
+        try:
+            assert not server.knows(f"forged-{attempt}")
+        except ProviderError:
+            refused += 1
+    assert refused == (0 if status == 200 else 1)
+    assert server.fetches == 2
+    assert server.knows("first")
+    # A key that Google really added is found once the minute is over.
+    server.status = 200
+    server.kids.append("second")
+    server.now += 60
+    assert server.knows("second")
+    assert server.fetches == 3
 
 
 def test_facebook_email_remains_unverified(monkeypatch: pytest.MonkeyPatch) -> None:
