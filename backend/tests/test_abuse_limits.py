@@ -1,7 +1,7 @@
 import os
 from collections.abc import Iterator
 from datetime import date, datetime, time, timedelta
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 import test_checkout
@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from tori.db import database_engine
 from tori.main import app
-from tori.models import LoginLimit, WorkshopDay
+from tori.models import Booking, LoginLimit, WorkshopDay
 from tori.rates import database_time, local_time
 
 pytestmark = pytest.mark.skipif(
@@ -140,3 +140,46 @@ def test_guest_leaves_a_phone_number_or_email_for_the_store(stores: list[int]) -
         rows = staff.get("/api/admin/workshop/assessments").json()
         shown = next(row for row in rows if row["id"] == booked.json()["id"])
         assert shown["contact"] == "+84 90 123 45 67"
+
+
+def test_staff_see_open_assessments_first_and_page_through_the_rest(
+    stores: list[int],
+) -> None:
+    days = open_days(stores[0], 2)
+    booked = {}
+    for name, day, slot in (("far", days[1], 0), ("near", days[0], 0)):
+        with visitor(uuid4().hex) as client:
+            booked[name] = book(client, stores[0], at(day, slot)).json()["id"]
+    with visitor(uuid4().hex) as client:
+        gone = book(client, stores[0], at(days[1], 1)).json()["id"]
+        client.post(f"/api/bookings/{gone}/cancel", json={"revision": 1})
+    with Session(database_engine()) as db, db.begin():
+        overdue = db.get_one(Booking, UUID(booked["near"]))
+        overdue.starts_at -= timedelta(days=4000)
+        overdue.ends_at -= timedelta(days=4000)
+    url = "/api/admin/workshop/assessments"
+    with visitor(uuid4().hex) as staff:
+        staff_login(staff, stores[0])
+        # Other tests leave bookings here, so walk the pages to reach the last one.
+        seen: list[dict[str, str]] = []
+        while page := staff.get(f"{url}?offset={len(seen)}").json():
+            assert len(page) <= 50
+            seen += page
+        starts = [datetime.fromisoformat(row["starts_at"]) for row in seen]
+        assert starts == sorted(starts)
+        ids = [row["id"] for row in seen]
+        assert len(ids) == len(set(ids)) and gone not in ids
+        assert ids.index(booked["near"]) < ids.index(booked["far"])
+        closed = staff.get(f"{url}?view=closed").json()
+        assert closed[0]["id"] == gone
+        assert {row["state"] for row in closed} <= {
+            "cancelled_by_customer",
+            "cancelled_by_shop",
+            "no_show",
+            "corrected",
+        }
+        assert all(
+            row["state"] == "completed"
+            for row in staff.get(f"{url}?view=completed").json()
+        )
+        assert staff.get(f"{url}?view=all").status_code == 422

@@ -72,6 +72,9 @@ test("store staff creates a new repair quote version", async ({ page, baseURL })
     return route.fulfill({ status: 404 });
   });
   await page.goto("/admin/workshop/assessments");
+  const listed = page.waitForRequest((request) => request.url().includes("assessments?view=completed&offset=0"));
+  await page.getByRole("button", { name: "Inspected" }).click();
+  await listed;
   await page.getByRole("button", { name: /Completed/ }).click();
   await page.getByLabel("Reason for scope or changes").fill("Inspection complete");
   await page.getByLabel("Proposed repair start (Vietnam)").fill("2099-06-01T09:00");

@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from "react-router";
 import { formatPrice, type Locale } from "./api";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
+import { PageButtons } from "./staff-desk-controls";
 import "./workshop.css";
 
 type Text = (english: string, vietnamese: string) => string;
@@ -245,16 +246,27 @@ export function AssessmentDesk({ locale }: { locale: Locale }) {
   const [bookings, setBookings] = useState<StaffBooking[]>([]);
   const [selected, setSelected] = useState<StaffBooking>();
   const [error, setError] = useState<unknown>();
-  const refresh = () => read<StaffBooking[]>("/admin/workshop/assessments").then(setBookings).catch(setError);
-  useEffect(() => { refresh(); }, []);
+  const [view, setView] = useState("active");
+  const [offset, setOffset] = useState(0);
+  const latest = useRef("");
+  const refresh = () => {
+    const path = `/admin/workshop/assessments?view=${view}&offset=${offset}`;
+    latest.current = path;
+    return read<StaffBooking[]>(path).then((rows) => { if (latest.current === path) { setBookings(rows); setError(undefined); } }).catch(setError);
+  };
+  useEffect(() => { refresh(); }, [view, offset]);
   return <section className="workshop-page">
     <h1>{text("Repair assessment desk", "Tiếp nhận kiểm tra xe")}</h1>
     {error != null && <p role="alert">{errorCopy(error, text)}</p>}
     <article className="workshop-panel">
       <h2>{text("Assessments", "Lịch kiểm tra")}</h2>
+      <div className="workshop-actions">{([["active", "To do", "Cần làm"], ["completed", "Inspected", "Đã kiểm tra"], ["closed", "Cancelled or missed", "Đã hủy hoặc vắng"]] as const).map(([value, english, vietnamese]) =>
+        <Button key={value} variant={value === view ? "default" : "outline"} aria-pressed={value === view} onClick={() => { setView(value); setOffset(0); }}>{text(english, vietnamese)}</Button>)}</div>
+      {!bookings.length && <p>{text("Nothing here.", "Không có lịch nào.")}</p>}
       {bookings.map((booking) => <Button key={booking.id} variant="outline" aria-pressed={booking.id === selected?.id} onClick={() => setSelected(booking)}>
         {when(locale, booking.starts_at, "medium")} · {bookingStates[booking.state] ? text(...bookingStates[booking.state]) : text("Pending", "Đang chờ")} · {booking.id.slice(0, 8)}
       </Button>)}
+      <PageButtons locale={locale} offset={offset} go={setOffset} size={50} more={bookings.length === 50} />
     </article>
     {selected && <AssessmentEditor key={selected.id} locale={locale} initial={selected} onChange={refresh} />}
   </section>;
@@ -283,6 +295,10 @@ function AssessmentEditor({ locale, initial, onChange }: { locale: Locale; initi
     {(booking.state === "booked" || booking.state === "checked_in") && <Button disabled={busy} onClick={() => act(async () => {
       setBooking(await post<Booking>(`${path}/${booking.state === "booked" ? "check-in" : "complete"}`, { revision: booking.revision })); onChange();
     })}>{booking.state === "booked" ? text("Check in bike", "Tiếp nhận xe") : text("Complete assessment", "Hoàn tất kiểm tra")}</Button>}
+    {/* Without this a missed appointment stays at the top of the list. */}
+    {booking.state === "booked" && Date.now() > Date.parse(booking.starts_at) + 15 * 60_000 && <Button variant="outline" disabled={busy} onClick={() => act(async () => {
+      setBooking(await post<Booking>(`${path}/no-show`, { revision: booking.revision, reason: text("The customer did not arrive.", "Khách không đến.") })); onChange();
+    })}>{text("Customer did not arrive", "Khách không đến")}</Button>}
     {quote && <QuoteSummary locale={locale} quote={quote} />}
     {!!quote?.consumed_parts.length && <>
       <h3>{text("Parts already consumed", "Phụ tùng đã sử dụng")}</h3>
