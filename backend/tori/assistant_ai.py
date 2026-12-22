@@ -6,8 +6,9 @@ from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import aclosing, suppress
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
+from time import perf_counter
 from typing import Annotated, Literal, cast
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import anthropic
 from anthropic.types import MessageParam, ToolParam, ToolResultBlockParam, Usage
@@ -15,13 +16,13 @@ from anyio import CancelScope
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.sse import EventSourceResponse, ServerSentEvent
-from pydantic import Field, JsonValue
+from pydantic import Field, JsonValue, StrictBool
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from tori.assistant import Input, Preferences, recommendations
-from tori.assistant_budget import Reservation, reserve, settle
+from tori.assistant_budget import Reservation, record, reserve, settle
 from tori.assistant_memory import Exchange, Owner, recall, remember
 from tori.assistant_privacy import clear_amounts, model_text
 from tori.assistant_tools import (
@@ -37,6 +38,7 @@ from tori.auth import require_origin, session_cookie, token_hash
 from tori.catalogue import Language
 from tori.checkout import issue_guest, lock_guest, lock_login_user
 from tori.db import Database, database_engine
+from tori.models import AssistantTurn
 from tori.rates import database_time, local_time
 from tori.support import require_bot_allowed
 
@@ -119,6 +121,8 @@ class Turn:
     spend: int = 0
     reserved_round: bool = False
     stops: list[str] = field(default_factory=list)
+    tools: list[str] = field(default_factory=list)
+    id: UUID = field(default_factory=uuid4)
 
     def recent_products(self) -> list[str]:
         """The page or last answer first, then products of earlier turns."""
@@ -425,6 +429,7 @@ async def rounds(
         results: list[ToolResultBlockParam] = []
         for call in calls:
             if call.name in TOOLS:
+                turn.tools.append(call.name)
                 yield ServerSentEvent(event="status", data={"tool": call.name})
             result = await run_in_threadpool(execute_tool, turn, call.name, call.input)
             collect_prices(result.facts, turn.prices)
@@ -465,10 +470,25 @@ def provider(key: str) -> anthropic.AsyncAnthropic:
     return anthropic.AsyncAnthropic(api_key=key, max_retries=0, timeout=DEADLINE)
 
 
+def turn_record(
+    turn: Turn, mode: str, reason: str | None, started: float, cost: int
+) -> AssistantTurn:
+    return AssistantTurn(
+        id=turn.id,
+        mode=mode,
+        reason=reason,
+        tools=turn.tools,
+        stops=turn.stops,
+        milliseconds=round((perf_counter() - started) * 1000),
+        nanodollars=cost,
+    )
+
+
 @router.post("/chat/stream", response_class=EventSourceResponse)
 async def conversation(
     turn: Annotated[Turn, Depends(start_turn)],
 ) -> AsyncIterator[ServerSentEvent]:
+    started = perf_counter()
     key = os.environ.get("ANTHROPIC_API_KEY")
     admission: Reservation | str = "no_model"
     if key and key.strip():
@@ -476,9 +496,10 @@ async def conversation(
             admission = await run_in_threadpool(reserve, turn.principal, MAX_TURN_COST)
         except SQLAlchemyError:
             admission = "unavailable"
+    reason: str | None = None
     if isinstance(admission, Reservation) and key:
-        reason = "unavailable"
-        success = False
+        # A visitor who leaves cancels this generator: only "finally" still runs.
+        mode = "stopped"
         answer: list[str] = []
         try:
             yield ServerSentEvent(event="status", data={"stage": "thinking"})
@@ -491,20 +512,25 @@ async def conversation(
                     if event.event == "text":
                         answer.append(str(event.data))
                     yield event
-            success = True
+            mode = "handover" if turn.handover else "model"
         except TimeoutError:
-            reason = "timeout"
+            mode, reason = "fallback", "timeout"
         except HTTPException as error:
+            mode = "fallback"
             reason = (
                 "bot_paused" if error.detail == "bot_paused" else "session_required"
             )
         except (anthropic.APIError, SQLAlchemyError, ValueError):
-            reason = "unavailable"
+            mode, reason = "fallback", "unavailable"
         finally:
             actual = turn.spend + (MAX_ROUND_COST if turn.reserved_round else 0)
-            with CancelScope(shield=True), suppress(SQLAlchemyError):
-                await run_in_threadpool(settle, admission, actual)
-        if success:
+            saved = turn_record(turn, mode, reason, started, actual)
+            with CancelScope(shield=True):
+                with suppress(SQLAlchemyError):
+                    await run_in_threadpool(settle, admission, actual)
+                with suppress(SQLAlchemyError):
+                    await run_in_threadpool(record, saved)
+        if reason is None:
             shown = list(turn.cards)[:8]
             if answer:
                 with suppress(SQLAlchemyError):
@@ -514,13 +540,18 @@ async def conversation(
             yield ServerSentEvent(
                 event="done",
                 data={
-                    "mode": "handover" if turn.handover else "model",
+                    "mode": mode,
                     "product_ids": shown or turn.recent_products(),
+                    "turn_id": turn.id,
                 },
             )
             return
     else:
         reason = admission if isinstance(admission, str) else "no_model"
+        with suppress(SQLAlchemyError):
+            await run_in_threadpool(
+                record, turn_record(turn, "fallback", reason, started, 0)
+            )
     yield ServerSentEvent(event="notice", data={"code": reason})
     if reason not in {"bot_paused", "session_required"}:
         try:
@@ -528,4 +559,21 @@ async def conversation(
         except SQLAlchemyError:
             cards = []
         yield ServerSentEvent(event="cards", data={"items": cards, "comparison": False})
-    yield ServerSentEvent(event="done", data={"mode": "fallback", "product_ids": []})
+    yield ServerSentEvent(
+        event="done",
+        data={"mode": "fallback", "product_ids": [], "turn_id": turn.id},
+    )
+
+
+class Rating(Input):
+    helpful: StrictBool
+
+
+@router.post("/chat/turns/{turn_id}/rating", status_code=204)
+def rate(turn_id: UUID, data: Rating, db: Database) -> None:
+    """The random turn id was sent only to the visitor who got the answer."""
+    turn = db.get(AssistantTurn, turn_id)
+    if turn is None:
+        raise HTTPException(404, "Answer not found")
+    turn.helpful = data.helpful
+    db.commit()

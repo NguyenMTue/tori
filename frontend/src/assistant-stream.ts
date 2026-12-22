@@ -12,7 +12,7 @@ export type AssistantEvent =
   | { name: "cards"; data: { items: AssistantCard[]; comparison: boolean } }
   | { name: "proposal"; data: AssistantProposal }
   | { name: "notice"; data: { code: string; reason?: string } }
-  | { name: "done"; data: { mode: "model" | "fallback" | "handover"; product_ids: string[] } };
+  | { name: "done"; data: { mode: "model" | "fallback" | "handover"; product_ids: string[]; turn_id: string } };
 
 const eventNames = new Set(["status", "text", "cards", "proposal", "notice", "done"]);
 

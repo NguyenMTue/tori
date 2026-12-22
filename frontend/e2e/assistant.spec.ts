@@ -77,7 +77,7 @@ for (const locale of ["vi", "en"] as const) {
           controller.enqueue(event("cards", { items: [product], comparison: false }));
           controller.enqueue(event("proposal", { id: "fake-proposal", sku: "PODIUM-620", options: { finish: "black" }, unit_vnd: 249000, quantity: 1, previous_quantity: 0, expires_at: "2027-01-01T10:30:00Z" }));
           controller.enqueue(event("notice", { code: "handover" }));
-          controller.enqueue(event("done", { mode: "handover", product_ids: [product.slug] }));
+          controller.enqueue(event("done", { mode: "handover", product_ids: [product.slug], turn_id: "fake-turn" }));
           controller.close();
         }});
         return Promise.resolve(new Response(stream, { headers: { "content-type": "text/event-stream" } }));
@@ -88,6 +88,11 @@ for (const locale of ["vi", "en"] as const) {
       expect(route.request().postDataJSON()).toEqual({ confirmed: true });
       confirmations += 1;
       return route.fulfill({ json: { revision: 2 } });
+    });
+    let rating: unknown;
+    await page.route("**/api/chat/turns/fake-turn/rating", (route) => {
+      rating = route.request().postDataJSON();
+      return route.fulfill({ status: 204 });
     });
     await page.goto("/gear/camelbak-podium-620");
     await page.getByRole("link", { name: vi ? "Hỏi AI Tori về sản phẩm này" : "Ask Tori AI about this product" }).press("Enter");
@@ -112,6 +117,10 @@ for (const locale of ["vi", "en"] as const) {
     await confirm.press("Enter");
     await expect(panel.getByRole("status")).toHaveText(vi ? "Đã thêm vào giỏ." : "Added to cart.");
     expect(confirmations).toBe(1);
+    const helpful = panel.getByRole("button", { name: vi ? "Hữu ích" : "Helpful", exact: true });
+    await helpful.press("Enter");
+    await expect(helpful).toHaveAttribute("aria-pressed", "true");
+    expect(rating).toEqual({ helpful: true });
     const summary = panel.getByRole("checkbox");
     await expect(summary).not.toBeChecked();
     await summary.press("Space");
@@ -135,3 +144,36 @@ test("no-model chat falls back to the current bike filter", async ({ page }) => 
   await expect(panel.getByRole("link", { name: /Giant Escape Disc 2/ })).toBeVisible();
   await expect(panel.getByRole("link", { name: /Talk to staff/ })).toHaveAttribute("href", "/support");
 });
+
+for (const locale of ["vi", "en"] as const) {
+  test(`admin sees turns and changes the caps in ${locale}`, async ({ page }, info) => {
+    const vi = locale === "vi";
+    await page.addInitScript((language) => localStorage.setItem("tori-locale", language), locale);
+    await page.route("**/api/me", (route) => route.fulfill({ json: { email: "admin@tori.test", role: "admin" } }));
+    let setting = { enabled: true, daily_nanodollars: 5e8, monthly_nanodollars: 5e9 };
+    await page.route("**/api/admin/assistant", (route) => {
+      if (route.request().method() === "PATCH") setting = { ...setting, ...route.request().postDataJSON() };
+      return route.fulfill({ json: setting });
+    });
+    const turn = { at: "2026-12-22T03:00:00Z", tools: [], stops: [], milliseconds: 1840, nanodollars: 0, helpful: null, reason: null };
+    await page.route("**/api/admin/assistant/turns", (route) => route.fulfill({ json: {
+      today_nanodollars: 1.2e6, month_nanodollars: 3.4e7, helpful: 3, unhelpful: 1,
+      turns: [
+        { ...turn, id: "a", mode: "model", tools: ["search_products", "get_products"], stops: ["tool_use", "end_turn"], nanodollars: 6e5, helpful: true },
+        { ...turn, id: "b", mode: "fallback", reason: "unavailable" },
+      ],
+    } }));
+    await page.goto("/admin/assistant");
+    await expect(page.getByRole("row")).toHaveCount(3);
+    await expect(page.getByRole("row").nth(1)).toContainText("search_products, get_products");
+    await expect(page.getByRole("row").nth(2)).toContainText(vi ? "Dự phòng (unavailable)" : "Fallback (unavailable)");
+    await expect(page.getByText("US$0.0340")).toBeVisible();
+    await page.getByLabel(vi ? /mỗi tháng/ : /Monthly/).fill("4.5");
+    await page.getByRole("button", { name: vi ? "Lưu mức chi" : "Save caps" }).press("Enter");
+    await expect.poll(() => setting).toEqual({ enabled: true, daily_nanodollars: 5e8, monthly_nanodollars: 4.5e9 });
+    await page.getByRole("switch").press("Enter");
+    await expect(page.getByRole("switch")).toHaveAttribute("aria-checked", "false");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.screenshot({ path: info.outputPath("admin-assistant.png"), fullPage: true });
+  });
+}

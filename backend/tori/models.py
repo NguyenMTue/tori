@@ -1182,10 +1182,21 @@ class SupportMessage(Base):
 
 class AssistantSetting(Base):
     __tablename__ = "assistant_settings"
-    __table_args__ = (CheckConstraint("id = 1", name="singleton"),)
+    __table_args__ = (
+        CheckConstraint("id = 1", name="singleton"),
+        CheckConstraint(
+            "daily_nanodollars >= 0 AND monthly_nanodollars >= 0", name="caps"
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
     enabled: Mapped[bool] = mapped_column(server_default=text("true"))
+    daily_nanodollars: Mapped[int] = mapped_column(
+        BigInteger, server_default="500000000"
+    )
+    monthly_nanodollars: Mapped[int] = mapped_column(
+        BigInteger, server_default="5000000000"
+    )
 
 
 class AssistantDailySpend(Base):
@@ -1203,6 +1214,29 @@ class AssistantDailyTurn(Base):
     day: Mapped[date] = mapped_column(primary_key=True)
     principal: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
     turns: Mapped[int]
+
+
+class AssistantTurn(Base):
+    """What a turn did and cost. It never holds the text or who asked."""
+
+    __tablename__ = "assistant_turns"
+    __table_args__ = (
+        CheckConstraint(
+            "mode IN ('model', 'handover', 'fallback', 'stopped')", name="mode"
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.clock_timestamp(), index=True
+    )
+    mode: Mapped[str] = mapped_column(Text)
+    reason: Mapped[str | None] = mapped_column(Text)
+    tools: Mapped[list[str]] = mapped_column(JSONB)
+    stops: Mapped[list[str]] = mapped_column(JSONB)
+    milliseconds: Mapped[int]
+    nanodollars: Mapped[int] = mapped_column(BigInteger)
+    helpful: Mapped[bool | None]
 
 
 class AssistantExchange(Base):

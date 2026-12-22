@@ -2,6 +2,8 @@ import asyncio
 import json
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from datetime import UTC, date, datetime
 from threading import Event
 from typing import Any
 from uuid import uuid4
@@ -11,7 +13,7 @@ import pytest
 import test_checkout
 from fake_claude import Block, Server, events_of
 from fastapi.testclient import TestClient
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 from starlette.types import Message
 from test_assistant import login
@@ -26,6 +28,8 @@ from tori.models import (
     AssistantDailySpend,
     AssistantDailyTurn,
     AssistantExchange,
+    AssistantSetting,
+    AssistantTurn,
     GuestSession,
     Product,
     ProductTranslation,
@@ -86,7 +90,8 @@ def test_server_cards_and_previous_true_price(
     answer = ask(client, "Tìm xe giúp mình")
     assert of(answer, "cards")[0]["items"][0]["slug"] == sku
     assert of(answer, "text") == ["Xe có giá 6.500.125đ."]
-    assert of(answer, "done") == [{"mode": "model", "product_ids": [sku]}]
+    (done,) = of(answer, "done")
+    assert (done["mode"], done["product_ids"]) == ("model", [sku])
     assert "tool_result" in str(server.requests[-1]["messages"])
     assert server.requests[0]["model"] == assistant_ai.MODEL
     assert "cache_control" not in server.requests[0]
@@ -487,6 +492,21 @@ def spend() -> int:
         return daily.nanodollars if daily else 0
 
 
+@contextmanager
+def caps(**limits: int) -> Iterator[None]:
+    with Session(database_engine()) as db, db.begin():
+        db.execute(update(AssistantSetting).values(limits))
+    try:
+        yield
+    finally:
+        with Session(database_engine()) as db, db.begin():
+            db.execute(
+                update(AssistantSetting).values(
+                    daily_nanodollars=500_000_000, monthly_nanodollars=5_000_000_000
+                )
+            )
+
+
 def guest_turns(client: TestClient) -> int:
     cookie = client.cookies.get(guest_cookie)
     assert cookie is not None
@@ -515,10 +535,8 @@ def test_two_requests_cannot_reserve_same_budget(
     server = SlowServer([["Xin chào."]])
     use_server(monkeypatch, server)
     before = spend()
-    monkeypatch.setattr(
-        assistant_budget, "DAILY_SPEND", before + assistant_ai.MAX_TURN_COST
-    )
     with (
+        caps(daily_nanodollars=before + assistant_ai.MAX_TURN_COST),
         ThreadPoolExecutor(max_workers=2) as pool,
         TestClient(app, base_url=origin) as other,
     ):
@@ -533,6 +551,89 @@ def test_two_requests_cannot_reserve_same_budget(
         assert of(first.result(timeout=5), "done")[0]["mode"] == "model"
     assert len(server.requests) == 1
     assert spend() - before == 250_000
+
+
+@pytest.mark.parametrize(
+    ("spent_on", "asked_at", "blocked"),
+    [
+        # 17:00 UTC is midnight in the shop: the month starts and ends there.
+        (date(2031, 1, 1), datetime(2031, 1, 31, 16, 59, tzinfo=UTC), True),
+        (date(2031, 1, 31), datetime(2031, 1, 31, 17, 1, tzinfo=UTC), False),
+        (date(2031, 2, 1), datetime(2031, 1, 31, 17, 1, tzinfo=UTC), True),
+        (date(2030, 12, 31), datetime(2030, 12, 31, 17, 1, tzinfo=UTC), False),
+    ],
+)
+def test_monthly_cap_blocks_the_model_and_keeps_the_fallback(
+    shop: Data,
+    monkeypatch: pytest.MonkeyPatch,
+    spent_on: date,
+    asked_at: datetime,
+    blocked: bool,
+) -> None:
+    client, _, _ = shop
+    server = Server([["Xin chào."]])
+    use_server(monkeypatch, server)
+    monkeypatch.setattr(assistant_budget, "database_time", lambda db: asked_at)
+    limit = 5_000_000_000
+    future = AssistantDailySpend.day.between(date(2030, 1, 1), date(2032, 1, 1))
+    with Session(database_engine()) as db, db.begin():
+        db.execute(delete(AssistantDailySpend).where(future))
+        db.add(AssistantDailySpend(day=spent_on, nanodollars=limit))
+    filters = {"locale": "vi", "style": "city", "size": "M", "budget_vnd": 6_500_125}
+    try:
+        with caps(daily_nanodollars=2 * limit, monthly_nanodollars=limit):
+            answer = ask(client, "Tìm xe", filters=filters)
+    finally:
+        with Session(database_engine()) as db, db.begin():
+            db.execute(delete(AssistantDailySpend).where(future))
+    if blocked:
+        assert of(answer, "notice") == [{"code": "budget"}]
+        assert of(answer, "cards")[-1]["items"] and not server.requests
+    else:
+        assert of(answer, "done")[0]["mode"] == "model" and server.requests
+
+
+def test_turns_are_recorded_and_rated_without_their_text(
+    shop: Data, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, sku, stores = shop
+    use_server(
+        monkeypatch,
+        Server([[("get_products", {"product_ids": [sku]})], ["Đây là mẫu bí mật."]]),
+    )
+    good = of(ask(client, "Câu hỏi bí mật"), "done")[0]["turn_id"]
+    use_server(monkeypatch, Server([[]], status=529))
+    failed = of(ask(client, "Câu hỏi bí mật"), "done")[0]["turn_id"]
+    path = f"/api/chat/turns/{good}/rating"
+    assert client.post(path, json={"helpful": True}).status_code == 403
+    assert (
+        client.post(path, headers=headers, json={"helpful": False}).status_code == 204
+    )
+    unknown = f"/api/chat/turns/{uuid4()}/rating"
+    assert (
+        client.post(unknown, headers=headers, json={"helpful": True}).status_code == 404
+    )
+    with (
+        TestClient(app, base_url=origin) as admin,
+        TestClient(app, base_url=origin) as staff,
+    ):
+        staff_login(admin, None)
+        staff_login(staff, stores[0])
+        assert staff.get("/api/admin/assistant/turns").status_code == 403
+        report = admin.get("/api/admin/assistant/turns")
+    assert "bí mật" not in report.text and sku not in report.text
+    data = report.json()
+    assert data["unhelpful"] >= 1
+    assert data["month_nanodollars"] >= data["today_nanodollars"] == spend()
+    turns = {turn["id"]: turn for turn in data["turns"]}
+    assert turns[good]["mode"] == "model" and turns[good]["helpful"] is False
+    assert turns[good]["tools"] == ["get_products"]
+    assert turns[good]["stops"] == ["tool_use", "end_turn"]
+    assert turns[good]["nanodollars"] == 500_000
+    assert (turns[failed]["mode"], turns[failed]["reason"]) == (
+        "fallback",
+        "unavailable",
+    )
 
 
 def test_admin_switch_prevents_new_model_calls(
@@ -554,11 +655,14 @@ def test_admin_switch_prevents_new_model_calls(
             == 403
         )
         assert admin.patch(path, json={"enabled": False}).status_code == 403
-        assert admin.patch(path, headers=headers, json={"enabled": False}).json() == {
-            "enabled": False
+        off = {
+            "enabled": False,
+            "daily_nanodollars": 500_000_000,
+            "monthly_nanodollars": 5_000_000_000,
         }
+        assert admin.patch(path, headers=headers, json={"enabled": False}).json() == off
         try:
-            assert admin.get(path).json() == {"enabled": False}
+            assert admin.get(path).json() == off
             assert of(ask(client, "Tìm xe"), "notice") == [{"code": "disabled"}]
             assert not server.requests and guest_turns(client) == 0
         finally:
@@ -649,3 +753,6 @@ def test_disconnect_cancels_model_and_counts_turn(
 
     asyncio.run(disconnect())
     assert guest_turns(client) == 1 and spend() - before == assistant_ai.MAX_ROUND_COST
+    with Session(database_engine()) as db:
+        newest = db.scalars(select(AssistantTurn).order_by(AssistantTurn.at.desc()))
+        assert next(iter(newest)).mode == "stopped"

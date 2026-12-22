@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { ThumbsDown, ThumbsUp } from "lucide-react";
 import { Link, useLocation } from "react-router";
 import { formatPrice, type Locale } from "./api";
 import { readAssistant, type AssistantCard, type AssistantProposal } from "./assistant-stream";
@@ -40,6 +41,7 @@ const chatCopy = {
     product: "Sản phẩm", price: "Giá", stock: "Tồn kho", contact: "Hỏi giá tại cửa hàng", you: "Bạn", ai: "AI Tori",
     from: "Từ", amount: (count: number) => `Còn ${count} sản phẩm`, soldOut: "Hết hàng",
     proposal: "Kiểm tra trước khi thêm vào giỏ", confirm: "Xác nhận thêm vào giỏ", dismiss: "Bỏ qua",
+    rate: "Đánh giá câu trả lời", helpful: "Hữu ích", unhelpful: "Chưa hữu ích", rated: "Cảm ơn bạn đã đánh giá.", rateFailed: "Chưa gửi được đánh giá. Vui lòng thử lại.",
     cartQuantity: "Số lượng trong giỏ sau khi xác nhận", expires: "Xác nhận trước",
     cartAdded: "Đã thêm vào giỏ.", cartFailed: "Đề xuất không còn hiệu lực. Vui lòng hỏi lại.",
     suggestions: ["Tìm xe đi làm dưới 16 triệu", "Cao 170 cm thì chọn cỡ xe gì?", "Đơn của tôi tới đâu rồi?"],
@@ -58,6 +60,7 @@ const chatCopy = {
     product: "Product", price: "Price", stock: "Stock", contact: "Ask the shop for pricing", you: "You", ai: "Tori AI",
     from: "From", amount: (count: number) => `${count} in stock`, soldOut: "Out of stock",
     proposal: "Review before adding to cart", confirm: "Confirm add to cart", dismiss: "Dismiss",
+    rate: "Rate this answer", helpful: "Helpful", unhelpful: "Not helpful", rated: "Thanks for your rating.", rateFailed: "The rating was not sent. Please try again.",
     cartQuantity: "Quantity in cart after confirmation", expires: "Confirm before",
     cartAdded: "Added to cart.", cartFailed: "This proposal is no longer valid. Please ask again.",
     suggestions: ["Find a commuter bike under 16 million VND", "What frame size should I try at 170 cm?", "Where are my orders?"],
@@ -90,6 +93,9 @@ function AssistantChat({ locale, threadId, product, getFilters, manualSummary }:
   const [confirming, setConfirming] = useState(false);
   const [share, setShare] = useState("");
   const [cartStatus, setCartStatus] = useState("");
+  const [turnId, setTurnId] = useState("");
+  const [helpful, setHelpful] = useState<boolean>();
+  const [rateStatus, setRateStatus] = useState("");
 
   useEffect(() => () => controller.current?.abort(), []);
 
@@ -104,6 +110,9 @@ function AssistantChat({ locale, threadId, product, getFilters, manualSummary }:
     setComparison([]);
     setProposal(undefined);
     setCartStatus("");
+    setTurnId("");
+    setHelpful(undefined);
+    setRateStatus("");
     setShare("");
     setNotice("");
     setStaffTopic("other");
@@ -136,6 +145,7 @@ function AssistantChat({ locale, threadId, product, getFilters, manualSummary }:
         } else if (name === "done") {
           recent.current = [...new Set([...data.product_ids, ...recent.current])].slice(0, 8);
           setPhase(data.mode);
+          if (data.mode !== "fallback") setTurnId(data.turn_id);
           announce(data.mode === "fallback" ? copy.fallback : [copy.complete, answer].filter(Boolean).join(" "));
         }
       });
@@ -172,6 +182,14 @@ function AssistantChat({ locale, threadId, product, getFilters, manualSummary }:
     }
   }
 
+  async function rate(value: boolean) {
+    const response = await fetch(`/api/chat/turns/${turnId}/rating`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ helpful: value }),
+    }).catch(() => undefined);
+    if (response?.ok) setHelpful(value);
+    setRateStatus(response?.ok ? copy.rated : copy.rateFailed);
+  }
+
   const link = (item: AssistantCard) => `${item.kind === "bike" ? "/bikes/" : "/gear/"}${item.slug}`;
   const price = (item: AssistantCard) => item.from_price_vnd === null
     ? copy.contact : `${copy.from} ${formatPrice(item.from_price_vnd, locale, "VND")}`;
@@ -206,6 +224,11 @@ function AssistantChat({ locale, threadId, product, getFilters, manualSummary }:
         {answer && <Message><MessageContent><b>{copy.ai}</b><p>{answer}</p></MessageContent></Message>}
       </div>)}
     </div>
+    {turnId && <div className="assistant-suggestions" role="group" aria-label={copy.rate}>
+      <Button variant="outline" size="icon" aria-label={copy.helpful} aria-pressed={helpful === true} onClick={() => void rate(true)}><ThumbsUp aria-hidden="true" /></Button>
+      <Button variant="outline" size="icon" aria-label={copy.unhelpful} aria-pressed={helpful === false} onClick={() => void rate(false)}><ThumbsDown aria-hidden="true" /></Button>
+      {rateStatus && <small role="status">{rateStatus}</small>}
+    </div>}
     {phase === "stopped" && <p>{copy.stopped}</p>}
     {notice && notice !== "handover" && <p>{notice === "bot_paused" ? copy.paused : copy.fallback}</p>}
     {phase === "fallback" && !cards.length && notice !== "bot_paused" && <small>{copy.empty}</small>}

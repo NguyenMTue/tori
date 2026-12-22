@@ -11,6 +11,9 @@ import { ReviewDesk } from "./reviews";
 import { StaffCalendar, StaffRevenue, StaffStock, StaffUsers } from "./staff-operations";
 import { request, RequestError, useAdminData } from "./staff-request";
 import { AssessmentDesk } from "./workshop";
+import { Button } from "./components/ui/button";
+import { Input } from "./components/ui/input";
+import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "./components/ui/table";
 import "./staff-desk.css";
 
 type Profile = { email: string; role: string };
@@ -135,18 +138,29 @@ function ProductEditor({ locale, role }: { locale: Locale; role: string }) {
   </>;
 }
 
+type AssistantSetting = { enabled: boolean; daily_nanodollars: number; monthly_nanodollars: number };
+type AssistantReport = {
+  today_nanodollars: number; month_nanodollars: number; helpful: number; unhelpful: number;
+  turns: { id: string; at: string; mode: string; reason: string | null; tools: string[]; stops: string[]; milliseconds: number; nanodollars: number; helpful: boolean | null }[];
+};
+
 function AssistantSettings({ locale }: { locale: Locale }) {
   const vi = locale === "vi";
-  const { data, error, setData } = useAdminData<{ enabled: boolean }>("/admin/assistant");
+  const { data, error, setData } = useAdminData<AssistantSetting>("/admin/assistant");
+  const { data: report, error: reportError } = useAdminData<AssistantReport>("/admin/assistant/turns");
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
+  const usd = (nanodollars: number, digits = 2) => `US$${(nanodollars / 1e9).toFixed(digits)}`;
+  const modes: Record<string, string> = vi
+    ? { model: "AI trả lời", handover: "Chuyển nhân viên", fallback: "Dự phòng", stopped: "Khách dừng" }
+    : { model: "AI answer", handover: "Sent to staff", fallback: "Fallback", stopped: "Visitor stopped" };
 
-  async function toggle() {
-    if (!data || saving) return;
+  async function save(change: Partial<AssistantSetting>) {
+    if (saving) return;
     setSaving(true);
     setFailed(false);
     try {
-      setData(await request("/admin/assistant", { method: "PATCH", body: JSON.stringify({ enabled: !data.enabled }) }));
+      setData(await request("/admin/assistant", { method: "PATCH", body: JSON.stringify(change) }));
     } catch {
       setFailed(true);
     } finally {
@@ -157,11 +171,45 @@ function AssistantSettings({ locale }: { locale: Locale }) {
   return <section className="admin-panel">
     <h1>{vi ? "Trợ lý AI" : "AI assistant"}</h1>
     <p>{vi ? "Tắt AI sẽ dừng lượt mới. Bộ lọc xe và hỗ trợ của nhân viên vẫn hoạt động." : "Turning off AI blocks new AI turns. The bike filter and staff chat stay available."}</p>
-    {data && <button type="button" role="switch" aria-checked={data.enabled} disabled={saving} onClick={() => void toggle()}>
-      {vi ? "Cho phép trợ lý AI" : "Enable AI assistant"}
-    </button>}
+    {data && <>
+      <button type="button" role="switch" aria-checked={data.enabled} disabled={saving} onClick={() => void save({ enabled: !data.enabled })}>
+        {vi ? "Cho phép trợ lý AI" : "Enable AI assistant"}
+      </button>
+      <form onSubmit={(event) => {
+        event.preventDefault();
+        const values = new FormData(event.currentTarget);
+        const cap = (name: string) => Math.round(Number(values.get(name)) * 100) * 1e7;
+        void save({ daily_nanodollars: cap("daily"), monthly_nanodollars: cap("monthly") });
+      }}>
+        <label>{vi ? "Mức chi tối đa mỗi ngày (US$)" : "Daily spending cap (US$)"}
+          <Input name="daily" type="number" required min="0" max="100" step="0.01" defaultValue={data.daily_nanodollars / 1e9} /></label>
+        <label>{vi ? "Mức chi tối đa mỗi tháng (US$)" : "Monthly spending cap (US$)"}
+          <Input name="monthly" type="number" required min="0" max="100" step="0.01" defaultValue={data.monthly_nanodollars / 1e9} /></label>
+        <Button type="submit" disabled={saving}>{vi ? "Lưu mức chi" : "Save caps"}</Button>
+      </form>
+    </>}
     {!data && !error && <p role="status">{vi ? "Đang tải…" : "Loading…"}</p>}
     {(error || failed) && <p role="alert">{vi ? "Không thể lưu hoặc tải cài đặt." : "Could not load or save the setting."}</p>}
+    {reportError && <p role="alert">{vi ? "Không thể tải nhật ký AI." : "Could not load the AI log."}</p>}
+    {report && <>
+      <p>{vi ? "Hôm nay" : "Today"} {usd(report.today_nanodollars, 4)} · {vi ? "Tháng này" : "This month"} {usd(report.month_nanodollars, 4)} · {vi ? "Hữu ích" : "Helpful"} {report.helpful} · {vi ? "Chưa hữu ích" : "Not helpful"} {report.unhelpful}</p>
+      <Table>
+        <TableCaption>{vi ? "50 lượt gần nhất, không lưu nội dung chat trong bảng này" : "Latest 50 turns; this table holds no chat text"}</TableCaption>
+        <TableHeader><TableRow>
+          {(vi ? ["Lúc", "Kết quả", "Công cụ", "Lý do dừng", "Thời gian", "Chi phí", "Đánh giá"] : ["Time", "Result", "Tools", "Stop reason", "Duration", "Cost", "Rating"])
+            .map((heading) => <TableHead key={heading} scope="col">{heading}</TableHead>)}
+        </TableRow></TableHeader>
+        <TableBody>{report.turns.map((turn) => <TableRow key={turn.id}>
+          <TableCell>{new Date(turn.at).toLocaleString(locale, { timeZone: "Asia/Ho_Chi_Minh", dateStyle: "short", timeStyle: "short" })}</TableCell>
+          <TableCell>{modes[turn.mode] ?? turn.mode}{turn.reason && ` (${turn.reason})`}</TableCell>
+          <TableCell>{turn.tools.join(", ") || "—"}</TableCell>
+          <TableCell>{turn.stops.join(", ") || "—"}</TableCell>
+          <TableCell>{(turn.milliseconds / 1000).toFixed(1)} s</TableCell>
+          <TableCell>{usd(turn.nanodollars, 4)}</TableCell>
+          <TableCell>{turn.helpful === null ? "—" : turn.helpful ? (vi ? "Hữu ích" : "Helpful") : (vi ? "Chưa hữu ích" : "Not helpful")}</TableCell>
+        </TableRow>)}</TableBody>
+      </Table>
+    </>}
   </section>;
 }
 
