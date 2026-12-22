@@ -11,11 +11,13 @@ set -a
 . ./.env
 set +a
 (cd backend && uv run --locked alembic upgrade head)
-(cd backend && uv run --locked uvicorn tori.main:app --reload)
+(cd backend && uv run --locked uvicorn tori.main:app --reload --no-access-log)
 ```
 
 In another terminal, run `cd frontend && pnpm install --frozen-lockfile && pnpm dev`.
 Vite proxies `/api` to FastAPI. The health endpoint is `/api/health`.
+Keep Uvicorn access logging off and omit OAuth callback query strings from
+reverse-proxy access logs. They can contain authorization codes and state.
 
 Run backend checks from `backend/` with `uv run --locked ruff check .`,
 `uv run --locked ruff format --check .`, `uv run --locked mypy tori tests migrations`
