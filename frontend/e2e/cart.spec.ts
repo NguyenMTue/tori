@@ -106,3 +106,36 @@ test("refuses a stale edit in another tab and refreshes without silently retryin
   await increase.click();
   await expect(page.getByRole("button", { name: "Giỏ hàng (3)", exact: true })).toBeVisible();
 });
+
+test("shows photo, line totals and subtotal, and keeps one checkout button in reach", async ({ page }) => {
+  const line = (sku: string, slug: string, name: string, more: object) => ({
+    sku, product_slug: slug, name_vi: name, name_en: name, bike_unit_id: null, quantity: 1, unit_vnd: null, unit_usd_minor: null,
+    includes_bike: false, options: {}, stock: [{ store_id: 1, available: 4 }], ...more,
+  });
+  await page.route("**/api/cart", (route) => route.fulfill({ json: {
+    checkout_id: "fixture", revision: 2, usd_rate: null, services: [], lines: [
+      line("A", "giant-defy-advanced-2", "Giant Defy Advanced 2", { includes_bike: true, unit_vnd: 86526000, options: { size: "M", finish: "Spruce" } }),
+      line("B", "camelbak-podium-620", "CamelBak Podium 620 ml", { quantity: 2, unit_vnd: 275000, options: { size: "620ml", finish: "Red" } }),
+      line("C", "shimano-pd-r550", "Shimano PD-R550", {}),
+      line("D", "giant-race-day-short-sleeve-jersey", "Giant Race Day Short Sleeve Jersey", { unit_vnd: 1750000 }),
+    ],
+  } }));
+  await page.goto("/cart");
+  const row = (name: string) => page.getByRole("listitem").filter({ hasText: name });
+  await expect(row("Giant Defy Advanced 2").locator("img")).toHaveAttribute("src", "/cutouts/giant-defy-advanced-2.webp");
+  await expect(row("Giant Defy Advanced 2")).toContainText("Cỡ M, Spruce");
+  await expect(row("CamelBak Podium 620 ml").locator("img")).toHaveAttribute("src", "/cutouts/camelbak-podium-620--red.webp");
+  await expect(row("CamelBak Podium 620 ml")).toContainText(/550\.000\s*₫/);
+  await expect(row("CamelBak Podium 620 ml")).toContainText(/275\.000\s*₫ mỗi sản phẩm/);
+  await expect(row("Shimano PD-R550")).toContainText("Giá chưa xác minh");
+  await expect(row("Giant Race Day Short Sleeve Jersey")).toContainText("Chưa có ảnh");
+  const summary = page.getByRole("region", { name: "Tóm tắt" });
+  await expect(summary.getByRole("definition").first()).toHaveText(/^≈\s88\.826\.000\s*₫$/);
+  await expect(summary).toContainText("Chưa gồm 1 món chưa có giá.");
+  await expect(summary).toContainText("Chưa tính, tùy khu vực bạn chọn ở bước sau");
+  const checkout = page.getByRole("link", { name: "Tiếp tục thanh toán" });
+  await expect(checkout).toHaveCount(1);
+  await expect(checkout).toBeInViewport({ ratio: 1 });
+  await page.evaluate(() => window.scrollTo({ top: document.body.scrollHeight / 3, behavior: "instant" }));
+  await expect(checkout).toBeInViewport({ ratio: 1 });
+});
