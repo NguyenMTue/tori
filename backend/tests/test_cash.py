@@ -720,6 +720,8 @@ def test_cash_pickup_has_no_cap_but_needs_stock_at_the_store(
 ) -> None:
     buyer, sku, stores = checkout_data
     monkeypatch.setenv("TORI_CASH_ENABLED", "1")
+    # Cash must keep working when card payment is not configured.
+    monkeypatch.delenv("STRIPE_SECRET_KEY", raising=False)
     set_price(sku, 250_000_000)
     order_id, amount = pickup_order(buyer, sku, stores[0])
     assert amount == 250_000_000
