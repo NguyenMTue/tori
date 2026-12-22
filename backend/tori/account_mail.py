@@ -38,7 +38,7 @@ mail_placeholders = {
 class MailMessage:
     recipient: str
     purpose: str
-    link: str
+    link: str = field(repr=False)
 
 
 class MailAdapter(Protocol):

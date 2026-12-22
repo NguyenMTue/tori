@@ -14,6 +14,7 @@ from sqlalchemy import Engine, delete, func, select, update
 from sqlalchemy.orm import Session
 
 from tori.account_mail import (
+    MailMessage,
     MailtrapSandbox,
     deliver_mail,
     max_mail_attempts,
@@ -235,6 +236,13 @@ def test_mailtrap_reclaims_expired_lease(
     else:
         assert job_state(engine, key) == ("done", generation + 1)
         assert len(requests) == 1
+
+
+def test_mail_message_repr_excludes_proof_link() -> None:
+    message = MailMessage(
+        "buyer@example.test", "verify", "https://example.test/#token=secret"
+    )
+    assert message.link not in repr(message)
 
 
 def test_mailtrap_missing_settings(monkeypatch: pytest.MonkeyPatch) -> None:
