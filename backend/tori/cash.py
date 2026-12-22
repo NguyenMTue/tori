@@ -10,7 +10,7 @@ from tori.aftercare import action_digest, replay
 from tori.checkout import CashMethod, conflict
 from tori.db import Database
 from tori.fulfilment import (
-    RefundView,
+    CashRefundView,
     complete_pickup,
     locked_shipment,
     mutation,
@@ -285,7 +285,7 @@ def cash_refund(
     response: Response,
     db: Database,
     key: IdempotencyKey,
-) -> RefundView:
+) -> CashRefundView:
     response.headers["Cache-Control"] = "no-store"
     with db.begin():
         actor = staff_user(request, db, admin_only=True)
@@ -306,7 +306,7 @@ def cash_refund(
         digest = action_digest(f"refund:{actor.id}:{refund_id}", data)
         prior = replay(db, order, action_key, digest)
         if prior is not None:
-            return RefundView.model_validate(prior)
+            return CashRefundView.model_validate(prior)
         if refund.status != "cash_due":
             raise conflict("cash_refund_not_due")
         if data.amount_minor != refund.amount_minor:
@@ -330,6 +330,6 @@ def cash_refund(
             database_time(db),
             details=details,
         )
-        result = RefundView.model_validate(refund)
+        result = CashRefundView.model_validate(refund)
         save_action(db, order, action_key, digest, result)
         return result

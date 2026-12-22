@@ -117,10 +117,13 @@ class WorkshopView(BaseModel):
 
 class RefundView(BaseModel):
     model_config = ConfigDict(from_attributes=True)
-    id: UUID
     amount_minor: int
     status: str
     includes_delivery_fee: bool
+
+
+class CashRefundView(RefundView):
+    id: UUID
 
 
 class ReturnUnitView(BaseModel):

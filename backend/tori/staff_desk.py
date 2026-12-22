@@ -10,7 +10,7 @@ from sqlalchemy.sql.elements import ColumnElement
 from tori.db import Database
 from tori.fulfilment import (
     BookingView,
-    RefundView,
+    CashRefundView,
     ShipmentView,
     TransferView,
     require_store,
@@ -77,7 +77,7 @@ class DeskOrder(DeskOrderSummary):
     operator_store_id: int | None
     cash: CashPaymentView | None
     cash_deadline: datetime | None
-    cash_refunds: list[RefundView]
+    cash_refunds: list[CashRefundView]
     shipments: list[ShipmentView]
     transfers: list[TransferView]
     units: list[DeskUnit]
@@ -191,7 +191,7 @@ def order_detail(
             cash=cash,
             cash_deadline=order.deadline if cash is not None else None,
             cash_refunds=[
-                RefundView.model_validate(refund)
+                CashRefundView.model_validate(refund)
                 for refund in db.scalars(
                     select(Refund)
                     .where(Refund.order_id == order.id)
