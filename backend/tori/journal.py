@@ -142,7 +142,7 @@ def photos(db: Session, product_id: int | None = None) -> list[Photo]:
     by_product: dict[int, list[str]] = {}
     for key, path in db.execute(posters):
         by_product.setdefault(key, []).append(path)
-    available = []
+    available: list[Photo] = []
     for product in db.scalars(products):
         paths = by_product.get(product.id, [])
         primary = catalogue_poster(product)
