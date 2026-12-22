@@ -50,7 +50,7 @@ for (const [locale, colorScheme] of [["vi", "light"], ["en", "dark"]] as const) 
 
     await page.getByRole("link", { name: vi ? "Kho hàng" : "Inventory" }).click();
     await expect(page.getByText(vi ? "Hết hàng có thể bán · 0" : "Zero sellable stock · 0", { exact: true })).toBeVisible();
-    await expect(page.getByText(vi ? "Chưa ghi nhận" : "Unrecorded", { exact: true })).toBeVisible();
+    await expect(page.getByRole("listitem").getByText(vi ? "Chưa ghi nhận" : "Unrecorded", { exact: true })).toBeVisible();
     await fitsViewport();
     await page.screenshot({ path: testInfo.outputPath("stock-balances.png"), fullPage: true });
     await page.getByLabel(vi ? "Mức tồn kho" : "Stock level").selectOption("low");

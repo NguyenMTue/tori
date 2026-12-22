@@ -119,7 +119,8 @@ be submitted explicitly before they can be used.
 ## Staff pickup and stock
 
 The pickup queue uses Vietnam time. It puts booked handovers due today or
-earlier first, then shows undated preparation and transfers. Open the order to
+earlier first, then shows undated preparation and transfers; bookings for later
+days are not listed until their day. Open the order to
 use its existing fulfillment actions.
 
 Set `TORI_LOW_STOCK_THRESHOLD` on the API to classify a positive sellable
