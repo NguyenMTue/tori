@@ -128,6 +128,20 @@ def category_label(locale: Language) -> InstrumentedAttribute[str]:
     return ProductCategory.name_vi if locale == "vi" else ProductCategory.name_en
 
 
+@router.get("/catalogue/brands")
+def public_brands(db: Database) -> list[str]:
+    """Makers of the products on sale, as their source records name them."""
+    brand = Product.provenance["brand"].as_string()
+    return list(
+        db.scalars(
+            select(brand)
+            .where(Product.lifecycle == "active", brand.is_not(None))
+            .distinct()
+            .order_by(brand)
+        )
+    )
+
+
 @router.get("/catalogue/categories")
 def public_categories(
     db: Database, locale: Language = "vi", kind: Kind | None = None

@@ -54,6 +54,9 @@ def test_catalogue_demo_translations_and_filters(
     assert {row["slug"] for row in listed if row["price_converted"]} == converted
     assert converted and len(converted) < len(listed)
     assert len(client.get("/api/bikes").json()) >= 6
+    brands = client.get("/api/catalogue/brands").json()
+    assert {row["brand"] for row in records} <= set(brands)
+    assert len(brands) == len(set(brands))
     matches = client.get(
         "/api/bikes",
         params={

@@ -142,3 +142,37 @@ test("an uploaded photo replaces the cut-out art on the home gear strip", async 
   await page.goto("/");
   await expect(page.locator(`.goods-photo img[src="${upload}"]`)).toHaveCount(1);
 });
+
+test("shows the shop's own numbers and a strip of brand names that can be stopped", async ({ page, request }, info) => {
+  const brands: string[] = await (await request.get("/api/catalogue/brands")).json();
+  const stores: unknown[] = await (await request.get("/api/stores")).json();
+  await page.goto("/");
+  const numbers = page.getByRole("region", { name: "Trong cửa hàng." });
+  await numbers.scrollIntoViewIfNeeded();
+  await expect(numbers.getByRole("listitem").filter({ hasText: "thương hiệu" }).locator(".sr-only")).toHaveText(String(brands.length));
+  await expect(numbers.getByRole("listitem").filter({ hasText: "thương hiệu" }).locator("[aria-hidden]")).toHaveText(String(brands.length));
+  await expect(numbers.getByRole("listitem").filter({ hasText: "cửa hàng" }).locator(".sr-only")).toHaveText(String(stores.length));
+  // One list in the accessibility tree, each name in it once.
+  const strip = numbers.getByRole("list", { name: "Thương hiệu đang bán" });
+  await expect(strip.getByRole("listitem")).toHaveText(brands);
+  await expect(numbers.getByRole("list")).toHaveCount(2);
+  const running = numbers.locator(".name-loop-window > div");
+  const state = () => running.evaluate((element) => getComputedStyle(element).animationPlayState);
+  await page.mouse.move(0, 0);
+  await expect.poll(state).toBe("running");
+  await numbers.getByRole("button", { name: "Dừng chạy chữ" }).press("Enter");
+  await numbers.getByRole("button", { name: "Cho chữ chạy" }).evaluate((button: HTMLElement) => button.blur());
+  await page.mouse.move(0, 0);
+  await expect.poll(state).toBe("paused");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(await page.evaluate(() => innerWidth));
+  const directory = process.env.TORI_HOME_SCREENSHOTS;
+  for (const theme of ["light", "dark"] as const) {
+    await page.evaluate((value) => { document.documentElement.dataset.theme = value; }, theme);
+    const file = `numbers-${info.project.name}-${theme}.png`;
+    await numbers.screenshot({ path: directory ? `${directory}/${file}` : info.outputPath(file) });
+  }
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect.poll(() => running.evaluate((element) => getComputedStyle(element).animationName)).toBe("none");
+  await expect(numbers.getByRole("button")).toHaveCount(0);
+  await expect(numbers.getByText(brands[0], { exact: true }).first()).toBeVisible();
+});

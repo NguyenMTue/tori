@@ -177,5 +177,25 @@ main:has(> .home) { padding: 0; }
   .city { position: static; translate: none; place-content: center; width: min(100%, 19rem); aspect-ratio: 1; border: 10px solid; border-radius: 50%; }
   .city:last-child { justify-self: end; }
 }
+.home-numbers { padding: var(--s-6) 0 0; overflow: hidden; }
+.home-numbers h2 { padding-inline: var(--edge); }
+.home .counts { display: flex; flex-wrap: wrap; gap: var(--s-3) var(--s-6); padding: var(--s-4) var(--edge); }
+.counts li { display: grid; }
+.counts strong { font: 800 var(--h-hero) / 1 var(--display); letter-spacing: -.05em; }
+.counts li > span { color: var(--muted); }
+.name-loop { display: grid; justify-items: start; gap: var(--s-2); }
+.name-loop-window { justify-self: stretch; overflow: hidden; border-block: 1px solid var(--line); padding-block: var(--s-2); }
+.name-loop-window > div { display: flex; width: max-content; min-width: 200%; animation: name-loop var(--seconds) linear infinite; }
+.home .name-loop ul { display: flex; flex: 1 0 auto; justify-content: space-around; min-width: 50%; }
+.name-loop li { padding-inline: var(--s-3); font: 700 var(--h-2) / 1.4 var(--display); white-space: nowrap; }
+.name-loop button { min-height: 2.75rem; margin-inline: var(--edge); }
+.name-loop:is([data-paused], :hover, :focus-within) .name-loop-window > div { animation-play-state: paused; }
+@keyframes name-loop { to { transform: translateX(-50%); } }
+@media (prefers-reduced-motion: reduce) {
+  .name-loop-window > div { width: auto; min-width: 0; animation: none; }
+  .home .name-loop ul { flex: 1 1 auto; flex-wrap: wrap; justify-content: center; }
+  .home .name-loop ul[aria-hidden], .name-loop button { display: none; }
+}
+
 .home .home-rate { padding: var(--s-3) var(--edge); }
 .home .home-rate:empty { display: none; }
