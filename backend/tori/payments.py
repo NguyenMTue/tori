@@ -301,7 +301,7 @@ def record_check(db: Session, order_id: UUID, review_reason: str | None = None) 
     if payment is None or order is None or order.state not in ("pending", "checking"):
         return
     payment.last_checked_at = database_time(db)
-    if review_reason is not None:
+    if review_reason is not None and payment.review_reason != "settlement_mismatch":
         payment.review_reason = review_reason
     review_overdue(order, payment, payment.last_checked_at)
 
@@ -326,6 +326,9 @@ def apply_observation(
     if result.intent_id is not None:
         payment.provider_intent_id = result.intent_id
     payment.last_checked_at = database_time(db)
+    if payment.review_reason == "settlement_mismatch" and result.status != "paid":
+        # The collected money is final, so this read is older: keep flag and stock.
+        return
     payment.review_reason = None
     if result.status == "paid":
         assert result.intent_id is not None

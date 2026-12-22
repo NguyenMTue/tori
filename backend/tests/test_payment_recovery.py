@@ -44,12 +44,19 @@ from tori.models import (
     Variant,
 )
 from tori.orders import close_without_capture, decide_capture
-from tori.payments import SessionObservation, payment_tick, run_one
+from tori.payments import (
+    SessionObservation,
+    apply_observation,
+    payment_tick,
+    record_check,
+    run_one,
+)
 from tori.rates import database_time
 from tori.refunds import (
     ChargeSnapshot,
     ProviderRefund,
     RefundStatus,
+    observe_charge,
     refund_tick,
     submit_refund,
 )
@@ -284,6 +291,66 @@ def test_known_refund_that_disappears_is_reviewed_and_not_resent(
     submit_refund(engine, provider, later)
     assert refund_state(missing) == refund_state(later) == ("succeeded", None)
     assert len(provider.sent) == 2
+
+
+@pytest.mark.parametrize("oldest_first", [True, False])
+@pytest.mark.parametrize("first_status", ["succeeded", "pending"])
+def test_manual_replacement_of_a_failed_and_lost_refund_counts_once(
+    checkout_data: Data, first_status: RefundStatus, oldest_first: bool
+) -> None:
+    provider, engine = RefundProvider(), database_engine()
+    provider.status = "failed"
+    intent, [refund_id] = refund_for(checkout_data, 100)
+    submit_refund(engine, provider, refund_id)
+    submit_refund(engine, provider, refund_id)
+    first, second = provider.sent
+    failed = provider.refunds[first]
+    del provider.refunds[second]
+
+    def check(expected: tuple[str, str | None]) -> None:
+        """Neither a webhook nor the worker may send anything more."""
+        with Session(engine) as db, db.begin():
+            observe_charge(db, provider.check_charge(intent))
+        submit_refund(engine, provider, refund_id)
+        assert refund_state(refund_id) == expected
+        assert provider.sent == [first, second]
+
+    submit_refund(engine, provider, refund_id)
+    check(("needs_review", "provider_refund_missing"))
+    with Session(engine) as db, db.begin():
+        attempt = db.get(RefundAttempt, second)
+        assert attempt is not None
+        attempt.provider_refund_id = None
+    check(("needs_review", "provider_refund_missing"))
+
+    replacement = ProviderRefund(f"re_{uuid4().hex}", second, 100, first_status)
+    listing = [(first, failed), (second, replacement)]
+    provider.refunds = dict(listing if oldest_first else reversed(listing))
+    if first_status == "pending":
+        check(("checking", None))
+        provider.refunds[second] = replace(replacement, status="succeeded")
+    check(("succeeded", None))
+    check(("succeeded", None))
+    with Session(engine) as db:
+        assert db.scalars(
+            select(RefundAttempt.status)
+            .where(RefundAttempt.refund_id == refund_id)
+            .order_by(RefundAttempt.generation)
+        ).all() == ["failed", "succeeded"]
+
+
+def test_older_success_does_not_hide_that_the_same_refund_failed(
+    checkout_data: Data,
+) -> None:
+    provider, engine = RefundProvider(), database_engine()
+    provider.status = "failed"
+    intent, [refund_id] = refund_for(checkout_data, 100)
+    submit_refund(engine, provider, refund_id)
+    [(key, failed)] = provider.refunds.items()
+    provider.refunds[key] = replace(failed, status="succeeded")
+    with Session(engine) as db, db.begin():
+        observe_charge(db, provider.check_charge(intent))
+    assert refund_state(refund_id) == ("due", None)
 
 
 @pytest.mark.parametrize("listed", [True, False])
@@ -811,6 +878,46 @@ def test_settled_mismatch_is_reviewed_and_keeps_its_stock(
     staff_login(client, None)
     detail = client.get(f"/api/admin/orders/{order_id}").json()
     assert detail["payment_reviews"] == ["settlement_mismatch"]
+
+
+@pytest.mark.parametrize(
+    "older",
+    [
+        {"status": "open"},
+        {"status": "processing"},
+        {"status": "expired"},
+        {"status": "expired", "definitive_no_capture": True},
+    ],
+)
+def test_older_observation_does_not_clear_a_settlement_mismatch(
+    checkout_data: Data, stripe_http: StripeHTTP, older: dict[str, Any]
+) -> None:
+    adapter, engine = StripeAdapter("sk_test_fixture"), database_engine()
+    order_id = place(checkout_data)
+    payment_tick(engine, adapter)
+    [session] = stripe_http.sessions.values()
+    in_flight = replace(adapter.retrieve(session["id"]), **older)
+    stripe_http.pay(session)
+    session["payment_intent"]["amount_received"] = price - 1
+    due_now(order_id)
+    payment_tick(engine, adapter)
+    assert order_and_payment(order_id)[1].review_reason == "settlement_mismatch"
+
+    with Session(engine) as db, db.begin():
+        record_check(db, order_id, "invalid_provider_record")
+    with Session(engine) as db, db.begin():
+        apply_observation(db, in_flight)
+    make_overdue(order_id)
+    payment_tick(engine, adapter)
+    order, payment = order_and_payment(order_id)
+    assert (order.state, payment.review_reason) == ("pending", "settlement_mismatch")
+    assert held(order_id) == {"active"}
+
+    session["payment_intent"]["amount_received"] = price
+    due_now(order_id)
+    payment_tick(engine, adapter)
+    order, payment = order_and_payment(order_id)
+    assert (order.state, payment.review_reason) == ("kept", None)
 
 
 def test_temporary_settlement_state_is_flagged_only_when_it_persists(
