@@ -174,7 +174,8 @@ test("shows the admin sign-in to a logged-out visitor", async ({ page }) => {
 
 const publicPageGroups = {
   "home and catalogue": [
-    ["/", "Lắp theo ý bạn."],
+    ["/", "Lên xe là đi."],
+    ["/bench", "Lắp theo ý bạn."],
     ["/bikes", "Khám phá xe đạp."],
     ["/missing", "Không tìm thấy trang."],
   ],

@@ -60,3 +60,15 @@ jq -r '"[\n" + ([.[] | {code: (.CodeName | gsub("_"; "-")), name_vi: .FullName, 
 ```
 
 MIT License, Copyright (c) 2021 Thang Le Quoc. The permission notice above applies.
+
+## Motion on the home page
+
+- GSAP 3.15.1 with ScrollTrigger, https://gsap.com. Standard "no charge" license, text in
+  `frontend/public/licenses/gsap.txt`.
+- Lenis 1.3.32, https://github.com/darkroomengineering/lenis. MIT license, text in
+  `frontend/public/licenses/lenis.txt`.
+
+## Product photos
+
+The pictures in `frontend/public/cutouts` are the manufacturers' product photos with
+the background removed. They belong to the brands and are not covered by the licenses above.

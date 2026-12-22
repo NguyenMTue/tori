@@ -132,42 +132,31 @@ Try these [test cards](https://docs.stripe.com/testing) in Stripe's payment form
 
 ## Deploy
 
-On the Linux Compose host, allow inbound TCP 80 and 443. Set `TORI_SITE` to
-the public hostname (for example, `<ip-with-dashes>.sslip.io`) and `APP_ORIGIN`
-to its exact `https://` origin. Confirm the hostname resolves to the host before
-deploying; Caddy obtains and renews the certificate automatically.
+[DEPLOY.md](DEPLOY.md) (Vietnamese) has every step from an empty Ubuntu server to
+a running site, with keys, backups and restores.
 
-```sh
-install -m 600 .env.prod.example .env.prod
-# Edit .env.prod on the host; use the same random URL-safe password in both fields.
-./deploy.sh <commit>
-curl --fail "https://<hostname>/api/health"
-```
+`./deploy.sh <commit>` builds the committed files, backs up, migrates, and then
+switches the API and storefront. If activation fails, it restarts the old images.
+Deploying the active commit again only applies a changed `.env.prod`. The server
+keeps the active and the previous release; `./rollback.sh` returns to the previous
+one and does not downgrade the database. Keep migrations compatible with the
+running and prior releases. Schedule maintenance for incompatible changes
+(including the populated database upgrade to `0018` below). Handle PostgreSQL
+image upgrades separately.
 
-Deploy builds the committed files, backs up PostgreSQL and migrates before
-switching the API and storefront. If activation fails, it restarts the old
-images. Use `./rollback.sh` to return to the previous release; it does not
-downgrade the database. Keep migrations compatible with the running and prior
-releases. Schedule maintenance for incompatible changes (including the populated
-database upgrade to `0018` below). Handle PostgreSQL image upgrades separately.
-Keep `.tori-deploy/` and the active and previous image tags for rollback.
+`./backup.sh` writes the database and the uploaded photos into one file under
+`.tori-deploy/backups/` and keeps seven. `./restore.sh <backup> <new-database>`
+rehearses a restore beside the live database. `./restore.sh <backup> --live`
+replaces the live data and keeps the old database under a new name.
 
-Add this entry to the deployment user's crontab (replace the checkout path):
+The API runs the exchange-rate task by default. The mail and payment workers
+always run; without a key they stay idle. A worker that stops five times stays
+idle and shows as unhealthy until the next deployment; the site is not affected.
+An empty provider key leaves that feature off.
 
-```cron
-0 2 * * * cd /srv/tori && ./backup.sh
-```
-
-The same seven-file retention applies to daily and pre-deploy backups under
-`.tori-deploy/backups/`. Keep protected off-host copies as well. Run
-`./restore.sh <backup-file> <new-database>` to restore into a new database in
-the same PostgreSQL instance without replacing the live database. Verify the
-restore before deliberately switching the app to it; a failed restore can
-leave an empty database with the requested name.
-
-The API runs the exchange-rate task by default. This stack does not start the
-mail or payment worker and does not set the Stripe keys. Social sign-up that
-requires an email confirmation needs a separately running mail worker.
+Actions are pinned by commit and images by digest. When you change a version,
+change its pin in the same commit; `postgres` is pinned in `compose.yaml`,
+`compose.prod.yaml`, `ci.yml` and `frontend/e2e/start-api.sh`.
 
 ## Withdrawn workshop fits
 

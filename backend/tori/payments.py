@@ -268,6 +268,7 @@ def matching_order(
         raise SettlementMismatch("Collected payment does not match the order")
     if (
         payment is None
+        or payment.method != "card"
         or payment.expected_minor <= 0
         or result.currency != payment.currency
         or result.amount_minor != payment.expected_minor
