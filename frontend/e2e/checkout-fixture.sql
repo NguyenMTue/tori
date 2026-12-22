@@ -18,6 +18,10 @@ SELECT gen_random_uuid(), 'aftercare-staff@example.test',
     '$argon2id$v=19$m=65536,t=3,p=4$CvAhOa/QRDyaenesIEiV7Q$9Pqwf7rA2X8nv0DEl1wNjvpAry44v6VfgWBhpAfA0YQ', 'staff', id
 FROM stores WHERE code = 'hcmc';
 
+INSERT INTO users (id, email, password_hash, role)
+SELECT gen_random_uuid(), 'delivery-admin@example.test', password_hash, 'admin'
+FROM users WHERE email = 'aftercare-staff@example.test';
+
 INSERT INTO workshop_days (store_id, day, intervals)
 SELECT id, (clock_timestamp() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date + offset_days, '[[480,1020]]'
 FROM stores CROSS JOIN generate_series(2, 5) AS days(offset_days) WHERE code = 'hcmc'

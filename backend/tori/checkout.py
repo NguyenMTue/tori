@@ -692,7 +692,9 @@ def project_checkout(
     db: Database,
     *,
     preview: bool,
-) -> tuple[Checkout, CartView, CheckoutOffer, PickupSlot | None, datetime | None]:
+) -> tuple[
+    Checkout, CartView, CheckoutOffer, PickupSlot | None, datetime | None, int | None
+]:
     checkout = active_checkout(request, response, db, create=not preview)
     if checkout.id != data.checkout_id:
         raise HTTPException(404, detail={"code": "checkout_not_found"})
@@ -713,11 +715,12 @@ def project_checkout(
     )
     if services and not fits(db, load_days(db, keys), services, now):
         raise conflict("workshop_unavailable", revision=cart.revision)
+    locality = delivery_locality(db, data.delivery_locality)
     offer = quote_view(
         data,
         snapshot,
         rate,
-        delivery_routes(db, data.delivery_locality),
+        delivery_routes(db, locality),
         shipping_bands(db, data.delivery_locality),
         load_discounts(db, data.discount_codes),
         now,
@@ -741,7 +744,14 @@ def project_checkout(
                     db, slot, now, earliest, data.pickup_store_id
                 ):
                     raise conflict("slot_unavailable", revision=cart.revision)
-    return checkout, snapshot, offer, slot, earliest
+    return (
+        checkout,
+        snapshot,
+        offer,
+        slot,
+        earliest,
+        locality.revision if locality else None,
+    )
 
 
 @router.post("/quotes/preview", dependencies=[Depends(require_origin)])
@@ -749,7 +759,7 @@ def preview_quote(
     data: QuoteRequest, request: Request, response: Response, db: Database
 ) -> PreviewView:
     with db.begin():
-        _, snapshot, offer, _, earliest = project_checkout(
+        _, snapshot, offer, _, earliest, _ = project_checkout(
             data, request, response, db, preview=True
         )
         first_slot = None
@@ -786,7 +796,7 @@ def create_quote(
     data: QuoteRequest, request: Request, response: Response, db: Database
 ) -> QuoteView:
     with db.begin():
-        checkout, snapshot, offer, slot, _ = project_checkout(
+        checkout, snapshot, offer, slot, _, locality_revision = project_checkout(
             data, request, response, db, preview=False
         )
         quote = Quote(
@@ -804,6 +814,7 @@ def create_quote(
         quote.snapshot = {
             "principal": str(checkout.user_id or checkout.guest_id),
             "request": data.model_dump(mode="json"),
+            "locality_revision": locality_revision,
             "cart": snapshot.model_dump(mode="json"),
             "quote": view.model_dump(mode="json"),
             "stock_lots": [item.lot_quantities() for item in offer.allocations],
@@ -815,20 +826,25 @@ def create_quote(
         return view
 
 
-def delivery_routes(db: Database, locality: str | None) -> list[DeliveryCoverage]:
-    if locality is None:
-        return []
-    parent = db.scalar(
+def delivery_locality(db: Database, code: str | None) -> DeliveryLocality | None:
+    if code is None:
+        return None
+    return db.scalar(
         select(DeliveryLocality)
-        .where(DeliveryLocality.code == locality)
+        .where(DeliveryLocality.code == code)
         .with_for_update(read=True)
     )
-    if parent is None:
+
+
+def delivery_routes(
+    db: Database, locality: DeliveryLocality | None
+) -> list[DeliveryCoverage]:
+    if locality is None or not locality.active:
         return []
     return list(
         db.scalars(
             select(DeliveryCoverage)
-            .where(DeliveryCoverage.locality == locality, DeliveryCoverage.active)
+            .where(DeliveryCoverage.locality == locality.code, DeliveryCoverage.active)
             .order_by(DeliveryCoverage.store_id)
             .with_for_update(read=True)
         )
@@ -841,7 +857,7 @@ def shipping_bands(db: Database, locality: str | None) -> list[ShippingWeightBan
     return list(
         db.scalars(
             select(ShippingWeightBand)
-            .where(ShippingWeightBand.locality == locality)
+            .where(ShippingWeightBand.locality == locality, ShippingWeightBand.active)
             .order_by(ShippingWeightBand.max_weight_grams)
             .with_for_update(read=True)
         )

@@ -1672,6 +1672,228 @@ def test_shipping_calendar_edit_forces_requote(
         assert rejected.json()["detail"]["code"] == "quote_changed"
 
 
+def test_admin_locality_search_coverage_and_retirement(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    buyer, sku, stores = checkout_data
+    prefix = f"{sku}-zone"
+    path = f"/api/admin/zones/{prefix}"
+    listing = f"/api/admin/zones?q={prefix}"
+    local = {
+        "name_vi": "Quận thử",
+        "name_en": "Test district",
+        "revision": 0,
+        "active": True,
+    }
+    store_path = f"{path}/{stores[0]}"
+    coverage = {"lead_days": 1, "service_days": [0, 3], "revision": 0, "active": True}
+    assert buyer.get(listing).status_code == 403
+    with (
+        TestClient(app, base_url=origin) as admin,
+        TestClient(app, base_url=origin) as staff,
+    ):
+        staff_login(admin, None)
+        staff_login(staff, stores[0])
+        assert staff.put(path, headers=headers, json=local).status_code == 403
+        assert admin.put(path, json=local).status_code == 403
+        created = admin.put(path, headers=headers, json=local)
+        assert created.status_code == 200, created.text
+        assert created.json() == {
+            **local,
+            "code": prefix,
+            "revision": 1,
+            "coverage": [],
+        }
+        assert admin.put(path, headers=headers, json=local).status_code == 409
+        assert admin.put(path + "-second", headers=headers, json=local).is_success
+        assert staff.get(f"{listing}&limit=1").json() == {
+            "items": [created.json()],
+            "has_next": True,
+        }
+        assert (
+            staff.get(f"{listing}&limit=1&offset=1").json()["items"][0]["code"]
+            == prefix + "-second"
+        )
+        assert staff.get("/api/admin/zones", params={"q": "QUẬN THỬ"}).json()["items"]
+        assert staff.put(store_path, headers=headers, json=coverage).status_code == 403
+        assert (
+            admin.put(
+                store_path, headers=headers, json={**coverage, "service_days": []}
+            ).status_code
+            == 422
+        )
+        route = admin.put(store_path, headers=headers, json=coverage)
+        assert route.json()["service_days"] == [0, 3]
+        assert admin.put(
+            f"{path}/weight-bands/5000",
+            headers=headers,
+            json={"revision": 0, "fee_vnd": 0},
+        ).is_success
+        body = pay_request(
+            buyer, sku, 1, delivery_locality=prefix, delivery_address="Example address"
+        )
+        current = admin.get(listing).json()["items"][0]
+        retired = admin.put(
+            path,
+            headers=headers,
+            json={**local, "revision": current["revision"], "active": False},
+        )
+        assert retired.json()["coverage"][0]["active"]
+        assert [
+            item["code"]
+            for item in staff.get(f"{listing}&status=inactive").json()["items"]
+        ] == [prefix]
+        assert all(row["locality"] != prefix for row in buyer.get("/api/zones").json())
+        rejected = buyer.post(
+            "/api/orders",
+            headers={**headers, "Idempotency-Key": "retired-locality"},
+            json=body,
+        )
+        assert (
+            rejected.status_code == 409
+            and rejected.json()["detail"]["code"] == "quote_changed"
+        )
+        restored = admin.put(
+            path,
+            headers=headers,
+            json={
+                **local,
+                "name_en": "Renamed district",
+                "revision": retired.json()["revision"],
+            },
+        )
+        assert restored.json()["name_en"] == "Renamed district"
+        assert any(row["locality"] == prefix for row in buyer.get("/api/zones").json())
+        inactive = admin.put(
+            store_path,
+            headers=headers,
+            json={**coverage, "revision": 1, "active": False},
+        )
+        assert inactive.json()["active"] is False
+        assert staff.get(listing).json()["items"][0]["coverage"][0]["active"] is False
+        assert all(row["locality"] != prefix for row in buyer.get("/api/zones").json())
+        assert admin.put(
+            store_path, headers=headers, json={**coverage, "revision": 2}
+        ).json()["active"]
+
+
+def test_admin_weight_boundaries_requote_without_rewriting_order(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    buyer, sku, stores = checkout_data
+    public = f"/api/zones/{sku}/weight-bands"
+    endpoint = f"/api/admin/zones/{sku}/weight-bands"
+    delivery = {"delivery_locality": sku, "delivery_address": "Example address"}
+    with (
+        TestClient(app, base_url=origin) as admin,
+        TestClient(app, base_url=origin) as staff,
+    ):
+        staff_login(admin, None)
+        staff_login(staff, stores[0])
+        assert admin.put(
+            f"/api/admin/zones/{sku}/{stores[0]}",
+            headers=headers,
+            json={
+                "lead_days": 1,
+                "service_days": [0, 1, 2, 3, 4, 5, 6],
+                "revision": 0,
+                "active": True,
+            },
+        ).is_success
+        fee = {"fee_vnd": 70_000, "revision": 0}
+        assert (
+            staff.put(f"{endpoint}/5000", headers=headers, json=fee).status_code == 403
+        )
+        assert admin.put(f"{endpoint}/0", headers=headers, json=fee).status_code == 422
+        for upper in (5000, 10000, 15000):
+            assert (
+                admin.put(f"{endpoint}/{upper}", headers=headers, json=fee).status_code
+                == 200
+            )
+        assert (
+            admin.put(f"{endpoint}/5000", headers=headers, json=fee).status_code == 409
+        )
+        stale = pay_request(buyer, sku, 1, **delivery)
+        overlap = admin.put(
+            f"{endpoint}/10000",
+            headers=headers,
+            json={**fee, "revision": 1, "new_max_weight_grams": 15000},
+        )
+        assert (
+            overlap.status_code == 409
+            and overlap.json()["detail"]["code"] == "weight_band_overlap"
+        )
+        moved = admin.put(
+            f"{endpoint}/10000",
+            headers=headers,
+            json={**fee, "revision": 1, "new_max_weight_grams": 12000},
+        )
+        assert moved.json()["max_weight_grams"] == 12000
+        assert [band["max_weight_grams"] for band in admin.get(public).json()] == [
+            5000,
+            12000,
+            15000,
+        ]
+        rejected = buyer.post(
+            "/api/orders",
+            headers={**headers, "Idempotency-Key": "band-change"},
+            json=stale,
+        )
+        assert (
+            rejected.status_code == 409
+            and rejected.json()["detail"]["code"] == "quote_changed"
+        )
+        current = pay_request(buyer, sku, 1, **delivery)
+        placed = buyer.post(
+            "/api/orders",
+            headers={**headers, "Idempotency-Key": "place-band"},
+            json=current,
+        )
+        assert placed.status_code == 201, placed.text
+        order_id = UUID(placed.json()["order_id"])
+        with Session(database_engine()) as db:
+            order = db.get(Order, order_id)
+            assert order is not None
+            snapshot, total, state = order.snapshot, order.total_minor, order.state
+            assert snapshot["quote"]["weight_band"]["max_weight_grams"] == 5000
+        assert (
+            staff.delete(f"{endpoint}/5000?revision=1", headers=headers).status_code
+            == 403
+        )
+        assert (
+            admin.delete(f"{endpoint}/5000?revision=2", headers=headers).status_code
+            == 409
+        )
+        assert (
+            admin.delete(f"{endpoint}/5000?revision=1", headers=headers).status_code
+            == 204
+        )
+        assert [band["max_weight_grams"] for band in admin.get(public).json()] == [
+            12000,
+            15000,
+        ]
+        with Session(database_engine()) as db:
+            archived = db.get(ShippingWeightBand, (sku, 5000))
+            assert (
+                archived is not None and not archived.active and archived.revision == 2
+            )
+            order = db.get(Order, order_id)
+            assert order is not None
+            assert (order.snapshot, order.total_minor, order.state) == (
+                snapshot,
+                total,
+                state,
+            )
+        restored = admin.put(
+            f"{endpoint}/5000", headers=headers, json={**fee, "fee_vnd": 50_000}
+        )
+        assert restored.json()["revision"] == 3
+        assert (
+            admin.delete(f"{endpoint}/5000?revision=1", headers=headers).status_code
+            == 409
+        )
+
+
 def set_price(sku: str, price: int) -> None:
     with Session(database_engine()) as db, db.begin():
         variant = db.scalar(select(Variant).where(Variant.sku == sku))
