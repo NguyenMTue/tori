@@ -1,0 +1,79 @@
+x-runtime: &runtime
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+services:
+  postgres:
+    <<: *runtime
+    image: postgres:18.7
+    mem_limit: 1g
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+    volumes:
+      - postgres:/var/lib/postgresql
+    networks: [database]
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  api:
+    <<: *runtime
+    image: ${COMPOSE_PROJECT_NAME:-tori-prod}-api:${TORI_RELEASE:-local}
+    build: ./backend
+    mem_limit: 768m
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL}
+      APP_ORIGIN: ${APP_ORIGIN:?Set APP_ORIGIN}
+      TORI_REFRESH_RATES: ${TORI_REFRESH_RATES:-1}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      FACEBOOK_APP_ID: ${FACEBOOK_APP_ID:-}
+      FACEBOOK_APP_SECRET: ${FACEBOOK_APP_SECRET:-}
+    networks: [default, database]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, python, -c, 'from urllib.request import urlopen; from tori.db import database_engine; urlopen("http://127.0.0.1:8000/api/health", timeout=2).close(); database_engine().connect().close()']
+      interval: 5s
+      timeout: 4s
+      retries: 12
+
+  web:
+    <<: *runtime
+    image: ${COMPOSE_PROJECT_NAME:-tori-prod}-web:${TORI_RELEASE:-local}
+    build: ./frontend
+    mem_limit: 256m
+    environment:
+      TORI_SITE: ${TORI_SITE:?Set TORI_SITE}
+    ports:
+      - "${TORI_HTTP_BIND:-80}:80"
+      - "${TORI_HTTPS_BIND:-443}:443"
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD-SHELL, 'wget -qO /dev/null http://127.0.0.1:8080/ && wget -qO /dev/null http://127.0.0.1:8080/api/health']
+      interval: 5s
+      timeout: 4s
+      retries: 12
+
+networks:
+  database:
+    internal: true
+
+volumes:
+  postgres:
+  caddy_data:
+  caddy_config:

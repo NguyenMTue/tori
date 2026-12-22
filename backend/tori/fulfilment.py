@@ -1,9 +1,9 @@
 from datetime import date, datetime
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import BaseModel, ConfigDict, Field
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy import String, cast, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from starlette.routing import NoMatchFound
@@ -195,6 +195,36 @@ class ZoneView(BaseModel):
     revision: int
 
 
+class CoverageView(ZoneView):
+    active: bool
+
+
+class LocalityEdit(BaseModel):
+    name_vi: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)
+    ]
+    name_en: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)
+    ]
+    revision: int = Field(ge=0)
+    active: bool
+
+
+class LocalityView(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    code: str
+    name_vi: str | None
+    name_en: str | None
+    active: bool
+    revision: int
+    coverage: list[CoverageView]
+
+
+class LocalityPage(BaseModel):
+    items: list[LocalityView]
+    has_next: bool
+
+
 class WeightBandEdit(BaseModel):
     fee_vnd: int = Field(ge=0, le=9_223_372_036_854_775_807)
     revision: int = Field(ge=0)
@@ -203,6 +233,12 @@ class WeightBandEdit(BaseModel):
 class PublicWeightBand(WeightBandEdit):
     model_config = ConfigDict(from_attributes=True)
     max_weight_grams: int
+
+
+class WeightBandUpdate(WeightBandEdit):
+    new_max_weight_grams: int | None = Field(
+        default=None, gt=0, le=9_223_372_036_854_775_807
+    )
 
 
 class DispatchRequest(BaseModel):
@@ -498,10 +534,108 @@ def book_appointment(
 def zones(db: Database) -> list[ZoneView]:
     rows = db.scalars(
         select(DeliveryCoverage)
-        .where(DeliveryCoverage.active)
+        .join(DeliveryLocality)
+        .where(DeliveryCoverage.active, DeliveryLocality.active)
         .order_by(DeliveryCoverage.locality, DeliveryCoverage.store_id)
     )
     return [ZoneView.model_validate(row) for row in rows]
+
+
+def locality_views(db: Database, rows: list[DeliveryLocality]) -> list[LocalityView]:
+    coverage: dict[str, list[CoverageView]] = {row.code: [] for row in rows}
+    if coverage:
+        for route in db.scalars(
+            select(DeliveryCoverage)
+            .where(DeliveryCoverage.locality.in_(coverage))
+            .order_by(DeliveryCoverage.store_id)
+        ):
+            coverage[route.locality].append(CoverageView.model_validate(route))
+    return [
+        LocalityView(
+            code=row.code,
+            name_vi=row.name_vi,
+            name_en=row.name_en,
+            active=row.active,
+            revision=row.revision,
+            coverage=coverage[row.code],
+        )
+        for row in rows
+    ]
+
+
+@router.get("/admin/zones")
+def admin_zones(
+    request: Request,
+    db: Database,
+    search: Annotated[str, Query(alias="q", max_length=128)] = "",
+    status: Literal["all", "active", "inactive"] = "all",
+    offset: Annotated[int, Query(ge=0, le=2_147_483_647)] = 0,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+) -> LocalityPage:
+    with db.begin():
+        staff_user(request, db)
+        query = select(DeliveryLocality)
+        if term := search.strip():
+            query = query.where(
+                or_(
+                    *(
+                        column.icontains(term, autoescape=True)
+                        for column in (
+                            DeliveryLocality.code,
+                            DeliveryLocality.name_vi,
+                            DeliveryLocality.name_en,
+                        )
+                    )
+                )
+            )
+        if status != "all":
+            query = query.where(DeliveryLocality.active == (status == "active"))
+        rows = list(
+            db.scalars(
+                query.order_by(DeliveryLocality.code).offset(offset).limit(limit + 1)
+            )
+        )
+        return LocalityPage(
+            items=locality_views(db, rows[:limit]), has_next=len(rows) > limit
+        )
+
+
+@router.put("/admin/zones/{locality}", dependencies=mutation)
+def update_locality(
+    locality: str, data: LocalityEdit, request: Request, db: Database
+) -> LocalityView:
+    if not locality.strip() or len(locality) > 128:
+        raise HTTPException(422, detail={"code": "invalid_zone"})
+    with db.begin():
+        staff_user(request, db, admin_only=True)
+        if data.revision == 0:
+            if not locality.isascii() or not all(
+                part.isalnum() for part in locality.split("-")
+            ):
+                raise HTTPException(422, detail={"code": "invalid_zone"})
+            created = db.scalar(
+                insert(DeliveryLocality)
+                .values(
+                    code=locality,
+                    name_vi=data.name_vi,
+                    name_en=data.name_en,
+                    active=data.active,
+                )
+                .on_conflict_do_nothing()
+                .returning(DeliveryLocality)
+            )
+            if created is not None:
+                return locality_views(db, [created])[0]
+        row = db.get(DeliveryLocality, locality, with_for_update=True)
+        if row is None:
+            raise HTTPException(404, detail={"code": "zone_not_found"})
+        if row.revision != data.revision:
+            raise conflict("zone_changed", revision=row.revision)
+        row.name_vi = data.name_vi
+        row.name_en = data.name_en
+        row.active = data.active
+        row.revision += 1
+        return locality_views(db, [row])[0]
 
 
 class StoreView(BaseModel):
@@ -578,7 +712,7 @@ def add_slot(data: SlotEdit, request: Request, db: Database) -> SlotView:
 @router.put("/admin/zones/{locality}/{store_id}", dependencies=mutation)
 def update_coverage(
     locality: str, store_id: int, data: ZoneEdit, request: Request, db: Database
-) -> ZoneView:
+) -> CoverageView:
     if (
         not locality.strip()
         or len(locality) > 128
@@ -608,14 +742,14 @@ def update_coverage(
         route.service_days = sorted(data.service_days)
         route.active = data.active
         audit_change(db, actor.id, "delivery.coverage", store_id=store_id)
-        return ZoneView.model_validate(route)
+        return CoverageView.model_validate(route)
 
 
 @router.get("/zones/{locality}/weight-bands")
 def get_weight_bands(locality: str, db: Database) -> list[PublicWeightBand]:
     rows = db.scalars(
         select(ShippingWeightBand)
-        .where(ShippingWeightBand.locality == locality)
+        .where(ShippingWeightBand.locality == locality, ShippingWeightBand.active)
         .order_by(ShippingWeightBand.max_weight_grams)
     )
     return [PublicWeightBand.model_validate(row) for row in rows]
@@ -627,7 +761,7 @@ def get_weight_bands(locality: str, db: Database) -> list[PublicWeightBand]:
 def update_weight_band(
     locality: str,
     max_weight_grams: int,
-    data: WeightBandEdit,
+    data: WeightBandUpdate,
     request: Request,
     db: Database,
 ) -> PublicWeightBand:
@@ -640,16 +774,42 @@ def update_weight_band(
         band = db.get(
             ShippingWeightBand, (locality, max_weight_grams), with_for_update=True
         )
-        revision = band.revision if band is not None else 0
+        revision = band.revision if band is not None and band.active else 0
         if revision != data.revision:
             raise conflict("weight_band_changed", revision=revision)
+        new_max = data.new_max_weight_grams or max_weight_grams
+        next_revision = (band.revision if band is not None else 0) + 1
+        if new_max != max_weight_grams:
+            if band is None or not band.active:
+                raise HTTPException(404, detail={"code": "weight_band_not_found"})
+            lower, upper = sorted((max_weight_grams, new_max))
+            if (
+                db.scalar(
+                    select(ShippingWeightBand.max_weight_grams)
+                    .where(
+                        ShippingWeightBand.locality == locality,
+                        ShippingWeightBand.active,
+                        ShippingWeightBand.max_weight_grams != max_weight_grams,
+                        ShippingWeightBand.max_weight_grams.between(lower, upper),
+                    )
+                    .limit(1)
+                )
+                is not None
+            ):
+                raise conflict("weight_band_overlap", revision=band.revision)
+            band.active = False
+            band.revision = next_revision
+            band = db.get(ShippingWeightBand, (locality, new_max), with_for_update=True)
         if band is None:
             band = ShippingWeightBand(
-                locality=locality, max_weight_grams=max_weight_grams
+                locality=locality,
+                max_weight_grams=new_max,
+                revision=0,
             )
             db.add(band)
         band.fee_vnd = data.fee_vnd
-        band.revision = revision + 1
+        band.revision = max(next_revision, band.revision + 1)
+        band.active = True
         audit_change(db, actor.id, "delivery.fee")
         return PublicWeightBand.model_validate(band)
 
@@ -671,11 +831,12 @@ def remove_weight_band(
         band = db.get(
             ShippingWeightBand, (locality, max_weight_grams), with_for_update=True
         )
-        if band is None:
+        if band is None or not band.active:
             raise HTTPException(404, detail={"code": "weight_band_not_found"})
         if band.revision != revision:
             raise conflict("weight_band_changed", revision=band.revision)
-        db.delete(band)
+        band.active = False
+        band.revision += 1
         audit_change(db, actor.id, "delivery.fee_remove")
     return Response(status_code=204)
 
