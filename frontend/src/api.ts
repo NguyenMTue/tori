@@ -21,6 +21,7 @@ export interface BikeCard {
 
 export type GearKind = "accessory" | "helmet" | "part" | "tool" | "wear" | "electronics";
 export type GearCard = BikeCard & { kind: GearKind };
+export type ProductCard = BikeCard & { kind: GearKind | "bike" };
 
 export interface BikeMedia {
   id?: number;
@@ -33,7 +34,7 @@ export interface BikeMedia {
 }
 
 export interface BikeDetail {
-  provenance: { photos?: { url: string; color?: string }[] };
+  provenance: { photos?: { url: string; color?: string }[]; price?: { converted?: boolean } | null };
   slug: string;
   name: string;
   description: string;
@@ -84,6 +85,17 @@ export const getBike = (slug: string, locale: Locale, signal: AbortSignal) =>
 
 export const getGear = (kind: GearKind, locale: Locale, signal: AbortSignal, filters: Record<string, string>) =>
   request<GearCard[]>("/products", locale, signal, { kind, limit: "100", ...filters });
+
+/** Every product of every kind, page by page. */
+export async function getProducts(locale: Locale, signal: AbortSignal) {
+  const products: ProductCard[] = [];
+  let page: ProductCard[];
+  do {
+    page = await request<ProductCard[]>("/products", locale, signal, { limit: "100", offset: String(products.length) });
+    products.push(...page);
+  } while (page.length === 100);
+  return products;
+}
 
 export const getGearDetail = (slug: string, locale: Locale, signal: AbortSignal) =>
   request<GearDetail>(`/products/${encodeURIComponent(slug)}`, locale, signal);

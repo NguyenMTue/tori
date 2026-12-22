@@ -1,22 +1,48 @@
+import asyncio
+import logging
 import os
 import secrets
+import signal
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
+from email.utils import parsedate_to_datetime
+from threading import Event
 from typing import Protocol
 from uuid import UUID, uuid4
 
-from sqlalchemy import Engine, func, or_, select, update
+import httpx
+from sqlalchemy import Engine, func, or_, select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from tori.auth import token_hash
-from tori.models import MailProof, MailProofToken, Order, OutboxJob
+from tori.models import MailProof, MailProofToken, Order, OutboxJob, User
 
+proof_lifetime = timedelta(minutes=30)
 mail_kind = "send_mail_proof"
+max_mail_attempts = 5
+mail_send_deadline = 15.0
+first_backoff = timedelta(seconds=15)
+longest_backoff = timedelta(minutes=5)
+longest_retry_after = timedelta(hours=1)
+# Mail without a proof has no expiry of its own: stop this long after the first 429.
+throttled_mail_lifetime = timedelta(hours=24)
+logger = logging.getLogger(__name__)
 paths = {
     "verify": "/account/verify",
     "reset": "/account/reset",
     "access": "/account/order-access",
     "claim": "/account/claim",
+    "social_signup": "/account/social-confirm",
+}
+mail_placeholders = {
+    "verify": "Email verification",
+    "reset": "Password reset",
+    "access": "Order access",
+    "claim": "Order claim",
+    "confirm_order": "Order confirmation",
+    "social_signup": "Confirm your email to create your account",
+    "social_existing": "Use your usual sign-in",
 }
 
 
@@ -24,11 +50,99 @@ paths = {
 class MailMessage:
     recipient: str
     purpose: str
-    link: str
+    link: str = field(repr=False)
 
 
 class MailAdapter(Protocol):
     def send(self, message: MailMessage) -> None: ...
+
+
+class MailRejected(Exception):
+    pass
+
+
+class MailAccessDenied(Exception):
+    """Our key is wrong, so every mail would be refused."""
+
+
+class MailThrottled(Exception):
+    def __init__(self, retry_after: timedelta | None = None) -> None:
+        self.retry_after = retry_after
+        super().__init__("Mailtrap is limiting requests")
+
+
+def parse_retry_after(value: str | None) -> timedelta | None:
+    if value is None:
+        return None
+    try:
+        delay = (
+            timedelta(seconds=int(value))
+            if value.isdecimal()
+            else parsedate_to_datetime(value) - datetime.now(UTC)
+        )
+    except (ValueError, TypeError, OverflowError):
+        return None
+    return delay if timedelta(seconds=1) <= delay <= longest_retry_after else None
+
+
+def backoff(failures: int) -> timedelta:
+    return min(first_backoff * (1 << min(failures, 10)), longest_backoff)
+
+
+@dataclass(frozen=True)
+class MailtrapSandbox:
+    api_token: str = field(repr=False)
+    sandbox_id: str
+    base_url: str = "https://sandbox.api.mailtrap.io"
+
+    @classmethod
+    def from_env(cls) -> "MailtrapSandbox":
+        api_token = os.environ.get("MAILTRAP_API_TOKEN", "").strip()
+        sandbox_id = os.environ.get("MAILTRAP_SANDBOX_ID", "").strip()
+        if not api_token or not sandbox_id:
+            raise ValueError("Set MAILTRAP_API_TOKEN and MAILTRAP_SANDBOX_ID")
+        if not sandbox_id.isascii() or not sandbox_id.isdecimal():
+            raise ValueError("MAILTRAP_SANDBOX_ID must be numeric")
+        return cls(api_token, sandbox_id)
+
+    def send(self, message: MailMessage) -> None:
+        loop = asyncio.new_event_loop()
+        try:
+            status, retry_after = loop.run_until_complete(self._send(message))
+        except (httpx.RequestError, TimeoutError):
+            raise OSError("Mailtrap request failed") from None
+        finally:
+            loop.close()
+        if status in (401, 403):
+            raise MailAccessDenied(
+                f"Mailtrap refused access ({status}). "
+                "Check MAILTRAP_API_TOKEN and MAILTRAP_SANDBOX_ID"
+            )
+        if status == 429:
+            raise MailThrottled(parse_retry_after(retry_after))
+        if status >= 500:
+            raise OSError("Mailtrap is temporarily unavailable")
+        if not 200 <= status < 300:
+            raise MailRejected("Mailtrap rejected the email")
+
+    async def _send(self, message: MailMessage) -> tuple[int, str | None]:
+        title = mail_placeholders[message.purpose]
+        async with (
+            asyncio.timeout(mail_send_deadline),
+            httpx.AsyncClient(timeout=5.0, follow_redirects=False) as client,
+            client.stream(
+                "POST",
+                f"{self.base_url}/api/send/{self.sandbox_id}",
+                headers={"Authorization": f"Bearer {self.api_token}"},
+                json={
+                    "from": {"email": "tori@example.com"},
+                    "to": [{"email": message.recipient}],
+                    "subject": title,
+                    "text": f"{title}: {message.link}",
+                },
+            ) as response,
+        ):
+            return response.status_code, response.headers.get("Retry-After")
 
 
 @dataclass
@@ -46,7 +160,7 @@ def queue_proof(
     *,
     user_id: UUID | None = None,
     order_id: UUID | None = None,
-) -> None:
+) -> UUID:
     proof_id = uuid4()
     db.add(
         MailProof(
@@ -55,7 +169,7 @@ def queue_proof(
             email=email,
             user_id=user_id,
             order_id=order_id,
-            expires_at=func.clock_timestamp() + timedelta(minutes=30),
+            expires_at=func.clock_timestamp() + proof_lifetime,
         )
     )
     db.add(
@@ -66,6 +180,7 @@ def queue_proof(
             payload={"proof_id": str(proof_id)},
         )
     )
+    return proof_id
 
 
 def deliver_mail(engine: Engine, adapter: MailAdapter) -> bool:
@@ -87,6 +202,10 @@ def deliver_mail(engine: Engine, adapter: MailAdapter) -> bool:
         )
         if job is None:
             return False
+        if job.lease_generation - uncounted_sends(job) >= max_mail_attempts:
+            job.status = "failed"
+            job.lease_until = None
+            return True
         message = prepare_message(db, job)
         if message is None:
             job.status = "done"
@@ -97,26 +216,97 @@ def deliver_mail(engine: Engine, adapter: MailAdapter) -> bool:
         job.lease_generation += 1
         key, generation = job.operation_key, job.lease_generation
 
+    error: Exception | None = None
     try:
         adapter.send(message)
-        status = "done"
-    except OSError:
-        status = "pending"
+    except (MailRejected, MailAccessDenied, MailThrottled, OSError) as failure:
+        error = failure
     with Session(engine) as db, db.begin():
-        db.execute(
-            update(OutboxJob)
-            .where(
-                OutboxJob.operation_key == key,
-                OutboxJob.lease_generation == generation,
-                OutboxJob.status == "leased",
-            )
-            .values(
-                status=status,
-                lease_until=None,
-                next_run_at=func.clock_timestamp() + timedelta(seconds=15),
-            )
-        )
+        record_send(db, key, generation, error)
+    if isinstance(error, MailAccessDenied):
+        raise error
     return True
+
+
+def uncounted_sends(job: OutboxJob) -> int:
+    """Leases that ended in a refusal of the account, not of this mail."""
+    return int(job.payload.get("uncounted_sends", 0))
+
+
+def record_send(
+    db: Session, key: str, generation: int, error: Exception | None
+) -> None:
+    job = db.scalar(
+        select(OutboxJob)
+        .where(
+            OutboxJob.operation_key == key,
+            OutboxJob.lease_generation == generation,
+            OutboxJob.status == "leased",
+        )
+        .with_for_update()
+    )
+    if job is None:
+        return
+    job.lease_until = None
+    if error is None or isinstance(error, MailRejected):
+        job.status = "done" if error is None else "failed"
+        return
+    now = db.scalars(select(func.clock_timestamp())).one()
+    uncounted = uncounted_sends(job)
+    if isinstance(error, MailAccessDenied):
+        job.payload = {**job.payload, "uncounted_sends": uncounted + 1}
+        job.status = "pending"
+    elif isinstance(error, MailThrottled):
+        job.next_run_at = now + (error.retry_after or backoff(uncounted))
+        payload = {**job.payload, "uncounted_sends": uncounted + 1}
+        if job.kind == mail_kind:
+            proof = db.get(MailProof, UUID(payload["proof_id"]))
+            give_up_at = proof.expires_at if proof is not None else now
+        else:
+            since = payload.setdefault("throttled_since", now.isoformat())
+            give_up_at = datetime.fromisoformat(since) + throttled_mail_lifetime
+        job.payload = payload
+        job.status = "pending" if job.next_run_at < give_up_at else "failed"
+    else:
+        attempts = generation - uncounted
+        job.next_run_at = now + backoff(attempts - 1)
+        job.status = "pending" if attempts < max_mail_attempts else "failed"
+
+
+def run_mail_worker(engine: Engine, adapter: MailAdapter, stop: Event) -> None:
+    while not stop.is_set():
+        try:
+            delivered = deliver_mail(engine, adapter)
+        except SQLAlchemyError as error:
+            # The error text can hold mail addresses, so log only its type.
+            logger.warning("Mail worker database error: %s", type(error).__name__)
+            stop.wait(5)
+            continue
+        if not delivered:
+            stop.wait(1)
+
+
+def main() -> None:
+    from tori.db import database_engine
+
+    try:
+        adapter = MailtrapSandbox.from_env()
+    except ValueError as error:
+        raise SystemExit(str(error)) from None
+    stop = Event()
+
+    def request_stop(_signal: int, _frame: object) -> None:
+        stop.set()
+
+    signal.signal(signal.SIGINT, request_stop)
+    signal.signal(signal.SIGTERM, request_stop)
+    engine = database_engine()
+    try:
+        run_mail_worker(engine, adapter, stop)
+    except MailAccessDenied as error:
+        raise SystemExit(str(error)) from None
+    finally:
+        engine.dispose()
 
 
 def prepare_message(db: Session, job: OutboxJob) -> MailMessage | None:
@@ -139,8 +329,18 @@ def prepare_message(db: Session, job: OutboxJob) -> MailMessage | None:
     )
     if proof is None:
         return None
+    if proof.purpose == "social_existing" or (
+        proof.purpose == "social_signup"
+        and db.scalar(select(User.id).where(func.lower(User.email) == proof.email))
+        is not None
+    ):
+        return MailMessage(proof.email, "social_existing", f"{origin}/account/login")
     token = secrets.token_urlsafe(32)
     db.add(MailProofToken(token_hash=token_hash(token), proof_id=proof.id))
     return MailMessage(
         proof.email, proof.purpose, f"{origin}{paths[proof.purpose]}#token={token}"
     )
+
+
+if __name__ == "__main__":
+    main()

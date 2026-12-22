@@ -183,8 +183,48 @@ function AccountHome({ locale }: { locale: Locale }) {
   </section>;
 }
 
+function SocialConfirmation() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const { invalidate } = useCart();
+  const [token] = useState(() => new URLSearchParams(location.hash.slice(1)).get("token"));
+  const [status, setStatus] = useState<"ready" | "working" | "failed" | "other-browser">("ready");
+
+  useEffect(() => {
+    window.history.replaceState(window.history.state, "", location.pathname);
+  }, [location.pathname]);
+
+  async function confirm(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!token || status === "working") return;
+    setStatus("working");
+    try {
+      await api("/auth/social/confirm", { token });
+      invalidate();
+      navigate("/account", { replace: true });
+    } catch (error) {
+      setStatus(error === 409 ? "other-browser" : "failed");
+    }
+  }
+
+  return <section className="account-panel" aria-labelledby="account-title">
+    <h1 id="account-title">Confirm your email</h1>
+    {!token ? <p>Open the link in your email to continue.</p> :
+      <form onSubmit={confirm}>
+        <p>Confirm only if you started this sign-up.</p>
+        {status === "failed" && <p role="alert">Could not confirm this link. <Link to="/account/login">Go to sign-in</Link></p>}
+        {status === "other-browser" && <p role="alert">Open this link in the browser where you started.</p>}
+        <Button type="submit" disabled={status === "working"}>Confirm</Button>
+      </form>}
+  </section>;
+}
+
 export function Account({ locale }: { locale: Locale }) {
   const location = useLocation();
+  if (location.pathname === "/account/social-check") {
+    return <section className="account-panel"><h1>Check your email to continue</h1></section>;
+  }
+  if (location.pathname === "/account/social-confirm") return <SocialConfirmation key={location.key} />;
   const mode = modes.find((entry) => location.pathname === `/account/${entry}`);
   return mode ? <AccountForm key={location.key} locale={locale} mode={mode} /> : <AccountHome locale={locale} />;
 }

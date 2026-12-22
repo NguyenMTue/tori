@@ -51,9 +51,9 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: "24"
-      - run: npm exec --yes --package=pnpm@11.8.0 -- pnpm install --frozen-lockfile
-      - run: npm exec --yes --package=pnpm@11.8.0 -- pnpm build
-      - run: npm exec --yes --package=pnpm@11.8.0 -- pnpm test
+      - run: npm exec --yes --package=pnpm@12.30.1 -- pnpm install --frozen-lockfile
+      - run: npm exec --yes --package=pnpm@12.30.1 -- pnpm build
+      - run: npm exec --yes --package=pnpm@12.30.1 -- pnpm test
 
   e2e:
     runs-on: ubuntu-latest
@@ -84,12 +84,12 @@ jobs:
         with:
           version: "0.13.13"
       - run: uv python install 3.12
-      - run: npm exec --yes --package=pnpm@11.8.0 -- pnpm install --frozen-lockfile
+      - run: npm exec --yes --package=pnpm@12.30.1 -- pnpm install --frozen-lockfile
       - uses: actions/cache@v5
         with:
           path: ~/.cache/ms-playwright
           key: ${{ runner.os }}-playwright-${{ hashFiles('frontend/pnpm-lock.yaml') }}
-      - run: npm exec --yes --package=pnpm@11.8.0 -- pnpm test:e2e
+      - run: npm exec --yes --package=pnpm@12.30.1 -- pnpm test:e2e
       - uses: actions/upload-artifact@v4
         if: ${{ always() && (failure() || cancelled()) }}
         with:
