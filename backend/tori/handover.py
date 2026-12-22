@@ -131,6 +131,74 @@ def pending(db: Session, unit_id: UUID) -> bool:
     )
 
 
+def available(db: Session, order: Order, unit: OrderUnit) -> bool:
+    return (
+        unit.disposition == "active"
+        and received(db, order, unit) is not None
+        and not pending(db, unit.id)
+    )
+
+
+def handover_store(unit: OrderUnit) -> int:
+    return unit.pickup_store_id or unit.source_store_id
+
+
+def purchase_target(order: Order, line: OrderLine) -> UUID | None:
+    if line.size is not None:
+        return None
+    for item in order.snapshot.get("cart", {}).get("lines", []):
+        if item["sku"] == line.sku and item.get("bike_unit_id"):
+            return UUID(item["bike_unit_id"])
+    return None
+
+
+def linked_bike(
+    db: Session, order: Order, target: UUID, *, lock: bool
+) -> tuple[Order, OrderUnit, OrderLine]:
+    claim = db.get(OrderClaim, order.id)
+    owner = claim.user_id if claim else order.principal
+    return owned_bike(db, owner, target, lock=lock)
+
+
+class DeskBike(BaseModel):
+    id: UUID
+    sku: str
+    last_event_id: int
+
+
+def last_event_id(db: Session, target: UUID) -> int:
+    return (
+        db.scalar(
+            select(func.max(HandoverEvent.id)).where(
+                HandoverEvent.bike_unit_id == target
+            )
+        )
+        or 0
+    )
+
+
+def desk_bike(
+    db: Session, order: Order, unit: OrderUnit, line: OrderLine, store: int | None
+) -> DeskBike | None:
+    target = purchase_target(order, line)
+    if (
+        target is None
+        or order.state != "kept"
+        or (store is not None and store != handover_store(unit))
+        or not available(db, order, unit)
+    ):
+        return None
+    try:
+        _, bike, host = linked_bike(db, order, target, lock=False)
+    except HTTPException as error:
+        if error.status_code == 404:
+            return None
+        raise
+    if handover_store(bike) != handover_store(unit):
+        return None
+    return DeskBike(id=bike.id, sku=host.sku, last_event_id=last_event_id(db, bike.id))
+
+
 @router.post(
     "/admin/orders/{order_id}/handover", dependencies=mutation, status_code=201
 )
@@ -151,22 +219,28 @@ def append(
                 )
             )
         }
-        if rows.keys() != {data.bike_unit_id, data.unit_id}:
+        if data.unit_id not in rows:
             raise missing()
-        bike, host = rows[data.bike_unit_id]
         unit, line = rows[data.unit_id]
-        store = bike.pickup_store_id or bike.source_store_id
+        store = handover_store(unit)
         require_store(actor, store)
-        if host.size is None or (unit.pickup_store_id or unit.source_store_id) != store:
-            raise missing()
         require_accepted(order)
-        for u, _ in rows.values():
-            if (
-                u.disposition != "active"
-                or not received(db, order, u)
-                or pending(db, u.id)
-            ):
-                raise conflict("unit_unavailable")
+        target = purchase_target(order, line)
+        if target is not None:
+            if data.kind != "installed" or target != data.bike_unit_id:
+                raise missing()
+            bike_order, bike, host = linked_bike(
+                db, order, data.bike_unit_id, lock=True
+            )
+        elif data.bike_unit_id in rows:
+            bike, host = rows[data.bike_unit_id]
+            bike_order = order
+        else:
+            raise missing()
+        if host.size is None or handover_store(bike) != store:
+            raise missing()
+        if not available(db, order, unit) or not available(db, bike_order, bike):
+            raise conflict("unit_unavailable")
         if unit.id != bike.id and (
             line.size is not None
             or db.scalar(
@@ -177,8 +251,7 @@ def append(
             )
         ):
             raise conflict("unit_already_assigned")
-        history = events(db, bike.id)
-        if data.previous != (history[-1].id if history else 0):
+        if data.previous != last_event_id(db, bike.id):
             raise conflict("handover_changed")
         if (data.kind == "installed") != (data.position is not None) or (
             data.kind == "service"
@@ -254,7 +327,6 @@ def owned_orders(user_id: UUID) -> Select[tuple[Order]]:
             Order.state == "kept",
         )
         .order_by(Order.id)
-        .with_for_update(of=Order)
     )
 
 
@@ -341,7 +413,7 @@ def bikes(request: Request, db: SessionDep) -> list[dict[str, Any]]:
 
 
 def owned_bike(
-    db: Session, user_id: UUID, target: UUID
+    db: Session, user_id: UUID, target: UUID, *, lock: bool = True
 ) -> tuple[Order, OrderUnit, OrderLine]:
     pair = db.execute(
         select(OrderUnit, OrderLine)
@@ -351,15 +423,13 @@ def owned_bike(
     if not pair:
         raise missing()
     bike, line = pair
-    order = db.scalar(owned_orders(user_id).where(Order.id == line.order_id))
+    query = owned_orders(user_id).where(Order.id == line.order_id)
+    order = db.scalar(query.with_for_update(of=Order) if lock else query)
     if not order:
         raise missing()
-    db.refresh(bike)
-    if (
-        bike.disposition != "active"
-        or not received(db, order, bike)
-        or pending(db, bike.id)
-    ):
+    if lock:
+        db.refresh(bike)
+    if not available(db, order, bike):
         raise missing()
     return order, bike, line
 
@@ -513,7 +583,7 @@ def product_parts(
 def bike_parts(
     target: UUID, request: Request, db: SessionDep, locale: Literal["vi", "en"] = "vi"
 ) -> list[dict[str, Any]]:
-    order, bike, line = owned_bike(db, customer(request, db).id, target)
+    order, bike, line = owned_bike(db, customer(request, db).id, target, lock=False)
     host = db.get(Variant, line.variant_id)
     if not host:
         raise missing()

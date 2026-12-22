@@ -62,6 +62,19 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.execute(
+        "LOCK TABLE cart_lines, handover_events, part_hotspots IN ACCESS EXCLUSIVE MODE"
+    )
+    op.execute("""
+        DO $$ BEGIN
+            IF EXISTS (SELECT 1 FROM handover_events)
+               OR EXISTS (SELECT 1 FROM part_hotspots)
+               OR EXISTS (SELECT 1 FROM cart_lines WHERE bike_unit_id IS NOT NULL)
+            THEN
+                RAISE EXCEPTION 'Handover data exists; keep the schema and fix forward';
+            END IF;
+        END $$
+    """)
     op.drop_table("part_hotspots")
     op.drop_column("cart_lines", "bike_unit_id")
     op.drop_table("handover_events")

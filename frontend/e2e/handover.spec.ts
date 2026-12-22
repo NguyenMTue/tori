@@ -39,6 +39,25 @@ for (const colorScheme of ["light", "dark"] as const) {
 }
 
 for (const colorScheme of ["light", "dark"] as const) {
+  test("staff record a later part on its linked bike " + colorScheme, async ({page}) => {
+    await page.emulateMedia({colorScheme, reducedMotion:"reduce"});
+    await page.route("**/api/me", r => r.fulfill({json:{email:"staff@example.test",role:"staff"}}));
+    await page.route("**/api/admin/orders/" + order, r => r.fulfill({json:{
+      id:order, state:"kept", operator_store_id:1, shipments:[], transfers:[], returns:[], pickup:null,
+      units:[{id:"part-unit", sku:"PART", size:null, name:"Valve", disposition:"active",
+        owned_bike:{id:bike, sku:"CITY", last_event_id:7}}],
+    }}));
+    await page.route("**/api/admin/orders/*/handover", r => {
+      expect(r.request().postDataJSON()).toEqual({kind:"installed",bike_unit_id:bike,unit_id:"part-unit",previous:7,position:"valve"});
+      return r.fulfill({status:201,json:{id:8}});
+    });
+    await page.goto("/admin/orders/" + order);
+    await page.getByLabel("Vị trí lắp").fill("valve");
+    await page.getByRole("button",{name:"Ghi nhận lắp đặt"}).press("Enter");
+    await expect(page.getByText("Đã lưu thay đổi.")).toBeVisible();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  });
+
   test("staff record a loose unit " + colorScheme, async ({page}) => {
     await page.emulateMedia({colorScheme, reducedMotion:"reduce"});
     await page.route("**/api/me", r => r.fulfill({json:{email:"staff@example.test",role:"staff"}}));

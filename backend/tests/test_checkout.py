@@ -21,7 +21,7 @@ from alembic.script import ScriptDirectory
 from fastapi.testclient import TestClient
 from httpx import Response as HTTPResponse
 from sqlalchemy import func, select, text
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
 
 from tori.account_mail import FakeMailtrap, deliver_mail
@@ -4701,6 +4701,148 @@ def test_handover_ownership_and_scope(
         ).status_code
         == 404
     )
+
+
+def test_handover_records_later_purchased_part(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    buyer, sku, stores = checkout_data
+    bike_order = create_paid_split_delivery(buyer, sku, stores)
+    with Session(database_engine()) as db, db.begin():
+        user = User(
+            email=f"later-{sku}@example.test",
+            password_hash=passwords.hash("local-test"),
+        )
+        db.add(user)
+        db.flush()
+        db.add(OrderClaim(order_id=bike_order, user_id=user.id))
+        for shipment in db.scalars(
+            select(Shipment).where(Shipment.order_id == bike_order)
+        ):
+            shipment.status = "delivered"
+            shipment.delivered_at = database_time(db)
+    assert buyer.post(
+        "/api/auth/login",
+        headers=headers,
+        json={"email": f"later-{sku}@example.test", "password": "local-test"},
+    ).is_success
+    _, part = measured_fit(sku, stores[0])
+    with Session(database_engine()) as db:
+        bikes = list(
+            db.scalars(
+                select(OrderUnit)
+                .join(OrderLine)
+                .where(
+                    OrderLine.order_id == bike_order,
+                )
+                .order_by(OrderUnit.source_store_id)
+            )
+        )
+        bike, wrong_bike = (str(unit.id) for unit in bikes)
+    cart = buyer.get("/api/cart").json()
+    added = buyer.post(
+        f"/api/me/bikes/{bike}/items",
+        headers=headers,
+        json={"sku": part, "revision": cart["revision"], "loose": True},
+    )
+    assert added.status_code == 201, added.text
+    cart = added.json()
+    quote = buyer.post(
+        "/api/quotes",
+        headers=headers,
+        json={
+            "checkout_id": cart["checkout_id"],
+            "revision": cart["revision"],
+            "locale": "vi",
+            "delivery_locality": sku,
+            "delivery_address": "Example address",
+        },
+    )
+    assert quote.status_code == 201, quote.text
+    paid = buyer.post(
+        "/api/orders",
+        headers={**headers, "Idempotency-Key": "later-part"},
+        json={
+            "checkout_id": cart["checkout_id"],
+            "revision": cart["revision"],
+            "quote_id": quote.json()["quote_id"],
+            "name": "Buyer",
+            "email": f"later-{sku}@example.test",
+            "phone": "000123",
+        },
+    )
+    assert paid.status_code == 201, paid.text
+    part_order = UUID(paid.json()["order_id"])
+    with Session(database_engine()) as db, db.begin():
+        assert decide_capture(db, part_order, f"later-{sku}", 250000, "VND") == "sale"
+        part_unit = db.scalars(
+            select(OrderUnit).join(OrderLine).where(OrderLine.order_id == part_order)
+        ).one()
+        unit_id = str(part_unit.id)
+        shipment_id = part_unit.shipment_id
+    detail_path = f"/api/admin/orders/{part_order}"
+    post = f"{detail_path}/handover"
+    body = {
+        "bike_unit_id": bike,
+        "unit_id": unit_id,
+        "kind": "installed",
+        "position": "valve",
+        "previous": 0,
+    }
+    assert buyer.post(post, json=body, headers=headers).status_code == 403
+    with TestClient(app, base_url=origin, client=(uuid4().hex, 50000)) as staff:
+        staff_login(staff, stores[1])
+        assert staff.post(post, json=body, headers=headers).status_code == 404
+    with TestClient(app, base_url=origin, client=(uuid4().hex, 50000)) as staff:
+        staff_login(staff, stores[0])
+        assert staff.post(post, json=body, headers=headers).status_code == 409
+        with Session(database_engine()) as db, db.begin():
+            part_shipment = db.get(Shipment, shipment_id)
+            assert part_shipment
+            part_shipment.status = "delivered"
+            part_shipment.delivered_at = database_time(db)
+        assert (
+            staff.post(
+                post, json={**body, "bike_unit_id": wrong_bike}, headers=headers
+            ).status_code
+            == 404
+        )
+        with Session(database_engine()) as db, db.begin():
+            claim = db.get(OrderClaim, bike_order)
+            assert claim
+            owner = claim.user_id
+            other = User(email=f"other-later-{sku}@example.test")
+            db.add(other)
+            db.flush()
+            claim.user_id = other.id
+        assert staff.get(detail_path).json()["units"][0]["owned_bike"] is None
+        assert staff.post(post, json=body, headers=headers).status_code == 404
+        with Session(database_engine()) as db, db.begin():
+            claim = db.get(OrderClaim, bike_order)
+            assert claim
+            claim.user_id = owner
+        assert staff.get(detail_path).json()["units"][0]["owned_bike"]["id"] == bike
+        recorded = staff.post(post, json=body, headers=headers)
+        assert recorded.status_code == 201, recorded.text
+        assert staff.post(post, json=body, headers=headers).status_code == 409
+    cards = buyer.get(f"/api/orders/{bike_order}/handover").json()
+    event = next(card["events"][0] for card in cards if card["bike_unit_id"] == bike)
+    assert (event["kind"], event["unit_id"], event["sku"], event["position"]) == (
+        "installed",
+        unit_id,
+        part,
+        "valve",
+    )
+    with database_engine().begin() as connection:
+        migration = ScriptDirectory.from_config(Config("alembic.ini")).get_revision(
+            "f_handover"
+        )
+        assert migration is not None
+        with (
+            Operations.context(MigrationContext.configure(connection)),
+            pytest.raises(DBAPIError, match="Handover data"),
+        ):
+            migration.module.downgrade()
 
 
 def test_handover_reviewed_parts(

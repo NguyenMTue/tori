@@ -8,11 +8,12 @@ import { NativeSelect } from "./components/ui/native-select";
 import { Input } from "./components/ui/input";
 
 type Summary = { id: string; state: string };
+type OwnedBike = { id: string; sku: string; last_event_id: number };
 type Order = Summary & {
   operator_store_id: number | null;
   shipments: { id: string; store_id: number; status: string; promised_on: string; tracking: string | null }[];
   transfers: { id: string; source_store_id: number; destination_store_id: number; status: string }[];
-  units: { last_event_id: number; id: string; name: string; sku: string; size: string | null; finish: string | null; disposition: string }[];
+  units: { last_event_id: number; owned_bike: OwnedBike | null; id: string; name: string; sku: string; size: string | null; finish: string | null; disposition: string }[];
   pickup: { store_id: number; starts_at: string; state: string } | null;
   returns: { id: string; unit_id: string; status: string; reason: string; condition: string | null; verified_issue: string | null; inspection_reason: string | null }[];
 };
@@ -88,6 +89,8 @@ export function StaffOrder({ locale, role }: { locale: Locale; role: string }) {
         </li>)}</ul> : <p>{vi ? "Không có sản phẩm được phân công." : "No assigned items."}</p>}
       </section>
       {data.state === "kept" && data.units.some(u => u.size) && <Evidence units={data.units} locale={locale} busy={busy} save={body => act("/handover", body)} />}
+      {data.units.map(unit => unit.owned_bike && <OwnedBikeEvidence key={unit.id} unit={unit} bike={unit.owned_bike}
+        locale={locale} busy={busy} save={body => act("/handover", body)} />)}
       {data.shipments.map((row) => <section key={row.id} className="admin-panel">
         <h2>{vi ? "Giao hàng" : "Shipment"} · {row.store_id}</h2><p>{statusLabel(row.status, locale)} · {row.promised_on}{row.tracking && ` · ${row.tracking}`}</p>
         {data.state === "kept" && row.status === "preparing" && <form className="staff-actions" onSubmit={(event) => {
@@ -150,7 +153,7 @@ function Evidence({ units, locale, busy, save }: {
         {Object.entries(actions).map(([key, text]) => <option value={key} key={key}>{text[locale]}</option>)}
       </NativeSelect></label>
       {kind !== "inspection" && <label>{vi ? "Sản phẩm" : "Supplied unit"}<NativeSelect name="unit_id" required>
-        {units.filter(u => !u.size || kind === "service" || kind === "replacement").map(label)}
+        {units.filter(u => !u.owned_bike && (!u.size || kind === "service" || kind === "replacement")).map(label)}
       </NativeSelect></label>}
       {kind === "installed" && <label>{vi ? "Vị trí lắp" : "Installed position"}<Input name="position" required /></label>}
       {kind === "service" && <label>{vi ? "Mã lịch đã hoàn tất" : "Completed booking ID"}<Input name="booking_id" required /></label>}
@@ -160,6 +163,24 @@ function Evidence({ units, locale, busy, save }: {
         <label>{vi ? "Mã xác nhận đồng ý" : "Consent reference"}<Input name="consent_reference" required /></label>
       </>}
       <Button type="submit" disabled={busy}>{vi ? "Ghi nhận bàn giao" : "Record handover"}</Button>
+    </form>
+  </section>;
+}
+
+function OwnedBikeEvidence({ unit, bike, locale, busy, save }: {
+  unit: Order["units"][number]; bike: OwnedBike; locale: Locale; busy: boolean; save: (body: object) => Promise<void>;
+}) {
+  const vi = locale === "vi";
+  return <section className="admin-panel">
+    <h2>{vi ? "Lắp phụ tùng lên xe đã mua" : "Installation on an owned bike"}</h2>
+    <p>{unit.sku} · {unit.id.slice(0, 8)} → {bike.sku} · {bike.id.slice(0, 8)}</p>
+    <form className="bike-item" onSubmit={event => {
+      event.preventDefault();
+      const position = new FormData(event.currentTarget).get("position");
+      void save({ kind: "installed", bike_unit_id: bike.id, unit_id: unit.id, previous: bike.last_event_id, position });
+    }}>
+      <label>{vi ? "Vị trí lắp" : "Installed position"}<Input name="position" required maxLength={200} /></label>
+      <Button type="submit" disabled={busy}>{vi ? "Ghi nhận lắp đặt" : "Record installation"}</Button>
     </form>
   </section>;
 }
