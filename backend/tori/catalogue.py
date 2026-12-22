@@ -15,8 +15,10 @@ from tori.models import (
     ProductFinish,
     ProductMedia,
     ProductTranslation,
+    Store,
     Variant,
 )
+from tori.public_stock import StoreCode
 from tori.rates import charge_minor, database_time, latest_rate, local_time
 
 router = APIRouter()
@@ -43,6 +45,8 @@ class BikeCard(BaseModel):
     poster_path: str | None
     from_price_vnd: int | None
     from_price_usd_minor: int | None
+    price_converted: bool
+    sizes: list[str]
     usd_rate: RateView | None
     available: int
 
@@ -88,7 +92,7 @@ class BikeDetail(BaseModel):
     media: MediaView | None
 
 
-availability = (
+stock_by_variant = (
     select(
         Inventory.variant_id,
         func.sum(sellable_quantity()).label("quantity"),
@@ -96,9 +100,10 @@ availability = (
     .join(Variant, Variant.id == Inventory.variant_id)
     .join(Product, Product.id == Variant.product_id)
     .group_by(Inventory.variant_id)
-    .subquery()
 )
+availability = stock_by_variant.subquery()
 quantity = func.coalesce(availability.c.quantity, 0)
+size_option = Variant.options["size"].astext
 visible_variants = Variant.archived.is_(False)
 variant_media_id = (
     select(ProductMedia.id)
@@ -142,6 +147,11 @@ def catalogue_poster(product: Product) -> str | None:
     return None
 
 
+def price_converted(product: Product) -> bool:
+    price = product.provenance.get("price")
+    return isinstance(price, dict) and price.get("converted") is True
+
+
 def catalogue_rate(db: Database, locale: Language) -> ExchangeRate | None:
     if locale == "en":
         return latest_rate(db, database_time(db).astimezone(local_time).date())
@@ -159,6 +169,7 @@ def list_catalogue(
     in_stock: bool = False,
     limit: Annotated[int, Query(ge=1, le=100)] = 24,
     offset: Annotated[int, Query(ge=0, le=2**31 - 1)] = 0,
+    store: StoreCode | None = None,
 ) -> list[BikeCard]:
     if (
         min_price_vnd is not None
@@ -166,18 +177,28 @@ def list_catalogue(
         and min_price_vnd > max_price_vnd
     ):
         raise HTTPException(422, "Minimum price exceeds maximum price")
+    # With a store, stock means the stock of that store alone.
+    shelf = availability
+    if store is not None:
+        shelf = (
+            stock_by_variant.join(Store, Store.id == Inventory.store_id)
+            .where(Store.code == store)
+            .subquery()
+        )
+    on_shelf = func.coalesce(shelf.c.quantity, 0)
     query = (
         select(
             Product,
             Bike.demo,
             ProductTranslation.name,
             func.min(Variant.price_vnd),
-            func.sum(quantity),
+            func.sum(on_shelf),
+            func.array_agg(size_option.distinct()).filter(size_option != ""),
         )
         .outerjoin(Bike, Product.bike_id == Bike.id)
         .join(ProductTranslation, ProductTranslation.product_id == Product.id)
         .join(Variant, Variant.product_id == Product.id)
-        .outerjoin(availability, availability.c.variant_id == Variant.id)
+        .outerjoin(shelf, shelf.c.variant_id == Variant.id)
         .where(
             Product.lifecycle == "active",
             ProductTranslation.locale == locale,
@@ -193,13 +214,13 @@ def list_catalogue(
     if category is not None:
         query = query.where(Product.category == category)
     if size is not None:
-        query = query.where(Variant.options["size"].astext == size)
+        query = query.where(size_option == size)
     if min_price_vnd is not None:
         query = query.where(Variant.price_vnd >= min_price_vnd)
     if max_price_vnd is not None:
         query = query.where(Variant.price_vnd <= max_price_vnd)
-    if in_stock:
-        query = query.where(quantity > 0)
+    if in_stock or store is not None:
+        query = query.where(on_shelf > 0)
     rate = catalogue_rate(db, locale)
     rate_view = RateView.model_validate(rate) if rate else None
     return [
@@ -215,10 +236,12 @@ def list_catalogue(
             from_price_usd_minor=charge_minor(price, rate)
             if rate and price is not None
             else None,
+            price_converted=price_converted(product),
+            sizes=list(sizes or []),
             usd_rate=rate_view,
             available=stock,
         )
-        for product, demo, name, price, stock in db.execute(query)
+        for product, demo, name, price, stock, sizes in db.execute(query)
     ]
 
 
@@ -233,6 +256,7 @@ def list_bikes(
     in_stock: bool = False,
     limit: Annotated[int, Query(ge=1, le=100)] = 24,
     offset: Annotated[int, Query(ge=0, le=2**31 - 1)] = 0,
+    store: StoreCode | None = None,
 ) -> list[BikeCard]:
     return list_catalogue(
         db,
@@ -245,6 +269,7 @@ def list_bikes(
         in_stock,
         limit,
         offset,
+        store,
     )
 
 
