@@ -609,6 +609,39 @@ test("points that ran out before payment lead back to fulfilment with the reason
   await expect(page.getByRole("link", { name: "← Quay lại giỏ hàng" })).toBeVisible();
 });
 
+for (const leave of ["back", "cart"] as const) {
+  test(`a slow quote does not pull the customer forward after leaving with ${leave}`, async ({ page }) => {
+    await addPickupItem(page);
+    await enterContact(page);
+    await page.getByRole("combobox", { name: "Cửa hàng", exact: true }).selectOption({ label: "Thành phố Hồ Chí Minh" });
+    const review = page.getByRole("button", { name: "Kiểm tra đơn", exact: true });
+    await review.click();
+    const slot = page.getByRole("combobox", { name: "Giờ nhận hàng" });
+    await slot.selectOption({ index: 1 });
+    let release = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    await page.route("**/api/quotes", async (route) => { await held; await route.continue(); });
+    const asked = page.waitForRequest("**/api/quotes");
+    await review.click();
+    await asked;
+    if (leave === "back") await page.goBack();
+    else await page.getByRole("link", { name: "← Quay lại giỏ hàng" }).click();
+    const heading = page.getByRole("heading", { name: leave === "back" ? "Liên hệ" : "Giỏ hàng", exact: true });
+    await expect(heading).toBeVisible();
+    const answered = page.waitForResponse("**/api/quotes");
+    release();
+    await (await answered).finished();
+    await page.waitForTimeout(300);
+    await expect(heading).toBeVisible();
+    await expect(page).toHaveURL(leave === "back" ? /\/checkout$/ : /\/cart$/);
+    if (leave === "back") {
+      await page.goForward();
+      await expect(review).toBeEnabled();
+      await expect(slot).not.toHaveValue("");
+    }
+  });
+}
+
 test("a step opened without its details falls back to the first one", async ({ page }) => {
   await addPickupItem(page);
   await page.goto("/checkout?step=3");

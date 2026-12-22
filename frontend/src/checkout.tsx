@@ -195,12 +195,17 @@ function CheckoutForm({ locale, cardReady, checkoutId }: { locale: Locale; cardR
   const page = useRef<HTMLElement>(null);
   const shownStep = useRef(step);
   const focusWrong = useRef(false);
+  const place = useRef("");
   const text = messages[locale];
   const rewardTerms = wallet?.terms;
 
   useEffect(() => {
     writeDraft(checkoutId, { contact, ready, method: chosenMethod, store, province: provinceCode, ward, address, codes, points: rewardPoints, slots, slot, preview: savedPreview, quote: savedQuote, submitted } satisfies Draft);
   }, [checkoutId, contact, ready, chosenMethod, store, provinceCode, ward, address, codes, rewardPoints, slots, slot, savedPreview, savedQuote, submitted]);
+  useEffect(() => {
+    place.current = location.key;
+    return () => { place.current = ""; };
+  }, [location.key]);
   useEffect(() => {
     if (focusWrong.current) page.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
     else if (shownStep.current !== step) heading.current?.focus();
@@ -340,6 +345,8 @@ function CheckoutForm({ locale, cardReady, checkoutId }: { locale: Locale; cardR
     setError(undefined);
     setCodes(allCodes);
     setTypedCode("");
+    // The customer may go elsewhere before the answer comes.
+    const left = () => place.current !== location.key;
     const base = {
       checkout_id: cart.checkout_id, revision: cart.revision, locale, discount_codes: allCodes,
       ...(physical && points ? { reward_points: Number(points) } : {}),
@@ -351,18 +358,20 @@ function CheckoutForm({ locale, cardReady, checkoutId }: { locale: Locale; cardR
         const offer = await shopRequest<Preview>("/quotes/preview", "POST", base);
         if (!offer.transfer_days) {
           const allSlots = await shopRequest<Slot[]>(`/pickup-slots?store_id=${Number(store)}`);
+          if (left()) return;
           setSlots(offer.pickup_earliest_at ? allSlots.filter((item) => item.available > 0 && Date.parse(item.starts_at) >= Date.parse(offer.pickup_earliest_at!)) : []);
           setPreview(offer);
           return;
         }
       }
       const frozen = await shopRequest<Quote>("/quotes", "POST", { ...base, ...(preview && slot ? { pickup_slot_id: Number(slot) } : {}) });
+      if (left()) return;
       setQuote({ ...frozen, cart });
       setConsent(false);
       requestKey.current = undefined;
       goTo(2);
     } catch (caught) {
-      showError(caught);
+      if (!left()) showError(caught);
     } finally {
       pending.current = false;
       setBusy(false);
