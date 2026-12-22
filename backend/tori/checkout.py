@@ -9,7 +9,7 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, Depends, HTTPException, Path, Request, Response
 from pydantic import BaseModel, Field, PrivateAttr, field_validator, model_validator
 from sqlalchemy import ColumnElement, func, or_, select
-from sqlalchemy.orm import aliased
+from sqlalchemy.orm import Session, aliased
 
 from tori.auth import require_origin, session_cookie, session_lifetime, token_hash
 from tori.availability import sellable_quantity
@@ -66,7 +66,8 @@ from tori.workshop import (
 
 router = APIRouter()
 guest_cookie = "__Host-tori-guest"
-max_cart_lines = 20
+max_line_quantity = 10
+max_cart_lines = 10
 CashMethod = Literal["cash_pickup", "cash_delivery"]
 PaymentMethod = Literal["card", "no_charge", "cash_pickup", "cash_delivery"]
 
@@ -141,7 +142,7 @@ class CartVersion(CartRevision):
 
 
 class CartEdit(CartVersion):
-    quantity: int = Field(gt=0, le=10)
+    quantity: int = Field(gt=0, le=max_line_quantity)
 
 
 class QuoteRequest(CartRevision):
@@ -565,6 +566,15 @@ def get_cart(request: Request, response: Response, db: Database) -> CartView:
         return cart_view(db, locked_cart(db, checkout))
 
 
+def cart_full(db: Session, checkout_id: UUID) -> bool:
+    lines = db.scalar(
+        select(func.count())
+        .select_from(CartLine)
+        .where(CartLine.checkout_id == checkout_id)
+    )
+    return (lines or 0) >= max_cart_lines
+
+
 def edit_line(
     sku: str,
     expected: CartVersion,
@@ -597,12 +607,7 @@ def edit_line(
             if quantity > stock:
                 raise conflict("stock_unavailable", sku=sku, revision=cart.revision)
             if line is None:
-                lines = db.scalar(
-                    select(func.count())
-                    .select_from(CartLine)
-                    .where(CartLine.checkout_id == cart.checkout_id)
-                )
-                if (lines or 0) >= max_cart_lines:
+                if cart_full(db, cart.checkout_id):
                     raise conflict("cart_full", sku=sku, revision=cart.revision)
                 db.add(
                     CartLine(
