@@ -27,6 +27,17 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.execute("""
+        DO $$ BEGIN
+            LOCK TABLE delivery_localities IN ACCESS EXCLUSIVE MODE;
+            IF EXISTS (
+                SELECT 1 FROM delivery_localities
+                WHERE name_vi IS NOT NULL OR name_en IS NOT NULL
+            ) THEN
+                RAISE EXCEPTION 'Cannot discard delivery area names';
+            END IF;
+        END $$
+    """)
     op.execute("DELETE FROM shipping_weight_bands WHERE NOT active")
     op.execute(
         "UPDATE delivery_coverage SET active = false WHERE locality IN "

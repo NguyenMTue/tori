@@ -70,7 +70,7 @@ export function DeliveryAreas({ locale, role }: { locale: Locale; role: string }
     if (!row) heading.current?.focus();
   }
 
-  async function save<Result>(path: string, payload: object, update: (result: Result) => void) {
+  async function save<Result>(path: string, payload: object, update: (result: Result) => void, conflict = vi ? "Dữ liệu đã thay đổi. Hãy mở lại khu vực trước khi lưu." : "Data changed. Reopen the locality before saving.") {
     setBusy(true);
     setMessage("");
     try {
@@ -79,7 +79,7 @@ export function DeliveryAreas({ locale, role }: { locale: Locale; role: string }
       setMessage(vi ? "Đã lưu." : "Saved.");
     } catch (error) {
       setMessage(error instanceof RequestError && error.status === 409
-        ? (vi ? "Dữ liệu đã thay đổi. Hãy mở lại khu vực trước khi lưu." : "Data changed. Reopen the locality before saving.")
+        ? conflict
         : (vi ? "Không lưu được thay đổi." : "Could not save changes."));
       setRefresh((value) => value + 1);
     } finally {
@@ -93,7 +93,7 @@ export function DeliveryAreas({ locale, role }: { locale: Locale; role: string }
     const code = area?.code ?? String(fields.get("code") ?? "").trim();
     void save<Locality>(`/admin/zones/${encodeURIComponent(code)}`, {
       name_vi: fields.get("name_vi"), name_en: fields.get("name_en"), revision: area?.revision ?? 0, active: fields.get("active") === "true",
-    }, setEditing);
+    }, setEditing, area ? undefined : (vi ? "Mã khu vực đã tồn tại." : "That locality code already exists."));
   }
 
   function saveCoverage(event: FormEvent<HTMLFormElement>, store: Store, current?: Coverage) {
@@ -108,14 +108,14 @@ export function DeliveryAreas({ locale, role }: { locale: Locale; role: string }
     void save<Coverage>(`/admin/zones/${encodeURIComponent(area.code)}/${store.id}`, {
       lead_days: Number(fields.get("lead_days")), service_days: days, active: fields.get("active") === "true", revision: current?.revision ?? 0,
     }, (result) => {
-      setEditing({ ...area, revision: area.revision + 1, coverage: [...area.coverage.filter((row) => row.store_id !== store.id), result] });
+      setEditing({ ...area, coverage: [...area.coverage.filter((row) => row.store_id !== store.id), result] });
     });
   }
 
   return <div className="staff-panels">
     <header>
       <h1 tabIndex={-1} ref={heading}>{vi ? "Khu vực giao hàng" : "Delivery areas"}</h1>
-      <p>{vi ? "Quản lý khu vực và lịch giao hàng của từng cửa hàng." : "Manage delivery localities and each store’s delivery calendar."}</p>
+      <p>{vi ? "Mỗi khu vực là một tỉnh hoặc thành phố, ghi theo tên chính thức. Cửa hàng chỉ giao đến khu vực đã bật." : "Each area is a province or city under its official name. Stores deliver only to areas that are switched on."}</p>
       {!editing && canWrite && <Button className="mt-2" onClick={() => selectArea("new")}>{vi ? "Thêm khu vực" : "Add locality"}</Button>}
     </header>
     <div hidden={!!editing}><LocalityList locale={locale} refresh={refresh} action={(row) => <Button variant="outline" onClick={() => selectArea(row)} aria-label={`${vi ? "Mở" : "Open"} ${row[vi ? "name_vi" : "name_en"] ?? row.code}`}>{vi ? "Mở" : "Open"}</Button>} /></div>

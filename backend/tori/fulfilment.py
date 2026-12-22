@@ -740,7 +740,6 @@ def update_coverage(
         route.lead_days = data.lead_days
         route.service_days = sorted(data.service_days)
         route.active = data.active
-        parent.revision += 1
         return CoverageView.model_validate(route)
 
 
@@ -768,8 +767,7 @@ def update_weight_band(
         raise HTTPException(422, detail={"code": "invalid_weight_band"})
     with db.begin():
         staff_user(request, db, admin_only=True)
-        parent = db.get(DeliveryLocality, locality, with_for_update=True)
-        if parent is None:
+        if db.get(DeliveryLocality, locality, with_for_update=True) is None:
             raise HTTPException(404, detail={"code": "zone_not_found"})
         band = db.get(
             ShippingWeightBand, (locality, max_weight_grams), with_for_update=True
@@ -810,7 +808,6 @@ def update_weight_band(
         band.fee_vnd = data.fee_vnd
         band.revision = max(next_revision, band.revision + 1)
         band.active = True
-        parent.revision += 1
         return PublicWeightBand.model_validate(band)
 
 
@@ -826,8 +823,7 @@ def remove_weight_band(
         raise HTTPException(422, detail={"code": "invalid_weight_band"})
     with db.begin():
         staff_user(request, db, admin_only=True)
-        parent = db.get(DeliveryLocality, locality, with_for_update=True)
-        if parent is None:
+        if db.get(DeliveryLocality, locality, with_for_update=True) is None:
             raise HTTPException(404, detail={"code": "zone_not_found"})
         band = db.get(
             ShippingWeightBand, (locality, max_weight_grams), with_for_update=True
@@ -838,7 +834,6 @@ def remove_weight_band(
             raise conflict("weight_band_changed", revision=band.revision)
         band.active = False
         band.revision += 1
-        parent.revision += 1
     return Response(status_code=204)
 
 

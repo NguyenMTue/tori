@@ -21,8 +21,8 @@ from alembic.operations import Operations
 from alembic.script import ScriptDirectory
 from fastapi.testclient import TestClient
 from httpx import Response as HTTPResponse
+from sqlalchemy import delete, func, select, text
 from sqlalchemy import event as sqlalchemy_event
-from sqlalchemy import func, select, text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
 
@@ -54,6 +54,7 @@ from tori.models import (
     Hold,
     HoldLine,
     Inventory,
+    LoginLimit,
     Order,
     OrderClaim,
     OrderLine,
@@ -1232,6 +1233,8 @@ def test_confirmation_samples_database_time_after_waiting_for_slot(
 def staff_login(client: TestClient, store: int | None) -> None:
     email = f"{uuid4().hex}@example.test"
     with Session(database_engine()) as db, db.begin():
+        # Every test client shares one address, so earlier tests would spend the limit.
+        db.execute(delete(LoginLimit))
         db.add(
             User(
                 email=email,
@@ -1681,8 +1684,8 @@ def test_admin_locality_search_coverage_and_retirement(
     path = f"/api/admin/zones/{prefix}"
     listing = f"/api/admin/zones?q={prefix}"
     local = {
-        "name_vi": "Quận thử",
-        "name_en": "Test district",
+        "name_vi": "Tỉnh thử",
+        "name_en": "Test province",
         "revision": 0,
         "active": True,
     }
@@ -1715,7 +1718,7 @@ def test_admin_locality_search_coverage_and_retirement(
             staff.get(f"{listing}&limit=1&offset=1").json()["items"][0]["code"]
             == prefix + "-second"
         )
-        assert staff.get("/api/admin/zones", params={"q": "QUẬN THỬ"}).json()["items"]
+        assert staff.get("/api/admin/zones", params={"q": "TỈNH THỬ"}).json()["items"]
         assert staff.put(store_path, headers=headers, json=coverage).status_code == 403
         assert (
             admin.put(
@@ -1725,6 +1728,7 @@ def test_admin_locality_search_coverage_and_retirement(
         )
         route = admin.put(store_path, headers=headers, json=coverage)
         assert route.json()["service_days"] == [0, 3]
+        assert admin.put(store_path, headers=headers, json=coverage).status_code == 409
         assert admin.put(
             f"{path}/weight-bands/5000",
             headers=headers,
@@ -1745,6 +1749,21 @@ def test_admin_locality_search_coverage_and_retirement(
             for item in staff.get(f"{listing}&status=inactive").json()["items"]
         ] == [prefix]
         assert all(row["locality"] != prefix for row in buyer.get("/api/zones").json())
+        address = {"delivery_address": "Example address"}
+        quote = {
+            "checkout_id": body["checkout_id"],
+            "revision": body["revision"],
+            "locale": "vi",
+            **address,
+        }
+        for code in (prefix, f"{prefix}-never-added"):
+            unserved = buyer.post(
+                "/api/quotes",
+                headers=headers,
+                json={**quote, "delivery_locality": code},
+            )
+            assert unserved.status_code == 409, unserved.text
+            assert unserved.json()["detail"]["code"] == "delivery_unserved"
         rejected = buyer.post(
             "/api/orders",
             headers={**headers, "Idempotency-Key": "retired-locality"},
@@ -1752,18 +1771,19 @@ def test_admin_locality_search_coverage_and_retirement(
         )
         assert (
             rejected.status_code == 409
-            and rejected.json()["detail"]["code"] == "quote_changed"
+            and rejected.json()["detail"]["code"] == "delivery_unserved"
         )
+        assert admin.put(path, headers=headers, json=local).status_code == 409
         restored = admin.put(
             path,
             headers=headers,
             json={
                 **local,
-                "name_en": "Renamed district",
+                "name_en": "Renamed province",
                 "revision": retired.json()["revision"],
             },
         )
-        assert restored.json()["name_en"] == "Renamed district"
+        assert restored.json()["name_en"] == "Renamed province"
         assert any(row["locality"] == prefix for row in buyer.get("/api/zones").json())
         inactive = admin.put(
             store_path,
@@ -1835,6 +1855,11 @@ def test_admin_weight_boundaries_requote_without_rewriting_order(
             12000,
             15000,
         ]
+        assert admin.put(
+            f"{endpoint}/5000",
+            headers=headers,
+            json={"revision": 1, "fee_vnd": 80_000},
+        ).is_success
         rejected = buyer.post(
             "/api/orders",
             headers={**headers, "Idempotency-Key": "band-change"},
@@ -1856,17 +1881,17 @@ def test_admin_weight_boundaries_requote_without_rewriting_order(
             order = db.get(Order, order_id)
             assert order is not None
             snapshot, total, state = order.snapshot, order.total_minor, order.state
-            assert snapshot["quote"]["weight_band"]["max_weight_grams"] == 5000
+            assert snapshot["quote"]["weight_band"]["fee_vnd"] == 80_000
         assert (
-            staff.delete(f"{endpoint}/5000?revision=1", headers=headers).status_code
+            staff.delete(f"{endpoint}/5000?revision=2", headers=headers).status_code
             == 403
         )
         assert (
-            admin.delete(f"{endpoint}/5000?revision=2", headers=headers).status_code
+            admin.delete(f"{endpoint}/5000?revision=1", headers=headers).status_code
             == 409
         )
         assert (
-            admin.delete(f"{endpoint}/5000?revision=1", headers=headers).status_code
+            admin.delete(f"{endpoint}/5000?revision=2", headers=headers).status_code
             == 204
         )
         assert [band["max_weight_grams"] for band in admin.get(public).json()] == [
@@ -1876,7 +1901,7 @@ def test_admin_weight_boundaries_requote_without_rewriting_order(
         with Session(database_engine()) as db:
             archived = db.get(ShippingWeightBand, (sku, 5000))
             assert (
-                archived is not None and not archived.active and archived.revision == 2
+                archived is not None and not archived.active and archived.revision == 3
             )
             order = db.get(Order, order_id)
             assert order is not None
@@ -1888,11 +1913,40 @@ def test_admin_weight_boundaries_requote_without_rewriting_order(
         restored = admin.put(
             f"{endpoint}/5000", headers=headers, json={**fee, "fee_vnd": 50_000}
         )
-        assert restored.json()["revision"] == 3
+        assert restored.json()["revision"] == 4
         assert (
-            admin.delete(f"{endpoint}/5000?revision=1", headers=headers).status_code
+            admin.delete(f"{endpoint}/5000?revision=2", headers=headers).status_code
             == 409
         )
+
+
+def test_downgrade_refuses_to_discard_delivery_area_names() -> None:
+    revision = ScriptDirectory.from_config(Config("alembic.ini")).get_revision(
+        "f_delivery_admin"
+    )
+    assert revision is not None
+    with (
+        database_engine().connect() as connection,
+        connection.begin() as transaction,
+        Operations.context(MigrationContext.configure(connection)),
+    ):
+        connection.execute(
+            text(
+                "INSERT INTO delivery_localities (code, name_vi) "
+                "VALUES ('downgrade-guard', 'Tỉnh thử')"
+            )
+        )
+        with (
+            pytest.raises(DBAPIError, match="Cannot discard delivery area names"),
+            connection.begin_nested(),
+        ):
+            revision.module.downgrade()
+        connection.execute(
+            text("UPDATE delivery_localities SET name_vi = NULL, name_en = NULL")
+        )
+        revision.module.downgrade()
+        revision.module.upgrade()
+        transaction.rollback()
 
 
 def set_price(sku: str, price: int) -> None:

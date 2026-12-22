@@ -26,8 +26,8 @@ test("delivery areas: search, create, update coverage, retire and restore", asyn
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(text("Delivery areas", "Khu vực giao hàng"));
   await page.getByRole("button", { name: text("Add locality", "Thêm khu vực") }).press("Enter");
   await page.getByLabel(text("Locality code (permanent)", "Mã khu vực (không đổi)")).fill(code);
-  await page.getByLabel(text("Vietnamese name", "Tên tiếng Việt")).fill("Quận Bình Thạnh");
-  await page.getByLabel(text("English name", "Tên tiếng Anh")).fill("Binh Thanh District");
+  await page.getByLabel(text("Vietnamese name", "Tên tiếng Việt")).fill("Thành phố Đà Nẵng");
+  await page.getByLabel(text("English name", "Tên tiếng Anh")).fill("Da Nang City");
   await page.getByRole("button", { name: text("Save locality", "Lưu khu vực") }).press("Enter");
 
   const store = page.getByRole("region", { name: text("Hanoi", "Hà Nội"), exact: false });
@@ -42,7 +42,7 @@ test("delivery areas: search, create, update coverage, retire and restore", asyn
   await page.getByRole("button", { name: text("Back to list", "Về danh sách") }).press("Enter");
   await page.getByRole("searchbox").fill(code);
   await page.getByRole("combobox", { name: text("Status", "Trạng thái") }).selectOption("inactive");
-  await page.getByRole("button", { name: text("Open Binh Thanh District", "Mở Quận Bình Thạnh") }).press("Enter");
+  await page.getByRole("button", { name: text("Open Da Nang City", "Mở Thành phố Đà Nẵng") }).press("Enter");
   await localityStatus.selectOption("true");
   await page.getByRole("button", { name: text("Save locality", "Lưu khu vực") }).press("Enter");
   await expect(page.getByText(text("This locality is retired.", "Khu vực đã ngừng."), { exact: false })).toHaveCount(0);
@@ -56,12 +56,12 @@ test("shipping fees: create, move a boundary, reject overlap and delete", async 
   const text = (en: string, vi: string) => isMobile ? vi : en;
   const code = `e2e-delivery-fees-${testInfo.project.name}`;
   const locality = await page.request.put(`/api/admin/zones/${code}`, {
-    headers, data: { name_vi: "Quận biểu phí", name_en: "Rates district", revision: 0, active: true },
+    headers, data: { name_vi: "Tỉnh biểu phí", name_en: "Rates province", revision: 0, active: true },
   });
   expect(locality.status(), await locality.text()).toBe(200);
   await page.goto("/admin/delivery-fees");
   await page.getByRole("searchbox").fill(code);
-  await page.getByRole("button", { name: text("View fees for Rates district", "Xem biểu phí Quận biểu phí") }).press("Enter");
+  await page.getByRole("button", { name: text("View fees for Rates province", "Xem biểu phí Tỉnh biểu phí") }).press("Enter");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(text("Shipping fees", "Phí giao hàng"));
   for (const [max, fee] of [[5000, 65000], [10000, 90000]]) {
     await page.getByRole("button", { name: text("Add weight band", "Thêm khoảng phí") }).press("Enter");

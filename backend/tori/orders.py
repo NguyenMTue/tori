@@ -24,7 +24,6 @@ from tori.checkout import (
     cart_view,
     check_revision,
     conflict,
-    delivery_locality,
     delivery_routes,
     fit_snapshot,
     locked_cart,
@@ -445,13 +444,7 @@ def start_order(
     if any(item.variant_id is None for item in offered.allocations):
         raise conflict("quote_changed", revision=cart.revision)
     validate_targets(db, checkout, cart)
-    locality = delivery_locality(db, terms.delivery_locality)
-    if terms.delivery_locality is not None and (
-        locality is None
-        or locality.revision != quote.snapshot.get("locality_revision", 1)
-    ):
-        raise conflict("quote_changed", revision=cart.revision)
-    routes = delivery_routes(db, locality)
+    routes = delivery_routes(db, terms.delivery_locality)
     bands = shipping_bands(db, terms.delivery_locality)
     discounts = load_discounts(db, terms.discount_codes)
     variant_ids = set(
@@ -777,10 +770,7 @@ def lock_reservations(
         terms = QuoteRequest.model_validate(order.snapshot["request"])
         offer = QuoteView.model_validate(order.snapshot["quote"])
         routes = {
-            row.store_id: row
-            for row in delivery_routes(
-                db, delivery_locality(db, terms.delivery_locality)
-            )
+            row.store_id: row for row in delivery_routes(db, terms.delivery_locality)
         }
         available = all(
             (row := routes.get(route.store_id)) is not None
