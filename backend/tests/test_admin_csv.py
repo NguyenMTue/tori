@@ -21,6 +21,7 @@ from tori.models import (
     AdminAuditEvent,
     DeskStockMovement,
     Inventory,
+    Order,
     PickupSlot,
     Store,
     Variant,
@@ -281,6 +282,26 @@ def test_csv_exports_are_store_scoped_and_orders_have_no_contact_details(
             "currency": "VND",
             "total_minor": "6500125",
         }
+        with Session(database_engine()) as db, db.begin():
+            saved = db.get(Order, UUID(order_id))
+            assert saved is not None
+            # Half past midnight in the shop is still the day before in UTC.
+            saved.snapshot = {
+                **saved.snapshot,
+                "reserved_at": "2098-05-04T17:30:00+00:00",
+            }
+        for period, found in (
+            ({"start": "2098-05-05", "end": "2098-05-05"}, True),
+            ({"start": "2098-05-05"}, True),
+            ({"start": "2098-05-04", "end": "2098-05-04"}, False),
+            ({"start": "2098-05-06"}, False),
+        ):
+            assert (
+                order_id in admin.get(f"{export}/orders", params=period).text
+            ) is found
+        for kind in ("products", "stock"):
+            refused = admin.get(f"{export}/{kind}", params={"start": "2098-05-05"})
+            assert refused.status_code == 422
         # Order values are revenue, which staff cannot see.
         assert staff.get(f"{export}/orders").text.lstrip("\ufeff").splitlines()[0] == (
             "order_id,state,placed_at,fulfilment"

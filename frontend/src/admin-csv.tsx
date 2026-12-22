@@ -95,18 +95,19 @@ export function AdminCsv({ locale, canImport }: { locale: Locale; canImport: boo
         <NativeSelectOption value="">{vi ? "Tất cả cửa hàng" : "All stores"}</NativeSelectOption>
         {stores.map((location) => <NativeSelectOption value={location.id} key={location.id}>{vi ? location.name_vi : location.name_en}</NativeSelectOption>)}
       </NativeSelect></label>}
-      <label>{vi ? "Lịch từ ngày" : "Calendar from"}<Input type="date" value={start} onChange={(event) => setStart(event.target.value)} /></label>
-      <label>{vi ? "Lịch đến ngày" : "Calendar through"}<Input type="date" value={end} min={start || undefined} onChange={(event) => setEnd(event.target.value)} /></label>
+      <label>{vi ? "Từ ngày" : "From date"}<Input type="date" value={start} onChange={(event) => setStart(event.target.value)} /></label>
+      <label>{vi ? "Đến ngày" : "To date"}<Input type="date" value={end} min={start || undefined} onChange={(event) => setEnd(event.target.value)} /></label>
     </div>
+    <p>{vi ? "Ngày áp dụng cho đơn hàng (ngày đặt), lịch xưởng và khung giờ nhận hàng." : "Dates apply to orders (the day they were placed), workshop days and pickup slots."}</p>
     {invalidDates && <p role="status">{vi ? "Ngày kết thúc phải từ ngày bắt đầu trở đi." : "The end date must be on or after the start date."}</p>}
     <ul>{exports.map(([name, labelVi, labelEn]) => {
-      const calendar = name === "workshop-days" || name === "pickup-slots";
+      const dated = name === "orders" || name === "workshop-days" || name === "pickup-slots";
       const query = new URLSearchParams();
       if (store) query.set("store_id", store);
-      if (calendar && start) query.set("start", start);
-      if (calendar && end) query.set("end", end);
+      if (dated && start) query.set("start", start);
+      if (dated && end) query.set("end", end);
       const label = vi ? labelVi : labelEn;
-      return <li key={name}>{calendar && invalidDates ? label : <a href={`/api/admin/csv/export/${name}?${query}`} download>{action}: {label}</a>}</li>;
+      return <li key={name}>{dated && invalidDates ? label : <a href={`/api/admin/csv/export/${name}?${query}`} download>{action}: {label}</a>}</li>;
     })}</ul>
     {canImport && <>
       <h2>{vi ? "Nhập dữ liệu" : "Import data"}</h2>

@@ -10,7 +10,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
-from sqlalchemy import select, tuple_
+from sqlalchemy import DateTime, cast, select, tuple_
 from sqlalchemy.orm import Session
 
 from tori.admin import Operator
@@ -115,6 +115,12 @@ def export_csv(
             raise HTTPException(403, detail={"code": "staff_access_required"})
     if (start and end and start > end) or (end and end == date.max):
         raise HTTPException(422, detail={"code": "invalid_date_range"})
+    if (start or end) and kind in ("products", "stock"):
+        raise HTTPException(422, detail={"code": "date_range_unsupported"})
+    first = datetime.combine(start, time.min, local_time) if start else None
+    after = (
+        datetime.combine(end + timedelta(days=1), time.min, local_time) if end else None
+    )
 
     if kind == "products":
         products = (
@@ -177,6 +183,11 @@ def export_csv(
             orders = orders.add_columns(Order.currency, Order.total_minor)
         if store_id is not None:
             orders = orders.where(order_scope(store_id))
+        placed_at = cast(Order.snapshot["reserved_at"].astext, DateTime(timezone=True))
+        if first is not None:
+            orders = orders.where(placed_at >= first)
+        if after is not None:
+            orders = orders.where(placed_at < after)
         return csv_response(
             kind, columns, db.execute(orders.execution_options(yield_per=1000))
         )
@@ -215,15 +226,10 @@ def export_csv(
     )
     if store_id is not None:
         slots = slots.where(PickupSlot.store_id == store_id)
-    if start is not None:
-        slots = slots.where(
-            PickupSlot.starts_at >= datetime.combine(start, time.min, local_time)
-        )
-    if end is not None:
-        slots = slots.where(
-            PickupSlot.starts_at
-            < datetime.combine(end + timedelta(days=1), time.min, local_time)
-        )
+    if first is not None:
+        slots = slots.where(PickupSlot.starts_at >= first)
+    if after is not None:
+        slots = slots.where(PickupSlot.starts_at < after)
     return csv_response(
         kind,
         ("store", "starts_at", "ends_at", "capacity", "closed", "revision"),
