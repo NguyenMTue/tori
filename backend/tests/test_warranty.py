@@ -2,6 +2,7 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
@@ -28,9 +29,11 @@ from tori.models import (
     FrameSerial,
     Order,
     OrderClaim,
+    OrderHistory,
     OrderLine,
     OrderUnit,
     Product,
+    ReturnClaim,
     Shipment,
     User,
 )
@@ -383,3 +386,161 @@ def test_only_bikes_take_a_frame_serial(
         json={"serial": "ABC123", "previous": None},
     )
     assert refused.status_code == 404
+
+
+def test_warranty_request_runs_from_fault_to_closed(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    _, sku, stores = checkout_data
+    set_brand(sku, "Giant")
+    guest = TestClient(app, base_url=origin, client=(uuid4().hex, 50000))
+    order_id = create_paid_split_delivery(guest, sku, stores)
+    first, second = order_units(order_id)
+    owner = customer(order_id)
+    path = f"/api/orders/{order_id}/warranty-requests"
+    body = {"unit_id": str(first.id), "fault": "The headset creaks"}
+
+    def ask(
+        client: TestClient, data: dict[str, str], key: str | None = None
+    ) -> tuple[int, dict[str, Any]]:
+        response = client.post(
+            path, headers={**headers, "Idempotency-Key": key or uuid4().hex}, json=data
+        )
+        return response.status_code, response.json()
+
+    early = ask(owner, body)
+    assert early == (409, {"detail": {"code": "warranty_unavailable"}})
+    deliver(first.shipment_id, now)
+    deliver(second.shipment_id, now)
+    assert ask(customer(), body)[0] == 404
+    assert ask(owner, {**body, "unit_id": str(uuid4())})[0] == 409
+    assert ask(owner, {**body, "fault": "  "})[0] == 422
+    created = ask(owner, body, "one")
+    assert created[0] == 201
+    assert ask(owner, body, "one") == created
+    assert ask(owner, {**body, "fault": "Other"}, "one")[0] == 409
+    again = ask(owner, body)
+    assert again == (409, {"detail": {"code": "warranty_already_requested"}})
+
+    def seen(client: TestClient, page: str) -> dict[str, Any]:
+        rows = client.get(page).json()
+        found: dict[str, Any] = next(
+            row for row in rows if row["unit_id"] == str(first.id)
+        )
+        return found
+
+    mine = f"/api/orders/{order_id}/warranty"
+    unit = seen(owner, mine)
+    assert not unit["can_request"]
+    assert [(row["status"], row["fault"]) for row in unit["requests"]] == [
+        ("requested", "The headset creaks")
+    ]
+    frame = next(term for term in unit["terms"] if term["part"]["en"] == "Frame")
+    assert (unit["received_at"][:10], frame["ends_on"]) == ("2026-12-20", "2031-12-20")
+
+    request_id = created[1]["request_id"]
+    desk, wrong_desk = staff(stores[0]), staff(stores[1])
+    queue = "/api/admin/warranty-requests"
+    assert request_id in {row["id"] for row in desk.get(queue).json()}
+    assert request_id not in {row["id"] for row in wrong_desk.get(queue).json()}
+    assert owner.get(queue).status_code == 403
+    decide = f"/api/admin/orders/{order_id}/warranty-requests/{request_id}"
+
+    def move(
+        client: TestClient, previous: str, status: str, note: str | None = None
+    ) -> tuple[int, str | None]:
+        response = client.post(
+            decide,
+            headers=headers,
+            json={"previous": previous, "status": status, "note": note},
+        )
+        detail = response.json().get("detail")
+        return response.status_code, detail["code"] if detail else None
+
+    assert move(owner, "requested", "accepted")[0] == 403
+    assert move(wrong_desk, "requested", "accepted")[0] == 404
+    assert move(desk, "requested", "refused") == (409, "reason_required")
+    assert move(desk, "requested", "repaired") == (409, "warranty_step_unavailable")
+    mark = audit_mark()
+    assert move(desk, "requested", "accepted") == (200, None)
+    assert move(desk, "requested", "refused", "Late") == (409, "warranty_changed")
+    assert move(desk, "accepted", "sent_to_brand", "Sent on Monday") == (200, None)
+    row = seen(owner, mine)["requests"][0]
+    assert (row["status"], row["note"]) == ("sent_to_brand", "Sent on Monday")
+    assert move(desk, "sent_to_brand", "repaired") == (200, None)
+    assert move(desk, "repaired", "closed") == (200, None)
+    assert move(desk, "closed", "accepted") == (409, "warranty_step_unavailable")
+    assert request_id not in {row["id"] for row in desk.get(queue).json()}
+    with Session(database_engine()) as db:
+        steps = db.execute(
+            select(OrderHistory.operation, OrderHistory.details)
+            .where(
+                OrderHistory.order_id == order_id,
+                OrderHistory.operation.startswith("warranty:"),
+            )
+            .order_by(OrderHistory.id)
+        ).all()
+        assert [step.operation.split(":")[2] for step in steps] == [
+            "requested",
+            "accepted",
+            "sent_to_brand",
+            "repaired",
+            "closed",
+        ]
+        assert steps[2].details == {"note": "Sent on Monday"}
+        audited = db.scalars(
+            select(AdminAuditEvent.subject_id).where(
+                AdminAuditEvent.id > mark,
+                AdminAuditEvent.action == "warranty.update",
+            )
+        ).all()
+        assert audited == [request_id] * 4
+
+    # A closed request leaves room for the next fault; a refusal tells the reason.
+    assert seen(owner, mine)["can_request"]
+    status, second_request = ask(owner, {**body, "fault": "The paint peels"})
+    assert status == 201
+    decide = f"{decide.rsplit('/', 1)[0]}/{second_request['request_id']}"
+    assert move(desk, "requested", "refused", "Scratched in a fall") == (200, None)
+    refused = seen(owner, mine)["requests"][1]
+    assert (refused["status"], refused["note"]) == ("refused", "Scratched in a fall")
+
+
+@pytest.mark.parametrize("checkout_data", ["part"], indirect=True)
+def test_a_part_without_terms_can_be_claimed_but_a_returned_one_cannot(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    _, sku, stores = checkout_data
+    guest = TestClient(app, base_url=origin, client=(uuid4().hex, 50000))
+    order_id = create_paid_split_delivery(guest, sku, stores)
+    first, second = order_units(order_id)
+    for unit in (first, second):
+        deliver(unit.shipment_id, now)
+    with Session(database_engine()) as db, db.begin():
+        db.add(
+            ReturnClaim(
+                unit_id=second.id,
+                order_id=order_id,
+                status="requested",
+                reason="Wrong part",
+                requested_at=now,
+                cutoff_at=now,
+            )
+        )
+    path = f"/api/orders/{order_id}/warranty"
+
+    def ask(unit: OrderUnit) -> int:
+        return guest.post(
+            f"{path}-requests",
+            headers={**headers, "Idempotency-Key": uuid4().hex},
+            json={"unit_id": str(unit.id), "fault": "It broke"},
+        ).status_code
+
+    can = {row["unit_id"]: row["can_request"] for row in guest.get(path).json()}
+    assert can == {str(first.id): True, str(second.id): False}
+    with ThreadPoolExecutor(2) as pool:
+        assert sorted(pool.map(ask, [first, first])) == [201, 409]
+    assert ask(second) == 409
+    desk = staff(None).get(f"/api/admin/orders/{order_id}/warranty").json()
+    claimed = next(row for row in desk if row["unit_id"] == str(first.id))
+    assert claimed["terms"] == [] and claimed["requests"][0]["fault"] == "It broke"

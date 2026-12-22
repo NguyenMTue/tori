@@ -10,27 +10,32 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from tori.admin_audit import audit_change
+from tori.aftercare import action_digest, replay
 from tori.checkout import conflict
 from tori.db import Database
 from tori.fulfilment import (
     mutation,
     owner_order,
+    record,
     require_accepted,
     require_store,
     staff_order,
     staff_user,
 )
-from tori.handover import handover_store, last_serial, missing, received
+from tori.handover import available, handover_store, last_serial, missing, received
 from tori.models import (
     FrameSerial,
     Order,
+    OrderAction,
     OrderLine,
     OrderUnit,
     Product,
     Shipment,
     Variant,
+    WarrantyRequest,
 )
-from tori.rates import local_time
+from tori.orders import IdempotencyKey
+from tori.rates import database_time, local_time
 from tori.warranty_terms import Term, product_terms, variant_terms
 
 router = APIRouter()
@@ -38,6 +43,28 @@ router = APIRouter()
 
 class DatedTerm(Term):
     ends_on: date | None
+
+
+# Refused and closed end a request.
+steps: dict[str, list[str]] = {
+    "requested": ["accepted", "refused"],
+    "accepted": ["sent_to_brand", "repaired", "refused", "closed"],
+    "sent_to_brand": ["repaired", "refused", "closed"],
+    "repaired": ["closed"],
+}
+Note = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)
+]
+
+
+class RequestView(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: UUID
+    status: str
+    fault: str
+    note: str | None
+    requested_at: datetime
+    updated_at: datetime
 
 
 class UnitWarranty(BaseModel):
@@ -51,10 +78,34 @@ class UnitWarranty(BaseModel):
     # False for orders placed before the shop kept terms: these are today's, not the order's.
     saved_with_order: bool
     terms: list[DatedTerm]
+    requests: list[RequestView]
+    can_request: bool
 
 
 class StaffUnitWarranty(UnitWarranty):
     can_record_serial: bool
+    next_steps: list[str]
+
+
+class WarrantyAsk(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    unit_id: UUID
+    fault: Note
+
+
+class WarrantyStep(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    previous: str
+    status: Literal["accepted", "refused", "sent_to_brand", "repaired", "closed"]
+    note: Note | None = None
+
+
+class QueuedRequest(BaseModel):
+    id: UUID
+    order_id: UUID
+    name: str
+    status: str
+    requested_at: datetime
 
 
 def tidy_serial(value: str) -> str:
@@ -118,6 +169,11 @@ def unit_warranty(
     )
     start = received(db, order, unit)
     serial = last_serial(db, unit.id)
+    requests = db.scalars(
+        select(WarrantyRequest)
+        .where(WarrantyRequest.unit_id == unit.id)
+        .order_by(WarrantyRequest.requested_at, WarrantyRequest.id)
+    ).all()
     return UnitWarranty(
         unit_id=unit.id,
         line_id=line.id,
@@ -136,6 +192,10 @@ def unit_warranty(
             )
             for term in terms
         ],
+        requests=[RequestView.model_validate(row) for row in requests],
+        can_request=order.state == "kept"
+        and available(db, order, unit)
+        and all(row.status not in steps for row in requests),
     )
 
 
@@ -163,6 +223,130 @@ def order_warranty(
         ]
 
 
+@router.post(
+    "/orders/{order_id}/warranty-requests", status_code=201, dependencies=mutation
+)
+def request_warranty(
+    order_id: UUID,
+    data: WarrantyAsk,
+    request: Request,
+    db: Database,
+    key: IdempotencyKey,
+) -> dict[str, object]:
+    with db.begin():
+        order = owner_order(db, order_id, request, allow_grant=True)
+        digest = action_digest("warranty", data)
+        prior = replay(db, order, key, digest)
+        if prior is not None:
+            return prior
+        unit = next(
+            (unit for unit, _ in order_pairs(db, order) if unit.id == data.unit_id),
+            None,
+        )
+        if unit is None or order.state != "kept" or not available(db, order, unit):
+            raise conflict("warranty_unavailable")
+        # The order is locked, so no second request can slip in.
+        if db.scalar(
+            select(WarrantyRequest.id).where(
+                WarrantyRequest.unit_id == unit.id, WarrantyRequest.status.in_(steps)
+            )
+        ):
+            raise conflict("warranty_already_requested")
+        now = database_time(db)
+        row = WarrantyRequest(
+            order_id=order.id,
+            unit_id=unit.id,
+            status="requested",
+            fault=data.fault,
+            requested_at=now,
+            updated_at=now,
+        )
+        db.add(row)
+        db.flush()
+        result: dict[str, object] = {"request_id": str(row.id)}
+        db.add(OrderAction(order_id=order.id, key=key, digest=digest, response=result))
+        record(db, order, f"warranty:{row.id}:requested", order.principal, now)
+        return result
+
+
+@router.get("/admin/warranty-requests")
+def open_requests(
+    request: Request, response: Response, db: Database
+) -> list[QueuedRequest]:
+    response.headers["Cache-Control"] = "no-store"
+    with db.begin():
+        actor = staff_user(request, db)
+        query = (
+            select(WarrantyRequest, OrderLine.name)
+            .join(OrderUnit, OrderUnit.id == WarrantyRequest.unit_id)
+            .join(OrderLine, OrderLine.id == OrderUnit.line_id)
+            .where(WarrantyRequest.status.in_(steps))
+        )
+        if actor.role != "admin":
+            query = query.where(
+                func.coalesce(OrderUnit.pickup_store_id, OrderUnit.source_store_id)
+                == actor.store_id
+            )
+        return [
+            QueuedRequest(
+                id=row.id,
+                order_id=row.order_id,
+                name=name,
+                status=row.status,
+                requested_at=row.requested_at,
+            )
+            # shortcut: the oldest 100 only, add pages when a store has more open.
+            for row, name in db.execute(
+                query.order_by(WarrantyRequest.requested_at, WarrantyRequest.id).limit(
+                    100
+                )
+            )
+        ]
+
+
+@router.post(
+    "/admin/orders/{order_id}/warranty-requests/{request_id}", dependencies=mutation
+)
+def update_request(
+    order_id: UUID,
+    request_id: UUID,
+    data: WarrantyStep,
+    request: Request,
+    response: Response,
+    db: Database,
+) -> RequestView:
+    response.headers["Cache-Control"] = "no-store"
+    with db.begin():
+        actor = staff_user(request, db)
+        order = staff_order(db, order_id)
+        row = db.get(WarrantyRequest, request_id)
+        unit = db.get(OrderUnit, row.unit_id) if row else None
+        if row is None or unit is None or row.order_id != order.id:
+            raise HTTPException(404, detail={"code": "warranty_request_not_found"})
+        store = handover_store(unit)
+        require_store(actor, store)
+        if row.status != data.previous:
+            raise conflict("warranty_changed")
+        if data.status not in steps.get(row.status, []):
+            raise conflict("warranty_step_unavailable")
+        if data.status == "refused" and data.note is None:
+            raise conflict("reason_required")
+        now = database_time(db)
+        row.status = data.status
+        row.note = data.note
+        row.updated_at = now
+        record(
+            db,
+            order,
+            f"warranty:{row.id}:{data.status}",
+            actor.id,
+            now,
+            details={"note": data.note} if data.note else None,
+        )
+        audit_change(db, actor.id, "warranty.update", subject_id=row.id, store_id=store)
+        return RequestView.model_validate(row)
+
+
 def handed_over(db: Session, order: Order, unit: OrderUnit, line: OrderLine) -> bool:
     """The store can read the frame: the bike left by courier or the customer took it."""
     if line.size is None or order.state != "kept" or unit.disposition != "active":
@@ -181,14 +365,21 @@ def staff_warranty(
     with db.begin():
         actor = staff_user(request, db)
         order = staff_order(db, order_id)
-        return [
-            StaffUnitWarranty(
-                **dict(unit_warranty(db, order, unit, line)),
-                can_record_serial=handed_over(db, order, unit, line),
+        views = []
+        for unit, line in order_pairs(db, order):
+            if actor.role != "admin" and actor.store_id != handover_store(unit):
+                continue
+            view = unit_warranty(db, order, unit, line)
+            views.append(
+                StaffUnitWarranty(
+                    **dict(view),
+                    can_record_serial=handed_over(db, order, unit, line),
+                    next_steps=steps.get(view.requests[-1].status, [])
+                    if view.requests
+                    else [],
+                )
             )
-            for unit, line in order_pairs(db, order)
-            if actor.role == "admin" or actor.store_id == handover_store(unit)
-        ]
+        return views
 
 
 @router.put("/admin/orders/{order_id}/units/{unit_id}/serial", dependencies=mutation)

@@ -4,7 +4,7 @@ import { Button } from "./components/ui/button";
 import type { Locale } from "./api";
 import { request, useAdminData } from "./staff-request";
 import { actions } from "./handover";
-import { StaffWarranty } from "./staff-warranty";
+import { OpenWarrantyRequests, StaffWarranty } from "./staff-warranty";
 import { NativeSelect } from "./components/ui/native-select";
 import { Input } from "./components/ui/input";
 
@@ -59,6 +59,7 @@ export function StaffOrders({ locale }: { locale: Locale }) {
   const { data, error } = useAdminData<Summary[]>(`/admin/orders?offset=${offset}`);
   return <>
     <h1>{vi ? "Đơn hàng" : "Orders"}</h1>
+    <OpenWarrantyRequests locale={locale} />
     {error ? <p role="alert">{vi ? "Không tải được đơn hàng." : "Could not load orders."}</p>
       : !data ? <p role="status">{vi ? "Đang tải…" : "Loading…"}</p>
       : data.length ? <ul className="admin-product-list staff-list">{data.map((row) =>
