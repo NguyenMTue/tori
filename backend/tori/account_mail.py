@@ -18,7 +18,6 @@ from sqlalchemy.orm import Session
 from tori.auth import token_hash
 from tori.models import MailProof, MailProofToken, Order, OutboxJob
 
-logger = logging.getLogger(__name__)
 mail_kind = "send_mail_proof"
 max_mail_attempts = 5
 mail_send_deadline = 15.0
@@ -27,6 +26,7 @@ longest_backoff = timedelta(minutes=5)
 longest_retry_after = timedelta(hours=1)
 # Mail without a proof has no expiry of its own: stop this long after the first 429.
 throttled_mail_lifetime = timedelta(hours=24)
+logger = logging.getLogger(__name__)
 paths = {
     "verify": "/account/verify",
     "reset": "/account/reset",
