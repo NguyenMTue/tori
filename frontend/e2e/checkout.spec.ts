@@ -475,3 +475,41 @@ paymentTest("cancels a captured pickup order and safely retries a lost response"
   expect(detail.refunds).toEqual([{ amount_minor: detail.total_minor, status: "due", includes_delivery_fee: false }]);
   expect((await (await page.request.get("/api/products/wahoo-rpm-cadence-sensor")).json()).variants[0].available).toBe(stock);
 });
+
+test("picks a province, then one of its wards, and quotes that delivery area", async ({ page, isMobile }, testInfo) => {
+  await page.emulateMedia({ reducedMotion: "reduce", colorScheme: isMobile ? "dark" : "light" });
+  await addPickupItem(page);
+  await enterContact(page);
+  await page.getByRole("combobox", { name: "Cách nhận hàng" }).selectOption("delivery");
+  const province = page.getByRole("combobox", { name: "Tỉnh hoặc thành phố" });
+  const ward = page.getByRole("combobox", { name: "Phường, xã hoặc đặc khu" });
+  const review = page.getByRole("button", { name: "Kiểm tra đơn", exact: true });
+  await expect(ward).toHaveCount(0);
+  await province.click();
+  await expect(page.getByRole("option")).toHaveCount(34);
+  // Typed without accents, chosen with the keyboard.
+  await province.fill("da nang");
+  await expect(page.getByRole("option")).toHaveText(["Thành phố Đà Nẵng"]);
+  await province.press("Enter");
+  await expect(province).toHaveValue("Thành phố Đà Nẵng");
+  await ward.fill("hai chau");
+  await page.getByRole("option", { name: "Phường Hải Châu", exact: true }).click();
+  await province.fill("ho chi minh");
+  await province.press("Enter");
+  await expect(ward).toHaveValue("");
+  await page.getByRole("textbox", { name: "Số nhà, tên đường" }).fill(" 12 Lê Lợi ");
+  await review.click();
+  await expect(ward).toBeFocused();
+  await ward.fill("sai gon");
+  await expect(page.getByRole("option", { name: "Phường Sài Gòn", exact: true })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("place-picker.png"), animations: "disabled" });
+  await page.getByRole("option", { name: "Phường Sài Gòn", exact: true }).click();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
+  const quoted = page.waitForRequest((request) => request.method() === "POST" && request.url().endsWith("/api/quotes"));
+  await review.click();
+  expect((await quoted).postDataJSON()).toMatchObject({
+    delivery_locality: "ho-chi-minh", delivery_address: "12 Lê Lợi, Phường Sài Gòn, Thành phố Hồ Chí Minh",
+  });
+  await expect(page.getByText("Giao hàng · 12 Lê Lợi, Phường Sài Gòn, Thành phố Hồ Chí Minh")).toBeVisible();
+  await expect(page.getByText("20.000", { exact: false }).first()).toBeVisible();
+});

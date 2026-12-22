@@ -513,7 +513,11 @@ def run_one(
                     )
                 if not temporary and order_id is not None:
                     reject_record(db, order_id, error)
-                finish_work(db, work, "pending" if temporary else "quarantined")
+                # A day of tries every 30 seconds: an event of another app never resolves.
+                hopeless = work.event is not None and work.generation > 2880
+                finish_work(
+                    db, work, "pending" if temporary and not hopeless else "quarantined"
+                )
         except LostLease:
             pass
     return True

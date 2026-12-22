@@ -1,19 +1,197 @@
+"""Fill a migrated database with demonstration data, so it can take orders."""
+
+import argparse
+import os
+from collections.abc import Mapping
+from datetime import datetime, time, timedelta
 from pathlib import Path
 
+from pydantic import BaseModel, TypeAdapter
+from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
+from tori.auth import passwords
 from tori.db import database_engine
+from tori.models import (
+    DeliveryCoverage,
+    DeliveryLocality,
+    Order,
+    PickupSlot,
+    ShippingWeightBand,
+    Store,
+    User,
+    WorkshopDay,
+)
+from tori.rates import database_time, local_time
 from tori.real_catalogue import seed_real_catalogue
 
 catalogue_path = Path(__file__).resolve().parents[1] / "data" / "catalogue-real.json"
 weights_path = catalogue_path.with_name("weights.csv")
+provinces_path = catalogue_path.with_name("provinces.json")
+
+days_ahead = 28
+pickup_windows = ((9, 11), (13, 15), (15, 17))
+pickup_capacity = 10
+workshop_hours = [[8 * 60, 17 * 60]]
+store_provinces = {"hanoi": "ha-noi", "hcmc": "ho-chi-minh"}
+# Weight limit in grams, fee in a store's own province, fee elsewhere.
+weight_bands = (
+    (2_000, 20_000, 35_000),
+    (5_000, 30_000, 60_000),
+    (30_000, 150_000, 350_000),
+)
+accounts = (
+    ("demo-admin@example.test", "admin", None, "TORI_DEMO_ADMIN_PASSWORD"),
+    ("demo-staff-hcmc@example.test", "staff", "hcmc", "TORI_DEMO_STAFF_PASSWORD"),
+    ("demo-staff-hanoi@example.test", "staff", "hanoi", "TORI_DEMO_STAFF_PASSWORD"),
+    ("demo-customer@example.test", "customer", None, "TORI_DEMO_CUSTOMER_PASSWORD"),
+)
+
+
+class Province(BaseModel):
+    code: str
+    name_vi: str
+    name_en: str
+    nearest_store: str
 
 
 def seed_demo(db: Session) -> int:
     return seed_real_catalogue(db, catalogue_path, weights_path)
 
 
+def seed_delivery(db: Session, stores: dict[str, int]) -> int:
+    added = 0
+    for province in TypeAdapter(list[Province]).validate_json(
+        provinces_path.read_bytes()
+    ):
+        created = db.scalar(
+            insert(DeliveryLocality)
+            .values(
+                code=province.code, name_vi=province.name_vi, name_en=province.name_en
+            )
+            .on_conflict_do_nothing()
+            .returning(DeliveryLocality.code)
+        )
+        if created is None:
+            continue
+        added += 1
+        db.add_all(
+            DeliveryCoverage(
+                locality=province.code,
+                store_id=store_id,
+                lead_days=1
+                if store_provinces[store] == province.code
+                else 3
+                if store == province.nearest_store
+                else 5,
+            )
+            for store, store_id in stores.items()
+        )
+        db.add_all(
+            ShippingWeightBand(
+                locality=province.code,
+                max_weight_grams=grams,
+                fee_vnd=near if province.code in store_provinces.values() else far,
+            )
+            for grams, near, far in weight_bands
+        )
+    return added
+
+
+def seed_calendar(db: Session, stores: dict[str, int]) -> int:
+    today = database_time(db).astimezone(local_time).date()
+    added = 0
+    for store_id in stores.values():
+        planned = {
+            start.astimezone(local_time).date()
+            for start in db.scalars(
+                select(PickupSlot.starts_at).where(PickupSlot.store_id == store_id)
+            )
+        }
+        for day in (today + timedelta(days=ahead) for ahead in range(days_ahead)):
+            db.execute(
+                insert(WorkshopDay)
+                .values(store_id=store_id, day=day, intervals=workshop_hours)
+                .on_conflict_do_nothing()
+            )
+            if day in planned:
+                continue
+            for opens, closes in pickup_windows:
+                db.add(
+                    PickupSlot(
+                        store_id=store_id,
+                        starts_at=datetime.combine(day, time(opens), local_time),
+                        ends_at=datetime.combine(day, time(closes), local_time),
+                        capacity=pickup_capacity,
+                    )
+                )
+                added += 1
+    return added
+
+
+def seed_accounts(
+    db: Session, stores: dict[str, int], environment: Mapping[str, str]
+) -> list[str]:
+    report = []
+    for email, role, store, variable in accounts:
+        password = environment.get(variable, "")
+        if not password:
+            report.append(f"{email}: skipped, set {variable} to create it")
+            continue
+        if not 12 <= len(password) <= 256:
+            raise ValueError(f"{variable} must have 12 to 256 characters")
+        created = db.scalar(
+            insert(User)
+            .values(
+                email=email,
+                password_hash=passwords.hash(password),
+                email_verified_at=func.clock_timestamp(),
+                role=role,
+                store_id=stores[store] if store is not None else None,
+            )
+            .on_conflict_do_nothing()
+            .returning(User.id)
+        )
+        report.append(
+            f"{email}: created"
+            if created is not None
+            else f"{email}: already there, password unchanged"
+        )
+    return report
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--allow-orders",
+        action="store_true",
+        help="add missing demonstration data to a database that already has orders",
+    )
+    args = parser.parse_args()
+    with Session(database_engine()) as db, db.begin():
+        if not args.allow_orders and db.scalar(select(Order.id).limit(1)) is not None:
+            raise SystemExit(
+                "This database has orders, so nothing was changed. "
+                "Use --allow-orders to add missing demonstration data anyway."
+            )
+        products = seed_demo(db)
+        stores = {
+            store.code: store.id
+            for store in db.scalars(
+                select(Store).where(Store.code.in_(store_provinces))
+            )
+        }
+        areas = seed_delivery(db, stores)
+        slots = seed_calendar(db, stores)
+        try:
+            report = seed_accounts(db, stores, os.environ)
+        except ValueError as error:
+            raise SystemExit(f"{error}. Nothing was changed.") from None
+    print("Demonstration data only: stock, fees, times and accounts are not real.")
+    print(f"Added {products} products, {areas} delivery areas, {slots} pickup times.")
+    print("\n".join(report))
+
+
 if __name__ == "__main__":
-    with Session(database_engine()) as session, session.begin():
-        count = seed_demo(session)
-    print(f"Added {count} real products with demo inventory.")
+    main()

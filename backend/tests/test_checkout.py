@@ -6,7 +6,7 @@ import os
 from collections.abc import Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, tzinfo
 from decimal import Decimal
 from pathlib import Path
 from threading import Barrier, Event
@@ -20,6 +20,7 @@ from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from alembic.script import ScriptDirectory
 from fastapi.testclient import TestClient
+from httpx2 import Client
 from httpx2 import Response as HTTPResponse
 from sqlalchemy import delete, func, select, text
 from sqlalchemy import event as sqlalchemy_event
@@ -151,6 +152,7 @@ def checkout_data(
 
 def test_guest_cart_revision_stock_csrf_and_isolation(
     checkout_data: tuple[TestClient, str, list[int]],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     client, sku, stores = checkout_data
     response = client.get("/api/cart")
@@ -171,6 +173,14 @@ def test_guest_cart_revision_stock_csrf_and_isolation(
         ]["code"]
         == "stock_unavailable"
     )
+    assert (
+        client.put(path, headers=headers, json={**data, "quantity": 11}).status_code
+        == 422
+    )
+    monkeypatch.setattr("tori.checkout.max_cart_lines", 0)
+    full = client.put(path, headers=headers, json=data)
+    assert full.status_code == 409 and full.json()["detail"]["code"] == "cart_full"
+    monkeypatch.setattr("tori.checkout.max_cart_lines", 1)
     updated = client.put(path, headers=headers, json=data).json()
     assert updated["lines"][0]["size"] == "M"
     assert [
@@ -721,7 +731,7 @@ def pickup_slot(store: int) -> int:
 
 
 def pay_request(
-    client: TestClient,
+    client: Client,
     sku: str,
     quantity: int,
     **destination: int | str | list[str],
@@ -755,6 +765,38 @@ def pay_request(
         "name": "Buyer",
         "phone": "000123",
     }
+
+
+def test_one_address_cannot_keep_placing_orders(
+    checkout_data: tuple[TestClient, str, list[int]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, sku, stores = checkout_data
+
+    class Clock(datetime):
+        minute_now = 0
+
+        @classmethod
+        def now(cls, tz: tzinfo | None = None) -> "Clock":
+            return cls(2031, 1, 1, 9, cls.minute_now, tzinfo=tz)
+
+    monkeypatch.setattr("tori.auth.datetime", Clock)
+    monkeypatch.setenv("TORI_ORDERS_PER_HALF_HOUR", "2")
+    codes = []
+    # A new visitor each time: new cookies do not avoid the limit.
+    for minute in (0, 14, 29, 30):
+        Clock.minute_now = minute
+        with TestClient(app, base_url=origin, client=(sku, 5000)) as client:
+            body = {**pay_request(client, sku, 1, pickup_store_id=stores[0])}
+            answer = client.post(
+                "/api/orders",
+                headers={**headers, "Idempotency-Key": f"{sku}-{minute}"},
+                json={**body, "revision": 999},
+            )
+        codes.append(answer.status_code)
+    assert codes[:2] == [codes[0]] * 2 and codes[0] != 429
+    assert codes[2] == 429 and answer.status_code == codes[0]
+    with TestClient(app, base_url=origin, client=(f"other-{sku}", 5000)) as client:
+        assert client.post("/api/orders", headers=headers, json={}).status_code == 422
 
 
 def test_pay_pins_the_reviewed_photo_and_finishes_can_share_a_model(
