@@ -3210,7 +3210,12 @@ def test_free_assessment_booking_replays_without_checkout_order(
     availability = f"/api/workshop/availability?store_id={stores[0]}&day={day}&service=repair-assessment"
     before = client.get(availability).json()
     first, second, last = before["starts_at"]
-    body = {"store_id": stores[0], "starts_at": first, "service_revision": 1}
+    body = {
+        "store_id": stores[0],
+        "starts_at": first,
+        "service_revision": 1,
+        "contact": "0901234567",
+    }
     key = {**headers, "Idempotency-Key": "assessment-1"}
     session = client.post("/api/bookings/assessment-session", headers=headers)
     assert session.status_code == 204 and "HttpOnly" in session.headers["set-cookie"]
@@ -3259,6 +3264,7 @@ def test_repair_quote_requires_fresh_exact_consent_and_releases_future_work(
             "store_id": stores[0],
             "starts_at": start.isoformat(),
             "service_revision": 1,
+            "contact": "0901234567",
         },
     )
     assert booked.status_code == 201, booked.text

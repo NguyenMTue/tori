@@ -113,22 +113,29 @@ def assessment_access(
     return booking
 
 
+class StaffAssessment(BookingDetail):
+    contact: str | None = None
+
+
 @router.get("/admin/workshop/assessments")
 def assessments(
     request: Request, response: Response, db: Database
-) -> list[BookingDetail]:
+) -> list[StaffAssessment]:
     response.headers["Cache-Control"] = "no-store"
     with db.begin():
         actor = staff_user(request, db)
         query = (
-            select(Booking)
+            select(Booking, Assessment.request_data["contact"].astext)
             .join(Assessment)
             .order_by(Booking.starts_at.desc(), Booking.id)
             .limit(100)
         )
         if actor.role != "admin":
             query = query.where(Booking.store_id == actor.store_id)
-        return [booking_detail(db, booking) for booking in db.scalars(query)]
+        return [
+            StaffAssessment(**booking_detail(db, booking).model_dump(), contact=contact)
+            for booking, contact in db.execute(query)
+        ]
 
 
 def history(db: Database, booking: Booking) -> list[RepairQuote]:

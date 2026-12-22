@@ -140,7 +140,7 @@ docker ps
 docker logs --tail 20 tori-prod-mail-worker-1
 ```
 
-Nhật ký truy cập nằm ở `docker logs tori-prod-web-1`, đã bỏ phần sau dấu `?` của địa chỉ. Một địa chỉ mạng gửi được tối đa 10 lần đặt đơn mỗi nửa giờ, tính cả lần không thành công, để không ai giữ hết hàng. Ngày trình bày, cả lớp dùng chung một mạng thì tăng `TORI_ORDERS_PER_HALF_HOUR` trong `.env.prod`.
+Nhật ký truy cập nằm ở `docker logs tori-prod-web-1`, đã bỏ phần sau dấu `?` của địa chỉ. Một địa chỉ mạng gửi được tối đa 10 lần đặt đơn mỗi nửa giờ, tính cả lần không thành công, để không ai giữ hết hàng. Ngày trình bày, cả lớp dùng chung một mạng thì tăng `TORI_ORDERS_PER_HALF_HOUR` trong `.env.prod`. Tương tự, một địa chỉ mạng đặt được tối đa 6 lịch kiểm tra xe miễn phí mỗi ngày; muốn đổi thì tăng `TORI_ASSESSMENTS_PER_DAY`.
 
 Tiến trình mail và thanh toán luôn chạy, thiếu khóa thì nằm chờ. Nếu bị từ chối khóa, nó sẽ thử 5 lần, cách nhau 30 giây, rồi dừng và hiện `unhealthy`. Trang không bị ảnh hưởng. Sửa khóa rồi chạy lại lệnh ở đầu mục này.
 

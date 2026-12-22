@@ -19,7 +19,7 @@ for (const dark of [false, true]) {
       if (path === "/api/bookings/assessment-session") return route.fulfill({ status: 204 });
       if (path === "/api/bookings/assessments") {
         expect(route.request().headers()["idempotency-key"]).toBeTruthy();
-        expect(route.request().postDataJSON()).toEqual({ store_id: 1, starts_at: slot, service_revision: 1 });
+        expect(route.request().postDataJSON()).toEqual({ store_id: 1, starts_at: slot, service_revision: 1, contact: "0901234567" });
         return route.fulfill({ status: 201, json: booking });
       }
       if (path === "/api/bookings/assessment") return route.fulfill({ json: booking });
@@ -40,6 +40,7 @@ for (const dark of [false, true]) {
     await page.keyboard.press("Enter");
     await page.getByLabel("Date", { exact: true }).fill("2099-06-01");
     await page.getByLabel("Time (Vietnam)").selectOption(slot);
+    await page.getByLabel(/^Phone number or email/).fill("0901234567");
     await page.getByRole("button", { name: "Confirm time" }).click();
     await expect(page).toHaveURL(/\/workshop\/bookings\/assessment$/);
     await expect(page.getByText("Pay at the store")).toBeVisible();

@@ -1,16 +1,23 @@
+import os
 from datetime import UTC, date, datetime, time, timedelta
 from itertools import pairwise
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, HTTPException, Path, Query, Request, Response
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
-from sqlalchemy import String, cast, func, select
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+)
+from sqlalchemy import String, cast, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 
 from tori.admin_audit import audit_change
 from tori.aftercare import capture_for_refund, reserve_refund
-from tori.auth import rate_limit
+from tori.auth import client_address, count_attempt, rate_limit
 from tori.checkout import (
     CartRevision,
     conflict,
@@ -43,6 +50,7 @@ from tori.models import (
     Service,
     Shipment,
     Store,
+    User,
     WorkshopDay,
 )
 from tori.orders import IdempotencyKey, lock_variants
@@ -141,6 +149,24 @@ def day_bookings(db: Database, store_id: int, day: date) -> list[Booking]:
     )
 
 
+def free_room(
+    db: Database, store_id: int, day: date, needed: int, moving: UUID | None = None
+) -> bool:
+    """Free assessments share half of the 240 minutes; paid work can use them all."""
+    taken = db.scalars(
+        select(Booking)
+        .join(Assessment)
+        .where(
+            Booking.store_id == store_id,
+            Booking.day == day,
+            Booking.state.in_(capacity_states),
+            Booking.id.is_distinct_from(moving),
+        )
+    )
+    used = sum(minutes(booking.starts_at, booking.ends_at) for booking in taken)
+    return used + needed <= 120
+
+
 @router.get("/workshop/availability")
 def workshop_availability(
     store_id: Annotated[int, Query(gt=0, le=2_147_483_647)],
@@ -163,7 +189,9 @@ def workshop_availability(
         midnight = datetime.combine(day, time.min, local_time)
         duration = timedelta(minutes=option.minutes)
         used = sum(minutes(booking.starts_at, booking.ends_at) for booking in booked)
-        if used + option.minutes <= 240:
+        if used + option.minutes <= 240 and (
+            not option.assessment or free_room(db, store_id, day, option.minutes)
+        ):
             for opens, closes in calendar.intervals:
                 for offset in range(opens, closes - option.minutes + 1, 15):
                     start = midnight + timedelta(minutes=offset)
@@ -298,7 +326,22 @@ def booking_detail(
     return detail
 
 
+max_open_assessments = 2
+
+
 class AssessmentRequest(BaseModel):
+    # How the store reaches this person: a phone number or an email address.
+    contact: (
+        Annotated[
+            str,
+            StringConstraints(
+                strip_whitespace=True,
+                max_length=254,
+                pattern=r"^(\+?[0-9][0-9 .()-]{7,19}|[^\s@]+@[^\s@]+\.[^\s@]+)$",
+            ),
+        ]
+        | None
+    ) = None
     store_id: int = Field(gt=0, le=2_147_483_647)
     starts_at: AwareDatetime
     service_revision: int = Field(gt=0)
@@ -315,6 +358,22 @@ def assessment_principals(db: Database, request: Request) -> list[UUID]:
     return principals
 
 
+def count_assessment(db: Database, request: Request, now: datetime) -> None:
+    """Counted in the booking's transaction, so only a booked assessment uses it up."""
+    # Two stores offer eight a day: one address can never fill the calendar for good.
+    limit = int(os.environ.get("TORI_ASSESSMENTS_PER_DAY", "6"))
+    tomorrow = now.astimezone(local_time).date() + timedelta(days=1)
+    # Named by its end: rate_limit deletes windows that started half an hour ago.
+    window = datetime.combine(tomorrow, time.min, local_time)
+    key = f"assessment-day:{client_address(request)}"
+    if count_attempt(db, key, window) > limit:
+        raise HTTPException(
+            429,
+            detail={"code": "assessment_day_limit"},
+            headers={"Retry-After": str(int((window - now).total_seconds()) + 1)},
+        )
+
+
 @router.post("/bookings/assessments", dependencies=mutation, status_code=201)
 def create_assessment(
     data: AssessmentRequest,
@@ -327,6 +386,11 @@ def create_assessment(
     rate_limit(db, request, assessment=True)
     with db.begin():
         principals = assessment_principals(db, request)
+        if data.contact is None:
+            user = db.get(User, principals[0])
+            if user is None:
+                raise HTTPException(422, detail={"code": "contact_required"})
+            data.contact = user.email
         payload = data.model_copy(
             update={"starts_at": data.starts_at.astimezone(UTC)}
         ).model_dump(mode="json")
@@ -346,6 +410,22 @@ def create_assessment(
             raise conflict("service_changed", revision=service.revision)
         if db.get(Store, data.store_id) is None:
             raise HTTPException(404, detail={"code": "unknown_store"})
+        now = database_time(db)
+        # The rows of the guest and the user are locked, so two calls cannot both pass.
+        held = db.scalar(
+            select(func.count())
+            .select_from(Booking)
+            .join(Assessment)
+            .where(
+                Assessment.principal.in_(principals),
+                or_(
+                    Booking.state == "checked_in",
+                    (Booking.state == "booked") & (Booking.ends_at > now),
+                ),
+            )
+        )
+        if (held or 0) >= max_open_assessments:
+            raise conflict("assessment_open_limit")
         day = day_key(data.store_id, data.starts_at)
         days = lock_days(db, {day})
         booking = Booking(
@@ -366,8 +446,11 @@ def create_assessment(
             net_minor=0,
             policy={"move_hours": 24, "no_show_fee_minor": 0},
         )
-        if not fits(db, days, [booking], database_time(db)):
+        if not fits(db, days, [booking], now) or not free_room(
+            db, *day, service.minutes
+        ):
             raise conflict("workshop_unavailable")
+        count_assessment(db, request, now)
         db.add(booking)
         db.flush()
         detail = booking_detail(db, booking)
@@ -620,7 +703,17 @@ def change_booking(
             booking.ends_at = data.starts_at + duration
             booking.day = day_key(booking.store_id, data.starts_at)[1]
             with db.no_autoflush:
-                if not fits(db, days, [booking], now, exclude={booking.id}):
+                if not fits(db, days, [booking], now, exclude={booking.id}) or (
+                    order is None
+                    and not staff
+                    and not free_room(
+                        db,
+                        booking.store_id,
+                        booking.day,
+                        minutes(booking.starts_at, booking.ends_at),
+                        booking.id,
+                    )
+                ):
                     raise conflict("workshop_unavailable")
             if slot is not None and slot.starts_at < booking.ends_at:
                 raise conflict("workshop_finishes_after_pickup")

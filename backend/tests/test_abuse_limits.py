@@ -1,0 +1,142 @@
+import os
+from collections.abc import Iterator
+from datetime import date, datetime, time, timedelta
+from uuid import uuid4
+
+import pytest
+import test_checkout
+from fastapi.testclient import TestClient
+from httpx2 import Response
+from sqlalchemy import delete, func, select
+from sqlalchemy.orm import Session
+
+from tori.db import database_engine
+from tori.main import app
+from tori.models import LoginLimit, WorkshopDay
+from tori.rates import database_time, local_time
+
+pytestmark = pytest.mark.skipif(
+    "TORI_TEST_DATABASE_URL" not in os.environ, reason="Disposable PostgreSQL required"
+)
+checkout_data = test_checkout.checkout_data
+headers = test_checkout.headers
+origin = test_checkout.origin
+staff_login = test_checkout.staff_login
+
+
+def open_days(store: int, count: int) -> list[date]:
+    """Workshop days nobody has booked, open from 08:00 to 16:00."""
+    with Session(database_engine()) as db, db.begin():
+        today = database_time(db).astimezone(local_time).date()
+        last = db.scalar(select(func.max(WorkshopDay.day))) or today
+        days = [
+            max(today, last) + timedelta(days=ahead) for ahead in range(3, count + 3)
+        ]
+        db.add_all(
+            WorkshopDay(store_id=store, day=day, intervals=[[480, 960]]) for day in days
+        )
+    return days
+
+
+def at(day: date, slot: int) -> str:
+    start = datetime.combine(day, time(8), local_time) + timedelta(minutes=30 * slot)
+    return start.isoformat()
+
+
+def visitor(address: str) -> TestClient:
+    return TestClient(app, base_url=origin, client=(address, 5000), headers=headers)
+
+
+def book(
+    client: TestClient, store: int, start: str, contact: str | None = "0901234567"
+) -> Response:
+    with Session(database_engine()) as db, db.begin():
+        # The limit per minute is not under test here.
+        db.execute(delete(LoginLimit).where(LoginLimit.client.like("assessment:%")))
+    client.post("/api/bookings/assessment-session")
+    response: Response = client.post(
+        "/api/bookings/assessments",
+        headers={"Idempotency-Key": uuid4().hex},
+        json={
+            "store_id": store,
+            "starts_at": start,
+            "service_revision": 1,
+            "contact": contact,
+        },
+    )
+    return response
+
+
+def code(response: Response) -> str:
+    return str(response.json()["detail"]["code"])
+
+
+@pytest.fixture
+def stores(checkout_data: tuple[TestClient, str, list[int]]) -> Iterator[list[int]]:
+    yield checkout_data[2]
+
+
+def test_one_address_books_six_assessments_a_day(stores: list[int]) -> None:
+    address = uuid4().hex
+    days = open_days(stores[0], 3)
+    for number in range(6):
+        with visitor(address) as client:
+            booked = book(client, stores[0], at(days[number // 3], number % 3))
+            assert booked.status_code == 201, booked.text
+            # A taken time is refused before it counts.
+            assert code(book(client, stores[0], at(days[0], 0))) == (
+                "workshop_unavailable"
+            )
+    with visitor(address) as client:
+        refused = book(client, stores[0], at(days[2], 0))
+        assert refused.status_code == 429 and code(refused) == "assessment_day_limit"
+        assert int(refused.headers["retry-after"]) <= 24 * 60 * 60
+    with visitor(uuid4().hex) as neighbour:
+        assert book(neighbour, stores[0], at(days[2], 0)).status_code == 201
+
+
+def test_one_guest_holds_two_open_assessments(stores: list[int]) -> None:
+    day = open_days(stores[0], 1)[0]
+    with visitor(uuid4().hex) as client:
+        first = book(client, stores[0], at(day, 0)).json()
+        assert book(client, stores[0], at(day, 1)).status_code == 201
+        refused = book(client, stores[0], at(day, 2))
+        assert refused.status_code == 409 and code(refused) == "assessment_open_limit"
+        path = f"/api/bookings/{first['id']}/cancel"
+        assert client.post(path, json={"revision": 1}).status_code == 200
+        assert book(client, stores[0], at(day, 2)).status_code == 201
+
+
+def test_assessments_leave_half_of_the_day_to_paid_work(stores: list[int]) -> None:
+    day, other = open_days(stores[0], 2)
+    for slot in range(4):
+        with visitor(uuid4().hex) as client:
+            assert book(client, stores[0], at(day, slot)).status_code == 201
+    with visitor(uuid4().hex) as client:
+        assert code(book(client, stores[0], at(day, 6))) == "workshop_unavailable"
+        moved = book(client, stores[0], at(other, 0)).json()
+        refused = client.post(
+            f"/api/bookings/{moved['id']}/reschedule",
+            json={"revision": 1, "starts_at": at(day, 6)},
+        )
+        assert code(refused) == "workshop_unavailable"
+        query = f"/api/workshop/availability?store_id={stores[0]}&day={day}&service="
+        assert client.get(f"{query}repair-assessment").json()["starts_at"] == []
+        assert client.get(f"{query}ride-ready").json()["starts_at"]
+
+
+def test_guest_leaves_a_phone_number_or_email_for_the_store(stores: list[int]) -> None:
+    day = open_days(stores[0], 1)[0]
+    with visitor(uuid4().hex) as client:
+        assert code(book(client, stores[0], at(day, 0), None)) == "contact_required"
+        for unusable in ("", "call me", "12345", "a@b", "0" * 300):
+            assert book(client, stores[0], at(day, 0), unusable).status_code == 422, (
+                unusable
+            )
+        booked = book(client, stores[0], at(day, 0), " +84 90 123 45 67 ")
+        assert booked.status_code == 201 and "contact" not in booked.json()
+    with visitor(uuid4().hex) as staff:
+        staff_login(staff, stores[0])
+        rows = staff.get("/api/admin/workshop/assessments").json()
+        shown = next(row for row in rows if row["id"] == booked.json()["id"])
+        assert shown["contact"] == "+84 90 123 45 67"
