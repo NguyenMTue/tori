@@ -1,0 +1,109 @@
+import { expect, test, type Page } from "@playwright/test";
+
+const kinds = (page: Page) => page.getByRole("group", { name: /Chọn loại xe|Choose a type of bike/ });
+const fits = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+
+for (const colorScheme of ["light", "dark"] as const) {
+  test.describe(colorScheme, () => {
+    test.use({ colorScheme });
+
+    test("turns the wheel by buttons and opens the bike and its type", async ({ page }) => {
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await page.goto("/");
+      await expect(page.getByRole("heading", { level: 1, name: "Lên xe là đi." })).toBeVisible();
+      for (const [kind, line, all, category, bike] of [
+        ["Trẻ em", "Chiếc xe đầu đời.", "Mọi xe trẻ em", "kids", "Trek Precaliber 20"],
+        ["Địa hình", "Dốc nào cũng thử.", "Mọi xe địa hình", "mtb", "Specialized P.4"],
+      ]) {
+        const button = kinds(page).getByRole("button", { name: kind });
+        await button.focus();
+        await page.keyboard.press("Enter");
+        await expect(button).toHaveAttribute("aria-current", "true");
+        await expect(page.getByRole("heading", { level: 1, name: line })).toBeVisible();
+        await expect(page.getByRole("link", { name: new RegExp(`^${bike}`) })).toBeVisible();
+        await page.getByRole("link", { name: all }).click();
+        await expect(page).toHaveURL(new RegExp(`/bikes\\?category=${category}$`));
+        await expect(page.getByRole("heading", { name: new RegExp(`^${bike}`) })).toBeVisible();
+        await page.goto("/");
+      }
+      await page.getByRole("link", { name: "Xem chiếc này" }).first().click();
+      await expect(page.getByRole("heading", { level: 1, name: "Giant Defy Advanced 2" })).toBeVisible();
+    });
+  });
+}
+
+test("rolls to a chosen type when motion is allowed", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto("/");
+  await expect(page.locator("html")).toHaveClass(/lenis/);
+  await kinds(page).getByRole("button", { name: "Xe gấp" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Gấp lại, mang lên nhà." })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => scrollY / innerHeight)).toBeCloseTo(2, 1);
+  await page.getByRole("link", { name: "Xem xe", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Khám phá xe đạp." })).toBeVisible();
+  await expect(page.locator("html")).not.toHaveClass(/lenis/);
+  expect(await page.evaluate(() => scrollY)).toBe(0);
+});
+
+test("stays still and loads no motion code under reduced motion", async ({ page }) => {
+  const scripts: string[] = [];
+  page.on("request", (request) => { if (/home-motion/.test(request.url())) scripts.push(request.url()); });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Đủ đồ rồi hẵng đi." })).toBeVisible();
+  const before = await page.evaluate(() => scrollY);
+  await kinds(page).getByRole("button", { name: "Xe phố" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Phố đông, mình vẫn lướt." })).toBeVisible();
+  expect(await page.evaluate(() => scrollY)).toBe(before);
+  expect((await page.locator(".ride").boundingBox())!.height).toBeLessThanOrEqual(page.viewportSize()!.height);
+  expect(scripts).toEqual([]);
+});
+
+test("compares wheel sizes and links gear, workshop and the bench", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  const sizes = page.getByRole("group", { name: "Cỡ bánh" });
+  await sizes.getByRole("button", { name: "16″" }).click();
+  await expect(sizes.getByRole("button", { name: "16″" })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".tell")).toContainText("Brompton C Line");
+  await expect(page.getByRole("link", { name: /^Fizik Kudo MIPS/ })).toHaveAttribute("href", "/gear/fizik-kudo-mips");
+  await expect(page.getByRole("link", { name: /^Đánh giá sửa chữa.*Miễn phí/ })).toHaveAttribute("href", "/workshop");
+  await page.getByRole("main").getByRole("link", { name: "Ráp thử" }).click();
+  await expect(page.getByRole("heading", { name: "Lắp theo ý bạn." })).toBeVisible();
+});
+
+test("switches language in place and fits 360 px", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  await kinds(page).getByRole("button", { name: "Trẻ em" }).click();
+  expect(await fits(page)).toBe(true);
+  await page.getByRole("combobox", { name: "Ngôn ngữ" }).selectOption({ label: "English · USD" });
+  await expect(page.getByRole("heading", { level: 1, name: "Their first real bike." })).toBeVisible();
+  await expect(kinds(page).getByRole("button", { name: "Kids" })).toHaveAttribute("aria-current", "true");
+  await expect(page.getByRole("link", { name: "All kids’ bikes" })).toBeVisible();
+  expect(await fits(page)).toBe(true);
+});
+
+test("still offers the shop when the catalogue is down, then recovers", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.route("**/api/products?*", (route) => route.abort());
+  await page.route("**/api/services", (route) => route.abort());
+  await page.goto("/");
+  await expect(page.getByText("Chưa tải được giá xe.")).toBeVisible();
+  await expect(page.getByText("Chưa tải được bảng giá xưởng.")).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Lên xe là đi." })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Xem xe", exact: true })).toHaveAttribute("href", "/bikes");
+  await expect(page.locator(".mount .cutout").first()).toBeVisible();
+  await page.unroute("**/api/products?*");
+  await page.getByRole("button", { name: "Tải lại" }).click();
+  await expect(page.getByRole("link", { name: "Giant Defy Advanced 2" })).toBeVisible();
+  await expect(page.getByText("Chưa tải được giá xe.")).toHaveCount(0);
+});
+
+test("shows the catalogue photo when a cut-out is missing", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.route("**/cutouts/giant-defy*", (route) => route.abort());
+  await page.goto("/");
+  await expect(page.getByRole("link", { name: "Giant Defy Advanced 2" }).locator(".photo-disc")).toBeVisible();
+});
