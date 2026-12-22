@@ -379,6 +379,40 @@ test("leaves out a photo that does not load", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Góc 2" })).toHaveCount(0);
 });
 
+test("a thumbnail without its small copy shows the full photo", async ({ page }) => {
+  await page.route("**/photos/trek-fx-2-gen-4/*-160.webp", (route) => route.abort());
+  await page.goto("/bikes/trek-fx-2-gen-4");
+  const thumb = page.getByRole("button", { name: "Góc 2" }).locator("img");
+  await expect(thumb).toHaveAttribute("src", /\/photos\/trek-fx-2-gen-4\/[^-]+\.webp$/);
+  await expect.poll(() => thumb.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(160);
+});
+
+test("a chosen photo that fails hands the keyboard focus to the main view", async ({ page }) => {
+  await page.route(/\/photos\/trek-fx-2-gen-4\/[^-]+\.webp$/, (route) => route.abort());
+  await page.goto("/bikes/trek-fx-2-gen-4");
+  const main = page.getByRole("button", { name: "Góc chính" });
+  await main.focus();
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Space");
+  await expect(page.getByRole("button", { name: "Xem thêm 5 ảnh" })).toBeVisible();
+  await expect(main).toBeFocused();
+  await expect(main).toHaveAttribute("aria-pressed", "true");
+});
+
+test("the photo stays in place when every other photo fails", async ({ page }) => {
+  const photo = page.getByRole("img", { name: "Trek FX 2 Gen 4" });
+  await page.goto("/bikes/trek-fx-2-gen-4");
+  await expect(page.getByRole("button", { name: "Góc 2" })).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  const top = (await photo.boundingBox())!.y;
+  await page.route("**/photos/trek-fx-2-gen-4/*", (route) => route.abort());
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Góc 2" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Xem thêm/ })).toHaveCount(0);
+  await page.waitForLoadState("networkidle");
+  expect((await photo.boundingBox())!.y).toBeCloseTo(top, 0);
+});
+
 test("shows price, stock, terms and a whole buy button in the first view", async ({ page }) => {
   for (const [slug, price] of [["giant-defy-advanced-2", /^≈\s86\.526\.000\s*₫$/], ["brompton-g-line-8-speed", /^≈\s93\.284\.731\s*₫$/], ["trek-fx-2-gen-4", /^19\.900\.000\s*₫$/]] as const) {
     await page.goto(`/bikes/${slug}`);

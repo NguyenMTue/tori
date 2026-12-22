@@ -1,4 +1,4 @@
-import { createElement, useState, type ComponentProps, type CSSProperties, type ReactNode } from "react";
+import { createElement, useEffect, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from "react";
 import type { BikeDetail, BikeMedia, Locale } from "./api";
 import { cutouts, finishCutout, sameFinish, type Cutout } from "./cutouts";
 import { Button } from "./components/ui/button";
@@ -57,14 +57,25 @@ export function Viewer({ media, name, locale, initialAngle = 0, transitionName, 
   const [loaded, setLoaded] = useState(false);
   const [rotation, setRotation] = useState(0);
   const vi = locale === "vi";
+  const views = media ? [media.poster_path, ...media.angle_paths] : [];
   // A photo that does not load leaves the row, so nobody meets a broken picture.
-  const angles = media ? [media.poster_path, ...media.angle_paths].filter((path) => !failed.includes(path)) : [];
+  const angles = views.filter((path) => !failed.includes(path));
   const poster = chosen && angles.includes(chosen) ? chosen : angles[initialAngle] ?? angles[0];
   const angle = angles.indexOf(poster);
   const viewingModel = mode === "loading" || mode === "model";
   const cutoutKey = cutoutPath.exec(poster ?? "")?.[1];
   const cutout = cutoutKey ? cutouts[cutoutKey] : undefined;
-  const fail = (path: string) => () => setFailed((known) => [...known, path]);
+  const row = useRef<HTMLDivElement>(null);
+  const focused = useRef(false);
+  const fail = (path: string) => () => {
+    focused.current = !!row.current?.contains(document.activeElement);
+    setFailed((known) => [...known, path]);
+  };
+  // The button of a failed photo takes the focus with it: the photo on show gets it back.
+  useEffect(() => {
+    if (focused.current && !row.current?.contains(document.activeElement)) row.current?.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus();
+    focused.current = false;
+  }, [failed]);
 
   async function open() {
     setMode("loading");
@@ -91,7 +102,7 @@ export function Viewer({ media, name, locale, initialAngle = 0, transitionName, 
           : cutout && stand ? <img key={poster} className="cutout" src={poster} width={cutout.w} height={cutout.h} style={stand(cutout)}
             srcSet={cutout.ground ? `/cutouts/${cutoutKey}-600.webp 600w, ${poster} ${cutout.w}w` : undefined}
             sizes={cutout.ground ? `${Math.round(Number(stand(cutout).width))}px` : undefined} alt={name} fetchPriority="high" onError={fail(poster)} />
-          : <Poster path={poster} name={media?.photo_alts?.[media ? [media.poster_path, ...media.angle_paths].indexOf(poster) : 0] ?? name} locale={locale} eager onError={fail(poster)} />}
+          : <Poster path={poster} name={media?.photo_alts?.[views.indexOf(poster)] ?? name} locale={locale} eager onError={fail(poster)} />}
       </div>
       {mode === "model" && media?.glb_path && createElement("model-viewer", {
         src: media.glb_path, alt: name, "camera-controls": true, "disable-zoom": true,
@@ -107,13 +118,17 @@ export function Viewer({ media, name, locale, initialAngle = 0, transitionName, 
       </Button>}
     </div>
     {media && <div className="toolbar media-controls">
-      {angles.length > 1 && <ToggleGroup aria-label={vi ? "Góc nhìn" : "Photo views"}
+      {views.length > 1 && <ToggleGroup ref={row} aria-label={vi ? "Góc nhìn" : "Photo views"}
         value={mode === "poster" ? [poster] : []}
         onValueChange={([value]) => { if (value !== undefined) still(value); }}>
-        {(everyView ? angles : angles.slice(0, viewLimit)).map((path, index) => <ToggleGroupItem key={path} value={path} className="view-thumb"
-          aria-label={index === 0 ? (vi ? "Góc chính" : "Main view") : index === 1 && media.id != null ? (vi ? "Góc ngang" : "Side view") : `${vi ? "Góc" : "View"} ${index + 1}`}>
-          <img src={thumbnail(path)} alt="" width="56" height="56" loading="lazy" referrerPolicy="no-referrer" onError={fail(path)} />
-        </ToggleGroupItem>)}
+        {(everyView ? angles : angles.slice(0, viewLimit)).map((path, index) => {
+          const small = thumbnail(path);
+          const source = failed.includes(small) ? path : small;
+          return <ToggleGroupItem key={path} value={path} className="view-thumb"
+            aria-label={index === 0 ? (vi ? "Góc chính" : "Main view") : index === 1 && media.id != null ? (vi ? "Góc ngang" : "Side view") : `${vi ? "Góc" : "View"} ${index + 1}`}>
+            <img src={source} alt="" width="56" height="56" loading="lazy" referrerPolicy="no-referrer" onError={fail(source)} />
+          </ToggleGroupItem>;
+        })}
       </ToggleGroup>}
       {angles.length > viewLimit && <Button variant="outline" className="view-more" aria-expanded={everyView} onClick={() => setEveryView(!everyView)}
         aria-label={everyView ? (vi ? "Thu gọn ảnh" : "Show fewer photos") : (vi ? `Xem thêm ${angles.length - viewLimit} ảnh` : `Show ${angles.length - viewLimit} more photos`)}>
