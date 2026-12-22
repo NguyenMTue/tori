@@ -1,7 +1,9 @@
 import { createElement, useEffect, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from "react";
 import type { BikeDetail, BikeMedia, Locale } from "./api";
+import { ZoomIn } from "lucide-react";
 import { cutouts, finishCutout, sameFinish, type Cutout } from "./cutouts";
 import { Button } from "./components/ui/button";
+import { Dialog, DialogClose, DialogContent, DialogTitle, DialogTrigger } from "./components/ui/dialog";
 import { ToggleGroup, ToggleGroupItem } from "./components/ui/toggle-group";
 
 export function Poster({ path, name, locale, eager = false, onError }: {
@@ -45,6 +47,34 @@ function thumbnail(path: string) {
 
 const viewLimit = 6;
 
+/** The photo on show over the whole window. The page opens it from this button or from the photo itself. */
+function LargePhoto({ src, alt, locale, open, onOpenChange }: {
+  src: string; alt: string; locale: Locale; open: boolean; onOpenChange: (open: boolean) => void;
+}) {
+  const [closer, setCloser] = useState(false);
+  const area = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const vi = locale === "vi";
+  // Looking closer starts in the middle, where the product is.
+  useEffect(() => {
+    const box = area.current;
+    if (closer && box) box.scrollTo((box.scrollWidth - box.clientWidth) / 2, (box.scrollHeight - box.clientHeight) / 2);
+  }, [closer]);
+  return <Dialog open={open} onOpenChange={(next) => { setCloser(false); onOpenChange(next); }}>
+    <DialogTrigger ref={button} render={<Button variant="outline" className="view-more" aria-label={vi ? "Phóng to ảnh" : "Enlarge photo"} />}><ZoomIn aria-hidden="true" /></DialogTrigger>
+    <DialogContent className="photo-dialog" showCloseButton={false} finalFocus={button}>
+      <DialogTitle>{alt}</DialogTitle>
+      <div ref={area} className="photo-area" data-closer={closer || undefined} role="region" aria-label={vi ? "Ảnh phóng to" : "Enlarged photo"} tabIndex={closer ? 0 : undefined}>
+        <img src={src} alt={alt} referrerPolicy="no-referrer" onClick={() => setCloser(!closer)} />
+      </div>
+      <div className="toolbar">
+        <Button variant="outline" aria-pressed={closer} onClick={() => setCloser(!closer)}>{vi ? "Xem gần hơn" : "Look closer"}</Button>
+        <DialogClose render={<Button variant="outline" />}>{vi ? "Đóng" : "Close"}</DialogClose>
+      </div>
+    </DialogContent>
+  </Dialog>;
+}
+
 /** The photos and 3D model of a product. With `stand` the photo stands free on a stage; without it, in a frame. */
 export function Viewer({ media, name, locale, initialAngle = 0, transitionName, gear = false, stand, children }: {
   media?: BikeMedia; name: string; locale: Locale; initialAngle?: number; transitionName?: string; gear?: boolean;
@@ -53,6 +83,7 @@ export function Viewer({ media, name, locale, initialAngle = 0, transitionName, 
   const [chosen, setChosen] = useState<string>();
   const [failed, setFailed] = useState<string[]>([]);
   const [everyView, setEveryView] = useState(false);
+  const [large, setLarge] = useState(false);
   const [mode, setMode] = useState<"poster" | "loading" | "model" | "error">("poster");
   const [loaded, setLoaded] = useState(false);
   const [rotation, setRotation] = useState(0);
@@ -62,6 +93,7 @@ export function Viewer({ media, name, locale, initialAngle = 0, transitionName, 
   const angles = views.filter((path) => !failed.includes(path));
   const poster = chosen && angles.includes(chosen) ? chosen : angles[initialAngle] ?? angles[0];
   const angle = angles.indexOf(poster);
+  const alt = media?.photo_alts?.[views.indexOf(poster)] ?? name;
   const viewingModel = mode === "loading" || mode === "model";
   const cutoutKey = cutoutPath.exec(poster ?? "")?.[1];
   const cutout = cutoutKey ? cutouts[cutoutKey] : undefined;
@@ -97,12 +129,13 @@ export function Viewer({ media, name, locale, initialAngle = 0, transitionName, 
 
   return <section className="viewer" data-free={!!stand || undefined} aria-label={gear ? (vi ? "Hình ảnh sản phẩm" : "Product media") : (vi ? "Hình ảnh xe" : "Bike media")}>
     <div className="stage product-stage">
-      <div className="product-still" data-hidden={loaded || undefined} style={{ viewTransitionName: transitionName }}>
+      <div className="product-still" data-hidden={loaded || undefined} style={{ viewTransitionName: transitionName }}
+        onClick={(event) => { if (!viewingModel && event.target instanceof HTMLImageElement) setLarge(true); }}>
         {!poster ? <div className="no-photo">{gear ? (vi ? "Chưa có ảnh sản phẩm" : "Photo unavailable") : (vi ? "Chưa có ảnh xe" : "Photo unavailable")}</div>
           : cutout && stand ? <img key={poster} className="cutout" src={poster} width={cutout.w} height={cutout.h} style={stand(cutout)}
             srcSet={cutout.ground ? `/cutouts/${cutoutKey}-600.webp 600w, ${poster} ${cutout.w}w` : undefined}
             sizes={cutout.ground ? `${Math.round(Number(stand(cutout).width))}px` : undefined} alt={name} fetchPriority="high" onError={fail(poster)} />
-          : <Poster path={poster} name={media?.photo_alts?.[views.indexOf(poster)] ?? name} locale={locale} eager onError={fail(poster)} />}
+          : <Poster path={poster} name={alt} locale={locale} eager onError={fail(poster)} />}
       </div>
       {mode === "model" && media?.glb_path && createElement("model-viewer", {
         src: media.glb_path, alt: name, "camera-controls": true, "disable-zoom": true,
@@ -118,6 +151,7 @@ export function Viewer({ media, name, locale, initialAngle = 0, transitionName, 
       </Button>}
     </div>
     {media && <div className="toolbar media-controls">
+      {poster && !viewingModel && <LargePhoto src={poster} alt={alt} locale={locale} open={large} onOpenChange={setLarge} />}
       {views.length > 1 && <ToggleGroup ref={row} aria-label={vi ? "Góc nhìn" : "Photo views"}
         value={mode === "poster" ? [poster] : []}
         onValueChange={([value]) => { if (value !== undefined) still(value); }}>

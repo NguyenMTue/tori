@@ -497,4 +497,5 @@ button[data-slot="button"][data-variant="link"] { padding-inline: 0; background:
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: 0s !important; }
+  [data-slot="dialog-overlay"], [data-slot="dialog-content"] { animation: none !important; }
 }
