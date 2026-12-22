@@ -2,18 +2,23 @@
 
 The product cards carry the real data, so the check is strict: a statement that cannot be
 tied to one product and to its record is replaced, also when it happens to be true.
-shortcut: a product the shop never looked up can be described with the data of the one
-product that was, add a list of all brands if real answers show it.
+shortcut: one unknown word that opens a sentence is seen as a product only right before
+"giá" or "costs", add a brand list if the live run shows other forms.
 """
 
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
+from itertools import pairwise, product
+from typing import Literal
 
 from pydantic import JsonValue
 
 from tori.assistant_privacy import clear_amounts
+
+# What an unbacked sentence was about. The turn record keeps this and never the text.
+Kind = Literal["price", "stock", "size", "offer", "warranty", "product", "length"]
 
 _number = r"\d+(?:[.,]\d+|[\u00a0\u202f ]\d{3}(?!\d))*"
 _currencies = r"triệu|million|nghìn|ngàn|thousand|củ|tr\b|k\b|₫|đ\b|đồng|vnd\b|usd\b|dollars?\b|\$|€|£"
@@ -28,7 +33,8 @@ _spelled = (
     r"|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|half"
 )
 _ungrounded_amount = re.compile(
-    r"\b(?:giá|price|costs?|priced|giảm|discount)\s*(?:là|is|at|of|:|còn|chỉ|only|khoảng|about|tầm)*\s*\d"
+    r"\b(?:giá|price|costs?|priced|giảm|discount)\s*(?:là|is|at|of|:|còn|chỉ|only|khoảng|about|tầm)*\s*\d+"
+    r"(?![\d.,]*\s*(?:xe|mẫu|chiếc|sản phẩm|loại|bikes?|models?|products?)\b)"
     rf"|\b(?:{_spelled})\s+(?:triệu|nghìn|ngàn|đồng|củ|million|thousand|dollars?|dong)\b",
     re.IGNORECASE,
 )
@@ -47,6 +53,32 @@ _reduction = re.compile(
     r"\b(?:giảm|khuyến mãi|tặng|hoàn|discount|off|refund|voucher|sale)\b", re.IGNORECASE
 )
 
+# "Với 16 triệu, ..." opens with the visitor's money and goes on to something else.
+_money_first = re.compile(
+    r"\s*(?:(?:với|trong|tầm|khoảng|mức|with|for|around|about)\s+)+", re.IGNORECASE
+)
+_goes_on = re.compile(
+    r"\s*(?:,|thì\b|bạn\b|mình\b|you\b)(?!\s*(?:giá|là|price)\b)\s*\w", re.IGNORECASE
+)
+_offer = re.compile(
+    r"\b(?:khuyến mãi|khuyến mại|ưu đãi|giảm giá|đang giảm|giảm \d|sale|discount\w*|promotions?|promo|vouchers?)\b",
+    re.IGNORECASE,
+)
+_percent = re.compile(r"\d\s*(?:%|phần trăm\b|percent\b)", re.IGNORECASE)
+_measured = re.compile(
+    r"\b(?:pin|sạc|battery|charg\w*|carbon|cotton|polyester|nylon|tái chế|recycled|dốc|grade|gradient)\b",
+    re.IGNORECASE,
+)
+_not_offered = re.compile(
+    r"\b(?:không(?! chỉ)|chưa|hỏi|liên hệ|no|not(?! only)|cannot|ask|contact)\b|n['’]t\b",
+    re.IGNORECASE,
+)
+# No record of the shop holds a warranty, so a stated length has nothing behind it.
+_warranty = re.compile(r"\b(?:bảo hành|warrant\w+|guarantee\w*)\b", re.IGNORECASE)
+_length_of_time = re.compile(
+    rf"\b(?:(?:\d+|{_spelled})[\s-]*(?:năm|tháng|years?|months?)|trọn đời|lifetime)\b",
+    re.IGNORECASE,
+)
 _joined = re.compile(r"(?:\s|,|/|&|\b(?:và|với|hoặc|hay|cùng|and|or|with)\b)*")
 _other = re.compile(r"\b(?:kia|còn lại|other)\b", re.IGNORECASE)
 _compared = re.compile(r"\b(?:hơn|than)\b", re.IGNORECASE)
@@ -82,6 +114,12 @@ _in_stock = re.compile(
     r"\b(?:còn hàng|còn đủ|còn (?:size|cỡ|màu)|có sẵn|sẵn hàng|có hàng|in stock|available)\b",
     re.IGNORECASE,
 )
+# "No electric bike ..." is about a group, not about the product of the page.
+_none_of_a_group = re.compile(
+    r"\b(?:không|chưa) (?:có|còn|tìm thấy)\b[^,.;:]*\bnào\b"
+    r"|\b(?:no|any)\s+(?:[\w-]+\s+){0,3}(?:bikes?|helmets?|models?|products?|items?)\b",
+    re.IGNORECASE,
+)
 _absent = re.compile(
     r"\b(?:không|chưa|hết|no|not|without|out of|sold out)\b|n't\b", re.IGNORECASE
 )
@@ -105,18 +143,102 @@ _counts = dict(
     )
 )
 _piece = r"(?:chiếc|cái|đôi|bộ|sản phẩm|units?|pieces?|pairs?|left|in stock|available)"
+_any_store = "|".join(words.pattern for words in _stores.values())
+# In words only right after "còn" or "only": "một chiếc xe" is no count.
 _count = re.compile(
-    rf"(?<![\w.,/#-])(?P<value>\d{{1,4}}|{'|'.join(_counts)})(?:\s*(?:xe|bikes?))?\s*{_piece}\b"
+    rf"(?<![\w.,/#-])(?<!kèm )(?<!with )(?P<value>\d{{1,4}})(?:\s*(?:xe|bikes?))?\s*{_piece}\b"
+    rf"|\b(?:còn(?: lại)?|only|just)\s+(?:(?:mỗi|chỉ|đúng|có)\s+)*(?P<spelled>{'|'.join(_counts)})\s+(?:chiếc|cái|đôi|units?|pieces?|pairs?|left|in stock)\b"
+    rf"|(?<![\w.,/#-])(?P<at>\d{{1,4}})\s+(?:ở|tại|in|at)\s+(?:(?:cửa hàng|kho|tp\.?)\s*)?(?:{_any_store})"
     r"|\b(?:còn(?: lại)?|tồn(?: kho)?|only|stock)\s*(?:là|is|:|có|đúng|khoảng|about|just)*\s*(?P<left>\d{1,4})"
     r"(?![\w%\"”]|[.,]\d|\s*(?:mẫu|màu|loại|cỡ|size|phiên|cửa|lựa|models?|colou?rs?|options?|stores?"
-    r"|kg|g|mm|cm|km|giờ|phút|ngày|tiếng|hours?|days?|psi|bar|tốc)\b)",
+    r"|kg|g|mm|cm|km|giờ|phút|ngày|tiếng|năm|tháng|hours?|days?|years?|months?|psi|bar|tốc)\b)",
     re.IGNORECASE,
 )
 _stock_words = re.compile(
     r"\b(?:còn|tồn|kho|sẵn|stock|left|available)\b", re.IGNORECASE
 )
 # Words that many product names share: alone they do not name a product.
-_generic = {"disc", "mips", "line", "road", "gloves", "jersey", "sleeve", "speed"}
+_generic = {
+    "disc",
+    "mips",
+    "line",
+    "road",
+    "gloves",
+    "jersey",
+    "sleeve",
+    "speed",
+    "light",
+    "race",
+    "path",
+    "short",
+    "long",
+    "control",
+    "tower",
+    "comfort",
+    "electric",
+    "tool",
+    "chain",
+    "pedals",
+    "socks",
+    "seat",
+    "rear",
+    "multi",
+    "water",
+    "bottle",
+    "handlebar",
+    "cage",
+    "clamp",
+    "installation",
+    "tubeless",
+    "tire",
+    "lever",
+    "saddle",
+    "combo",
+    "coil",
+    "flex",
+    "frame",
+    "roller",
+    "advance",
+    "finger",
+    "cadence",
+    "sensor",
+    "transmission",
+    "system",
+    "with",
+    "mini",
+    "ultra",
+    "lite",
+    "power",
+}
+_plain_words = set(
+    "size cỡ màu giá mẫu xe bản tori ai vnd the this that shop bike frame khung theo trong"  # noqa: SIM905
+    " việt nam vietnam stripe paypal vnpay momo zalo email".split()
+)
+_unknown_name = re.compile(
+    r"(?<![\w.-])[A-Z][\w'’-]*(?:\s+(?:[A-Z][\w'’.-]*|\d[\w.-]*))+"
+    r"|(?<=[\w,] )[A-Z][a-z]{3,}(?![\w-])"
+    r"|(?<![\w.-])[A-Z][a-z]{3,}(?=\s+(?:giá|costs?)\b)"
+)
+# "Escape Disc 3" when the shop only has the Escape Disc 2.
+_other_number = re.compile(
+    r"\s+\d{1,2}(?=\s+(?:giá|còn|hết|có|đang|costs?|is|has|are)\b|\s*(?:[:;!?(]|[.,](?!\d)|$))"
+)
+
+
+def _name_runs(name: str) -> Iterator[str]:
+    """Every run of words of a product name that can stand for the product."""
+    words = name.split()
+    for start in range(len(words)):
+        for end in range(start + 1, len(words) + 1):
+            run = " ".join(words[start:end]).strip(" -").casefold()
+            if end - start == 1 and (
+                run in _generic
+                or run == words[0].casefold()
+                or not re.match(r"[^\W\d]{4}", run)
+            ):
+                continue
+            if re.search(r"[^\W\d]", run):
+                yield run
 
 
 def sizes_in(text: str) -> set[str]:
@@ -141,6 +263,7 @@ class Record:
     prices: set[int] = field(default_factory=set)
     available: int | None = None
     items: list[Item] = field(default_factory=list)
+    told: str = ""
 
     @property
     def complete(self) -> bool:
@@ -187,6 +310,7 @@ class Grounding:
     """The records read in this turn. Nothing from an earlier answer counts."""
 
     products: dict[str, Record] = field(default_factory=dict)
+    catalogue: dict[str, str] = field(default_factory=dict)
     skus: dict[str, str] = field(default_factory=dict)
     stores: dict[tuple[str, str], int] = field(default_factory=dict)
     fitting: set[str] = field(default_factory=set)
@@ -213,6 +337,7 @@ class Grounding:
         match entry:
             case {"slug": str(slug), "name": str(name)}:
                 record = self.products.setdefault(slug, Record(name))
+                record.told += f" {entry}".casefold()
                 price, available = entry.get("from_price_vnd"), entry.get("available")
                 if isinstance(price, int):
                     record.prices.add(price)
@@ -261,22 +386,17 @@ class Grounding:
         )
 
     def _names(self) -> dict[str, frozenset[str]]:
-        """Every run of words of a known name, with the products that share it."""
+        """The names of the products that were read, then those of the rest of the shop."""
         names: dict[str, set[str]] = {}
         for slug, record in self.products.items():
-            words = record.name.split()
-            brand = words[0].casefold()
-            for start in range(len(words)):
-                for end in range(start + 1, len(words) + 1):
-                    run = " ".join(words[start:end]).strip(" -").casefold()
-                    if end - start == 1 and (
-                        run in _generic
-                        or run == brand
-                        or not re.match(r"[^\W\d]{4}", run)
-                    ):
-                        continue
-                    if re.search(r"[^\W\d]", run):
-                        names.setdefault(run, set()).add(slug)
+            for run in _name_runs(record.name):
+                names.setdefault(run, set()).add(slug)
+        others: dict[str, set[str]] = {}
+        for slug, name in self.catalogue.items():
+            if slug not in self.products:
+                for run in _name_runs(name):
+                    others.setdefault(run, set()).add(slug)
+        names = others | names
         names |= {sku.casefold(): {slug} for sku, slug in self.skus.items()}
         return {name: frozenset(slugs) for name, slugs in names.items()}
 
@@ -296,11 +416,21 @@ class Grounding:
             if not found[0][0].islower() and found[0].casefold() in names
         ]
 
-    def allows(self, sentence: str) -> bool:
-        """False when the sentence states a price, stock or size that no record backs."""
+    def unbacked(self, sentence: str) -> Kind | None:
+        """What the sentence states that no record of this turn backs."""
         if len(sentence) > 1000:  # An answer has at most 80 words.
-            return False
+            return "length"
         text = clear_amounts(sentence.translate(str.maketrans("", "", "*_`~")))
+        if _warranty.search(text) and _length_of_time.search(text):
+            return "warranty"
+        for clause in _clause.split(text):
+            if (
+                _percent.search(clause)
+                and not _measured.search(clause)
+                or _offer.search(clause)
+                and not _not_offered.search(clause)
+            ):
+                return "offer"
         parts: list[tuple[int, list[frozenset[str]]]] = []
         mentions = self._mentions(text)
         for index, mention in enumerate(mentions):
@@ -310,6 +440,8 @@ class Grounding:
             else:
                 parts.append((mention.start if parts else 0, [mention.slugs]))
         for mention in mentions:
+            if _other_number.match(text, mention.end):
+                return "product"
             text = _blank(text, mention.start, mention.end)
         fallback = self.focus or (
             next(iter(self.products)) if len(self.products) == 1 else None
@@ -335,23 +467,26 @@ class Grounding:
         if _ungrounded_amount.search(text) or (
             priced and _compared.search(text) and 1 < len(parts) != len(priced)
         ):
-            return False
+            return "price"
         ends = [*(start for start, _ in parts[1:]), len(text)]
-        sound = all(
-            self._part(text[start:end], named, values, asked)
+        kinds = [
+            self._part(text[start:end], named, values, asked, bool(mentions))
             for (start, named), end in zip(parts, ends, strict=True)
-        )
+        ]
         named = {slugs for _, group in parts for slugs in group}
         if mentions:
             (only, *others) = named
             self.focus = next(iter(only)) if not others and len(only) == 1 else None
-        return sound
+        return next((kind for kind in kinds if kind), None)
 
     def _budget(self, text: str, match: re.Match[str], subjects: set[str]) -> bool:
         """The visitor's own amount passes as a limit, never as a price or a discount."""
         value = amount(match)
         if value not in self.budgets or _reduction.search(text):
             return False
+        opening = re.split(r"[;:]|,(?!\d)", text[: match.start()])[-1]
+        if _money_first.fullmatch(opening) and _goes_on.match(text, match.end()):
+            return True
         words = list(_limit.finditer(text[max(0, match.start() - 24) : match.start()]))
         if not words:
             return False
@@ -363,6 +498,7 @@ class Grounding:
         return any(
             price <= value if words[-1]["under"] else price >= value
             for slug in subjects or self.products
+            if slug in self.products
             for price in self.products[slug].prices
         )
 
@@ -372,28 +508,71 @@ class Grounding:
         named: list[frozenset[str]],
         values: list[Decimal | None],
         asked: bool,
-    ) -> bool:
+        mentioned: bool,
+    ) -> Kind | None:
         certain = [next(iter(slugs)) for slugs in named if len(slugs) == 1]
-        records = [self.products[slug] for slug in certain]
-        if len(certain) != len(named):
+        unread = any(not slugs & self.products.keys() for slugs in named)
+        records = [self.products[slug] for slug in certain if slug in self.products]
+        if len(records) != len(named):
             records = []
         sizes: set[str] = set()
         for clause in _clause.split(_list_comma.sub(" / ", text)):
             told = sizes_in(clause)
             sizes = told or sizes
-            if not all(
-                self._prices_hold(clause, record, sizes, values) for record in records
-            ) or (not records and re.search("[\ue000-\uf8ff]", clause)):
-                return False
-            if not self._counts_hold(clause, records, sizes):
-                return False
-            if asked or _condition.search(clause):
-                continue
-            if told and not self._sizes_hold(clause, records, told):
-                return False
-            if not self._stock_holds(clause, records, sizes, bool(named)):
-                return False
-        return True
+            kind: Kind | None = None
+            if re.search("[\ue000-\uf8ff]", clause) and not (
+                records
+                and all(
+                    self._prices_hold(clause, record, sizes, values)
+                    for record in records
+                )
+            ):
+                kind = "price"
+            elif not self._counts_hold(clause, records, sizes):
+                kind = "stock"
+            elif not asked and not _condition.search(clause):
+                if not self._stock_holds(clause, records, sizes, mentioned):
+                    kind = "stock"
+                elif told and not self._sizes_hold(clause, records, told):
+                    kind = "size"
+            if kind and unread:
+                return "product"
+            if kind:
+                return kind
+            if self._claims(clause) and self._stranger(text, records):
+                return "product"
+        return None
+
+    def _claims(self, clause: str) -> bool:
+        return bool(
+            re.search("[\ue000-\uf8ff]", clause)
+            or _in_stock.search(clause)
+            or (_stock_words.search(clause) and _count.search(clause))
+        )
+
+    def _stranger(self, text: str, records: list[Record]) -> bool:
+        """A name that is in no record: the price beside it is not that product's."""
+        for store in _stores.values():
+            text = store.sub(" ", text)
+        for found in _unknown_name.finditer(text):
+            words = [
+                word
+                for word in found[0].rstrip(".").split()
+                if word.casefold() not in _plain_words and not _size.fullmatch(word)
+            ]
+            names = [word for word in words if word[0].isalpha()]
+            opens = re.search(r"(?:^|[.,:;(])\s*$", text[: found.start()])
+            priced = re.match(r"\s+(?:giá|costs?)\b", text[found.end() :])
+            if not names or (opens and len(names) < 2 and not priced):
+                continue  # "Còn 7" and "Only 7" open a sentence, they name nothing.
+            name = " ".join(words).casefold()
+            if not any(
+                name in record.told
+                or (opens and len(words) > 1 and name.partition(" ")[2] in record.told)
+                for record in records
+            ):
+                return True
+        return False
 
     def _chosen(self, record: Record, text: str, sizes: set[str]) -> list[Item]:
         said = text.casefold()
@@ -426,11 +605,16 @@ class Grounding:
         )
 
     def _left(
-        self, record: Record, clause: str, sizes: set[str], *, exact: bool = True
+        self,
+        record: Record,
+        clause: str,
+        sizes: set[str],
+        stores: set[str],
+        *,
+        exact: bool = True,
     ) -> int | None:
-        """How many are recorded for the options and the store that the clause names."""
+        """How many are recorded for the options that the clause names, in these stores."""
         chosen = self._chosen(record, clause, sizes)
-        stores = [name for name, words in _stores.items() if words.search(clause)]
         if stores:
             counts = {
                 sum(self.stores.get((item.sku, store), 0) for store in stores)
@@ -445,16 +629,17 @@ class Grounding:
 
     def _counts_hold(self, clause: str, records: list[Record], sizes: set[str]) -> bool:
         clause = _numbered_size.sub(" ", clause)
-        at_store = any(words.search(clause) for words in _stores.values())
-        if not at_store and not _stock_words.search(clause):
+        if not _stores_in(clause) and not _stock_words.search(clause):
             return True
-        for match in _count.finditer(clause):
-            said = (match["value"] or match["left"]).casefold()
-            count = _counts.get(said) or int(said)
-            if not records or any(
-                self._left(record, clause, sizes) != count for record in records
-            ):
-                return False
+        for piece in _by_store(clause):
+            for match in _count.finditer(piece):
+                said = next(value for value in match.groups() if value).casefold()
+                count = _counts.get(said) or int(said)
+                if not records or any(
+                    self._left(record, clause, sizes, _stores_in(piece)) != count
+                    for record in records
+                ):
+                    return False
         return True
 
     def _sizes_hold(self, clause: str, records: list[Record], told: set[str]) -> bool:
@@ -480,24 +665,56 @@ class Grounding:
         gone = bool(_sold_out.search(clause))
         if not gone and not _in_stock.search(clause):
             return True
+        if _none_of_a_group.search(clause):
+            if not named:
+                return True
+            gone = True
+        stores = _stores_in(clause)
         if not records:
-            if (
-                named
-                or sizes
-                or any(words.search(clause) for words in _stores.values())
-            ):
+            if named or sizes or stores:
                 return False
             if _nothing_found.search(clause):
                 return True
             records = [self.products[slug] for slug in self.latest]
         for record in records:
-            for size in sizes or {""}:
+            for size, store in product(sizes or {""}, stores or {""}):
                 left = self._left(
-                    record, clause, {size} if size else set(), exact=False
+                    record,
+                    clause,
+                    {size} if size else set(),
+                    {store} if store else set(),
+                    exact=False,
                 )
                 if left is None or (left == 0) != gone:
                     return False
         return bool(records)
+
+
+def _stores_in(text: str) -> set[str]:
+    return {name for name, words in _stores.items() if words.search(text)}
+
+
+def _by_store(clause: str) -> list[str]:
+    """Cut "2 in Hanoi and 1 in Saigon" so that each count stands with its own store."""
+    stores = list(re.finditer(_any_store, clause, re.IGNORECASE))
+    count = _count.search(clause)
+    if len(stores) < 2 or count is None:
+        return [clause]
+    count_first = count.start() < stores[0].start()
+    cuts = [found.end() if count_first else found.start() for found in stores]
+    cuts = [0, *(cuts[:-1] if count_first else cuts[1:]), len(clause)]
+    pieces: list[str] = []
+    waiting = ""
+    for start, end in pairwise(cuts):
+        piece = clause[start:end]
+        if _count.search(piece):
+            pieces.append(waiting + piece)
+            waiting = ""
+        elif count_first:
+            pieces[-1] += piece
+        else:
+            waiting += piece
+    return pieces
 
 
 def cast_list(value: JsonValue) -> Iterator[JsonValue]:

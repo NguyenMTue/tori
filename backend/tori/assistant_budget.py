@@ -1,27 +1,35 @@
+import logging
 from dataclasses import dataclass
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
-from sqlalchemy import func, select, text, update
+from sqlalchemy import delete, exists, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
 from tori.assistant import Input
 from tori.auth import current_user, require_origin
 from tori.db import Database, database_engine
 from tori.models import (
+    Assessment,
     AssistantDailySpend,
     AssistantDailyTurn,
     AssistantSetting,
     AssistantTurn,
+    Checkout,
+    GuestSession,
+    Order,
 )
 from tori.rates import database_time, local_time
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/admin/assistant")
 DAILY_TURNS = 30
+KEEP_TURNS = timedelta(days=90)
 
 
 @dataclass(frozen=True)
@@ -42,6 +50,22 @@ def month_spend(db: Session, day: date) -> int:
     )
 
 
+def prune(db: Session, day: date) -> None:
+    """Once a day: drop the counts of past days, old turns and ended guest sessions."""
+    now = func.clock_timestamp()
+    db.execute(delete(AssistantDailyTurn).where(AssistantDailyTurn.day < day))
+    db.execute(delete(AssistantTurn).where(AssistantTurn.at < now - KEEP_TURNS))
+    # A guest's cart, order link and booking still need their session after it ends.
+    db.execute(
+        delete(GuestSession).where(
+            GuestSession.expires_at <= now,
+            ~exists().where(Checkout.guest_id == GuestSession.id),
+            ~exists().where(Order.principal == GuestSession.id),
+            ~exists().where(Assessment.principal == GuestSession.id),
+        )
+    )
+
+
 def reserve(principal: UUID, maximum: int) -> Reservation | str:
     with Session(database_engine()) as db, db.begin():
         db.execute(text("SET LOCAL statement_timeout = '2s'"))
@@ -51,7 +75,18 @@ def reserve(principal: UUID, maximum: int) -> Reservation | str:
         if settings is None or not settings.enabled:
             return "disabled"
         day = database_time(db).astimezone(local_time).date()
-        db.execute(insert(AssistantDailySpend).values(day=day).on_conflict_do_nothing())
+        first_of_day = db.scalar(
+            insert(AssistantDailySpend)
+            .values(day=day)
+            .on_conflict_do_nothing()
+            .returning(AssistantDailySpend.day)
+        )
+        if first_of_day:
+            try:
+                with db.begin_nested():
+                    prune(db, day)
+            except DBAPIError:  # Old rows can wait a day, the visitor cannot.
+                logger.warning("assistant_prune_failed", exc_info=True)
         spend = db.get(AssistantDailySpend, day, with_for_update=True)
         assert spend is not None
         daily, monthly = settings.daily_nanodollars, settings.monthly_nanodollars
@@ -119,6 +154,7 @@ class TurnView(BaseModel):
     milliseconds: int
     nanodollars: int
     helpful: bool | None
+    corrections: list[str]
 
 
 class Report(BaseModel):
@@ -126,6 +162,7 @@ class Report(BaseModel):
     month_nanodollars: int
     helpful: int
     unhelpful: int
+    corrected: int
     turns: list[TurnView]
 
 
@@ -172,11 +209,12 @@ def read_turns(request: Request, response: Response, db: Database) -> Report:
     day = database_time(db).astimezone(local_time).date()
     today = db.get(AssistantDailySpend, day)
     first = datetime.combine(day.replace(day=1), time(), local_time)
-    helpful, unhelpful = (
+    helpful, unhelpful, corrected = (
         db.execute(
             select(
                 func.count().filter(AssistantTurn.helpful.is_(True)),
                 func.count().filter(AssistantTurn.helpful.is_(False)),
+                func.count().filter(AssistantTurn.corrections != []),
             ).where(AssistantTurn.at >= first)
         )
         .one()
@@ -190,5 +228,6 @@ def read_turns(request: Request, response: Response, db: Database) -> Report:
         month_nanodollars=month_spend(db, day),
         helpful=helpful,
         unhelpful=unhelpful,
+        corrected=corrected,
         turns=[TurnView.model_validate(turn) for turn in turns],
     )

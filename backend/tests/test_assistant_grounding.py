@@ -47,6 +47,12 @@ MARLIN = product(
     *((size, f"Colour {n}", 1) for size in ("M", "L") for n in range(8)),
 )
 HELMET = product("giant-rev-pro", "Giant Rev Pro", 4_990_000, ("M/L 53-61CM", "", 0))
+CATALOGUE = {
+    "giant-escape-disc-2": "Giant Escape Disc 2",
+    "giant-talon-1": "Giant Talon 1",
+    "trek-domane-al-2-gen-4": "Trek Domane AL 2 Gen 4",
+    "trek-fx-2-gen-4": "Trek FX 2 Gen 4",
+}
 STORES: JsonValue = {
     "sku": "TORI-GIANT-ESCAPE-DISC-2-2",
     "available_by_store": {"hanoi": 2, "hcmc": 1},
@@ -142,7 +148,7 @@ def test_a_claim_must_match_its_product(
 ) -> None:
     grounding = Grounding()
     grounding.read(facts)
-    assert grounding.allows(sentence) is true
+    assert (grounding.unbacked(sentence) is None) is true
 
 
 @pytest.mark.parametrize(
@@ -167,15 +173,107 @@ def test_a_claim_must_match_its_product(
 def test_ordinary_sentences_pass(sentence: str) -> None:
     grounding = Grounding()
     grounding.read([ESCAPE, TALON])
-    assert grounding.allows(sentence)
+    assert grounding.unbacked(sentence) is None
+
+
+PRICES = "Giant Escape Disc 2 giá 14.790.000 ₫, Giant Talon 1 giá 26.220.000 ₫."
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "Giant Escape Disc 2 cỡ M còn 2 chiếc ở Hà Nội và 1 chiếc ở TP.HCM.",
+        "Cỡ M: Hà Nội còn 2 chiếc và TP.HCM còn 1 chiếc.",
+        "Cỡ M có 3 chiếc: 2 ở Hà Nội và 1 ở TP.HCM.",
+        "Hà Nội và TP.HCM còn 3 chiếc cỡ M.",
+        "Size M is in stock: 2 left in Hanoi and 1 left in Ho Chi Minh.",
+        "Cỡ M còn hàng ở Hà Nội và TP.HCM.",
+        "Đây là một chiếc xe đi phố rất đáng mua và hiện còn hàng.",
+        "Ngoài ra xe còn đi kèm một bộ phanh đĩa cơ.",
+        "Với 16 triệu, bạn có thể chọn Giant Escape Disc 2 giá 14.790.000 ₫.",
+        "Tầm 16 triệu thì bạn chọn Giant Escape Disc 2 nhé.",
+        "With about 16 million, you can take the Giant Escape Disc 2.",
+        "Rất tiếc, Tori không có sẵn xe đạp điện nào dưới 10 triệu.",
+        "Sorry, there are no electric bikes available under 10 million.",
+        f"Giá 2 xe chênh nhau khá nhiều: {PRICES}",
+        "Shop chưa ghi thông tin bảo hành.",
+        "Mình không giảm giá được, bạn hỏi nhân viên.",
+        "Bạn hỏi nhân viên về khuyến mãi nhé.",
+        "Phuộc giảm xóc êm và pin sạc 80% trong 2 giờ.",
+        "Giant Escape Disc 2 màu Dried Matcha giá 14.790.000 ₫.",
+        "Tori có Giant Escape Disc 2 giá 14.790.000 ₫.",
+        "Giant Escape Disc 2 giá 14.790.000 ₫, giao toàn Việt Nam.",
+        "Bạn trả qua Stripe được, giá 14.790.000 ₫.",
+    ],
+)
+def test_correct_answers_from_the_review_pass(sentence: str) -> None:
+    grounding = Grounding()
+    grounding.catalogue = CATALOGUE
+    grounding.hear("Mình có 16 triệu, có xe điện nào dưới 10 triệu không?")
+    grounding.read([ESCAPE, *([TALON] if "Talon" in sentence else [])])
+    grounding.read(STORES)
+    assert grounding.unbacked(sentence) is None
+
+
+@pytest.mark.parametrize(
+    ("sentence", "kind"),
+    [
+        ("Giant Escape Disc 2 cỡ M còn 1 chiếc ở Hà Nội và 2 chiếc ở TP.HCM.", "stock"),
+        ("Cỡ M: Hà Nội còn 2 chiếc và TP.HCM còn 3 chiếc.", "stock"),
+        ("Cỡ M có 3 chiếc: 1 ở Hà Nội và 2 ở TP.HCM.", "stock"),
+        ("Size L còn hàng ở Hà Nội và TP.HCM.", "stock"),
+        ("Mẫu này còn hai chiếc.", "stock"),
+        ("Cỡ S là một chiếc xe rất đáng mua và hiện còn hàng.", "stock"),
+        ("Không có chiếc Giant Escape Disc 2 nào còn hàng.", "stock"),
+        ("Giant Escape Disc 2 giá 16 triệu.", "price"),
+        ("Với 12 triệu, bạn có thể chọn xe này.", "price"),
+        ("Tầm 16 triệu.", "price"),
+        ("Giá 2.", "price"),
+        ("Bạn nên chọn size XL.", "size"),
+        ("Xe còn 2 năm bảo hành khung.", "warranty"),
+        ("Khung được bảo hành trọn đời.", "warranty"),
+        ("The frame has a two year warranty.", "warranty"),
+        ("Giant Escape Disc 2 đang khuyến mãi 10%.", "offer"),
+        ("Giant Escape Disc 2 đang có ưu đãi.", "offer"),
+        ("The Escape Disc 2 is on sale.", "offer"),
+        ("Escape Disc 2 rẻ hơn 10% so với bình thường.", "offer"),
+        ("Không chỉ đẹp, xe còn đang khuyến mãi.", "offer"),
+        ("Trek FX 3 Disc giá 14.790.000 ₫.", "product"),
+        ("Pinarello Dogma F giá 14.790.000 ₫.", "product"),
+        ("Chiếc Trek FX 3 Disc này còn hàng.", "product"),
+        ("Trek Domane AL 2 giá 14.790.000 ₫.", "product"),
+        ("Domane giá 14.790.000 ₫.", "product"),
+        ("Trek Domane AL 2 còn 7 chiếc.", "product"),
+        ("Giá 14.790.000 ₫ là của chiếc Dogma.", "product"),
+        ("Pinarello giá 14.790.000 ₫.", "product"),
+        ("Giant Escape Disc 3 giá 14.790.000 ₫.", "product"),
+        ("Tầm 16 triệu, giá của xe này.", "price"),
+        ("Còn mỗi một chiếc cỡ M thôi.", "stock"),
+    ],
+)
+def test_wrong_answers_get_the_note_of_their_kind(sentence: str, kind: str) -> None:
+    grounding = Grounding()
+    grounding.catalogue = CATALOGUE
+    grounding.hear("Mình có 16 triệu")
+    grounding.read([ESCAPE])
+    grounding.read(STORES)
+    assert grounding.unbacked(sentence) == kind
+
+
+def test_an_unread_product_does_not_borrow_the_page_product() -> None:
+    grounding = Grounding()
+    grounding.catalogue = CATALOGUE
+    grounding.read([ESCAPE])
+    assert grounding.unbacked("Bạn xem Trek Domane AL 2 nhé.") is None
+    assert grounding.unbacked("Xe này giá 14.790.000 ₫.") == "product"
 
 
 def test_the_subject_carries_over_to_the_next_sentence() -> None:
     grounding = Grounding()
     grounding.read([ESCAPE, TALON])
-    assert grounding.allows("Bạn xem Giant Talon 1 nhé.")
-    assert not grounding.allows("Xe này giá 14.790.000đ.")
-    assert grounding.allows("Xe này giá 26.220.000đ.")
-    assert not grounding.allows("Mẫu còn lại giá 26.220.000đ.")
-    assert grounding.allows("Escape và Talon khác nhau ở phuộc.")
-    assert not grounding.allows("Xe này giá 26.220.000đ.")
+    assert grounding.unbacked("Bạn xem Giant Talon 1 nhé.") is None
+    assert grounding.unbacked("Xe này giá 14.790.000đ.")
+    assert grounding.unbacked("Xe này giá 26.220.000đ.") is None
+    assert grounding.unbacked("Mẫu còn lại giá 26.220.000đ.")
+    assert grounding.unbacked("Escape và Talon khác nhau ở phuộc.") is None
+    assert grounding.unbacked("Xe này giá 26.220.000đ.")
