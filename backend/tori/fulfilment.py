@@ -8,6 +8,7 @@ from sqlalchemy import String, cast, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from starlette.routing import NoMatchFound
 
+from tori.admin_audit import audit_change
 from tori.auth import require_origin
 from tori.checkout import CartView, QuoteView, conflict, lock_guest, lock_login_user
 from tori.db import Database
@@ -585,7 +586,7 @@ def update_coverage(
     ):
         raise HTTPException(422, detail={"code": "invalid_zone"})
     with db.begin():
-        staff_user(request, db, admin_only=True)
+        actor = staff_user(request, db, admin_only=True)
         if db.get(Store, store_id) is None:
             raise HTTPException(422, detail={"code": "unknown_store"})
         if data.revision == 0:
@@ -606,6 +607,7 @@ def update_coverage(
         route.lead_days = data.lead_days
         route.service_days = sorted(data.service_days)
         route.active = data.active
+        audit_change(db, actor.id, "delivery.coverage", store_id=store_id)
         return ZoneView.model_validate(route)
 
 
@@ -632,7 +634,7 @@ def update_weight_band(
     if not 1 <= max_weight_grams <= 9_223_372_036_854_775_807:
         raise HTTPException(422, detail={"code": "invalid_weight_band"})
     with db.begin():
-        staff_user(request, db, admin_only=True)
+        actor = staff_user(request, db, admin_only=True)
         if db.get(DeliveryLocality, locality, with_for_update=True) is None:
             raise HTTPException(404, detail={"code": "zone_not_found"})
         band = db.get(
@@ -648,6 +650,7 @@ def update_weight_band(
             db.add(band)
         band.fee_vnd = data.fee_vnd
         band.revision = revision + 1
+        audit_change(db, actor.id, "delivery.fee")
         return PublicWeightBand.model_validate(band)
 
 
@@ -662,7 +665,7 @@ def remove_weight_band(
     if not 1 <= max_weight_grams <= 9_223_372_036_854_775_807:
         raise HTTPException(422, detail={"code": "invalid_weight_band"})
     with db.begin():
-        staff_user(request, db, admin_only=True)
+        actor = staff_user(request, db, admin_only=True)
         if db.get(DeliveryLocality, locality, with_for_update=True) is None:
             raise HTTPException(404, detail={"code": "zone_not_found"})
         band = db.get(
@@ -673,6 +676,7 @@ def remove_weight_band(
         if band.revision != revision:
             raise conflict("weight_band_changed", revision=band.revision)
         db.delete(band)
+        audit_change(db, actor.id, "delivery.fee_remove")
     return Response(status_code=204)
 
 

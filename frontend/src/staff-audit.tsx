@@ -1,0 +1,78 @@
+import { useState, type FormEvent } from "react";
+import type { Locale } from "./api";
+import { Button } from "./components/ui/button";
+import { Input } from "./components/ui/input";
+import { NativeSelect } from "./components/ui/native-select";
+import { useAdminData } from "./staff-request";
+
+const actions = {
+  "product.edit": ["Sửa sản phẩm", "Edit product"],
+  "stock.receive": ["Nhập kho", "Receive stock"],
+  "stock.adjust": ["Điều chỉnh tồn kho", "Adjust stock"],
+  "role.change": ["Đổi vai trò", "Change role"],
+  "delivery.coverage": ["Sửa vùng giao hàng", "Edit delivery coverage"],
+  "delivery.fee": ["Sửa phí giao hàng", "Edit delivery fee"],
+  "delivery.fee_remove": ["Xóa mức phí giao hàng", "Remove delivery fee"],
+  "discount.policy": ["Sửa chính sách giảm giá", "Edit discount policy"],
+  "discount.code": ["Sửa mã giảm giá", "Edit discount code"],
+} as const;
+
+type Entry = { id: number; occurred_at: string; actor_id: string; action: keyof typeof actions; subject_id: string | null; store_id: number | null };
+type AuditPage = { entries: Entry[]; next_before: number | null };
+
+export function StaffAudit({ locale }: { locale: Locale }) {
+  const vi = locale === "vi";
+  const [filters, setFilters] = useState("");
+  const [cursors, setCursors] = useState<number[]>([]);
+  const [rangeError, setRangeError] = useState(false);
+  const query = new URLSearchParams(filters);
+  if (cursors.length) query.set("before", String(cursors.at(-1)));
+  const { data, error } = useAdminData<AuditPage>(`/admin/audit?${query}`);
+
+  function apply(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const params = new URLSearchParams();
+    const since = String(form.get("since"));
+    const until = String(form.get("until"));
+    setRangeError(Boolean(since && until && since > until));
+    if (since && until && since > until) return;
+    for (const name of ["actor_id", "action"]) {
+      const value = String(form.get(name)).trim();
+      if (value) params.set(name, value);
+    }
+    if (since) params.set("since", new Date(`${since}T00:00:00+07:00`).toISOString());
+    if (until) params.set("until", new Date(new Date(`${until}T00:00:00+07:00`).getTime() + 86400000).toISOString());
+    setFilters(params.toString());
+    setCursors([]);
+  }
+
+  return <section className="admin-panel">
+    <h1>{vi ? "Nhật ký thay đổi" : "Change log"}</h1>
+    <form className="grid gap-2 sm:grid-cols-2" onSubmit={apply}>
+      <label>{vi ? "Mã người thực hiện" : "Actor ID"}<Input name="actor_id" pattern="[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}" /></label>
+      <label>{vi ? "Hành động" : "Action"}<NativeSelect name="action">
+        <option value="">{vi ? "Tất cả" : "All"}</option>
+        {Object.entries(actions).map(([key, names]) => <option key={key} value={key}>{names[vi ? 0 : 1]}</option>)}
+      </NativeSelect></label>
+      <label>{vi ? "Từ ngày (giờ Việt Nam)" : "From date (Vietnam time)"}<Input type="date" name="since" /></label>
+      <label>{vi ? "Đến ngày (giờ Việt Nam)" : "To date (Vietnam time)"}<Input type="date" name="until" /></label>
+      <div><Button type="submit">{vi ? "Lọc" : "Filter"}</Button></div>
+    </form>
+    {rangeError && <p role="alert">{vi ? "Ngày kết thúc phải bằng hoặc sau ngày bắt đầu." : "The end date must be on or after the start date."}</p>}
+    {error ? <p role="alert">{vi ? "Không thể tải nhật ký." : "Could not load the change log."}</p> : !data ? <p role="status">{vi ? "Đang tải…" : "Loading…"}</p> :
+      data.entries.length ? <ul className="my-4 grid list-none gap-2 p-0 wrap-anywhere">
+        {data.entries.map((entry) => <li className="admin-panel" key={entry.id}>
+          <strong>{actions[entry.action][vi ? 0 : 1]}</strong>
+          <p><time dateTime={entry.occurred_at}>{new Date(entry.occurred_at).toLocaleString(locale, { timeZone: "Asia/Ho_Chi_Minh", timeZoneName: "short" })}</time></p>
+          <p>{vi ? "Người thực hiện" : "Actor"}: {entry.actor_id}</p>
+          {entry.subject_id && <p>{vi ? "Mã đối tượng" : "Subject ID"}: {entry.subject_id}</p>}
+          {entry.store_id !== null && <p>{vi ? "Cửa hàng" : "Store"}: {entry.store_id}</p>}
+        </li>)}
+      </ul> : <p>{vi ? "Không có thay đổi." : "No changes found."}</p>}
+    <div className="flex flex-wrap gap-2">
+      <Button variant="outline" disabled={!cursors.length} onClick={() => setCursors(cursors.slice(0, -1))}>{vi ? "Trang trước" : "Previous"}</Button>
+      <Button variant="outline" disabled={!data?.next_before} onClick={() => { if (data?.next_before) setCursors([...cursors, data.next_before]); }}>{vi ? "Trang sau" : "Next"}</Button>
+    </div>
+  </section>;
+}

@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy import delete, func, select, text
 from sqlalchemy.dialects.postgresql import insert
 
+from tori.admin_audit import audit_change
 from tori.checkout import conflict
 from tori.db import Database
 from tori.fulfilment import mutation, require_store, staff_user
@@ -150,6 +151,13 @@ def change_stock(
                 reason=data.reason,
             )
         )
+        audit_change(
+            db,
+            actor.id,
+            "stock.receive" if data.action == "receive" else "stock.adjust",
+            subject_id=variant.id,
+            store_id=store_id,
+        )
         return stock_view(row, data.sku)
 
 
@@ -232,6 +240,9 @@ def change_role(
             )
         )
         row.role, row.store_id = data.role, data.store_id
+        audit_change(
+            db, actor.id, "role.change", subject_id=row.id, store_id=row.store_id
+        )
         db.execute(delete(LoginSession).where(LoginSession.user_id == row.id))
         return user_view(row)
 
