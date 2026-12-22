@@ -40,7 +40,7 @@ for (const scheme of ["light", "dark"] as const) {
       await signIn(page, baseURL!);
       const slug = await createPost(page, baseURL!);
       await page.goto("/admin");
-      const link = page.getByRole("navigation", { name: "Quản trị" }).getByRole("link", { name: "Nhật ký" });
+      const link = page.getByRole("navigation", { name: "Quản trị" }).getByRole("link", { name: "Nhật ký", exact: true });
       await link.focus();
       await link.press("Enter");
       await expect(page.getByRole("heading", { name: "Nhật ký" })).toBeVisible();
@@ -103,7 +103,7 @@ for (const scheme of ["light", "dark"] as const) {
       const visible = await createPost(page, baseURL!, true);
       await page.context().clearCookies();
       await page.goto("/stores");
-      const footerLink = page.getByRole("contentinfo").getByRole("link", { name: "Nhật ký" });
+      const footerLink = page.getByRole("contentinfo").getByRole("link", { name: "Nhật ký", exact: true });
       await footerLink.focus();
       await footerLink.press("Enter");
       await expect(page.getByRole("heading", { name: "Nhật ký" })).toBeVisible();
