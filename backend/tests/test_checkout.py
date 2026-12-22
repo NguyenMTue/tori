@@ -1691,7 +1691,7 @@ def test_shipping_calendar_edit_forces_requote(
             json=body,
         )
         assert rejected.json()["detail"]["code"] == "quote_changed"
-    removed = admin.delete(band, headers=headers, params={"revision": 2})
+    removed = admin.delete(band, headers=headers, params={"revision": 1})
     assert removed.status_code == 204, removed.text
     assert audit_actions(mark) >= {
         "delivery.coverage",
@@ -1730,9 +1730,11 @@ def test_admin_locality_search_coverage_and_retirement(
         assert audit_actions(mark) == {"delivery.coverage"}
         mark = audit_mark()
         edit = {**local, "revision": 1}
-        edited = admin.put(path + "-edit", headers=headers, json=local)
+        edited = admin.put(f"/api/admin/zones/{sku}-audit", headers=headers, json=local)
         assert edited.is_success
-        assert admin.put(path + "-edit", headers=headers, json=edit).is_success
+        assert admin.put(
+            f"/api/admin/zones/{sku}-audit", headers=headers, json=edit
+        ).is_success
         with Session(database_engine()) as db:
             events = select(func.count()).select_from(AdminAuditEvent)
             assert db.scalar(events.where(AdminAuditEvent.id > mark)) == 2
