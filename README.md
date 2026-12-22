@@ -58,7 +58,35 @@ Set the listener's `whsec_…` signing secret as `STRIPE_WEBHOOK_SECRET` for the
 
 The worker creates and expires sessions, reconciles payment events and sends refunds. Tori uses its own hold deadline; the worker explicitly expires open Stripe sessions when they can no longer be used. VND is sent as whole dong. Without a secret key the API refuses orders that need a card payment, and without a publishable key the storefront disables that button; free orders still work. Stripe enforces the account's settlement-currency minimum, including after conversion (for example, the equivalent of USD 0.50 for a USD settlement account).
 
-When the result at Stripe is unknown or a Stripe record does not match the order, the worker keeps the stock held, never creates a second session or refund, and lists the order first in the staff order list with the reason. It keeps checking, so the order continues by itself once the Stripe record can be read (for example after its metadata is corrected in the Stripe Dashboard).
+Stock is held for 30 minutes. At that deadline Tori releases it, even if Stripe has not given a final answer yet, and keeps the order closed to a second payment. A payment that arrives later keeps the order only if everything is still available; otherwise Tori refunds it in full. The exception is an order already flagged for review before its deadline: its stock stays held until the review ends.
+
+Tori flags a payment for review when a Stripe record cannot be read or does not match the order, when Stripe collected a different amount, or when there is no final answer after 23 hours. It never opens a second session or sends a second refund because of a review. Flagged orders come first in the staff order list with the reason. The worker keeps checking and clears the flag once the Stripe record is correct, for example after its metadata is corrected.
+
+### Recover a record that stays missing or wrong
+
+Work in the same Stripe sandbox as the configured key. Tori has no staff button for this, because a wrong decision can lose a payment.
+
+1. **Order.** Wait 24 hours after the order was placed. Search the Stripe Dashboard for `metadata:order_id=<order-id>`. If a payment exists for a different amount, refund it in full there. Continue only when no session is open and no money is left to return. Then close the order, which releases any held stock and frees the cart:
+
+   ```sh
+   (cd backend && uv run --locked python -c '
+   import sys
+   from uuid import UUID
+   from sqlalchemy.orm import Session
+   from tori.db import database_engine
+   from tori.orders import close_without_capture
+   with Session(database_engine()) as db, db.begin():
+       close_without_capture(db, UUID(sys.argv[1]))
+   ' <order-id>)
+   ```
+
+2. **Refund.** Confirm with Stripe support that the original refund does not exist and will not be processed. Read the latest attempt for the refund and clear its missing Stripe reference:
+
+   ```sql
+   UPDATE refund_attempts SET provider_refund_id = NULL WHERE key = 'tori-refund:<refund-id>:<generation>';
+   ```
+
+   Create the refund at Stripe for exactly the same amount with the metadata `tori_refund_key` set to that key. The worker finds it and settles the refund without sending another one.
 
 Try these [test cards](https://docs.stripe.com/testing) in Stripe's payment form with a future expiry and any three-digit CVC: `4242 4242 4242 4242` succeeds, `4000 0000 0000 0002` declines, and `4000 0025 0000 3155` prompts for authentication. Use Stripe's test authentication dialog; never enter a real card.
 
