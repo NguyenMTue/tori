@@ -26,6 +26,17 @@ Run the database-backed tests only against a disposable migrated database by
 setting `TORI_TEST_DATABASE_URL` and running `uv run --locked pytest` in
 `backend/`. Google and Facebook sign-in tests inject local fake providers.
 
+To send outbox email to a Mailtrap sandbox, export `MAILTRAP_API_TOKEN`,
+`MAILTRAP_SANDBOX_ID`, `DATABASE_URL`, and the public `APP_ORIGIN`, then run
+`uv run --locked python -m tori.account_mail` in `backend/`. The worker stops on
+SIGINT or SIGTERM. Permanent rejections and exhausted retries appear as `failed`
+in `outbox_jobs`. A 429 does not count as an attempt: the worker waits for
+`Retry-After`, or backs off up to five minutes, until the link in the mail expires
+or, for order mail, for 24 hours. A 401 or 403 means the token or sandbox ID is
+wrong: the mail stays pending and the worker exits with status 1. Database errors
+are logged and waited out. Delivery is at-least-once: an accepted send with a lost
+response or interrupted acknowledgment can be retried.
+
 To load the source-backed catalogue with simulated store inventory locally, run
 `uv run --locked python -m tori.demo` in `backend/` with `DATABASE_URL` exported.
 Do not run the demo seed against production. People, orders, inventory quantities
