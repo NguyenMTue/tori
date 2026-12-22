@@ -10,6 +10,7 @@ import { pilotMedia, Poster, Viewer } from "./media";
 import { FitFinder } from "./fit";
 import { Admin } from "./admin";
 import { Account } from "./account";
+import { Assistant } from "./assistant";
 import { BirdControls } from "./bird-controls";
 import { BrandLink } from "./bird-mark";
 import { SiteFooter } from "./site-footer";
@@ -354,6 +355,7 @@ function App() {
           <Route path="/compare" element={<Comparison locale={locale} currency={currency} />} />
           <Route path="/fit" element={<FitFinder locale={locale} />} />
           <Route path="/account/*" element={<Account locale={locale} />} />
+          <Route path="/assistant" element={<Assistant key={locale} locale={locale} />} />
           <Route path="/workshop" element={<Workshop locale={locale} />} />
           <Route path="/workshop/bookings/:id" element={<WorkshopBooking locale={locale} />} />
           {gearEntries.map(([path, name]) => <Route key={path} path={path} element={<GearCatalogue key={path} section={path} title={name[locale]} locale={locale} currency={currency} />} />)}

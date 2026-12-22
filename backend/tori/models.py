@@ -1120,3 +1120,24 @@ class FitNotice(Base):
     staff_attestation: Mapped[dict[str, Any] | None] = mapped_column(
         JSONB(none_as_null=True)
     )
+
+
+class CartProposal(Base):
+    __tablename__ = "cart_proposals"
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    checkout_id: Mapped[UUID] = mapped_column(
+        ForeignKey("carts.checkout_id", ondelete="CASCADE")
+    )
+    principal: Mapped[UUID] = mapped_column(Uuid)
+    session_hash: Mapped[bytes]
+    cart_revision: Mapped[int]
+    variant_id: Mapped[int]
+    sku: Mapped[str] = mapped_column(Text)
+    options: Mapped[dict[str, str]] = mapped_column(JSONB)
+    variant_revision: Mapped[int]
+    unit_vnd: Mapped[int] = mapped_column(BigInteger)
+    quantity: Mapped[int]
+    previous_quantity: Mapped[int]
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    consumed: Mapped[bool] = mapped_column(server_default=text("false"))

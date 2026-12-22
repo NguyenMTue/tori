@@ -1,3 +1,4 @@
+import { useNavigate } from "react-router";
 import { useEffect, useRef, useState } from "react";
 import type { Locale } from "./api";
 import { BirdMark } from "./bird-mark";
@@ -6,6 +7,7 @@ const mediaQuery = "(pointer: fine) and (hover: hover) and (prefers-reduced-moti
 
 export function BirdControls({ locale }: { locale: Locale }) {
   const vi = locale === "vi";
+  const navigate = useNavigate();
   const layer = useRef<HTMLDivElement>(null);
   const [on, setOn] = useState(() => localStorage.getItem("tori-pointer") !== "off");
   const enabled = useRef(on);
@@ -37,7 +39,7 @@ export function BirdControls({ locale }: { locale: Locale }) {
     {ready && <button className="bird-toggle" type="button" aria-pressed={on} onClick={() => { enabled.current = !on; setOn(!on); }}>
       {vi ? "Con trỏ Tori" : "Tori pointer"}
     </button>}
-    <button className="chat-button" type="button" aria-label={vi ? "Trò chuyện với Tori" : "Chat with Tori"}>
+    <button onClick={() => navigate("/assistant")} className="chat-button" type="button" aria-label={vi ? "Trò chuyện với Tori" : "Chat with Tori"}>
       <BirdMark />
     </button>
     <div className="pointer-layer" ref={layer} aria-hidden="true">
