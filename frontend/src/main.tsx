@@ -356,7 +356,7 @@ function App() {
           {gearEntries.map(([path, name]) => <Route key={path} path={path} element={<GearCatalogue key={path} section={path} title={name[locale]} locale={locale} currency={currency} />} />)}
           <Route path="/gear/:slug" element={<GearPage locale={locale} currency={currency} />} />
           <Route path="/cart" element={<CartPage locale={locale} currency={currency} />} />
-          <Route path="/checkout" element={<CheckoutPage locale={locale} confirmation={cardConfirmation} />} />
+          <Route path="/checkout" element={<CheckoutPage locale={locale} dark={dark} confirmation={cardConfirmation} />} />
           <Route path="/orders/:orderId/result" element={<CustomerOrder locale={locale} result />} />
           <Route path="/orders/:orderId" element={<CustomerOrder locale={locale} />} />
           <Route path="/stores" element={<Stores locale={locale} />} />
