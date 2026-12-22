@@ -198,6 +198,9 @@ const publicPageGroups = {
     ["/workshop", "Xưởng xe"],
     ["/stores", "Cửa hàng"],
   ],
+  "voting": [
+    ["/launch", "Bình chọn cùng Tori."],
+  ],
 };
 
 for (const [group, pages] of Object.entries(publicPageGroups)) {

@@ -11,6 +11,7 @@ export const entries = [
   ...gearEntries,
   ["workshop", { vi: "Xưởng", en: "Workshop" }],
   ["stores", { vi: "Cửa hàng", en: "Stores" }],
+  ["launch", { vi: "Bình chọn", en: "Vote" }],
   ["account", { vi: "Tài khoản", en: "Account" }],
 ] as const;
 
