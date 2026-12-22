@@ -352,7 +352,7 @@ function GearOrbit({ locale, currency, catalogue, failed, handle }: Display & { 
     {!!gear.length && <ul className="goods" ref={list} style={{ "--count": gear.length } as CSSProperties}>
       {gear.map((item, index) => <li key={item.slug} style={{ "--index": index } as CSSProperties}>
         <Link to={`/gear/${encodeURIComponent(item.slug)}`}>
-          <span className="goods-photo"><ProductPhoto slug={item.slug} path={item.poster_path} name="" locale={locale} loading="lazy" /></span>
+          <span className="goods-photo"><ProductPhoto slug={item.slug} path={item.poster_path} name="" locale={locale} loading="lazy" upload /></span>
           <strong>{item.name}</strong>
           <span className="num">{cardPrice(item, { locale, currency })}</span>
         </Link>

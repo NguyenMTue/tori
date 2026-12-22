@@ -16,11 +16,13 @@ export function Poster({ path, name, locale, eager = false, onError }: {
 }
 
 /** The cut-out photo of a product, or its catalogue photo on a white disc when there is no cut-out. */
-export function ProductPhoto({ slug, path, name, locale, sizes, ...image }: {
-  slug: string; path?: string | null; name: string; locale: Locale; sizes?: string;
+export function ProductPhoto({ slug, path, name, locale, sizes, upload, ...image }: {
+  slug: string; path?: string | null; name: string; locale: Locale; sizes?: string; upload?: boolean;
 } & Pick<ComponentProps<"img">, "style" | "loading" | "fetchPriority">) {
   const [failed, setFailed] = useState<string[]>([]);
-  const cutout = cutouts[slug];
+  // Where the layout does not depend on measured cut-out art, an admin's upload replaces it.
+  const uploaded = upload && path?.startsWith("/api/") && !failed.includes(path);
+  const cutout = uploaded ? undefined : cutouts[slug];
   const source = `/cutouts/${slug}`;
   const fail = (key: string) => () => setFailed((known) => [...known, key]);
   if (cutout && !failed.includes(slug)) return <img className="cutout" src={`${source}.webp`} width={cutout.w} height={cutout.h}
