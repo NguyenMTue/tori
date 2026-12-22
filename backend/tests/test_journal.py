@@ -20,7 +20,7 @@ origin = "https://tori.test"
 headers = {"Origin": origin}
 admin = "/api/admin/journal"
 public = "/api/journal"
-photo = "https://example.test/product.jpg"
+photo = "/photos/journal-test/product.jpg"
 vi = {"title": "Bản thử", "description": "Mô tả thử", "body": "Nội dung thử"}
 en = {
     "title": "Test article",
