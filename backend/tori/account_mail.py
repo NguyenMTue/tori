@@ -1,22 +1,34 @@
 import os
 import secrets
+import signal
 from dataclasses import dataclass, field
 from datetime import timedelta
+from threading import Event
 from typing import Protocol
 from uuid import UUID, uuid4
 
+import httpx
 from sqlalchemy import Engine, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from tori.auth import token_hash
+from tori.db import database_engine
 from tori.models import MailProof, MailProofToken, Order, OutboxJob
 
 mail_kind = "send_mail_proof"
+max_mail_attempts = 5
 paths = {
     "verify": "/account/verify",
     "reset": "/account/reset",
     "access": "/account/order-access",
     "claim": "/account/claim",
+}
+mail_placeholders = {
+    "verify": "Email verification",
+    "reset": "Password reset",
+    "access": "Order access",
+    "claim": "Order claim",
+    "confirm_order": "Order confirmation",
 }
 
 
@@ -29,6 +41,49 @@ class MailMessage:
 
 class MailAdapter(Protocol):
     def send(self, message: MailMessage) -> None: ...
+
+
+class MailRejected(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class MailtrapSandbox:
+    api_token: str = field(repr=False)
+    sandbox_id: str
+    base_url: str = "https://sandbox.api.mailtrap.io"
+
+    @classmethod
+    def from_env(cls) -> "MailtrapSandbox":
+        api_token = os.environ.get("MAILTRAP_API_TOKEN", "").strip()
+        sandbox_id = os.environ.get("MAILTRAP_SANDBOX_ID", "").strip()
+        if not api_token or not sandbox_id:
+            raise ValueError("Set MAILTRAP_API_TOKEN and MAILTRAP_SANDBOX_ID")
+        if not sandbox_id.isascii() or not sandbox_id.isdecimal():
+            raise ValueError("MAILTRAP_SANDBOX_ID must be numeric")
+        return cls(api_token, sandbox_id)
+
+    def send(self, message: MailMessage) -> None:
+        title = mail_placeholders[message.purpose]
+        try:
+            response = httpx.post(
+                f"{self.base_url}/api/send/{self.sandbox_id}",
+                headers={"Authorization": f"Bearer {self.api_token}"},
+                json={
+                    "from": {"email": "tori@example.com"},
+                    "to": [{"email": message.recipient}],
+                    "subject": title,
+                    "text": f"{title}: {message.link}",
+                },
+                timeout=5.0,
+                follow_redirects=False,
+            )
+        except httpx.RequestError:
+            raise OSError("Mailtrap request failed") from None
+        if response.status_code == 429 or response.status_code >= 500:
+            raise OSError("Mailtrap is temporarily unavailable")
+        if not response.is_success:
+            raise MailRejected("Mailtrap rejected the email")
 
 
 @dataclass
@@ -87,6 +142,10 @@ def deliver_mail(engine: Engine, adapter: MailAdapter) -> bool:
         )
         if job is None:
             return False
+        if job.lease_generation >= max_mail_attempts:
+            job.status = "failed"
+            job.lease_until = None
+            return True
         message = prepare_message(db, job)
         if message is None:
             job.status = "done"
@@ -100,8 +159,10 @@ def deliver_mail(engine: Engine, adapter: MailAdapter) -> bool:
     try:
         adapter.send(message)
         status = "done"
+    except MailRejected:
+        status = "failed"
     except OSError:
-        status = "pending"
+        status = "pending" if generation < max_mail_attempts else "failed"
     with Session(engine) as db, db.begin():
         db.execute(
             update(OutboxJob)
@@ -117,6 +178,31 @@ def deliver_mail(engine: Engine, adapter: MailAdapter) -> bool:
             )
         )
     return True
+
+
+def run_mail_worker(engine: Engine, adapter: MailAdapter, stop: Event) -> None:
+    while not stop.is_set():
+        if not deliver_mail(engine, adapter):
+            stop.wait(1)
+
+
+def main() -> None:
+    try:
+        adapter = MailtrapSandbox.from_env()
+    except ValueError as error:
+        raise SystemExit(str(error)) from None
+    stop = Event()
+
+    def request_stop(_signal: int, _frame: object) -> None:
+        stop.set()
+
+    signal.signal(signal.SIGINT, request_stop)
+    signal.signal(signal.SIGTERM, request_stop)
+    engine = database_engine()
+    try:
+        run_mail_worker(engine, adapter, stop)
+    finally:
+        engine.dispose()
 
 
 def prepare_message(db: Session, job: OutboxJob) -> MailMessage | None:
@@ -144,3 +230,7 @@ def prepare_message(db: Session, job: OutboxJob) -> MailMessage | None:
     return MailMessage(
         proof.email, proof.purpose, f"{origin}{paths[proof.purpose]}#token={token}"
     )
+
+
+if __name__ == "__main__":
+    main()
