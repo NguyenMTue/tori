@@ -14,6 +14,8 @@ import { PaymentConfirmation, testMode } from "./payment-confirmation";
 import { cardConfirmation as confirmation } from "./card-confirmation";
 import { PlacePicker } from "./place-picker";
 import type { Province } from "./place-picker";
+// In this file on purpose: a chunk of its own can be gone after a release, when only the page itself offers a reload.
+import places from "./provinces.json";
 
 interface Store { id: number; code: string; name_vi: string; name_en: string }
 interface Slot { id: number; starts_at: string; available: number }
@@ -221,11 +223,11 @@ function CheckoutForm({ locale, cardReady, checkoutId }: { locale: Locale; cardR
   }, []);
   useEffect(() => {
     let active = true;
-    void Promise.all([shopRequest<Store[]>("/stores"), shopRequest<{ locality: string }[]>("/zones"), import("./provinces.json")]).then(([locations, zones, places]) => {
+    void Promise.all([shopRequest<Store[]>("/stores"), shopRequest<{ locality: string }[]>("/zones")]).then(([locations, zones]) => {
       if (!active) return;
       setStores(locations);
       const served = new Set(zones.map((zone) => zone.locality));
-      setProvinces(places.default.filter((place) => served.has(place.code)));
+      setProvinces(places.filter((place) => served.has(place.code)));
     }, () => { if (active) setLoadFailed(true); });
     return () => { active = false; };
   }, []);

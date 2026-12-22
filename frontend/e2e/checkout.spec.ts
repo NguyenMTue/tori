@@ -658,6 +658,23 @@ test("a saved discount code does not reach a checkout with workshop services onl
   expect((await asked).postDataJSON().discount_codes).toEqual([]);
 });
 
+test("a checkout opened before a release needs no other file to list the provinces", async ({ page }) => {
+  await page.route("**/assets/provinces-*.js", (route) => route.fulfill({ status: 404, body: "" }));
+  await addPickupItem(page);
+  await enterContact(page);
+  await page.getByRole("combobox", { name: "Cách nhận hàng" }).selectOption("delivery");
+  await page.getByRole("combobox", { name: "Tỉnh hoặc thành phố" }).click();
+  await expect(page.getByRole("option")).toHaveCount(34);
+});
+
+test("a checkout whose file is gone after a release offers a reload", async ({ page }) => {
+  await addPickupItem(page);
+  await page.goto("/cart");
+  await page.route("**/assets/checkout-*.js", (route) => route.fulfill({ status: 404, body: "" }));
+  await page.getByRole("link", { name: "Tiếp tục thanh toán" }).click();
+  await expect(page.getByRole("button", { name: "Tải lại trang" })).toBeVisible();
+});
+
 test("a step opened without its details falls back to the first one", async ({ page }) => {
   await addPickupItem(page);
   await page.goto("/checkout?step=3");
