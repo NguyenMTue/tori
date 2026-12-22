@@ -1232,25 +1232,27 @@ def test_confirmation_samples_database_time_after_waiting_for_slot(
         )
 
 
-def staff_login(client: TestClient, store: int | None) -> None:
+def staff_login(client: TestClient, store: int | None) -> UUID:
     email = f"{uuid4().hex}@example.test"
     with Session(database_engine()) as db, db.begin():
         # Every test client shares one address, so earlier tests would spend the limit.
         db.execute(delete(LoginLimit))
-        db.add(
-            User(
-                email=email,
-                password_hash=passwords.hash("local-test"),
-                role="staff" if store is not None else "admin",
-                store_id=store,
-            )
+        user = User(
+            email=email,
+            password_hash=passwords.hash("local-test"),
+            role="staff" if store is not None else "admin",
+            store_id=store,
         )
+        db.add(user)
+        db.flush()
+        user_id = user.id
     response = client.post(
         "/api/auth/login",
         headers=headers,
         json={"email": email, "password": "local-test"},
     )
     assert response.status_code == 200, response.text
+    return user_id
 
 
 def test_split_delivery_one_weight_fee_and_store_scoped_dispatch(

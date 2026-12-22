@@ -19,17 +19,21 @@ from alembic.script import ScriptDirectory
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select, text, update
 from sqlalchemy.orm import Session
+from test_cash import cash_headers, pickup_order, sign_in
 from test_checkout import (
     FakeStripe,
     add_code,
     headers,
     make_overdue,
+    origin,
     pay_request,
     pickup_slot,
     staff_login,
 )
 
+from tori.aftercare import capture_for_refund, reserve_refund
 from tori.db import database_engine
+from tori.main import app
 from tori.models import (
     CaptureDecision,
     EventInbox,
@@ -954,7 +958,8 @@ def test_migration_round_trip_keeps_payment_and_refund_rows(
     assert revision is not None
     rows = {
         "payments": "SELECT order_id, state, expected_minor FROM payments ORDER BY 1",
-        "refunds": "SELECT id, status, amount_minor, intent_id FROM refunds ORDER BY 1",
+        "refunds": "SELECT id, status, amount_minor, settlement_key "
+        "FROM refunds ORDER BY 1",
     }
     with (
         database_engine().connect() as connection,
@@ -987,3 +992,77 @@ def test_migration_round_trip_keeps_payment_and_refund_rows(
             )
         )
         transaction.rollback()
+
+
+def test_card_and_cash_refunds_due_together_stay_on_their_own_path(
+    checkout_data: Data, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TORI_CASH_ENABLED", "1")
+    _, sku, stores = checkout_data
+    with (
+        TestClient(app, base_url=origin, client=(f"cash-{sku}", 5000)) as member,
+        TestClient(app, base_url=origin, client=(f"admin-{sku}", 5000)) as admin,
+    ):
+        sign_in(member)
+        staff_login(admin, None)
+        cash_order, amount = pickup_order(member, sku, stores[0])
+        cash_desk = f"/api/admin/orders/{cash_order}"
+        collected = admin.post(
+            f"{cash_desk}/cash/pickup",
+            headers=cash_headers("collect"),
+            json={"action": "collect", "amount_minor": amount},
+        )
+        assert collected.status_code == 200, collected.text
+        with Session(database_engine()) as db, db.begin():
+            order = db.get(Order, cash_order, with_for_update=True)
+            assert order is not None
+            cash_refund = reserve_refund(
+                db,
+                order,
+                capture_for_refund(db, order),
+                uuid4().hex,
+                [],
+                service_amount=100,
+            )
+            assert cash_refund is not None
+            cash_id = cash_refund.id
+        intent, (card_id,) = refund_for(checkout_data, 200)
+        with Session(database_engine()) as db:
+            card_order = db.get_one(Refund, card_id).order_id
+
+        def pay(order_id: UUID, refund_id: UUID, amount_minor: int) -> int:
+            response = admin.post(
+                f"/api/admin/orders/{order_id}/cash/refunds/{refund_id}/pay",
+                headers=cash_headers(uuid4().hex),
+                json={"amount_minor": amount_minor},
+            )
+            return int(response.status_code)
+
+        assert refund_state(card_id) == ("due", None)
+        assert refund_state(cash_id) == ("cash_due", None)
+        # The counter cannot pay a card refund, under its own order or the cash one.
+        assert pay(card_order, card_id, 200) == 404
+        assert pay(cash_order, card_id, 200) == 404
+        assert pay(card_order, cash_id, 100) == 404
+        assert refund_state(card_id) == ("due", None)
+
+        checked: list[str] = []
+
+        class Provider(RefundProvider):
+            def check_charge(self, intent_id: str) -> ChargeSnapshot:
+                checked.append(intent_id)
+                return super().check_charge(intent_id)
+
+        provider = Provider()
+        refund_tick(database_engine(), provider)
+        submit_refund(database_engine(), provider, cash_id)
+        assert set(checked) == {intent} and len(provider.sent) == 1
+        assert refund_state(card_id)[0] == "succeeded"
+        assert refund_state(cash_id) == ("cash_due", None)
+
+        assert pay(cash_order, cash_id, 100) == 200
+        assert pay(cash_order, cash_id, 100) == 409
+        assert refund_state(cash_id) == ("succeeded", None)
+        assert len(provider.sent) == 1
+        reviews = admin.get(cash_desk).json()["payment_reviews"]
+        assert reviews == []
