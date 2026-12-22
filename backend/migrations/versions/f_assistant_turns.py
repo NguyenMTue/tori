@@ -59,6 +59,5 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.drop_table("assistant_turns")
-    op.drop_constraint("caps", "assistant_settings")
     op.drop_column("assistant_settings", "monthly_nanodollars")
     op.drop_column("assistant_settings", "daily_nanodollars")
