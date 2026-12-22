@@ -112,6 +112,7 @@ def rate_limit(
     account: str | None = None,
     assessment: bool = False,
     chat: bool = False,
+    order: bool = False,
 ) -> None:
     client = request.client.host if request.client else "unknown"
     limit = address_attempts
@@ -122,6 +123,14 @@ def rate_limit(
         client = f"chat:{client}"
         limit = int(os.environ.get("TORI_CHAT_PER_MINUTE", "12"))
     window = datetime.now(UTC).replace(second=0, microsecond=0)
+    minute = window
+    if order:
+        # As long as a card order keeps its stock; compose.prod.yaml sets the number.
+        limit = int(os.environ.get("TORI_ORDERS_PER_HALF_HOUR", "0"))
+        if not limit:
+            return
+        client = f"order:{client}"
+        window = window.replace(minute=window.minute // 30 * 30)
     allowed = True
     if account is not None:
         digest = token_hash(account.strip().lower()).hex()
@@ -132,7 +141,7 @@ def rate_limit(
     # Never wait here for rows of other requests: that could deadlock with them.
     expired = (
         select(LoginLimit.client)
-        .where(LoginLimit.window_start < window)
+        .where(LoginLimit.window_start < minute - timedelta(minutes=30))
         .with_for_update(skip_locked=True)
     )
     db.execute(delete(LoginLimit).where(LoginLimit.client.in_(expired)))
@@ -143,9 +152,12 @@ def rate_limit(
             if assessment
             else "Too many questions"
             if chat
+            else "Too many orders"
+            if order
             else "Too many sign-in attempts"
         )
-        raise HTTPException(429, message, {"Retry-After": "60"})
+        wait = "1800" if order else "60"
+        raise HTTPException(429, message, {"Retry-After": wait})
 
 
 def token_hash(token: str) -> bytes:
