@@ -32,6 +32,7 @@ from tori.public_stock import router as public_stock_router
 from tori.rates import refresh_daily
 from tori.repair import router as repair_router
 from tori.reviews import router as reviews_router
+from tori.rewards import router as rewards_router
 from tori.setups import router as setups_router
 from tori.staff_desk import router as staff_desk_router
 from tori.staff_operations import router as staff_operations_router
@@ -77,6 +78,7 @@ app.include_router(assistant_router, prefix="/api")
 app.include_router(support_router, prefix="/api")
 app.include_router(reviews_router, prefix="/api")
 app.include_router(handover_router, prefix="/api")
+app.include_router(rewards_router, prefix="/api")
 
 
 @app.middleware("http")

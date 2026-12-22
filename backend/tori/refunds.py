@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from tori.models import CaptureDecision, Payment, Refund, RefundAttempt
 from tori.orders import locked_order
 from tori.rates import database_time
+from tori.rewards import sync_rewards
 
 RefundStatus = Literal[
     "pending", "requires_action", "succeeded", "failed", "canceled", "unknown"
@@ -77,7 +78,7 @@ def observe_charge(db: Session, snapshot: ChargeSnapshot) -> None:
     for remote in snapshot.refunds:
         attempt = by_id.get(remote.id) or by_key.get(remote.key or "")
         if attempt is not None:
-            apply_remote(attempt, refunds[attempt.refund_id], remote)
+            apply_remote(db, attempt, refunds[attempt.refund_id], remote)
         elif remote.status not in negative:
             blocked = True
     if blocked:
@@ -149,7 +150,7 @@ def current_lease(db: Session, lease: RefundLease) -> Payment | None:
 
 
 def apply_remote(
-    attempt: RefundAttempt, refund: Refund, remote: ProviderRefund
+    db: Session, attempt: RefundAttempt, refund: Refund, remote: ProviderRefund
 ) -> None:
     if remote.amount_minor != refund.amount_minor or attempt.provider_refund_id not in (
         None,
@@ -166,6 +167,9 @@ def apply_remote(
     attempt.status = remote.status
     if remote.status == "succeeded":
         refund.status = "succeeded"
+        order = locked_order(db, refund.order_id)
+        assert order is not None
+        sync_rewards(db, order)
     elif refund.status != "succeeded":
         refund.status = "due" if remote.status in negative else "checking"
 
@@ -222,7 +226,7 @@ def prepare_submission(
             if attempt is None:
                 blocked = blocked or remote.status not in negative
             else:
-                apply_remote(attempt, refunds[attempt.refund_id], remote)
+                apply_remote(db, attempt, refunds[attempt.refund_id], remote)
             if remote.status not in negative:
                 external += remote.amount_minor
 
@@ -288,7 +292,7 @@ def submit_refund(engine: Engine, adapter: RefundAdapter, refund_id: UUID) -> No
                 refund = db.get(Refund, refund_id, with_for_update=True)
                 attempt = db.get(RefundAttempt, key, with_for_update=True)
                 assert refund is not None and attempt is not None
-                apply_remote(attempt, refund, result)
+                apply_remote(db, attempt, refund, result)
     except ValueError:
         with Session(engine) as db, db.begin():
             if current_lease(db, lease) is not None:

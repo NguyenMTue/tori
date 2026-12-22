@@ -46,6 +46,7 @@ from tori.models import (
 )
 from tori.orders import IdempotencyKey, lock_variants
 from tori.rates import database_time, local_time
+from tori.rewards import sync_rewards
 from tori.workshop import (
     FittedReturnTerms,
     capacity_states,
@@ -689,6 +690,7 @@ def change_booking(
                 actor.id if actor else order.principal,
                 now,
             )
+            sync_rewards(db, order)
         else:
             assessment = db.get(Assessment, booking.id)
             assert assessment is not None

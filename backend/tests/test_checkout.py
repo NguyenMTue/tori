@@ -19,6 +19,7 @@ from alembic.config import Config
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from alembic.script import ScriptDirectory
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from httpx import Response as HTTPResponse
 from sqlalchemy import func, select, text
@@ -70,6 +71,7 @@ from tori.models import (
     RefundAttempt,
     RepairQuote,
     ReviewChange,
+    RewardEntry,
     Shipment,
     ShippingWeightBand,
     StockMovement,
@@ -78,7 +80,7 @@ from tori.models import (
     Variant,
     WorkshopDay,
 )
-from tori.orders import close_without_capture, decide_capture, expire_due
+from tori.orders import close_without_capture, decide_capture, expire_due, locked_order
 from tori.payments import (
     ProviderEvent,
     SessionObservation,
@@ -90,6 +92,7 @@ from tori.payments import (
 from tori.rates import RateObservation, database_time, local_time, refresh_rate
 from tori.real_catalogue import Item, seed_real_catalogue, sourced_weight_grams
 from tori.refunds import ChargeSnapshot, ProviderRefund, submit_refund
+from tori.rewards import reserve_rewards, sync_rewards
 
 pytestmark = pytest.mark.skipif(
     "TORI_TEST_DATABASE_URL" not in os.environ,
@@ -1245,6 +1248,188 @@ def staff_login(client: TestClient, store: int | None) -> None:
         json={"email": email, "password": "local-test"},
     )
     assert response.status_code == 200, response.text
+
+
+def test_rewards_frozen_rule_concurrent_redemption_and_repeated_events(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    buyer, sku, stores = checkout_data
+    rules = "/api/admin/reward-rules"
+    wallet = "/api/me/rewards"
+    with Session(database_engine()) as db, db.begin():
+        customer = User(
+            email=f"{sku}@example.test", password_hash=passwords.hash("local-test")
+        )
+        db.add(customer)
+        db.flush()
+        user_id, email = customer.id, customer.email
+    assert (
+        buyer.post(
+            "/api/auth/login",
+            headers=headers,
+            json={"email": email, "password": "local-test"},
+        ).status_code
+        == 200
+    )
+    assert buyer.get(wallet).json() == {"balance": 0, "enabled": False}
+
+    with (
+        TestClient(app, base_url=origin, client=(uuid4().hex, 5000)) as admin,
+        TestClient(app, base_url=origin, client=(uuid4().hex, 5000)) as staff,
+    ):
+        staff_login(admin, None)
+        staff_login(staff, stores[0])
+        versions = admin.get(rules).json()
+        prior = versions[0]["revision"] if versions else 0
+        terms = {
+            "revision": prior,
+            "earn_vnd": 500_000,
+            "redeem_vnd": 10_000,
+            "expires_days": 2,
+        }
+        assert buyer.post(rules, headers=headers, json=terms).status_code == 403
+        assert staff.post(rules, headers=headers, json=terms).status_code == 403
+        assert admin.post(rules, json=terms).status_code == 403
+        assert (
+            admin.post(
+                rules, headers=headers, json={"revision": prior, "earn_vnd": 1}
+            ).status_code
+            == 422
+        )
+        assert admin.post(rules, headers=headers, json=terms).status_code == 201
+        assert admin.post(rules, headers=headers, json=terms).status_code == 409
+        order_request = pay_request(
+            buyer,
+            sku,
+            1,
+            pickup_store_id=stores[0],
+            pickup_slot_id=pickup_slot(stores[0]),
+        )
+        assert (
+            admin.post(
+                rules,
+                headers=headers,
+                json={**terms, "revision": prior + 1, "expires_days": 30},
+            ).status_code
+            == 201
+        )
+        paid = buyer.post(
+            "/api/orders",
+            headers={**headers, "Idempotency-Key": "earn"},
+            json=order_request,
+        )
+        assert paid.status_code == 201, paid.text
+        earned_order = UUID(paid.json()["order_id"])
+        with Session(database_engine()) as db, db.begin():
+            assert decide_capture(db, earned_order, sku, 6_500_125, "VND") == "sale"
+        assert buyer.get(wallet).json() == {"balance": 0, "enabled": True}
+
+        collect = f"/api/admin/orders/{earned_order}/collect"
+        both = Barrier(2)
+
+        def collect_once() -> int:
+            with TestClient(app, base_url=origin, client=(uuid4().hex, 5000)) as tab:
+                tab.cookies.update(staff.cookies)
+                both.wait(timeout=5)
+                return int(tab.post(collect, headers=headers).status_code)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            collections = [pool.submit(collect_once) for _ in range(2)]
+            assert [result.result(timeout=10) for result in collections] == [200, 200]
+        assert buyer.get(wallet).json()["balance"] == 13
+        with Session(database_engine()) as db, db.begin():
+            earn = db.get(RewardEntry, f"earn:{earned_order}")
+            assert earn is not None and earn.expires_at is not None
+            assert abs(
+                earn.expires_at - earn.created_at - timedelta(days=2)
+            ) < timedelta(seconds=1)
+
+        order_request = pay_request(
+            buyer,
+            sku,
+            1,
+            pickup_store_id=stores[1],
+            pickup_slot_id=pickup_slot(stores[1]),
+            reward_points=8,
+        )
+        with Session(database_engine()) as db, db.begin():
+            frozen = db.get(Quote, UUID(str(order_request["quote_id"])))
+            assert frozen is not None
+            reviewed = frozen.snapshot["quote"]
+            assert (
+                reviewed["reward_points"],
+                reviewed["reward_vnd"],
+                reviewed["total_minor"],
+            ) == (8, 80_000, 6_420_125)
+            shadow_checkout = Checkout(user_id=user_id, is_current=False)
+            db.add(shadow_checkout)
+            db.flush()
+            shadow_quote = Quote(
+                checkout_id=shadow_checkout.id,
+                cart_revision=1,
+                expires_at=database_time(db) + timedelta(minutes=10),
+                snapshot=frozen.snapshot,
+            )
+            db.add(shadow_quote)
+            db.flush()
+            shadow_order = Order(
+                checkout_id=shadow_checkout.id,
+                quote_id=shadow_quote.id,
+                principal=user_id,
+                request_key="redeem-shadow",
+                request_digest="test",
+                currency="VND",
+                state="pending",
+                deadline=shadow_quote.expires_at,
+                total_minor=reviewed["total_minor"],
+                snapshot=frozen.snapshot,
+            )
+            db.add(shadow_order)
+            db.flush()
+            shadow_id = shadow_order.id
+
+        def reserve_in_parallel() -> int:
+            try:
+                with Session(database_engine()) as db, db.begin():
+                    order = locked_order(db, shadow_id)
+                    assert order is not None
+                    both.wait(timeout=5)
+                    reserve_rewards(db, user_id, order, 8)
+                return 201
+            except HTTPException as exc:
+                assert exc.status_code == 409
+                return exc.status_code
+
+        def place_order() -> tuple[int, str]:
+            both.wait(timeout=5)
+            result = buyer.post(
+                "/api/orders",
+                headers={**headers, "Idempotency-Key": "redeem"},
+                json=order_request,
+            )
+            return result.status_code, str(result.json().get("order_id", shadow_id))
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            reservation, placement = (
+                pool.submit(reserve_in_parallel),
+                pool.submit(place_order),
+            )
+            status, winner = placement.result(timeout=10)
+            assert sorted([status, reservation.result(timeout=10)]) == [201, 409]
+        assert buyer.get(wallet).json()["balance"] == 5
+        with Session(database_engine()) as db, db.begin():
+            winner_id = UUID(winner)
+            order = locked_order(db, winner_id)
+            assert order is not None
+            order.state = "closed"
+            sync_rewards(db, order)
+            sync_rewards(db, order)
+        assert buyer.get(wallet).json()["balance"] == 13
+        assert (
+            admin.post(rules, headers=headers, json={"revision": prior + 2}).status_code
+            == 201
+        )
+        assert buyer.get(wallet).json() == {"balance": 13, "enabled": False}
 
 
 def test_split_delivery_one_weight_fee_and_store_scoped_dispatch(

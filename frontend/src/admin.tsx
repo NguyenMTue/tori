@@ -6,6 +6,7 @@ import { BirdControls } from "./bird-controls";
 import { BrandLink } from "./bird-mark";
 import { SiteFooter } from "./site-footer";
 import type { Locale } from "./api";
+import { AdminRewards } from "./admin-rewards";
 import { StaffOrder, StaffOrders } from "./staff-orders";
 import { ReviewDesk } from "./reviews";
 import { StaffCalendar, StaffRevenue, StaffStock, StaffUsers } from "./staff-operations";
@@ -192,6 +193,7 @@ export function Admin({ locale, dark, setDark }: { locale: Locale; dark: boolean
         {allowed && <Link to="/admin/workshop-calendar">{vi ? "Lịch xưởng" : "Workshop calendar"}</Link>}
         {profile?.role === "admin" && <Link to="/admin/users">{vi ? "Người dùng" : "Users"}</Link>}
         {profile?.role === "admin" && <Link to="/admin/revenue">{vi ? "Doanh thu" : "Revenue"}</Link>}
+        {profile?.role === "admin" && <Link to="/admin/rewards">{vi ? "Điểm thưởng" : "Rewards"}</Link>}
         {allowed && <Link to="/admin/products">{vi ? "Sản phẩm" : "Products"}</Link>}
         {allowed && <Link to="/admin/workshop/assessments">{vi ? "Lịch kiểm tra xe" : "Repair assessments"}</Link>}
         {allowed && <Link to="/admin/support">{vi ? "Hỗ trợ" : "Support"}</Link>}
@@ -222,6 +224,7 @@ export function Admin({ locale, dark, setDark }: { locale: Locale; dark: boolean
           <Route path="/admin/workshop-calendar" element={<StaffCalendar key="workshop" locale={locale} role={profile.role} mode="workshop" />} />
           <Route path="/admin/users" element={profile.role === "admin" ? <StaffUsers locale={locale} email={profile.email} /> : <h1>{vi ? "Bạn không có quyền truy cập" : "Access denied"}</h1>} />
           <Route path="/admin/revenue" element={profile.role === "admin" ? <StaffRevenue locale={locale} /> : <h1>{vi ? "Bạn không có quyền truy cập" : "Access denied"}</h1>} />
+          <Route path="/admin/rewards" element={profile.role === "admin" ? <AdminRewards locale={locale} /> : <h1>{vi ? "Bạn không có quyền truy cập" : "Access denied"}</h1>} />
           <Route path="/admin/products" element={<ProductList locale={locale} />} />
           <Route path="/admin/products/:slug" element={<ProductEditor locale={locale} role={profile.role} />} />
           <Route path="/admin/workshop/assessments" element={<AssessmentDesk locale={locale} />} />

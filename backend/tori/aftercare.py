@@ -48,6 +48,7 @@ from tori.orders import (
     restore_stock,
 )
 from tori.rates import database_time, local_time
+from tori.rewards import sync_rewards
 from tori.workshop import has_dependent_work
 
 router = APIRouter()
@@ -270,6 +271,7 @@ def cancel_order(
             db.get(PickupSlot, appointment.slot_id, with_for_update=True)
             appointment.state = "released"
         record(db, order, operation, order.principal, database_time(db))
+        sync_rewards(db, order)
         result: dict[str, object] = {
             "revision": order.revision,
             "refund_minor": refund.amount_minor if refund else 0,
@@ -564,6 +566,8 @@ def update_claim(
         if data.action == "reject":
             claim.inspection_reason = data.reason
         record(db, order, operation, actor.id, database_time(db))
+        if next_status == "completed":
+            sync_rewards(db, order)
         result: dict[str, object] = {"status": next_status}
         if actor.role == "admin":
             result["refund_minor"] = amount

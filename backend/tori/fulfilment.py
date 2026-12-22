@@ -35,6 +35,7 @@ from tori.models import (
 from tori.order_access import grant_cookie, has_grant
 from tori.orders import expire_due, lock_units, locked_order, queue, restore_stock, view
 from tori.rates import database_time
+from tori.rewards import sync_rewards
 from tori.workshop import earliest_pickup, has_dependent_work, occupied, slot_available
 
 router = APIRouter()
@@ -781,6 +782,7 @@ def deliver(
         shipment.status = "delivered"
         shipment.delivered_at = now
         record(db, order, f"deliver:{shipment.id}", actor.id, now)
+        sync_rewards(db, order)
         return ShipmentView.model_validate(shipment)
 
 
@@ -861,4 +863,5 @@ def collect(
             db.get(PickupSlot, appointment.slot_id, with_for_update=True)
             appointment.state = "collected"
             record(db, order, "collect", actor.id, database_time(db))
+            sync_rewards(db, order)
         return BookingView(slot_id=appointment.slot_id, state=appointment.state)
