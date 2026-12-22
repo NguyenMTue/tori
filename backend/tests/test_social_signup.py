@@ -14,7 +14,12 @@ from sqlalchemy import Engine, delete, func, select, update
 from sqlalchemy.orm import Session
 
 from tori.account_mail import FakeMailtrap, MailMessage, deliver_mail, mail_kind
-from tori.auth import login_provider, passwords, session_cookie
+from tori.auth import (
+    login_provider,
+    passwords,
+    session_cookie,
+    social_signup_cookie,
+)
 from tori.db import database_engine
 from tori.login_providers import VerifiedIdentity
 from tori.main import app
@@ -132,6 +137,17 @@ def confirm(client: TestClient, token: str) -> tuple[int, bool]:
         confirmation, json={"token": token}, headers={"Origin": origin}
     )
     return response.status_code, response.json().get("signed_in", False)
+
+
+def answer(client: TestClient, token: str) -> tuple[int, object, str | None]:
+    response = client.post(
+        confirmation, json={"token": token}, headers={"Origin": origin}
+    )
+    return response.status_code, response.json(), response.headers.get("Set-Cookie")
+
+
+invalid_link = (400, {"detail": {"code": "invalid_mail_proof"}}, None)
+other_browser = (409, {"detail": {"code": "other_browser"}}, None)
 
 
 @pytest.mark.parametrize("provider", ["facebook", "google"])
@@ -252,22 +268,37 @@ def test_email_claimed_after_delivery_does_not_link_or_sign_in(flow: Flow) -> No
     token = token_from(flow.delivered())
     with Session(flow.engine) as db, db.begin():
         db.add(User(email=flow.email))
-    assert confirm(flow.browser, token) == (200, False)
+    # Nothing tells the claimed address apart from an old link or a free address.
+    assert answer(flow.browser, token) == invalid_link
+    assert answer(flow.browser, "a" * 43) == invalid_link
+    with TestClient(app, base_url=origin, client=(f"{flow.key}-other", 5000)) as other:
+        assert answer(other, token) == other_browser
     assert flow.browser.get("/api/me").status_code == 401
-    assert confirm(flow.browser, token) == (400, False)
     with Session(flow.engine) as db:
         assert db.get(Identity, ("facebook", flow.key)) is None
 
 
-def test_other_browser_must_sign_in_again(flow: Flow) -> None:
+@pytest.mark.parametrize("started_own_signup", [False, True])
+def test_only_the_browser_that_started_can_create_the_account(
+    flow: Flow, started_own_signup: bool
+) -> None:
     assert flow.callback("facebook") == neutral_page
     token = token_from(flow.delivered())
     with TestClient(app, base_url=origin, client=(f"{flow.key}-other", 5000)) as other:
-        assert confirm(other, token) == (200, False)
+        if started_own_signup:
+            other.cookies[social_signup_cookie] = "b" * 43
+        for _ in range(2):
+            assert answer(other, token) == other_browser
         assert other.get("/api/me").status_code == 401
-        assert flow.browser.get("/api/me").status_code == 401
-        assert flow.callback("facebook", other) == "/"
-        assert other.get("/api/me").json()["email"] == flow.email
+    flow.assert_unregistered("facebook")
+    with Session(flow.engine) as db:
+        [used_at] = db.scalars(
+            select(MailProof.used_at).where(MailProof.email == flow.email)
+        )
+        assert used_at is None
+    # The proof is still good where the sign-up started.
+    assert confirm(flow.browser, token) == (200, True)
+    assert flow.browser.get("/api/me").json()["email"] == flow.email
 
 
 def test_changed_provider_email_revokes_stale_pending_proof_and_preserves_linked_account(

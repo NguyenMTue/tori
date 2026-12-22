@@ -94,16 +94,19 @@ def confirm_social_signup(
     if pending is None:
         raise invalid_proof()
     browser_token = request.cookies.get(social_signup_cookie)
-    same_browser = browser_token is not None and secrets.compare_digest(
+    # Whoever started the sign-up owns the provider account; the mailbox owner may not.
+    # Refuse before looking at accounts, so this answer says nothing about them.
+    if browser_token is None or not secrets.compare_digest(
         token_hash(browser_token), pending.browser_token_hash
-    )
-    proof.used_at = func.clock_timestamp()
+    ):
+        raise HTTPException(409, detail={"code": "other_browser"})
     user = register_oauth_identity(db, pending.provider, pending.subject, proof.email)
-    if user is not None and same_browser:
-        issue_session(db, request, response, user)
-        return {"signed_in": True}
-    db.commit()
-    return {"signed_in": False}
+    if user is None:
+        # Same answer as an old link: the address may belong to an account by now.
+        raise invalid_proof()
+    proof.used_at = func.clock_timestamp()
+    issue_session(db, request, response, user)
+    return {"signed_in": True}
 
 
 @router.post("/auth/email/signup", status_code=202)

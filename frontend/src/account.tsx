@@ -188,7 +188,7 @@ function SocialConfirmation() {
   const navigate = useNavigate();
   const { invalidate } = useCart();
   const [token] = useState(() => new URLSearchParams(location.hash.slice(1)).get("token"));
-  const [status, setStatus] = useState<"ready" | "working" | "failed" | "sign-in">("ready");
+  const [status, setStatus] = useState<"ready" | "working" | "failed" | "other-browser">("ready");
 
   useEffect(() => {
     window.history.replaceState(window.history.state, "", location.pathname);
@@ -196,27 +196,24 @@ function SocialConfirmation() {
 
   async function confirm(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!token || status === "working" || status === "sign-in") return;
+    if (!token || status === "working") return;
     setStatus("working");
     try {
-      const result = await api<{ signed_in: boolean }>("/auth/social/confirm", { token });
-      if (result.signed_in) {
-        invalidate();
-        navigate("/account", { replace: true });
-      } else {
-        setStatus("sign-in");
-      }
-    } catch {
-      setStatus("failed");
+      await api("/auth/social/confirm", { token });
+      invalidate();
+      navigate("/account", { replace: true });
+    } catch (error) {
+      setStatus(error === 409 ? "other-browser" : "failed");
     }
   }
 
   return <section className="account-panel" aria-labelledby="account-title">
     <h1 id="account-title">Confirm your email</h1>
-    {status === "sign-in" ? <p><Link to="/account/login">Sign in again with your provider or use your usual sign-in.</Link></p> : !token ? <p>Open the link in your email to continue.</p> :
+    {!token ? <p>Open the link in your email to continue.</p> :
       <form onSubmit={confirm}>
         <p>Confirm only if you started this sign-up.</p>
-        {status === "failed" && <p role="alert">Could not confirm this link.</p>}
+        {status === "failed" && <p role="alert">Could not confirm this link. <Link to="/account/login">Go to sign-in</Link></p>}
+        {status === "other-browser" && <p role="alert">Open this link in the browser where you started.</p>}
         <Button type="submit" disabled={status === "working"}>Confirm</Button>
       </form>}
   </section>;
