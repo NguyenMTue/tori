@@ -34,6 +34,7 @@ const chatCopy = {
     question: "Câu hỏi cho AI", ask: "Gửi câu hỏi", stop: "Dừng trả lời", waiting: "AI đang kiểm tra thông tin…",
     stopped: "Đã dừng câu trả lời.", complete: "AI đã trả lời.", empty: "Chưa có sản phẩm phù hợp với bộ lọc.",
     fallback: "AI chưa thể trả lời. Bạn có thể dùng bộ lọc xe hoặc hỏi nhân viên.",
+    tooMany: "Đang có nhiều người hỏi cùng lúc. Hãy đợi một phút rồi hỏi lại.",
     paused: "AI đã dừng trong cuộc trò chuyện này. Hãy quay lại trang hỗ trợ.",
     staff: "Trò chuyện với nhân viên", share: "Gửi kèm tóm tắt này cho nhân viên", asked: "Khách hỏi", replied: "AI đã trả lời",
     summary: "Yêu cầu nhân viên giúp qua trợ lý AI.", products: "Sản phẩm đã xem", comparison: "So sánh sản phẩm",
@@ -53,6 +54,7 @@ const chatCopy = {
     question: "Question for AI", ask: "Send question", stop: "Stop answer", waiting: "AI is checking the shop…",
     stopped: "Answer stopped.", complete: "AI replied.", empty: "No products match the current filter.",
     fallback: "AI could not answer. Try the bike filter or ask staff.",
+    tooMany: "Many people are asking right now. Wait one minute and ask again.",
     paused: "AI is paused for this conversation. Return to support.",
     staff: "Talk to staff", share: "Attach this summary for staff", asked: "Customer asked", replied: "AI replied",
     summary: "Customer requested help from staff via the AI assistant.", products: "Products viewed", comparison: "Product comparison",
@@ -169,7 +171,7 @@ function AssistantChat({ locale, threadId, product, questions, getFilters, manua
         clearResults();
         setNotice(code);
         setPhase("fallback");
-        announce(code === "bot_paused" ? copy.paused : copy.fallback);
+        announce(code === "bot_paused" ? copy.paused : code === "too_many" ? copy.tooMany : copy.fallback);
       }
     } finally {
       window.clearTimeout(deadline);
@@ -248,8 +250,8 @@ function AssistantChat({ locale, threadId, product, questions, getFilters, manua
       {rateStatus && <small role="status">{rateStatus}</small>}
     </div>}
     {phase === "stopped" && <p>{copy.stopped}</p>}
-    {notice && notice !== "handover" && <p>{notice === "bot_paused" ? copy.paused : copy.fallback}</p>}
-    {phase === "fallback" && !cards.length && notice !== "bot_paused" && <small>{copy.empty}</small>}
+    {notice && notice !== "handover" && <p>{notice === "bot_paused" ? copy.paused : notice === "too_many" ? copy.tooMany : copy.fallback}</p>}
+    {phase === "fallback" && !cards.length && notice !== "bot_paused" && notice !== "too_many" && <small>{copy.empty}</small>}
     {!!cards.length && <ul className="assistant-cards" aria-label={copy.products}>
       {cards.map((item) => <li key={item.slug}>
         <Poster name={item.name} locale={locale} path={item.poster_path ?? undefined} />

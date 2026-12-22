@@ -19,7 +19,7 @@ const eventNames = new Set(["status", "text", "cards", "proposal", "notice", "do
 export async function readAssistant(response: Response, show: (event: AssistantEvent) => void) {
   if (!response.ok) {
     if (response.status === 409 && (await response.json()).detail === "bot_paused") throw new Error("bot_paused");
-    throw new Error("assistant_unavailable");
+    throw new Error(response.status === 429 ? "too_many" : "assistant_unavailable");
   }
   if (!response.body || !response.headers.get("content-type")?.startsWith("text/event-stream")) {
     throw new Error("expected_event_stream");

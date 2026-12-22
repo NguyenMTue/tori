@@ -206,6 +206,17 @@ for (const ending of ["error event", "lost connection", "failure notice", "silen
   });
 }
 
+test("a busy minute asks the visitor to wait", async ({ page }) => {
+  await page.route("**/api/chat/stream", (route) => route.fulfill({ status: 429, json: { detail: "Too many questions" } }));
+  await page.goto("/assistant");
+  const question = page.getByRole("textbox", { name: "Câu hỏi cho AI" });
+  await question.fill("Tìm xe đi phố");
+  await question.press("Enter");
+  const panel = page.locator(".assistant-chat");
+  await expect(panel.locator("p:not(.sr-only)", { hasText: "Hãy đợi một phút" })).toBeVisible();
+  await expect(panel.getByText("AI chưa thể trả lời")).toHaveCount(0);
+});
+
 test("no-model chat falls back to the current bike filter", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("tori-locale", "en"));
   await page.goto("/assistant");

@@ -356,6 +356,17 @@ def test_proposal_needs_a_lookup_and_a_request(
     assert len(of(answer, "proposal")) == (error is None)
 
 
+def test_malformed_sku_from_the_model_does_not_break_the_stream(
+    shop: Data, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, sku, _ = shop
+    propose: Block = ("propose_cart_item", {"sku": [sku], "quantity": 1})
+    use_server(monkeypatch, Server([[propose], ["Vâng."]]))
+    answer = ask(client, "Thêm xe vào giỏ")
+    assert not of(answer, "proposal")
+    assert of(answer, "done")
+
+
 def test_follow_up_uses_earlier_turns_of_this_session_only(
     shop: Data, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -741,6 +752,7 @@ def test_new_guest_cookies_do_not_avoid_the_request_rate_limit(
     shop: Data, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     client, _, _ = shop
+    monkeypatch.setenv("TORI_CHAT_PER_MINUTE", "3")
     server = Server([["Xin chào."]])
     use_server(monkeypatch, server)
     body = {"message": "Chào shop", "locale": "vi"}
@@ -752,11 +764,11 @@ def test_new_guest_cookies_do_not_avoid_the_request_rate_limit(
 
     monkeypatch.setattr(auth, "datetime", SameMinute)
     codes = []
-    for _ in range(13):
+    for _ in range(4):
         client.cookies.clear()
         answer = client.post("/api/chat/stream", headers=headers, json=body)
         codes.append(answer.status_code)
-    assert codes == [200] * 12 + [429] and len(server.requests) == 12
+    assert codes == [200] * 3 + [429] and len(server.requests) == 3
 
 
 def test_two_requests_cannot_reserve_same_budget(

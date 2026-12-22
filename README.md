@@ -85,7 +85,7 @@ spend per shop day and month. There is no spending cap by default; an admin can
 set or remove a daily and a monthly cap, and switch the assistant off, at
 `/admin/assistant`. Each account or guest session gets 30 admitted turns a day,
 including timed-out and interrupted turns, and each network address can send 12
-questions a minute. Complete calls settle from reported input, cache and output
+questions a minute (`TORI_CHAT_PER_MINUTE`; raise it when a class shares one address). Complete calls settle from reported input, cache and output
 usage; interrupted calls without final usage are charged their reservation.
 Set a provider spending limit too if the same key is used outside Tori.
 

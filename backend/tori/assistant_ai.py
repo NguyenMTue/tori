@@ -197,7 +197,7 @@ def execute_tool(turn: Turn, name: str, arguments: object) -> ToolResult:
         if not asked_to_add(turn):
             return ToolResult({"error": "visitor_did_not_ask_to_add"})
         sku = arguments.get("sku") if isinstance(arguments, dict) else None
-        if sku not in turn.facts.skus:
+        if not isinstance(sku, str) or sku not in turn.facts.skus:
             return ToolResult({"error": "look_up_the_product_first"})
     try:
         with Session(database_engine()) as db, db.begin():

@@ -91,10 +91,12 @@ def rate_limit(
     db: Session, request: Request, *, assessment: bool = False, chat: bool = False
 ) -> None:
     client = request.client.host if request.client else "unknown"
+    limit = 12
     if assessment:
         client = f"assessment:{client}"
     elif chat:
         client = f"chat:{client}"
+        limit = int(os.environ.get("TORI_CHAT_PER_MINUTE", "12"))
     window = datetime.now(UTC).replace(second=0, microsecond=0)
     db.execute(delete(LoginLimit).where(LoginLimit.window_start < window))
     query = insert(LoginLimit).values(client=client, window_start=window, attempts=1)
@@ -110,7 +112,7 @@ def rate_limit(
         ).returning(LoginLimit.attempts)
     )
     db.commit()
-    if attempts is None or attempts > 12:
+    if attempts is None or attempts > limit:
         message = (
             "Too many assessment requests"
             if assessment
