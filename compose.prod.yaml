@@ -119,6 +119,7 @@ services:
       context: ./frontend
       args:
         VITE_STRIPE_PUBLISHABLE_KEY: ${VITE_STRIPE_PUBLISHABLE_KEY:-}
+        TORI_SITE: ${TORI_SITE:?Set TORI_SITE}
     mem_limit: 256m
     environment:
       TORI_SITE: ${TORI_SITE:?Set TORI_SITE}
