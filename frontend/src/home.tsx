@@ -430,7 +430,7 @@ function ShopNumbers({ locale, catalogue }: { locale: Locale; catalogue?: Catalo
   if (!numbers.length) return null;
   return <section className="home-numbers" aria-labelledby="numbers-heading">
     <h2 id="numbers-heading">{vi ? "Trong cửa hàng." : "In the shop."}</h2>
-    <ul className="counts">{numbers.map(([value, name]) => <li key={name}><strong className="num"><CountUp to={value} /></strong> <span>{name}</span></li>)}</ul>
+    <ul className="counts">{numbers.map(([value, name]) => <li key={name}><strong><CountUp to={value} /></strong> <span>{name}</span></li>)}</ul>
     {!!brands.length && <NameLoop names={brands} label={vi ? "Thương hiệu đang bán" : "Brands we sell"}
       pause={vi ? "Dừng chạy chữ" : "Pause the names"} play={vi ? "Cho chữ chạy" : "Play the names"} />}
   </section>;

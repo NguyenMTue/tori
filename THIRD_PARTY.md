@@ -80,8 +80,8 @@ from (`source_url`). All of them belong to the brands and are not covered by the
 Each is one file of our own, cut down or rewritten from the source named; none was installed
 as a package.
 
-- `frontend/src/file-drop.tsx`: the drop zone of Dice UI `file-upload`,
-  https://github.com/sadmann7/diceui. MIT License, Copyright (c) 2024 Sadman Sakib.
+- `frontend/src/file-drop.tsx` and the upload rows in `staff-product-photos.tsx`: the drop zone
+  and progress bar of Dice UI `file-upload`, https://github.com/sadmann7/diceui. MIT License, Copyright (c) 2024 Sadman Sakib.
 - `frontend/src/count-up.tsx` (after `CountUp`) and `frontend/src/name-loop.tsx` (after
   `LogoLoop`): React Bits, https://github.com/DavidHDev/react-bits. MIT + Commons Clause
   License Condition v1.0, Copyright (c) 2026 David Haz. They are part of the shop and are not
@@ -106,3 +106,23 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
 COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR
 THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+## Brand logos on the home page
+
+The marks belong to their owners and are shown only to say which brands the shop sells. Files in
+`frontend/public/brands/` were stripped of metadata, scripts and links; the home page draws them in one
+colour. All fetched 2026-12-22.
+
+- Brompton, `brompton.svg`: https://www.brompton.com/icons/brompton-logo-original.svg
+- CamelBak, `camelbak.png`: https://commons.wikimedia.org/wiki/File:Logo_of_CamelBak_Products,_LLC.png
+- Canyon, `canyon.svg`: https://commons.wikimedia.org/wiki/File:CanyonBicycles.svg (same mark as canyon.com)
+- Fizik, `fizik.svg`: https://www.fizik.com/ (header)
+- Giant, `giant.svg`: https://www.giant-bicycles.com/us (header)
+- Liv, `liv.svg`: https://www.liv-cycling.com/us (header)
+- Maxxis, `maxxis.svg`: https://www.maxxis.com/us/wp-content/themes/maxxis/assets/images/logo.svg
+- Shimano, `shimano.svg`: https://commons.wikimedia.org/wiki/File:Shimano.svg
+- Specialized, `specialized.svg`: https://www.specialized.com/us/en (header)
+- SRAM, `sram.svg`: https://www.sram.com/en/sram (header)
+- Topeak, `topeak.svg`: https://www.topeak.com/assets/front/images/common/site-logo-v2019-light.svg
+- Trek, `trek.svg`: https://www.trekbikes.com/us/en_US/ (header)
+- Wahoo, `wahoo.png`: https://www.wahoofitness.com/media/logo/default/wahoo-fitness-logo-header.png
