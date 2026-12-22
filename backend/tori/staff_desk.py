@@ -4,12 +4,14 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select, union_all
+from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
 from tori.db import Database
 from tori.fulfilment import (
     BookingView,
+    CashRefundView,
     ShipmentView,
     TransferView,
     require_store,
@@ -22,21 +24,47 @@ from tori.models import (
     Order,
     OrderLine,
     OrderUnit,
+    Payment,
     PickupSlot,
+    Refund,
     ReturnClaim,
     Shipment,
     Transfer,
     WorkshopDay,
 )
+from tori.orders import CashPaymentView, cash_view
 from tori.rates import local_time
 from tori.workshop import capacity_states
 
 router = APIRouter(prefix="/admin")
 
 
+payment_reviews = union_all(
+    select(
+        Payment.order_id.label("order_id"), Payment.review_reason.label("reason")
+    ).where(Payment.review_reason.is_not(None)),
+    select(Refund.order_id, func.coalesce(Refund.review_reason, Refund.status)).where(
+        Refund.status.in_(("blocked", "needs_review"))
+    ),
+).subquery()
+
+
+def review_reasons(db: Session, order_ids: list[UUID]) -> dict[UUID, list[str]]:
+    reasons: dict[UUID, list[str]] = {order_id: [] for order_id in order_ids}
+    for order_id, reason in db.execute(
+        select(payment_reviews)
+        .where(payment_reviews.c.order_id.in_(order_ids))
+        .distinct()
+        .order_by(payment_reviews.c.reason)
+    ):
+        reasons[order_id].append(reason)
+    return reasons
+
+
 class DeskOrderSummary(BaseModel):
     id: UUID
     state: str
+    payment_reviews: list[str]
 
 
 class DeskUnit(BaseModel):
@@ -71,6 +99,9 @@ class DeskReturn(BaseModel):
 
 class DeskOrder(DeskOrderSummary):
     operator_store_id: int | None
+    cash: CashPaymentView | None
+    cash_deadline: datetime | None
+    cash_refunds: list[CashRefundView]
     shipments: list[ShipmentView]
     transfers: list[TransferView]
     units: list[DeskUnit]
@@ -121,13 +152,21 @@ def orders(
         query = select(Order.id, Order.state)
         if actor.store_id is not None:
             query = query.where(order_scope(actor.store_id))
-        return [
-            DeskOrderSummary(id=order_id, state=state)
-            for order_id, state in db.execute(
-                query.order_by(Order.deadline.desc(), Order.id)
-                .offset(offset)
-                .limit(limit)
+        rows = db.execute(
+            query.order_by(
+                Order.id.in_(select(payment_reviews.c.order_id)).desc(),
+                Order.deadline.desc(),
+                Order.id,
             )
+            .offset(offset)
+            .limit(limit)
+        ).all()
+        reasons = review_reasons(db, [order_id for order_id, _ in rows])
+        return [
+            DeskOrderSummary(
+                id=order_id, state=state, payment_reviews=reasons[order_id]
+            )
+            for order_id, state in rows
         ]
 
 
@@ -176,10 +215,24 @@ def order_detail(
                 )
             )
         appointment = db.execute(pickup).one_or_none()
+        cash = cash_view(db.get(Payment, order.id))
         return DeskOrder(
             id=order.id,
             state=order.state,
+            payment_reviews=review_reasons(db, [order.id])[order.id],
             operator_store_id=store_id,
+            cash=cash,
+            cash_deadline=order.deadline if cash is not None else None,
+            cash_refunds=[
+                CashRefundView.model_validate(refund)
+                for refund in db.scalars(
+                    select(Refund)
+                    .where(Refund.order_id == order.id)
+                    .order_by(Refund.id)
+                )
+            ]
+            if cash is not None and actor.role == "admin"
+            else [],
             shipments=[
                 ShipmentView.model_validate(row)
                 for row in db.scalars(shipments.order_by(Shipment.id))

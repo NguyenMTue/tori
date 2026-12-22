@@ -1,0 +1,528 @@
+import json
+import os
+from collections import deque
+from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
+from email.utils import format_datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Event, Thread
+from time import sleep
+from typing import Any, Literal
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import Engine, delete, func, select, update
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.orm import Session
+
+from tori.account_mail import (
+    MailMessage,
+    MailtrapSandbox,
+    deliver_mail,
+    main,
+    max_mail_attempts,
+    parse_retry_after,
+    queue_proof,
+    run_mail_worker,
+    throttled_mail_lifetime,
+)
+from tori.db import engine_for
+from tori.models import Checkout, GuestSession, MailProof, Order, OutboxJob, Quote
+
+type SandboxReply = (
+    int
+    | tuple[int, str]
+    | None
+    | Literal["slow_headers", "truncated_success", "truncated_error"]
+)
+type Sandbox = tuple[
+    MailtrapSandbox, deque[SandboxReply], list[tuple[str, str | None, Any]]
+]
+
+
+@pytest.fixture
+def sandbox() -> Iterator[Sandbox]:
+    statuses: deque[SandboxReply] = deque()
+    requests: list[tuple[str, str | None, Any]] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            requests.append((self.path, self.headers.get("Authorization"), data))
+            status = statuses.popleft() if statuses else 200
+            if status == "slow_headers":
+                try:
+                    self.wfile.write(b"HTTP/1.0 200 OK\r\n")
+                    for _ in range(8):
+                        sleep(0.1)
+                        self.wfile.write(b"X-Test: slow\r\n")
+                    self.wfile.write(b"Content-Length: 0\r\n\r\n")
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+            elif status in ("truncated_success", "truncated_error"):
+                self.send_response(200 if status == "truncated_success" else 422)
+                self.send_header("Content-Length", "100")
+                self.end_headers()
+                self.wfile.write(b"{")
+            elif isinstance(status, tuple):
+                self.send_response(status[0])
+                self.send_header("Retry-After", status[1])
+                self.end_headers()
+            elif isinstance(status, int):
+                self.send_response(status)
+                self.end_headers()
+
+        def log_message(self, format: str, *args: Any) -> None:
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        thread = Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            yield (
+                MailtrapSandbox(
+                    "test-token", "123", f"http://127.0.0.1:{server.server_port}"
+                ),
+                statuses,
+                requests,
+            )
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+@pytest.fixture
+def queued_mail() -> Iterator[tuple[Engine, str, str]]:
+    if "TORI_TEST_DATABASE_URL" not in os.environ:
+        pytest.skip("Set TORI_TEST_DATABASE_URL to a migrated disposable database")
+    engine = engine_for(os.environ["TORI_TEST_DATABASE_URL"])
+    recipient = f"{uuid4().hex}@example.test"
+    with Session(engine) as db, db.begin():
+        queue_proof(db, "verify", recipient)
+        proof_id = db.scalar(select(MailProof.id).where(MailProof.email == recipient))
+        key = f"send_mail_proof:{proof_id}"
+        db.execute(
+            update(OutboxJob)
+            .where(OutboxJob.operation_key == key)
+            .values(next_run_at=func.clock_timestamp() - timedelta(days=1))
+        )
+    try:
+        yield engine, key, recipient
+    finally:
+        with Session(engine) as db, db.begin():
+            db.execute(delete(OutboxJob).where(OutboxJob.operation_key == key))
+            db.execute(delete(MailProof).where(MailProof.id == proof_id))
+
+
+def job_state(engine: Engine, key: str) -> tuple[str, int]:
+    with Session(engine) as db:
+        job = db.get(OutboxJob, key)
+        assert job is not None
+        assert job.lease_until is None
+        return job.status, job.lease_generation
+
+
+def make_due(engine: Engine, key: str) -> None:
+    with Session(engine) as db, db.begin():
+        db.execute(
+            update(OutboxJob)
+            .where(OutboxJob.operation_key == key)
+            .values(next_run_at=func.clock_timestamp() - timedelta(days=1))
+        )
+
+
+def retry_wait(engine: Engine, key: str) -> float:
+    with Session(engine) as db:
+        job = db.get(OutboxJob, key)
+        assert job is not None
+        now: datetime = db.scalars(select(func.clock_timestamp())).one()
+        return (job.next_run_at - now).total_seconds()
+
+
+@pytest.fixture
+def queued_order_mail(
+    queued_mail: tuple[Engine, str, str],
+) -> Iterator[tuple[Engine, str]]:
+    engine, _, recipient = queued_mail
+    ids = [uuid4() for _ in range(4)]
+    guest_id, checkout_id, quote_id, order_id = ids
+    later = datetime.now(UTC) + timedelta(days=1)
+    key = f"confirm_order:{checkout_id}"
+    rows = [
+        GuestSession(id=guest_id, token_hash=guest_id.bytes, expires_at=later),
+        Checkout(id=checkout_id, guest_id=guest_id),
+        Quote(
+            id=quote_id,
+            checkout_id=checkout_id,
+            cart_revision=1,
+            expires_at=later,
+            snapshot={},
+        ),
+        Order(
+            id=order_id,
+            checkout_id=checkout_id,
+            quote_id=quote_id,
+            principal=guest_id,
+            request_key="mail",
+            request_digest="mail",
+            state="kept",
+            deadline=later,
+            currency="VND",
+            total_minor=0,
+            snapshot={"contact": {"email": recipient}},
+        ),
+        OutboxJob(operation_key=key, kind="confirm_order", order_id=order_id),
+    ]
+    with Session(engine) as db, db.begin():
+        for row in rows:
+            db.add(row)
+            db.flush()
+    make_due(engine, key)
+    try:
+        yield engine, key
+    finally:
+        with Session(engine) as db, db.begin():
+            db.execute(delete(OutboxJob).where(OutboxJob.operation_key == key))
+            db.execute(delete(Order).where(Order.id == order_id))
+            db.execute(delete(Quote).where(Quote.id == quote_id))
+            db.execute(delete(Checkout).where(Checkout.id == checkout_id))
+            db.execute(delete(GuestSession).where(GuestSession.id == guest_id))
+
+
+def test_mailtrap_sends_once(
+    queued_mail: tuple[Engine, str, str],
+    sandbox: Sandbox,
+) -> None:
+    engine, key, recipient = queued_mail
+    adapter, _, requests = sandbox
+    assert deliver_mail(engine, adapter)
+    assert not deliver_mail(engine, adapter)
+    assert job_state(engine, key) == ("done", 1)
+    [(path, authorization, data)] = requests
+    assert path == "/api/send/123"
+    assert authorization == "Bearer test-token"
+    assert data["to"] == [{"email": recipient}]
+    assert "/account/verify#token=" in data["text"]
+
+
+@pytest.mark.parametrize(
+    "reply, status", [("truncated_success", "done"), ("truncated_error", "failed")]
+)
+def test_mailtrap_classifies_headers_without_reading_body(
+    queued_mail: tuple[Engine, str, str],
+    sandbox: Sandbox,
+    reply: SandboxReply,
+    status: str,
+) -> None:
+    engine, key, _ = queued_mail
+    adapter, statuses, requests = sandbox
+    statuses.append(reply)
+    assert deliver_mail(engine, adapter)
+    assert job_state(engine, key) == (status, 1)
+    assert not deliver_mail(engine, adapter)
+    assert len(requests) == 1
+
+
+def test_mailtrap_times_out_despite_slow_progress(
+    queued_mail: tuple[Engine, str, str],
+    sandbox: Sandbox,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    engine, key, _ = queued_mail
+    adapter, statuses, requests = sandbox
+    monkeypatch.setattr("tori.account_mail.mail_send_deadline", 0.4, raising=False)
+    statuses.append("slow_headers")
+    assert deliver_mail(engine, adapter)
+    assert job_state(engine, key) == ("pending", 1)
+    assert len(requests) == 1
+
+
+@pytest.mark.parametrize("temporary_status", [None, 429, 503])
+def test_mailtrap_transient_retry(
+    queued_mail: tuple[Engine, str, str],
+    sandbox: Sandbox,
+    temporary_status: int | None,
+) -> None:
+    engine, key, _ = queued_mail
+    adapter, statuses, requests = sandbox
+    statuses.append(temporary_status)
+    assert deliver_mail(engine, adapter)
+    assert job_state(engine, key) == ("pending", 1)
+    assert not deliver_mail(engine, adapter)
+    make_due(engine, key)
+    assert deliver_mail(engine, adapter)
+    assert job_state(engine, key) == ("done", 2)
+    assert len(requests) == 2
+
+
+@pytest.mark.parametrize("status, attempts", [(422, 1), (503, max_mail_attempts)])
+def test_mailtrap_failure_is_terminal(
+    queued_mail: tuple[Engine, str, str],
+    sandbox: Sandbox,
+    status: int,
+    attempts: int,
+) -> None:
+    engine, key, _ = queued_mail
+    adapter, statuses, requests = sandbox
+    statuses.extend([status] * attempts)
+    for _ in range(attempts):
+        make_due(engine, key)
+        assert deliver_mail(engine, adapter)
+    assert job_state(engine, key) == ("failed", attempts)
+    make_due(engine, key)
+    assert not deliver_mail(engine, adapter)
+    assert len(requests) == attempts
+
+
+def test_throttling_does_not_use_up_attempts(
+    queued_mail: tuple[Engine, str, str],
+    sandbox: Sandbox,
+) -> None:
+    engine, key, _ = queued_mail
+    adapter, statuses, requests = sandbox
+    waits = []
+    for _ in range(max_mail_attempts + 2):
+        statuses.append(429)
+        assert deliver_mail(engine, adapter)
+        assert job_state(engine, key)[0] == "pending"
+        waits.append(retry_wait(engine, key))
+        make_due(engine, key)
+    assert waits == pytest.approx([15, 30, 60, 120, 240, 300, 300], abs=5)
+    # The real attempts are all still there, with their own backoff.
+    statuses.extend([503] * max_mail_attempts)
+    for expected in (15, 30, 60, 120):
+        assert deliver_mail(engine, adapter)
+        assert job_state(engine, key)[0] == "pending"
+        assert retry_wait(engine, key) == pytest.approx(expected, abs=5)
+        make_due(engine, key)
+    assert deliver_mail(engine, adapter)
+    assert job_state(engine, key) == ("failed", 2 * max_mail_attempts + 2)
+    assert len(requests) == 2 * max_mail_attempts + 2
+
+
+def test_throttling_honours_retry_after(
+    queued_mail: tuple[Engine, str, str],
+    sandbox: Sandbox,
+) -> None:
+    engine, key, _ = queued_mail
+    adapter, statuses, _ = sandbox
+    statuses.append((429, "400"))
+    assert deliver_mail(engine, adapter)
+    assert job_state(engine, key)[0] == "pending"
+    assert retry_wait(engine, key) == pytest.approx(400, abs=5)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [None, "", "0", "-5", "3601", "9" * 30, "9" * 5000, "soon", "\u00b2", "1.5"],
+)
+def test_unbelievable_retry_after_is_ignored(value: str | None) -> None:
+    assert parse_retry_after(value) is None
+
+
+def test_retry_after_accepts_a_date() -> None:
+    moment = datetime.now(UTC) + timedelta(seconds=90)
+    delay = parse_retry_after(format_datetime(moment, usegmt=True))
+    assert delay is not None and delay.total_seconds() == pytest.approx(90, abs=5)
+    past = format_datetime(moment - timedelta(hours=1), usegmt=True)
+    assert parse_retry_after(past) is None
+
+
+def test_throttling_stops_when_the_proof_expires(
+    queued_mail: tuple[Engine, str, str],
+    sandbox: Sandbox,
+) -> None:
+    engine, key, recipient = queued_mail
+    adapter, statuses, requests = sandbox
+    with Session(engine) as db, db.begin():
+        db.execute(
+            update(MailProof)
+            .where(MailProof.email == recipient)
+            .values(expires_at=func.clock_timestamp() + timedelta(seconds=30))
+        )
+    statuses.extend([429, (429, "60")])
+    assert deliver_mail(engine, adapter)
+    assert job_state(engine, key) == ("pending", 1)
+    make_due(engine, key)
+    assert deliver_mail(engine, adapter)
+    assert job_state(engine, key) == ("failed", 2)
+    make_due(engine, key)
+    assert not deliver_mail(engine, adapter)
+    assert len(requests) == 2
+
+
+def test_throttled_order_mail_has_a_bounded_lifetime(
+    queued_order_mail: tuple[Engine, str],
+    queued_mail: tuple[Engine, str, str],
+    sandbox: Sandbox,
+) -> None:
+    engine, key = queued_order_mail
+    adapter, statuses, requests = sandbox
+    with Session(engine) as db, db.begin():
+        db.execute(delete(OutboxJob).where(OutboxJob.operation_key == queued_mail[1]))
+    for _ in range(max_mail_attempts + 1):
+        statuses.append(429)
+        assert deliver_mail(engine, adapter)
+        assert job_state(engine, key)[0] == "pending"
+        make_due(engine, key)
+    with Session(engine) as db, db.begin():
+        job = db.get(OutboxJob, key)
+        assert job is not None
+        since = datetime.fromisoformat(job.payload["throttled_since"])
+        assert abs(datetime.now(UTC) - since) < timedelta(minutes=1)
+        job.payload = {
+            **job.payload,
+            "throttled_since": (since - throttled_mail_lifetime).isoformat(),
+        }
+    statuses.append(429)
+    assert deliver_mail(engine, adapter)
+    assert job_state(engine, key)[0] == "failed"
+    assert len(requests) == max_mail_attempts + 2
+
+
+@pytest.mark.parametrize("generation", [1, max_mail_attempts])
+def test_mailtrap_reclaims_expired_lease(
+    queued_mail: tuple[Engine, str, str],
+    sandbox: Sandbox,
+    generation: int,
+) -> None:
+    engine, key, _ = queued_mail
+    adapter, _, requests = sandbox
+    with Session(engine) as db, db.begin():
+        job = db.get(OutboxJob, key)
+        assert job is not None
+        job.status = "leased"
+        job.lease_generation = generation
+        db.execute(
+            update(OutboxJob)
+            .where(OutboxJob.operation_key == key)
+            .values(lease_until=func.clock_timestamp() + timedelta(minutes=1))
+        )
+    assert not deliver_mail(engine, adapter)
+    with Session(engine) as db, db.begin():
+        db.execute(
+            update(OutboxJob)
+            .where(OutboxJob.operation_key == key)
+            .values(lease_until=func.clock_timestamp() - timedelta(seconds=1))
+        )
+    assert deliver_mail(engine, adapter)
+    if generation == max_mail_attempts:
+        assert job_state(engine, key) == ("failed", generation)
+        assert not requests
+    else:
+        assert job_state(engine, key) == ("done", generation + 1)
+        assert len(requests) == 1
+
+
+def test_mail_message_repr_excludes_proof_link() -> None:
+    message = MailMessage(
+        "buyer@example.test", "verify", "https://example.test/#token=secret"
+    )
+    assert message.link not in repr(message)
+
+
+def test_mailtrap_missing_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("MAILTRAP_API_TOKEN", raising=False)
+    monkeypatch.delenv("MAILTRAP_SANDBOX_ID", raising=False)
+    with pytest.raises(ValueError, match="MAILTRAP_API_TOKEN and MAILTRAP_SANDBOX_ID"):
+        MailtrapSandbox.from_env()
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_refused_key_stops_the_worker_and_keeps_the_mail(
+    queued_mail: tuple[Engine, str, str],
+    sandbox: Sandbox,
+    monkeypatch: pytest.MonkeyPatch,
+    status: int,
+) -> None:
+    engine, key, recipient = queued_mail
+    adapter, statuses, requests = sandbox
+    monkeypatch.setattr(MailtrapSandbox, "from_env", lambda: adapter)
+    monkeypatch.setattr("tori.db.database_engine", lambda: engine)
+    monkeypatch.setattr("tori.account_mail.signal.signal", lambda *_: None)
+
+    class Stop(Event):
+        def wait(self, timeout: float | None = None) -> bool:
+            raise AssertionError("The worker went on without its key")
+
+    monkeypatch.setattr("tori.account_mail.Event", Stop)
+    # More restarts than attempts: a wrong key must never use up the mail.
+    for restart in range(1, max_mail_attempts + 2):
+        statuses.append(status)
+        with pytest.raises(SystemExit) as stopped:
+            main()
+        text = str(stopped.value.code)
+        assert str(status) in text and "MAILTRAP_API_TOKEN" in text
+        assert adapter.api_token not in text and recipient not in text
+        assert job_state(engine, key) == ("pending", restart)
+        assert len(requests) == restart
+    assert deliver_mail(engine, adapter)
+    assert job_state(engine, key)[0] == "done"
+
+
+def test_mail_worker_waits_out_database_errors(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    engine = engine_for("postgresql+psycopg://unused/unused")
+    outcomes: deque[Exception | bool] = deque(
+        [OperationalError("SELECT 'buyer@example.test'", {}, Exception()), True, False]
+    )
+    waits: list[float | None] = []
+
+    class Stop(Event):
+        def wait(self, timeout: float | None = None) -> bool:
+            waits.append(timeout)
+            if not outcomes:
+                self.set()
+            return self.is_set()
+
+    def deliver(*_: object) -> bool:
+        outcome = outcomes.popleft()
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    monkeypatch.setattr("tori.account_mail.deliver_mail", deliver)
+    run_mail_worker(engine, MailtrapSandbox("test-token", "123"), Stop())
+    assert waits == [5, 1]
+    assert "OperationalError" in caplog.text
+    assert "buyer@example.test" not in caplog.text
+
+
+def test_database_error_after_sending_keeps_the_lease(
+    queued_mail: tuple[Engine, str, str],
+    sandbox: Sandbox,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    engine, key, _ = queued_mail
+    adapter, _, requests = sandbox
+
+    def lost(*_: object) -> None:
+        raise OperationalError("UPDATE", {}, Exception())
+
+    with monkeypatch.context() as patch:
+        patch.setattr("tori.account_mail.record_send", lost)
+        with pytest.raises(OperationalError):
+            deliver_mail(engine, adapter)
+    with Session(engine) as db:
+        job = db.get(OutboxJob, key)
+        assert job is not None and job.status == "leased"
+        assert job.lease_until is not None
+    assert not deliver_mail(engine, adapter)
+    assert len(requests) == 1
+
+
+def test_mail_worker_stops_when_requested(monkeypatch: pytest.MonkeyPatch) -> None:
+    engine = engine_for("postgresql+psycopg://unused/unused")
+    adapter = MailtrapSandbox("test-token", "123")
+    stop = Event()
+
+    def deliver(passed_engine: Engine, passed_adapter: MailtrapSandbox) -> bool:
+        assert (passed_engine, passed_adapter) == (engine, adapter)
+        assert not stop.is_set()
+        stop.set()
+        return False
+
+    monkeypatch.setattr("tori.account_mail.deliver_mail", deliver)
+    run_mail_worker(engine, adapter, stop)
+    assert stop.is_set()

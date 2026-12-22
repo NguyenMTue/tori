@@ -8,6 +8,7 @@ import { Input } from "./components/ui/input";
 import { NativeSelect, NativeSelectOption } from "./components/ui/native-select";
 import { cataloguePhotos, CataloguePhotoNotice, Poster, Viewer } from "./media";
 import { gearEntries } from "./shop-menu";
+import { ProductQuestions } from "./assistant";
 import { AddToCart } from "./cart";
 import { RateCredit } from "./rate-credit";
 
@@ -153,5 +154,6 @@ export function GearPage({ locale, currency }: Display) {
         </> : <p role="status">{text.noVariants}</p>}
       </div>
     </article>
+    <ProductQuestions key={`${locale}:${product.slug}`} locale={locale} slug={product.slug} name={product.name} />
   </>;
 }

@@ -2,22 +2,69 @@
 set -euo pipefail
 umask 077
 
-if [[ $# != 2 || ! $2 =~ ^[a-z_][a-z0-9_]{0,62}$ ]]; then
-    echo 'Usage: ./restore.sh BACKUP_FILE NEW_DATABASE (a lowercase PostgreSQL identifier)' >&2
+if [[ $# != 2 || ! ( $2 == --live || $2 =~ ^[a-z_][a-z0-9_]{0,62}$ ) ]]; then
+    echo 'Usage: ./restore.sh BACKUP_FILE NEW_DATABASE   rehearse into a new database' >&2
+    echo '       ./restore.sh BACKUP_FILE --live         replace the live data and photos' >&2
     exit 2
 fi
-dump=$(realpath -- "$1")
-test -s "$dump"
+backup=$(realpath -- "$1")
 cd -- "$(dirname -- "$0")"
 export COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME:-tori-prod}
 state=${TORI_DEPLOY_DIR:-.tori-deploy}
-mkdir -p -- "$state"
+mkdir -p -- "$state/backups"
 exec 9>"$state/deploy.lock"
 flock -n 9 || { echo 'Another deployment or restore is running.' >&2; exit 1; }
+exec 8>"$state/backups/.lock"
+flock 8
 
-docker compose --env-file "${TORI_ENV_FILE:-.env.prod}" -f compose.prod.yaml exec -T postgres sh -ec '
+release=
+file=compose.prod.yaml
+if [[ $2 == --live ]]; then
+    test -f "$state/active" || { echo 'Deploy a release first.' >&2; exit 1; }
+    read -r release < "$state/active"
+    file=$state/releases/$release/compose.prod.yaml
+fi
+compose() {
+    TORI_RELEASE=$release docker compose --env-file "${TORI_ENV_FILE:-.env.prod}" -f "$file" "$@"
+}
+stamp=$(date -u +%Y%m%d%H%M%S)
+database=$2
+if [[ $2 == --live ]]; then database=restore_$stamp; fi
+
+unpacked=$(mktemp -d -- "$state/.restore.XXXXXX")
+stopped=()
+cleanup() {
+    local status=$?
+    if (( ${#stopped[@]} )); then
+        compose start "${stopped[@]}" || echo 'Could not start the site again; check service logs.' >&2
+    fi
+    rm -rf -- "$unpacked"
+    exit "$status"
+}
+trap cleanup EXIT
+tar -C "$unpacked" -xf "$backup" database.dump photos.tar
+
+compose exec -T postgres sh -ec '
     export PGPASSWORD="$POSTGRES_PASSWORD" PGHOST=127.0.0.1 PGUSER="$POSTGRES_USER"
     createdb --template=template0 -- "$1"
     pg_restore --single-transaction --exit-on-error --dbname="$1"
-' sh "$2" < "$dump"
-echo "Restored into $2; the live database was not changed."
+' sh "$database" < "$unpacked/database.dump"
+if [[ $2 != --live ]]; then
+    echo "Restored into $2; the live database and the photos were not changed."
+    exit 0
+fi
+
+# The backup can be older than the running code.
+compose run --rm --no-deps --pull never api sh -ec 'DATABASE_URL=${DATABASE_URL%/*}/$1 alembic upgrade head' sh "$database"
+compose run --rm -T photos --skip-old-files -xf - < "$unpacked/photos.tar"
+mapfile -t stopped < <(compose ps --services --status running | grep -vx -e postgres -e web)
+if (( ${#stopped[@]} )); then compose stop "${stopped[@]}"; fi
+# One transaction: the site has the old database or the restored one, never neither.
+compose exec -T postgres sh -ec '
+    PGPASSWORD="$POSTGRES_PASSWORD" psql -h 127.0.0.1 -U "$POSTGRES_USER" -d postgres -qX \
+        --single-transaction -v ON_ERROR_STOP=1 -v live="$POSTGRES_DB" -v old="$1" -v new="$2"
+' sh "before_$database" "$database" <<'SQL'
+ALTER DATABASE :"live" RENAME TO :"old";
+ALTER DATABASE :"new" RENAME TO :"live";
+SQL
+echo "Restored. The replaced database is kept as before_$database."

@@ -1,7 +1,7 @@
 import { Menu } from "@base-ui/react/menu";
-import { StrictMode, useCallback, useEffect, useState } from "react";
+import { StrictMode, useCallback, useEffect, useLayoutEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { BrowserRouter, Link, Route, Routes, useMatch, useParams, useSearchParams } from "react-router";
+import { BrowserRouter, Link, NavLink, Route, Routes, useLocation, useMatch, useNavigationType, useParams, useSearchParams } from "react-router";
 
 import { formatPrice, getBike, getBikes } from "./api";
 import type { BikeCard, BikeDetail, Currency, Locale } from "./api";
@@ -10,11 +10,11 @@ import { cataloguePhotos, CataloguePhotoNotice, Poster } from "./media";
 import { FitFinder } from "./fit";
 import { Admin } from "./admin";
 import { Account } from "./account";
-import { Assistant } from "./assistant";
+import { Assistant, ProductQuestions } from "./assistant";
 import { Support } from "./support";
 import { ProductReviews } from "./reviews";
 import { Bikes, PartViewer } from "./handover";
-import { BirdControls } from "./bird-controls";
+import { ChatButton } from "./bird-controls";
 import { BrandLink } from "./bird-mark";
 import { SiteFooter } from "./site-footer";
 import { JournalArticle } from "./journal-article";
@@ -30,6 +30,7 @@ import { Stores } from "./stores";
 import { Launch } from "./launch";
 import { useTheme } from "./use-theme";
 import { RideBench } from "./ride-bench";
+import { Home } from "./home";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
 import { NativeSelect, NativeSelectOption } from "./components/ui/native-select";
@@ -206,6 +207,7 @@ function BikePage({ locale, currency }: Display) {
         <FitPrompt locale={locale}>{vi ? "Bạn cần giúp chọn cỡ xe?" : "Need help choosing a size?"}</FitPrompt>
       </div>
     </article>
+    <ProductQuestions key={`${locale}:${bike.slug}`} locale={locale} slug={bike.slug} name={bike.name} />
     <ProductReviews key={slug} slug={slug} locale={locale} />
   </>;
 }
@@ -304,6 +306,14 @@ function App() {
   const { dark, setDark } = useTheme(!!admin);
   const currency = locale === "vi" ? "VND" : "USD";
   const copy = messages[locale];
+  const [menuOpen, setMenuOpen] = useState(false);
+  const { pathname } = useLocation();
+  const navigation = useNavigationType();
+
+  // A link opens the next page at its top; Back and Forward keep the browser's own position.
+  useLayoutEffect(() => {
+    if (navigation !== "POP") window.scrollTo({ top: 0, behavior: "instant" });
+  }, [pathname, navigation]);
 
   useEffect(() => {
     document.documentElement.lang = locale;
@@ -313,11 +323,13 @@ function App() {
 
   return (
     <>
+      <a className="skip-link" href="#main">{locale === "vi" ? "Tới nội dung" : "Skip to content"}</a>
       <header className="site-header">
-        <div className="shop-navigation"><BrandLink to="/" /><ShopMenu locale={locale} /></div>
+        <BrandLink to="/" />
+        <ShopMenu locale={locale} />
         <div className="settings">
-          <label>
-            <span className="settings-label">{copy.language}</span>
+          <label className="language">
+            <span aria-hidden="true">{locale.toUpperCase()}</span>
             <NativeSelect aria-label={copy.language} value={locale} onChange={(event) => setLocale(event.target.value === "en" ? "en" : "vi")}>
               <NativeSelectOption value="vi">Tiếng Việt · VND</NativeSelectOption>
               <NativeSelectOption value="en">English · USD</NativeSelectOption>
@@ -325,17 +337,22 @@ function App() {
           </label>
           <label className="theme">
             <Switch aria-label={copy.dark} checked={dark} onCheckedChange={setDark} />
-            {copy.dark}
+            <span className="sr-only">{copy.dark}</span>
           </label>
-          <BirdControls locale={locale} />
+          <ChatButton locale={locale} />
+          <NavLink to="/account">{locale === "vi" ? "Tài khoản" : "Account"}</NavLink>
           <CartTray locale={locale} currency={currency} />
           <div className="phone-menu">
-            <Menu.Root>
-              <Menu.Trigger aria-label={locale === "vi" ? "Mở menu" : "Open menu"}>☰</Menu.Trigger>
+            <Menu.Root open={menuOpen} onOpenChange={setMenuOpen}>
+              <Menu.Trigger aria-label={locale === "vi" ? "Mở menu" : "Open menu"}>
+                <svg viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" aria-hidden="true"><path d="M3 8h18M3 16h18" /></svg>
+              </Menu.Trigger>
               <Menu.Portal>
-                <Menu.Positioner sideOffset={8} align="end">
+                <Menu.Positioner className="phone-menu-place">
                   <Menu.Popup className="phone-menu-popup">
                     {entries.map(([path, name]) => <Menu.LinkItem key={path} closeOnClick render={<Link to={"/" + path} />}>{name[locale]}</Menu.LinkItem>)}
+                    {/* Keyboard and screen-reader users close the menu with Escape. */}
+                    <button type="button" tabIndex={-1} onClick={() => setMenuOpen(false)}>{locale === "vi" ? "Đóng" : "Close"}</button>
                   </Menu.Popup>
                 </Menu.Positioner>
               </Menu.Portal>
@@ -343,9 +360,10 @@ function App() {
           </div>
         </div>
       </header>
-      <main>
+      <main id="main" tabIndex={-1}>
         <Routes>
-          <Route index element={<RideBench locale={locale} />} />
+          <Route index element={<Home locale={locale} currency={currency} />} />
+          <Route path="/bench" element={<RideBench locale={locale} />} />
           <Route path="/bikes" element={<Catalogue locale={locale} currency={currency} />} />
           <Route path="/bikes/:slug" element={<BikePage locale={locale} currency={currency} />} />
           <Route path="/compare" element={<Comparison locale={locale} currency={currency} />} />
@@ -358,7 +376,7 @@ function App() {
           {gearEntries.map(([path, name]) => <Route key={path} path={path} element={<GearCatalogue key={path} section={path} title={name[locale]} locale={locale} currency={currency} />} />)}
           <Route path="/gear/:slug" element={<GearPage locale={locale} currency={currency} />} />
           <Route path="/cart" element={<CartPage locale={locale} currency={currency} />} />
-          <Route path="/checkout" element={<CheckoutPage locale={locale} confirmation={cardConfirmation} />} />
+          <Route path="/checkout" element={<CheckoutPage locale={locale} dark={dark} confirmation={cardConfirmation} />} />
           <Route path="/orders/:orderId/result" element={<CustomerOrder locale={locale} result />} />
           <Route path="/orders/:orderId" element={<CustomerOrder locale={locale} />} />
           <Route path="/stores" element={<Stores locale={locale} />} />

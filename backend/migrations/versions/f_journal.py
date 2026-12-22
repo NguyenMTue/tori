@@ -2,7 +2,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "f_journal"
-down_revision = "f_real_catalogue"
+down_revision = "f_assistant_identity"
 
 
 def upgrade() -> None:
