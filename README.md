@@ -39,10 +39,30 @@ wrong: the mail stays pending and the worker exits with status 1. Database error
 are logged and waited out. Delivery is at-least-once: an accepted send with a lost
 response or interrupted acknowledgment can be retried.
 
-To load the source-backed catalogue with simulated store inventory locally, run
+To make a migrated database ready for orders, run
 `uv run --locked python -m tori.demo` in `backend/` with `DATABASE_URL` exported.
-Do not run the demo seed against production. People, orders, inventory quantities
-and test reviews in fixtures are simulated, not live customer or store data.
+It adds the source-backed catalogue and simulated stock, delivery to all 34
+provinces with weight-based fees, and four weeks of pickup times and workshop
+hours. Everything except the catalogue facts is demonstration data, not live
+customer or store data. Running it again keeps existing rows and fills the
+following weeks. It stops without changes when the database has orders;
+`--allow-orders` adds the missing data anyway.
+
+The same command creates the demo accounts whose passwords (12 to 256
+characters) are in its environment. An existing account keeps its password.
+
+| Variable | Accounts |
+| --- | --- |
+| `TORI_DEMO_ADMIN_PASSWORD` | `demo-admin@example.test` |
+| `TORI_DEMO_STAFF_PASSWORD` | `demo-staff-hcmc@example.test`, `demo-staff-hanoi@example.test` |
+| `TORI_DEMO_CUSTOMER_PASSWORD` | `demo-customer@example.test` |
+
+Checkout offers a delivery area when its code is a province code from
+`backend/data/provinces.json` and the area is active. Delivery needs a known
+weight: products without one can only be collected.
+
+Sign-in allows 12 attempts a minute for one account from one address, and 120 for
+all accounts from that address, so a class can share a connection.
 
 The shop provides Vietnamese/VND and English/USD settings. Enable
 `TORI_REFRESH_RATES=1` on one backend process after migrating the database.
