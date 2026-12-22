@@ -6,7 +6,7 @@ from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import aclosing, suppress
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
-from typing import Annotated, cast
+from typing import Annotated, Literal, cast
 from uuid import UUID
 
 import anthropic
@@ -42,6 +42,7 @@ from tori.support import require_bot_allowed
 
 router = APIRouter(dependencies=[Depends(require_origin)])
 MODEL = "claude-haiku-5-5"
+EFFORT: Literal["low", "medium"] = "low"
 ROUNDS = 4
 DEADLINE = 20
 OUTPUT_TOKENS = 1500
@@ -117,6 +118,7 @@ class Turn:
     handover: bool = False
     spend: int = 0
     reserved_round: bool = False
+    stops: list[str] = field(default_factory=list)
 
     def recent_products(self) -> list[str]:
         """The page or last answer first, then products of earlier turns."""
@@ -367,7 +369,7 @@ async def rounds(
             ],
             tools=tool_specs,
             messages=messages,
-            output_config={"effort": "low"},
+            output_config={"effort": EFFORT},
             tool_choice=(
                 {"type": "none"}
                 if turn.handover or round_index == ROUNDS - 1
@@ -385,6 +387,7 @@ async def rounds(
             reply = await stream.get_final_message()
         turn.spend += round_cost(reply.usage)
         turn.reserved_round = False
+        turn.stops.append(reply.stop_reason or "none")
         if buffer.strip():
             answered = True
             yield ServerSentEvent(event="text", data=checked(turn, buffer.strip()))
