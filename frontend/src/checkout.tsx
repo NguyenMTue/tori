@@ -13,6 +13,7 @@ import { NativeSelect, NativeSelectOption } from "./components/ui/native-select"
 import { PaymentConfirmation, testMode } from "./payment-confirmation";
 import { cardConfirmation as confirmation } from "./card-confirmation";
 import { PlacePicker } from "./place-picker";
+import { StepList } from "./step-list";
 import type { Province } from "./place-picker";
 
 interface Store { id: number; code: string; name_vi: string; name_en: string }
@@ -397,7 +398,7 @@ function CheckoutForm({ locale, cardReady, checkoutId }: { locale: Locale; cardR
   return <section className="checkout-page" ref={page}>
     {!requestKey.current && <Link to="/cart">← {text.cart}</Link>}
     <h1>{text.checkout}</h1>
-    <ol className="toolbar checkout-steps">{text.steps.map((label, index) => <li key={label} aria-current={index === step ? "step" : undefined}>{index + 1}. {label}</li>)}</ol>
+    <StepList steps={text.steps} current={step} done={locale === "vi" ? "đã xong" : "done"} />
     <h2 tabIndex={-1} ref={heading}>{text.steps[step]}</h2>
     {problems.length ? <p role="alert">{problems.join(" ")} {text.fixCart}</p>
       : error?.step === step && <p role="alert">{failedName && `${failedName}: `}{text[error.code]}</p>}

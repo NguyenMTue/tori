@@ -87,7 +87,7 @@ test("drops one filter or all of them, and marks converted prices", async ({ pag
   await expect(page).toHaveURL(/\/bikes$/);
   await expect(page.getByRole("listitem").getByText(/^14\.790\.000\s*₫$/)).toBeVisible();
   // Every bike has a cut-out: no photo of another site stands in the list.
-  await expect(page.getByRole("listitem").locator("img:not([src^='/cutouts/'])")).toHaveCount(0);
+  await expect(page.locator(".shop-photo img:not([src^='/cutouts/'])")).toHaveCount(0);
 });
 
 test("offers one button for a size that makers write in two ways", async ({ page, isMobile }) => {

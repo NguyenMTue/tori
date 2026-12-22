@@ -45,6 +45,7 @@ class BikeCard(BaseModel):
     category: str
     category_name: str
     name: str
+    brand: str | None
     demo: bool
     revision: int
     poster_path: str | None
@@ -310,6 +311,9 @@ def list_catalogue(
             category=product.category,
             category_name=category_name,
             name=name,
+            brand=brand
+            if isinstance(brand := product.provenance.get("brand"), str)
+            else None,
             demo=bool(demo),
             revision=product.revision,
             poster_path=photo_url(photo_id)

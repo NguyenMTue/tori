@@ -80,6 +80,8 @@ from (`source_url`). All of them belong to the brands and are not covered by the
 Each is one file of our own, cut down or rewritten from the source named; none was installed
 as a package.
 
+- `frontend/src/step-list.tsx` and `.checkout-steps` in `tokens.css`: the look of Dice UI `stepper`
+  (indicator, separator, completed state).
 - `frontend/src/file-drop.tsx` and the upload rows in `staff-product-photos.tsx`: the drop zone
   and progress bar of Dice UI `file-upload`, https://github.com/sadmann7/diceui. MIT License, Copyright (c) 2024 Sadman Sakib.
 - `frontend/src/count-up.tsx` (after `CountUp`) and `frontend/src/name-loop.tsx` (after
