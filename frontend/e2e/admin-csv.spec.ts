@@ -40,7 +40,7 @@ for (const theme of ["light", "dark"] as const) {
     await preview.press("Enter");
     await expect(apply).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    if (process.env.TORI_SCREEN_DIR) await page.screenshot({ path: `${process.env.TORI_SCREEN_DIR}/csv-${info.project.name}-${theme}.png`, fullPage: true });
+    if (process.env.TORI_SCREEN_DIR) await page.screenshot({ path: `${process.env.TORI_SCREEN_DIR}/csv-${info.project.name}-${vi ? "vi" : "en"}.png`, fullPage: true });
     await apply.press("Enter");
     await expect(page.getByText(vi ? "Đã lưu 1 thay đổi." : "Saved 1 changes.")).toBeVisible();
   });

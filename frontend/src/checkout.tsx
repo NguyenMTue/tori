@@ -6,6 +6,7 @@ import type { Cart, Currency, Locale } from "./api";
 import { useCart } from "./cart";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
+import { RewardRules, rewardNumber, type Wallet } from "./rewards";
 import { NativeSelect, NativeSelectOption } from "./components/ui/native-select";
 import { PaymentConfirmation } from "./payment-confirmation";
 import type { CardConfirmation } from "./payment-confirmation";
@@ -18,6 +19,8 @@ interface Offer {
   currency: Currency;
   fee_minor: number;
   discount_minor: number;
+  reward_minor?: number;
+  reward_earn_points?: number;
   total_minor: number;
   rate_stale: boolean;
   transfer_days: [number, number] | null;
@@ -32,6 +35,7 @@ interface PayResult { order_id: string; state: string }
 const messages = {
   vi: {
     linkedBikeUnavailable: "Xe đạp liên kết không còn khả dụng. Hãy xóa phụ tùng liên kết đó khỏi giỏ hàng rồi thử lại.",
+    rewards: "Điểm thưởng", rewardPoints: "Điểm muốn dùng", rewardBalance: "Điểm đang có", rewardMost: "Đơn này dùng được tối đa", rewardFew: "Chưa đủ điểm hoặc tiền hàng để dùng điểm cho đơn này.", rewardOrCode: "Chỉ dùng được điểm hoặc mã giảm giá. Hãy để trống một trong hai.", rewardDiscount: "Giảm từ điểm thưởng", rewardEarn: "Điểm sẽ tích khi hoàn tất đơn", rewardError: "Không thể dùng số điểm này. Hãy xem số dư và điều kiện dùng điểm rồi thử lại.",
     checkout: "Thanh toán", steps: ["Liên hệ", "Nhận hàng", "Kiểm tra đơn"], cart: "Quay lại giỏ hàng", back: "Quay lại", next: "Tiếp tục", review: "Kiểm tra đơn", empty: "Giỏ hàng đang trống.",
     goodsOnly: "Mã giảm giá chỉ áp dụng cho sản phẩm, không áp dụng cho dịch vụ xưởng.", remainder: "Số tiền hoàn lại nếu vắng hẹn", minutes: (value: number) => `${value} phút`,
     workshopTerms: "Bạn có thể tự đổi lịch đến 24 giờ trước giờ hẹn; sau đó hãy nhờ xưởng hỗ trợ. Hủy trước giờ hẹn được hoàn toàn bộ tiền dịch vụ. Phí vắng hẹn là 30% số tiền dịch vụ đã trả và chỉ áp dụng khi nhân viên ghi nhận lý do từ 15 phút sau giờ hẹn.",
@@ -44,6 +48,7 @@ const messages = {
   },
   en: {
     linkedBikeUnavailable: "The linked bike is no longer available. Remove the linked part from your cart and try again.",
+    rewards: "Reward points", rewardPoints: "Points to use", rewardBalance: "Available points", rewardMost: "Most you can use on this order", rewardFew: "You do not have enough points, or enough goods in the cart, to use points on this order.", rewardOrCode: "Use either points or discount codes. Leave one of them empty.", rewardDiscount: "Points discount", rewardEarn: "Points you earn when the order is finished", rewardError: "These points cannot be used. Check your balance and the terms, then try again.",
     checkout: "Checkout", steps: ["Contact", "Fulfilment", "Review"], cart: "Back to cart", back: "Back", next: "Continue", review: "Review order", empty: "Your cart is empty.",
     goodsOnly: "Discount codes apply to goods only, not workshop services.", remainder: "No-show refund", minutes: (value: number) => `${value} min`,
     workshopTerms: "Move your booking online up to 24 hours before it starts. After that, ask the shop. Cancel before the start for a full service refund. The 30% no-show fee applies only if staff record a reason at least 15 minutes after the scheduled start.",
@@ -80,6 +85,8 @@ function CheckoutForm({ locale, cardReady }: { locale: Locale; cardReady: boolea
   const [ward, setWard] = useState<string | null>(null);
   const [address, setAddress] = useState("");
   const [codes, setCodes] = useState(["", "", ""]);
+  const [wallet, setWallet] = useState<Wallet>();
+  const [rewardPoints, setRewardPoints] = useState("");
   const [slots, setSlots] = useState<Slot[]>([]);
   const [slot, setSlot] = useState("");
   const [preview, setPreview] = useState<Preview>();
@@ -88,13 +95,21 @@ function CheckoutForm({ locale, cardReady }: { locale: Locale; cardReady: boolea
   const [consent, setConsent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
-  const [error, setError] = useState<keyof Pick<typeof messages.en, "error" | "changed" | "unavailable" | "linkedBikeUnavailable" | "rate" | "deliveryError" | "discountError" | "cardUnavailable" | "errors">>();
+  const [error, setError] = useState<keyof Pick<typeof messages.en, "error" | "changed" | "unavailable" | "linkedBikeUnavailable" | "rate" | "deliveryError" | "discountError" | "rewardError" | "cardUnavailable" | "errors">>();
   const requestKey = useRef<string | undefined>(undefined);
   const pending = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const text = messages[locale];
+  const rewardTerms = wallet?.terms;
 
   useEffect(() => { void refresh(); }, [refresh]);
+  useEffect(() => {
+    let active = true;
+    void shopRequest<Wallet>("/me/rewards").then((result) => {
+      if (active) setWallet(result);
+    }, () => undefined);
+    return () => { active = false; };
+  }, []);
   useEffect(() => { if (step > 0) heading.current?.focus(); }, [step]);
   useEffect(() => {
     let active = true;
@@ -143,6 +158,12 @@ function CheckoutForm({ locale, cardReady }: { locale: Locale; cardReady: boolea
     } else if (code === "payment_unavailable") {
       requestKey.current = undefined;
       setError("cardUnavailable");
+    } else if (code.includes("reward")) {
+      clearOffer();
+      setStep(1);
+      setRewardPoints("");
+      setError("rewardError");
+      void shopRequest<Wallet>("/me/rewards").then(setWallet, () => setWallet(undefined));
     } else if (code === "bike_not_found" || code === "bike_unavailable") setError("linkedBikeUnavailable");
     else if (code.includes("rate")) setError("rate");
     else if (code.includes("shipping") || code.includes("delivery") || code.includes("weight")) setError("deliveryError");
@@ -161,6 +182,7 @@ function CheckoutForm({ locale, cardReady }: { locale: Locale; cardReady: boolea
     const physical = cart.lines.length > 0;
     const base = {
       checkout_id: cart.checkout_id, revision: cart.revision, locale, discount_codes: codes.map((code) => code.trim()).filter(Boolean),
+      ...(physical && rewardTerms && Number(rewardPoints) > 0 ? { reward_points: Number(rewardPoints) } : {}),
       ...(physical && method === "pickup" ? { pickup_store_id: Number(store) } : {}),
       ...(physical && method === "delivery" ? { delivery_locality: province?.code, delivery_address: fullAddress } : {}),
     };
@@ -217,6 +239,10 @@ function CheckoutForm({ locale, cardReady }: { locale: Locale; cardReady: boolea
     }
   }
 
+  const goodsVnd = cart?.lines.reduce((sum, line) => sum + line.quantity * (line.unit_vnd ?? 0), 0) ?? 0;
+  // A hint only: the server checks every limit again.
+  const usablePoints = rewardTerms ? Math.min(wallet?.balance ?? 0, Math.floor(Math.min(Math.floor(goodsVnd * rewardTerms.max_percent / 100), rewardTerms.max_vnd) / rewardTerms.redeem_vnd)) : 0;
+  const hasCode = codes.some((code) => code.trim());
   const terms = quote?.services.find((service) => service.fitted_return_terms)?.fitted_return_terms;
   const currencyChanged = !!quote && quote.currency !== (locale === "vi" ? "VND" : "USD") && !requestKey.current;
   const cardMissing = !!quote && quote.total_minor > 0 && !cardReady;
@@ -266,9 +292,18 @@ function CheckoutForm({ locale, cardReady }: { locale: Locale; cardReady: boolea
           </> : <p>{text.workshopOnly}</p>}
           <p>{text.goodsOnly}</p>
           {!!cart.lines.length && <fieldset className="checkout-fields"><legend>{text.promos}</legend>
-            {codes.map((code, index) => <label key={index}>{text.code} {index + 1}<Input maxLength={80} value={code} onChange={(event) => {
+            {codes.map((code, index) => <label key={index}>{text.code} {index + 1}<Input maxLength={80} disabled={!!rewardPoints} value={code} onChange={(event) => {
               setCodes(codes.map((value, codeIndex) => index === codeIndex ? event.target.value : value)); clearOffer();
             }} /></label>)}
+          </fieldset>}
+          {!!cart.lines.length && wallet && rewardTerms && <fieldset className="checkout-fields"><legend>{text.rewards}</legend>
+            <p>{text.rewardBalance}: {rewardNumber(wallet.balance, locale)}</p>
+            <RewardRules terms={rewardTerms} locale={locale} />
+            {usablePoints < rewardTerms.min_points ? <p>{text.rewardFew}</p> : <>
+              <p>{text.rewardMost}: {rewardNumber(usablePoints, locale)}</p>
+              <label>{text.rewardPoints}<Input type="number" inputMode="numeric" min={rewardTerms.min_points} max={usablePoints} disabled={hasCode} value={rewardPoints} onChange={(event) => { setRewardPoints(event.target.value); clearOffer(); }} /></label>
+              {(hasCode || !!rewardPoints) && <p>{text.rewardOrCode}</p>}
+            </>}
           </fieldset>}
           <div className="toolbar"><Button type="button" variant="outline" onClick={() => setStep(0)}>{text.back}</Button>
             <Button type="submit" disabled={(!!cart.lines.length && method === "pickup" && (stores.length === 0 || (!!preview && !slots.length)))}>{text.review}</Button></div>
@@ -285,7 +320,7 @@ function CheckoutForm({ locale, cardReady }: { locale: Locale; cardReady: boolea
           return <li key={`${line.sku}:${line.store_id}`}>{(locale === "vi" ? item?.name_vi : item?.name_en) ?? line.sku} · {line.quantity} × {money(line.unit_minor)}</li>;
         })}{quote.services.map((service) => <li key={service.id}>{service.name} · {timestamp(service.starts_at, locale)} · {text.minutes((Date.parse(service.ends_at) - Date.parse(service.starts_at)) / 60_000)} · {money(service.net_minor)}<small> · {text.noShow}: {money(service.no_show_fee_minor)} · {text.remainder}: {money(service.no_show_refund_minor)}</small></li>)}</ul>
         {quote.services.length > 0 && <><p>{text.workshopTerms}</p><p>{text.refundTerms}</p><p>{text.complaints}</p><p>{text.goodsOnly}</p></>}
-        <dl className="checkout-totals"><dt>{text.fee}</dt><dd>{money(quote.fee_minor)}</dd><dt>{text.discount}</dt><dd>{money(quote.discount_minor)}</dd><dt><strong>{text.total}</strong></dt><dd><strong>{money(quote.total_minor)}</strong></dd></dl>
+        <dl className="checkout-totals"><dt>{text.fee}</dt><dd>{money(quote.fee_minor)}</dd><dt>{text.discount}</dt><dd>{money(quote.discount_minor)}</dd>{!!quote.reward_minor && <><dt>{text.rewardDiscount}</dt><dd>{money(quote.reward_minor)}</dd></>}<dt><strong>{text.total}</strong></dt><dd><strong>{money(quote.total_minor)}</strong></dd>{!!quote.reward_earn_points && <><dt>{text.rewardEarn}</dt><dd>{rewardNumber(quote.reward_earn_points, locale)}</dd></>}</dl>
         {quote.rate_stale && <p>{text.stale}</p>}
         {currencyChanged && <p role="alert">{text.changed}</p>}
         <p>{text.expiry}: <time dateTime={quote.expires_at}>{timestamp(quote.expires_at, locale)}</time></p>

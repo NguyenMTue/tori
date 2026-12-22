@@ -163,13 +163,21 @@ def export_csv(
             db.execute(stock.execution_options(yield_per=1000)),
         )
     if kind == "orders":
-        orders = select(Order.id, Order.state).order_by(Order.deadline.desc(), Order.id)
+        columns: tuple[str, ...] = ("order_id", "state", "placed_at", "fulfilment")
+        orders = select(
+            Order.id,
+            Order.state,
+            Order.snapshot["reserved_at"].astext,
+            Order.snapshot["quote", "fulfilment"].astext,
+        ).order_by(Order.deadline.desc(), Order.id)
+        # Order values add up to revenue, which only administrators can see.
+        if actor.role == "admin":
+            columns = (*columns, "currency", "total_minor")
+            orders = orders.add_columns(Order.currency, Order.total_minor)
         if store_id is not None:
             orders = orders.where(order_scope(store_id))
         return csv_response(
-            kind,
-            ("order_id", "state"),
-            db.execute(orders.execution_options(yield_per=1000)),
+            kind, columns, db.execute(orders.execution_options(yield_per=1000))
         )
     if kind == "workshop-days":
         days = (
@@ -438,6 +446,8 @@ def review_csv(
         else:
             weight_updates.append((target, row.value))
     if apply and not errors:
+        # AUDIT: record the import (kind, actor, each changed row) here once the audit
+        # helper is in main, in this same transaction.
         for stock, value in stock_updates:
             delta = value - stock.on_hand
             stock.on_hand = value

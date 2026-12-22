@@ -408,6 +408,66 @@ class Quote(Base):
     snapshot: Mapped[dict[str, Any]] = mapped_column(JSONB)
 
 
+class RewardRule(Base):
+    __tablename__ = "reward_rules"
+    __table_args__ = (
+        CheckConstraint(
+            "num_nulls(earn_vnd, redeem_vnd, min_points, max_percent, max_vnd, "
+            "expires_days) IN (0, 6)",
+            name="all_terms",
+        ),
+        CheckConstraint(
+            "earn_vnd > 0 AND redeem_vnd > 0 AND min_points > 0 AND max_vnd > 0 "
+            "AND max_percent BETWEEN 1 AND 100 AND expires_days BETWEEN 1 AND 3650",
+            name="terms",
+        ),
+    )
+    version: Mapped[int] = mapped_column(primary_key=True)
+    earn_vnd: Mapped[int | None] = mapped_column(BigInteger)
+    redeem_vnd: Mapped[int | None] = mapped_column(BigInteger)
+    min_points: Mapped[int | None]
+    max_percent: Mapped[int | None]
+    max_vnd: Mapped[int | None] = mapped_column(BigInteger)
+    expires_days: Mapped[int | None]
+    actor_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.clock_timestamp()
+    )
+
+
+class RewardAccount(Base):
+    __tablename__ = "reward_accounts"
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"), primary_key=True)
+
+
+class RewardEntry(Base):
+    __tablename__ = "reward_entries"
+    __table_args__ = (
+        CheckConstraint("(order_id IS NULL) = (kind = 'expire')", name="order_event"),
+        CheckConstraint(
+            "(kind = 'earn' AND points > 0 AND source IS NULL AND expires_at IS NOT NULL) OR "
+            "(source IS NOT NULL AND expires_at IS NULL AND "
+            "((kind IN ('redeem', 'expire', 'reverse') AND points < 0) OR "
+            "(kind = 'restore' AND points > 0)))",
+            name="entry",
+        ),
+    )
+    key: Mapped[str] = mapped_column(Text, primary_key=True)
+    user_id: Mapped[UUID] = mapped_column(
+        ForeignKey("reward_accounts.user_id"), index=True
+    )
+    order_id: Mapped[UUID | None] = mapped_column(ForeignKey("orders.id"), index=True)
+    source: Mapped[str | None] = mapped_column(
+        ForeignKey("reward_entries.key"), index=True
+    )
+    kind: Mapped[str] = mapped_column(Text)
+    points: Mapped[int] = mapped_column(BigInteger)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.clock_timestamp()
+    )
+
+
 class DeliveryLocality(Base):
     __tablename__ = "delivery_localities"
     code: Mapped[str] = mapped_column(Text, primary_key=True)
@@ -480,7 +540,6 @@ class Order(Base):
             "id",
             postgresql_where=text("state = 'pending'"),
         ),
-        Index("ix_orders_export_order", text("deadline DESC"), "id"),
     )
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
     checkout_id: Mapped[UUID] = mapped_column(ForeignKey("checkouts.id"), index=True)

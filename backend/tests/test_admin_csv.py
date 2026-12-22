@@ -1,9 +1,12 @@
 import csv
 import io
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
+from threading import Barrier
 from typing import cast
 from uuid import UUID, uuid4
 
+import pytest
 import test_checkout
 from fastapi.testclient import TestClient
 from httpx import Response
@@ -11,7 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from test_checkout import headers, origin, pay_request, staff_login
 
-from tori.admin_csv import fingerprint, limit_bytes
+from tori.admin_csv import fingerprint, limit_bytes, limit_rows, literal, safe_cell
 from tori.db import database_engine
 from tori.main import app
 from tori.models import (
@@ -223,7 +226,19 @@ def test_csv_exports_are_store_scoped_and_orders_have_no_contact_details(
         )
         assert order_id not in staff.get(f"{export}/orders").text
         a = admin.get(f"{export}/orders")
-        assert {"order_id": order_id, "state": "pending"} in rows(a.content)
+        exported = next(row for row in rows(a.content) if row["order_id"] == order_id)
+        assert exported.pop("placed_at")
+        assert exported == {
+            "order_id": order_id,
+            "state": "pending",
+            "fulfilment": "pickup",
+            "currency": "VND",
+            "total_minor": "6500125",
+        }
+        # Order values are revenue, which staff cannot see.
+        assert staff.get(f"{export}/orders").text.lstrip("\ufeff").splitlines()[0] == (
+            "order_id,state,placed_at,fulfilment"
+        )
         assert "buyer@example.test" not in a.text and "000123" not in a.text
         assert "address" not in a.text.splitlines()[0]
         assert (
@@ -244,3 +259,80 @@ def test_csv_exports_are_store_scoped_and_orders_have_no_contact_details(
             )
         assert post_file(staff, "stock/preview", b"x").status_code == 403
         assert post_file(staff, "stock/apply", b"x", "a" * 64).status_code == 403
+
+
+@pytest.mark.parametrize(
+    "cell",
+    ["=1+1", "+1", "-1", "@SUM(A1)", " =1", "\t=1", "\r=1", "\n=1", "＝1", "'=1"],
+)
+def test_exported_text_never_starts_a_spreadsheet_formula(cell: str) -> None:
+    exported = str(safe_cell(cell))
+    assert exported == "'" + cell
+    assert literal(exported) == cell
+    assert safe_cell("plain-sku") == literal("plain-sku") == "plain-sku"
+
+
+def test_import_needs_our_origin_an_administrator_and_a_bounded_file(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    visitor, sku, _ = checkout_data
+    body = b"sku,weight_grams,revision\r\n" + f"{sku},6000,1\r\n".encode()
+    with TestClient(app, base_url=origin, client=(uuid4().hex, 5000)) as admin:
+        staff_login(admin, None)
+        token = post_file(admin, "weights/preview", body).json()["fingerprint"]
+        assert post_file(visitor, "weights/preview", body).status_code == 403
+        assert post_file(visitor, "weights/apply", body, token).status_code == 403
+        for path in ("weights/preview", "weights/apply"):
+            foreign = admin.post(
+                f"{write}/{path}",
+                content=body,
+                headers={
+                    "Content-Type": "text/csv",
+                    "Origin": "https://elsewhere.test",
+                    "X-Tori-Preview": token,
+                },
+            )
+            assert foreign.status_code == 403
+        many = b"sku,weight_grams,revision\r\n" + b"x,1,1\r\n" * (limit_rows + 1)
+        assert post_file(admin, "weights/preview", many).json()["errors"] == [
+            {"row": limit_rows + 2, "code": "too_many_rows"}
+        ]
+
+
+def test_two_imports_of_one_file_change_the_stock_once(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    _, sku, stores = checkout_data
+    with Session(database_engine()) as db:
+        codes = dict(db.execute(select(Store.id, Store.code)).tuples().all())
+        variant_id = db.scalar(select(Variant.id).where(Variant.sku == sku))
+    body = encode(
+        [
+            {
+                "store": codes[store],
+                "sku": sku,
+                "lot": "unverified",
+                "on_hand": "7",
+                "revision": "1",
+            }
+            for store in stores
+        ]
+    )
+    with TestClient(app, base_url=origin, client=(uuid4().hex, 5000)) as admin:
+        staff_login(admin, None)
+        token = post_file(admin, "stock/preview", body).json()["fingerprint"]
+        both = Barrier(2)
+
+        def apply(_: int) -> int:
+            both.wait(timeout=10)
+            return len(post_file(admin, "stock/apply", body, token).json()["errors"])
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            assert sorted(pool.map(apply, range(2))) == [0, 2]
+    with Session(database_engine()) as db:
+        moves = db.scalars(
+            select(DeskStockMovement.delta).where(
+                DeskStockMovement.variant_id == variant_id
+            )
+        ).all()
+        assert moves == [6, 6]

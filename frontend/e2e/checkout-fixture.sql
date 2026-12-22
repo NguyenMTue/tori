@@ -31,3 +31,28 @@ UPDATE discount_policy SET cap_bps = 10000 WHERE id = 1;
 INSERT INTO discount_codes (code, kind, value, stackable, active, starts_at)
 VALUES ('E2E-FREE', 'percent', 10000, true, true, '2000-01-01T00:00:00Z')
 ON CONFLICT (code) DO NOTHING;
+
+-- One customer per browser size, each with 20,000 points from an earlier closed order.
+WITH customer AS (
+    INSERT INTO users (id, email, password_hash, role, email_verified_at)
+    SELECT gen_random_uuid(), 'rewards-' || size || '@example.test', password_hash, 'customer', now()
+    FROM users CROSS JOIN (VALUES ('desktop'), ('phone')) AS sizes(size)
+    WHERE email = 'aftercare-staff@example.test'
+    RETURNING id
+), past_checkout AS (
+    INSERT INTO checkouts (id, user_id, is_current)
+    SELECT gen_random_uuid(), id, false FROM customer RETURNING id, user_id
+), past_quote AS (
+    INSERT INTO quotes (id, checkout_id, cart_revision, expires_at, snapshot)
+    SELECT gen_random_uuid(), id, 1, now(), '{}' FROM past_checkout RETURNING id, checkout_id
+), past_order AS (
+    INSERT INTO orders (id, checkout_id, quote_id, principal, request_key, request_digest, state, deadline, currency, total_minor, snapshot)
+    SELECT gen_random_uuid(), past_checkout.id, past_quote.id, user_id, 'rewards-fixture', 'fixture', 'closed', now(), 'VND', 0, '{}'
+    FROM past_checkout JOIN past_quote ON past_quote.checkout_id = past_checkout.id
+    RETURNING id, principal
+), account AS (
+    INSERT INTO reward_accounts (user_id) SELECT id FROM customer RETURNING user_id
+)
+INSERT INTO reward_entries (key, user_id, order_id, kind, points, expires_at)
+SELECT 'earn:' || past_order.id, user_id, past_order.id, 'earn', 20000, now() + interval '200 days'
+FROM past_order JOIN account ON account.user_id = past_order.principal;
