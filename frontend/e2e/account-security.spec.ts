@@ -1,12 +1,19 @@
 import { expect, test, type Page } from "@playwright/test";
 import { join } from "node:path";
 
+const devices = [
+  { id: "7c4f3f0e-0d43-4f0c-9d0c-0e9f7a3c1111", browser: "Edge", system: "Windows", created_at: "2026-12-22T02:00:00Z", last_used_at: "2026-12-23T03:10:00Z", current: true },
+  { id: "7c4f3f0e-0d43-4f0c-9d0c-0e9f7a3c2222", browser: "Safari", system: "iPhone", created_at: "2026-12-20T02:00:00Z", last_used_at: "2026-12-21T13:30:00Z", current: false },
+  { id: "7c4f3f0e-0d43-4f0c-9d0c-0e9f7a3c3333", browser: null, system: null, created_at: "2026-12-19T02:00:00Z", last_used_at: "2026-12-19T02:00:00Z", current: false },
+];
+
 async function open(page: Page, locale: "vi" | "en", hasPassword = true) {
   await page.addInitScript((value) => localStorage.setItem("tori-locale", value), locale);
   await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });
   await page.route("**/api/me", (route) => route.fulfill({ json: { email: "test@example.test", role: "customer" } }));
   await page.route("**/api/me/orders", (route) => route.fulfill({ json: [] }));
   await page.route("**/api/me/password", (route) => route.request().method() === "GET" ? route.fulfill({ json: { set: hasPassword } }) : route.fallback());
+  await page.route("**/api/me/sessions", (route) => route.request().method() === "GET" ? route.fulfill({ json: devices }) : route.fallback());
 }
 
 test("the current password is asked before a new one is saved", async ({ page }) => {
@@ -39,6 +46,27 @@ test("an account without a password only gets a mailed link", async ({ page }) =
   await expect(page.locator("input[type=password]")).toHaveCount(0);
 });
 
+test("one device or all others are signed out, never this one", async ({ page }) => {
+  await open(page, "en");
+  const ended: string[] = [];
+  await page.route(/\/api\/me\/sessions/, (route) => {
+    if (route.request().method() !== "DELETE") return route.fallback();
+    ended.push(new URL(route.request().url()).pathname);
+    return route.fulfill({ status: 204 });
+  });
+  await page.goto("/account/security");
+  const rows = page.getByRole("region", { name: "Signed-in devices" }).getByRole("listitem");
+  await expect(rows).toHaveCount(3);
+  await expect(rows.first()).toContainText("Edge on WindowsThis device");
+  await expect(rows.first().getByRole("button")).toHaveCount(0);
+  await rows.filter({ hasText: "Safari on iPhone" }).getByRole("button", { name: /^Sign out/ }).press("Enter");
+  await expect(page.getByRole("status")).toHaveText("That device was signed out.");
+  await expect(rows).toHaveCount(2);
+  await page.getByRole("button", { name: "Sign out all other devices" }).click();
+  await expect(rows).toHaveCount(1);
+  expect(ended).toEqual([`/api/me/sessions/${devices[1].id}`, "/api/me/sessions"]);
+});
+
 test("the security page fits in both languages and themes", async ({ page }, info) => {
   const directory = process.env.TORI_ACCOUNT_SCREENSHOTS;
   for (const locale of ["vi", "en"] as const) {
@@ -48,6 +76,7 @@ test("the security page fits in both languages and themes", async ({ page }, inf
       const dark = page.getByRole("switch", { name: locale === "vi" ? "Giao diện tối" : "Dark theme" });
       if (await dark.isChecked() !== (theme === "dark")) await dark.click();
       await expect(page.getByLabel(locale === "vi" ? "Mật khẩu hiện tại" : "Current password")).toBeVisible();
+      await expect(page.getByText(/^Edge (trên|on) Windows$/)).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       const file = `security-${info.project.name}-${locale}-${theme}.png`;
       await page.screenshot({ path: directory ? join(directory, file) : info.outputPath(file), fullPage: true });

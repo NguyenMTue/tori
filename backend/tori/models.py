@@ -93,6 +93,18 @@ class Session(Base):
     )
     role: Mapped[str] = mapped_column(Text)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    # Names the row to its owner; the token hash never leaves the server.
+    id: Mapped[UUID] = mapped_column(
+        Uuid, unique=True, server_default=func.gen_random_uuid()
+    )
+    browser: Mapped[str | None] = mapped_column(Text)
+    system: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    last_used_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
 
 
 class Bike(Base):

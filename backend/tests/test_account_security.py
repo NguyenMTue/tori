@@ -1,19 +1,31 @@
 import os
-from datetime import timedelta
+from datetime import datetime, timedelta
+from typing import Any
 from urllib.parse import parse_qs, urlsplit
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 import test_checkout
+from alembic.config import Config
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
+from alembic.script import ScriptDirectory
 from fastapi.testclient import TestClient
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select, text, update
 from sqlalchemy.orm import Session
 
 from tori.account_mail import FakeMailtrap, MailMessage, deliver_mail
-from tori.auth import account_attempts, passwords
+from tori.auth import (
+    account_attempts,
+    device_words,
+    passwords,
+    session_cookie,
+    token_hash,
+)
 from tori.db import database_engine
 from tori.main import app
 from tori.models import MailProof, User
+from tori.models import Session as LoginSession
 
 pytestmark = test_checkout.pytestmark
 origin = test_checkout.origin
@@ -178,3 +190,181 @@ def test_first_password_is_set_only_through_a_mailed_link() -> None:
     assert signed_in.post(f"{password_url}/link").json() == {
         "detail": {"code": "password_already_set"}
     }
+
+
+sessions_url = "/api/me/sessions"
+windows_edge = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0"
+)
+iphone_safari = (
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 19_1 like Mac OS X) AppleWebKit/605.1.15 "
+    "(KHTML, like Gecko) Version/19.1 Mobile/15E148 Safari/604.1"
+)
+
+
+@pytest.mark.parametrize(
+    ("agent", "words"),
+    [
+        (windows_edge, ("Edge", "Windows")),
+        (windows_edge.partition(" Edg/")[0], ("Chrome", "Windows")),
+        (iphone_safari, ("Safari", "iPhone")),
+        (iphone_safari.replace("Version/19.1", "CriOS/143.0"), ("Chrome", "iPhone")),
+        (
+            (
+                "Mozilla/5.0 (Linux; Android 16; SM-S938B) AppleWebKit/537.36 (KHTML, "
+                "like Gecko) SamsungBrowser/29.0 Chrome/136.0 Mobile Safari/537.36"
+            ),
+            ("Samsung Internet", "Android"),
+        ),
+        (
+            (
+                "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:146.0) Gecko/20100101 "
+                "Firefox/146.0"
+            ),
+            ("Firefox", "macOS"),
+        ),
+        ("Mozilla/5.0 (X11; Linux x86_64) Gecko Firefox/146.0", ("Firefox", "Linux")),
+        ("curl/8.17 <script>alert(1)</script>", (None, None)),
+        ("", (None, None)),
+    ],
+)
+def test_device_words_come_from_a_fixed_list(
+    agent: str, words: tuple[str | None, str | None]
+) -> None:
+    assert device_words(agent) == words
+
+
+def listed(client: TestClient) -> list[dict[str, Any]]:
+    response = client.get(sessions_url)
+    assert response.status_code == 200, response.text
+    assert response.headers["Cache-Control"] == "no-store"
+    rows: list[dict[str, Any]] = response.json()
+    return rows
+
+
+def test_session_list_names_devices_and_hides_secrets() -> None:
+    email = register()
+    phone = sign_in(email, agent=iphone_safari)
+    laptop = sign_in(email, agent=windows_edge)
+    sign_in(register(), agent=windows_edge)
+    rows = listed(laptop)
+    assert [(row["browser"], row["system"], row["current"]) for row in rows] == [
+        ("Edge", "Windows", True),
+        ("Safari", "iPhone", False),
+    ]
+    assert set(rows[0]) == {
+        "id",
+        "browser",
+        "system",
+        "created_at",
+        "last_used_at",
+        "current",
+    }
+    page = laptop.get(sessions_url).text
+    for client in (phone, laptop):
+        token = client.cookies[session_cookie]
+        assert token not in page and token_hash(token).hex() not in page
+    # Neither the address nor the browser's own words are stored.
+    with Session(database_engine()) as db:
+        stored = str(
+            db.execute(
+                select(LoginSession.__table__).where(
+                    LoginSession.id == UUID(rows[0]["id"])
+                )
+            ).one()
+        )
+    assert "Mozilla" not in stored and "143" not in stored
+
+
+def test_last_use_moves_forward_in_steps() -> None:
+    email = register()
+    client = sign_in(email)
+
+    def stored(minutes: int | None = None) -> datetime:
+        with Session(database_engine()) as db, db.begin():
+            row = db.scalar(select(LoginSession).join(User).where(User.email == email))
+            assert row is not None
+            if minutes is not None:
+                row.last_used_at -= timedelta(minutes=minutes)
+            return row.last_used_at
+
+    recent = stored(5)
+    assert client.get("/api/cart").status_code == 200
+    assert stored() == recent
+    old = stored(60)
+    assert client.get("/api/cart").status_code == 200
+    assert stored() > old + timedelta(minutes=60)
+
+
+def test_a_customer_ends_one_session_or_all_others() -> None:
+    email = register()
+    here, tablet, phone, laptop = (sign_in(email) for _ in range(4))
+    stranger = sign_in(register())
+    ids = {
+        client: next(row["id"] for row in listed(client) if row["current"])
+        for client in (here, tablet, stranger)
+    }
+    assert browser().get(sessions_url).status_code == 401
+    assert browser().delete(f"{sessions_url}/{ids[tablet]}").status_code == 401
+    assert stranger.delete(f"{sessions_url}/{ids[tablet]}").status_code == 404
+    # This device signs out with the ordinary button, which also clears its cookie.
+    assert here.delete(f"{sessions_url}/{ids[here]}").status_code == 404
+    foreign = {"Origin": "https://elsewhere.test"}
+    assert here.delete(sessions_url, headers=foreign).status_code == 403
+    assert len(listed(here)) == 4
+
+    assert here.delete(f"{sessions_url}/{ids[tablet]}").status_code == 204
+    assert here.delete(f"{sessions_url}/{ids[tablet]}").status_code == 404
+    assert tablet.get("/api/me").status_code == 401
+    assert phone.get("/api/me").status_code == 200
+
+    assert here.delete(sessions_url).status_code == 204
+    assert [row["id"] for row in listed(here)] == [ids[here]]
+    for ended in (phone, laptop):
+        assert ended.get("/api/me").status_code == 401
+    assert stranger.get("/api/me").status_code == 200
+
+
+def test_ended_sessions_are_neither_listed_nor_kept() -> None:
+    email = register()
+    sign_in(email)
+    with Session(database_engine()) as db, db.begin():
+        owner = select(User.id).where(User.email == email).scalar_subquery()
+        db.execute(
+            update(LoginSession)
+            .where(LoginSession.user_id == owner)
+            .values(expires_at=func.now() - timedelta(seconds=1))
+        )
+    client = sign_in(email)
+    assert len(listed(client)) == 1
+    with Session(database_engine()) as db:
+        count = select(func.count()).select_from(LoginSession).join(User)
+        assert db.scalar(count.where(User.email == email)) == 1
+
+
+def test_sessions_from_before_the_list_keep_working() -> None:
+    client = sign_in(register())
+    hashed = token_hash(client.cookies[session_cookie])
+    revision = ScriptDirectory.from_config(Config("alembic.ini")).get_revision(
+        "f_session_devices"
+    )
+    assert revision is not None
+    with (
+        database_engine().connect() as connection,
+        connection.begin() as transaction,
+        Operations.context(MigrationContext.configure(connection)),
+    ):
+        revision.module.downgrade()
+        revision.module.upgrade()
+        row = connection.execute(
+            text(
+                "SELECT id, browser, expires_at - created_at AS life, "
+                "last_used_at = created_at AS unused FROM sessions "
+                "WHERE token_hash = :hashed"
+            ),
+            {"hashed": hashed},
+        ).one()
+        assert row.id is not None and row.browser is None and row.unused
+        assert row.life == timedelta(days=7)
+        transaction.rollback()

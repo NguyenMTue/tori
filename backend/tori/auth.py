@@ -42,6 +42,28 @@ dummy_hash = passwords.hash(secrets.token_urlsafe())
 session_cookie = "__Host-tori"
 social_signup_cookie = "__Host-tori-social-signup"
 session_lifetime = timedelta(days=7)
+# Often enough to recognise a session by, rare enough to cost nothing.
+last_use_step = timedelta(minutes=10)
+# The first match wins: most browsers also claim to be Chrome or Safari.
+browsers = (
+    (r"\bEdg(e|A|iOS)?/", "Edge"),
+    (r"\bOPR/|\bOpera", "Opera"),
+    (r"\bSamsungBrowser/", "Samsung Internet"),
+    (r"coc_coc_browser/", "Cốc Cốc"),
+    (r"\bFBA[NV]/", "Facebook"),
+    (r"\b(Firefox|FxiOS)/", "Firefox"),
+    (r"\b(Chrome|CriOS)/", "Chrome"),
+    (r"\bSafari/", "Safari"),
+)
+systems = (
+    (r"\biPhone\b", "iPhone"),
+    (r"\biPad\b", "iPad"),
+    (r"\bAndroid\b", "Android"),
+    (r"\bWindows\b", "Windows"),
+    (r"\bCrOS\b", "ChromeOS"),
+    (r"\bMacintosh\b", "macOS"),
+    (r"\bLinux\b", "Linux"),
+)
 # Per minute. A class shares one address, so an address may try many accounts.
 account_attempts = 12
 address_attempts = 120
@@ -197,6 +219,26 @@ def end_guest_conversation(db: Session, request: Request) -> UUID | None:
     return guest_id
 
 
+def device_words(agent: str) -> tuple[str | None, str | None]:
+    """The browser and system by name. The full text would single out a person."""
+
+    def first(names: tuple[tuple[str, str], ...]) -> str | None:
+        return next((name for sign, name in names if re.search(sign, agent)), None)
+
+    return first(browsers), first(systems)
+
+
+def note_use(db: Session, token: str) -> None:
+    db.execute(
+        update(LoginSession)
+        .where(
+            LoginSession.token_hash == token_hash(token),
+            LoginSession.last_used_at < func.clock_timestamp() - last_use_step,
+        )
+        .values(last_used_at=func.clock_timestamp())
+    )
+
+
 def issue_session(db: Session, req: Request, res: Response, user: User) -> Profile:
     guest_id = end_guest_conversation(db, req)
     if guest_id is not None:
@@ -206,12 +248,20 @@ def issue_session(db: Session, req: Request, res: Response, user: User) -> Profi
         db.execute(
             delete(LoginSession).where(LoginSession.token_hash == token_hash(old_token))
         )
+    db.execute(
+        delete(LoginSession).where(
+            LoginSession.user_id == user.id, LoginSession.expires_at <= func.now()
+        )
+    )
     token = secrets.token_urlsafe(32)
+    browser, system = device_words(req.headers.get("user-agent", ""))
     db.add(
         LoginSession(
             token_hash=token_hash(token),
             user_id=user.id,
             role=user.role,
+            browser=browser,
+            system=system,
             expires_at=datetime.now(UTC) + session_lifetime,
         )
     )

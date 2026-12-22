@@ -37,7 +37,7 @@ function LoadState({ locale, error }: { locale: Locale; error?: boolean }) {
     : <p role="status">{vi ? "Đang tải…" : "Loading…"}</p>;
 }
 
-function PasswordSection({ locale }: { locale: Locale }) {
+function PasswordSection({ locale, onChanged }: { locale: Locale; onChanged: () => void }) {
   const vi = locale === "vi";
   const { busy, run, message } = useAction(locale);
   const { data, error } = useAdminData<{ set: boolean }>("/me/password");
@@ -49,6 +49,7 @@ function PasswordSection({ locale }: { locale: Locale }) {
     void run(async () => {
       await request("/me/password", { method: "POST", body });
       form.reset();
+      onChanged();
       return vi ? "Đã đổi mật khẩu. Các thiết bị khác đã bị đăng xuất và bạn sẽ nhận được email báo." : "Password changed. Other devices were signed out and a notice is on its way by email.";
     }, { 400: vi ? "Mật khẩu hiện tại chưa đúng." : "The current password is not right." });
   }
@@ -70,11 +71,47 @@ function PasswordSection({ locale }: { locale: Locale }) {
   </section>;
 }
 
+type Device = { id: string; browser: string | null; system: string | null; created_at: string; last_used_at: string; current: boolean };
+
+function SessionSection({ locale }: { locale: Locale }) {
+  const vi = locale === "vi";
+  const { busy, run, message } = useAction(locale);
+  const { data, error, setData } = useAdminData<Device[]>("/me/sessions");
+  const time = (value: string) => new Intl.DateTimeFormat(vi ? "vi-VN" : "en-US", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Ho_Chi_Minh" }).format(new Date(value));
+  const name = ({ browser, system }: Device) => [browser, system].filter(Boolean).join(vi ? " trên " : " on ") || (vi ? "Thiết bị không rõ" : "Unknown device");
+
+  const end = (id?: string) => void run(async () => {
+    // 404: that session has ended already, which is what was asked for.
+    await request(id ? `/me/sessions/${id}` : "/me/sessions", { method: "DELETE" }).catch((failure: unknown) => {
+      if (!(failure instanceof RequestError && failure.status === 404)) throw failure;
+    });
+    setData(data!.filter((device) => device.current || (id && device.id !== id)));
+    return id ? (vi ? "Đã đăng xuất thiết bị đó." : "That device was signed out.") : (vi ? "Đã đăng xuất mọi thiết bị khác." : "All other devices were signed out.");
+  });
+
+  return <section aria-labelledby="sessions-title">
+    <h2 id="sessions-title">{vi ? "Thiết bị đang đăng nhập" : "Signed-in devices"}</h2>
+    {message}
+    {!data ? <LoadState locale={locale} error={error} /> : <>
+      <ul className="account-sessions">{data.map((device) => <li key={device.id}>
+        <strong>{name(device)}</strong>
+        {device.current && <span>{vi ? "Thiết bị này" : "This device"}</span>}
+        <span>{vi ? "Đăng nhập" : "Signed in"}: {time(device.created_at)}</span>
+        <span>{vi ? "Dùng lần cuối" : "Last used"}: {time(device.last_used_at)}</span>
+        {!device.current && <Button variant="outline" disabled={busy} aria-label={`${vi ? "Đăng xuất" : "Sign out"}: ${name(device)}, ${time(device.created_at)}`} onClick={() => end(device.id)}>{vi ? "Đăng xuất" : "Sign out"}</Button>}
+      </li>)}</ul>
+      {data.length > 1 && <Button variant="outline" disabled={busy} onClick={() => end()}>{vi ? "Đăng xuất mọi thiết bị khác" : "Sign out all other devices"}</Button>}
+    </>}
+  </section>;
+}
+
 export function AccountSecurity({ locale }: { locale: Locale }) {
   const vi = locale === "vi";
+  const [passwordChanges, setPasswordChanges] = useState(0);
   return <div className="account-panel">
     <h1>{vi ? "Bảo mật" : "Security"}</h1>
     <Link to="/account">{vi ? "Về tài khoản" : "Back to your account"}</Link>
-    <PasswordSection locale={locale} />
+    <PasswordSection locale={locale} onChanged={() => setPasswordChanges((count) => count + 1)} />
+    <SessionSection key={passwordChanges} locale={locale} />
   </div>;
 }
