@@ -4,7 +4,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "f_social_signup"
-down_revision = "f_real_catalogue"
+down_revision = "f_payment_review"
 branch_labels = None
 depends_on = None
 
