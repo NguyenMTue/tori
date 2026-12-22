@@ -14,14 +14,39 @@ _plain_street = r"(?:nguyễn|nguyen|trần|lê|phạm|pham|hoàng|hoang|huỳnh
 _house = r"\b\d{1,4}[a-zđ]?(?:/\d{1,4}[a-zđ]?)*"
 _district = r"(?:quận|quan|phường|phuong|huyện|xã|thành phố|tp|[qp]\.?\s*\d)"
 _capital = "[A-ZÀÁÂÃÈÉÊÌÍÒÓÔÕÙÚÝĂĐĨŨƠƯẠ-Ỹ]"
+_not_a_street = (
+    r"(?!(?:trek|giant|canyon|specialized|liv|brompton|bontrager|shimano|sram|maxxis|fizik"
+    r"|bell|control|mini|size)\b)"
+)
+_dot = r"(?:\.|\s+(?:dot|ch[ấa]m)\s+|\s*[(\[]\s*(?:dot|ch[ấa]m|\.)\s*[)\]]\s*)"
+_pressure = r"(?!\d+(?:[.,]\d+)?\s*(?:psi|bar)\b)"
+# What may stand between a label and its number: "stk của mình là", "account number is".
+_link = (
+    r"(?:[\s:#.-]|\b(?:của|cua|mình|minh|tôi|toi|em|anh|chị|là|la|số|so|is|my|no|number"
+    r"|ngân hàng|ngan hang|bank)\b)*"
+)
 _private = re.compile(
     "|".join(
         (
             # Email, also spelled out, and links, which can carry an order token.
-            r"[^\s]*@[^\s]*|https?://\S+|\bwww\.\S+",
+            rf"[\w.+%-]+\s*@\s*{_pressure}[\w-]+(?:\.[a-z][\w-]*)+",
+            r"[\w.+%-]*@(?!\d)[\w.-]+|https?://\S+|\bwww\.\S+",
             (
-                r"[\w.+-]+\s*[(\[]?\b(?:at|a còng)\b[)\]]?\s*"
-                r"(?:gmail|yahoo|hotmail|outlook|icloud)\s*(?:(?:\.|dot|chấm)\s*\w+)+"
+                r"(?<![\w.+-])(?!(?:look|buy|bought|see|seen|sold|sells?|shop|order|available|is|mua|xem)\b)"
+                rf"[\w+-]+(?:{_dot}[\w+-]+)*\s*[(\[]?\b(?:at|a c[òo]ng)\b[)\]]?\s*"
+                rf"[\w-]+(?:{_dot}[\w-]+)*?{_dot}(?:com|vn|net|org|edu|info|io|me|co|uk|test)\b"
+            ),
+            # A labelled identifier, also a round one that would read as an amount.
+            (
+                r"\b(?:stk|(?:số|so) (?:tài khoản|tai khoan|thẻ)|(?:account|card) (?:number|no\b\.?)|iban"
+                r"|cccd|cmnd|căn cước(?: công dân)?|can cuoc|chứng minh(?: nhân dân| thư)?|passport"
+                r"|hộ chiếu|ho chieu|mst|mã số thuế|ma so thue)\b"
+                rf"{_link}(?:(?!(?:xe|mua|dưới|duoi|under|tầm|tam)\b)[^\W\d]+[\s:]+)?{_link}"
+                r"[a-z]{0,3}\d(?:[ .-]?\d){5,18}(?!\d)"
+            ),
+            (
+                rf"\b(?:tài khoản|tai khoan|thẻ|account|card)\b{_link}(?![\d -]*000000\b)"
+                r"\d(?:[ -]?\d){7,18}(?![.,]?\d|\s*(?:đ|₫|vnd|vnđ|đồng))"
             ),
             # Order codes: the shop's UUID or its start, TR-1001, and a labelled code.
             r"\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b",
@@ -33,6 +58,8 @@ _private = re.compile(
             ),
             r"\border\s*#\s*[\w-]+",
             # Phones: Vietnamese numbers never start with 00, so grouped prices are safe.
+            r"(?<![\w.,])(?!\+\d{1,3}(?:[.,]\d{3})+(?!\d))(?:\+|00)[1-9]\d{0,2}(?:[ .()\-/]*\d){7,12}(?!\d)",
+            r"\(\d{3}\)\s*\d{3}[ .-]\d{4}\b",
             r"(?<!\w)(?:\(?\+?84\)?|\(?0(?=[ ._()\-/,]*[1-9]))(?:[ ._()\-/,]*\d){8,10}(?!\d)",
             (
                 r"\b(?:(?:không|một|hai|ba|bốn|tư|năm|sáu|bảy|tám|chín)[\s,.-]+){7,}"
@@ -58,8 +85,17 @@ _private = re.compile(
             rf"\bsố\s+{_house[2:]}\s+(?:đường|phố)\s+(?!trường|đua|phố|sỏi|dài|đèo|núi)\w+",
             rf"{_house}\s+(?:đường|phố)(?-i:(?:\s+{_capital}\w*)+)",
             (
+                rf"\b\d{{1,5}}[a-z]?\s+(?-i:(?:(?i:{_not_a_street})[A-Z][\w']*\s+){{1,3}}"
+                r"(?:St|Rd|Ave|Blvd|Dr|Ln|Ct|Road|Drive|Way|Court|Place)\b)"
+                r"(?!\s+(?:bikes?|bicycles?|tyres?|tires?|helmets?|wheels?|shoes|pedals?))"
+            ),
+            (
+                rf"{_house}(?-i:(?:\s+(?i:{_not_a_street}){_capital}\w*){{2,5}})"
+                rf"\s*,?\s*{_district}(?:\b|(?<=\d))"
+            ),
+            (
                 r"\b\d{1,5}[a-z]?\s+(?!inch|speed|mm|cm|kg|km|million)(?:[a-z']+\s+){1,2}"
-                r"(?:street|avenue|lane|boulevard)\b(?!\s+(?:bikes?|bicycles?|tyres?|tires?))"
+                r"(?:street|avenue|lane|boulevard|ave|blvd|st|rd)\b(?!\s+(?:bikes?|bicycles?|tyres?|tires?))"
             ),
             (
                 r"\b(?:(?:địa chỉ|dia chi)(?:\s+(?:của|cua|tôi|toi|mình|minh|em|nhà|nha|giao|nhận|hàng))+"

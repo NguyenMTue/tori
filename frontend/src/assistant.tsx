@@ -30,7 +30,7 @@ type Filters = { locale: Locale; style: string; size: string; budget_vnd: number
 const chatCopy = {
   vi: {
     title: "Trò chuyện với AI Tori", lead: "Hỏi về xe, phụ kiện, cỡ xe, tồn kho hoặc đơn hàng của bạn.",
-    privacy: "Đừng nhập tên, số điện thoại, email, địa chỉ hay thông tin thanh toán.",
+    privacy: "Đừng nhập tên, số điện thoại, email, địa chỉ, số giấy tờ hay thông tin thanh toán.",
     question: "Câu hỏi cho AI", ask: "Gửi câu hỏi", stop: "Dừng trả lời", waiting: "AI đang kiểm tra thông tin…",
     stopped: "Đã dừng câu trả lời.", complete: "AI đã trả lời.", empty: "Chưa có sản phẩm phù hợp với bộ lọc.",
     fallback: "AI chưa thể trả lời. Bạn có thể dùng bộ lọc xe hoặc hỏi nhân viên.",
@@ -49,7 +49,7 @@ const chatCopy = {
   },
   en: {
     title: "Chat with Tori AI", lead: "Ask about bikes, gear, sizing, availability, or your own orders.",
-    privacy: "Do not enter names, phone numbers, email addresses, street addresses, or payment details.",
+    privacy: "Do not enter names, phone numbers, email addresses, street addresses, ID numbers, or payment details.",
     question: "Question for AI", ask: "Send question", stop: "Stop answer", waiting: "AI is checking the shop…",
     stopped: "Answer stopped.", complete: "AI replied.", empty: "No products match the current filter.",
     fallback: "AI could not answer. Try the bike filter or ask staff.",

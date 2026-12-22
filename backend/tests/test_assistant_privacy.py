@@ -78,6 +78,39 @@ def test_private_samples_are_removed() -> None:
         assert secret not in filtered and "[private]" in filtered, message
 
 
+@pytest.mark.parametrize(
+    ("message", "secret"),
+    [
+        ("alice at example dot com", "alice"),
+        ("mail alice dot tran at example dot com nhé", "alice"),
+        ("ngoc a còng congty chấm vn", "ngoc"),
+        ("gửi alice (at) example.org", "alice"),
+        ("write to a@163.com", "163"),
+        ("zalo của mình @ngoc_1998", "ngoc_1998"),
+        ("+1 (415) 555-0123", "555"),
+        ("call (415) 555-0123", "555"),
+        ("whatsapp +44 20 7946 0958", "7946"),
+        ("0044-20-7946-0958", "7946"),
+        ("STK 123456000", "123456000"),
+        ("stk vietcombank của mình là 123456000", "123456000"),
+        ("số tài khoản: 0071 0001 23456", "23456"),
+        ("my account number is 123456000", "123456000"),
+        ("chuyển vào tài khoản 19876543", "19876543"),
+        ("CMND 123456000", "123456000"),
+        ("passport no. B1234567", "1234567"),
+        ("mã số thuế 0312345678", "0312345678"),
+        ("12 Main St", "Main"),
+        ("ship to 1600 Oak Hill Rd, thanks", "Oak"),
+        ("deliver to 12 main st please", "main"),
+        ("giao 25 Thảo Điền, quận 2", "Thảo Điền"),
+    ],
+)
+def test_reported_private_forms_are_removed(message: str, secret: str) -> None:
+    filtered = model_text(message)
+    assert secret not in filtered and "[private]" in filtered
+    assert model_text(filtered) == filtered
+
+
 @pytest.mark.parametrize("message", [*ORDINARY, *PRIVATE])
 def test_filtering_stored_text_again_changes_nothing(message: str) -> None:
     once = model_text(message)
@@ -95,6 +128,20 @@ def test_filtering_stored_text_again_changes_nothing(message: str) -> None:
         "1 triệu 2 cái được không",
         "giá 15.000.000 - 20.000.000 thì có gì",
         "đèn dưới 1.200.000 đồng, sạc 0-100 trong 3 giờ",
+        "lốp 700x28C @80psi",
+        "bơm 700x28C@5.5bar được không",
+        "tyres 28C @ 80 psi",
+        "look at tori dot vn",
+        "is it available at example.com",
+        "look at size 54. Me too",
+        "Trả góp cần CCCD không, xe 14.790.000đ?",
+        "thẻ quà tặng 1.500.000 VND",
+        "tăng thêm +1.500.000 VND",
+        "mua 2 Giant Control Mini Road",
+        "2 Trek Road bikes",
+        "size 54 Trek Domane, quận 7 còn không",
+        "cửa hàng số 2 Hà Nội",
+        "TORI-GIANT-ESCAPE-DISC-2-4",
     ],
 )
 def test_near_misses_pass(message: str) -> None:
