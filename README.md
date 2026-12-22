@@ -136,9 +136,8 @@ the same PostgreSQL instance without replacing the live database. Verify the
 restore before deliberately switching the app to it; a failed restore can
 leave an empty database with the requested name.
 
-The API runs the exchange-rate task by default. Mail has no runnable delivery
-worker yet. This stack does not start the payment worker or set the Stripe keys,
-so it does not activate either integration.
+The API runs the exchange-rate task by default. This stack does not start the
+mail or payment worker and does not set the Stripe keys.
 
 ## Withdrawn workshop fits
 
