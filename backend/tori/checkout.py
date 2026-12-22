@@ -824,7 +824,7 @@ def delivery_routes(db: Database, locality: str | None) -> list[DeliveryCoverage
         return []
     parent = db.scalar(
         select(DeliveryLocality)
-        .where(DeliveryLocality.code == locality)
+        .where(DeliveryLocality.code == locality, DeliveryLocality.active)
         .with_for_update(read=True)
     )
     if parent is None:
@@ -845,7 +845,7 @@ def shipping_bands(db: Database, locality: str | None) -> list[ShippingWeightBan
     return list(
         db.scalars(
             select(ShippingWeightBand)
-            .where(ShippingWeightBand.locality == locality)
+            .where(ShippingWeightBand.locality == locality, ShippingWeightBand.active)
             .order_by(ShippingWeightBand.max_weight_grams)
             .with_for_update(read=True)
         )

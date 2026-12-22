@@ -1,0 +1,1 @@
+GSAP 3.15.1 (gsap, ScrollTrigger): GreenSock standard no-charge licence, https://gsap.com/standard-license

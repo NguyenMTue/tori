@@ -11,11 +11,13 @@ set -a
 . ./.env
 set +a
 (cd backend && uv run --locked alembic upgrade head)
-(cd backend && uv run --locked uvicorn tori.main:app --reload)
+(cd backend && uv run --locked uvicorn tori.main:app --reload --no-access-log)
 ```
 
 In another terminal, run `cd frontend && pnpm install --frozen-lockfile && pnpm dev`.
 Vite proxies `/api` to FastAPI. The health endpoint is `/api/health`.
+Keep Uvicorn access logging off and omit OAuth callback query strings from
+reverse-proxy access logs. They can contain authorization codes and state.
 
 Run backend checks from `backend/` with `uv run --locked ruff check .`,
 `uv run --locked ruff format --check .`, `uv run --locked mypy tori tests migrations`
@@ -25,6 +27,17 @@ build from `frontend/` with `pnpm build`.
 Run the database-backed tests only against a disposable migrated database by
 setting `TORI_TEST_DATABASE_URL` and running `uv run --locked pytest` in
 `backend/`. Google and Facebook sign-in tests inject local fake providers.
+
+To send outbox email to a Mailtrap sandbox, export `MAILTRAP_API_TOKEN`,
+`MAILTRAP_SANDBOX_ID`, `DATABASE_URL`, and the public `APP_ORIGIN`, then run
+`uv run --locked python -m tori.account_mail` in `backend/`. The worker stops on
+SIGINT or SIGTERM. Permanent rejections and exhausted retries appear as `failed`
+in `outbox_jobs`. A 429 does not count as an attempt: the worker waits for
+`Retry-After`, or backs off up to five minutes, until the link in the mail expires
+or, for order mail, for 24 hours. A 401 or 403 means the token or sandbox ID is
+wrong: the mail stays pending and the worker exits with status 1. Database errors
+are logged and waited out. Delivery is at-least-once: an accepted send with a lost
+response or interrupted acknowledgment can be retried.
 
 To load the source-backed catalogue with simulated store inventory locally, run
 `uv run --locked python -m tori.demo` in `backend/` with `DATABASE_URL` exported.
@@ -100,6 +113,64 @@ without a key (it needs Docker, or `DATABASE_URL` for a server where it
 may create databases). `--live` uses `ANTHROPIC_API_KEY` from the process,
 costs real money, and stops before US$1.
 
+## Social sign-in
+
+Enable Google sign-in with `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, or
+Facebook with `FACEBOOK_APP_ID` and `FACEBOOK_APP_SECRET`. Register the exact
+callback at `<APP_ORIGIN>/api/auth/<provider>/callback`. Facebook and Google
+accounts without provider-proved email need a confirmation email before sign-up.
+
+## Stripe test payments
+
+Tori only accepts Stripe test-mode credentials. In a [Stripe sandbox](https://docs.stripe.com/keys), get the secret test key (`sk_test_…`) and test publishable key (`pk_test_…`). Set `STRIPE_SECRET_KEY` for the API and worker, and `VITE_STRIPE_PUBLISHABLE_KEY` for Vite before starting it or building the frontend. Do not put the secret or webhook signing key in a `VITE_` variable or commit them. Leave `STRIPE_LOG` unset: Stripe debug output can include response data, so the API and the worker refuse to use Stripe while it is set. Set `APP_ORIGIN` to the exact storefront origin so authentication can return customers to their order.
+
+For local webhooks, authenticate the [Stripe CLI](https://docs.stripe.com/stripe-cli) to the same sandbox and keep this running:
+
+```sh
+stripe listen --forward-to http://127.0.0.1:8000/api/webhooks/stripe \
+  --events checkout.session.completed,checkout.session.expired,payment_intent.succeeded,payment_intent.payment_failed,refund.created,refund.updated,refund.failed,charge.refunded,charge.dispute.created,charge.dispute.updated,charge.dispute.closed
+```
+
+Set the listener's `whsec_…` signing secret as `STRIPE_WEBHOOK_SECRET` for the API and restart it. For a remote sandbox endpoint, use that endpoint's signing secret instead of the CLI secret. Run the payment worker alongside the API, with the same database and Stripe test key:
+
+```sh
+(cd backend && uv run --locked python -m tori.worker)
+```
+
+The worker creates and expires sessions, reconciles payment events and sends refunds. Tori uses its own hold deadline; the worker explicitly expires open Stripe sessions when they can no longer be used. VND is sent as whole dong. Without a secret key the API refuses orders that need a card payment, and without a publishable key the storefront disables that button; free orders still work. Stripe enforces the account's settlement-currency minimum, including after conversion (for example, the equivalent of USD 0.50 for a USD settlement account).
+
+Stock is held for 30 minutes. At that deadline Tori releases it, even if Stripe has not given a final answer yet, and keeps the order closed to a second payment. A payment that arrives later keeps the order only if everything is still available; otherwise Tori refunds it in full. The exception is an order already flagged for review before its deadline: its stock stays held until the review ends.
+
+Tori flags a payment for review when a Stripe record cannot be read or does not match the order, when Stripe collected a different amount, or when there is no final answer after 23 hours. It never opens a second session or sends a second refund because of a review. Flagged orders come first in the staff order list with the reason. The worker keeps checking and clears the flag once the Stripe record is correct, for example after its metadata is corrected. A payment of a different amount stays flagged until Stripe reports the matching payment or you close the order as described below.
+
+### Recover a record that stays missing or wrong
+
+Work in the same Stripe sandbox as the configured key. Tori has no staff button for this, because a wrong decision can lose a payment.
+
+1. **Order.** Wait 24 hours after the order was placed. Search the Stripe Dashboard for `metadata:order_id=<order-id>`. If a payment exists for a different amount, refund it in full there. Continue only when no session is open and no money is left to return. Then close the order, which releases any held stock and frees the cart:
+
+   ```sh
+   (cd backend && uv run --locked python -c '
+   import sys
+   from uuid import UUID
+   from sqlalchemy.orm import Session
+   from tori.db import database_engine
+   from tori.orders import close_without_capture
+   with Session(database_engine()) as db, db.begin():
+       close_without_capture(db, UUID(sys.argv[1]))
+   ' <order-id>)
+   ```
+
+2. **Refund.** Confirm with Stripe support that the original refund does not exist and will not be processed. Read the latest attempt for the refund and clear its missing Stripe reference:
+
+   ```sql
+   UPDATE refund_attempts SET provider_refund_id = NULL WHERE key = 'tori-refund:<refund-id>:<generation>';
+   ```
+
+   Create the refund at Stripe for exactly the same amount with the metadata `tori_refund_key` set to that key. The worker finds it and settles the refund without sending another one.
+
+Try these [test cards](https://docs.stripe.com/testing) in Stripe's payment form with a future expiry and any three-digit CVC: `4242 4242 4242 4242` succeeds, `4000 0000 0000 0002` declines, and `4000 0025 0000 3155` prompts for authentication. Use Stripe's test authentication dialog; never enter a real card.
+
 ## Deploy
 
 On the Linux Compose host, allow inbound TCP 80 and 443. Set `TORI_SITE` to
@@ -135,8 +206,9 @@ the same PostgreSQL instance without replacing the live database. Verify the
 restore before deliberately switching the app to it; a failed restore can
 leave an empty database with the requested name.
 
-The API runs the exchange-rate task by default. Mail and payment have no
-runnable delivery workers yet; this stack does not activate those integrations.
+The API runs the exchange-rate task by default. This stack does not start the
+mail or payment worker and does not set the Stripe keys. Social sign-up that
+requires an email confirmation needs a separately running mail worker.
 
 ## Withdrawn workshop fits
 
