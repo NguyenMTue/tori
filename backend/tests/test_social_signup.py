@@ -301,6 +301,36 @@ def test_only_the_browser_that_started_can_create_the_account(
     assert flow.browser.get("/api/me").json()["email"] == flow.email
 
 
+@pytest.mark.parametrize("planted", ["", "short", "b" * 43 + "="])
+def test_tabs_that_finish_together_share_one_browser(flow: Flow, planted: str) -> None:
+    if planted:
+        flow.browser.cookies.set(
+            social_signup_cookie, planted, domain="tori.test", path="/"
+        )
+    states = {}
+    for provider in ("facebook", "google"):
+        start = flow.browser.get(f"/api/auth/{provider}/start", follow_redirects=False)
+        location = urlsplit(start.headers["Location"])
+        states[provider] = parse_qs(location.query)["state"][0]
+    marks = set()
+    # Both callbacks leave with the cookies from before either answer.
+    before = dict(flow.browser.cookies)
+    for provider, state in states.items():
+        with TestClient(
+            app, base_url=origin, client=(f"{flow.key}-{provider}", 5000)
+        ) as tab:
+            tab.cookies.update(before)
+            response = tab.get(
+                f"/api/auth/{provider}/callback",
+                params={"state": state, "code": "code"},
+                follow_redirects=False,
+            )
+            assert response.headers["Location"] == neutral_page
+            marks.add(response.cookies[social_signup_cookie])
+    [mark] = marks
+    assert mark != planted and len(mark) == 43
+
+
 def test_changed_provider_email_revokes_stale_pending_proof_and_preserves_linked_account(
     flow: Flow,
 ) -> None:

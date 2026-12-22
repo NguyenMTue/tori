@@ -1,5 +1,6 @@
 import hashlib
 import os
+import re
 import secrets
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal
@@ -259,9 +260,28 @@ def oauth_error(
     return response
 
 
+def keep_signup_browser(request: Request, response: Response) -> str:
+    """Mark this browser for social sign-up; tabs share one mark."""
+    from tori.account_mail import proof_lifetime
+
+    token = request.cookies.get(social_signup_cookie, "")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{43}", token):
+        token = secrets.token_urlsafe(32)
+    response.set_cookie(
+        social_signup_cookie,
+        token,
+        max_age=int(proof_lifetime.total_seconds()),
+        secure=True,
+        httponly=True,
+        samesite="lax",
+    )
+    return token
+
+
 @router.get("/auth/{provider}/start")
 def oauth_start(
     provider: ProviderName,
+    request: Request,
     adapter: Annotated[LoginProvider | None, Depends(login_provider)],
 ) -> RedirectResponse:
     if adapter is None:
@@ -280,6 +300,8 @@ def oauth_start(
         httponly=True,
         samesite="lax",
     )
+    # Set before the provider pages open, so callbacks of two tabs agree on it.
+    keep_signup_browser(request, response)
     return response
 
 
@@ -294,7 +316,7 @@ def oauth_callback(
     error: str | None = None,
 ) -> RedirectResponse:
     from tori.account import Mailbox
-    from tori.account_mail import proof_lifetime, queue_proof
+    from tori.account_mail import queue_proof
 
     cookie_name = f"__Host-tori-{provider}"
     expected, _, verifier = request.cookies.get(cookie_name, "").partition(".")
@@ -346,9 +368,13 @@ def oauth_callback(
             if user is None:
                 user = oauth_user(db, provider, identity.subject)
         if user is None:
-            browser_token = request.cookies.get(
-                social_signup_cookie
-            ) or secrets.token_urlsafe(32)
+            response = RedirectResponse(
+                "/account/social-check", status_code=303, headers=oauth_headers
+            )
+            response.delete_cookie(
+                cookie_name, secure=True, httponly=True, samesite="lax"
+            )
+            browser_token = keep_signup_browser(request, response)
             existing = db.scalar(select(User.id).where(func.lower(User.email) == email))
             if existing is not None:
                 queue_proof(db, "social_existing", email)
@@ -364,20 +390,6 @@ def oauth_callback(
                     )
                 )
             db.commit()
-            response = RedirectResponse(
-                "/account/social-check", status_code=303, headers=oauth_headers
-            )
-            response.delete_cookie(
-                cookie_name, secure=True, httponly=True, samesite="lax"
-            )
-            response.set_cookie(
-                social_signup_cookie,
-                browser_token,
-                max_age=int(proof_lifetime.total_seconds()),
-                secure=True,
-                httponly=True,
-                samesite="lax",
-            )
             return response
     if not user.active:
         return oauth_error("account_unavailable", cookie_name)
