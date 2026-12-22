@@ -20,7 +20,7 @@ from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from alembic.script import ScriptDirectory
 from fastapi.testclient import TestClient
-from httpx import Response as HTTPResponse
+from httpx2 import Response as HTTPResponse
 from sqlalchemy import delete, func, select, text
 from sqlalchemy import event as sqlalchemy_event
 from sqlalchemy.exc import DBAPIError, IntegrityError
@@ -458,15 +458,22 @@ def test_cart_mutations_reject_equal_revision_from_another_account(
         for method, path, input_key, payload in mutations:
             data = {"revision": stale["revision"], **payload}
             for identity in ({}, {"checkout_id": "not-a-uuid"}):
+                invalid_body = {**data, **identity}
                 invalid = client.request(
-                    method, path, headers=headers, **{input_key: {**data, **identity}}
+                    method,
+                    path,
+                    headers=headers,
+                    json=invalid_body if input_key == "json" else None,
+                    params=invalid_body if input_key == "params" else None,
                 )
                 assert invalid.status_code == 422, invalid.text
+            stale_body = {**data, "checkout_id": stale["checkout_id"]}
             rejected = client.request(
                 method,
                 path,
                 headers=headers,
-                **{input_key: {**data, "checkout_id": stale["checkout_id"]}},
+                json=stale_body if input_key == "json" else None,
+                params=stale_body if input_key == "params" else None,
             )
             assert rejected.status_code == 409, rejected.text
             assert rejected.json()["detail"] == {
@@ -1255,25 +1262,27 @@ def test_confirmation_samples_database_time_after_waiting_for_slot(
         )
 
 
-def staff_login(client: TestClient, store: int | None) -> None:
+def staff_login(client: TestClient, store: int | None) -> UUID:
     email = f"{uuid4().hex}@example.test"
     with Session(database_engine()) as db, db.begin():
         # Every test client shares one address, so earlier tests would spend the limit.
         db.execute(delete(LoginLimit))
-        db.add(
-            User(
-                email=email,
-                password_hash=passwords.hash("local-test"),
-                role="staff" if store is not None else "admin",
-                store_id=store,
-            )
+        user = User(
+            email=email,
+            password_hash=passwords.hash("local-test"),
+            role="staff" if store is not None else "admin",
+            store_id=store,
         )
+        db.add(user)
+        db.flush()
+        user_id = user.id
     response = client.post(
         "/api/auth/login",
         headers=headers,
         json={"email": email, "password": "local-test"},
     )
     assert response.status_code == 200, response.text
+    return user_id
 
 
 def test_split_delivery_one_weight_fee_and_store_scoped_dispatch(

@@ -52,6 +52,67 @@ during an outage. The storefront shows the rate date and displays USD as
 unavailable before the first successful refresh. The theme and language
 settings persist in the browser.
 
+## Shopping assistant
+
+Set `ANTHROPIC_API_KEY` in the backend process to enable Claude Haiku 5.5.
+Without a key, the same panel offers the existing catalogue filter and staff
+chat. The admin assistant switch (`GET`/`PATCH /api/admin/assistant`) pauses
+new model requests without disabling the filter or staff inbox. Product pages
+offer up to three questions whose answers are recorded for that product, and a
+question box.
+
+The assistant uses the public catalogue, current stock, recorded fit rules, and
+a minimal view of the signed-in customer's own orders. It never receives account
+or order contact fields or review text. Before sending a question the backend
+removes phone numbers, email addresses (also spelled out), links, order codes,
+street addresses, labelled or long identity, card and account numbers, and
+announced names by pattern, and writes shop shorthand as clear values ("1tr5"
+becomes 1.500.000 VND, "1m7" becomes 170 cm). Every other word reaches the
+model, so a bare personal name can pass, and an unlabelled round number is read
+as an amount; the panel asks people not to type private details. Conversation
+text is not logged. The last six answered turns (filtered question, checked
+answer, product slugs) are stored with the login or guest session, are filtered
+again on every read, and are deleted with that session. A guest conversation
+ends at sign-in and at sign-out: an answer that arrives later is dropped.
+Follow-up requests re-read the recent products; neither the browser nor an old
+turn can supply price evidence. The model can propose only an SKU that was read
+in this turn, after a message that asks to add or buy; the proposal still needs
+the customer's cart confirmation; there are no payment or order action tools.
+
+The model makes at most four calls per turn within 20 seconds. PostgreSQL
+reserves a conservative upper bound (US$0.024) for each turn and records the
+spend per shop day and month. There is no spending cap by default; an admin can
+set or remove a daily and a monthly cap, and switch the assistant off, at
+`/admin/assistant`. Each account or guest session gets 30 admitted turns a day,
+including timed-out and interrupted turns, and each network address can send 12
+questions a minute (`TORI_CHAT_PER_MINUTE`; raise it when a class shares one address). Complete calls settle from reported input, cache and output
+usage; interrupted calls without final usage are charged their reservation.
+Set a provider spending limit too if the same key is used outside Tori.
+
+The cards are authoritative, and the model is told to leave numbers to them. A
+streamed sentence that still states a price, a stock level or a size must match
+the record, read in this turn, of the product it is said about; spelled-out
+prices and advice on a size without a size-chart result never pass. Other
+sentences are replaced by one note to check the card or ask staff. The check is
+strict, so a true but unclear sentence can be replaced too. The visitor's own
+budget passes only when worded as a limit ("no bike under 10 million"), never as
+a price or a discount. Other facts, such as weight or material, are not checked.
+
+Each turn records its result, tools, stop reasons, time, cost and thumbs up or
+down, without the text or the person; admins see the newest 50 turns. A hash of
+the turn and its session lets only that session rate it. For staff
+help the panel shows the reason, the products, the customer's own last two
+questions and the last answer. Nothing is attached until the customer ticks the
+box, and they can still edit the message before sending it.
+
+`backend/tests/assistant_eval.py` asks 120 questions through the real chat
+route, each on a fresh database copy. From `backend/`, `PYTHONPATH=. uv run
+--locked python tests/assistant_eval.py --fake` checks the questions and their
+checks, and that swapped prices and invented stock or sizes are not shown,
+without a key (it needs Docker, or `DATABASE_URL` for a server where it
+may create databases). `--live` uses `ANTHROPIC_API_KEY` from the process,
+costs real money, and stops before US$1.
+
 ## Social sign-in
 
 Enable Google sign-in with `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, or
@@ -112,42 +173,31 @@ Try these [test cards](https://docs.stripe.com/testing) in Stripe's payment form
 
 ## Deploy
 
-On the Linux Compose host, allow inbound TCP 80 and 443. Set `TORI_SITE` to
-the public hostname (for example, `<ip-with-dashes>.sslip.io`) and `APP_ORIGIN`
-to its exact `https://` origin. Confirm the hostname resolves to the host before
-deploying; Caddy obtains and renews the certificate automatically.
+[DEPLOY.md](DEPLOY.md) (Vietnamese) has every step from an empty Ubuntu server to
+a running site, with keys, backups and restores.
 
-```sh
-install -m 600 .env.prod.example .env.prod
-# Edit .env.prod on the host; use the same random URL-safe password in both fields.
-./deploy.sh <commit>
-curl --fail "https://<hostname>/api/health"
-```
+`./deploy.sh <commit>` builds the committed files, backs up, migrates, and then
+switches the API and storefront. If activation fails, it restarts the old images.
+Deploying the active commit again only applies a changed `.env.prod`. The server
+keeps the active and the previous release; `./rollback.sh` returns to the previous
+one and does not downgrade the database. Keep migrations compatible with the
+running and prior releases. Schedule maintenance for incompatible changes
+(including the populated database upgrade to `0018` below). Handle PostgreSQL
+image upgrades separately.
 
-Deploy builds the committed files, backs up PostgreSQL and migrates before
-switching the API and storefront. If activation fails, it restarts the old
-images. Use `./rollback.sh` to return to the previous release; it does not
-downgrade the database. Keep migrations compatible with the running and prior
-releases. Schedule maintenance for incompatible changes (including the populated
-database upgrade to `0018` below). Handle PostgreSQL image upgrades separately.
-Keep `.tori-deploy/` and the active and previous image tags for rollback.
+`./backup.sh` writes the database and the uploaded photos into one file under
+`.tori-deploy/backups/` and keeps seven. `./restore.sh <backup> <new-database>`
+rehearses a restore beside the live database. `./restore.sh <backup> --live`
+replaces the live data and keeps the old database under a new name.
 
-Add this entry to the deployment user's crontab (replace the checkout path):
+The API runs the exchange-rate task by default. The mail and payment workers
+always run; without a key they stay idle. A worker that stops five times stays
+idle and shows as unhealthy until the next deployment; the site is not affected.
+An empty provider key leaves that feature off.
 
-```cron
-0 2 * * * cd /srv/tori && ./backup.sh
-```
-
-The same seven-file retention applies to daily and pre-deploy backups under
-`.tori-deploy/backups/`. Keep protected off-host copies as well. Run
-`./restore.sh <backup-file> <new-database>` to restore into a new database in
-the same PostgreSQL instance without replacing the live database. Verify the
-restore before deliberately switching the app to it; a failed restore can
-leave an empty database with the requested name.
-
-The API runs the exchange-rate task by default. This stack does not start the
-mail or payment worker and does not set the Stripe keys. Social sign-up that
-requires an email confirmation needs a separately running mail worker.
+Actions are pinned by commit and images by digest. When you change a version,
+change its pin in the same commit; `postgres` is pinned in `compose.yaml`,
+`compose.prod.yaml`, `ci.yml` and `frontend/e2e/start-api.sh`.
 
 ## Withdrawn workshop fits
 

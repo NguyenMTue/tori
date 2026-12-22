@@ -4,6 +4,7 @@ import re
 import secrets
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
@@ -23,6 +24,7 @@ from tori.login_providers import (
     ProviderName,
 )
 from tori.models import (
+    AssistantExchange,
     CartProposal,
     GuestSession,
     Identity,
@@ -85,10 +87,16 @@ def require_origin(request: Request) -> None:
         raise HTTPException(403, "Origin rejected")
 
 
-def rate_limit(db: Session, request: Request, *, assessment: bool = False) -> None:
+def rate_limit(
+    db: Session, request: Request, *, assessment: bool = False, chat: bool = False
+) -> None:
     client = request.client.host if request.client else "unknown"
+    limit = 12
     if assessment:
         client = f"assessment:{client}"
+    elif chat:
+        client = f"chat:{client}"
+        limit = int(os.environ.get("TORI_CHAT_PER_MINUTE", "12"))
     window = datetime.now(UTC).replace(second=0, microsecond=0)
     db.execute(delete(LoginLimit).where(LoginLimit.window_start < window))
     query = insert(LoginLimit).values(client=client, window_start=window, attempts=1)
@@ -104,10 +112,12 @@ def rate_limit(db: Session, request: Request, *, assessment: bool = False) -> No
         ).returning(LoginLimit.attempts)
     )
     db.commit()
-    if attempts is None or attempts > 12:
+    if attempts is None or attempts > limit:
         message = (
             "Too many assessment requests"
             if assessment
+            else "Too many questions"
+            if chat
             else "Too many sign-in attempts"
         )
         raise HTTPException(429, message, {"Retry-After": "60"})
@@ -117,16 +127,28 @@ def token_hash(token: str) -> bytes:
     return hashlib.sha256(token.encode()).digest()
 
 
-def issue_session(db: Session, req: Request, res: Response, user: User) -> Profile:
-    guest = req.cookies.get("__Host-tori-guest")
-    if guest:
-        guest_id = db.scalar(
-            select(GuestSession.id)
-            .where(GuestSession.token_hash == token_hash(guest))
-            .with_for_update()
+def end_guest_conversation(db: Session, request: Request) -> UUID | None:
+    """The guest cookie outlives a sign-in and a sign-out; its conversation does not."""
+    guest = request.cookies.get("__Host-tori-guest")
+    if not guest:
+        return None
+    guest_id = db.scalar(
+        update(GuestSession)
+        .where(GuestSession.token_hash == token_hash(guest))
+        .values(conversation=uuid4())
+        .returning(GuestSession.id)
+    )
+    if guest_id is not None:
+        db.execute(
+            delete(AssistantExchange).where(AssistantExchange.guest_id == guest_id)
         )
-        if guest_id is not None:
-            db.execute(delete(CartProposal).where(CartProposal.principal == guest_id))
+    return guest_id
+
+
+def issue_session(db: Session, req: Request, res: Response, user: User) -> Profile:
+    guest_id = end_guest_conversation(db, req)
+    if guest_id is not None:
+        db.execute(delete(CartProposal).where(CartProposal.principal == guest_id))
     old_token = req.cookies.get(session_cookie)
     if old_token:
         db.execute(
@@ -200,12 +222,13 @@ def me(user: Annotated[User, Depends(current_user)]) -> Profile:
 
 @router.post("/logout", status_code=204, dependencies=[Depends(require_origin)])
 def logout(request: Request, db: Database) -> Response:
+    end_guest_conversation(db, request)
     token = request.cookies.get(session_cookie)
     if token:
         db.execute(
             delete(LoginSession).where(LoginSession.token_hash == token_hash(token))
         )
-        db.commit()
+    db.commit()
     response = Response(status_code=204)
     response.delete_cookie(session_cookie, secure=True, httponly=True, samesite="lax")
     return response

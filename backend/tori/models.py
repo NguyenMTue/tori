@@ -20,7 +20,7 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, synonym
 
 from tori.db import Base
 
@@ -325,6 +325,10 @@ class GuestSession(Base):
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
     token_hash: Mapped[bytes] = mapped_column(unique=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # Changes at sign-in and sign-out: the next person here starts a new conversation.
+    conversation: Mapped[UUID] = mapped_column(
+        Uuid, server_default=func.gen_random_uuid()
+    )
 
 
 class Checkout(Base):
@@ -618,14 +622,23 @@ class Appointment(Base):
     state: Mapped[str] = mapped_column(Text)
 
 
+settlement_source_constraint = """
+    (source = 'stripe' AND settlement_key NOT LIKE 'cash:%')
+    OR (source = 'cash' AND outcome = 'sale' AND settlement_key LIKE 'cash:%')
+"""
+
+
 class CaptureDecision(Base):
     __tablename__ = "capture_decisions"
     __table_args__ = (
         CheckConstraint(
             "outcome IN ('sale', 'reversal') AND amount_minor > 0", name="outcome"
         ),
+        CheckConstraint(settlement_source_constraint, name="source"),
     )
-    intent_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    settlement_key: Mapped[str] = mapped_column(Text, primary_key=True)
+    intent_id = synonym("settlement_key")
+    source: Mapped[str] = mapped_column(Text, server_default="stripe")
     order_id: Mapped[UUID] = mapped_column(ForeignKey("orders.id"), index=True)
     outcome: Mapped[str] = mapped_column(Text)
     amount_minor: Mapped[int] = mapped_column(BigInteger)
@@ -705,14 +718,17 @@ class Shipment(Base):
     __table_args__ = (
         UniqueConstraint("order_id", "store_id"),
         CheckConstraint(
-            "status IN ('reserved', 'preparing', 'shipped', 'delivered', 'cancelled')",
+            "status IN ('reserved', 'preparing', 'shipped', 'delivered', 'cancelled',"
+            " 'returning', 'returned')",
             name="status",
         ),
+        CheckConstraint("cash_delivery_attempts BETWEEN 0 AND 2", name="cash_attempts"),
     )
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
     order_id: Mapped[UUID] = mapped_column(ForeignKey("orders.id"))
     store_id: Mapped[int] = mapped_column(ForeignKey("stores.id"))
     status: Mapped[str] = mapped_column(Text)
+    cash_delivery_attempts: Mapped[int] = mapped_column(server_default="0")
     promised_on: Mapped[date]
     coverage_revision: Mapped[int]
     fee_vnd: Mapped[int] = mapped_column(BigInteger)
@@ -806,6 +822,7 @@ class OrderHistory(Base):
     operation: Mapped[str] = mapped_column(Text)
     actor_id: Mapped[UUID] = mapped_column(Uuid)
     recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    details: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
 
 
 class DiscountPolicy(Base):
@@ -840,6 +857,15 @@ class DiscountCode(Base):
     revision: Mapped[int] = mapped_column(server_default="1")
 
 
+payment_method_constraint = """
+    (method = 'card' AND expected_minor > 0 AND state NOT IN ('cash_due', 'cash_received', 'void'))
+    OR (method = 'no_charge' AND state = 'no_charge')
+    OR (method IN ('cash_pickup', 'cash_delivery') AND currency = 'VND'
+        AND expected_minor > 0 AND state IN ('cash_due', 'cash_received', 'void')
+        AND provider_session_id IS NULL AND provider_intent_id IS NULL)
+"""
+
+
 class Payment(Base):
     __tablename__ = "payments"
     __table_args__ = (
@@ -847,11 +873,18 @@ class Payment(Base):
         CheckConstraint(
             "(expected_minor = 0) = (state = 'no_charge')", name="no_charge_amount"
         ),
+        CheckConstraint(payment_method_constraint, name="method"),
+        Index(
+            "ix_payments_cash_due",
+            "order_id",
+            postgresql_where=text("state = 'cash_due'"),
+        ),
     )
     order_id: Mapped[UUID] = mapped_column(ForeignKey("orders.id"), primary_key=True)
     currency: Mapped[str] = mapped_column(Text)
     expected_minor: Mapped[int] = mapped_column(BigInteger)
     state: Mapped[str] = mapped_column(Text)
+    method: Mapped[str] = mapped_column(Text, server_default="card")
 
     provider_session_id: Mapped[str | None] = mapped_column(Text, unique=True)
     provider_intent_id: Mapped[str | None] = mapped_column(Text, unique=True)
@@ -885,7 +918,7 @@ class Refund(Base):
         CheckConstraint("amount_minor > 0", name="positive_amount"),
         Index(
             "uq_refunds_delivery_fee",
-            "intent_id",
+            "settlement_key",
             unique=True,
             postgresql_where=text("includes_delivery_fee"),
         ),
@@ -895,9 +928,10 @@ class Refund(Base):
     booking_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("bookings.id"), index=True
     )
-    intent_id: Mapped[str] = mapped_column(
-        ForeignKey("capture_decisions.intent_id"), index=True
+    settlement_key: Mapped[str] = mapped_column(
+        ForeignKey("capture_decisions.settlement_key"), index=True
     )
+    intent_id = synonym("settlement_key")
     operation: Mapped[str] = mapped_column(Text, unique=True)
     amount_minor: Mapped[int] = mapped_column(BigInteger)
     includes_delivery_fee: Mapped[bool] = mapped_column(server_default=text("false"))
@@ -1230,6 +1264,84 @@ class SupportMessage(Base):
     sent_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.clock_timestamp()
     )
+
+
+class AssistantSetting(Base):
+    __tablename__ = "assistant_settings"
+    __table_args__ = (
+        CheckConstraint("id = 1", name="singleton"),
+        CheckConstraint(
+            "daily_nanodollars >= 0 AND monthly_nanodollars >= 0", name="caps"
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    enabled: Mapped[bool] = mapped_column(server_default=text("true"))
+    # NULL means no cap.
+    daily_nanodollars: Mapped[int | None] = mapped_column(BigInteger)
+    monthly_nanodollars: Mapped[int | None] = mapped_column(BigInteger)
+
+
+class AssistantDailySpend(Base):
+    __tablename__ = "assistant_daily_spend"
+    __table_args__ = (CheckConstraint("nanodollars >= 0", name="nonnegative"),)
+
+    day: Mapped[date] = mapped_column(primary_key=True)
+    nanodollars: Mapped[int] = mapped_column(BigInteger, server_default="0")
+
+
+class AssistantDailyTurn(Base):
+    __tablename__ = "assistant_daily_turns"
+    __table_args__ = (CheckConstraint("turns > 0", name="positive"),)
+
+    day: Mapped[date] = mapped_column(primary_key=True)
+    principal: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    turns: Mapped[int]
+
+
+class AssistantTurn(Base):
+    """What a turn did and cost. It never holds the text or who asked."""
+
+    __tablename__ = "assistant_turns"
+    __table_args__ = (
+        CheckConstraint(
+            "mode IN ('model', 'handover', 'fallback', 'stopped')", name="mode"
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.clock_timestamp(), index=True
+    )
+    mode: Mapped[str] = mapped_column(Text)
+    reason: Mapped[str | None] = mapped_column(Text)
+    tools: Mapped[list[str]] = mapped_column(JSONB)
+    stops: Mapped[list[str]] = mapped_column(JSONB)
+    milliseconds: Mapped[int]
+    nanodollars: Mapped[int] = mapped_column(BigInteger)
+    helpful: Mapped[bool | None]
+    # A hash of this id and the asking session: it checks a rating, and names nobody.
+    owner_proof: Mapped[bytes | None]
+
+
+class AssistantExchange(Base):
+    __tablename__ = "assistant_exchanges"
+    __table_args__ = (
+        CheckConstraint(
+            "(session_hash IS NULL) <> (guest_id IS NULL)", name="one_session"
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    session_hash: Mapped[bytes | None] = mapped_column(
+        ForeignKey("sessions.token_hash", ondelete="CASCADE"), index=True
+    )
+    guest_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("guest_sessions.id", ondelete="CASCADE"), index=True
+    )
+    question: Mapped[str] = mapped_column(Text)
+    answer: Mapped[str] = mapped_column(Text)
+    product_ids: Mapped[list[str]] = mapped_column(JSONB)
 
 
 class SupportHours(Base):
