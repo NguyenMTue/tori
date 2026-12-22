@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { expect, test, type Page, type TestInfo } from "@playwright/test";
+import { expect, test, type Cookie, type Page, type TestInfo } from "@playwright/test";
 
 const admin = "/api/admin/journal/posts";
 const unsafeText = '<img src=x onerror="alert(1)">\n[unsafe](javascript:alert(1))';
@@ -8,11 +8,16 @@ const content = {
   en: { title: "Journal test article", description: "Journal test description", body: unsafeText },
 };
 
+// One sign-in per worker: the server allows 12 a minute and this file has 10 tests a browser.
+let session: Cookie[] | undefined;
+
 async function signIn(page: Page, baseURL: string) {
+  if (session) return page.context().addCookies(session);
   const login = await page.request.post("/api/auth/login", {
     headers: { Origin: baseURL }, data: { email: "journal-admin@example.test", password: "aftercare-fixture" },
   });
   expect(login.status()).toBe(200);
+  session = await page.context().cookies();
 }
 
 async function createPost(page: Page, baseURL: string, publish = false) {
