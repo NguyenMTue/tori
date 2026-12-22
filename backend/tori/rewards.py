@@ -1,10 +1,10 @@
 from datetime import datetime, timedelta
-from typing import Annotated
+from typing import Annotated, NamedTuple
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from sqlalchemy import func, select, text
+from sqlalchemy import Text, case, cast, func, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -17,6 +17,7 @@ from tori.models import (
     Booking,
     ExchangeRate,
     Order,
+    OrderHistory,
     OrderLine,
     OrderUnit,
     Payment,
@@ -27,7 +28,7 @@ from tori.models import (
     Shipment,
     User,
 )
-from tori.rates import database_time
+from tori.rates import database_time, return_cutoff
 
 router = APIRouter()
 max_integer = 2_147_483_647
@@ -59,7 +60,12 @@ class WalletEntry(BaseModel):
     points: int
     order_id: UUID | None
     created_at: datetime
-    expires_at: datetime | None
+
+
+class WaitingPoints(BaseModel):
+    points: int
+    # Empty while an open return request decides whether the points stay.
+    usable_at: datetime | None
 
 
 class ExpiringPoints(BaseModel):
@@ -70,6 +76,7 @@ class ExpiringPoints(BaseModel):
 class Wallet(BaseModel):
     balance: int
     terms: RuleTerms | None
+    waiting: list[WaitingPoints] = Field(default_factory=list)
     next_expiry: ExpiringPoints | None = None
     entries: list[WalletEntry] = Field(default_factory=list)
 
@@ -168,36 +175,82 @@ def entry(
     )
 
 
-def lots(db: Session, user_id: UUID) -> list[tuple[RewardEntry, int]]:
+class Lot(NamedTuple):
+    earn: RewardEntry
+    points: int
+    # None while a return asked for before the deadline is still open.
+    usable_at: datetime | None
+    expires_at: datetime
+
+    def spendable(self, now: datetime) -> bool:
+        # Points taken back after they were spent leave a debt, which does not expire.
+        return self.points < 0 or (
+            self.usable_at is not None and self.usable_at <= now < self.expires_at
+        )
+
+
+def lots(db: Session, user_id: UUID) -> list[Lot]:
     changes = (
         select(RewardEntry.source, func.sum(RewardEntry.points).label("delta"))
         .where(RewardEntry.user_id == user_id, RewardEntry.source.is_not(None))
         .group_by(RewardEntry.source)
         .subquery()
     )
-    return [
-        (earn, int(remaining))
-        for earn, remaining in db.execute(
-            select(RewardEntry, RewardEntry.points + func.coalesce(changes.c.delta, 0))
-            .outerjoin(changes, RewardEntry.key == changes.c.source)
-            .where(RewardEntry.user_id == user_id, RewardEntry.kind == "earn")
-            .order_by(RewardEntry.expires_at, RewardEntry.key)
+    in_time = (
+        ReturnClaim.order_id == RewardEntry.order_id,
+        ReturnClaim.requested_at < RewardEntry.usable_at,
+    )
+    open_claim = (
+        select(ReturnClaim.id)
+        .where(*in_time, ReturnClaim.status.not_in(("completed", "rejected")))
+        .exists()
+    )
+    claim_id = cast(ReturnClaim.id, Text)
+    last_closed = (
+        select(func.max(OrderHistory.recorded_at))
+        .join(
+            ReturnClaim,
+            (ReturnClaim.order_id == OrderHistory.order_id)
+            & OrderHistory.operation.in_(
+                ("return:reject:" + claim_id, "return:settle:" + claim_id)
+            ),
         )
-    ]
+        .where(*in_time)
+        .correlate(RewardEntry)
+        .scalar_subquery()
+    )
+    result = []
+    for earn, points, waits, closed in db.execute(
+        select(
+            RewardEntry,
+            RewardEntry.points + func.coalesce(changes.c.delta, 0),
+            open_claim,
+            last_closed,
+        )
+        .outerjoin(changes, RewardEntry.key == changes.c.source)
+        .where(RewardEntry.user_id == user_id, RewardEntry.kind == "earn")
+    ):
+        assert earn.usable_at is not None and earn.expires_at is not None
+        usable_at = max(earn.usable_at, closed or earn.usable_at)
+        result.append(
+            Lot(
+                earn,
+                int(points),
+                None if waits else usable_at,
+                # The lifetime starts when the points can be used.
+                earn.expires_at + (usable_at - earn.usable_at),
+            )
+        )
+    return sorted(result, key=lambda lot: (lot.expires_at, lot.earn.key))
 
 
 def balance(db: Session, user_id: UUID, now: datetime) -> int:
-    # Points taken back after they were spent leave a debt, which does not expire.
-    return sum(
-        points
-        for earn, points in lots(db, user_id)
-        if points <= 0 or (earn.expires_at is not None and earn.expires_at > now)
-    )
+    return sum(lot.points for lot in lots(db, user_id) if lot.spendable(now))
 
 
 def expire(db: Session, user_id: UUID, now: datetime) -> None:
-    for earn, points in lots(db, user_id):
-        if points > 0 and earn.expires_at is not None and earn.expires_at <= now:
+    for earn, points, usable_at, expires_at in lots(db, user_id):
+        if points > 0 and usable_at is not None and expires_at <= now:
             expired = db.scalar(
                 select(func.count())
                 .select_from(RewardEntry)
@@ -226,15 +279,21 @@ def wallet(
         return Wallet(balance=0, terms=terms)
     now = database_time(db)
     expire(db, user.id, now)
-    available = lots(db, user.id)
+    owned = lots(db, user.id)
+    available = [lot for lot in owned if lot.spendable(now)]
     result = Wallet(
-        balance=sum(points for _, points in available),
+        balance=sum(lot.points for lot in available),
         terms=terms,
+        waiting=[
+            WaitingPoints(points=lot.points, usable_at=lot.usable_at)
+            for lot in owned
+            if lot.points > 0 and not lot.spendable(now)
+        ],
         next_expiry=next(
             (
-                ExpiringPoints(points=points, expires_at=earn.expires_at)
-                for earn, points in available
-                if points > 0 and earn.expires_at is not None
+                ExpiringPoints(points=lot.points, expires_at=lot.expires_at)
+                for lot in available
+                if lot.points > 0
             ),
             None,
         ),
@@ -257,14 +316,15 @@ def reserve_rewards(db: Session, user_id: UUID, order: Order, points: int) -> No
     if not points:
         return
     db.get(RewardAccount, user_id, with_for_update=True)
-    expire(db, user_id, database_time(db))
-    available = lots(db, user_id)
-    if points > sum(remaining for _, remaining in available):
+    now = database_time(db)
+    expire(db, user_id, now)
+    available = [lot for lot in lots(db, user_id) if lot.spendable(now)]
+    if points > sum(lot.points for lot in available):
         raise reward_conflict("reward_balance_changed")
-    for earn, remaining in available:
-        spent = min(points, max(0, remaining))
+    for lot in available:
+        spent = min(points, max(0, lot.points))
         if spent:
-            entry(db, earn, order.id, "redeem", -spent, spent)
+            entry(db, lot.earn, order.id, "redeem", -spent, spent)
             points -= spent
 
 
@@ -281,15 +341,23 @@ def sync_rewards(db: Session, order: Order) -> None:
     claims = select(ReturnClaim.id).where(ReturnClaim.unit_id == OrderUnit.id)
     kept: list[OrderUnit] = []
     returned: list[OrderUnit] = []
-    received = True
     appointment = db.get(Appointment, order.id)
-    collected = appointment is not None and appointment.state == "collected"
-    for unit, refunded, refused, shipment in db.execute(
+    collected_at = (
+        db.scalar(
+            select(OrderHistory.recorded_at).where(
+                OrderHistory.order_id == order.id, OrderHistory.operation == "collect"
+            )
+        )
+        if appointment is not None and appointment.state == "collected"
+        else None
+    )
+    receipts: list[datetime | None] = []
+    for unit, refunded, refused, delivered_at in db.execute(
         select(
             OrderUnit,
             claims.where(ReturnClaim.status == "completed").exists(),
             claims.where(ReturnClaim.status == "rejected").exists(),
-            Shipment.status,
+            case((Shipment.status == "delivered", Shipment.delivered_at)),
         )
         .join(OrderLine, OrderLine.id == OrderUnit.line_id)
         .outerjoin(Shipment, Shipment.id == OrderUnit.shipment_id)
@@ -304,9 +372,7 @@ def sync_rewards(db: Session, order: Order) -> None:
             returned.append(unit)
             continue
         kept.append(unit)
-        received = received and (
-            collected if unit.shipment_id is None else shipment == "delivered"
-        )
+        receipts.append(collected_at if unit.shipment_id is None else delivered_at)
 
     entries = list(
         db.scalars(select(RewardEntry).where(RewardEntry.order_id == order.id))
@@ -331,7 +397,12 @@ def sync_rewards(db: Session, order: Order) -> None:
     earn = next((row for row in entries if row.kind == "earn"), None)
     taken = sum(-row.points for row in entries if row.kind == "reverse")
     excess = earn.points - taken - target if earn is not None else 0
-    fresh = target if earn is None and received and finished(db, order) else 0
+    received = [receipt for receipt in receipts if receipt is not None]
+    fresh = (
+        target
+        if earn is None and len(received) == len(receipts) and finished(db, order)
+        else 0
+    )
     if due <= 0 and excess <= 0 and fresh <= 0:
         return
 
@@ -340,6 +411,8 @@ def sync_rewards(db: Session, order: Order) -> None:
     now = database_time(db)
     expire(db, user_id, now)
     if fresh > 0:
+        # The last item received decides; a workshop job can finish even later.
+        usable_at = max(return_cutoff(max(received)), now)
         db.add(
             RewardEntry(
                 key=f"earn:{order.id}",
@@ -347,7 +420,8 @@ def sync_rewards(db: Session, order: Order) -> None:
                 user_id=user_id,
                 kind="earn",
                 points=fresh,
-                expires_at=now + timedelta(days=rule.expires_days),
+                usable_at=usable_at,
+                expires_at=usable_at + timedelta(days=rule.expires_days),
             )
         )
     if excess > 0:

@@ -55,6 +55,7 @@ def upgrade() -> None:
         sa.Column("source", sa.Text(), sa.ForeignKey("reward_entries.key")),
         sa.Column("kind", sa.Text(), nullable=False),
         sa.Column("points", sa.BigInteger(), nullable=False),
+        sa.Column("usable_at", sa.DateTime(timezone=True)),
         sa.Column("expires_at", sa.DateTime(timezone=True)),
         sa.Column(
             "created_at",
@@ -66,8 +67,9 @@ def upgrade() -> None:
             "(order_id IS NULL) = (kind = 'expire')", name="order_event"
         ),
         sa.CheckConstraint(
-            "(kind = 'earn' AND points > 0 AND source IS NULL AND expires_at IS NOT NULL) OR "
-            "(source IS NOT NULL AND expires_at IS NULL AND "
+            "(kind = 'earn' AND points > 0 AND source IS NULL AND usable_at IS NOT NULL "
+            "AND expires_at IS NOT NULL AND expires_at > usable_at) OR "
+            "(source IS NOT NULL AND usable_at IS NULL AND expires_at IS NULL AND "
             "((kind IN ('redeem', 'expire', 'reverse') AND points < 0) OR "
             "(kind = 'restore' AND points > 0)))",
             name="entry",

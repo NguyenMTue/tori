@@ -1,15 +1,20 @@
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timedelta
+from contextlib import contextmanager
+from datetime import datetime, timedelta
 from decimal import Decimal
 from threading import Barrier
 from uuid import UUID, uuid4
 
 import pytest
 import test_checkout
+from alembic.config import Config
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
+from alembic.script import ScriptDirectory
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import func, select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 from test_cash import (
@@ -37,18 +42,23 @@ from tori.db import database_engine
 from tori.main import app
 from tori.models import (
     Checkout,
+    DeliveryCoverage,
     ExchangeRate,
     Inventory,
     Order,
+    OrderHistory,
     Quote,
+    Refund,
+    ReturnClaim,
     RewardAccount,
     RewardEntry,
     RewardRule,
+    Shipment,
     User,
     Variant,
 )
 from tori.orders import close_without_capture, decide_capture, expire_due, locked_order
-from tori.rates import database_time
+from tori.rates import database_time, return_cutoff
 from tori.rewards import (
     RuleTerms,
     balance,
@@ -150,6 +160,7 @@ def grant(sku: str, points: int, days: int = 365) -> None:
                 user_id=user_id,
                 kind="earn",
                 points=points,
+                usable_at=database_time(db) - timedelta(days=30),
                 expires_at=database_time(db) + timedelta(days=days),
             )
         )
@@ -210,14 +221,21 @@ def card_order(
     return UUID(placed.json()["order_id"])
 
 
-def capture(order_id: UUID) -> None:
+def refunds(order_id: UUID) -> list[int]:
+    with Session(database_engine()) as db:
+        return list(
+            db.scalars(select(Refund.amount_minor).where(Refund.order_id == order_id))
+        )
+
+
+def capture(order_id: UUID, expected: str = "sale") -> None:
     with Session(database_engine()) as db, db.begin():
         order = locked_order(db, order_id)
         assert order is not None
         outcome = decide_capture(
             db, order_id, f"intent-{order_id}", order.total_minor, "VND"
         )
-        assert outcome == "sale"
+        assert outcome == expected
 
 
 def collect(admin: TestClient, order_id: UUID) -> None:
@@ -232,13 +250,9 @@ def settle_again(order_id: UUID) -> None:
         sync_rewards(db, order)
 
 
-def return_unit(
-    buyer: TestClient,
-    admin: TestClient,
-    order_id: UUID,
-    unit: int,
-    issue: str = "unused",
-) -> int:
+def ask_return(
+    buyer: TestClient, order_id: UUID, unit: int, issue: str | None = None
+) -> str:
     path = f"/api/orders/{order_id}"
     detail = buyer.get(path).json()
     asked = buyer.post(
@@ -248,14 +262,20 @@ def return_unit(
             "unit_ids": [detail["units"][unit]["id"]],
             "reason": "Unused",
             "revision": detail["revision"],
+            "issue": issue,
         },
     )
     assert asked.status_code == 201, asked.text
-    claim = asked.json()["claim_ids"][0]
-    for action in ("approve", "receive", "settle"):
+    return str(asked.json()["claim_ids"][0])
+
+
+def decide_return(
+    admin: TestClient, order_id: UUID, claim: str, *actions: str, issue: str = "unused"
+) -> int:
+    for action in actions:
         result = admin.post(
             f"/api/admin/orders/{order_id}/returns/{claim}",
-            headers=cash_headers(f"{action}-{unit}"),
+            headers=cash_headers(f"{action}-{claim}"),
             json={
                 "action": action,
                 "condition": "saleable",
@@ -267,6 +287,102 @@ def return_unit(
     return int(result.json()["refund_minor"])
 
 
+def return_unit(
+    buyer: TestClient,
+    admin: TestClient,
+    order_id: UUID,
+    unit: int,
+    issue: str = "unused",
+) -> int:
+    claim = ask_return(
+        buyer, order_id, unit, issue if issue in ("faulty", "wrong") else None
+    )
+    return decide_return(
+        admin, order_id, claim, "approve", "receive", "settle", issue=issue
+    )
+
+
+def waiting(buyer: TestClient) -> list[tuple[int, datetime | None]]:
+    return [
+        (row["points"], row["usable_at"] and datetime.fromisoformat(row["usable_at"]))
+        for row in buyer.get("/api/me/rewards").json()["waiting"]
+    ]
+
+
+def collected_at(order_id: UUID) -> datetime:
+    with Session(database_engine()) as db:
+        found = db.scalar(
+            select(OrderHistory.recorded_at).where(
+                OrderHistory.order_id == order_id, OrderHistory.operation == "collect"
+            )
+        )
+        assert found is not None
+        return found
+
+
+@contextmanager
+def rewriting(db: Session) -> Iterator[None]:
+    """Tests move time by moving dates that the shop itself can never change."""
+    switch = "ALTER TABLE reward_entries {} TRIGGER reject_reward_rewrite"
+    db.connection().exec_driver_sql(switch.format("DISABLE"))
+    yield
+    db.flush()
+    db.connection().exec_driver_sql(switch.format("ENABLE"))
+
+
+def days_pass(order_id: UUID, days: int = 9) -> None:
+    """Move everything that already happened to this order into the past."""
+    back = timedelta(days=days)
+    with Session(database_engine()) as db, db.begin(), rewriting(db):
+        earn = db.get(RewardEntry, f"earn:{order_id}")
+        assert earn is not None and earn.usable_at and earn.expires_at
+        earn.usable_at -= back
+        earn.expires_at -= back
+        for event in db.scalars(
+            select(OrderHistory).where(OrderHistory.order_id == order_id)
+        ):
+            event.recorded_at -= back
+        for claim in db.scalars(
+            select(ReturnClaim).where(ReturnClaim.order_id == order_id)
+        ):
+            claim.requested_at -= back
+            claim.cutoff_at -= back
+
+
+def split_delivery(buyer: TestClient, sku: str, stores: list[int], spend: int) -> UUID:
+    """Two units at 1,000,000 VND, one from each store, paid by card."""
+    set_price(sku, 1_000_000)
+    with Session(database_engine()) as db, db.begin():
+        for stock in db.scalars(
+            select(Inventory).join(Variant).where(Variant.sku == sku)
+        ):
+            stock.on_hand = 1
+    delivery_zone(sku, stores[0])
+    with Session(database_engine()) as db, db.begin():
+        db.add(DeliveryCoverage(locality=sku, store_id=stores[1], lead_days=2))
+    body = pay_request(
+        buyer,
+        sku,
+        2,
+        delivery_locality=sku,
+        delivery_address="Test address",
+        reward_points=spend,
+    )
+    placed = buyer.post("/api/orders", headers=cash_headers("split"), json=body)
+    assert placed.status_code == 201, placed.text
+    order_id = UUID(placed.json()["order_id"])
+    capture(order_id)
+    return order_id
+
+
+def deliver(admin: TestClient, order_id: UUID, shipment: str) -> None:
+    path = f"/api/admin/orders/{order_id}/shipments/{shipment}"
+    sent = admin.post(f"{path}/dispatch", headers=headers, json={"tracking": "demo"})
+    assert sent.status_code == 200, sent.text
+    done = admin.post(f"{path}/deliver", headers=headers)
+    assert done.status_code == 200, done.text
+
+
 def test_only_an_administrator_publishes_complete_versioned_terms(
     checkout_data: tuple[TestClient, str, list[int]],
 ) -> None:
@@ -276,6 +392,7 @@ def test_only_an_administrator_publishes_complete_versioned_terms(
     assert buyer.get("/api/me/rewards").json() == {
         "balance": 0,
         "terms": None,
+        "waiting": [],
         "next_expiry": None,
         "entries": [],
     }
@@ -407,14 +524,11 @@ def test_card_order_earns_once_when_collected_under_its_own_terms(
     path = f"/api/admin/orders/{order_id}/collect"
     assert together((admin, path, "a", {}), (admin, path, "b", {})) == [200, 200]
     assert ledger(order_id) == [("earn", 6_500)]
-    wallet = buyer.get("/api/me/rewards").json()
-    assert wallet["balance"] == wallet["next_expiry"]["points"] == 6_500
+    assert points(buyer) == 0 and [row[0] for row in waiting(buyer)] == [6_500]
     with Session(database_engine()) as db:
         earn = db.get(RewardEntry, f"earn:{order_id}")
-        assert earn is not None and earn.expires_at is not None
-        assert abs(earn.expires_at - earn.created_at - timedelta(days=365)) < timedelta(
-            seconds=5
-        )
+        assert earn is not None and earn.usable_at and earn.expires_at
+        assert earn.expires_at - earn.usable_at == timedelta(days=365)
         earn.points = 9_999_999
         with pytest.raises(DBAPIError, match="immutable"):
             db.flush()
@@ -434,7 +548,8 @@ def test_cash_order_earns_only_when_the_money_is_received(
         200,
         409,
     ]
-    assert ledger(order_id) == [("earn", 6_500)] and points(buyer) == 6_500
+    assert ledger(order_id) == [("earn", 6_500)] and points(buyer) == 0
+    assert waiting(buyer) == [(6_500, return_cutoff(collected_at(order_id)))]
 
 
 @pytest.mark.parametrize("checkout_data", ["accessory"], indirect=True)
@@ -532,12 +647,12 @@ def test_returns_refund_money_paid_and_settle_points_by_unit(
     assert points(buyer) == 4_000
     capture(order_id)
     collect(admin, order_id)
-    assert points(buyer) == 4_000 + 1_900
+    assert points(buyer) == 4_000 and [row[0] for row in waiting(buyer)] == [1_900]
     # Half of 1,900,000 VND paid: never the 1,000,000 VND list price.
     assert return_unit(buyer, admin, order_id, 0) == 950_000
-    assert points(buyer) == 4_000 + 5_000 + 950
+    assert points(buyer) == 9_000 and [row[0] for row in waiting(buyer)] == [950]
     assert return_unit(buyer, admin, order_id, 1) == 950_000
-    assert points(buyer) == 14_000
+    assert points(buyer) == 14_000 and waiting(buyer) == []
     before = ledger(order_id)
     settle_again(order_id)
     assert ledger(order_id) == before
@@ -566,28 +681,243 @@ def test_a_refused_return_keeps_the_points(
     ]
 
 
-def test_points_spent_before_a_return_become_a_debt_not_a_smaller_refund(
+def refuse_spending(buyer: TestClient, sku: str, store: int, spend: int) -> None:
+    status, detail = quote(buyer, sku, pickup_store_id=store, reward_points=spend)
+    assert (status, detail["code"]) == (409, "reward_balance_changed")
+    user_id = buyer_id(sku)
+    other = past_order(user_id)
+    with Session(database_engine()) as db, db.begin():
+        order = locked_order(db, other)
+        assert order is not None
+        with pytest.raises(HTTPException) as refused:
+            reserve_rewards(db, user_id, order, spend)
+        assert refused.value.status_code == 409
+
+
+def test_earned_points_wait_for_the_return_deadline(
+    shop: tuple[TestClient, TestClient, str, list[int]],
+) -> None:
+    buyer, admin, sku, stores = shop
+    order_id = card_order(buyer, sku, stores[0])
+    capture(order_id)
+    collect(admin, order_id)
+    deadline = return_cutoff(collected_at(order_id))
+    assert waiting(buyer) == [(6_500, deadline)] and points(buyer) == 0
+    refuse_spending(buyer, sku, stores[0], 600)
+    moment = timedelta(microseconds=1)
+    end = deadline + timedelta(days=365)
+    with Session(database_engine()) as db:
+        assert [
+            balance(db, buyer_id(sku), now)
+            for now in (deadline - moment, deadline, end - moment, end)
+        ] == [0, 6_500, 6_500, 0]
+    # A return in time cancels them: no debt, and the whole payment goes back.
+    assert return_unit(buyer, admin, order_id, 0) == 6_500_125
+    assert waiting(buyer) == [] and points(buyer) == 0
+    assert ledger(order_id) == [("earn", 6_500), ("reverse", -6_500)]
+
+
+@pytest.mark.parametrize("ending", ["reject", "settle"])
+def test_an_open_return_keeps_points_locked_after_the_deadline(
+    shop: tuple[TestClient, TestClient, str, list[int]], ending: str
+) -> None:
+    buyer, admin, sku, stores = shop
+    order_id = card_order(buyer, sku, stores[0], 2)
+    capture(order_id)
+    collect(admin, order_id)
+    claim = ask_return(buyer, order_id, 0)
+    days_pass(order_id)
+    assert waiting(buyer) == [(13_000, None)] and points(buyer) == 0
+    refuse_spending(buyer, sku, stores[0], 600)
+    if ending == "reject":
+        decide_return(admin, order_id, claim, "reject")
+        left = 13_000
+    else:
+        decide_return(admin, order_id, claim, "approve")
+        assert waiting(buyer) == [(13_000, None)]
+        decide_return(admin, order_id, claim, "receive")
+        assert waiting(buyer) == [(13_000, None)]
+        assert decide_return(admin, order_id, claim, "settle") == 6_500_125
+        left = 6_500
+    wallet = buyer.get("/api/me/rewards").json()
+    assert wallet["balance"] == left and wallet["waiting"] == []
+    # The lifetime starts now, not on the deadline that passed while they were locked.
+    expiry = datetime.fromisoformat(wallet["next_expiry"]["expires_at"])
+    with Session(database_engine()) as db:
+        lifetime = expiry - database_time(db)
+    assert timedelta(days=364, hours=23) < lifetime <= timedelta(days=365)
+
+
+def test_a_warranty_refund_after_the_deadline_leaves_a_debt(
     shop: tuple[TestClient, TestClient, str, list[int]],
 ) -> None:
     buyer, admin, sku, stores = shop
     first = card_order(buyer, sku, stores[0])
     capture(first)
     collect(admin, first)
+    days_pass(first)
+    assert waiting(buyer) == [] and points(buyer) == 6_500
+    # A late warranty request does not lock points that are already usable.
+    claim = ask_return(buyer, first, 0, "faulty")
+    assert points(buyer) == 6_500
     second = card_order(buyer, sku, stores[0], reward_points=6_500)
     capture(second)
     assert points(buyer) == 0
-    assert return_unit(buyer, admin, first, 0) == 6_500_125
+    refund = decide_return(
+        admin, first, claim, "approve", "receive", "settle", issue="faulty"
+    )
+    assert refund == 6_500_125
     assert points(buyer) == -6_500
     # New points pay the debt before anything can be spent.
     grant(sku, 7_000)
-    status, detail = quote(
+    refuse_spending(buyer, sku, stores[0], 501)
+
+
+@pytest.mark.parametrize("checkout_data", ["accessory"], indirect=True)
+@pytest.mark.parametrize("first_day", [-3, 3])
+def test_the_last_item_received_sets_the_date(
+    shop: tuple[TestClient, TestClient, str, list[int]], first_day: int
+) -> None:
+    buyer, admin, sku, stores = shop
+    order_id = split_delivery(buyer, sku, stores, 0)
+    shipments = [
+        row["id"] for row in buyer.get(f"/api/orders/{order_id}").json()["shipments"]
+    ]
+    deliver(admin, order_id, shipments[0])
+    assert waiting(buyer) == [] and ledger(order_id) == []
+    with Session(database_engine()) as db, db.begin():
+        shipment = db.get(Shipment, UUID(shipments[0]))
+        assert shipment is not None and shipment.delivered_at is not None
+        shipment.delivered_at += timedelta(days=first_day)
+    deliver(admin, order_id, shipments[1])
+    with Session(database_engine()) as db:
+        last = db.scalar(
+            select(func.max(Shipment.delivered_at)).where(Shipment.order_id == order_id)
+        )
+    assert last is not None
+    assert waiting(buyer) == [(2_000, return_cutoff(last))]
+
+
+@pytest.mark.parametrize("checkout_data", ["accessory"], indirect=True)
+def test_cancelling_one_parcel_settles_only_its_points(
+    shop: tuple[TestClient, TestClient, str, list[int]],
+) -> None:
+    buyer, admin, sku, stores = shop
+    grant(sku, 1_000)
+    order_id = split_delivery(buyer, sku, stores, 1_000)
+    detail = buyer.get(f"/api/orders/{order_id}").json()
+    gone, sent = (row["id"] for row in detail["shipments"])
+    cancelled = buyer.post(
+        f"/api/orders/{order_id}/cancel",
+        headers=cash_headers("cancel-one"),
+        json={"revision": detail["revision"], "shipment_ids": [gone]},
+    )
+    assert cancelled.json()["refund_minor"] == 995_000, cancelled.text
+    assert ledger(order_id) == [("redeem", -1_000), ("restore", 500)]
+    assert points(buyer) == 500
+    deliver(admin, order_id, sent)
+    assert ledger(order_id) == [("earn", 995), ("redeem", -1_000), ("restore", 500)]
+    assert [amount for amount, _ in waiting(buyer)] == [995] and points(buyer) == 500
+
+
+@pytest.mark.parametrize("in_stock", [True, False])
+def test_a_late_card_payment_settles_the_points_once(
+    shop: tuple[TestClient, TestClient, str, list[int]], in_stock: bool
+) -> None:
+    buyer, _, sku, stores = shop
+    grant(sku, 600)
+    order_id = card_order(buyer, sku, stores[0], reward_points=600)
+    make_overdue(order_id)
+    expire_due(database_engine(), limit=None)
+    with Session(database_engine()) as db, db.begin():
+        order = db.get(Order, order_id)
+        assert order is not None and order.state == "checking"
+        if not in_stock:
+            for stock in db.scalars(
+                select(Inventory).join(Variant).where(Variant.sku == sku)
+            ):
+                stock.on_hand = 0
+    # The payment is still unknown, so the points stay taken.
+    assert points(buyer) == 0
+    for _ in range(2):
+        capture(order_id, "sale" if in_stock else "reversal")
+    if in_stock:
+        assert ledger(order_id) == [("redeem", -600)] and points(buyer) == 0
+    else:
+        assert ledger(order_id) == [("redeem", -600), ("restore", 600)]
+        assert points(buyer) == 600
+        assert refunds(order_id) == [6_500_125 - 6_000]
+
+
+def test_a_payment_after_closing_returns_money_but_not_spent_points_again(
+    shop: tuple[TestClient, TestClient, str, list[int]],
+) -> None:
+    buyer, _, sku, stores = shop
+    grant(sku, 600)
+    first = card_order(buyer, sku, stores[0], reward_points=600)
+    with Session(database_engine()) as db, db.begin():
+        close_without_capture(db, first)
+    second = card_order(buyer, sku, stores[0], reward_points=600)
+    for _ in range(2):
+        capture(first, "reversal")
+    settle_again(first)
+    capture(second)
+    assert ledger(first) == [("redeem", -600), ("restore", 600)]
+    assert ledger(second) == [("redeem", -600)]
+    assert points(buyer) == 0 and refunds(first) == [6_500_125 - 6_000]
+
+
+@pytest.mark.parametrize(
+    "change", [{}, {**terms, "earn_vnd": 5_000, "redeem_vnd": 1, "min_points": 9_000}]
+)
+def test_a_quote_keeps_its_rule_when_a_new_one_is_published(
+    shop: tuple[TestClient, TestClient, str, list[int]], change: dict[str, int]
+) -> None:
+    buyer, admin, sku, stores = shop
+    grant(sku, 600)
+    body = pay_request(
         buyer,
         sku,
+        1,
         pickup_store_id=stores[0],
         pickup_slot_id=pickup_slot(stores[0]),
-        reward_points=501,
+        reward_points=600,
     )
-    assert (status, detail["code"]) == (409, "reward_balance_changed")
+    publish(admin, change)
+    placed = buyer.post("/api/orders", headers=cash_headers("old-rule"), json=body)
+    assert placed.status_code == 201, placed.text
+    order_id = UUID(placed.json()["order_id"])
+    with Session(database_engine()) as db:
+        order = db.get(Order, order_id)
+        assert order is not None and order.total_minor == 6_500_125 - 6_000
+    capture(order_id)
+    collect(admin, order_id)
+    assert ledger(order_id) == [("earn", 6_494), ("redeem", -600)]
+
+
+def test_downgrade_refuses_reward_history_but_allows_empty_tables(
+    shop: tuple[TestClient, TestClient, str, list[int]],
+) -> None:
+    grant(shop[2], 600)
+    revision = ScriptDirectory.from_config(Config("alembic.ini")).get_revision(
+        "f_rewards"
+    )
+    assert revision is not None
+    with (
+        database_engine().connect() as connection,
+        connection.begin() as transaction,
+        Operations.context(MigrationContext.configure(connection)),
+    ):
+        for table in ("reward_rules", "reward_entries"):
+            with (
+                pytest.raises(DBAPIError, match="Refusing to discard reward history"),
+                connection.begin_nested(),
+            ):
+                revision.module.downgrade()
+            connection.execute(text(f"TRUNCATE {table}"))
+        revision.module.downgrade()
+        revision.module.upgrade()
+        transaction.rollback()
 
 
 def test_two_checkouts_cannot_spend_the_same_points(
@@ -671,20 +1001,13 @@ def test_lapsed_points_are_not_spendable_and_stay_lapsed_when_restored(
     # Spent while valid, given back after the expiry date.
     grant(sku, 600)
     order_id = card_order(buyer, sku, stores[0], reward_points=600)
-    with Session(database_engine()) as db, db.begin():
-        db.connection().exec_driver_sql(
-            "ALTER TABLE reward_entries DISABLE TRIGGER reject_reward_rewrite"
-        )
+    with Session(database_engine()) as db, db.begin(), rewriting(db):
         for earn in db.scalars(
             select(RewardEntry).where(
                 RewardEntry.user_id == user_id, RewardEntry.kind == "earn"
             )
         ):
             earn.expires_at = database_time(db)
-        db.flush()
-        db.connection().exec_driver_sql(
-            "ALTER TABLE reward_entries ENABLE TRIGGER reject_reward_rewrite"
-        )
     with Session(database_engine()) as db, db.begin():
         close_without_capture(db, order_id)
     assert ledger(order_id) == [("redeem", -600), ("restore", 600)]

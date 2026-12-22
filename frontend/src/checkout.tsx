@@ -6,7 +6,7 @@ import type { Cart, Currency, Locale } from "./api";
 import { useCart } from "./cart";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
-import { RewardRules, rewardNumber, type Wallet } from "./rewards";
+import { RewardRules, rewardNumber, WaitingPoints, type Wallet } from "./rewards";
 import { NativeSelect, NativeSelectOption } from "./components/ui/native-select";
 import { PaymentConfirmation } from "./payment-confirmation";
 import type { CardConfirmation } from "./payment-confirmation";
@@ -298,6 +298,7 @@ function CheckoutForm({ locale, cardReady }: { locale: Locale; cardReady: boolea
           </fieldset>}
           {!!cart.lines.length && wallet && rewardTerms && <fieldset className="checkout-fields"><legend>{text.rewards}</legend>
             <p>{text.rewardBalance}: {rewardNumber(wallet.balance, locale)}</p>
+            <WaitingPoints wallet={wallet} locale={locale} />
             <RewardRules terms={rewardTerms} locale={locale} />
             {usablePoints < rewardTerms.min_points ? <p>{text.rewardFew}</p> : <>
               <p>{text.rewardMost}: {rewardNumber(usablePoints, locale)}</p>

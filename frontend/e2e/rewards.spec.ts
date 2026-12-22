@@ -54,6 +54,7 @@ test("an administrator turns rewards on, a customer spends and earns points", as
     await vietnamese("/account");
     await expect(page.getByText("Số dư: 20.000")).toBeVisible();
     await expect(page.getByText("Tích điểm từ đơn hàng: +20.000")).toBeVisible();
+    await expect(page.getByText(/^12\.990 điểm đang chờ, dùng được từ \d+\/\d+$/)).toBeVisible();
     await check(page, "rewards-account-vi", size);
 
     const cart = await (await page.request.get("/api/cart")).json();
@@ -65,7 +66,16 @@ test("an administrator turns rewards on, a customer spends and earns points", as
     const most = Math.floor(Math.floor(price / 10) / 10);
     expect(most).toBeGreaterThan(500);
 
-    await page.goto("/checkout");
+    await english("/checkout");
+    await page.getByRole("textbox", { name: "Name" }).fill("Rewards Buyer");
+    await page.getByRole("textbox", { name: "Email" }).fill("buyer@example.test");
+    await page.getByRole("textbox", { name: "Phone" }).fill("0900000000");
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await expect(page.getByText(/^12,990 points waiting, usable from [A-Z][a-z]{2} \d+$/)).toBeVisible();
+    // Waiting points are not offered: the balance holds only what can be spent.
+    await expect(page.getByText("Available points: 20,000")).toBeVisible();
+    await check(page, "rewards-checkout-en", size);
+    await vietnamese("/checkout");
     await page.getByRole("textbox", { name: "Họ và tên" }).fill("Rewards Buyer");
     await page.getByRole("textbox", { name: "Email" }).fill("buyer@example.test");
     await page.getByRole("textbox", { name: "Điện thoại" }).fill("0900000000");
@@ -79,6 +89,7 @@ test("an administrator turns rewards on, a customer spends and earns points", as
     await points.fill(String(most));
     await expect(code).toBeDisabled();
     await expect(page.getByText(`Đơn này dùng được tối đa: ${most.toLocaleString("vi-VN")}`)).toBeVisible();
+    await expect(page.getByText(/^12\.990 điểm đang chờ, dùng được từ/)).toBeVisible();
     await check(page, "rewards-checkout-vi", size);
     const review = page.getByRole("button", { name: "Kiểm tra đơn", exact: true });
     await review.click();
@@ -104,7 +115,8 @@ test("an administrator turns rewards on, a customer spends and earns points", as
     await check(page, "rewards-order-en", size);
     await page.goto("/account");
     const earned = Math.floor(quote.total_minor / 1000);
-    await expect(page.getByText(`Balance: ${(20_000 - most + earned).toLocaleString("en-US")}`)).toBeVisible();
+    await expect(page.getByText(`Balance: ${(20_000 - most).toLocaleString("en-US")}`)).toBeVisible();
+    await expect(page.getByText(`${earned.toLocaleString("en-US")} points waiting, usable from`)).toBeVisible();
     await expect(page.getByText(`Used on an order: −${most.toLocaleString("en-US")}`)).toBeVisible();
     await check(page, "rewards-account-en", size);
     await customer.close();

@@ -521,8 +521,9 @@ class RewardEntry(Base):
     __table_args__ = (
         CheckConstraint("(order_id IS NULL) = (kind = 'expire')", name="order_event"),
         CheckConstraint(
-            "(kind = 'earn' AND points > 0 AND source IS NULL AND expires_at IS NOT NULL) OR "
-            "(source IS NOT NULL AND expires_at IS NULL AND "
+            "(kind = 'earn' AND points > 0 AND source IS NULL AND usable_at IS NOT NULL "
+            "AND expires_at IS NOT NULL AND expires_at > usable_at) OR "
+            "(source IS NOT NULL AND usable_at IS NULL AND expires_at IS NULL AND "
             "((kind IN ('redeem', 'expire', 'reverse') AND points < 0) OR "
             "(kind = 'restore' AND points > 0)))",
             name="entry",
@@ -538,6 +539,7 @@ class RewardEntry(Base):
     )
     kind: Mapped[str] = mapped_column(Text)
     points: Mapped[int] = mapped_column(BigInteger)
+    usable_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.clock_timestamp()

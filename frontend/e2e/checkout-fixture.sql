@@ -53,6 +53,10 @@ WITH customer AS (
 ), account AS (
     INSERT INTO reward_accounts (user_id) SELECT id FROM customer RETURNING user_id
 )
-INSERT INTO reward_entries (key, user_id, order_id, kind, points, expires_at)
-SELECT 'earn:' || past_order.id, user_id, past_order.id, 'earn', 20000, now() + interval '200 days'
-FROM past_order JOIN account ON account.user_id = past_order.principal;
+INSERT INTO reward_entries (key, user_id, order_id, kind, points, usable_at, expires_at)
+SELECT 'earn:' || past_order.id || lot.name, user_id, past_order.id, 'earn', lot.points, now() + lot.usable, now() + lot.expires
+FROM past_order JOIN account ON account.user_id = past_order.principal
+CROSS JOIN (VALUES
+    ('', 20000, interval '-1 day', interval '200 days'),
+    (':waiting', 12990, interval '5 days', interval '370 days')
+) AS lot(name, points, usable, expires);
