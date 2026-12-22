@@ -19,12 +19,12 @@ test("shop, product, home and cart pages load photos from our own server only", 
   };
   await page.goto("/bikes");
   const card = page.getByRole("listitem").filter({ hasText: "Trek FX 2" }).locator("img").first();
-  await expect(card).toHaveAttribute("src", /^\/photos\/trek-fx-2-gen-4\//);
+  await expect(card).toHaveAttribute("src", "/cutouts/trek-fx-2-gen-4.webp");
   await expect.poll(() => card.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
   await page.goto("/gear/shimano-pd-r550");
   await expect(await loaded("Shimano PD-R550")).toHaveAttribute("src", /^\/photos\/shimano-pd-r550\//);
   await page.goto("/gear/giant-rev-pro");
-  await expect(await loaded("Giant Rev Pro")).toHaveAttribute("src", /^\/photos\/giant-rev-pro\//);
+  await expect(await loaded("Giant Rev Pro")).toHaveAttribute("src", "/cutouts/giant-rev-pro.webp");
   await page.goto("/");
   await page.locator("img.cutout").first().waitFor();
   await page.goto("/cart");
@@ -304,6 +304,8 @@ test("changes the photo of a bike with the keyboard", async ({ page }) => {
   await page.goto("/bikes/trek-fx-2-gen-4");
   const mainView = page.getByRole("button", { name: "Góc chính" });
   const sideView = page.getByRole("button", { name: "Góc 2" });
+  // The maker's photos of the other colour, Lava, stay out.
+  await expect(page.getByRole("button", { name: "Xem thêm 6 ảnh" })).toBeVisible();
   await mainView.focus();
   await page.keyboard.press("ArrowRight");
   await expect(sideView).toBeFocused();
@@ -345,7 +347,7 @@ test("says when the photo shows another colour", async ({ page }) => {
 });
 
 test("leaves out a photo that does not load", async ({ page }) => {
-  await page.route("**/*", (route) => /40815-a/.test(route.request().url()) ? route.abort() : route.fallback());
+  await page.route("**/*", (route) => /\/photos\/trek-fx-2-gen-4\//.test(route.request().url()) ? route.abort() : route.fallback());
   await page.goto("/bikes/trek-fx-2-gen-4");
   await expect(page.getByRole("img", { name: "Trek FX 2 Gen 4" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Góc 2" })).toHaveCount(0);

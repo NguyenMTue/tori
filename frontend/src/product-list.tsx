@@ -142,7 +142,7 @@ export function ProductList<Card extends ProductCard>({ title, groupBy, groups, 
     </WheelTop>
     <div className="list-filters">
       {/* Keyword search (issue #8) belongs at the start of this row and the price sort (issue #2) at its end. */}
-      <div className="list-filters-wide">{allButton}{fields("wide")}</div>
+      <div className="list-filters-wide" data-loading={!all || !stores || undefined}>{allButton}{fields("wide")}</div>
       <div className="list-filters-phone">
         <Sheet>
           <SheetTrigger render={<Button variant="outline" />}>{copy.filters}{active.length > 0 && ` (${active.length})`}</SheetTrigger>
@@ -182,6 +182,6 @@ export function ProductList<Card extends ProductCard>({ title, groupBy, groups, 
       </li>)}
     </ul>}
     {currency === "USD" && <RateCredit locale={locale} rate={items?.[0]?.usd_rate} />}
-    {children}
+    {items !== undefined && children}
   </>;
 }

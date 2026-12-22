@@ -95,7 +95,7 @@ def test_catalogue_in_stock_at_one_store(monkeypatch: pytest.MonkeyPatch) -> Non
     slug = "giant-escape-disc-2"
     client = TestClient(app)
 
-    def cards(path: str, **params: object) -> dict[str, dict[str, object]]:
+    def cards(path: str, **params: str | int) -> dict[str, dict[str, object]]:
         rows = client.get(path, params={"limit": 100, **params}).json()
         return {row["slug"]: row for row in rows}
 

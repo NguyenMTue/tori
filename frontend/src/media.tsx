@@ -128,19 +128,21 @@ export function Viewer({ media, name, locale, initialAngle = 0, transitionName, 
   </section>;
 }
 
-/** The name of a photo without its size and upload marks: the catalogue lists one photo in several sizes. */
-const photoName = (url: string) => url.split("?")[0].split("/").at(-1)!.replace(/_(master|grande)(?=\.)/, "").replace(/_[0-9a-f]{32}/g, "").replace(/__\d+\.\d+[\d.]*(?=\.jpg)/, "");
+/** The name of a photo at its maker without its size and upload marks: the catalogue lists one photo in several sizes. */
+const photoName = (source: string) => source.split("?")[0].split("/").at(-1)!.replace(/_(master|grande)(?=\.)/, "").replace(/_[0-9a-f]{32}/g, "").replace(/__\d+\.\d+[\d.]*(?=\.jpg)/, "");
 
-export function cataloguePhotos({ provenance }: BikeDetail, finish?: string | null): BikeMedia | undefined {
-  const photos = provenance.photos;
-  if (!Array.isArray(photos)) return;
-  const urls = photos.filter(photo => typeof photo?.url === "string" && photo.url.startsWith("/photos/"))
-    .sort((a, b) => Number(b.color === finish) - Number(a.color === finish))
-    .map(photo => photo.url.replace(".386.513.", ".1280.1280."));
-  const [poster_path, ...angle_paths] = urls.filter((url, index) => urls.findIndex((other) => photoName(other) === photoName(url)) === index);
-  if (!poster_path) return;
-  return { poster_path, angle_paths, glb_path: null, reference_size: null };
+type CataloguePhoto = NonNullable<BikeDetail["provenance"]["photos"]>[number];
+
+function cataloguePhotos({ provenance }: BikeDetail, finish?: string | null): CataloguePhoto[] {
+  if (!Array.isArray(provenance.photos)) return [];
+  const photos: CataloguePhoto[] = provenance.photos
+    .filter((photo) => typeof photo?.url === "string" && photo.url.startsWith("/photos/") && typeof photo.source_url === "string")
+    .sort((a, b) => Number(b.color === finish) - Number(a.color === finish));
+  return photos.filter((photo, index) => photos.findIndex((other) => photoName(other.source_url) === photoName(photo.source_url)) === index);
 }
+
+const catalogueMedia = ([poster_path, ...angle_paths]: string[]): BikeMedia | undefined =>
+  poster_path ? { poster_path, angle_paths, glb_path: null, reference_size: null } : undefined;
 
 /**
  * The photos to show for the chosen colour, and the colour they show.
@@ -150,12 +152,12 @@ export function finishPhotos(product: BikeDetail, finish?: string | null): { med
   const wanted = finish === "standard" ? undefined : finish;
   const key = finishCutout(product.slug, wanted) ?? (cutouts[product.slug] ? product.slug : undefined);
   const photos = cataloguePhotos(product, wanted);
-  if (!key) return { media: photos };
+  if (!key) return { media: catalogueMedia(photos.map(({ url }) => url)) };
   const single = new Set(product.variants.map((variant) => variant.finish)).size < 2;
-  const others = sameFinish[key] ? [photos?.poster_path ?? "", ...photos?.angle_paths ?? []].filter((path) => sameFinish[key].test(path))
-    : single ? photos?.angle_paths ?? [] : [];
+  // Our copies have names without a meaning: the maker's address tells the colour.
+  const others = sameFinish[key] ? photos.filter(({ source_url }) => sameFinish[key].test(source_url)) : single ? photos.slice(1) : [];
   return {
-    media: { poster_path: `/cutouts/${key}.webp`, angle_paths: others, glb_path: null, reference_size: null },
+    media: catalogueMedia([`/cutouts/${key}.webp`, ...others.map(({ url }) => url)]),
     shown: cutouts[key].finish,
   };
 }

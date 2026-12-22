@@ -271,6 +271,8 @@ test("keeps the light opening headline at 3:1 in rendered frames", async ({ page
   await page.clock.pauseAt(Date.now() + 1000);
   await page.goto("/bench");
   const heading = page.locator("#bench-heading");
+  // React holds a lazy page back with a timer, and the clock stands still.
+  await expect.poll(async () => { await page.clock.runFor(100); return heading.count(); }).toBe(1);
   await expect(heading).toHaveAttribute("data-ready", "true");
   await expect(page.locator(".bench-stage")).toHaveAttribute("data-intro", "true");
 

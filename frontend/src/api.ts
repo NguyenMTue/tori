@@ -36,7 +36,7 @@ export interface BikeMedia {
 }
 
 export interface BikeDetail {
-  provenance: { photos?: { url: string; color?: string }[]; price?: { converted?: boolean } | null };
+  provenance: { photos?: { url: string; source_url: string; color?: string }[]; price?: { converted?: boolean } | null };
   slug: string;
   name: string;
   description: string;
