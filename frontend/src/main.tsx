@@ -28,6 +28,7 @@ import { Stores } from "./stores";
 import { Launch } from "./launch";
 import { useTheme } from "./use-theme";
 import { RideBench } from "./ride-bench";
+import { Home } from "./home";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
 import { NativeSelect, NativeSelectOption } from "./components/ui/native-select";
@@ -358,7 +359,7 @@ function App() {
       </header>
       <main id="main" tabIndex={-1}>
         <Routes>
-          <Route index element={<RideBench locale={locale} />} />
+          <Route index element={<Home locale={locale} currency={currency} />} />
           <Route path="/bench" element={<RideBench locale={locale} />} />
           <Route path="/bikes" element={<Catalogue locale={locale} currency={currency} />} />
           <Route path="/bikes/:slug" element={<BikePage locale={locale} currency={currency} />} />
