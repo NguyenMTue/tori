@@ -1,6 +1,6 @@
 import { Link } from "react-router";
 import type { Locale } from "./api";
-import { buttonVariants } from "./components/ui/button";
+import { Button } from "./components/ui/button";
 import { JournalLoad, journalState, useJournal, type JournalRow } from "./journal";
 
 export function AdminJournalList({ locale }: { locale: Locale }) {
@@ -9,7 +9,7 @@ export function AdminJournalList({ locale }: { locale: Locale }) {
   return <section className="space-y-4">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <h1>{vi ? "Nhật ký" : "Journal"}</h1>
-      <Link className={buttonVariants()} to="/admin/journal/edit">{vi ? "Tạo bản nháp" : "New draft"}</Link>
+      <Button render={<Link to="/admin/journal/edit" />}>{vi ? "Tạo bản nháp" : "New draft"}</Button>
     </div>
     {!result?.data ? <JournalLoad locale={locale} error={result?.error} /> : result.data.length === 0
       ? <p>{vi ? "Chưa có bài viết." : "No articles yet."}</p>

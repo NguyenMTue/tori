@@ -45,6 +45,8 @@ for (const scheme of ["light", "dark"] as const) {
       await link.press("Enter");
       await expect(page.getByRole("heading", { name: "Nhật ký" })).toBeVisible();
       await expect(page.locator(`a[href='/admin/journal/edit/${slug}']`)).toContainText("Bản nháp");
+      // A bare link loses the primary text colour to the global `a` rule.
+      await expect(page.locator("a[href='/admin/journal/edit']")).toHaveAttribute("data-variant", "default");
       await screenshot(page, info, "admin-list");
     });
 
