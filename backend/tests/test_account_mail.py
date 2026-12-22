@@ -2,7 +2,8 @@ import json
 import os
 from collections import deque
 from collections.abc import Iterator
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
+from email.utils import format_datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Event, Thread
 from time import sleep
@@ -18,14 +19,19 @@ from tori.account_mail import (
     MailtrapSandbox,
     deliver_mail,
     max_mail_attempts,
+    parse_retry_after,
     queue_proof,
     run_mail_worker,
+    throttled_mail_lifetime,
 )
 from tori.db import engine_for
-from tori.models import MailProof, OutboxJob
+from tori.models import Checkout, GuestSession, MailProof, Order, OutboxJob, Quote
 
 type SandboxReply = (
-    int | None | Literal["slow_headers", "truncated_success", "truncated_error"]
+    int
+    | tuple[int, str]
+    | None
+    | Literal["slow_headers", "truncated_success", "truncated_error"]
 )
 type Sandbox = tuple[
     MailtrapSandbox, deque[SandboxReply], list[tuple[str, str | None, Any]]
@@ -56,6 +62,10 @@ def sandbox() -> Iterator[Sandbox]:
                 self.send_header("Content-Length", "100")
                 self.end_headers()
                 self.wfile.write(b"{")
+            elif isinstance(status, tuple):
+                self.send_response(status[0])
+                self.send_header("Retry-After", status[1])
+                self.end_headers()
             elif isinstance(status, int):
                 self.send_response(status)
                 self.end_headers()
@@ -117,6 +127,64 @@ def make_due(engine: Engine, key: str) -> None:
             .where(OutboxJob.operation_key == key)
             .values(next_run_at=func.clock_timestamp() - timedelta(days=1))
         )
+
+
+def retry_wait(engine: Engine, key: str) -> float:
+    with Session(engine) as db:
+        job = db.get(OutboxJob, key)
+        assert job is not None
+        now = db.scalars(select(func.clock_timestamp())).one()
+        return (job.next_run_at - now).total_seconds()
+
+
+@pytest.fixture
+def queued_order_mail(
+    queued_mail: tuple[Engine, str, str],
+) -> Iterator[tuple[Engine, str]]:
+    engine, _, recipient = queued_mail
+    ids = [uuid4() for _ in range(4)]
+    guest_id, checkout_id, quote_id, order_id = ids
+    later = datetime.now(UTC) + timedelta(days=1)
+    key = f"confirm_order:{checkout_id}"
+    rows = [
+        GuestSession(id=guest_id, token_hash=guest_id.bytes, expires_at=later),
+        Checkout(id=checkout_id, guest_id=guest_id),
+        Quote(
+            id=quote_id,
+            checkout_id=checkout_id,
+            cart_revision=1,
+            expires_at=later,
+            snapshot={},
+        ),
+        Order(
+            id=order_id,
+            checkout_id=checkout_id,
+            quote_id=quote_id,
+            principal=guest_id,
+            request_key="mail",
+            request_digest="mail",
+            state="kept",
+            deadline=later,
+            currency="VND",
+            total_minor=0,
+            snapshot={"contact": {"email": recipient}},
+        ),
+        OutboxJob(operation_key=key, kind="confirm_order", order_id=order_id),
+    ]
+    with Session(engine) as db, db.begin():
+        for row in rows:
+            db.add(row)
+            db.flush()
+    make_due(engine, key)
+    try:
+        yield engine, key
+    finally:
+        with Session(engine) as db, db.begin():
+            db.execute(delete(OutboxJob).where(OutboxJob.operation_key == key))
+            db.execute(delete(Order).where(Order.id == order_id))
+            db.execute(delete(Quote).where(Quote.id == quote_id))
+            db.execute(delete(Checkout).where(Checkout.id == checkout_id))
+            db.execute(delete(GuestSession).where(GuestSession.id == guest_id))
 
 
 def test_mailtrap_sends_once(
@@ -202,6 +270,112 @@ def test_mailtrap_failure_is_terminal(
     make_due(engine, key)
     assert not deliver_mail(engine, adapter)
     assert len(requests) == attempts
+
+
+def test_throttling_does_not_use_up_attempts(
+    queued_mail: tuple[Engine, str, str],
+    sandbox: Sandbox,
+) -> None:
+    engine, key, _ = queued_mail
+    adapter, statuses, requests = sandbox
+    waits = []
+    for _ in range(max_mail_attempts + 2):
+        statuses.append(429)
+        assert deliver_mail(engine, adapter)
+        assert job_state(engine, key)[0] == "pending"
+        waits.append(retry_wait(engine, key))
+        make_due(engine, key)
+    assert waits == pytest.approx([15, 30, 60, 120, 240, 300, 300], abs=5)
+    # The real attempts are all still there, with their own backoff.
+    statuses.extend([503] * max_mail_attempts)
+    for expected in (15, 30, 60, 120):
+        assert deliver_mail(engine, adapter)
+        assert job_state(engine, key)[0] == "pending"
+        assert retry_wait(engine, key) == pytest.approx(expected, abs=5)
+        make_due(engine, key)
+    assert deliver_mail(engine, adapter)
+    assert job_state(engine, key) == ("failed", 2 * max_mail_attempts + 2)
+    assert len(requests) == 2 * max_mail_attempts + 2
+
+
+def test_throttling_honours_retry_after(
+    queued_mail: tuple[Engine, str, str],
+    sandbox: Sandbox,
+) -> None:
+    engine, key, _ = queued_mail
+    adapter, statuses, _ = sandbox
+    statuses.append((429, "400"))
+    assert deliver_mail(engine, adapter)
+    assert job_state(engine, key)[0] == "pending"
+    assert retry_wait(engine, key) == pytest.approx(400, abs=5)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [None, "", "0", "-5", "3601", "9" * 30, "9" * 5000, "soon", "\u00b2", "1.5"],
+)
+def test_unbelievable_retry_after_is_ignored(value: str | None) -> None:
+    assert parse_retry_after(value) is None
+
+
+def test_retry_after_accepts_a_date() -> None:
+    moment = datetime.now(UTC) + timedelta(seconds=90)
+    delay = parse_retry_after(format_datetime(moment, usegmt=True))
+    assert delay is not None and delay.total_seconds() == pytest.approx(90, abs=5)
+    past = format_datetime(moment - timedelta(hours=1), usegmt=True)
+    assert parse_retry_after(past) is None
+
+
+def test_throttling_stops_when_the_proof_expires(
+    queued_mail: tuple[Engine, str, str],
+    sandbox: Sandbox,
+) -> None:
+    engine, key, recipient = queued_mail
+    adapter, statuses, requests = sandbox
+    with Session(engine) as db, db.begin():
+        db.execute(
+            update(MailProof)
+            .where(MailProof.email == recipient)
+            .values(expires_at=func.clock_timestamp() + timedelta(seconds=30))
+        )
+    statuses.extend([429, (429, "60")])
+    assert deliver_mail(engine, adapter)
+    assert job_state(engine, key) == ("pending", 1)
+    make_due(engine, key)
+    assert deliver_mail(engine, adapter)
+    assert job_state(engine, key) == ("failed", 2)
+    make_due(engine, key)
+    assert not deliver_mail(engine, adapter)
+    assert len(requests) == 2
+
+
+def test_throttled_order_mail_has_a_bounded_lifetime(
+    queued_order_mail: tuple[Engine, str],
+    queued_mail: tuple[Engine, str, str],
+    sandbox: Sandbox,
+) -> None:
+    engine, key = queued_order_mail
+    adapter, statuses, requests = sandbox
+    with Session(engine) as db, db.begin():
+        db.execute(delete(OutboxJob).where(OutboxJob.operation_key == queued_mail[1]))
+    for _ in range(max_mail_attempts + 1):
+        statuses.append(429)
+        assert deliver_mail(engine, adapter)
+        assert job_state(engine, key)[0] == "pending"
+        make_due(engine, key)
+    with Session(engine) as db, db.begin():
+        job = db.get(OutboxJob, key)
+        assert job is not None
+        since = datetime.fromisoformat(job.payload["throttled_since"])
+        assert abs(datetime.now(UTC) - since) < timedelta(minutes=1)
+        job.payload = {
+            **job.payload,
+            "throttled_since": (since - throttled_mail_lifetime).isoformat(),
+        }
+    statuses.append(429)
+    assert deliver_mail(engine, adapter)
+    assert job_state(engine, key)[0] == "failed"
+    assert len(requests) == max_mail_attempts + 2
 
 
 @pytest.mark.parametrize("generation", [1, max_mail_attempts])

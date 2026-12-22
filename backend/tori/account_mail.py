@@ -3,13 +3,14 @@ import os
 import secrets
 import signal
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
+from email.utils import parsedate_to_datetime
 from threading import Event
 from typing import Protocol
 from uuid import UUID, uuid4
 
 import httpx
-from sqlalchemy import Engine, func, or_, select, update
+from sqlalchemy import Engine, func, or_, select
 from sqlalchemy.orm import Session
 
 from tori.auth import token_hash
@@ -18,6 +19,11 @@ from tori.models import MailProof, MailProofToken, Order, OutboxJob
 mail_kind = "send_mail_proof"
 max_mail_attempts = 5
 mail_send_deadline = 15.0
+first_backoff = timedelta(seconds=15)
+longest_backoff = timedelta(minutes=5)
+longest_retry_after = timedelta(hours=1)
+# Mail without a proof has no expiry of its own: stop this long after the first 429.
+throttled_mail_lifetime = timedelta(hours=24)
 paths = {
     "verify": "/account/verify",
     "reset": "/account/reset",
@@ -50,6 +56,30 @@ class MailRejected(Exception):
     pass
 
 
+class MailThrottled(Exception):
+    def __init__(self, retry_after: timedelta | None = None) -> None:
+        self.retry_after = retry_after
+        super().__init__("Mailtrap is limiting requests")
+
+
+def parse_retry_after(value: str | None) -> timedelta | None:
+    if value is None:
+        return None
+    try:
+        delay = (
+            timedelta(seconds=int(value))
+            if value.isdecimal()
+            else parsedate_to_datetime(value) - datetime.now(UTC)
+        )
+    except (ValueError, TypeError, OverflowError):
+        return None
+    return delay if timedelta(seconds=1) <= delay <= longest_retry_after else None
+
+
+def backoff(failures: int) -> timedelta:
+    return min(first_backoff * (1 << min(failures, 10)), longest_backoff)
+
+
 @dataclass(frozen=True)
 class MailtrapSandbox:
     api_token: str = field(repr=False)
@@ -69,17 +99,19 @@ class MailtrapSandbox:
     def send(self, message: MailMessage) -> None:
         loop = asyncio.new_event_loop()
         try:
-            status = loop.run_until_complete(self._send_status(message))
+            status, retry_after = loop.run_until_complete(self._send(message))
         except (httpx.RequestError, TimeoutError):
             raise OSError("Mailtrap request failed") from None
         finally:
             loop.close()
-        if status == 429 or status >= 500:
+        if status == 429:
+            raise MailThrottled(parse_retry_after(retry_after))
+        if status >= 500:
             raise OSError("Mailtrap is temporarily unavailable")
         if not 200 <= status < 300:
             raise MailRejected("Mailtrap rejected the email")
 
-    async def _send_status(self, message: MailMessage) -> int:
+    async def _send(self, message: MailMessage) -> tuple[int, str | None]:
         title = mail_placeholders[message.purpose]
         async with (
             asyncio.timeout(mail_send_deadline),
@@ -96,7 +128,7 @@ class MailtrapSandbox:
                 },
             ) as response,
         ):
-            return response.status_code
+            return response.status_code, response.headers.get("Retry-After")
 
 
 @dataclass
@@ -155,7 +187,7 @@ def deliver_mail(engine: Engine, adapter: MailAdapter) -> bool:
         )
         if job is None:
             return False
-        if job.lease_generation >= max_mail_attempts:
+        if job.lease_generation - uncounted_sends(job) >= max_mail_attempts:
             job.status = "failed"
             job.lease_until = None
             return True
@@ -169,28 +201,56 @@ def deliver_mail(engine: Engine, adapter: MailAdapter) -> bool:
         job.lease_generation += 1
         key, generation = job.operation_key, job.lease_generation
 
+    error: Exception | None = None
     try:
         adapter.send(message)
-        status = "done"
-    except MailRejected:
-        status = "failed"
-    except OSError:
-        status = "pending" if generation < max_mail_attempts else "failed"
+    except (MailRejected, MailThrottled, OSError) as failure:
+        error = failure
     with Session(engine) as db, db.begin():
-        db.execute(
-            update(OutboxJob)
-            .where(
-                OutboxJob.operation_key == key,
-                OutboxJob.lease_generation == generation,
-                OutboxJob.status == "leased",
-            )
-            .values(
-                status=status,
-                lease_until=None,
-                next_run_at=func.clock_timestamp() + timedelta(seconds=15),
-            )
-        )
+        record_send(db, key, generation, error)
     return True
+
+
+def uncounted_sends(job: OutboxJob) -> int:
+    """Leases that ended in a refusal of the account, not of this mail."""
+    return int(job.payload.get("uncounted_sends", 0))
+
+
+def record_send(
+    db: Session, key: str, generation: int, error: Exception | None
+) -> None:
+    job = db.scalar(
+        select(OutboxJob)
+        .where(
+            OutboxJob.operation_key == key,
+            OutboxJob.lease_generation == generation,
+            OutboxJob.status == "leased",
+        )
+        .with_for_update()
+    )
+    if job is None:
+        return
+    job.lease_until = None
+    if error is None or isinstance(error, MailRejected):
+        job.status = "done" if error is None else "failed"
+        return
+    now = db.scalars(select(func.clock_timestamp())).one()
+    uncounted = uncounted_sends(job)
+    if isinstance(error, MailThrottled):
+        job.next_run_at = now + (error.retry_after or backoff(uncounted))
+        payload = {**job.payload, "uncounted_sends": uncounted + 1}
+        if job.kind == mail_kind:
+            proof = db.get(MailProof, UUID(payload["proof_id"]))
+            give_up_at = proof.expires_at if proof is not None else now
+        else:
+            since = payload.setdefault("throttled_since", now.isoformat())
+            give_up_at = datetime.fromisoformat(since) + throttled_mail_lifetime
+        job.payload = payload
+        job.status = "pending" if job.next_run_at < give_up_at else "failed"
+    else:
+        attempts = generation - uncounted
+        job.next_run_at = now + backoff(attempts - 1)
+        job.status = "pending" if attempts < max_mail_attempts else "failed"
 
 
 def run_mail_worker(engine: Engine, adapter: MailAdapter, stop: Event) -> None:
