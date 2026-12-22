@@ -1,4 +1,6 @@
 .env
+.env.prod
+.tori-deploy/
 .venv/
 __pycache__/
 .pytest_cache/
