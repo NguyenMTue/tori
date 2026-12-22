@@ -7,11 +7,12 @@ import { FileDrop } from "./file-drop";
 import { request, RequestError, useAdminData } from "./staff-request";
 
 type Photo = { id: string; url: string; alt_vi: string; alt_en: string; retired: boolean };
-type Queued = { key: number; file: File; preview: string; alt_vi: string; alt_en: string; progress?: number; note?: string };
+type Queued = { key: number; file: File; preview: string; alt_vi: string; alt_en: string; progress?: number; note?: string; failed?: boolean };
 
 // The server's limits, checked here first so a wrong file is named before anything is sent.
 const maxBytes = 8 * 1024 * 1024;
 const maxPhotos = 12;
+const fileSize = (bytes: number) => bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MiB`;
 /** The server processes one photo at a time and answers 503 to the others: wait this long, then give up. */
 const busyWaits = [1000, 2000, 4000];
 
@@ -90,7 +91,7 @@ function ProductPhotos({ locale, slug }: { locale: Locale; slug: string }) {
       const url = `/api${path}?${new URLSearchParams({ alt_vi: item.alt_vi.trim(), alt_en: item.alt_en.trim() })}`;
       for (let attempt = 0; ; attempt += 1) {
         try {
-          update(item.key, { progress: 0, note: undefined });
+          update(item.key, { progress: 0, note: undefined, failed: false });
           const saved = await send(url, item.file, (progress) => update(item.key, { progress }));
           rows = [...rows.filter((row) => !row.retired), saved, ...rows.filter((row) => row.retired)];
           setData(rows);
@@ -102,7 +103,7 @@ function ProductPhotos({ locale, slug }: { locale: Locale; slug: string }) {
             continue;
           }
           failed += 1;
-          update(item.key, { progress: undefined, note: problem(failure) });
+          update(item.key, { progress: undefined, note: problem(failure), failed: true });
         }
         break;
       }
@@ -173,14 +174,16 @@ function ProductPhotos({ locale, slug }: { locale: Locale; slug: string }) {
           {vi ? "Kéo ảnh vào đây hoặc chọn từ máy. JPEG hoặc PNG, tối đa 8 MiB và 4096 px mỗi chiều." : "Drop photos here or choose them. JPEG or PNG, up to 8 MiB and 4096 px per side."}
         </FileDrop>
         {!!queue.length && <ul className="grid list-none gap-3 p-0" aria-label={vi ? "Ảnh chờ tải lên" : "Photos to upload"}>
-          {queue.map((item) => <li key={item.key} className="grid gap-2 border-t border-(--line) pt-3 sm:grid-cols-[8rem_minmax(0,1fr)]">
+          {queue.map((item) => <li key={item.key} className="grid gap-3 rounded-lg border border-(--line) p-3 sm:grid-cols-[8rem_minmax(0,1fr)]">
             <img className="aspect-square w-32 rounded-lg bg-(--stage) object-contain" src={item.preview} alt="" />
             <div role="group" aria-label={item.file.name}>
-              <p className="wrap-anywhere">{item.file.name} · {(item.file.size / 1024 / 1024).toFixed(1)} MiB</p>
+              <p className="wrap-anywhere">{item.file.name} · {fileSize(item.file.size)}</p>
               <label>{vi ? "Mô tả ảnh tiếng Việt" : "Vietnamese alt text"}<Input value={item.alt_vi} maxLength={300} required pattern=".*\S.*" onChange={(event) => update(item.key, { alt_vi: event.target.value })} /></label>
               <label>{vi ? "Mô tả ảnh tiếng Anh" : "English alt text"}<Input value={item.alt_en} maxLength={300} required pattern=".*\S.*" onChange={(event) => update(item.key, { alt_en: event.target.value })} /></label>
-              {item.progress !== undefined && <progress className="w-full accent-(--inverse)" max={100} value={item.progress} aria-label={`${vi ? "Đang tải" : "Uploading"} ${item.file.name}`} />}
-              {item.note && <p role="alert">{item.note}</p>}
+              {item.progress !== undefined && <div role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={item.progress} aria-label={`${vi ? "Đang tải" : "Uploading"} ${item.file.name}`} className="my-2 h-1.5 overflow-hidden rounded-full bg-(--stage)">
+                <div className="h-full bg-(--inverse) transition-transform duration-300 ease-linear motion-reduce:transition-none" style={{ transform: `translateX(${item.progress - 100}%)` }} />
+              </div>}
+              {item.note && <p role="alert" className={item.failed ? "text-(--destructive)" : "text-(--muted)"}>{item.note}</p>}
               <Button type="button" variant="ghost" aria-label={`${vi ? "Bỏ" : "Remove"} ${item.file.name}`} onClick={() => drop(item)}>{vi ? "Bỏ" : "Remove"}</Button>
             </div>
           </li>)}

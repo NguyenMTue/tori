@@ -125,6 +125,7 @@ test("several photos go one after another, wait for a busy server and keep a fai
     }
     await page.getByRole("button", { name: "Giao diện tối" }).click();
   };
+  await expect(page.getByRole("group", { name: "one.png" }).getByText("1 KB")).toBeVisible();
   await picture("upload-queue");
   await submit.press("Enter");
 
