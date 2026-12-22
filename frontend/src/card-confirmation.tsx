@@ -11,11 +11,29 @@ const messages = {
     loading: "Đang tải biểu mẫu thanh toán…", unavailable: "Không thể mở biểu mẫu thanh toán. Hãy xem trạng thái đơn hàng.",
     pay: (amount: string) => `Thanh toán ${amount}`, paying: "Đang xác nhận thanh toán…",
     failed: "Chưa thể xác nhận thanh toán. Hãy xem trạng thái đơn hàng trước khi thử lại.",
+    declined: "Thẻ bị từ chối. Hãy dùng thẻ khác hoặc liên hệ ngân hàng phát hành thẻ.",
+    declines: {
+      insufficient_funds: "Thẻ không đủ số dư. Hãy dùng thẻ khác.",
+      expired_card: "Thẻ đã hết hạn. Hãy dùng thẻ khác.",
+      incorrect_cvc: "Mã bảo mật (CVC) không đúng. Hãy kiểm tra và thử lại.",
+      incorrect_number: "Số thẻ không đúng. Hãy kiểm tra và thử lại.",
+      processing_error: "Ngân hàng chưa xử lý được thẻ. Hãy thử lại sau ít phút.",
+      authentication_required: "Ngân hàng cần bạn xác thực giao dịch. Hãy thử lại và hoàn tất bước xác thực.",
+    } as Record<string, string>,
   },
   en: {
     loading: "Loading the payment form…", unavailable: "The payment form could not load. Check your order status.",
     pay: (amount: string) => `Pay ${amount}`, paying: "Confirming payment…",
     failed: "Payment could not be confirmed. Check your order status before trying again.",
+    declined: "Your card was declined. Use another card or contact your card issuer.",
+    declines: {
+      insufficient_funds: "Your card has insufficient funds. Use another card.",
+      expired_card: "Your card has expired. Use another card.",
+      incorrect_cvc: "The security code (CVC) is incorrect. Check it and try again.",
+      incorrect_number: "The card number is incorrect. Check it and try again.",
+      processing_error: "Your bank could not process the card. Try again in a few minutes.",
+      authentication_required: "Your bank needs you to authenticate this payment. Try again and complete the check.",
+    } as Record<string, string>,
   },
 };
 
@@ -27,6 +45,8 @@ function stripeFor(locale: Locale) {
   if (!stripe) {
     stripe = loadStripe(key, { locale });
     stripeByLocale.set(locale, stripe);
+    // A failed load must not be reused when the customer comes back to pay.
+    stripe.catch(() => stripeByLocale.delete(locale));
   }
   return stripe;
 }
@@ -46,7 +66,9 @@ function CardForm({ locale, onSubmitted }: { locale: Locale; onSubmitted: () => 
     setError(undefined);
     try {
       const result = await checkout.checkout.confirm({ redirect: "if_required" });
-      if (result.type === "error") setError(result.error.message || text.failed);
+      // Codes without their own message, such as a stolen card, stay a generic decline.
+      if (result.type === "error") setError(result.error.code === "paymentFailed"
+        ? text.declines[result.error.paymentFailed.declineCode ?? ""] ?? text.declined : text.failed);
       else onSubmitted();
     } catch {
       setError(text.failed);

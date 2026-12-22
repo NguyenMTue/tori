@@ -7,7 +7,7 @@ import { actions } from "./handover";
 import { NativeSelect } from "./components/ui/native-select";
 import { Input } from "./components/ui/input";
 
-type Summary = { id: string; state: string };
+type Summary = { id: string; state: string; payment_reviews: string[] };
 type OwnedBike = { id: string; sku: string; last_event_id: number };
 type Order = Summary & {
   operator_store_id: number | null;
@@ -29,6 +29,21 @@ const states: Record<string, string> = {
   wrong_fit: "Không vừa", ineligible: "Không đủ điều kiện",
 };
 
+const reviewReasons: Record<string, { vi: string; en: string }> = {
+  invalid_provider_record: { vi: "Dữ liệu Stripe không khớp với đơn hàng", en: "The Stripe record does not match the order" },
+  session_not_found: { vi: "Không tìm thấy phiên thanh toán trên Stripe", en: "No payment session was found at Stripe" },
+  refund_outcome_unknown: { vi: "Chưa rõ Stripe đã hoàn tiền hay chưa", en: "Stripe did not confirm whether the refund went through" },
+  provider_refund_missing: { vi: "Không tìm thấy khoản hoàn tiền trên Stripe", en: "The refund was not found at Stripe" },
+  dispute_open: { vi: "Khách đang khiếu nại khoản thanh toán", en: "The payment is disputed" },
+  unknown_refund: { vi: "Stripe có khoản hoàn tiền không do Tori tạo", en: "Stripe shows a refund Tori did not create" },
+  exceeds_capture: { vi: "Tiền hoàn vượt quá số đã thu", en: "The refund exceeds the captured amount" },
+  capture_mismatch: { vi: "Số tiền đã thu không khớp với Stripe", en: "The captured amount does not match Stripe" },
+};
+
+function reviewText(reasons: string[], locale: Locale) {
+  return `${locale === "vi" ? "Cần kiểm tra thanh toán" : "Payment needs review"}: ${reasons.map((reason) => reviewReasons[reason]?.[locale] ?? statusLabel(reason, locale)).join(" · ")}`;
+}
+
 export function statusLabel(state: string, locale: Locale) {
   return locale === "vi" ? states[state] ?? state : state.replaceAll("_", " ");
 }
@@ -42,7 +57,7 @@ export function StaffOrders({ locale }: { locale: Locale }) {
     {error ? <p role="alert">{vi ? "Không tải được đơn hàng." : "Could not load orders."}</p>
       : !data ? <p role="status">{vi ? "Đang tải…" : "Loading…"}</p>
       : data.length ? <ul className="admin-product-list staff-list">{data.map((row) =>
-        <li key={row.id}><Link to={`/admin/orders/${row.id}`}><strong>{row.id}</strong><span>{statusLabel(row.state, locale)}</span></Link></li>)}</ul>
+        <li key={row.id}><Link to={`/admin/orders/${row.id}`}><strong>{row.id}</strong><span>{statusLabel(row.state, locale)}{!!row.payment_reviews.length && ` · ${reviewText(row.payment_reviews, locale)}`}</span></Link></li>)}</ul>
       : <p>{vi ? "Không có đơn hàng." : "No orders found."}</p>}
     <div className="staff-actions">
       <Button disabled={!offset} onClick={() => setOffset(offset - 25)}>{vi ? "Trang trước" : "Previous page"}</Button>
@@ -83,6 +98,7 @@ export function StaffOrder({ locale, role }: { locale: Locale; role: string }) {
     {error ? <p role="alert">{vi ? "Không tìm thấy đơn hàng hoặc bạn không có quyền truy cập." : "Order not found or access denied."}</p>
       : !data ? <p role="status">{vi ? "Đang tải…" : "Loading…"}</p> : <div className="staff-panels">
       <p className="staff-id">{data.id} · {statusLabel(data.state, locale)}</p>
+      {!!data.payment_reviews.length && <p role="alert">{reviewText(data.payment_reviews, locale)}</p>}
       <section className="admin-panel"><h2>{vi ? "Sản phẩm" : "Items"}</h2>
         {data.units.length ? <ul>{data.units.map((unit) => <li key={unit.id}>
           <strong>{unit.name}</strong> · {unit.sku}{unit.size && ` · ${unit.size}`}{unit.finish && ` · ${unit.finish}`} · {statusLabel(unit.disposition, locale)}

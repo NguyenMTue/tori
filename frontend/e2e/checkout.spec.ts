@@ -217,9 +217,7 @@ paymentTest("resumes a pending payment in the mounted shop and recovers from dec
   expect((await (await page.request.get("/api/products/wahoo-rpm-cadence-sensor")).json()).variants[0].available).toBe(stock - 1);
 });
 
-stripeTest("confirms through Stripe Elements, including decline and authentication", async ({ page, isMobile }) => {
-  await page.emulateMedia({ colorScheme: isMobile ? "dark" : "light" });
-  await page.route("https://js.stripe.com/**", (route) => route.fulfill({ contentType: "text/javascript", body: `
+const stripeScript = `
     window.Stripe = (key, { locale }) => {
       if (key !== "pk_test_browser_fixture") throw new Error("Unexpected publishable key");
       return {
@@ -245,7 +243,10 @@ stripeTest("confirms through Stripe Elements, including decline and authenticati
                 getSession: () => ({ canConfirm: true, total: { total: { amount: "₫100,000" } } }),
                 async confirm({ redirect }) {
                   if (redirect !== "if_required") throw new Error("Unexpected redirect mode");
-                  if (++attempts === 1) return { type: "error", error: { message: "Test Stripe decline" } };
+                  if (++attempts <= 2) return { type: "error", error: {
+                    code: "paymentFailed", message: "Raw provider text",
+                    paymentFailed: { declineCode: attempts === 1 ? "insufficient_funds" : "stolen_card" },
+                  } };
                   await new Promise((resolve) => {
                     const dialog = document.createElement("dialog");
                     const approve = document.createElement("button");
@@ -265,7 +266,11 @@ stripeTest("confirms through Stripe Elements, including decline and authenticati
         },
       };
     };
-  ` }));
+`;
+
+stripeTest("confirms through Stripe Elements, including decline and authentication", async ({ page, isMobile }) => {
+  await page.emulateMedia({ colorScheme: isMobile ? "dark" : "light" });
+  await page.route("https://js.stripe.com/**", (route) => route.fulfill({ contentType: "text/javascript", body: stripeScript }));
   await reviewPickup(page);
   const orderPath = await placePositiveOrder(page);
   if (!isMobile) await page.getByRole("combobox", { name: "Ngôn ngữ" }).selectOption("en");
@@ -277,7 +282,10 @@ stripeTest("confirms through Stripe Elements, including decline and authenticati
   const pay = page.getByRole("button", { name: isMobile ? "Thanh toán ₫100,000" : "Pay ₫100,000" });
   await pay.focus();
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("alert")).toHaveText("Test Stripe decline");
+  await expect(page.getByRole("alert")).toHaveText(isMobile ? "Thẻ không đủ số dư. Hãy dùng thẻ khác." : "Your card has insufficient funds. Use another card.");
+  await expect(pay).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("alert")).toHaveText(isMobile ? "Thẻ bị từ chối. Hãy dùng thẻ khác hoặc liên hệ ngân hàng phát hành thẻ." : "Your card was declined. Use another card or contact your card issuer.");
   await pay.click();
   const approve = page.getByRole("button", { name: "Approve test authentication" });
   await expect(approve).toBeFocused();
@@ -288,7 +296,44 @@ stripeTest("confirms through Stripe Elements, including decline and authenticati
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
 });
 
-test("a placement replay already under review goes to the result instead of card confirmation", async ({ page }) => {
+stripeTest("loads Stripe.js again when the customer returns after a failed load", async ({ page }) => {
+  let blocked = true;
+  await page.route("https://js.stripe.com/**", (route) => blocked ? route.abort() : route.fulfill({ contentType: "text/javascript", body: stripeScript }));
+  await reviewPickup(page);
+  await placePositiveOrder(page);
+  const open = page.getByRole("button", { name: "Mở phiên thanh toán" });
+  await open.click();
+  await expect(page.getByRole("alert")).toHaveText("Không thể mở biểu mẫu thanh toán. Hãy xem trạng thái đơn hàng.");
+  blocked = false;
+  await page.getByRole("link", { name: "Xem trạng thái đơn hàng" }).click();
+  await page.getByRole("link", { name: "Tiếp tục thanh toán bằng thẻ" }).click();
+  await open.click();
+  await expect(page.locator('iframe[title="Test Stripe payment element"]')).toBeVisible();
+});
+
+test("a build without a card key cannot place a card order but still places a free one", async ({ page }) => {
+  let placements = 0;
+  page.on("request", (request) => { if (request.method() === "POST" && new URL(request.url()).pathname === "/api/orders") placements += 1; });
+  await reviewPickup(page);
+  await expect(page.getByRole("alert")).toHaveText(/Thanh toán bằng thẻ hiện chưa sẵn sàng/);
+  await expect(page.getByRole("button", { name: "Tiếp tục thanh toán bằng thẻ" })).toBeDisabled();
+  expect(placements).toBe(0);
+  await page.getByRole("button", { name: "Quay lại", exact: true }).click();
+  await selectPickup(page, true);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await page.getByRole("button", { name: "Đặt đơn không cần thanh toán" }).click();
+  await expect(page.getByRole("heading", { name: "Đơn hàng đã được xác nhận" })).toBeVisible();
+});
+
+paymentTest("a server without a card key refuses the order and lets the customer go back", async ({ page }) => {
+  await reviewPickup(page);
+  await page.route("**/api/orders", (route) => route.fulfill({ status: 503, json: { detail: { code: "payment_unavailable" } } }));
+  await page.getByRole("button", { name: "Tiếp tục thanh toán bằng thẻ" }).click();
+  await expect(page.getByRole("alert")).toHaveText(/Đơn chưa được đặt và hàng chưa được giữ/);
+  await expect(page.getByRole("button", { name: "Quay lại", exact: true })).toBeEnabled();
+});
+
+paymentTest("a placement replay already under review goes to the result instead of card confirmation", async ({ page }) => {
   await reviewPickup(page);
   const orderId = crypto.randomUUID();
   const keys: string[] = [];
@@ -306,12 +351,9 @@ test("a placement replay already under review goes to the result instead of card
   await expect(page.getByRole("button", { name: "Mở phiên thanh toán" })).toHaveCount(0);
 });
 
-test("production build has no card double and duplicate capture does not consume stock twice", async ({ page, baseURL, isMobile }) => {
+paymentTest("duplicate capture does not consume stock twice", async ({ page, baseURL, isMobile }) => {
   const stock = await reviewPickup(page);
   const orderPath = await placePositiveOrder(page);
-  await page.getByRole("button", { name: "Mở phiên thanh toán" }).click();
-  await expect(page.getByRole("status")).toHaveText(/Chưa thể mở thanh toán/);
-  await expect(page.getByRole("button", { name: "Confirm test card" })).toHaveCount(0);
   await page.getByRole("link", { name: "Xem trạng thái đơn hàng" }).click();
   await page.getByRole("link", { name: "Xem chi tiết đơn hàng" }).click();
   await page.evaluate(() => history.replaceState(history.state, "", "?status=paid"));
@@ -348,7 +390,7 @@ test("production build has no card double and duplicate capture does not consume
 });
 
 for (const mixed of [false, true]) {
-  test(`discloses Quick Check no-show terms before Pay ${mixed ? "with goods" : "without promo fields"}`, async ({ page, baseURL }) => {
+  paymentTest(`discloses Quick Check no-show terms before Pay ${mixed ? "with goods" : "without promo fields"}`, async ({ page, baseURL }) => {
     if (mixed) await addPickupItem(page);
     const stores = await page.request.get("/api/stores");
     const store = (await stores.json()).find((row: { code: string }) => row.code === "hcmc");
@@ -392,7 +434,7 @@ for (const mixed of [false, true]) {
   });
 }
 
-test("cancels a captured pickup order and safely retries a lost response", async ({ page, baseURL }) => {
+paymentTest("cancels a captured pickup order and safely retries a lost response", async ({ page, baseURL }) => {
   const stock = await reviewPickup(page);
   const placement = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/orders" && response.request().method() === "POST");
   await page.getByRole("button", { name: "Tiếp tục thanh toán bằng thẻ" }).click();
