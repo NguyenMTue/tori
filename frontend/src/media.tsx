@@ -36,14 +36,11 @@ export function ProductPhoto({ slug, path, name, locale, sizes, upload, ...image
 
 const cutoutPath = /^\/cutouts\/(.+)\.webp$/;
 
-/** A small copy of a photo, where its host offers one. */
+/** A small copy of a photo, where there is one. */
 function thumbnail(path: string) {
   const key = cutoutPath.exec(path)?.[1];
   if (key) return cutouts[key]?.ground ? `/cutouts/${key}-280.webp` : path;
-  return path.replace(/(hstatic\.net\/.+)_(?:master|grande)(\.\w+)$/, "$1_compact$2")
-    .replace(/\.1280\.1280\.jpg/, ".386.513.jpg")
-    .replace(/w_\d+,h_\d+/, "w_200,h_113")
-    .replace(/h_2000/, "h_160");
+  return path.replace(/^(\/photos\/.+)\.webp$/, "$1-160.webp");
 }
 
 const viewLimit = 6;
@@ -93,7 +90,7 @@ export function Viewer({ media, name, locale, initialAngle = 0, transitionName, 
         {!poster ? <div className="no-photo">{gear ? (vi ? "Chưa có ảnh sản phẩm" : "Photo unavailable") : (vi ? "Chưa có ảnh xe" : "Photo unavailable")}</div>
           : cutout && stand ? <img key={poster} className="cutout" src={poster} width={cutout.w} height={cutout.h} style={stand(cutout)}
             srcSet={cutout.ground ? `/cutouts/${cutoutKey}-600.webp 600w, ${poster} ${cutout.w}w` : undefined}
-            sizes={cutout.ground ? "(max-width: 1100px) 94vw, 54vw" : undefined} alt={name} fetchPriority="high" onError={fail(poster)} />
+            sizes={cutout.ground ? `${Math.round(Number(stand(cutout).width))}px` : undefined} alt={name} fetchPriority="high" onError={fail(poster)} />
           : <Poster path={poster} name={media?.photo_alts?.[media ? [media.poster_path, ...media.angle_paths].indexOf(poster) : 0] ?? name} locale={locale} eager onError={fail(poster)} />}
       </div>
       {mode === "model" && media?.glb_path && createElement("model-viewer", {
