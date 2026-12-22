@@ -1,6 +1,6 @@
 from collections import Counter
 from datetime import datetime, timedelta
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, HTTPException, Request, Response
@@ -141,9 +141,8 @@ def history(db: Database, booking: Booking) -> list[RepairQuote]:
 
 
 def lines_for(db: Database, quote: RepairQuote) -> list[Scope]:
-    return [
-        Scope.model_validate(value)
-        for value in db.scalars(
+    values: list[dict[str, Any]] = list(
+        db.scalars(
             select(RepairLine.scope)
             .where(
                 RepairLine.assessment_id == quote.assessment_id,
@@ -151,7 +150,8 @@ def lines_for(db: Database, quote: RepairQuote) -> list[Scope]:
             )
             .order_by(RepairLine.ordinal)
         )
-    ]
+    )
+    return [Scope.model_validate(value) for value in values]
 
 
 def quote_parts(lines: list[Scope]) -> Counter[PartKey]:
