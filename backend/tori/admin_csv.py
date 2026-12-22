@@ -457,7 +457,13 @@ def review_csv(
             weight_updates.append((target, row.value))
     if apply and not errors:
         if changes:
-            audit_change(db, actor.id, "csv.import", subject_id=kind)
+            digest = hashlib.sha256(raw).hexdigest()
+            audit_change(
+                db,
+                actor.id,
+                "csv.import",
+                subject_id=f"{kind}, rows={len(changes)}, sha256={digest}",
+            )
         for stock, value in stock_updates:
             delta = value - stock.on_hand
             stock.on_hand = value

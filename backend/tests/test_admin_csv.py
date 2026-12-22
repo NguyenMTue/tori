@@ -1,4 +1,5 @@
 import csv
+import hashlib
 import io
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
@@ -72,6 +73,10 @@ def audited(after: int) -> list[tuple[str, str | None, int | None]]:
                 .order_by(AdminAuditEvent.id)
             ).tuples()
         )
+
+
+def file_subject(kind: str, content: bytes) -> str:
+    return f"{kind}, rows=1, sha256={hashlib.sha256(content).hexdigest()}"
 
 
 def test_admin_csv_round_trip_stale_batches_and_row_errors(
@@ -155,7 +160,7 @@ def test_admin_csv_round_trip_stale_batches_and_row_errors(
         stale = post_file(admin, "stock/apply", valid, preview["fingerprint"]).json()
         assert stale["errors"] == [{"row": 2, "code": "row_changed"}]
         assert audited(mark) == [
-            ("csv.import", "stock", None),
+            ("csv.import", file_subject("stock", valid), None),
             ("stock.adjust", str(variant_id), first),
         ]
         mark = audit_mark()
@@ -204,11 +209,13 @@ def test_admin_csv_round_trip_stale_batches_and_row_errors(
             ) == (6250, 6_500_125, 2)
             product_id = variant.product_id
         assert audited(mark) == [
-            ("csv.import", "weights", None),
+            ("csv.import", file_subject("weights", weights), None),
             ("product.edit", str(product_id), None),
         ]
         listed = admin.get("/api/admin/audit", params={"action": "csv.import"})
-        assert listed.json()["entries"][0]["subject_id"] == "weights"
+        assert listed.json()["entries"][0]["subject_id"] == file_subject(
+            "weights", weights
+        )
 
 
 def test_csv_exports_are_store_scoped_and_orders_have_no_contact_details(
