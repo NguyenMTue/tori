@@ -1,3 +1,4 @@
+import os
 import secrets
 from collections import Counter
 from collections.abc import Iterable
@@ -65,6 +66,24 @@ from tori.workshop import (
 
 router = APIRouter()
 guest_cookie = "__Host-tori-guest"
+CashMethod = Literal["cash_pickup", "cash_delivery"]
+PaymentMethod = Literal["card", "no_charge", "cash_pickup", "cash_delivery"]
+
+
+class PaymentMethods(BaseModel):
+    cash_methods: list[CashMethod]
+
+
+def cash_enabled() -> bool:
+    return os.environ.get("TORI_CASH_ENABLED") == "1"
+
+
+@router.get("/checkout/payment-methods")
+def payment_methods(response: Response) -> PaymentMethods:
+    response.headers["Cache-Control"] = "no-store"
+    return PaymentMethods(
+        cash_methods=["cash_pickup", "cash_delivery"] if cash_enabled() else []
+    )
 
 
 class StoreStock(BaseModel):
@@ -91,6 +110,7 @@ class CartItem(BaseModel):
     weight_grams: int | None = None
     includes_bike: bool = True
     stock: list[StoreStock]
+    _product_kind: str = PrivateAttr(default="")
 
 
 class CartView(BaseModel):
@@ -117,6 +137,7 @@ class CartEdit(CartVersion):
 class QuoteRequest(CartRevision):
     checkout_id: UUID
     locale: Literal["vi", "en"]
+    payment_method: CashMethod | None = None
     pickup_store_id: int | None = Field(default=None, gt=0, le=2_147_483_647)
     pickup_slot_id: int | None = Field(default=None, gt=0, le=2_147_483_647)
     delivery_locality: str | None = Field(default=None, min_length=1, max_length=128)
@@ -199,6 +220,7 @@ class CheckoutOffer(BaseModel):
     transfer_days: tuple[int, int] | None
     allocations: list[Allocation]
     total_minor: int
+    payment_method: PaymentMethod | None = None
     services: list[ServiceOffer] = Field(default_factory=list)
     discount_applies_to: Literal["goods"] = "goods"
     fulfilment: Literal["pickup", "delivery", "service"] | None = None
@@ -497,6 +519,7 @@ def goods_view(
                 includes_bike=product.kind == "bike",
                 stock=[],
             )
+            items[variant.sku]._product_kind = product.kind
         if stock is not None and (
             locked_stock is None
             or (stock.store_id, stock.variant_id, stock.lot) in locked_stock
@@ -701,7 +724,7 @@ def project_checkout(
     validate_targets(db, checkout, cart)
     snapshot = cart_view(db, cart)
     now = snapshot.server_time
-    rate = quote_rate(db, data.locale, now)
+    rate = checkout_rate(db, data, now)
     services = service_offers(db, snapshot, data, rate)
     keys = {day_key(service.store_id, service.starts_at) for service in services}
     bind_fit(
@@ -859,6 +882,14 @@ def quote_rate(db: Database, locale: str, now: datetime) -> ExchangeRate | None:
             headers={"Retry-After": "60"},
         )
     return rate
+
+
+def checkout_rate(db: Database, data: QuoteRequest, now: datetime) -> ExchangeRate | None:
+    if data.payment_method is not None:
+        if not cash_enabled():
+            raise conflict("cash_disabled")
+        return None
+    return quote_rate(db, data.locale, now)
 
 
 def promised_date(today: date, coverage: DeliveryCoverage) -> date:
@@ -1134,18 +1165,39 @@ def quote_view(
         allocation.unit_discount_minor = base
         allocation.extra_discount_units = extra
     total = gross_minor - saving + fee_minor + sum(row.net_minor for row in services)
-    check_charge(
-        total,
-        "USD" if data.locale == "en" else "VND",
-        len(positive_lines(allocations))
-        + int(fee_minor > 0)
-        + sum(row.net_minor > 0 for row in services),
-    )
+    currency = "USD" if data.locale == "en" and data.payment_method is None else "VND"
+    if data.payment_method is None:
+        check_charge(
+            total,
+            currency,
+            len(positive_lines(allocations))
+            + int(fee_minor > 0)
+            + sum(row.net_minor > 0 for row in services),
+        )
+    elif (
+        total <= 0
+        or services
+        or not allocations
+        or (
+            data.payment_method == "cash_pickup"
+            and (data.pickup_store_id is None or transfer)
+        )
+        or (
+            data.payment_method == "cash_delivery"
+            and (
+                data.delivery_locality is None
+                or len(origins) != 1
+                or total >= 1_000_000
+                or any(item._product_kind != "accessory" for item in cart.lines)
+            )
+        )
+    ):
+        raise conflict("cash_ineligible", revision=cart.revision)
     return CheckoutOffer(
         checkout_id=data.checkout_id,
         cart_revision=cart.revision,
         server_time=now,
-        currency="USD" if data.locale == "en" else "VND",
+        currency=currency,
         rate_id=rate.id if rate is not None else None,
         rate_stale=rate is not None and rate.effective_on < today,
         pickup_store_id=data.pickup_store_id,
@@ -1160,6 +1212,7 @@ def quote_view(
         discount_minor=saving,
         discounts=applied,
         total_minor=total,
+        payment_method=data.payment_method,
         services=services,
         fulfilment="pickup"
         if data.pickup_store_id is not None

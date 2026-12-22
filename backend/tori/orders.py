@@ -1,8 +1,8 @@
 import hashlib
 from collections import Counter
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
-from typing import Annotated
+from datetime import date, datetime, time, timedelta
+from typing import Annotated, Literal, cast as typing_cast
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
@@ -16,6 +16,7 @@ from tori.catalogue import variant_media_id
 from tori.checkout import (
     CartRevision,
     CartView,
+    CashMethod,
     CheckoutOffer,
     QuoteRequest,
     QuoteView,
@@ -23,11 +24,11 @@ from tori.checkout import (
     bind_fit,
     cart_view,
     check_revision,
+    checkout_rate,
     conflict,
     delivery_routes,
     fit_snapshot,
     locked_cart,
-    quote_rate,
     quote_view,
     service_offers,
     shipping_bands,
@@ -49,6 +50,7 @@ from tori.models import (
     HoldLine,
     Inventory,
     Order,
+    OrderHistory,
     OrderLine,
     OrderUnit,
     OutboxJob,
@@ -87,6 +89,7 @@ IdempotencyKey = Annotated[
 class PayRequest(CartRevision):
     checkout_id: UUID
     quote_id: UUID
+    payment_method: CashMethod | None = None
     email: str = Field(
         min_length=3, max_length=254, pattern=r"^[^\s@]+@[^\s@]+\.[^\s@]+$"
     )
@@ -95,19 +98,38 @@ class PayRequest(CartRevision):
     fitted_return_terms_revision: int | None = Field(default=None, gt=0)
 
 
+class CashPaymentView(BaseModel):
+    method: CashMethod
+    state: Literal["cash_due", "cash_received", "void"]
+    amount_minor: int
+    currency: Literal["VND"] = "VND"
+
+
+def cash_view(payment: Payment | None) -> CashPaymentView | None:
+    if payment is None or payment.method not in ("cash_pickup", "cash_delivery"):
+        return None
+    return CashPaymentView(
+        method=typing_cast(CashMethod, payment.method),
+        state=typing_cast(Literal["cash_due", "cash_received", "void"], payment.state),
+        amount_minor=payment.expected_minor,
+    )
+
+
 class PayView(BaseModel):
     order_id: UUID
     state: str
     deadline: datetime
     server_time: datetime
+    cash: CashPaymentView | None = None
 
 
-def view(order: Order, now: datetime) -> PayView:
+def view(order: Order, now: datetime, payment: Payment | None = None) -> PayView:
     state = order.state
     if state == "pending" and now >= order.deadline:
         state = "checking"
     return PayView(
-        order_id=order.id, state=state, deadline=order.deadline, server_time=now
+        order_id=order.id, state=state, deadline=order.deadline, server_time=now,
+        cash=cash_view(payment),
     )
 
 
@@ -406,7 +428,7 @@ def start_order(
     if existing is not None:
         if existing.request_digest != digest:
             raise conflict("idempotency_conflict")
-        return view(existing, database_time(db))
+        return view(existing, database_time(db), db.get(Payment, existing.id))
     if (
         db.scalar(
             select(Order.id).where(
@@ -440,6 +462,8 @@ def start_order(
         raise conflict("quote_changed", revision=cart.revision)
 
     terms = QuoteRequest.model_validate(quote.snapshot["request"])
+    if terms.payment_method != data.payment_method:
+        raise conflict("payment_method_changed", revision=cart.revision)
     offered = QuoteView.model_validate(quote.snapshot["quote"])
     if any(item.variant_id is None for item in offered.allocations):
         raise conflict("quote_changed", revision=cart.revision)
@@ -476,7 +500,7 @@ def start_order(
     now = current.server_time
     if now >= quote.expires_at:
         raise conflict("quote_expired", revision=cart.revision)
-    rate = quote_rate(db, terms.locale, now)
+    rate = checkout_rate(db, terms, now)
     services = service_offers(db, current, terms, rate)
     bind_fit(current, services, pairs)
     if not fits(db, days, services, now):
@@ -517,6 +541,16 @@ def start_order(
     ):
         raise conflict("slot_unavailable", revision=cart.revision)
 
+    deadline = min([now + hold_duration, *(service.starts_at for service in services)])
+    if data.payment_method == "cash_pickup":
+        assert slot is not None
+        deadline = slot.ends_at + timedelta(hours=24)
+    elif data.payment_method == "cash_delivery":
+        deadline = datetime.combine(
+            latest.delivery_routes[0].promised_on + timedelta(days=1),
+            time.min,
+            tzinfo=local_time,
+        )
     order = Order(
         checkout_id=checkout.id,
         quote_id=quote.id,
@@ -524,9 +558,7 @@ def start_order(
         request_key=key,
         request_digest=digest,
         state="pending",
-        deadline=min(
-            [now + hold_duration, *(service.starts_at for service in services)]
-        ),
+        deadline=deadline,
         currency=latest.currency,
         total_minor=latest.total_minor,
         snapshot={
@@ -557,14 +589,15 @@ def start_order(
             )
         )
     no_charge = latest.total_minor == 0
-    db.add(
-        Payment(
-            order_id=order.id,
-            currency=latest.currency,
-            expected_minor=latest.total_minor,
-            state="no_charge" if no_charge else "pending",
-        )
+    cash = data.payment_method is not None
+    payment = Payment(
+        order_id=order.id,
+        currency=latest.currency,
+        expected_minor=latest.total_minor,
+        method=data.payment_method or ("no_charge" if no_charge else "card"),
+        state="cash_due" if cash else "no_charge" if no_charge else "pending",
     )
+    db.add(payment)
     appointment = None
     if slot is not None:
         appointment = Appointment(order_id=order.id, slot_id=slot.id, state="held")
@@ -604,7 +637,7 @@ def start_order(
                     BookingUnit(booking_id=booking.id, unit_id=unit.id)
                     for unit in units
                 )
-    if no_charge:
+    if no_charge or cash:
         for stock_key, quantity in sorted(counts.items()):
             move(db, order, inventory[stock_key], "consume", -quantity, -quantity)
         for store in sorted({store for store, _, _ in counts}):
@@ -640,7 +673,7 @@ def start_order(
                 },
             )
         )
-    return view(order, now)
+    return view(order, now, payment)
 
 
 @router.post("/orders", status_code=201, dependencies=[Depends(require_origin)])
@@ -848,11 +881,24 @@ def expire_due(
     checkout_id: UUID | None = None,
     quote_id: UUID | None = None,
     limit: int | None = 100,
+    cash_only: bool = False,
 ) -> int:
     engine = bind.engine
     with Session(engine) as db:
+        cash_due = select(Payment.order_id).where(
+            Payment.order_id == Order.id,
+            Payment.state == "cash_due",
+            or_(
+                Payment.method == "cash_pickup",
+                select(Shipment.id).where(
+                    Shipment.order_id == Order.id, Shipment.status == "preparing"
+                ).exists(),
+            ),
+        ).exists()
+        cash_candidate = and_(Order.state == "kept", cash_due)
         query = select(Order.id).where(
-            Order.state == "pending", Order.deadline <= func.clock_timestamp()
+            cash_candidate if cash_only else or_(Order.state == "pending", cash_candidate),
+            Order.deadline <= func.clock_timestamp(),
         )
         if checkout_id is not None:
             cart_variants = select(CartLine.variant_id).where(
@@ -908,7 +954,43 @@ def expire_due(
                     order.state = "checking"
                     queue(db, order, "expire_session")
                     expired += 1
+            elif order is not None and order.state == "kept":
+                expired += expire_cash_order(db, order)
     return expired
+
+
+def expire_cash_order(db: Session, order: Order) -> bool:
+    payment = db.get(Payment, order.id, with_for_update=True)
+    now = database_time(db)
+    if payment is None or payment.state != "cash_due" or now < order.deadline:
+        return False
+    appointment = None
+    if payment.method == "cash_pickup":
+        appointment = db.get(Appointment, order.id, with_for_update=True)
+        if appointment is None or appointment.state != "booked":
+            return False
+    else:
+        shipment = db.scalar(
+            select(Shipment).where(Shipment.order_id == order.id).with_for_update()
+        )
+        if shipment is None or shipment.status != "preparing":
+            return False
+        shipment.status = "cancelled"
+    operation = "cash:expired"
+    restore_stock(
+        db, order, operation,
+        [(unit, variant, unit.source_store_id) for unit, variant in lock_units(db, order)],
+    )
+    if appointment is not None:
+        db.get(PickupSlot, appointment.slot_id, with_for_update=True)
+        appointment.state = "released"
+    order.state = "closed"
+    order.revision += 1
+    payment.state = "void"
+    db.add(OrderHistory(
+        order_id=order.id, operation=operation, actor_id=order.principal, recorded_at=now,
+    ))
+    return True
 
 
 def observe_expired_session(db: Session, order_id: UUID) -> None:
@@ -953,6 +1035,9 @@ def decide_capture(
         or amount_minor <= 0
     ):
         raise ValueError("Capture does not match order")
+    payment = db.get(Payment, order.id, with_for_update=True)
+    if cash_view(payment) is not None:
+        raise ValueError("Cash order cannot receive a Stripe capture")
     previous = db.get(CaptureDecision, intent_id)
     if previous is not None:
         if previous.order_id != order.id:
@@ -960,7 +1045,6 @@ def decide_capture(
         return previous.outcome
     keep = False
     if order.state in ("pending", "checking"):
-        payment = db.get(Payment, order.id, with_for_update=True)
         locked = lock_reservations(db, order, verify_route=True)
         now = database_time(db)
         priority = (

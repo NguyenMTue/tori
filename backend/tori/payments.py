@@ -262,6 +262,7 @@ def matching_order(
     payment = db.get(Payment, order.id, with_for_update=True)
     if (
         payment is None
+        or payment.method != "card"
         or payment.expected_minor <= 0
         or result.currency != payment.currency
         or result.amount_minor != payment.expected_minor

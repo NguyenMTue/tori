@@ -24,6 +24,7 @@ from tori.models import (
     OrderHistory,
     OrderLine,
     OrderUnit,
+    Payment,
     PickupSlot,
     Refund,
     Shipment,
@@ -33,7 +34,16 @@ from tori.models import (
     User,
 )
 from tori.order_access import grant_cookie, has_grant
-from tori.orders import expire_due, lock_units, locked_order, queue, restore_stock, view
+from tori.orders import (
+    CashPaymentView,
+    cash_view,
+    expire_due,
+    lock_units,
+    locked_order,
+    queue,
+    restore_stock,
+    view,
+)
 from tori.rates import database_time
 from tori.workshop import earliest_pickup, has_dependent_work, occupied, slot_available
 
@@ -50,6 +60,7 @@ class ShipmentView(BaseModel):
     tracking: str | None
     shipped_at: datetime | None
     delivered_at: datetime | None
+    cash_delivery_attempts: int
 
 
 class TransferView(BaseModel):
@@ -106,6 +117,7 @@ class WorkshopView(BaseModel):
 
 class RefundView(BaseModel):
     model_config = ConfigDict(from_attributes=True)
+    id: UUID
     amount_minor: int
     status: str
     includes_delivery_fee: bool
@@ -140,6 +152,7 @@ class OrderDetail(BaseModel):
     deadline: datetime
     currency: str
     total_minor: int
+    cash: CashPaymentView | None
     fee_minor: int
     discount_minor: int
     refunds: list["RefundView"]
@@ -349,12 +362,14 @@ def order_pickup_earliest(db: Database, order: Order, now: datetime) -> datetime
 
 
 def record(
-    db: Database, order: Order, operation: str, actor: UUID, now: datetime
+    db: Database, order: Order, operation: str, actor: UUID, now: datetime,
+    *, details: dict[str, str | int] | None = None,
 ) -> None:
     order.revision += 1
     db.add(
         OrderHistory(
-            order_id=order.id, operation=operation, actor_id=actor, recorded_at=now
+            order_id=order.id, operation=operation, actor_id=actor, recorded_at=now,
+            details=details,
         )
     )
 
@@ -410,6 +425,7 @@ def get_order(
             deadline=order.deadline,
             currency=order.currency,
             total_minor=order.total_minor,
+            cash=cash_view(db.get(Payment, order.id)),
             fee_minor=quote.fee_minor,
             discount_minor=quote.discount_minor,
             refunds=[
@@ -741,6 +757,9 @@ def dispatch(
         require_accepted(order)
         if shipment.shipped_at is not None and shipment.tracking == data.tracking:
             return ShipmentView.model_validate(shipment)
+        payment = cash_view(db.get(Payment, order.id))
+        if payment is not None and database_time(db) >= order.deadline:
+            raise conflict("cash_deadline_passed")
         if shipment.status != "preparing":
             raise conflict("shipment_not_dispatchable", revision=order.revision)
         unit_ids = set(
@@ -773,6 +792,8 @@ def deliver(
         order = staff_order(db, order_id)
         shipment = locked_shipment(db, order_id, shipment_id, actor)
         require_accepted(order)
+        if cash_view(db.get(Payment, order.id)) is not None:
+            raise conflict("cash_confirmation_required")
         if shipment.status == "delivered":
             return ShipmentView.model_validate(shipment)
         if shipment.status != "shipped":
@@ -850,15 +871,21 @@ def collect(
             raise HTTPException(404, detail={"code": "fulfilment_not_found"})
         require_store(actor, store_id)
         require_accepted(order)
+        if cash_view(db.get(Payment, order.id)) is not None:
+            raise conflict("cash_confirmation_required")
         appointment = db.get(Appointment, order.id, with_for_update=True)
         if appointment is None or appointment.state not in ("booked", "collected"):
             raise conflict("pickup_not_ready")
         if appointment.state == "booked":
-            unit_ids = {unit.id for unit, _ in lock_units(db, order)}
-            require_fit_cleared(db, unit_ids)
-            if has_dependent_work(db, unit_ids):
-                raise conflict("goods_needed_by_booking")
-            db.get(PickupSlot, appointment.slot_id, with_for_update=True)
-            appointment.state = "collected"
+            complete_pickup(db, order, appointment)
             record(db, order, "collect", actor.id, database_time(db))
         return BookingView(slot_id=appointment.slot_id, state=appointment.state)
+
+
+def complete_pickup(db: Database, order: Order, appointment: Appointment) -> None:
+    unit_ids = {unit.id for unit, _ in lock_units(db, order)}
+    require_fit_cleared(db, unit_ids)
+    if has_dependent_work(db, unit_ids):
+        raise conflict("goods_needed_by_booking")
+    db.get(PickupSlot, appointment.slot_id, with_for_update=True)
+    appointment.state = "collected"
