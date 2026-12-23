@@ -2,11 +2,11 @@ import { useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { Link } from "react-router";
 import type { Locale } from "./api";
-import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
 import { NativeSelect, NativeSelectOption } from "./components/ui/native-select";
 import { useBox } from "./home";
 import { Tyre } from "./tyre";
+import { WaitButton } from "./states";
 import "./shop.css";
 
 type SizeRange = { size: string; min_cm: number; max_cm: number };
@@ -94,7 +94,7 @@ export function FitFinder({ locale }: { locale: Locale }) {
       <label htmlFor="fit-height">{vi ? "Chiều cao (cm)" : "Height (cm)"}</label>
       <Input id="fit-height" type="number" inputMode="decimal" step="any" min=".01" required value={height}
         disabled={status === "loading"} onChange={(event) => { setHeight(event.target.value); setResult(undefined); }} />
-      <Button type="submit" disabled={status === "loading"}>{vi ? "Tra cỡ xe" : "Check size"}</Button>
+      <WaitButton type="submit" busy={status === "loading"}>{vi ? "Tra cỡ xe" : "Check size"}</WaitButton>
     </form>
     </div>
     <div className="fit-answer">

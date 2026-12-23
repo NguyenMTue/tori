@@ -7,6 +7,7 @@ import { Input } from "./components/ui/input";
 import { Label } from "./components/ui/label";
 import { LocalityList } from "./delivery-areas";
 import { request, RequestError, useAdminData } from "./staff-request";
+import { Loading, WaitButton } from "./states";
 
 type Band = { max_weight_grams: number; fee_vnd: number; revision: number };
 
@@ -82,7 +83,7 @@ function WeightBands({ code, locale, canWrite }: { code: string; locale: Locale;
       <h2 tabIndex={-1} ref={focusPanel} className="wrap-break-word">{code}</h2>
       <p>{vi ? "Các khoảng liền nhau, bắt đầu từ 1 g và tự điều chỉnh khi thay đổi ngưỡng. Đơn nặng hơn ngưỡng cuối không được giao hàng." : "Ranges start at 1 g with no gaps. Changing a boundary adjusts the adjacent range. Orders above the last boundary cannot be delivered."}</p>
       {error ? <p role="alert">{vi ? "Không tải được biểu phí." : "Could not load fees."}</p>
-        : !data ? <p role="status">{vi ? "Đang tải…" : "Loading…"}</p>
+        : !data ? <Loading locale={locale} />
         : !data.length ? <p role="status">{vi ? "Chưa có biểu phí." : "No weight bands."}</p>
         : <ul className="divide-y list-none p-0">{data.map((band, index) => {
           const range = `${integer.format((data[index - 1]?.max_weight_grams ?? 0) + 1)}–${integer.format(band.max_weight_grams)} g`;
@@ -115,7 +116,7 @@ function WeightBands({ code, locale, canWrite }: { code: string; locale: Locale;
         <Label>{vi ? "Khối lượng tối đa (g)" : "Maximum weight (g)"}<Input name="max" type="number" required min={1} max={Number.MAX_SAFE_INTEGER} step={1} defaultValue={current?.max_weight_grams} /></Label>
         <Label>{vi ? "Phí (VND)" : "Fee (VND)"}<Input name="fee" type="number" required min={0} max={Number.MAX_SAFE_INTEGER} step={1} defaultValue={current?.fee_vnd} /></Label>
         <div className="staff-actions">
-          <Button type="submit">{vi ? "Lưu phí" : "Save fee"}</Button>
+          <WaitButton type="submit" busy={busy}>{vi ? "Lưu phí" : "Save fee"}</WaitButton>
           <Button variant="outline" type="button" onClick={() => setEditing(null)}>{vi ? "Hủy" : "Cancel"}</Button>
         </div>
       </fieldset>

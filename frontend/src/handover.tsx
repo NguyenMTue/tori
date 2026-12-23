@@ -6,6 +6,7 @@ import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
 import { Viewer } from "./media";
 import { request, useAdminData } from "./staff-request";
+import { Loading, WaitButton } from "./states";
 import "./handover.css";
 
 type Point = {
@@ -51,7 +52,7 @@ function AddItem({ bike, locale, sku }: { bike: string; locale: Locale; sku?: st
     {!sku && <label>{vi ? "Mã sản phẩm mới" : "New item SKU"}
       <Input name="sku" required maxLength={128} onChange={() => setState("idle")} disabled={state === "busy"} />
     </label>}
-    <Button type="submit" disabled={state === "busy" || state === "added"}>{vi ? "Thêm vào giỏ, giao rời" : "Add loose to cart"}</Button>
+    <WaitButton type="submit" busy={state === "busy"} disabled={state === "added"}>{vi ? "Thêm vào giỏ, giao rời" : "Add loose to cart"}</WaitButton>
     {state === "added" && <p role="status">{vi ? "Đã thêm sản phẩm. Không tính lại tiền xe." : "Item added. The bike won’t be charged again."}</p>}
     {state === "error" && <p role="alert">{vi ? "Không thể thêm. Hãy kiểm tra mã, giỏ hàng và trạng thái xe." : "Could not add this item. Check the SKU, cart and bike status."}</p>}
   </form>;
@@ -102,7 +103,7 @@ export function Bikes({ locale }: { locale: Locale }) {
     <Link to="/account">← {vi ? "Tài khoản" : "Account"}</Link>
     <h1>{orderId ? vi ? "Phiếu bàn giao" : "Handover Card" : vi ? "Xe của tôi" : "My bikes"}</h1>
     {error ? <p role="alert"><Link to="/account/login">{vi ? "Đăng nhập để xem xe của bạn" : "Sign in to view your bikes"}</Link></p>
-      : !data ? <p role="status">{vi ? "Đang tải…" : "Loading…"}</p>
+      : !data ? <Loading locale={locale} rows={2} />
       : !data.length && <p>{vi ? "Chưa có xe đã nhận." : "No bikes received yet."}</p>}
     {data?.map(card => {
       const active = card.active && !card.returns.some(r => r.unit_id === card.bike_unit_id && r.status !== "rejected");

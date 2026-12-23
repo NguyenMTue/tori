@@ -1,9 +1,9 @@
 import { useState, type FormEvent } from "react";
 import type { Locale } from "./api";
-import { Button } from "./components/ui/button";
 import { Textarea } from "./components/ui/textarea";
 import { Entry, type Review } from "./reviews";
 import { request, useAdminData } from "./staff-request";
+import { Loading, WaitButton } from "./states";
 
 type Managed = Review & { id: string; hidden: boolean };
 
@@ -32,11 +32,12 @@ export function ReviewDesk({ slug, locale }: { slug: string; locale: Locale }) {
     <h2>{vi ? "Đánh giá từ người mua" : "Buyer reviews"}</h2>
     <div>
       {(error || failed) && <p role="alert">{vi ? "Không thể cập nhật đánh giá." : "Could not update reviews."}</p>}
+      {!data && !error && <Loading locale={locale} rows={2} />}
       {data?.length === 0 && <p>{vi ? "Chưa có đánh giá." : "No reviews yet."}</p>}
       {data?.map(item => <form key={item.id + item.hidden} onSubmit={event => change(event, item)}>
         <Entry review={item} vi={vi} />
         <label>{vi ? "Lý do thay đổi" : "Reason for change"}<Textarea name="reason" required maxLength={500} disabled={saving} /></label>
-        <Button type="submit" disabled={saving}>{item.hidden ? (vi ? "Hiện lại đánh giá" : "Restore review") : (vi ? "Ẩn đánh giá" : "Hide review")}</Button>
+        <WaitButton type="submit" busy={saving}>{item.hidden ? (vi ? "Hiện lại đánh giá" : "Restore review") : (vi ? "Ẩn đánh giá" : "Hide review")}</WaitButton>
       </form>)}
     </div>
   </section>;

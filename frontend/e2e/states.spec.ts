@@ -1,0 +1,61 @@
+import { expect, test, type Page } from "@playwright/test";
+
+const staff = { email: "admin@example.test", role: "admin" };
+const stores = [{ id: 1, name_vi: "Hà Nội", name_en: "Hanoi" }];
+
+/** Answers the named API paths: a value, a status code, or a function that decides when to answer. */
+async function answer(page: Page, answers: Record<string, unknown>) {
+  await page.route((url) => url.pathname in answers, async (route) => {
+    const reply = answers[new URL(route.request().url()).pathname];
+    const value = typeof reply === "function" ? await reply(route.request()) : reply;
+    await route.fulfill(typeof value === "number" ? { status: value, json: {} } : { json: value });
+  });
+}
+
+/** An answer that waits until the test lets it go. */
+function held(value: unknown) {
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  return { reply: () => gate.then(() => value), release: () => release() };
+}
+
+test.use({ reducedMotion: "reduce" });
+
+for (const [path, api, value, wrong] of [
+  ["/stores", "/api/stock/stores", [], "Thử lại"],
+  ["/workshop", "/api/services", { services: [], stores: [] }, null],
+  ["/admin/workshop/assessments", "/api/admin/workshop/assessments", [], "Không có lịch nào."],
+  ["/bikes/giant-defy-advanced-2", "/api/bikes/giant-defy-advanced-2", 500, "Không thể tải dữ liệu."],
+  ["/journal", "/api/journal", [], "Chưa có bài viết."],
+] as const) {
+  test(`${path} shows shapes and one status while it loads`, async ({ page }) => {
+    const wait = held(value);
+    await answer(page, { "/api/me": staff, [api]: wait.reply });
+    await page.goto(path);
+    const shapes = page.locator("main [data-slot=skeleton]");
+    await expect(shapes.first()).toBeVisible();
+    await expect(page.getByRole("status").filter({ hasText: /^Đang tải…$/ })).toHaveCount(1);
+    if (wrong) await expect(page.getByText(wrong)).toHaveCount(0);
+    wait.release();
+    if (wrong) await expect(page.getByText(wrong)).toBeVisible();
+    await expect(shapes).toHaveCount(0);
+  });
+}
+
+test("only the pressed button shows that it waits, and keeps its width", async ({ page }) => {
+  const wait = held({ code: "xe-1", name_vi: "Một", name_en: "One", retired: false });
+  await answer(page, {
+    "/api/me": staff, "/api/admin/categories": ["xe-1", "xe-2"].map((code) => ({ code, name_vi: code, name_en: code, retired: false })),
+    "/api/admin/categories/xe-1": wait.reply,
+  });
+  await page.goto("/admin/categories");
+  const save = page.getByRole("form", { name: "xe-1" }).getByRole("button", { name: "Lưu tên" });
+  const before = await save.boundingBox();
+  await save.click();
+  await expect(save).toBeDisabled();
+  await expect(page.locator("[aria-busy=true]")).toHaveCount(1);
+  await expect(save.locator("[data-slot=spinner]")).toBeVisible();
+  expect((await save.boundingBox())!.width).toBeCloseTo(before!.width, 0);
+  wait.release();
+  await expect(page.locator("[aria-busy=true]")).toHaveCount(0);
+});

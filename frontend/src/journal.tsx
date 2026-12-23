@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { Link } from "react-router";
 import type { Locale } from "./api";
 import { request, RequestError } from "./staff-request";
+import { Loading } from "./states";
 import "./journal.css";
 
 export type JournalCopy = { title: string; description: string; body: string };
@@ -31,11 +32,11 @@ export function useJournal<T>(path: string | null) {
   return result?.path === path ? result : undefined;
 }
 
-export function JournalLoad({ locale, error }: { locale: Locale; error?: number }) {
+export function JournalLoad({ locale, error, children }: { locale: Locale; error?: number; children?: ReactNode }) {
   const vi = locale === "vi";
   if (error === 404) return <p role="status">{vi ? "Không tìm thấy bài viết." : "Article not found."}</p>;
   if (error !== undefined) return <p role="alert">{vi ? "Không tải được nhật ký. Hãy tải lại trang." : "Could not load the journal. Reload the page to try again."}</p>;
-  return <p role="status">{vi ? "Đang tải…" : "Loading…"}</p>;
+  return <Loading locale={locale}>{children}</Loading>;
 }
 
 export function journalState(locale: Locale, state: JournalState) {

@@ -6,6 +6,7 @@ import { statusLabel } from "./staff-orders";
 import { request, useAdminData } from "./staff-request";
 import { StaffStockBalances } from "./staff-stock-balances";
 import { LoadStatus, PageButtons, StoreSelect, type Store } from "./staff-desk-controls";
+import { WaitButton } from "./states";
 
 type Stock = { sku: string; lot: string; on_hand: number; held: number; revision: number };
 type User = { id: string; email: string; role: string; store_id: number | null; active: boolean };
@@ -57,7 +58,7 @@ export function StaffStock({ locale }: { locale: Locale }) {
       </>}
       <label>{vi ? "Thay đổi số lượng" : "Quantity change"}<input type="number" name="delta" required min={row ? -2147483647 : 1} max={2147483647} /></label>
       <label>{vi ? "Lý do" : "Reason"}<input name="reason" required maxLength={1000} /></label>
-      <Button type="submit" disabled={mutation.busy}>{vi ? "Ghi nhận" : "Record"}</Button>
+      <WaitButton type="submit" busy={mutation.busy}>{vi ? "Ghi nhận" : "Record"}</WaitButton>
     </form>;
   }
 
@@ -91,7 +92,7 @@ function UserRole({ row, stores, email, locale, mutation }: { row: User; stores:
     }}>
       <label>{vi ? "Vai trò" : "Role"}<select value={role} onChange={(event) => setRole(event.target.value)}>{Object.entries(roles).map(([key, label]) => <option value={key} key={key}>{label[vi ? 0 : 1]}</option>)}</select></label>
       {role === "staff" && <label>{vi ? "Cửa hàng" : "Store"}<select name="store" required defaultValue={row.store_id ?? ""}><option value="" disabled>—</option>{stores.map((store) => <option key={store.id} value={store.id}>{vi ? store.name_vi : store.name_en}</option>)}</select></label>}
-      <label>{vi ? "Lý do" : "Reason"}<input name="reason" required maxLength={1000} /></label><Button type="submit" disabled={mutation.busy}>{vi ? "Lưu vai trò" : "Save role"}</Button>
+      <label>{vi ? "Lý do" : "Reason"}<input name="reason" required maxLength={1000} /></label><WaitButton type="submit" busy={mutation.busy}>{vi ? "Lưu vai trò" : "Save role"}</WaitButton>
     </form>}
   </section>;
 }
@@ -149,7 +150,7 @@ export function StaffCalendar({ locale, role, mode }: { locale: Locale; role: st
       {!row && <><label>{vi ? "Bắt đầu" : "Starts"}<input name="start" type="time" required /></label><label>{vi ? "Kết thúc" : "Ends"}<input name="end" type="time" required /></label></>}
       <label>{vi ? "Sức chứa" : "Capacity"}<input name="capacity" type="number" defaultValue={row?.capacity ?? 1} min={0} max={2147483647} required /></label>
       {row && <label>{vi ? "Đóng khung giờ" : "Close slot"}<input name="closed" type="checkbox" defaultChecked={row.closed} /></label>}
-      <Button type="submit" disabled={mutation.busy}>{row ? (vi ? "Lưu" : "Save") : (vi ? "Thêm khung giờ" : "Add slot")}</Button>
+      <WaitButton type="submit" busy={mutation.busy}>{row ? (vi ? "Lưu" : "Save") : (vi ? "Thêm khung giờ" : "Add slot")}</WaitButton>
     </form>;
   }
 
@@ -170,7 +171,7 @@ export function StaffCalendar({ locale, role, mode }: { locale: Locale; role: st
           const raw = String(new FormData(event.currentTarget).get("intervals")).trim();
           const intervals = raw ? raw.split(",").map((pair) => pair.trim().split("-").map((time) => { const [hour, minute] = time.split(":").map(Number); return hour * 60 + minute; })) : [];
           void mutation.save(`/admin/workshop/days/${store}/${day}`, "PUT", { revision: workshop.data?.revision, intervals });
-        }}><label>{vi ? "Các khung giờ, phân cách bằng dấu phẩy" : "Comma-separated time ranges"}<input name="intervals" defaultValue={workshop.data.intervals.map((pair) => pair.map(minuteLabel).join("-")).join(",")} pattern="(?:[0-9]{2}:[0-9]{2}-[0-9]{2}:[0-9]{2})(?:, *[0-9]{2}:[0-9]{2}-[0-9]{2}:[0-9]{2})*" placeholder="09:00-12:00, 13:00-18:00" /></label><Button type="submit" disabled={mutation.busy}>{vi ? "Lưu" : "Save"}</Button></form></section>}
+        }}><label>{vi ? "Các khung giờ, phân cách bằng dấu phẩy" : "Comma-separated time ranges"}<input name="intervals" defaultValue={workshop.data.intervals.map((pair) => pair.map(minuteLabel).join("-")).join(",")} pattern="(?:[0-9]{2}:[0-9]{2}-[0-9]{2}:[0-9]{2})(?:, *[0-9]{2}:[0-9]{2}-[0-9]{2}:[0-9]{2})*" placeholder="09:00-12:00, 13:00-18:00" /></label><WaitButton type="submit" busy={mutation.busy}>{vi ? "Lưu" : "Save"}</WaitButton></form></section>}
         {!workshop.data.bookings.length && <p>{vi ? "Không có lịch hẹn." : "No workshop bookings."}</p>}
         {workshop.data.bookings.map((row) => <section className="admin-panel" key={row.id}><h2>{row.name}</h2><p>{timeLabel(row.starts_at, locale)}–{timeLabel(row.ends_at, locale)} · {statusLabel(row.state, locale)}</p>{row.order_id && <Link to={`/admin/orders/${row.order_id}`}>{vi ? "Xem đơn hàng" : "View order"}</Link>}</section>)}
       </>)}

@@ -4,6 +4,7 @@ import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
 import { NativeSelect } from "./components/ui/native-select";
 import { useAdminData } from "./staff-request";
+import { Loading } from "./states";
 
 const actions = {
   "product.edit": ["Sửa sản phẩm", "Edit product"],
@@ -95,7 +96,7 @@ export function StaffAudit({ locale }: { locale: Locale }) {
       <div><Button type="submit">{vi ? "Lọc" : "Filter"}</Button></div>
     </form>
     {rangeError && <p role="alert">{vi ? "Ngày kết thúc phải bằng hoặc sau ngày bắt đầu." : "The end date must be on or after the start date."}</p>}
-    {error ? <p role="alert">{vi ? "Không thể tải nhật ký." : "Could not load the change log."}</p> : !data ? <p role="status">{vi ? "Đang tải…" : "Loading…"}</p> :
+    {error ? <p role="alert">{vi ? "Không thể tải nhật ký." : "Could not load the change log."}</p> : !data ? <Loading locale={locale} rows={8} /> :
       data.entries.length ? <ul className="my-4 grid list-none gap-2 p-0 wrap-anywhere">
         {data.entries.map((entry) => <li className="admin-panel" key={entry.id}>
           <strong>{actions[entry.action][vi ? 0 : 1]}</strong>

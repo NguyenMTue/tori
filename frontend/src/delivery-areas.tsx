@@ -7,6 +7,7 @@ import { Input } from "./components/ui/input";
 import { Label } from "./components/ui/label";
 import { NativeSelect, NativeSelectOption } from "./components/ui/native-select";
 import { request, RequestError, useAdminData } from "./staff-request";
+import { Loading, WaitButton } from "./states";
 
 type Coverage = { store_id: number; lead_days: number; service_days: number[]; revision: number; active: boolean };
 type Store = { id: number; name_vi: string; name_en: string };
@@ -38,7 +39,7 @@ export function LocalityList({ locale, refresh = 0, action }: {
       </NativeSelect></Label>
     </div>
     {error ? <p role="alert">{vi ? "Không tải được khu vực." : "Could not load localities."}</p>
-      : !data ? <p role="status">{vi ? "Đang tải…" : "Loading…"}</p>
+      : !data ? <Loading locale={locale} rows={6} />
       : data.items.length === 0 ? <p role="status">{vi ? "Không tìm thấy khu vực." : "No localities found."}</p>
       : <ul className="divide-y list-none p-0">{data.items.map((row) => <li className="flex flex-wrap items-center justify-between gap-2 py-3 wrap-break-word" key={row.code}>
         <div className="min-w-0"><strong>{row[vi ? "name_vi" : "name_en"] ?? row.code}</strong> <span className="text-muted-foreground">· {row.active ? (vi ? "Hoạt động" : "Active") : (vi ? "Đã ngừng" : "Retired")}</span><div className="text-sm text-muted-foreground">{row.code}</div></div>
@@ -132,7 +133,7 @@ export function DeliveryAreas({ locale, role }: { locale: Locale; role: string }
               <Label>{vi ? "Tên tiếng Việt" : "Vietnamese name"}<Input name="name_vi" defaultValue={area?.name_vi ?? area?.code} required maxLength={128} /></Label>
               <Label>{vi ? "Tên tiếng Anh" : "English name"}<Input name="name_en" defaultValue={area?.name_en ?? area?.code} required maxLength={128} /></Label>
               <ActiveField active={area?.active ?? true} locale={locale} />
-              <Button type="submit">{vi ? "Lưu khu vực" : "Save locality"}</Button>
+              <WaitButton type="submit" busy={busy}>{vi ? "Lưu khu vực" : "Save locality"}</WaitButton>
             </fieldset>
           </form> : <p>{area?.code} · {area?.active ? (vi ? "Hoạt động" : "Active") : (vi ? "Đã ngừng" : "Retired")}</p>}
         </section>
@@ -140,7 +141,7 @@ export function DeliveryAreas({ locale, role }: { locale: Locale; role: string }
           <h2>{vi ? "Phạm vi theo cửa hàng" : "Store coverage"}</h2>
           {!area.active && <p>{vi ? "Khu vực đã ngừng. Khôi phục khu vực để áp dụng lịch giao hàng đang hoạt động." : "This locality is retired. Restore it to use its active store calendars."}</p>}
           {stores.error && <p role="alert">{vi ? "Không tải được cửa hàng." : "Could not load stores."}</p>}
-          {!stores.error && !stores.data && <p role="status">{vi ? "Đang tải…" : "Loading…"}</p>}
+          {!stores.error && !stores.data && <Loading locale={locale} rows={2} />}
           {stores.data?.map((store) => {
             const current = area.coverage.find((row) => row.store_id === store.id);
             return <section className="admin-panel" key={store.id} aria-labelledby={`coverage-${store.id}`}>
@@ -152,7 +153,7 @@ export function DeliveryAreas({ locale, role }: { locale: Locale; role: string }
                     <div className="flex flex-wrap gap-x-5 gap-y-1">{weekdays[locale].map((day, index) => <Label key={day} style={{ display: "flex" }}><Checkbox aria-label={day} name="day" value={String(index)} defaultChecked={current?.service_days.includes(index) ?? true} disabled={busy} />{day}</Label>)}</div>
                   </fieldset>
                   <ActiveField active={current?.active ?? true} locale={locale} />
-                  <Button type="submit">{current ? (vi ? "Lưu phạm vi" : "Save coverage") : (vi ? "Thêm phạm vi" : "Add coverage")}</Button>
+                  <WaitButton type="submit" busy={busy}>{current ? (vi ? "Lưu phạm vi" : "Save coverage") : (vi ? "Thêm phạm vi" : "Add coverage")}</WaitButton>
                 </fieldset>
               </form> : current ? <p>{current.lead_days} {vi ? "ngày chuẩn bị" : "days lead time"} · {current.service_days.map((day) => weekdays[locale][day]).join(", ")} · {current.active ? (vi ? "Hoạt động" : "Active") : (vi ? "Đã ngừng" : "Retired")}</p> : <p>{vi ? "Chưa thiết lập." : "Not configured."}</p>}
             </section>;

@@ -5,6 +5,7 @@ import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
 import { FileDrop } from "./file-drop";
 import { request, RequestError, useAdminData } from "./staff-request";
+import { Loading, WaitButton } from "./states";
 
 type Photo = { id: string; url: string; alt_vi: string; alt_en: string; retired: boolean };
 type Queued = { key: number; file: File; preview: string; alt_vi: string; alt_en: string; progress?: number; note?: string; failed?: boolean };
@@ -188,12 +189,12 @@ function ProductPhotos({ locale, slug }: { locale: Locale; slug: string }) {
             </div>
           </li>)}
         </ul>}
-        <Button type="submit" disabled={!queue.length}>{vi ? "Tải ảnh lên" : "Upload"}</Button>
+        <WaitButton type="submit" busy={busy} disabled={!queue.length}>{vi ? "Tải ảnh lên" : "Upload"}</WaitButton>
       </fieldset>
     </form>
     <p className="my-3" role="status">{status}</p>
     {error ? <p role="alert">{vi ? "Không tải được bộ ảnh." : "Could not load the gallery."}</p>
-      : !data ? <p role="status">{vi ? "Đang tải…" : "Loading…"}</p>
+      : !data ? <Loading locale={locale} rows={2} />
       : !data.length ? <p>{vi ? "Chưa có ảnh tải lên." : "No uploaded photos yet."}</p>
       : <div className="grid gap-3 lg:grid-cols-2">{data.map((photo, index) => <form className="admin-panel" key={photo.id} aria-label={`${vi ? "Ảnh" : "Photo"} ${index + 1}`} onSubmit={(event) => save(event, photo)}>
         <h2>{vi ? "Ảnh" : "Photo"} {index + 1}{photo.retired && (vi ? " · Đã ngừng dùng" : " · Retired")}</h2>
@@ -201,10 +202,10 @@ function ProductPhotos({ locale, slug }: { locale: Locale; slug: string }) {
         {!photo.retired && <fieldset disabled={busy}>
           {altFields(photo)}
           <div className="flex flex-wrap gap-2">
-            <Button type="submit">{vi ? "Lưu mô tả" : "Save alt text"}</Button>
-            <Button type="button" variant="outline" disabled={index === 0} onClick={() => move(index, -1)}>{vi ? "Đưa lên" : "Move up"}</Button>
-            <Button type="button" variant="outline" disabled={index + 1 === active.length} onClick={() => move(index, 1)}>{vi ? "Đưa xuống" : "Move down"}</Button>
-            <Button type="button" variant="outline" onClick={() => retire(photo)}>{vi ? "Ngừng dùng" : "Retire"}</Button>
+            <WaitButton type="submit" busy={busy}>{vi ? "Lưu mô tả" : "Save alt text"}</WaitButton>
+            <WaitButton type="button" busy={busy} variant="outline" disabled={index === 0} onClick={() => move(index, -1)}>{vi ? "Đưa lên" : "Move up"}</WaitButton>
+            <WaitButton type="button" busy={busy} variant="outline" disabled={index + 1 === active.length} onClick={() => move(index, 1)}>{vi ? "Đưa xuống" : "Move down"}</WaitButton>
+            <WaitButton type="button" busy={busy} variant="outline" onClick={() => retire(photo)}>{vi ? "Ngừng dùng" : "Retire"}</WaitButton>
           </div>
         </fieldset>}
       </form>)}</div>}

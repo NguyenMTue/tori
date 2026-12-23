@@ -28,6 +28,7 @@ import { AdminDiscounts } from "./admin-discounts";
 import { request, RequestError, useAdminData } from "./staff-request";
 import { AssessmentDesk } from "./workshop";
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "./components/ui/table";
+import { Loading, WaitButton } from "./states";
 import "./staff-desk.css";
 
 type Profile = { email: string; role: string };
@@ -70,7 +71,7 @@ function ProductList({ locale }: { locale: Locale }) {
     </NativeSelect></label>
     <label>{vi ? "Tìm theo tên hoặc mã" : "Search name or code"}<Input value={search} maxLength={180} onChange={(event) => { setSearch(event.target.value); setOffset(0); }} /></label>
     </div>
-    {error ? <p role="status">{vi ? "Không tải được sản phẩm." : "Could not load products."}</p>
+    {error ? <p role="alert">{vi ? "Không tải được sản phẩm." : "Could not load products."}</p>
       : data ? data.length ? <ul className="admin-product-list">{data.slice(0, 30).map((product) => <li key={product.slug}>
         <Link to={`/admin/products/${encodeURIComponent(product.slug)}`}>
           <strong>{product.name}</strong>
@@ -78,7 +79,7 @@ function ProductList({ locale }: { locale: Locale }) {
           <span aria-hidden="true">↗</span>
         </Link>
       </li>)}</ul> : <p>{vi ? "Không tìm thấy sản phẩm." : "No products found."}</p>
-      : <p role="status">{vi ? "Đang tải…" : "Loading…"}</p>}
+      : <Loading locale={locale} rows={8} />}
     <div className="flex flex-wrap gap-2">
       <Button type="button" variant="outline" disabled={offset === 0} onClick={() => setOffset(offset - 30)}>{vi ? "Trang trước" : "Previous"}</Button>
       <Button type="button" variant="outline" disabled={!data || data.length <= 30} onClick={() => setOffset(offset + 30)}>{vi ? "Trang sau" : "Next"}</Button>
@@ -127,7 +128,7 @@ function ProductEditor({ locale, role }: { locale: Locale; role: string }) {
 
   return <>
     <Link className="back-link" to="/admin/products">← {vi ? "Sản phẩm" : "Products"}</Link>
-    {error ? <p role="status">{vi ? "Không tải được sản phẩm." : "Could not load product."}</p>
+    {error ? <p role="alert">{vi ? "Không tải được sản phẩm." : "Could not load product."}</p>
       : data ? <>
         <h1>{data.translations[locale]?.name ?? data.slug}</h1>
         {!readonly && <Link className="back-link" to={`/admin/products/${encodeURIComponent(slug)}/photos`}>{vi ? "Ảnh sản phẩm" : "Product photos"} ↗</Link>}
@@ -157,7 +158,7 @@ function ProductEditor({ locale, role }: { locale: Locale; role: string }) {
                 <label>{vi ? "Mô tả" : "Description"}<textarea name={`${language}-description`} defaultValue={value.description} maxLength={5000} readOnly={readonly} /></label>
               </fieldset>;
             })}
-            {!readonly && <button className="inverse" disabled={saveStatus === "saving" || saveStatus === "conflict"}>{vi ? "Lưu thay đổi" : "Save changes"}</button>}
+            {!readonly && <WaitButton type="submit" busy={saveStatus === "saving"} disabled={saveStatus === "conflict"}>{vi ? "Lưu thay đổi" : "Save changes"}</WaitButton>}
             {saveStatus !== "idle" && <p className="admin-status" role="status">{messages[saveStatus]}</p>}
           </form>
           <section className="admin-panel admin-stock">
@@ -168,7 +169,7 @@ function ProductEditor({ locale, role }: { locale: Locale; role: string }) {
           </section>
         </div>
         {!readonly && <ReviewDesk key={slug} slug={slug} locale={locale} />}
-      </> : <p role="status">{vi ? "Đang tải…" : "Loading…"}</p>}
+      </> : <Loading locale={locale} />}
   </>;
 }
 
@@ -223,12 +224,13 @@ function AssistantSettings({ locale }: { locale: Locale }) {
         <label>{vi ? "Mức chi tối đa mỗi tháng (US$)" : "Monthly spending cap (US$)"}
           <Input name="monthly" type="number" min="0" max="100" step="0.01" defaultValue={data.monthly_nanodollars === null ? "" : data.monthly_nanodollars / 1e9} /></label>
         <small>{vi ? "Để trống là không giới hạn." : "Leave empty for no cap."}</small>
-        <Button type="submit" disabled={saving}>{vi ? "Lưu mức chi" : "Save caps"}</Button>
+        <WaitButton type="submit" busy={saving}>{vi ? "Lưu mức chi" : "Save caps"}</WaitButton>
       </form>
     </>}
-    {!data && !error && <p role="status">{vi ? "Đang tải…" : "Loading…"}</p>}
+    {!data && !error && <Loading locale={locale} />}
     {(error || failed) && <p role="alert">{vi ? "Không thể lưu hoặc tải cài đặt." : "Could not load or save the setting."}</p>}
     {reportError && <p role="alert">{vi ? "Không thể tải nhật ký AI." : "Could not load the AI log."}</p>}
+    {!report && !reportError && <Loading locale={locale} />}
     {report && <>
       <p>{vi ? "Hôm nay" : "Today"} {usd(report.today_nanodollars, 4)} · {vi ? "Tháng này" : "This month"} {usd(report.month_nanodollars, 4)} · {vi ? "Hữu ích" : "Helpful"} {report.helpful} · {vi ? "Chưa hữu ích" : "Not helpful"} {report.unhelpful} · {vi ? "Có câu bị thay" : "Corrected answers"} {report.corrected}</p>
       <Table>
@@ -335,12 +337,12 @@ export function Admin({ locale, dark, setDark }: { locale: Locale; dark: boolean
         <span>{profile.email}</span>
         <button disabled={busy} onClick={() => void signOut()}>{vi ? "Đăng xuất" : "Sign out"}</button>
       </div>}
-      {profile === undefined ? <p role="status">{vi ? "Đang tải…" : "Loading…"}</p>
+      {profile === undefined ? <Loading locale={locale} />
         : profile === null ? <form className="admin-panel admin-login" onSubmit={(event) => void signIn(event)}>
           <h1>{vi ? "Đăng nhập quản trị" : "Workspace sign-in"}</h1>
           <label>Email<input name="email" type="email" autoComplete="username" required /></label>
           <label>{vi ? "Mật khẩu" : "Password"}<input name="password" type="password" autoComplete="current-password" required /></label>
-          <button className="inverse" disabled={busy}>{vi ? "Đăng nhập" : "Sign in"}</button>
+          <WaitButton type="submit" busy={busy}>{vi ? "Đăng nhập" : "Sign in"}</WaitButton>
         </form> : !allowed ? <h1>{vi ? "Bạn không có quyền truy cập" : "Access denied"}</h1> : <Routes>
           <Route path="/admin" element={<Navigate to="/admin/orders" replace />} />
           <Route path="/admin/orders" element={<StaffOrders locale={locale} />} />
@@ -369,7 +371,7 @@ export function Admin({ locale, dark, setDark }: { locale: Locale; dark: boolean
           <Route path="/admin/support" element={<Support locale={locale} />} />
           <Route path="*" element={<Navigate to="/admin/products" replace />} />
         </Routes>}
-      {error && <p role="status">{vi ? "Không thể hoàn tất yêu cầu." : "Could not complete the request."}</p>}
+      {error && <p role="alert">{vi ? "Không thể hoàn tất yêu cầu." : "Could not complete the request."}</p>}
     </main>
     <SiteFooter admin locale={locale} />
   </div>;

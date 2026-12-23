@@ -4,6 +4,7 @@ import type { Locale } from "./api";
 import { Button } from "./components/ui/button";
 import { NativeSelect, NativeSelectOption } from "./components/ui/native-select";
 import { Textarea } from "./components/ui/textarea";
+import { WaitButton } from "./states";
 
 export type Aftercare = {
   cancel_pickup: boolean;
@@ -169,7 +170,7 @@ export function CustomerAftercare({ locale, path, order, money, time, refreshVer
       </form>
     </>}
     {notice && <p role={notice === "cancelled" || notice === "requested" ? "status" : "alert"}>{text[notice]}</p>}
-    {attempt && <Button type="button" disabled={busy} onClick={() => void submit(attempt)}>{text.retry}</Button>}
+    {attempt && <WaitButton type="button" busy={busy} onClick={() => void submit(attempt)}>{text.retry}</WaitButton>}
     {aftercare.return_claims.length > 0 && <><h2>{text.claims}</h2><ul>{aftercare.return_claims.map((claim) => <li key={claim.id}>
       {unitLabel(claim.unit_id)} · {text.statuses[claim.status as keyof typeof text.statuses] ?? claim.status} · {time(claim.requested_at)}
     </li>)}</ul></>}

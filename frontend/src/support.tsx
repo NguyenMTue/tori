@@ -6,6 +6,7 @@ import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
 import { Textarea } from "./components/ui/textarea";
 import { Switch } from "./components/ui/switch";
+import { Loading, WaitButton } from "./states";
 import "./support.css";
 
 type Thread = { id: string; created_at: string; assigned: boolean; closed: boolean; position: number | null };
@@ -131,7 +132,7 @@ export function Support({ locale }: { locale: Locale }) {
       {vi ? " hoặc " : " or "}<Link to="/account/order-access">{vi ? "mở đơn hàng" : "open your guest order"}</Link>
       {vi ? " để trò chuyện." : " to start chatting."}</p>}
     {offline && <p role="status">{vi ? "Đang kết nối lại…" : "Reconnecting…"}</p>}
-    {!inbox && !signedOut && !offline && <p role="status">{vi ? "Đang tải…" : "Loading…"}</p>}
+    {!inbox && !signedOut && !offline && <Loading locale={locale} />}
     {inbox && <>
       <p className="support-hours" role="status">
         {inbox.open ? (vi ? "Trong giờ hỗ trợ" : "Within support hours") : inbox.next_open
@@ -154,8 +155,8 @@ export function Support({ locale }: { locale: Locale }) {
               {vi ? "Hỏi trợ lý Tori" : "Ask the Tori assistant"}
             </Link>}
             {!thread.closed && (operator && !thread.assigned
-              ? <Button disabled={busy} onClick={() => act("claim")}>{vi ? "Tiếp nhận" : "Claim chat"}</Button>
-              : <Button variant="outline" disabled={busy} onClick={() => act("close")}>{vi ? "Kết thúc" : "End chat"}</Button>)}
+              ? <WaitButton busy={busy} onClick={() => act("claim")}>{vi ? "Tiếp nhận" : "Claim chat"}</WaitButton>
+              : <WaitButton variant="outline" busy={busy} onClick={() => act("close")}>{vi ? "Kết thúc" : "End chat"}</WaitButton>)}
           </div> : <div className="support-intro"><BirdMark />
             <h2>{operator ? (vi ? "Chọn yêu cầu để hỗ trợ" : "Choose a request") : vi ? "Bạn cần Tori giúp gì?" : "How can Tori help?"}</h2>
             {inbox.order_id && <p>{vi ? "Đơn hàng " : "Order "}{inbox.order_id}</p>}
@@ -169,7 +170,7 @@ export function Support({ locale }: { locale: Locale }) {
           </div>}
           {!thread?.closed && (!operator || thread?.assigned) && <form onSubmit={event => { event.preventDefault(); void act("messages"); }}>
             <Textarea aria-label={vi ? "Tin nhắn" : "Message"} placeholder={vi ? "Viết tin nhắn…" : "Write a message…"} maxLength={2000} value={draft} readOnly={busy} onChange={event => setDraft(event.target.value)} />
-            <Button type="submit" disabled={busy || !draft.trim()}>{vi ? "Gửi" : "Send"}</Button>
+            <WaitButton type="submit" busy={busy} disabled={!draft.trim()}>{vi ? "Gửi" : "Send"}</WaitButton>
           </form>}
           {failed === "threads" && <p role="alert">{vi ? "Bạn đang có ba cuộc trò chuyện chưa kết thúc. Hãy viết tiếp trong một cuộc, hoặc kết thúc bớt rồi gửi lại." : "You already have three open conversations. Write in one of them, or end one and send again."}</p>}
           {failed === "messages" && <p role="alert">{vi ? "Bạn đã gửi nhiều tin trong ít phút. Hãy đợi 10 phút rồi gửi lại; tin đang viết vẫn còn đây." : "You sent many messages in a few minutes. Wait 10 minutes, then send again; your draft stays here."}</p>}
@@ -209,6 +210,7 @@ function HoursEditor({ vi }: { vi: boolean }) {
 
   return <details className="support-editor">
     <summary>{vi ? "Giờ hỗ trợ (GMT+7)" : "Support hours (GMT+7)"}</summary>
+    {!hours && !status && <Loading locale={vi ? "vi" : "en"} />}
     {hours && <form onSubmit={async event => {
       event.preventDefault();
       setStatus("saving");

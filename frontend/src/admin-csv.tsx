@@ -1,9 +1,9 @@
 import { useState, type FormEvent } from "react";
 import type { Locale } from "./api";
-import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
 import { NativeSelect, NativeSelectOption } from "./components/ui/native-select";
 import { useAdminData } from "./staff-request";
+import { WaitButton } from "./states";
 
 type Import = "stock" | "weights";
 type Review = {
@@ -122,7 +122,7 @@ export function AdminCsv({ locale, canImport }: { locale: Locale; canImport: boo
         <label>{vi ? "Tệp CSV" : "CSV file"}<Input type="file" accept=".csv,text/csv" disabled={busy} onChange={(event) => {
           setFile(event.target.files?.[0]); setReview(undefined); setMessage("");
         }} required /></label>
-        <Button type="submit" disabled={busy || !file}>{vi ? "Xem trước" : "Preview"}</Button>
+        <WaitButton type="submit" busy={busy} disabled={!file}>{vi ? "Xem trước" : "Preview"}</WaitButton>
       </form>
       {message && <p role="status">{message}</p>}
       {review && <div className="staff-list">
@@ -133,7 +133,7 @@ export function AdminCsv({ locale, canImport }: { locale: Locale; canImport: boo
         {review.changes.length > 0 && <ul>{review.changes.map((change) => <li key={change.row}>
           {vi ? "Dòng" : "Row"} {change.row}: {[change.store, change.sku, change.lot].filter(Boolean).join(" / ")}: {change.before ?? "–"} → {change.after ?? "–"}
         </li>)}</ul>}
-        {review.fingerprint && review.changes.length > 0 && <Button type="button" disabled={busy} onClick={() => void submit("apply")}>{vi ? "Lưu toàn bộ thay đổi" : "Apply all changes"}</Button>}
+        {review.fingerprint && review.changes.length > 0 && <WaitButton type="button" busy={busy} onClick={() => void submit("apply")}>{vi ? "Lưu toàn bộ thay đổi" : "Apply all changes"}</WaitButton>}
       </div>}
     </>}
   </section>;

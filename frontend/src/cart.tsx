@@ -11,6 +11,7 @@ import { WheelTop } from "./wheel-top";
 import { RateCredit } from "./rate-credit";
 import { Button } from "./components/ui/button";
 import { Sheet, SheetClose, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle, SheetTrigger } from "./components/ui/sheet";
+import { Loading, WaitButton } from "./states";
 
 type Display = { locale: Locale; currency: Currency };
 
@@ -145,7 +146,7 @@ export function AddToCart({ sku, locale, loose = false }: { sku: string; locale:
   }
 
   return <div className="purchase">
-    <Button className="w-full" disabled={busy} onClick={() => void add()}>{loose ? text.addLoose : text.add}</Button>
+    <WaitButton className="w-full" busy={busy} onClick={() => void add()}>{loose ? text.addLoose : text.add}</WaitButton>
     {result === "added" && <p role="status">{text.added}</p>}
     {result === "failed" && notice && <p role="alert">{text[notice]}</p>}
   </div>;
@@ -171,9 +172,10 @@ function CartContents({ locale, currency, cards, onNavigate }: Display & { cards
   const text = messages[locale];
   const vi = locale === "vi";
   return <>
-    {busy && <p role="status">{text.busy}</p>}
+    {busy && cart && <p role="status" className="sr-only">{text.busy}</p>}
+    {busy && !cart && <Loading locale={locale} rows={2} />}
     {notice && <p role="alert">{text[notice]}</p>}
-    {notice === "error" && <Button variant="outline" disabled={busy} onClick={() => void refresh()}>{text.retry}</Button>}
+    {notice === "error" && <WaitButton variant="outline" busy={busy} onClick={() => void refresh()}>{text.retry}</WaitButton>}
     {cart && !cart.lines.length && !cart.services.length && <p>{text.empty}</p>}
     {!!cart?.lines.length && <ul className="cart-lines" aria-label={text.title}>
       {cart.lines.map((line) => {
@@ -201,11 +203,11 @@ function CartContents({ locale, currency, cards, onNavigate }: Display & { cards
           <div className="cart-deal">
             <strong>{price(line.quantity)}</strong>
             <div className="stepper">
-              <Button variant="outline" disabled={busy || !!line.bike_unit_id || line.quantity <= 1} aria-label={`${text.decrease}: ${name}`} onClick={() => setQuantity(line.quantity - 1)}>−</Button>
+              <WaitButton variant="outline" busy={busy} disabled={!!line.bike_unit_id || line.quantity <= 1} aria-label={`${text.decrease}: ${name}`} onClick={() => setQuantity(line.quantity - 1)}>−</WaitButton>
               <span><span className="sr-only">{text.quantity}: </span>{line.quantity}</span>
-              <Button variant="outline" disabled={busy || !!line.bike_unit_id || line.quantity >= Math.min(available, 10) || line.unit_vnd === null} aria-label={`${text.increase}: ${name}`} onClick={() => setQuantity(line.quantity + 1)}>+</Button>
+              <WaitButton variant="outline" busy={busy} disabled={!!line.bike_unit_id || line.quantity >= Math.min(available, 10) || line.unit_vnd === null} aria-label={`${text.increase}: ${name}`} onClick={() => setQuantity(line.quantity + 1)}>+</WaitButton>
             </div>
-            <Button variant="ghost" disabled={busy} aria-label={`${text.remove}: ${name}`} onClick={() => setQuantity(0)}>{text.remove}</Button>
+            <WaitButton variant="ghost" busy={busy} aria-label={`${text.remove}: ${name}`} onClick={() => setQuantity(0)}>{text.remove}</WaitButton>
           </div>
         </li>;
       })}
@@ -215,7 +217,7 @@ function CartContents({ locale, currency, cards, onNavigate }: Display & { cards
       <ul className="cart-lines">{cart.services.map((service) => <li className="cart-service" key={service.id}>
         <strong>{service.service}</strong>
         <p><time dateTime={service.starts_at}>{new Intl.DateTimeFormat(vi ? "vi-VN" : "en-US", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Ho_Chi_Minh" }).format(new Date(service.starts_at))}</time></p>
-        <Button variant="ghost" disabled={busy} onClick={() => void run(() => removeCartService(cart.checkout_id, cart.revision, service.id))}>{text.remove}</Button>
+        <WaitButton variant="ghost" busy={busy} onClick={() => void run(() => removeCartService(cart.checkout_id, cart.revision, service.id))}>{text.remove}</WaitButton>
       </li>)}</ul>
     </section>}
     {currency === "USD" && <RateCredit locale={locale} rate={cart?.usd_rate} />}
