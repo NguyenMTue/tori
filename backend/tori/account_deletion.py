@@ -96,7 +96,7 @@ def open_request(user: User) -> Select[AccountDeletion]:
 def require_recent_sign_in(request: Request, db: Database) -> None:
     recent = select(LoginSession.id).where(
         LoginSession.token_hash == current_hash(request),
-        LoginSession.created_at > func.clock_timestamp() - recent_sign_in,
+        LoginSession.proved_at > func.clock_timestamp() - recent_sign_in,
     )
     if db.scalar(recent) is None:
         raise HTTPException(401, detail={"code": "recent_sign_in_required"})
@@ -149,13 +149,13 @@ def linked_orders(user: User) -> Select[UUID]:
     return select(Order.id).where(or_(Order.id.in_(owned_orders(user)), guest))
 
 
-def own_bookings(user: User) -> Select[UUID]:
+def own_bookings(user: User, orders: Select[UUID] | list[UUID]) -> Select[UUID]:
     return (
         select(Booking.id)
         .outerjoin(Assessment, Assessment.booking_id == Booking.id)
         .where(
             or_(
-                Booking.order_id.in_(linked_orders(user)),
+                Booking.order_id.in_(orders),
                 Assessment.principal == user.id,
             )
         )
@@ -246,7 +246,7 @@ def blockers(db: Database, user: User) -> list[str]:
         (
             "workshop",
             select(Booking.id).where(
-                Booking.id.in_(own_bookings(user)),
+                Booking.id.in_(own_bookings(user, owned)),
                 Booking.state.in_(("held", "booked", "checked_in")),
             ),
         ),
@@ -334,33 +334,41 @@ def confirm_deletion(request_id: UUID, request: Request, db: Database) -> Respon
         )
         if user is None or found is None:
             raise HTTPException(404, detail={"code": "deletion_not_found"})
-        lock_history(db, user)
+        held = lock_history(db, user)
         reasons = blockers(db, user)
         if reasons:
             raise HTTPException(
                 409, detail={"code": "deletion_blocked", "reasons": reasons}
             )
-        erase(db, user)
+        erase(db, user, held)
         found.confirmed_at = database_time(db)
         found.confirmed_by = actor.id
         audit_change(db, actor.id, "account.delete", subject_id=user.id)
     return Response(status_code=204)
 
 
-def lock_history(db: Database, user: User) -> None:
-    """Hold what staff could still change, in the order the desk locks it."""
-    for order_id in db.scalars(
-        select(Order.id)
-        .where(Order.id.in_(linked_orders(user)))
-        .order_by(Order.checkout_id, Order.id)
-    ).all():
-        locked_order(db, order_id)
+def lock_history(db: Database, user: User) -> list[UUID]:
+    """Hold what staff could still change, in the order the desk locks it.
+
+    Guest checkout never holds the account, so a guest order under the address can
+    appear at any moment: only the orders held here are checked and erased.
+    """
+    held = [
+        order_id
+        for order_id in db.scalars(
+            select(Order.id)
+            .where(Order.id.in_(linked_orders(user)))
+            .order_by(Order.checkout_id, Order.id)
+        ).all()
+        if locked_order(db, order_id) is not None
+    ]
     db.scalars(
         select(Booking)
-        .where(Booking.id.in_(own_bookings(user)))
+        .where(Booking.id.in_(own_bookings(user, held)))
         .order_by(Booking.id)
         .with_for_update()
     ).all()
+    return held
 
 
 def without_person(snapshot: dict[str, Any]) -> dict[str, Any]:
@@ -372,19 +380,23 @@ def without_person(snapshot: dict[str, Any]) -> dict[str, Any]:
     return kept
 
 
-def erase(db: Database, user: User) -> None:
-    """Every table with personal data. The caller holds the account and its orders."""
-    owned = list(db.scalars(linked_orders(user)))
-    bookings = list(db.scalars(own_bookings(user)))
+def erase(db: Database, user: User, owned: list[UUID]) -> None:
+    """Every table with personal data. The caller holds the account and `owned`."""
+    bookings = list(db.scalars(own_bookings(user, owned)))
 
     # Orders and payments stay for the books, without the person.
     checkouts = set(db.scalars(select(Checkout.id).where(Checkout.user_id == user.id)))
+    # A guest's checkout outlives an unpaid order and may be someone else's cart
+    # by now: of it, only the prices this order was placed with go.
+    quotes = set()
     for order in db.scalars(select(Order).where(Order.id.in_(owned))):
-        checkouts.add(order.checkout_id)
+        quotes.add(order.quote_id)
         order.snapshot = without_person(order.snapshot)
         # A digest over a name, an address and a phone number can be guessed back.
         order.request_digest = removed
-    for quote in db.scalars(select(Quote).where(Quote.checkout_id.in_(checkouts))):
+    for quote in db.scalars(
+        select(Quote).where(or_(Quote.checkout_id.in_(checkouts), Quote.id.in_(quotes)))
+    ):
         quote.snapshot = without_person(quote.snapshot)
     for job in db.scalars(
         select(OutboxJob).where(

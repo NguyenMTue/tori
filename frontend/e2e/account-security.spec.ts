@@ -140,7 +140,7 @@ test("an old sign-in is sent to sign in again and comes back here", async ({ pag
     await ask.click();
     await page.getByRole("alertdialog").getByRole("button", { name: vi ? "Yêu cầu xóa tài khoản" : "Request deletion" }).click();
     await expect(page).toHaveURL(/\/account\/login$/);
-    await expect(page.getByRole("status")).toHaveText(vi ? "Để xóa tài khoản, bạn cần đăng nhập lại. Sau đó bạn sẽ quay về trang bảo mật." : "To delete your account, sign in again. You will then return to the security page.");
+    await expect(page.getByRole("status")).toHaveText(vi ? "Để xóa tài khoản, bạn cần đăng nhập lại bằng mật khẩu. Sau đó bạn sẽ quay về trang bảo mật. Nếu bạn đăng nhập bằng Google hoặc Facebook, hãy đặt mật khẩu ở trang bảo mật trước." : "To delete your account, sign in again with your password. You will then return to the security page. If you sign in with Google or Facebook, set a password on the security page first.");
     for (const theme of ["light", "dark"]) {
       const dark = page.getByRole("switch", { name: vi ? "Giao diện tối" : "Dark theme" });
       if (await dark.isChecked() !== (theme === "dark")) await dark.click();
