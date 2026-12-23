@@ -10,6 +10,7 @@ import test_checkout
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from test_account_security import mails
 from test_cash import cash_headers, delivery_zone, sign_in
 from test_checkout import headers, origin, pay_request, set_price, staff_login
 from test_rewards import past_order
@@ -93,6 +94,8 @@ def shop(
             sku,
             stores,
         )
+    # Other files expect to find an empty mail queue.
+    mails("")
 
 
 def place(buyer: TestClient, shop: Shop, mark: str, method: str | None) -> UUID:
