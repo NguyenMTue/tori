@@ -1,3 +1,4 @@
-# Astryx's install script only prints a hint to run its set-up tool, which we do not use.
+# Astryx's install scripts only print a hint to run its set-up tool, which we do not use.
 allowBuilds:
+  '@astryxdesign/cli': false
   '@astryxdesign/core': false
