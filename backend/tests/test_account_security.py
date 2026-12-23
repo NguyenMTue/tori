@@ -59,7 +59,7 @@ def browser(agent: str = "") -> TestClient:
         app,
         base_url=origin,
         client=(uuid4().hex, 5000),
-        headers={**headers, "User-Agent": agent},
+        headers={**headers, "user-agent": agent},
     )
 
 
