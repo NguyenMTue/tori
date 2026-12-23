@@ -132,9 +132,12 @@ export function Viewer({ media, name, locale, initialAngle = 0, transitionName, 
     <div className="stage product-stage">
       <div className="product-still" data-hidden={loaded || undefined} style={{ viewTransitionName: transitionName }}
         onPointerDown={(event) => { swipe.current = event.pointerType === "touch" && event.isPrimary ? [event.clientX, event.clientY] : null; }}
+        onPointerCancel={() => { swipe.current = null; }}
         onPointerUp={(event) => {
-          if (!swipe.current || viewingModel) return;
-          const [x, y] = [event.clientX - swipe.current[0], event.clientY - swipe.current[1]];
+          const start = swipe.current;
+          swipe.current = null;
+          if (!start || viewingModel) return;
+          const [x, y] = [event.clientX - start[0], event.clientY - start[1]];
           const next = angles[angles.indexOf(poster) + (x < 0 ? 1 : -1)];
           if (next && Math.abs(x) > 40 && Math.abs(x) > 2 * Math.abs(y)) still(next);
         }}

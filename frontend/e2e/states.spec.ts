@@ -350,3 +350,22 @@ test("a sideways swipe changes the product photo, a vertical one does not", asyn
   await expect.poll(shown).toBe(start === 0 ? 1 : start - 1);
   await expect(page.getByRole("dialog")).toHaveCount(0);
 });
+
+test("a cancelled touch leaves no swipe behind for a later release", async ({ page }) => {
+  await page.goto("/bikes/brompton-c-line-4-speed");
+  const shown = () => page.locator(".view-thumb").evaluateAll((all) => all.findIndex((node) => node.getAttribute("aria-pressed") === "true"));
+  await expect(page.locator(".view-thumb").nth(1)).toBeVisible();
+  const start = await shown();
+  await page.locator(".product-still").evaluate((node, dx) => {
+    const box = node.getBoundingClientRect();
+    const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+    const send = (type: string, pointerType: string, clientX: number) =>
+      node.dispatchEvent(new PointerEvent(type, { bubbles: true, isPrimary: true, pointerType, clientX, clientY: y }));
+    send("pointerdown", "touch", x);
+    send("pointercancel", "touch", x);
+    // A mouse pressed elsewhere and let go over the photo.
+    send("pointerup", "mouse", x + dx);
+    return new Promise(requestAnimationFrame);
+  }, start === 0 ? -120 : 120);
+  expect(await shown()).toBe(start);
+});
