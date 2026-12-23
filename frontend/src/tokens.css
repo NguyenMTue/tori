@@ -198,7 +198,7 @@
 
   :focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
   /* The text colour of a main button is close to the page or the wheel behind it. */
-  :is(.inverse, button[data-slot="button"][data-variant="default"]):focus-visible { outline-color: var(--primary); }
+  :is(.inverse, button[data-slot="button"][data-variant="default"]):focus-visible { outline-color: var(--primary); --focus-outline-color: var(--primary); }
 }
 
 #root { display: flex; flex-direction: column; min-height: 100dvh; }
