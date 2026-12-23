@@ -185,6 +185,29 @@ test("a refused press or another store does not move a staff error to another bu
   await expect(page.getByRole("alert")).toHaveCount(0);
 });
 
+test("a staff form stays locked until the data after its save arrives", async ({ page }) => {
+  let revision = 1;
+  let reads = 0;
+  const fresh = held(null);
+  await answer(page, { "/api/me": staff, "/api/admin/desk-stores": stores, "/api/admin/stock-balances/1": { low_threshold: 3, items: [] },
+    "/api/admin/stock/1": async (request: { method(): string }) => {
+      if (request.method() !== "GET") { revision = 2; return {}; }
+      reads += 1;
+      if (reads > 1) await fresh.reply();
+      return [{ sku: "sku-1", lot: "a", on_hand: 4 + revision, held: 0, revision }];
+    } });
+  await page.goto("/admin/stock");
+  const row = page.locator("section.admin-panel", { has: page.getByRole("heading", { name: "sku-1 · a" }) });
+  await row.getByLabel("Thay đổi số lượng").fill("1");
+  await row.getByLabel("Lý do").fill("Kiểm kho");
+  await row.getByRole("button", { name: "Ghi nhận" }).click();
+  await expect(page.getByRole("region", { name: "Thông báo" }).getByText("Đã lưu.")).toBeVisible();
+  await expect(row.getByRole("button", { name: "Ghi nhận" })).toBeDisabled();
+  fresh.release();
+  await expect(row.getByText("Trong kho: 6")).toBeVisible();
+  await expect(row.getByRole("button", { name: "Ghi nhận" })).toBeEnabled();
+});
+
 test("the support chat follows new messages only for a reader at the end", async ({ page }) => {
   const thread = { id: "chat01", assigned: true, closed: false, position: null, created_at: "2026-12-17T00:00:00Z" };
   let count = 30;

@@ -1,11 +1,10 @@
 import { useState } from "react";
 import { Link } from "react-router";
 import type { Locale } from "./api";
-import { Button } from "./components/ui/button";
 import { LoadStatus, StoreSelect, type Store } from "./staff-desk-controls";
 import { statusLabel } from "./staff-orders";
 import { useAdminData } from "./staff-request";
-import { Nothing, useNavCount } from "./states";
+import { Nothing, useNavCount, WaitButton } from "./states";
 
 const steps = {
   pick: ["Chuẩn bị hàng", "Prepare items"],
@@ -42,7 +41,7 @@ export function StaffPickupQueue({ locale }: { locale: Locale }) {
     {!stores.data ? <LoadStatus locale={locale} error={stores.error} /> : !store ? <p>{vi ? "Không có cửa hàng." : "No stores available."}</p> : <>
       <div className="staff-actions">
         <StoreSelect stores={stores.data} locale={locale} value={store} setValue={setSelected} />
-        <Button variant="outline" onClick={() => setVersion((value) => value + 1)}>{vi ? "Tải lại" : "Refresh"}</Button>
+        <WaitButton variant="outline" busy={queue.refreshing} onClick={() => setVersion((value) => value + 1)}>{vi ? "Tải lại" : "Refresh"}</WaitButton>
       </div>
       {!queue.data ? <LoadStatus locale={locale} error={queue.error} /> : <div className="staff-panels">
         <p>{vi ? "Ngày làm việc (giờ Việt Nam)" : "Queue date (Vietnam time)"}: <time dateTime={queue.data.day}>{dateFormat.format(new Date(`${queue.data.day}T00:00:00+07:00`))}</time></p>

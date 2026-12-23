@@ -49,7 +49,7 @@ export function StaffStock({ locale }: { locale: Locale }) {
   const [offset, setOffset] = useState(0);
   const mutation = useMutation(locale);
   const path = `/admin/stock/${store}`;
-  const { data, error } = useAdminData<Stock[]>(store ? `${path}?${new URLSearchParams({ sku, offset: String(offset), v: String(mutation.version) })}` : null);
+  const { data, error, refreshing } = useAdminData<Stock[]>(store ? `${path}?${new URLSearchParams({ sku, offset: String(offset), v: String(mutation.version) })}` : null);
 
   function form(row?: Stock) {
     return <form className="staff-actions" onSubmit={(event) => {
@@ -62,7 +62,7 @@ export function StaffStock({ locale }: { locale: Locale }) {
       </>}
       <label>{vi ? "Thay đổi số lượng" : "Quantity change"}<input type="number" name="delta" required min={row ? -2147483647 : 1} max={2147483647} /></label>
       <label>{vi ? "Lý do" : "Reason"}<input name="reason" required maxLength={1000} /></label>
-      <WaitButton type="submit" busy={mutation.busy} error={mutation.error} place={row ? `${row.sku}:${row.lot}` : "new"}>{vi ? "Ghi nhận" : "Record"}</WaitButton>
+      <WaitButton type="submit" busy={mutation.busy || refreshing} error={mutation.error} place={row ? `${row.sku}:${row.lot}` : "new"}>{vi ? "Ghi nhận" : "Record"}</WaitButton>
     </form>;
   }
 
@@ -109,7 +109,7 @@ export function StaffUsers({ locale, email }: { locale: Locale; email: string })
   const users = useAdminData<User[]>(`/admin/users?offset=${offset}&v=${mutation.version}`);
   return <><h1>{vi ? "Người dùng và vai trò" : "Users and roles"}</h1>
     {!stores.data || !users.data ? <LoadStatus locale={locale} error={stores.error || users.error} /> : <div className="staff-panels">
-      {users.data.map((row) => <UserRole key={`${row.id}:${row.role}:${row.store_id}:${mutation.saves}`} row={row} stores={stores.data!} locale={locale} email={email} mutation={mutation} />)}
+      {users.data.map((row) => <UserRole key={`${row.id}:${row.role}:${row.store_id}:${mutation.saves}`} row={row} stores={stores.data!} locale={locale} email={email} mutation={{ ...mutation, busy: mutation.busy || users.refreshing }} />)}
       <PageButtons locale={locale} offset={offset} go={setOffset} size={25} more={users.data.length === 25} />
     </div>}
   </>;
@@ -144,6 +144,7 @@ export function StaffCalendar({ locale, role, mode }: { locale: Locale; role: st
   const path = store && day ? `/admin/${mode}-calendar/${store}/${day}?v=${mutation.version}` : null;
   const pickup = useAdminData<Slot[]>(mode === "pickup" ? path : null);
   const workshop = useAdminData<Workshop>(mode === "workshop" ? path : null);
+  const busy = mutation.busy || pickup.refreshing || workshop.refreshing;
 
   function slotEditor(row?: Slot) {
     return <form className="staff-actions" onSubmit={(event) => {
@@ -154,7 +155,7 @@ export function StaffCalendar({ locale, role, mode }: { locale: Locale; role: st
       {!row && <><label>{vi ? "Bắt đầu" : "Starts"}<input name="start" type="time" required /></label><label>{vi ? "Kết thúc" : "Ends"}<input name="end" type="time" required /></label></>}
       <label>{vi ? "Sức chứa" : "Capacity"}<input name="capacity" type="number" defaultValue={row?.capacity ?? 1} min={0} max={2147483647} required /></label>
       {row && <label>{vi ? "Đóng khung giờ" : "Close slot"}<input name="closed" type="checkbox" defaultChecked={row.closed} /></label>}
-      <WaitButton type="submit" busy={mutation.busy} error={mutation.error} place={row ? String(row.id) : "new"}>{row ? (vi ? "Lưu" : "Save") : (vi ? "Thêm khung giờ" : "Add slot")}</WaitButton>
+      <WaitButton type="submit" busy={busy} error={mutation.error} place={row ? String(row.id) : "new"}>{row ? (vi ? "Lưu" : "Save") : (vi ? "Thêm khung giờ" : "Add slot")}</WaitButton>
     </form>;
   }
 
@@ -175,7 +176,7 @@ export function StaffCalendar({ locale, role, mode }: { locale: Locale; role: st
           const raw = String(new FormData(event.currentTarget).get("intervals")).trim();
           const intervals = raw ? raw.split(",").map((pair) => pair.trim().split("-").map((time) => { const [hour, minute] = time.split(":").map(Number); return hour * 60 + minute; })) : [];
           void mutation.save(`/admin/workshop/days/${store}/${day}`, "PUT", { revision: workshop.data?.revision, intervals });
-        }}><label>{vi ? "Các khung giờ, phân cách bằng dấu phẩy" : "Comma-separated time ranges"}<input name="intervals" defaultValue={workshop.data.intervals.map((pair) => pair.map(minuteLabel).join("-")).join(",")} pattern="(?:[0-9]{2}:[0-9]{2}-[0-9]{2}:[0-9]{2})(?:, *[0-9]{2}:[0-9]{2}-[0-9]{2}:[0-9]{2})*" placeholder="09:00-12:00, 13:00-18:00" /></label><WaitButton type="submit" busy={mutation.busy} error={mutation.error} place="hours">{vi ? "Lưu" : "Save"}</WaitButton></form></section>}
+        }}><label>{vi ? "Các khung giờ, phân cách bằng dấu phẩy" : "Comma-separated time ranges"}<input name="intervals" defaultValue={workshop.data.intervals.map((pair) => pair.map(minuteLabel).join("-")).join(",")} pattern="(?:[0-9]{2}:[0-9]{2}-[0-9]{2}:[0-9]{2})(?:, *[0-9]{2}:[0-9]{2}-[0-9]{2}:[0-9]{2})*" placeholder="09:00-12:00, 13:00-18:00" /></label><WaitButton type="submit" busy={busy} error={mutation.error} place="hours">{vi ? "Lưu" : "Save"}</WaitButton></form></section>}
         {!workshop.data.bookings.length && <Nothing next={vi ? "Chọn ngày khác để xem lịch hẹn." : "Choose another day to see its bookings."}>{vi ? "Không có lịch hẹn." : "No workshop bookings."}</Nothing>}
         {workshop.data.bookings.map((row) => <section className="admin-panel" key={row.id}><h2>{row.name}</h2><p>{timeLabel(row.starts_at, locale)}–{timeLabel(row.ends_at, locale)} · {statusLabel(row.state, locale)}</p>{row.order_id && <Link to={`/admin/orders/${row.order_id}`}>{vi ? "Xem đơn hàng" : "View order"}</Link>}</section>)}
       </>)}

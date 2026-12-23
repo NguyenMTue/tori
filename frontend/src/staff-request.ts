@@ -19,16 +19,16 @@ export async function request<T>(path: string, options?: RequestInit): Promise<T
 }
 
 export function useAdminData<T>(path: string | null) {
-  const [result, setResult] = useState<{ path: string; data?: T; error?: number }>();
+  const [result, setResult] = useState<{ path: string; asked: string; data?: T; error?: number }>();
   // `v` only asks for the same data again, so what is on the page stays until the answer comes.
   const same = path?.replace(/[?&]v=\d+$/, "") ?? null;
   useEffect(() => {
     if (path === null) return;
     const controller = new AbortController();
     void request<T>(path, { signal: controller.signal }).then((data) => {
-      if (!controller.signal.aborted) setResult({ path: same!, data });
+      if (!controller.signal.aborted) setResult({ path: same!, asked: path, data });
     }, (failure: unknown) => {
-      if (!controller.signal.aborted) setResult({ path: same!, error: failure instanceof RequestError ? failure.status : 0 });
+      if (!controller.signal.aborted) setResult({ path: same!, asked: path, error: failure instanceof RequestError ? failure.status : 0 });
     });
     return () => controller.abort();
   }, [path]);
@@ -37,6 +37,8 @@ export function useAdminData<T>(path: string | null) {
     error: result?.path === same && result.error !== undefined,
     /** The HTTP status of the error; 0 without an answer. */
     status: result?.path === same ? result.error : undefined,
-    setData: (data: T) => { if (same !== null) setResult({ path: same, data }); },
+    /** The page shows the answer to an older `v` while the new one is on its way: its revisions may be out of date. */
+    refreshing: result?.path === same && result.asked !== path,
+    setData: (data: T) => { if (path !== null) setResult({ path: same!, asked: path, data }); },
   };
 }
