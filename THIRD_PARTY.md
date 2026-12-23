@@ -68,6 +68,16 @@ MIT License, Copyright (c) 2021 Thang Le Quoc. The permission notice above appli
 - Lenis 1.3.32, https://github.com/darkroomengineering/lenis. MIT license, text in
   `frontend/public/licenses/lenis.txt`.
 
+## Opening film
+
+`frontend/src/film` and the posters in `frontend/public/film` are cut from three clips on Pexels, shortened,
+cropped, slowed and recoloured. Pexels License, https://www.pexels.com/license/ (read 23 December 2026):
+free to use and change, no credit required; the people and brands in a clip do not endorse the shop.
+
+- Wheel close up: Samson Katt, https://www.pexels.com/video/close-up-of-a-bicycle-wheel-5228664/
+- Rider from above: cottonbro studio, https://www.pexels.com/video/city-bird-s-eye-view-road-woman-4612892/
+- Rider on the road: Pavel Danilyuk, https://www.pexels.com/video/a-cyclist-on-the-road-5789978/
+
 ## 3D models
 
 The files in `frontend/public/models` were made for this project after the makers' product photos.
