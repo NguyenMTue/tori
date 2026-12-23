@@ -1,20 +1,24 @@
 import { createElement, useEffect, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from "react";
 import type { BikeDetail, BikeMedia, Locale } from "./api";
 import { ZoomIn } from "lucide-react";
-import { cutouts, finishCutout, sameFinish, type Cutout } from "./cutouts";
+import { cutoutFile, cutouts, finishCutout, sameFinish, type Cutout } from "./cutouts";
 import { bikeFieldOfView, claimStage, loadModelViewer, modelPath, models, savesData, useNear } from "./live-model";
 import { Button } from "./components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogTitle, DialogTrigger } from "./components/ui/dialog";
 import { ToggleGroup, ToggleGroupItem } from "./components/ui/toggle-group";
 
-export function Poster({ path, name, locale, eager = false, onError }: {
-  path?: string; name: string; locale: Locale; eager?: boolean; onError?: () => void;
+/** The smaller copies of a photo. The names come from product_photos.py and fetch_catalogue_photos.py. */
+export function photoSet(path: string) {
+  if (path.startsWith("/pilot/") && !path.endsWith("-640.webp")) return `${path.replace(".webp", "-640.webp")} 640w, ${path} 1440w`;
+  if (path.startsWith("/photos/")) return `${path.replace(".webp", "-720.webp")} 720w, ${path} 1200w`;
+  if (path.startsWith("/api/catalogue/photos/")) return [320, 720, 1200].map((width) => `${path}/${width}.webp ${width}w`).join(", ");
+}
+
+export function Poster({ path, name, locale, eager = false, sizes = "(max-width: 700px) 95vw, 60vw", onError }: {
+  path?: string; name: string; locale: Locale; eager?: boolean; sizes?: string; onError?: () => void;
 }) {
   if (!path) return <div className="no-photo">{locale === "vi" ? "Chưa có ảnh xe" : "Photo unavailable"}</div>;
-  const srcSet = path.startsWith("/pilot/")
-    ? `${path.replace(".webp", "-640.webp")} 640w, ${path} 1440w`
-    : undefined;
-  return <img className="poster" src={path} srcSet={srcSet} sizes="(max-width: 700px) 95vw, 60vw"
+  return <img className="poster" src={path} srcSet={photoSet(path)} sizes={sizes}
     width="1440" height="900" alt={name} referrerPolicy="no-referrer" loading={eager ? "eager" : "lazy"} fetchPriority={eager ? "high" : "auto"} onError={onError} />;
 }
 
@@ -29,10 +33,10 @@ export function ProductPhoto({ slug, path, name, locale, sizes, upload, ...image
   const source = `/cutouts/${slug}`;
   const fail = (key: string) => () => setFailed((known) => [...known, key]);
   if (cutout && !failed.includes(slug)) return <img className="cutout" src={`${source}.webp`} width={cutout.w} height={cutout.h}
-    srcSet={cutout.ground ? `${source}-280.webp 280w, ${source}-600.webp 600w${cutout.w > 600 ? `, ${source}.webp ${cutout.w}w` : ""}` : undefined}
+    srcSet={cutout.ground ? `${cutoutFile(slug, 280)} 280w, ${cutoutFile(slug, 600)} 600w${cutout.w > 600 ? `, ${cutoutFile(slug)} ${cutout.w}w` : ""}` : `${cutoutFile(slug)} 1x`}
     sizes={cutout.ground ? sizes : undefined} alt={name} onError={fail(slug)} {...image} />;
   return <span className="photo-disc" style={image.style}>
-    {path && !failed.includes(path) ? <Poster path={path} name={name} locale={locale} onError={fail(path)} />
+    {path && !failed.includes(path) ? <Poster path={path} name={name} locale={locale} eager={image.fetchPriority === "high"} sizes={sizes} onError={fail(path)} />
       : <span className="no-photo">{locale === "vi" ? "Chưa có ảnh" : "No photo yet"}</span>}
   </span>;
 }
@@ -40,9 +44,10 @@ export function ProductPhoto({ slug, path, name, locale, sizes, upload, ...image
 const cutoutPath = /^\/cutouts\/(.+)\.webp$/;
 
 /** A small copy of a photo, where there is one. */
-function thumbnail(path: string) {
+export function thumbnail(path: string) {
   const key = cutoutPath.exec(path)?.[1];
-  if (key) return cutouts[key]?.ground ? `/cutouts/${key}-280.webp` : path;
+  if (key) return cutoutFile(key, cutouts[key]?.ground ? 280 : undefined);
+  if (path.startsWith("/api/catalogue/photos/")) return `${path}/320.webp`;
   return path.replace(/^(\/photos\/.+)\.webp$/, "$1-160.webp");
 }
 
@@ -166,9 +171,9 @@ export function Viewer({ media, name, locale, initialAngle = 0, transitionName, 
         onClick={(event) => { if (!viewingModel && event.target instanceof HTMLImageElement) setLarge(true); }}>
         {!poster ? <div className="no-photo">{gear ? (vi ? "Chưa có ảnh sản phẩm" : "Photo unavailable") : (vi ? "Chưa có ảnh xe" : "Photo unavailable")}</div>
           : cutout && stand ? <img key={poster} className="cutout" src={poster} width={cutout.w} height={cutout.h} style={stand(cutout)}
-            srcSet={cutout.ground ? `/cutouts/${cutoutKey}-600.webp 600w, ${poster} ${cutout.w}w` : undefined}
+            srcSet={cutout.ground ? `${cutoutFile(cutoutKey!, 600)} 600w, ${cutoutFile(cutoutKey!)} ${cutout.w}w` : `${cutoutFile(cutoutKey!)} 1x`}
             sizes={cutout.ground ? `${Math.round(Number(stand(cutout).width))}px` : undefined} alt={name} fetchPriority="high" onLoad={() => setPhotoDone(true)} onError={fail(poster)} />
-          : <Poster path={poster} name={alt} locale={locale} eager onError={fail(poster)} />}
+          : <Poster path={poster} name={alt} locale={locale} eager sizes={stand && "(max-width: 700px) 88vw, 600px"} onError={fail(poster)} />}
       </div>
       {model && fit ? <div className="model-fit" style={fit}>{model}</div> : model}
       {media?.glb_path && (!viewingModel || angles.length === 1) && <Button variant="outline" className="stage-action" onClick={() => viewingModel ? still(poster) : void open()}>
