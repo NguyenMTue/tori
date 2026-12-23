@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { useCart } from "./cart";
 import { clearDraft } from "./checkout-draft";
+import { AccountSecurity } from "./account-security";
 import type { Locale } from "./api";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
@@ -87,7 +88,7 @@ function AccountForm({ locale, mode }: { locale: Locale; mode: AccountMode }) {
       if (mode === "login") {
         await api("/auth/login", body);
         invalidate();
-        navigate("/account", { replace: true });
+        navigate(location.state?.next === "/account/security" ? "/account/security" : "/account", { replace: true });
       } else if ((mode === "claim" || mode === "order-access") && token) {
         const result = await api<OrderReference>(mode === "claim" ? "/order-claims" : "/order-access/redeem", body);
         navigate(`/orders/${result.order_id}`, { replace: true });
@@ -117,6 +118,7 @@ function AccountForm({ locale, mode }: { locale: Locale; mode: AccountMode }) {
 
   return <section className="account-panel" aria-labelledby="account-title">
     <h1 id="account-title">{copy[mode]}</h1>
+    {mode === "login" && location.state?.reason === "recent_sign_in_required" && <p role="status">{locale === "vi" ? "Để xóa tài khoản, bạn cần đăng nhập lại bằng mật khẩu. Sau đó bạn sẽ quay về trang bảo mật. Nếu bạn đăng nhập bằng Google hoặc Facebook, hãy đặt mật khẩu ở trang bảo mật trước." : "To delete your account, sign in again with your password. You will then return to the security page. If you sign in with Google or Facebook, set a password on the security page first."}</p>}
     {mode === "claim" && <p>{copy.claimHelp} <Link target="_blank" rel="noreferrer" to="/account/login">{copy.login}</Link></p>}
     {notice && <p role="status" className="notice" data-tone={notice === "requested" ? "info" : "success"}>{copy[notice]}</p>}
     {failed && <p role="alert">{copy.error}</p>}
@@ -176,6 +178,7 @@ function AccountHome({ locale }: { locale: Locale }) {
     <h1 id="account-title">{copy.account}</h1>
     {failed ? <p role="alert">{copy.error}</p> : (!profile || profile.role === "customer" && !orders) && <Loading locale={locale} />}
     {profile && <><p>{profile.email}</p><Button variant="outline" onClick={() => void logout()}>{copy.logout}</Button></>}
+    {profile && <Link to="/account/security">{locale === "vi" ? "Bảo mật và dữ liệu" : "Security and data"}</Link>}
     <Link to="/me/bikes">{locale === "vi" ? "Xe của tôi" : "My bikes"}</Link>
     {orders && <><h2>{copy.orders}</h2>{orders.length ? <ul className="account-orders">
       {orders.map((order) => <li key={order.order_id}>
@@ -229,6 +232,7 @@ export function Account({ locale }: { locale: Locale }) {
     return <section className="account-panel"><h1>Check your email to continue</h1></section>;
   }
   if (location.pathname === "/account/social-confirm") return <SocialConfirmation key={location.key} />;
+  if (location.pathname === "/account/security") return <AccountSecurity locale={locale} />;
   const mode = modes.find((entry) => location.pathname === `/account/${entry}`);
   return mode ? <AccountForm key={location.key} locale={locale} mode={mode} /> : <AccountHome locale={locale} />;
 }
