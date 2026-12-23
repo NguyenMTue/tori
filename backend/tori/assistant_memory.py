@@ -3,11 +3,12 @@ from hashlib import sha256
 from uuid import UUID
 
 from sqlalchemy import ColumnElement, delete, func, or_, select, text
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from tori.assistant_privacy import model_text
 from tori.db import database_engine
-from tori.models import AssistantExchange, GuestSession
+from tori.models import AssistantExchange, GuestSession, KnowledgeGap
 from tori.models import Session as LoginSession
 
 TURNS = 6
@@ -74,7 +75,58 @@ def recall(db: Session, owner: Owner) -> list[Exchange]:
     return kept
 
 
-def remember(owner: Owner, question: str, answer: str, product_ids: list[str]) -> None:
+def report(
+    turn_id: UUID, question: str, before: str | None, answer: str, reason: str
+) -> None:
+    """Keep a question for the shop that got no good answer."""
+    with Session(database_engine()) as db, db.begin():
+        db.execute(text("SET LOCAL statement_timeout = '2s'"))
+        db.add(
+            KnowledgeGap(
+                turn_id=turn_id,
+                question=question,
+                before=before,
+                answer=model_text(answer),
+                reason=reason,
+            )
+        )
+
+
+def rated(db: Session, owner: Owner, turn_id: UUID, helpful: bool) -> None:
+    """A visitor who was not helped leaves the question for the shop, too."""
+    said = list(
+        db.scalars(
+            select(AssistantExchange)
+            .where(owner.rows())
+            .order_by(AssistantExchange.id.desc())
+        )
+    )
+    for index, exchange in enumerate(said):
+        if exchange.turn_id != turn_id:
+            continue
+        gap = insert(KnowledgeGap).values(
+            turn_id=turn_id,
+            question=exchange.question,
+            before=said[index + 1].question if said[index + 1 :] else None,
+            answer=exchange.answer,
+            reason="unhelpful",
+            resolved=helpful,
+        )
+        db.execute(
+            gap.on_conflict_do_update(
+                index_elements=[KnowledgeGap.turn_id],
+                set_={"reason": "unhelpful", "resolved": helpful},
+            )
+        )
+
+
+def remember(
+    owner: Owner,
+    question: str,
+    answer: str,
+    product_ids: list[str],
+    turn_id: UUID | None = None,
+) -> None:
     with Session(database_engine()) as db, db.begin():
         db.execute(text("SET LOCAL statement_timeout = '2s'"))
         if not owner.lock(db):
@@ -86,6 +138,7 @@ def remember(owner: Owner, question: str, answer: str, product_ids: list[str]) -
                 question=question,
                 answer=model_text(answer),
                 product_ids=product_ids,
+                turn_id=turn_id,
             )
         )
         db.flush()
