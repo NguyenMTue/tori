@@ -44,6 +44,7 @@ import "./bench.css";
 
 const Admin = lazyPage(async () => (await import("./admin")).Admin);
 const Account = lazyPage(async () => (await import("./account")).Account);
+const Privacy = lazyPage(async () => (await import("./privacy")).Privacy);
 const Support = lazyPage(async () => (await import("./support")).Support);
 const Workshop = lazyPage(async () => (await import("./workshop")).Workshop);
 const WorkshopBooking = lazyPage(async () => (await import("./workshop")).WorkshopBooking);
@@ -312,6 +313,7 @@ function App() {
           <Route path="/compare" element={<Comparison locale={locale} currency={currency} />} />
           <Route path="/fit" element={<FitFinder locale={locale} />} />
           <Route path="/account/*" element={<Account locale={locale} />} />
+          <Route path="/privacy" element={<Privacy locale={locale} />} />
           <Route path="/assistant" element={<Assistant key={locale} locale={locale} />} />
           <Route path="/support" element={<Support locale={locale} />} />
           <Route path="/workshop" element={<Workshop locale={locale} />} />
