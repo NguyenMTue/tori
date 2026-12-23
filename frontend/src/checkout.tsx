@@ -199,7 +199,8 @@ function CheckoutForm({ locale, cardReady, checkoutId }: { locale: Locale; cardR
   const heading = useRef<HTMLHeadingElement>(null);
   const page = useRef<HTMLElement>(null);
   const shownStep = useRef(step);
-  const focusWrong = useRef(false);
+  // The wrong fields that asked for the focus, and their step: the request ends on the render that shows both, even with none of the fields on the page.
+  const focusWrong = useRef<{ fields: Field[]; step: number }>(undefined);
   const place = useRef("");
   const text = messages[locale];
   const rewardTerms = wallet?.terms;
@@ -212,11 +213,11 @@ function CheckoutForm({ locale, cardReady, checkoutId }: { locale: Locale; cardR
     return () => { place.current = ""; };
   }, [location.key]);
   useEffect(() => {
-    // An earlier render's effect can run after markWrong but before the fields are marked: keep the request until one is.
-    const field = focusWrong.current ? page.current?.querySelector<HTMLElement>('[aria-invalid="true"]') : undefined;
+    const asked = focusWrong.current?.fields === wrong && focusWrong.current.step === step;
+    const field = asked ? page.current?.querySelector<HTMLElement>('[aria-invalid="true"]') : undefined;
     if (field) field.focus();
     else if (shownStep.current !== step) heading.current?.focus();
-    if (field || shownStep.current !== step) focusWrong.current = false;
+    if (asked) focusWrong.current = undefined;
     shownStep.current = step;
   });
   useEffect(() => {
@@ -250,7 +251,7 @@ function CheckoutForm({ locale, cardReady, checkoutId }: { locale: Locale; cardR
 
   function markWrong(fields: Field[], failedStep = step) {
     setWrong(fields);
-    focusWrong.current = fields.length > 0;
+    focusWrong.current = fields.length ? { fields, step: failedStep } : undefined;
     setError("errors", failedStep);
   }
 
