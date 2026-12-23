@@ -28,8 +28,10 @@
 		X-Robots-Tag "noindex, nofollow"
 		X-Frame-Options DENY
 		?Referrer-Policy strict-origin-when-cross-origin
-		# One day while the address can still change.
-		Strict-Transport-Security max-age=86400
+		# 30 days, for this one host name. Until it runs out a visitor's browser refuses plain HTTP
+		# and a bad certificate here, and certificates under sslip.io share one limit with strangers.
+		# A year is fine on a domain of our own. includeSubDomains and preload stay out: hard to undo.
+		Strict-Transport-Security max-age=2592000
 		# Everything comes from this host except the Stripe card form. blob: is for the textures
 		# of 3D models, 'wasm-unsafe-eval' for the decoder the 3D viewer starts with, and
 		# 'unsafe-inline' for the styles that the viewer and the UI library add.
