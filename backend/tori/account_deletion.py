@@ -35,6 +35,7 @@ from tori.models import (
     Refund,
     RepairQuote,
     ReturnClaim,
+    ReturnPhoto,
     Setup,
     Shipment,
     SocialSignupProof,
@@ -188,7 +189,9 @@ def blockers(db: Database, user: User) -> list[str]:
             "open_return",
             select(ReturnClaim.id).where(
                 ReturnClaim.order_id.in_(owned),
-                ReturnClaim.status.not_in(("completed", "rejected")),
+                ReturnClaim.status.not_in(
+                    ("completed", "rejected", "withdrawn", "exchanged")
+                ),
             ),
         ),
         (
@@ -357,6 +360,11 @@ def erase(db: Database, user: User) -> None:
         update(ReturnClaim)
         .where(ReturnClaim.order_id.in_(owned))
         .values(reason=removed)
+    )
+    db.execute(
+        delete(ReturnPhoto).where(
+            or_(ReturnPhoto.order_id.in_(owned), ReturnPhoto.owner_id == user.id)
+        )
     )
     db.execute(delete(OrderAccessGrant).where(OrderAccessGrant.order_id.in_(owned)))
 

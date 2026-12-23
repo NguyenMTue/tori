@@ -7,7 +7,8 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, Request, Response
-from sqlalchemy import Select, func, or_, select
+from sqlalchemy import Select, Text, func, or_, select
+from sqlalchemy.dialects.postgresql import array
 
 from tori.account_security import limit_account, mutation
 from tori.checkout import QuoteView
@@ -26,6 +27,7 @@ from tori.models import (
     Quote,
     Refund,
     ReturnClaim,
+    ReturnPhoto,
     Review,
     RewardEntry,
     Setup,
@@ -35,6 +37,7 @@ from tori.models import (
     SupportMessage,
     SupportThread,
     User,
+    Variant,
 )
 from tori.order_access import customer
 from tori.rates import database_time
@@ -118,6 +121,16 @@ def order_records(db: Database, user: User) -> list[Record]:
         .where(Refund.order_id.in_(owned))
         .order_by(Refund.id),
     )
+    # Links, as the pictures would make the file many megabytes large.
+    link = func.concat(
+        "/api/orders/", ReturnPhoto.order_id, "/return-photos/", ReturnPhoto.id
+    )
+    photos = (
+        select(func.coalesce(func.array_agg(link), array([], type_=Text)))
+        .where(ReturnPhoto.claim_id == ReturnClaim.id)
+        .correlate(ReturnClaim)
+        .scalar_subquery()
+    )
     returns = by_order(
         db,
         select(
@@ -126,7 +139,10 @@ def order_records(db: Database, user: User) -> list[Record]:
             ReturnClaim.issue,
             ReturnClaim.reason,
             ReturnClaim.status,
+            Variant.sku.label("exchange_sku"),
+            photos.label("photos"),
         )
+        .outerjoin(Variant, Variant.id == ReturnClaim.exchange_variant_id)
         .where(ReturnClaim.order_id.in_(owned))
         .order_by(ReturnClaim.requested_at, ReturnClaim.id),
     )

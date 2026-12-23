@@ -35,6 +35,7 @@ from tori.models import (
     Refund,
     RepairQuote,
     ReturnClaim,
+    ReturnPhoto,
     RewardEntry,
     SupportMessage,
     SupportThread,
@@ -86,6 +87,13 @@ def traces(mark: str) -> set[str]:
         }
 
 
+def photos(person: Person) -> int | None:
+    with Session(database_engine()) as db:
+        return db.scalar(
+            select(func.count()).where(ReturnPhoto.order_id == person.order)
+        )
+
+
 @accessory
 def test_confirmed_deletion_removes_the_person_and_keeps_the_accounts(
     shop: Shop,
@@ -93,6 +101,7 @@ def test_confirmed_deletion_removes_the_person_and_keeps_the_accounts(
     other, person = customer_life(shop), customer_life(shop)
     before = traces(other.mark)
     assert traces(person.mark) == before
+    assert photos(person) == photos(other) == 2
     assert {"users", "orders", "quotes", "outbox_jobs", "assessments"} <= before
     revenue = shop.admin.get("/api/admin/revenue").json()
     page = f"/api/admin/orders/{person.order}"
@@ -106,6 +115,7 @@ def test_confirmed_deletion_removes_the_person_and_keeps_the_accounts(
 
     assert traces(person.mark) == set()
     assert traces(other.mark) == before
+    assert (photos(person), photos(other)) == (0, 2)
     # The books still add up, and the desk can still open the order.
     assert shop.admin.get("/api/admin/revenue").json() == revenue
     after = shop.admin.get(page)
@@ -233,10 +243,13 @@ def set_refund(db: Session, person: Person) -> None:
     )
 
 
-def set_return(db: Session, person: Person) -> None:
-    claim = db.get(ReturnClaim, UUID(person.claim))
-    assert claim is not None
-    claim.status = "approved"
+def set_return(status: str) -> Change:
+    def change(db: Session, person: Person) -> None:
+        claim = db.get(ReturnClaim, UUID(person.claim))
+        assert claim is not None
+        claim.status = status
+
+    return change
 
 
 def set_payment(db: Session, person: Person) -> None:
@@ -313,7 +326,9 @@ cases: list[tuple[Change, list[str]]] = [
     (set_order, ["open_order"]),
     (set_payment, ["open_order"]),
     (set_refund, ["pending_refund"]),
-    (set_return, ["open_return"]),
+    (set_return("approved"), ["open_return"]),
+    (set_return("withdrawn"), []),
+    (set_return("exchanged"), []),
     (set_booking("booked"), ["workshop"]),
     (set_booking("checked_in"), ["workshop"]),
     (set_booking("no_show"), []),

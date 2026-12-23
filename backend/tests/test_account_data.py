@@ -23,6 +23,7 @@ from tori.models import (
     Inventory,
     OrderClaim,
     Quote,
+    ReturnPhoto,
     RewardAccount,
     RewardEntry,
     Setup,
@@ -210,6 +211,17 @@ def customer_life(shop: Shop) -> Person:
         db.flush()
         db.add_all(
             [
+                # One sent with the request, one left behind.
+                *(
+                    ReturnPhoto(
+                        order_id=order,
+                        claim_id=claim_id,
+                        owner_id=user_id,
+                        created_at=now,
+                        content=b"photo",
+                    )
+                    for claim_id in (UUID(claim), None)
+                ),
                 SetupItem(
                     setup_id=setup.id,
                     position=0,
@@ -275,6 +287,9 @@ def test_export_holds_the_customers_own_data_and_nothing_else(shop: Shop) -> Non
     [claim] = order["returns"]
     assert claim["reason"] == f"Call {person.mark} about it"
     assert claim["status"] == "rejected"
+    [photo] = claim["photos"]
+    assert person.client.get(photo).content == b"photo"
+    assert claim["exchange_sku"] is None
 
     [booking] = data["bookings"]
     assert booking["id"] == person.booking
