@@ -89,9 +89,10 @@ export default function TripMap({ locale, road, share, moving, tilted, store, ta
       shown.on("error", () => { if (!shown.loaded()) fail(); });
       shown.on("webglcontextlost", fail);
       const [first, last] = [road.line[0], road.line[road.line.length - 1]];
-      // Each name reaches towards the other end, so a narrow map does not cut it off.
+      // Each name reaches towards the other end, so a narrow map does not cut it off,
+      // and sits above the bird (3.75rem across) when it waits at either end.
       for (const [label, end, other] of [[labels[0], first, last], [labels[1], last, first]] as const) {
-        new Marker({ element: label.current!, anchor: end[0] < other[0] ? "bottom-left" : "bottom-right", offset: [end[0] < other[0] ? -12 : 12, -8] }).setLngLat(end).addTo(shown);
+        new Marker({ element: label.current!, anchor: end[0] < other[0] ? "bottom-left" : "bottom-right", offset: [end[0] < other[0] ? -12 : 12, -36] }).setLngLat(end).addTo(shown);
       }
       const rider = new Marker({ element: courier.current! }).setLngLat(road.line[0]).addTo(shown);
       shown.once("load", () => { window.clearTimeout(patience); setReady({ map: shown, rider }); });
@@ -110,7 +111,7 @@ export default function TripMap({ locale, road, share, moving, tilted, store, ta
     if (tilted) return;
     const lng = road.line.map(([value]) => value), lat = road.line.map(([, value]) => value);
     map.jumpTo({ pitch: 0, bearing: 0 });
-    map.fitBounds([[Math.min(...lng), Math.min(...lat)], [Math.max(...lng), Math.max(...lat)]], { padding: 56, maxZoom: 15, animate: false });
+    map.fitBounds([[Math.min(...lng), Math.min(...lat)], [Math.max(...lng), Math.max(...lat)]], { padding: { top: 84, bottom: 56, left: 56, right: 56 }, maxZoom: 15, animate: false });
   }, [ready, tilted, road]);
 
   useEffect(() => {

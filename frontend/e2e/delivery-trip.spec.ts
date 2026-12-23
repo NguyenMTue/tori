@@ -124,6 +124,20 @@ test("keeps still for reduced motion until asked", async ({ page }) => {
   await expect.poll(async () => JSON.stringify(await rider.boundingBox())).not.toBe(JSON.stringify(place));
 });
 
+test("keeps the names of both ends clear of the bird", async ({ page }) => {
+  type Box = { x: number; y: number; width: number; height: number };
+  const apart = (a: Box, b: Box) => a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y;
+  const now = await openOrder(page, { trip: ride({ state: "paused", step: "left", fraction: 0, rate: 0, position: line[0] }) });
+  const rider = card(page).getByRole("img", { name: "Chim Tori đang giao hàng" });
+  await expect(card(page).locator(".trip-map[data-ready]")).toBeVisible({ timeout: 20_000 });
+  expect(apart((await rider.boundingBox())!, (await card(page).getByRole("img", { name: "Cửa hàng Tori" }).boundingBox())!)).toBe(true);
+  now.trip = ride({ state: "arrived", step: "arrived", fraction: 1, rate: 0, remaining_seconds: 0, position: line[4] });
+  await page.reload();
+  await expect(card(page).locator(".trip-map[data-ready]")).toBeVisible({ timeout: 20_000 });
+  await expect(card(page).getByRole("heading")).toHaveText("Đã tới nơi");
+  expect(apart((await rider.boundingBox())!, (await card(page).getByRole("img", { name: /Phú Nhuận/ }).boundingBox())!)).toBe(true);
+});
+
 test("staff send a real order on its way and the buyer follows it", async ({ page, browser, baseURL, isMobile }) => {
   test.setTimeout(90_000);
   const headers = { Origin: baseURL! };
