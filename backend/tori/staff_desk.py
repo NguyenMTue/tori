@@ -103,6 +103,7 @@ class DeskReturn(BaseModel):
     inspection_reason: str | None
     photos: list[UUID]
     exchange: ExchangeView | None
+    exchange_lot: str | None
 
 
 class DeskOrder(DeskOrderSummary):
@@ -322,6 +323,7 @@ def order_detail(
                     inspection_reason=claim.inspection_reason,
                     photos=photos.get(claim.id, []),
                     exchange=exchanges.get(claim.id),
+                    exchange_lot=claim.exchange_lot,
                 )
                 for claim in db.scalars(
                     claims.order_by(ReturnClaim.requested_at, ReturnClaim.id)

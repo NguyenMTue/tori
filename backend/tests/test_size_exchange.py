@@ -1,3 +1,6 @@
+import os
+import subprocess
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime
 from decimal import Decimal
@@ -60,6 +63,7 @@ from tori.models import (
     StockMovement,
     Variant,
 )
+from tori.orders import lock_inventory
 from tori.size_exchange import exchange_choices, expire_exchanges
 
 pytestmark = test_checkout.pytestmark
@@ -229,6 +233,9 @@ def test_a_swap_moves_stock_once_and_no_money_or_points(shop: Shop, large: str) 
         assert act(far, order_id, claim, "exchange").status_code == 404
         desk = near.get(f"/api/admin/orders/{order_id}").json()["returns"][0]
         assert desk["exchange"]["sku"] == large and desk["exchange"]["reserved"]
+        # Staff must take the held lot from the shelf; the buyer has no use for it.
+        assert desk["exchange_lot"] == claim_row(claim).exchange_lot is not None
+        assert "exchange_lot" not in str(buyer.get(f"/api/orders/{order_id}").json())
         result = act(near, order_id, claim, "exchange")
         assert done(result) == {"status": "exchanged"}
     assert on_hand(large) == [(0, 0), (0, 0)]
@@ -238,7 +245,9 @@ def test_a_swap_moves_stock_once_and_no_money_or_points(shop: Shop, large: str) 
         ("return:exchange", -1, -1),
     ]
     assert moves(order_id, sku) == [("return:exchange", 1, 0)]
-    assert history(order_id, "return:exchange")[0][1] == {"from": sku, "to": large}
+    details = history(order_id, "return:exchange")[0][1]
+    assert details is not None
+    assert (details["from"], details["to"]) == (sku, large)
     assert refunds(order_id) == [] and ledger(order_id) == entries
     assert waiting(buyer)[0][0] == 6_494
     after = buyer.get(path).json()
@@ -660,6 +669,7 @@ def test_receipt_racing_the_end_of_a_reservation(
     held = on_hand(large)[0][1]
     if rival == "expire":
         assert statuses == (200, 200) and row.status == "received"
+        assert row.exchange_lot is None
     else:
         assert sorted(statuses) == [200, 409]
         assert row.status in ("withdrawn", "received")
@@ -739,3 +749,175 @@ def test_downgrades_keep_exchanges_and_sent_photos(shop: Shop, large: str) -> No
             connection.execute(text(clear))
             revision.module.downgrade()
         transaction.rollback()
+
+
+def test_goods_brought_after_the_deadline_are_an_ordinary_return(
+    shop: Shop, large: str
+) -> None:
+    buyer, admin, _, _ = shop
+    order_id = bought(shop)
+    claim = asked(buyer, order_id, large)
+    done(act(admin, order_id, claim, "approve"))
+    overdue(claim)
+    # The minute job has not freed the item yet.
+    done(act(admin, order_id, claim, "receive", **passed))
+    assert claim_row(claim).exchange_lot is None
+    assert on_hand(large) == [(1, 0), (0, 0)]
+    assert code(act(admin, order_id, claim, "exchange")) == (
+        "return_transition_unavailable"
+    )
+    assert done(act(admin, order_id, claim, "settle"))["refund_minor"] == 6_500_125
+
+
+def test_a_lot_that_arrives_during_approval_is_no_server_error(
+    shop: Shop, large: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    buyer, admin, _, stores = shop
+    order_id = bought(shop)
+    claim = asked(buyer, order_id, large)
+    with Session(database_engine()) as db, db.begin():
+        variant_id = db.scalars(select(Variant.id).where(Variant.sku == large)).one()
+        db.scalars(
+            select(Inventory).where(
+                Inventory.variant_id == variant_id, Inventory.store_id == stores[0]
+            )
+        ).one().on_hand = 0
+
+    def then_receive(
+        db: Session, variants: set[int]
+    ) -> dict[tuple[int, int, str], Inventory]:
+        locked = lock_inventory(db, variants)
+        with Session(database_engine()) as other, other.begin():
+            other.add(
+                Inventory(
+                    store_id=stores[0], variant_id=variant_id, lot="new", on_hand=1
+                )
+            )
+        return locked
+
+    with monkeypatch.context() as patch:
+        patch.setattr("tori.size_exchange.lock_inventory", then_receive)
+        assert code(act(admin, order_id, claim, "approve")) == "exchange_out_of_stock"
+    done(act(admin, order_id, claim, "approve"))
+    assert claim_row(claim).exchange_lot == "new"
+
+
+def test_a_swapped_bike_keeps_the_revision_it_was_handed_over_with(
+    shop: Shop, large: str
+) -> None:
+    buyer, admin, _, _ = shop
+
+    def set_revision(value: int) -> None:
+        with Session(database_engine()) as db, db.begin():
+            row = db.scalars(select(Variant).where(Variant.sku == large)).one()
+            row.revision = value
+
+    with Session(database_engine()) as db, db.begin():
+        for stock in db.scalars(
+            select(Inventory).join(Variant).where(Variant.sku == large)
+        ):
+            stock.on_hand = 2
+    order_id = bought(shop, 2)
+    for expected in (7, 8):
+        set_revision(expected)
+        aftercare = buyer.get(f"/api/orders/{order_id}").json()["aftercare"]
+        old = next(
+            row["unit_id"]
+            for row in aftercare["return_units"]
+            if large in [option["sku"] for option in row["exchange"]]
+        )
+        asked_for = ask(buyer, order_id, large, unit_ids=[old])
+        assert asked_for.status_code == 201, asked_for.text
+        claim = asked_for.json()["claim_ids"][0]
+        done(act(admin, order_id, claim, "approve"))
+        done(act(admin, order_id, claim, "receive", **passed))
+        done(act(admin, order_id, claim, "exchange"))
+    set_revision(9)
+    bikes = sorted(
+        (row for row in buyer.get("/api/me/bikes").json() if row["sku"] == large),
+        key=lambda row: row["revision"],
+    )
+    assert [row["revision"] for row in bikes] == [7, 8]
+    recorded = admin.post(
+        f"/api/admin/orders/{order_id}/handover",
+        headers=cash_headers("inspection"),
+        json={
+            "kind": "inspection",
+            "previous": 0,
+            "unit_id": bikes[0]["bike_unit_id"],
+            "bike_unit_id": bikes[0]["bike_unit_id"],
+        },
+    )
+    assert recorded.status_code in (200, 201), recorded.text
+    card = next(
+        row
+        for row in buyer.get("/api/me/bikes").json()
+        if row["bike_unit_id"] == bikes[0]["bike_unit_id"]
+    )
+    assert card["events"][0]["revision"] == 7
+
+
+@pytest.mark.parametrize("state", ["requested", "held", "exchanged", "same release"])
+def test_rollback_stops_when_the_older_release_would_misread_an_exchange(
+    shop: Shop, large: str, state: str, tmp_path: Path
+) -> None:
+    buyer, admin, _, _ = shop
+    with Session(database_engine()) as db, db.begin():
+        db.execute(
+            text(
+                """UPDATE return_claims SET status = 'withdrawn', exchange_lot = NULL,
+                exchange_expires_at = NULL
+                WHERE exchange_lot IS NOT NULL OR status = 'exchanged'"""
+            )
+        )
+    order_id = bought(shop, 1)
+    claim = asked(buyer, order_id, large)
+    if state != "requested":
+        done(act(admin, order_id, claim, "approve"))
+    if state in ("exchanged", "same release"):
+        done(act(admin, order_id, claim, "receive", **passed))
+        done(act(admin, order_id, claim, "exchange"))
+
+    here = Path(__file__).parents[2]
+    marker = "backend/migrations/versions/f_return_exchange.py"
+    assert (here / marker).exists()
+    for release in ("new", "old"):
+        saved = tmp_path / "state/releases" / release / marker
+        saved.parent.mkdir(parents=True)
+        if release == "new" or state == "same release":
+            saved.touch()
+    active = tmp_path / "state/active"
+    active.write_text("new\nold\n")
+    (tmp_path / "settings").touch()
+    docker = tmp_path / "bin/docker"
+    docker.parent.mkdir()
+    # Stands in for Docker, but the question goes to the real database.
+    docker.write_text(
+        f"""#!{sys.executable}
+import os, sys
+from sqlalchemy import create_engine, text
+if "psql" in " ".join(sys.argv):
+    with create_engine(os.environ["DATABASE_URL"]).connect() as db:
+        print("t" if db.scalar(text(sys.stdin.read())) else "f")
+"""
+    )
+    docker.chmod(0o755)
+    result = subprocess.run(
+        [here / "rollback.sh"],
+        check=False,
+        env={
+            **os.environ,
+            "PATH": f"{docker.parent}:{os.environ['PATH']}",
+            "TORI_DEPLOY_DIR": str(tmp_path / "state"),
+            "TORI_ENV_FILE": str(tmp_path / "settings"),
+        },
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    if state in ("held", "exchanged"):
+        assert result.returncode == 1 and "exchange" in result.stderr
+        assert active.read_text() == "new\nold\n"
+    else:
+        assert result.returncode == 0, result.stderr
+        assert active.read_text() == "old\nnew\n"

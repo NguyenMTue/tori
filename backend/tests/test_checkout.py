@@ -84,6 +84,7 @@ from tori.models import (
     Refund,
     RefundAttempt,
     RepairQuote,
+    ReturnPhoto,
     ReviewChange,
     Shipment,
     ShippingWeightBand,
@@ -3133,9 +3134,23 @@ def test_guest_recovery_and_explicit_claim(
             stranger.post("/api/order-claims", headers=headers, json=proof).status_code
             == 400
         )
+        with Session(engine) as db, db.begin():
+            sent = db.get_one(Order, UUID(order_id))
+            fault = ReturnPhoto(
+                order_id=sent.id,
+                owner_id=sent.principal,
+                created_at=database_time(db),
+            )
+            db.add(fault)
+            db.flush()
+            fault_id = fault.id
         assert owner.post("/api/order-claims", headers=headers, json=proof).json() == {
             "order_id": order_id
         }
+        # Photos the guest sent count towards the limit of the account.
+        with Session(engine) as db:
+            moved = db.get_one(OrderClaim, UUID(order_id)).user_id
+            assert db.get_one(ReturnPhoto, fault_id).owner_id == moved
         assert (
             owner.post("/api/order-claims", headers=headers, json=proof).status_code
             == 400

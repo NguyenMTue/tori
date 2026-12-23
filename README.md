@@ -335,6 +335,8 @@ It is allowed while the customer can still return the item for a change of mind,
 and only when the new variant costs today exactly what the customer paid before
 discounts. Approval holds one item at the store that handles the old one, until
 the end of the seventh day after approval; the API then frees it and the request
-goes on as a normal return. Staff record the hand-over after the old item passes
-inspection. No payment, refund or change of points takes place, and the new item
-keeps the original price and return deadline.
+goes on as a normal return, also when the old item arrives later. Staff record
+the hand-over after the old item passes inspection. No payment, refund or change
+of points takes place, and the new item keeps the original price and return
+deadline. `rollback.sh` refuses a release from before exchanges while the database
+holds one (see `DEPLOY.md`).

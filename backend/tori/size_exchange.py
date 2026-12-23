@@ -150,10 +150,16 @@ def reserve_exchange(
         .get(claim.exchange_variant_id)
     )
     stock = next(
-        row
-        for (store, _, _), row in sorted(inventory.items())
-        if store == handover_store(unit) and row.on_hand > row.held
+        (
+            row
+            for (store, _, _), row in sorted(inventory.items())
+            if store == handover_store(unit) and row.on_hand > row.held
+        ),
+        None,
     )
+    # The option may count a lot that arrived after the stock was locked.
+    if stock is None:
+        raise conflict("exchange_out_of_stock")
     move(db, order, stock, operation, 0, 1)
     claim.exchange_lot = stock.lot
     # Seven whole days to bring the old item, like the time to change one's mind.
@@ -194,10 +200,10 @@ def hand_over(
             OrderLine.order_id == order.id, OrderLine.variant_id == stock.variant_id
         )
     )
+    variant, media_id = db.execute(
+        select(Variant, variant_media_id).where(Variant.id == stock.variant_id)
+    ).one()
     if line is None:
-        variant, media_id = db.execute(
-            select(Variant, variant_media_id).where(Variant.id == stock.variant_id)
-        ).one()
         line = OrderLine(
             order_id=order.id,
             variant_id=variant.id,
@@ -215,22 +221,28 @@ def hand_over(
         db.flush()
     else:
         line.quantity += 1
-    db.add(
-        OrderUnit(
-            line_id=line.id,
-            # Units of a line are numbered 1 to its quantity.
-            ordinal=line.quantity,
-            source_store_id=store,
-            lot=stock.lot,
-            shipment_id=unit.shipment_id,
-            pickup_store_id=unit.pickup_store_id,
-            gross_minor=unit.gross_minor,
-            discount_minor=unit.discount_minor,
-            net_minor=unit.net_minor,
-        )
+    new = OrderUnit(
+        line_id=line.id,
+        # Units of a line are numbered 1 to its quantity.
+        ordinal=line.quantity,
+        source_store_id=store,
+        lot=stock.lot,
+        shipment_id=unit.shipment_id,
+        pickup_store_id=unit.pickup_store_id,
+        gross_minor=unit.gross_minor,
+        discount_minor=unit.discount_minor,
+        net_minor=unit.net_minor,
     )
+    db.add(new)
+    db.flush()
     claim.exchange_lot = None
-    return {"from": old.sku, "to": line.sku}
+    # The order snapshot knows only what was bought: `handover.revision` reads this.
+    return {
+        "from": old.sku,
+        "to": line.sku,
+        "unit": str(new.id),
+        "revision": variant.revision,
+    }
 
 
 def expire_exchanges(engine: Engine) -> None:

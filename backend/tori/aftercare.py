@@ -666,8 +666,10 @@ def update_claim(
             claim.verified_issue = data.verified_issue
             claim.inspection_reason = data.reason
             if claim.exchange_lot is not None:
+                assert claim.exchange_expires_at is not None
                 if (
-                    data.condition == "saleable"
+                    claim.exchange_expires_at > now
+                    and data.condition == "saleable"
                     and data.verified_issue == "unused"
                     and not fitted_with_terms(db, {unit.id})
                 ):

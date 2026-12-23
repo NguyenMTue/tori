@@ -18,7 +18,7 @@ export type Aftercare = {
 type AftercareOrder = {
   revision: number;
   aftercare: Aftercare;
-  lines: { id: string; name: string; size: string | null; finish: string | null }[];
+  lines: { id: string; name: string; size: string | null; finish: string | null; options?: Record<string, string> }[];
   units: { id: string; line_id: string; shipment_id: string | null; net_minor: number; disposition: string }[];
   shipments: { id: string; promised_on: string }[];
 };
@@ -123,7 +123,7 @@ export function CustomerAftercare({ locale, path, order, money, time, refreshVer
     const line = unit && order.lines.find((item) => item.id === unit.line_id);
     if (!unit || !line) return id;
     const ordinal = order.units.filter((item) => item.line_id === unit.line_id).indexOf(unit) + 1;
-    return [line.name, line.size, line.finish, `${text.unit} ${ordinal}`, money(unit.net_minor)].filter(Boolean).join(" · ");
+    return [line.name, ...(line.size || line.finish ? [line.size, line.finish] : [optionText(line.options ?? {}, locale)]), `${text.unit} ${ordinal}`, money(unit.net_minor)].filter(Boolean).join(" · ");
   }
 
   async function submit(next: Attempt) {

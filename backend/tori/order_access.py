@@ -4,14 +4,21 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import delete, func, or_, select, update
 
 from tori.account import Mailbox, TokenBody, invalid_proof, lock_proof, proof_query
 from tori.account_mail import queue_proof
 from tori.auth import rate_limit, require_origin, token_hash
 from tori.checkout import lock_login_user
 from tori.db import Database
-from tori.models import GuestSession, Order, OrderAccessGrant, OrderClaim, User
+from tori.models import (
+    GuestSession,
+    Order,
+    OrderAccessGrant,
+    OrderClaim,
+    ReturnPhoto,
+    User,
+)
 from tori.orders import locked_order
 from tori.rates import database_time
 
@@ -166,6 +173,12 @@ def claim(data: TokenBody, request: Request, db: Database) -> OrderReference:
         proof = lock_proof(db, data, "claim")
         proof.used_at = database_time(db)
         db.add(OrderClaim(order_id=order.id, user_id=user.id))
+        # The daily photo limit follows the person who now owns the order.
+        db.execute(
+            update(ReturnPhoto)
+            .where(ReturnPhoto.order_id == order.id)
+            .values(owner_id=user.id)
+        )
         db.execute(
             delete(OrderAccessGrant).where(OrderAccessGrant.order_id == order.id)
         )

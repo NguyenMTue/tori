@@ -280,7 +280,7 @@ test("swaps a delivered helmet for its other colour without moving money", async
   await deliver(browser, baseURL!, path, before.shipments[0].id);
   await openOrderDetails(page, path);
   await page.getByRole("combobox", { name: "Loại yêu cầu trả hàng" }).selectOption("exchange");
-  await page.getByRole("radio", { name: /Món 1.*Hạn đổi ý/ }).check();
+  await page.getByRole("radio", { name: /Cỡ M\/L 53-61CM, .+ · Món 1.*Hạn đổi ý/ }).check();
   await page.getByRole("textbox", { name: "Lý do trả hàng" }).fill("Other colour");
   const send = page.getByRole("button", { name: "Gửi yêu cầu trả hàng" });
   await expect(send).toBeDisabled();
@@ -305,6 +305,9 @@ test("swaps a delivered helmet for its other colour without moving money", async
     await desk.getByRole("combobox", { name: "Condition" }).selectOption("saleable");
     await desk.getByRole("combobox", { name: "Verified issue" }).selectOption("unused");
     await desk.getByRole("button", { name: "Receive return" }).click();
+    // Two colours share a name: the desk needs the code of the old item and the lot of the new one.
+    await expect(desk.getByRole("heading", { name: /^Exchange · .+ · TORI-GIANT-PATH-MIPS-1$/ })).toBeVisible();
+    await expect(desk.getByText(/New item: TORI-GIANT-PATH-MIPS-2.* · lot \S+ · held/)).toBeVisible();
     await desk.getByRole("textbox", { name: "Reason" }).fill("Given to the customer");
     await expect(desk.getByRole("button", { name: "Return instead of exchange" })).toHaveCount(0);
     await desk.getByRole("button", { name: "New item handed over" }).click();
