@@ -31,6 +31,7 @@ from tori.models import (
     Identity,
     LoginLimit,
     MailProof,
+    OrderAccessGrant,
     SocialSignupProof,
     User,
 )
@@ -202,7 +203,7 @@ def token_hash(token: str) -> bytes:
 
 
 def end_guest_conversation(db: Session, request: Request) -> UUID | None:
-    """The guest cookie outlives a sign-in and a sign-out; its conversation does not."""
+    """The guest cookie outlives a sign-in; its conversation does not."""
     guest = request.cookies.get("__Host-tori-guest")
     if not guest:
         return None
@@ -343,9 +344,26 @@ def logout(request: Request, db: Database) -> Response:
         db.execute(
             delete(LoginSession).where(LoginSession.token_hash == token_hash(token))
         )
+    # The next person on this browser gets no guest orders or bookings. The guest
+    # row stays under a token nobody holds, so its mailed order links still work.
+    guest = request.cookies.get("__Host-tori-guest")
+    if guest:
+        db.execute(
+            update(GuestSession)
+            .where(GuestSession.token_hash == token_hash(guest))
+            .values(token_hash=token_hash(secrets.token_urlsafe(32)))
+        )
+    grant = request.cookies.get("__Host-tori-order")
+    if grant:
+        db.execute(
+            delete(OrderAccessGrant).where(
+                OrderAccessGrant.token_hash == token_hash(grant)
+            )
+        )
     db.commit()
     response = Response(status_code=204)
-    response.delete_cookie(session_cookie, secure=True, httponly=True, samesite="lax")
+    for cookie in (session_cookie, "__Host-tori-guest", "__Host-tori-order"):
+        response.delete_cookie(cookie, secure=True, httponly=True, samesite="lax")
     return response
 
 

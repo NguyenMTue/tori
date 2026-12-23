@@ -122,6 +122,10 @@ def redeem(
         now = database_time(db)
         proof.used_at = now
         clear_grant(db, request)
+        # Only the newest link opens the order, so a forwarded or forgotten one ends.
+        db.execute(
+            delete(OrderAccessGrant).where(OrderAccessGrant.order_id == order.id)
+        )
         token = secrets.token_urlsafe(32)
         db.add(
             OrderAccessGrant(
