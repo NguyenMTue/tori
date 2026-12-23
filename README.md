@@ -308,8 +308,8 @@ an existing writable directory outside the source tree. For local development,
 create the directory yourself and set `TORI_PRODUCT_PHOTO_DIR` to its absolute
 path before starting the API. PNG and JPEG uploads are limited to 8 MiB and
 4096 × 4096 input pixels; the API re-encodes them as metadata-free JPEGs with
-WebP copies 1200, 720 and 320 pixels wide. Browsers keep the copies for a year:
-a photo never changes under its address, a new upload gets a new one. The first
+WebP copies 1200, 720 and 320 pixels wide. Browsers keep the copies for five
+minutes, so a retired photo stops showing soon; a new upload gets a new address. The first
 visitor of a photo uploaded before the copies existed makes them; no command is
 needed.
 
