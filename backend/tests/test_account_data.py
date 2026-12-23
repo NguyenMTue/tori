@@ -118,7 +118,7 @@ def place(buyer: TestClient, shop: Shop, mark: str, method: str | None) -> UUID:
 
 def customer_life(shop: Shop) -> Person:
     mark = f"pii-{uuid4().hex[:24]}"
-    buyer = visitor(mark)
+    buyer = visitor(uuid4().hex)
     sign_in(buyer, email=f"{mark}@example.test")
 
     closed_order = place(buyer, shop, mark, None)

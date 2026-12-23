@@ -37,10 +37,13 @@ paths = {
     "claim": "/account/claim",
     "social_signup": "/account/social-confirm",
 }
+# What happened to an account, for an owner who did not do it.
+account_notices = ("password_changed", "deletion_requested")
 # These mails carry a plain link and no token.
 notices = {
     "social_existing": "/account/login",
     "password_changed": "/account/forgot",
+    "deletion_requested": "/account/security",
 }
 mail_placeholders = {
     "verify": "Email verification",
@@ -52,6 +55,9 @@ mail_placeholders = {
     "social_existing": "Use your usual sign-in",
     "password_changed": (
         "Your Tori password was changed. If this was not you, set a new one"
+    ),
+    "deletion_requested": (
+        "You asked us to delete your Tori account. If this was not you, withdraw it"
     ),
 }
 
@@ -180,7 +186,7 @@ def queue_proof(
             user_id=user_id,
             order_id=order_id,
             expires_at=func.clock_timestamp()
-            + (notice_lifetime if purpose == "password_changed" else proof_lifetime),
+            + (notice_lifetime if purpose in account_notices else proof_lifetime),
         )
     )
     db.add(

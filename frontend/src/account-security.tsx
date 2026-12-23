@@ -3,6 +3,7 @@ import { Link, useNavigate } from "react-router";
 import type { Locale } from "./api";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
+import { ConfirmButton } from "./confirm-button";
 import { request, RequestError, useAdminData } from "./staff-request";
 
 /** One action at a time, its result in words, and the sign-in page once the session has ended. */
@@ -71,13 +72,14 @@ function PasswordSection({ locale, onChanged }: { locale: Locale; onChanged: () 
   </section>;
 }
 
+const moment = (value: string, locale: Locale) => new Intl.DateTimeFormat(locale === "vi" ? "vi-VN" : "en-US", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Ho_Chi_Minh" }).format(new Date(value));
+
 type Device = { id: string; browser: string | null; system: string | null; created_at: string; last_used_at: string; current: boolean };
 
 function SessionSection({ locale }: { locale: Locale }) {
   const vi = locale === "vi";
   const { busy, run, message } = useAction(locale);
   const { data, error, setData } = useAdminData<Device[]>("/me/sessions");
-  const time = (value: string) => new Intl.DateTimeFormat(vi ? "vi-VN" : "en-US", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Ho_Chi_Minh" }).format(new Date(value));
   const name = ({ browser, system }: Device) => [browser, system].filter(Boolean).join(vi ? " trên " : " on ") || (vi ? "Thiết bị không rõ" : "Unknown device");
 
   const end = (id?: string) => void run(async () => {
@@ -96,9 +98,9 @@ function SessionSection({ locale }: { locale: Locale }) {
       <ul className="account-sessions">{data.map((device) => <li key={device.id}>
         <strong>{name(device)}</strong>
         {device.current && <span>{vi ? "Thiết bị này" : "This device"}</span>}
-        <span>{vi ? "Đăng nhập" : "Signed in"}: {time(device.created_at)}</span>
-        <span>{vi ? "Dùng lần cuối" : "Last used"}: {time(device.last_used_at)}</span>
-        {!device.current && <Button variant="outline" disabled={busy} aria-label={`${vi ? "Đăng xuất" : "Sign out"}: ${name(device)}, ${time(device.created_at)}`} onClick={() => end(device.id)}>{vi ? "Đăng xuất" : "Sign out"}</Button>}
+        <span>{vi ? "Đăng nhập" : "Signed in"}: {moment(device.created_at, locale)}</span>
+        <span>{vi ? "Dùng lần cuối" : "Last used"}: {moment(device.last_used_at, locale)}</span>
+        {!device.current && <Button variant="outline" disabled={busy} aria-label={`${vi ? "Đăng xuất" : "Sign out"}: ${name(device)}, ${moment(device.created_at, locale)}`} onClick={() => end(device.id)}>{vi ? "Đăng xuất" : "Sign out"}</Button>}
       </li>)}</ul>
       {data.length > 1 && <Button variant="outline" disabled={busy} onClick={() => end()}>{vi ? "Đăng xuất mọi thiết bị khác" : "Sign out all other devices"}</Button>}
     </>}
@@ -129,6 +131,33 @@ function DataSection({ locale }: { locale: Locale }) {
   </section>;
 }
 
+function DeletionSection({ locale }: { locale: Locale }) {
+  const vi = locale === "vi";
+  const { busy, run, message } = useAction(locale);
+  const { data, error, setData } = useAdminData<{ requested_at: string | null }>("/me/deletion");
+  return <section aria-labelledby="deletion-title">
+    <h2 id="deletion-title">{vi ? "Xóa tài khoản" : "Delete my account"}</h2>
+    {message}
+    {!data ? <LoadState locale={locale} error={error} /> : data.requested_at ? <>
+      <p>{vi ? `Bạn đã gửi yêu cầu lúc ${moment(data.requested_at, locale)}. Yêu cầu đang chờ quản trị viên xác nhận. Khi được xác nhận, bạn sẽ bị đăng xuất và tài khoản không khôi phục được.` : `You sent a request on ${moment(data.requested_at, locale)}. It is waiting for an administrator. Once confirmed, you are signed out and the account cannot be restored.`}</p>
+      <Button variant="outline" disabled={busy} onClick={() => void run(async () => {
+        await request("/me/deletion", { method: "DELETE" });
+        setData({ requested_at: null });
+        return vi ? "Đã rút yêu cầu. Tài khoản của bạn vẫn như cũ." : "Request withdrawn. Your account stays as it was.";
+      })}>{vi ? "Rút yêu cầu" : "Withdraw the request"}</Button>
+    </> : <>
+      <p>{vi ? "Chúng tôi xóa email, họ tên, số điện thoại, địa chỉ, tin nhắn và thiết bị đăng nhập của bạn. Đơn hàng và thanh toán được giữ lại nhưng không còn tên. Bạn mất số điểm còn lại." : "We delete your email, name, phone number, addresses, messages and signed-in devices. Orders and payments stay without your name. You lose any points you have left."} <Link to="/privacy">{vi ? "Xem chi tiết" : "Read the details"}</Link></p>
+      <p>{vi ? "Yêu cầu chỉ được xác nhận khi không còn đơn hàng, trả hàng, hoàn tiền, lịch xưởng hoặc điểm đang chờ." : "A request is confirmed only when no order, return, refund, workshop visit or waiting points are open."}</p>
+      <ConfirmButton locale={locale} disabled={busy} label={vi ? "Yêu cầu xóa tài khoản" : "Request deletion"} title={vi ? "Gửi yêu cầu xóa tài khoản?" : "Ask us to delete your account?"}
+        text={vi ? "Bạn có thể rút yêu cầu cho đến khi quản trị viên xác nhận. Hãy tải dữ liệu trước nếu bạn cần giữ lại." : "You can withdraw it until an administrator confirms. Download your data first if you want to keep it."}
+        onConfirm={() => void run(async () => {
+          setData(await request<{ requested_at: string }>("/me/deletion", { method: "POST" }));
+          return vi ? "Đã gửi yêu cầu." : "Request sent.";
+        }, { 429: vi ? "Bạn vừa gửi yêu cầu nhiều lần. Hãy thử lại sau 30 phút." : "You have sent several requests just now. Try again in 30 minutes." })} />
+    </>}
+  </section>;
+}
+
 export function AccountSecurity({ locale }: { locale: Locale }) {
   const vi = locale === "vi";
   const { data: profile } = useAdminData<{ role: string }>("/me");
@@ -138,6 +167,6 @@ export function AccountSecurity({ locale }: { locale: Locale }) {
     <Link to="/account">{vi ? "Về tài khoản" : "Back to your account"}</Link>
     <PasswordSection locale={locale} onChanged={() => setPasswordChanges((count) => count + 1)} />
     <SessionSection key={passwordChanges} locale={locale} />
-    {profile?.role === "customer" && <DataSection locale={locale} />}
+    {profile?.role === "customer" && <><DataSection locale={locale} /><DeletionSection locale={locale} /></>}
   </div>;
 }

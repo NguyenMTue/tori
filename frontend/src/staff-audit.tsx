@@ -6,6 +6,7 @@ import { NativeSelect } from "./components/ui/native-select";
 import { useAdminData } from "./staff-request";
 
 const actions = {
+  "account.delete": ["Xóa tài khoản khách", "Delete customer account"],
   "product.edit": ["Sửa sản phẩm", "Edit product"],
   "stock.receive": ["Nhập kho", "Receive stock"],
   "stock.adjust": ["Điều chỉnh tồn kho", "Adjust stock"],

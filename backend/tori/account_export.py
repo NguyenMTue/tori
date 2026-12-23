@@ -3,7 +3,7 @@ column stays out until someone decides that the customer may read it."""
 
 from collections import defaultdict
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Request, Response
@@ -43,7 +43,8 @@ from tori.repair import history, quote_view
 from tori.rewards import balance
 
 router = APIRouter()
-max_exports = 3
+# In half an hour, for each kind of request.
+max_requests = 3
 Record = dict[str, Any]
 
 
@@ -324,20 +325,22 @@ def account_data(db: Database, user: User, now: datetime) -> Record:
     }
 
 
-def limit_exports(db: Database, user: User) -> None:
+def limit_account(
+    db: Database, user: User, action: Literal["export", "deletion"]
+) -> None:
     now = datetime.now(UTC)
     window = now.replace(minute=now.minute // 30 * 30, second=0, microsecond=0)
-    if count_attempt(db, f"export:{user.id}", window) > max_exports:
+    if count_attempt(db, f"{action}:{user.id}", window) > max_requests:
         db.commit()
         wait = 1800 - int((now - window).total_seconds())
-        raise HTTPException(429, "Too many downloads", {"Retry-After": str(wait)})
+        raise HTTPException(429, "Too many requests", {"Retry-After": str(wait)})
 
 
 @router.post("/me/export", dependencies=mutation)
 def export_account(request: Request, response: Response, db: Database) -> Record:
     """Built for this answer only: nothing is written to disk or kept."""
     user = customer(request, db)
-    limit_exports(db, user)
+    limit_account(db, user, "export")
     data = account_data(db, user, database_time(db))
     db.commit()
     response.headers["Content-Disposition"] = 'attachment; filename="tori-data.json"'

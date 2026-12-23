@@ -8,12 +8,17 @@ const devices = [
   { id: "7c4f3f0e-0d43-4f0c-9d0c-0e9f7a3c3333", browser: null, system: null, created_at: "2026-12-19T02:00:00Z", last_used_at: "2026-12-19T02:00:00Z", current: false },
 ];
 
+async function noOverflow(page: Page) {
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+}
+
 async function open(page: Page, locale: "vi" | "en", hasPassword = true, role = "customer") {
   await page.addInitScript((value) => localStorage.setItem("tori-locale", value), locale);
   await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });
   await page.route("**/api/me", (route) => route.fulfill({ json: { email: "test@example.test", role } }));
   await page.route("**/api/me/orders", (route) => route.fulfill({ json: [] }));
   await page.route("**/api/me/password", (route) => route.request().method() === "GET" ? route.fulfill({ json: { set: hasPassword } }) : route.fallback());
+  await page.route("**/api/me/deletion", (route) => route.request().method() === "GET" ? route.fulfill({ json: { requested_at: null } }) : route.fallback());
   await page.route("**/api/me/sessions", (route) => route.request().method() === "GET" ? route.fulfill({ json: devices }) : route.fallback());
 }
 
@@ -92,6 +97,103 @@ test("staff manage their password and devices but have no customer data here", a
   await expect(page.getByLabel("Current password")).toBeVisible();
   await expect(page.getByText("This device")).toBeVisible();
   await expect(page.getByRole("button", { name: "Download data" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Request deletion" })).toHaveCount(0);
+});
+
+test("deletion is asked for twice and can be withdrawn", async ({ page }) => {
+  await open(page, "en");
+  const sent: string[] = [];
+  await page.route("**/api/me/deletion", (route) => {
+    const method = route.request().method();
+    if (method === "GET") return route.fallback();
+    sent.push(method);
+    if (method === "DELETE") return route.fulfill({ status: 204 });
+    return route.fulfill(sent.length > 1 ? { status: 429 } : { json: { requested_at: "2026-12-23T03:10:00Z" } });
+  });
+  await page.goto("/account/security");
+  const section = page.getByRole("region", { name: "Delete my account" });
+  const ask = section.getByRole("button", { name: "Request deletion" });
+  await ask.click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click();
+  expect(sent).toEqual([]);
+  await ask.press("Enter");
+  await page.getByRole("alertdialog").getByRole("button", { name: "Request deletion" }).press("Enter");
+  await expect(section.getByRole("status")).toHaveText("Request sent.");
+  await expect(section).toContainText("It is waiting for an administrator.");
+  await section.getByRole("button", { name: "Withdraw the request" }).click();
+  await expect(section.getByRole("status")).toContainText("Request withdrawn.");
+  await ask.click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Request deletion" }).click();
+  await expect(section.getByRole("alert")).toContainText("Try again in 30 minutes.");
+  expect(sent).toEqual(["POST", "DELETE", "POST"]);
+});
+
+const waiting = [
+  { id: "0b6c2f8e-7d0a-4a51-8d0c-3a9f7a3c0001", email: "blocked@example.test", requested_at: "2026-12-21T02:00:00Z", blockers: ["open_order", "workshop"] },
+  { id: "0b6c2f8e-7d0a-4a51-8d0c-3a9f7a3c0002", email: "ready@example.test", requested_at: "2026-12-22T02:00:00Z", blockers: [] },
+];
+
+test("the desk sees why a deletion must wait and confirms the rest", async ({ page }, info) => {
+  const directory = process.env.TORI_ACCOUNT_SCREENSHOTS;
+  await open(page, "en", true, "admin");
+  let rows = waiting;
+  const confirmed: string[] = [];
+  await page.route("**/api/admin/account-deletions?**", (route) => route.fulfill({ json: rows }));
+  await page.route("**/api/admin/account-deletions/*/confirm", (route) => {
+    confirmed.push(new URL(route.request().url()).pathname);
+    if (confirmed.length === 1) return route.fulfill({ status: 409 });
+    rows = waiting.slice(0, 1);
+    return route.fulfill({ status: 204 });
+  });
+  for (const locale of ["vi", "en"] as const) {
+    await page.addInitScript((value) => localStorage.setItem("tori-locale", value), locale);
+    await page.goto("/admin/account-deletions");
+    const blocked = page.getByRole("region", { name: "blocked@example.test" });
+    await expect(blocked.getByRole("listitem")).toHaveCount(2);
+    await expect(blocked.getByRole("button")).toBeDisabled();
+    for (const theme of ["light", "dark"]) {
+      const shell = page.locator(".admin-shell");
+      if (await shell.getAttribute("data-admin-theme") !== theme) await page.getByRole("button", { name: /Giao diện tối|Giao diện sáng|Dark theme|Light theme/ }).click();
+      await expect(shell).toHaveAttribute("data-admin-theme", theme);
+      await noOverflow(page);
+      const file = `deletions-${info.project.name}-${locale}-${theme}.png`;
+      await page.screenshot({ path: directory ? join(directory, file) : info.outputPath(file), fullPage: true });
+    }
+  }
+  const ready = page.getByRole("region", { name: "ready@example.test" });
+  for (const answer of ["Not deleted: something is still open.", "The account's personal data was deleted."]) {
+    await ready.getByRole("button", { name: "Confirm deletion" }).click();
+    await expect(page.getByRole("alertdialog")).toContainText("ready@example.test will lose the account.");
+    await page.getByRole("alertdialog").getByRole("button", { name: "Confirm deletion" }).click();
+    await expect(page.getByRole("status").filter({ hasText: answer })).toBeVisible();
+  }
+  await expect(ready).toHaveCount(0);
+  expect(confirmed).toEqual([1, 2].map(() => `/api/admin/account-deletions/${waiting[1].id}/confirm`));
+});
+
+test("shop staff cannot open the deletion desk", async ({ page }) => {
+  await open(page, "en", true, "staff");
+  await page.goto("/admin/account-deletions");
+  await expect(page.getByRole("heading", { name: "Access denied" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Account deletions" })).toHaveCount(0);
+});
+
+test("the privacy page is reached from every page and fits", async ({ page }, info) => {
+  const directory = process.env.TORI_ACCOUNT_SCREENSHOTS;
+  for (const locale of ["vi", "en"] as const) {
+    await open(page, locale);
+    await page.goto("/support");
+    await page.getByRole("contentinfo").getByRole("link", { name: locale === "vi" ? "Quyền riêng tư" : "Privacy" }).click();
+    await expect(page.getByRole("heading", { level: 1, name: locale === "vi" ? "Quyền riêng tư" : "Privacy" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 2 })).toHaveCount(4);
+    for (const theme of ["light", "dark"]) {
+      const dark = page.getByRole("switch", { name: locale === "vi" ? "Giao diện tối" : "Dark theme" });
+      if (await dark.isChecked() !== (theme === "dark")) await dark.click();
+      await noOverflow(page);
+      const file = `privacy-${info.project.name}-${locale}-${theme}.png`;
+      await page.screenshot({ path: directory ? join(directory, file) : info.outputPath(file), fullPage: true });
+    }
+  }
 });
 
 test("the security page fits in both languages and themes", async ({ page }, info) => {
@@ -105,7 +207,8 @@ test("the security page fits in both languages and themes", async ({ page }, inf
       await expect(page.getByLabel(locale === "vi" ? "Mật khẩu hiện tại" : "Current password")).toBeVisible();
       await expect(page.getByText(/^Edge (trên|on) Windows$/)).toBeVisible();
       await expect(page.getByRole("button", { name: /^(Tải dữ liệu|Download data)$/ })).toBeVisible();
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      await expect(page.getByRole("button", { name: /^(Yêu cầu xóa tài khoản|Request deletion)$/ })).toBeVisible();
+      await noOverflow(page);
       const file = `security-${info.project.name}-${locale}-${theme}.png`;
       await page.screenshot({ path: directory ? join(directory, file) : info.outputPath(file), fullPage: true });
     }
