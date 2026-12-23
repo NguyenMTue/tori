@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useId } from "react";
+import { createContext, useContext, useEffect, useId, useState } from "react";
 import type { ComponentProps, ReactNode } from "react";
 import type { Locale } from "./api";
 import { Button } from "./components/ui/button";
@@ -67,12 +67,19 @@ const show = (node: HTMLElement | null) => node?.scrollIntoView({ block: "neares
 export function WaitButton({ busy, error, place, disabled, onClick, children, ...props }: ComponentProps<typeof Button> & { busy: boolean; error?: string; place?: string }) {
   const own = useId();
   const id = place ?? own;
-  const waiting = busy && pressed === id;
+  // Whether this was the pressed button is fixed when its own `busy` starts, so a press elsewhere or a form the browser refuses moves nothing.
+  const [started, setStarted] = useState(busy);
+  const [mine, setMine] = useState(() => pressed === id);
+  if (started !== busy) {
+    setStarted(busy);
+    if (busy) setMine(pressed === id);
+  }
+  const waiting = busy && mine;
   return <>
     <Button {...props} disabled={busy || disabled} aria-busy={waiting || undefined} onClick={(event) => { pressed = id; onClick?.(event); }}>
       {children}{waiting && <Spinner role={undefined} aria-label={undefined} aria-hidden="true" />}
     </Button>
-    {error && !busy && pressed === id && <p role="alert" ref={show}>{error}</p>}
+    {error && !busy && mine && <p role="alert" ref={show}>{error}</p>}
   </>;
 }
 

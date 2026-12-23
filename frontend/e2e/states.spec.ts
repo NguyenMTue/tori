@@ -163,6 +163,28 @@ test("a staff save confirms on screen, and a failed one explains itself beside t
   await expect(toasts.getByText("Đã lưu.")).toHaveCount(0);
 });
 
+test("a refused press or another store does not move a staff error to another button", async ({ page }) => {
+  const rows = ["sku-1", "sku-2"].map((sku) => ({ sku, lot: "a", on_hand: 5, held: 0, revision: 1 }));
+  const lots = (request: { method(): string }) => request.method() === "GET" ? rows : 409;
+  const balances = { low_threshold: 3, items: [] };
+  await answer(page, { "/api/me": staff, "/api/admin/desk-stores": [...stores, { id: 2, name_vi: "Đà Nẵng", name_en: "Da Nang" }],
+    "/api/admin/stock-balances/1": balances, "/api/admin/stock-balances/2": balances, "/api/admin/stock/1": lots, "/api/admin/stock/2": lots });
+  await page.goto("/admin/stock");
+  const lot = (sku: string) => page.locator("section.admin-panel", { has: page.getByRole("heading", { name: `${sku} · a` }) });
+  await lot("sku-1").getByLabel("Thay đổi số lượng").fill("2");
+  await lot("sku-1").getByLabel("Lý do").fill("Kiểm kho");
+  await lot("sku-1").getByRole("button", { name: "Ghi nhận" }).click();
+  await expect(lot("sku-1").getByRole("alert")).toBeVisible();
+  // The fields are empty, so the browser refuses this form before anything is sent.
+  await lot("sku-2").getByRole("button", { name: "Ghi nhận" }).click();
+  await page.getByLabel("Lọc lô theo SKU").fill("sku");
+  await expect(lot("sku-1").getByRole("alert")).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(1);
+  await page.getByRole("combobox", { name: "Cửa hàng", exact: true }).selectOption({ label: "Đà Nẵng" });
+  await expect(lot("sku-2")).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
 test("the support chat follows new messages only for a reader at the end", async ({ page }) => {
   const thread = { id: "chat01", assigned: true, closed: false, position: null, created_at: "2026-12-17T00:00:00Z" };
   let count = 30;

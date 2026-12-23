@@ -34,7 +34,8 @@ function useMutation(locale: Locale) {
       setBusy(false);
     }
   }
-  return { busy, error, version, saves, save };
+  // Another store or day is another form: the last error is not about it.
+  return { busy, error, version, saves, save, forget: () => setError("") };
 }
 
 export function StaffStock({ locale }: { locale: Locale }) {
@@ -67,7 +68,7 @@ export function StaffStock({ locale }: { locale: Locale }) {
 
   return <><h1>{vi ? "Kho hàng" : "Inventory"}</h1>
     {!store || !stores.data ? <LoadStatus locale={locale} error={stores.error} /> : <div className="staff-panels">
-      <div className="staff-actions"><StoreSelect stores={stores.data} value={store} setValue={(id) => { setSelected(id); setOffset(0); }} locale={locale} />
+      <div className="staff-actions"><StoreSelect stores={stores.data} value={store} setValue={(id) => { setSelected(id); setOffset(0); mutation.forget(); }} locale={locale} />
       </div>
       <StaffStockBalances key={store} locale={locale} store={store} version={mutation.version} showLots={(value) => { setSkuInput(value); setSku(value); setOffset(0); skuField.current?.focus(); }} />
       <form className="staff-actions" onSubmit={(event) => { event.preventDefault(); setSku(skuInput.trim()); setOffset(0); }}>
@@ -159,7 +160,7 @@ export function StaffCalendar({ locale, role, mode }: { locale: Locale; role: st
 
   return <><h1>{mode === "pickup" ? (vi ? "Lịch nhận hàng" : "Pickup calendar") : (vi ? "Lịch xưởng" : "Workshop calendar")}</h1>
     {store && stores.data ? <div className="staff-panels">
-      <div className="staff-actions"><StoreSelect stores={stores.data} locale={locale} value={store} setValue={setSelected} /><label>{vi ? "Ngày (giờ Việt Nam)" : "Date (Vietnam time)"}<input value={day} type="date" onChange={(event) => setDay(event.target.value)} /></label></div>
+      <div className="staff-actions"><StoreSelect stores={stores.data} locale={locale} value={store} setValue={(id) => { setSelected(id); mutation.forget(); }} /><label>{vi ? "Ngày (giờ Việt Nam)" : "Date (Vietnam time)"}<input value={day} type="date" onChange={(event) => { setDay(event.target.value); mutation.forget(); }} /></label></div>
       {day && (mode === "pickup" ? !pickup.data ? <LoadStatus locale={locale} error={pickup.error} /> : <>
         {role === "admin" && <section className="admin-panel" key={`${store}:${day}:${mutation.saves}`}><h2>{vi ? "Khung giờ mới" : "New pickup slot"}</h2>{slotEditor()}</section>}
         {!pickup.data.length && <Nothing next={role === "admin" ? vi ? "Thêm khung giờ ở trên hoặc chọn ngày khác." : "Add a slot above, or choose another day." : vi ? "Chọn ngày khác." : "Choose another day."}>{vi ? "Không có khung giờ." : "No pickup slots."}</Nothing>}
