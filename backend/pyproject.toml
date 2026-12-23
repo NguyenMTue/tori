@@ -7,9 +7,12 @@ dependencies = [
     "anthropic==2.24.0",
     "fastapi==0.168.4",
     "httpx==0.29.0",
+    "numpy==2.5.5",
+    "onnxruntime==1.32.0",
     "psycopg[binary]==3.3.10",
-    "PyJWT[crypto]==2.15.1",
     "pwdlib[argon2]==0.4.2",
+    "PyJWT[crypto]==2.15.1",
+    "sentencepiece==0.2.3",
     "sqlalchemy==2.1.10",
     "stripe==17.2.0",
     "uvicorn==0.58.0",
@@ -23,3 +26,7 @@ pythonpath = ["."]
 
 [tool.mypy]
 strict = true
+
+[[tool.mypy.overrides]]
+module = ["onnxruntime.*", "sentencepiece.*"]
+ignore_missing_imports = true

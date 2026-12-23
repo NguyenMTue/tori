@@ -94,6 +94,12 @@ docker compose -p tori-prod --env-file .env.prod -f compose.prod.yaml exec api p
 
 Cửa hàng đã nạp từ bản cũ (ảnh còn trỏ tới trang của hãng) thì chạy lại lệnh trên một lần sau khi cập nhật: chỉ phần ảnh đổi sang ảnh của Tori, không thêm hàng. Nếu cửa hàng đã có đơn, thêm `--allow-orders` vào cuối lệnh.
 
+Câu trả lời của trợ lý nạp riêng, chạy lại sau mỗi lần cập nhật cũng được (câu nhân viên đã sửa thì giữ nguyên):
+
+```sh
+docker compose -p tori-prod --env-file .env.prod -f compose.prod.yaml exec api python -m tori.demo --answers-only
+```
+
 Không bao giờ nạp các tệp `frontend/e2e/*.sql`: chúng tạo tài khoản có mật khẩu ai cũng đọc được trong kho code.
 
 **Tài khoản quản trị đầu tiên.** Bật đăng nhập Google ở bước 6, đăng nhập trang một lần bằng tài khoản Google của bạn, rồi chạy (thay email):
@@ -157,6 +163,15 @@ cd /srv/tori && git pull --ff-only && ./deploy.sh origin/main
 ```
 
 Lệnh này build, sao lưu, cập nhật cơ sở dữ liệu rồi mới đổi phiên bản. Nếu bản mới không khởi động được, bản cũ tự chạy lại. Máy chỉ giữ bản đang chạy và bản ngay trước.
+
+Máy đang chạy bản chưa có pgvector (trợ lý tìm câu trả lời theo nghĩa) thì đổi ảnh cơ sở dữ liệu một lần, sau `git pull` và trước `./deploy.sh`. Trang ngừng vài giây. Ảnh mới vẫn là PostgreSQL 18.7 nên đọc được dữ liệu cũ:
+
+```sh
+./backup.sh
+docker compose -p tori-prod --env-file .env.prod -f compose.prod.yaml up -d --wait postgres
+```
+
+Quên bước này thì lệnh cập nhật dừng với lỗi `extension "vector" is not available`, còn bản cũ vẫn chạy.
 
 ```sh
 ./rollback.sh
