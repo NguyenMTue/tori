@@ -9,6 +9,7 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
+import test_abuse_limits
 import test_account_data
 import test_checkout
 from alembic.config import Config
@@ -31,6 +32,7 @@ from tori.db import Base, database_engine
 from tori.models import (
     AccountDeletion,
     AdminAuditEvent,
+    Assessment,
     Booking,
     Identity,
     Order,
@@ -211,6 +213,33 @@ def test_a_claimed_guest_order_goes_with_the_account(shop: Shop) -> None:
     done = shop.admin.post(f"{desk_url}/{row['id']}/confirm")
     assert done.status_code == 204, done.text
     assert traces(mark) == traces(email) == set()
+
+
+@accessory
+def test_a_guest_visit_under_the_proven_address_loses_its_contact(
+    shop: Shop,
+) -> None:
+    client = visitor(uuid4().hex)
+    email = sign_in(client)
+    other = f"{uuid4().hex}@example.test"
+    days = test_abuse_limits.open_days(shop.stores[0], 2)
+    visits = []
+    for day, contact in zip(days, (email.upper(), other), strict=True):
+        booked = test_abuse_limits.book(
+            visitor(uuid4().hex), shop.stores[0], test_abuse_limits.at(day, 0), contact
+        )
+        assert booked.status_code == 201, booked.text
+        visits.append(UUID(booked.json()["id"]))
+
+    requested(client)
+    [row] = [row for row in desk_pages(shop.admin) if row["email"] == email]
+    assert row["blockers"] == []
+    done = shop.admin.post(f"{desk_url}/{row['id']}/confirm")
+    assert done.status_code == 204, done.text
+    with Session(database_engine()) as db:
+        mine, theirs = (db.get_one(Assessment, visit) for visit in visits)
+        assert mine.request_data["contact"] is None
+        assert theirs.request_data["contact"] == other
 
 
 @accessory

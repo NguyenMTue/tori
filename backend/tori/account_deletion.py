@@ -4,7 +4,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel
-from sqlalchemy import Select, and_, delete, func, or_, select, update
+from sqlalchemy import ColumnElement, Select, and_, delete, func, or_, select, update
 
 from tori.account_export import owned_orders
 from tori.account_mail import queue_proof
@@ -376,9 +376,18 @@ def erase(db: Database, user: User) -> None:
     db.execute(delete(OrderAccessGrant).where(OrderAccessGrant.order_id.in_(owned)))
 
     # Workshop visits: the time and the work stay, the contact and the words go.
-    for visit in db.scalars(
-        select(Assessment).where(Assessment.booking_id.in_(bookings))
-    ):
+    visits: ColumnElement[bool] = Assessment.booking_id.in_(bookings)
+    if user.email_verified_at is not None:
+        # A guest visit has no account; only an address the person proved links it.
+        visits = or_(
+            visits,
+            Assessment.principal.not_in(select(User.id))
+            & (
+                func.lower(Assessment.request_data["contact"].astext)
+                == user.email.lower()
+            ),
+        )
+    for visit in db.scalars(select(Assessment).where(visits)):
         visit.request_data = {**visit.request_data, "contact": None}
     db.execute(update(Booking).where(Booking.id.in_(bookings)).values(reason=None))
     for notice in db.scalars(
