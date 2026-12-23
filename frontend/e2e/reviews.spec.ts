@@ -97,18 +97,19 @@ test("a buyer reviews a received accessory and a visitor sees it", async ({ page
     headers, data: { checkout_id: cart.checkout_id, revision: cart.revision, quantity: 1 },
   });
   expect(added.status(), await added.text()).toBe(200);
-  const revision = (await added.json()).revision;
+  // The empty cart is not stored: its first item gives it its id.
+  const { checkout_id, revision } = await added.json();
   const quote = await page.request.post("/api/quotes", {
     headers,
     data: {
-      checkout_id: cart.checkout_id, revision, locale: "vi", pickup_store_id: store,
+      checkout_id, revision, locale: "vi", pickup_store_id: store,
       pickup_slot_id: slots.find((slot) => slot.available > 0)!.id, discount_codes: ["E2E-FREE"],
     },
   });
   expect(quote.status(), await quote.text()).toBe(201);
   const placed = await page.request.post("/api/orders", {
     headers: { ...headers, "Idempotency-Key": `review-${info.project.name}-${info.retry}` },
-    data: { checkout_id: cart.checkout_id, revision, quote_id: (await quote.json()).quote_id, email, name: "Buyer", phone: "000123" },
+    data: { checkout_id, revision, quote_id: (await quote.json()).quote_id, email, name: "Buyer", phone: "000123" },
   });
   expect(placed.status(), await placed.text()).toBe(201);
   const staff = await browser.newContext({ baseURL });
