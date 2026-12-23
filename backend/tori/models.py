@@ -25,6 +25,24 @@ from sqlalchemy.orm import Mapped, mapped_column, synonym
 from tori.db import Base
 
 
+class AdminAuditEvent(Base):
+    __tablename__ = "admin_audit_events"
+    __table_args__ = (
+        Index("ix_admin_audit_time", "occurred_at", "id"),
+        Index("ix_admin_audit_actor_time", "actor_id", "occurred_at", "id"),
+        Index("ix_admin_audit_action_time", "action", "occurred_at", "id"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    occurred_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    actor_id: Mapped[UUID] = mapped_column(Uuid)
+    action: Mapped[str] = mapped_column(Text)
+    subject_id: Mapped[str | None] = mapped_column(Text)
+    store_id: Mapped[int | None]
+
+
 class Store(Base):
     __tablename__ = "stores"
 
@@ -90,6 +108,15 @@ class Bike(Base):
     revision: Mapped[int] = mapped_column(server_default="1")
 
 
+class ProductCategory(Base):
+    __tablename__ = "product_categories"
+
+    code: Mapped[str] = mapped_column(Text, primary_key=True)
+    name_vi: Mapped[str] = mapped_column(Text)
+    name_en: Mapped[str] = mapped_column(Text)
+    retired: Mapped[bool] = mapped_column(server_default=text("false"))
+
+
 class Product(Base):
     __tablename__ = "products"
     __table_args__ = (
@@ -111,7 +138,9 @@ class Product(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     slug: Mapped[str] = mapped_column(Text, unique=True)
     kind: Mapped[str] = mapped_column(Text)
-    category: Mapped[str] = mapped_column(Text)
+    category: Mapped[str] = mapped_column(
+        ForeignKey("product_categories.code"), index=True
+    )
     bike_id: Mapped[int | None] = mapped_column(
         ForeignKey("bikes.id", ondelete="CASCADE"), unique=True
     )
@@ -127,6 +156,38 @@ class Product(Base):
     )
     lifecycle: Mapped[str] = mapped_column(Text, server_default="draft")
     revision: Mapped[int] = mapped_column(server_default="1")
+
+
+class JournalPost(Base):
+    __tablename__ = "journal_posts"
+    __table_args__ = (
+        CheckConstraint("state IN ('draft', 'published', 'archived')", name="state"),
+        CheckConstraint("revision > 0", name="revision"),
+        CheckConstraint(
+            "(state = 'published') = (published_at IS NOT NULL)", name="publication"
+        ),
+        CheckConstraint(
+            "state <> 'published' OR (btrim(title_vi) <> '' AND btrim(title_en) <> '' "
+            "AND btrim(description_vi) <> '' AND btrim(description_en) <> '' "
+            "AND btrim(body_vi) <> '' AND btrim(body_en) <> '')",
+            name="published_copy",
+        ),
+    )
+
+    slug: Mapped[str] = mapped_column(Text, primary_key=True)
+    state: Mapped[str] = mapped_column(Text, server_default="draft")
+    revision: Mapped[int] = mapped_column(server_default="1")
+    title_vi: Mapped[str] = mapped_column(Text)
+    description_vi: Mapped[str] = mapped_column(Text)
+    body_vi: Mapped[str] = mapped_column(Text)
+    title_en: Mapped[str] = mapped_column(Text)
+    description_en: Mapped[str] = mapped_column(Text)
+    body_en: Mapped[str] = mapped_column(Text)
+    cover_product_id: Mapped[int | None] = mapped_column(
+        ForeignKey("products.id", ondelete="SET NULL")
+    )
+    cover_url: Mapped[str | None] = mapped_column(Text)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class ProductTranslation(Base):
@@ -249,6 +310,20 @@ class ProductMedia(Base):
     rights_record: Mapped[str] = mapped_column(Text)
     photo_reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ProductPhoto(Base):
+    __tablename__ = "product_photos"
+    __table_args__ = (
+        Index("ix_product_photos_gallery", "product_id", "position", "id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"))
+    position: Mapped[int]
+    alt_vi: Mapped[str] = mapped_column(Text)
+    alt_en: Mapped[str] = mapped_column(Text)
+    retired: Mapped[bool] = mapped_column(server_default=text("false"))
 
 
 unverified_lot = "unverified"
@@ -406,6 +481,69 @@ class Quote(Base):
     cart_revision: Mapped[int]
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     snapshot: Mapped[dict[str, Any]] = mapped_column(JSONB)
+
+
+class RewardRule(Base):
+    __tablename__ = "reward_rules"
+    __table_args__ = (
+        CheckConstraint(
+            "num_nulls(earn_vnd, redeem_vnd, min_points, max_percent, max_vnd, "
+            "expires_days) IN (0, 6)",
+            name="all_terms",
+        ),
+        CheckConstraint(
+            "earn_vnd > 0 AND redeem_vnd > 0 AND min_points > 0 AND max_vnd > 0 "
+            "AND max_percent BETWEEN 1 AND 50 AND expires_days BETWEEN 1 AND 3650 "
+            "AND redeem_vnd * 10 <= earn_vnd",
+            name="terms",
+        ),
+    )
+    version: Mapped[int] = mapped_column(primary_key=True)
+    earn_vnd: Mapped[int | None] = mapped_column(BigInteger)
+    redeem_vnd: Mapped[int | None] = mapped_column(BigInteger)
+    min_points: Mapped[int | None]
+    max_percent: Mapped[int | None]
+    max_vnd: Mapped[int | None] = mapped_column(BigInteger)
+    expires_days: Mapped[int | None]
+    actor_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.clock_timestamp()
+    )
+
+
+class RewardAccount(Base):
+    __tablename__ = "reward_accounts"
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"), primary_key=True)
+
+
+class RewardEntry(Base):
+    __tablename__ = "reward_entries"
+    __table_args__ = (
+        CheckConstraint("(order_id IS NULL) = (kind = 'expire')", name="order_event"),
+        CheckConstraint(
+            "(kind = 'earn' AND points > 0 AND source IS NULL AND usable_at IS NOT NULL "
+            "AND expires_at IS NOT NULL AND expires_at > usable_at) OR "
+            "(source IS NOT NULL AND usable_at IS NULL AND expires_at IS NULL AND "
+            "((kind IN ('redeem', 'expire', 'reverse') AND points < 0) OR "
+            "(kind = 'restore' AND points > 0)))",
+            name="entry",
+        ),
+    )
+    key: Mapped[str] = mapped_column(Text, primary_key=True)
+    user_id: Mapped[UUID] = mapped_column(
+        ForeignKey("reward_accounts.user_id"), index=True
+    )
+    order_id: Mapped[UUID | None] = mapped_column(ForeignKey("orders.id"), index=True)
+    source: Mapped[str | None] = mapped_column(
+        ForeignKey("reward_entries.key"), index=True
+    )
+    kind: Mapped[str] = mapped_column(Text)
+    points: Mapped[int] = mapped_column(BigInteger)
+    usable_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.clock_timestamp()
+    )
 
 
 class DeliveryLocality(Base):
@@ -749,6 +887,9 @@ class OrderLine(Base):
     finish: Mapped[str | None] = mapped_column(Text)
     options: Mapped[dict[str, str]] = mapped_column(JSONB)
     media_id: Mapped[int | None] = mapped_column(ForeignKey("product_media.id"))
+    photos: Mapped[list[dict[str, str]]] = mapped_column(
+        JSONB, server_default=text("'[]'")
+    )
     quantity: Mapped[int]
     unit_minor: Mapped[int] = mapped_column(BigInteger)
 
@@ -1292,6 +1433,8 @@ class AssistantTurn(Base):
     milliseconds: Mapped[int]
     nanodollars: Mapped[int] = mapped_column(BigInteger)
     helpful: Mapped[bool | None]
+    # The kind of each sentence that was replaced because no record backed it.
+    corrections: Mapped[list[str]] = mapped_column(JSONB, server_default="[]")
     # A hash of this id and the asking session: it checks a rating, and names nobody.
     owner_proof: Mapped[bytes | None]
 

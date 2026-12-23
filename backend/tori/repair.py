@@ -3,10 +3,11 @@ from datetime import datetime, timedelta
 from typing import Annotated, Any, Literal
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import AwareDatetime, BaseModel, Field, StringConstraints
 from sqlalchemy import select
 
+from tori.admin_audit import audit_change
 from tori.booking_api import (
     BookingDetail,
     assessment_principals,
@@ -112,22 +113,49 @@ def assessment_access(
     return booking
 
 
+class StaffAssessment(BookingDetail):
+    contact: str | None = None
+
+
+AssessmentGroup = Literal["active", "completed", "closed"]
+group_states: dict[AssessmentGroup, tuple[str, ...]] = {
+    "active": ("booked", "checked_in"),
+    "completed": ("completed",),
+    "closed": ("cancelled_by_customer", "cancelled_by_shop", "no_show", "corrected"),
+}
+
+
 @router.get("/admin/workshop/assessments")
 def assessments(
-    request: Request, response: Response, db: Database
-) -> list[BookingDetail]:
+    request: Request,
+    response: Response,
+    db: Database,
+    view: AssessmentGroup = "active",
+    offset: Annotated[int, Query(ge=0, le=2_147_483_647)] = 0,
+) -> list[StaffAssessment]:
     response.headers["Cache-Control"] = "no-store"
     with db.begin():
         actor = staff_user(request, db)
         query = (
-            select(Booking)
+            select(Booking, Assessment.request_data["contact"].astext)
             .join(Assessment)
-            .order_by(Booking.starts_at.desc(), Booking.id)
-            .limit(100)
+            .where(Booking.state.in_(group_states[view]))
+            # Open work by time: overdue, then today, then later. Past work newest first.
+            .order_by(
+                Booking.starts_at if view == "active" else Booking.starts_at.desc(),
+                Booking.id,
+            )
+            .offset(offset)
+            .limit(50)
         )
         if actor.role != "admin":
             query = query.where(Booking.store_id == actor.store_id)
-        return [booking_detail(db, booking) for booking in db.scalars(query)]
+        return [
+            StaffAssessment(
+                **booking_detail(db, booking, staff=True).model_dump(), contact=contact
+            )
+            for booking, contact in db.execute(query)
+        ]
 
 
 def history(db: Database, booking: Booking) -> list[RepairQuote]:
@@ -416,6 +444,7 @@ def issue_quote(
             )
             for ordinal, line in enumerate(data.lines)
         )
+        audit_change(db, actor.id, "repair.quote", subject_id=booking.id)
         return staff_quote_view(db, booking, [quote, *quotes])
 
 
@@ -585,4 +614,5 @@ def report_work(
         if work is None or work.state != "booked":
             raise conflict("repair_work_not_active")
         release_work(db, booking, quote, work, actor.id, data)
+        audit_change(db, actor.id, "repair.work", subject_id=booking.id)
         return staff_quote_view(db, booking, quotes)

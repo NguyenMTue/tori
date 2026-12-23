@@ -16,11 +16,13 @@ export function Poster({ path, name, locale, eager = false, onError }: {
 }
 
 /** The cut-out photo of a product, or its catalogue photo on a white disc when there is no cut-out. */
-export function ProductPhoto({ slug, path, name, locale, sizes, ...image }: {
-  slug: string; path?: string | null; name: string; locale: Locale; sizes?: string;
+export function ProductPhoto({ slug, path, name, locale, sizes, upload, ...image }: {
+  slug: string; path?: string | null; name: string; locale: Locale; sizes?: string; upload?: boolean;
 } & Pick<ComponentProps<"img">, "style" | "loading" | "fetchPriority">) {
   const [failed, setFailed] = useState<string[]>([]);
-  const cutout = cutouts[slug];
+  // Where the layout does not depend on measured cut-out art, an admin's upload replaces it.
+  const uploaded = upload && path?.startsWith("/api/") && !failed.includes(path);
+  const cutout = uploaded ? undefined : cutouts[slug];
   const source = `/cutouts/${slug}`;
   const fail = (key: string) => () => setFailed((known) => [...known, key]);
   if (cutout && !failed.includes(slug)) return <img className="cutout" src={`${source}.webp`} width={cutout.w} height={cutout.h}
@@ -34,14 +36,11 @@ export function ProductPhoto({ slug, path, name, locale, sizes, ...image }: {
 
 const cutoutPath = /^\/cutouts\/(.+)\.webp$/;
 
-/** A small copy of a photo, where its host offers one. */
+/** A small copy of a photo, where there is one. */
 function thumbnail(path: string) {
   const key = cutoutPath.exec(path)?.[1];
   if (key) return cutouts[key]?.ground ? `/cutouts/${key}-280.webp` : path;
-  return path.replace(/(hstatic\.net\/.+)_(?:master|grande)(\.\w+)$/, "$1_compact$2")
-    .replace(/\.1280\.1280\.jpg/, ".386.513.jpg")
-    .replace(/w_\d+,h_\d+/, "w_200,h_113")
-    .replace(/h_2000/, "h_160");
+  return path.replace(/^(\/photos\/.+)\.webp$/, "$1-160.webp");
 }
 
 const viewLimit = 6;
@@ -91,8 +90,8 @@ export function Viewer({ media, name, locale, initialAngle = 0, transitionName, 
         {!poster ? <div className="no-photo">{gear ? (vi ? "Chưa có ảnh sản phẩm" : "Photo unavailable") : (vi ? "Chưa có ảnh xe" : "Photo unavailable")}</div>
           : cutout && stand ? <img key={poster} className="cutout" src={poster} width={cutout.w} height={cutout.h} style={stand(cutout)}
             srcSet={cutout.ground ? `/cutouts/${cutoutKey}-600.webp 600w, ${poster} ${cutout.w}w` : undefined}
-            sizes={cutout.ground ? "(max-width: 1100px) 94vw, 54vw" : undefined} alt={name} fetchPriority="high" onError={fail(poster)} />
-          : <Poster path={poster} name={name} locale={locale} eager onError={fail(poster)} />}
+            sizes={cutout.ground ? `${Math.round(Number(stand(cutout).width))}px` : undefined} alt={name} fetchPriority="high" onError={fail(poster)} />
+          : <Poster path={poster} name={media?.photo_alts?.[media ? [media.poster_path, ...media.angle_paths].indexOf(poster) : 0] ?? name} locale={locale} eager onError={fail(poster)} />}
       </div>
       {mode === "model" && media?.glb_path && createElement("model-viewer", {
         src: media.glb_path, alt: name, "camera-controls": true, "disable-zoom": true,
@@ -128,34 +127,41 @@ export function Viewer({ media, name, locale, initialAngle = 0, transitionName, 
   </section>;
 }
 
-/** The name of a photo without its size and upload marks: the catalogue lists one photo in several sizes. */
-const photoName = (url: string) => url.split("?")[0].split("/").at(-1)!.replace(/_(master|grande)(?=\.)/, "").replace(/_[0-9a-f]{32}/g, "").replace(/__\d+\.\d+[\d.]*(?=\.jpg)/, "");
+/** The name of a photo at its maker without its size and upload marks: the catalogue lists one photo in several sizes. */
+const photoName = (source: string) => source.split("?")[0].split("/").at(-1)!.replace(/_(master|grande)(?=\.)/, "").replace(/_[0-9a-f]{32}/g, "").replace(/__\d+\.\d+[\d.]*(?=\.jpg)/, "");
 
-export function cataloguePhotos({ provenance }: BikeDetail, finish?: string | null): BikeMedia | undefined {
-  const photos = provenance.photos;
-  if (!Array.isArray(photos)) return;
-  const urls = photos.filter(photo => typeof photo?.url === "string" && photo.url.startsWith("/photos/"))
-    .sort((a, b) => Number(b.color === finish) - Number(a.color === finish))
-    .map(photo => photo.url.replace(".386.513.", ".1280.1280."));
-  const [poster_path, ...angle_paths] = urls.filter((url, index) => urls.findIndex((other) => photoName(other) === photoName(url)) === index);
-  if (!poster_path) return;
-  return { poster_path, angle_paths, glb_path: null, reference_size: null };
+type CataloguePhoto = NonNullable<BikeDetail["provenance"]["photos"]>[number];
+
+function cataloguePhotos({ provenance }: BikeDetail, finish?: string | null): CataloguePhoto[] {
+  if (!Array.isArray(provenance.photos)) return [];
+  const photos: CataloguePhoto[] = provenance.photos
+    .filter((photo) => typeof photo?.url === "string" && photo.url.startsWith("/photos/") && typeof photo.source_url === "string")
+    .sort((a, b) => Number(b.color === finish) - Number(a.color === finish));
+  return photos.filter((photo, index) => photos.findIndex((other) => photoName(other.source_url) === photoName(photo.source_url)) === index);
 }
+
+const catalogueMedia = ([poster_path, ...angle_paths]: string[]): BikeMedia | undefined =>
+  poster_path ? { poster_path, angle_paths, glb_path: null, reference_size: null } : undefined;
 
 /**
  * The photos to show for the chosen colour, and the colour they show.
- * The cut-out leads; the maker's other photos follow when they show the same colour.
+ * Photos an admin uploaded come first, then the reviewed media. Without them the cut-out leads; the maker's other photos follow when they show the same colour.
  */
-export function finishPhotos(product: BikeDetail, finish?: string | null): { media?: BikeMedia; shown?: string } {
+export function finishPhotos(product: BikeDetail, finish?: string | null, reviewed?: BikeMedia | null): { media?: BikeMedia; shown?: string } {
+  if (product.photos?.length) {
+    const [poster_path, ...angle_paths] = product.photos.map((photo) => photo.url);
+    return { media: { glb_path: null, reference_size: null, ...reviewed, poster_path, angle_paths, photo_alts: product.photos.map((photo) => photo.alt) } };
+  }
+  if (reviewed) return { media: reviewed };
   const wanted = finish === "standard" ? undefined : finish;
   const key = finishCutout(product.slug, wanted) ?? (cutouts[product.slug] ? product.slug : undefined);
   const photos = cataloguePhotos(product, wanted);
-  if (!key) return { media: photos };
+  if (!key) return { media: catalogueMedia(photos.map(({ url }) => url)) };
   const single = new Set(product.variants.map((variant) => variant.finish)).size < 2;
-  const others = sameFinish[key] ? [photos?.poster_path ?? "", ...photos?.angle_paths ?? []].filter((path) => sameFinish[key].test(path))
-    : single ? photos?.angle_paths ?? [] : [];
+  // Our copies have names without a meaning: the maker's address tells the colour.
+  const others = sameFinish[key] ? photos.filter(({ source_url }) => sameFinish[key].test(source_url)) : single ? photos.slice(1) : [];
   return {
-    media: { poster_path: `/cutouts/${key}.webp`, angle_paths: others, glb_path: null, reference_size: null },
+    media: catalogueMedia([`/cutouts/${key}.webp`, ...others.map(({ url }) => url)]),
     shown: cutouts[key].finish,
   };
 }

@@ -1,0 +1,180 @@
+import { randomUUID } from "node:crypto";
+import { expect, test, type Cookie, type Page, type TestInfo } from "@playwright/test";
+
+const admin = "/api/admin/journal/posts";
+const unsafeText = '<img src=x onerror="alert(1)">\n[unsafe](javascript:alert(1))';
+const content = {
+  vi: { title: "Bài viết thử nghiệm", description: "Mô tả thử nghiệm", body: "Nội dung thử nghiệm.\n\nĐoạn thứ hai." },
+  en: { title: "Journal test article", description: "Journal test description", body: unsafeText },
+};
+
+// One sign-in per worker: the server allows 12 a minute and this file has 10 tests a browser.
+let session: Cookie[] | undefined;
+
+async function signIn(page: Page, baseURL: string) {
+  if (session) return page.context().addCookies(session);
+  const login = await page.request.post("/api/auth/login", {
+    headers: { Origin: baseURL }, data: { email: "journal-admin@example.test", password: "aftercare-fixture" },
+  });
+  expect(login.status()).toBe(200);
+  session = await page.context().cookies();
+}
+
+async function createPost(page: Page, baseURL: string, publish = false) {
+  const slug = `journal-test-${randomUUID()}`;
+  const headers = { Origin: baseURL };
+  const response = await page.request.post(admin, { headers, data: { slug, ...content } });
+  expect(response.status()).toBe(201);
+  if (publish) {
+    const publication = await page.request.post(`${admin}/${slug}/publish`, { headers, data: { revision: 1 } });
+    expect(publication.status()).toBe(200);
+  }
+  return slug;
+}
+
+async function screenshot(page: Page, info: TestInfo, name: string) {
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+  await page.screenshot({ path: info.outputPath(`${name}.png`), fullPage: true, animations: "disabled" });
+}
+
+for (const scheme of ["light", "dark"] as const) {
+  test.describe(scheme, () => {
+    test.use({ colorScheme: scheme, reducedMotion: "reduce" });
+
+    test("admin journal list opens from administration", async ({ page, baseURL }, info) => {
+      await signIn(page, baseURL!);
+      const slug = await createPost(page, baseURL!);
+      await page.goto("/admin");
+      const link = page.getByRole("navigation", { name: "Quản trị" }).getByRole("link", { name: "Nhật ký", exact: true });
+      await link.focus();
+      await link.press("Enter");
+      await expect(page.getByRole("heading", { name: "Nhật ký" })).toBeVisible();
+      await expect(page.locator(`a[href='/admin/journal/edit/${slug}']`)).toContainText("Bản nháp");
+      // The primary variant is unreadable on a link: its text colour rule only matches <button>.
+      await expect(page.locator("a[href='/admin/journal/edit']")).toHaveAttribute("data-variant", "outline");
+      await screenshot(page, info, "admin-list");
+    });
+
+    test("editor saves both languages, chooses a cover, and manages publication", async ({ page, baseURL }, info) => {
+      await signIn(page, baseURL!);
+      await page.goto("/admin/journal/edit");
+      await expect(page.getByRole("heading", { name: "Tạo bản nháp" })).toBeVisible();
+      await screenshot(page, info, "admin-editor-new");
+      const slug = `journal-editor-${randomUUID()}`;
+      await page.getByLabel("Đường dẫn").fill(slug);
+      await page.getByLabel("Tiêu đề", { exact: true }).fill(content.vi.title);
+      await page.getByLabel("Mô tả", { exact: true }).fill(content.vi.description);
+      await page.getByLabel("Nội dung", { exact: true }).fill(content.vi.body);
+      await page.getByLabel("Ảnh bìa sản phẩm").selectOption({ label: "journal-test-product · 1" });
+      await page.getByRole("button", { name: "Lưu bản nháp" }).press("Enter");
+      await expect(page).toHaveURL(`/admin/journal/edit/${slug}`);
+      const publish = page.getByRole("button", { name: "Xuất bản", exact: true });
+      await expect(publish).toBeDisabled();
+      await page.getByLabel("Title", { exact: true }).fill(content.en.title);
+      await page.getByLabel("Description", { exact: true }).fill(content.en.description);
+      await page.getByLabel("Body", { exact: true }).fill(content.en.body);
+      await page.getByRole("button", { name: "Lưu bản nháp" }).click();
+      await expect(page.getByRole("status")).toHaveText("Đã lưu bản nháp.");
+      await expect(publish).toBeEnabled();
+      await screenshot(page, info, "admin-editor");
+      await publish.click();
+      await expect.poll(async () => (await page.request.get(`/api/journal/${slug}`)).status()).toBe(200);
+      await page.getByRole("button", { name: "Gỡ xuất bản" }).click();
+      await expect.poll(async () => (await page.request.get(`/api/journal/${slug}`)).status()).toBe(404);
+      await page.getByRole("button", { name: "Lưu trữ", exact: true }).click();
+      await screenshot(page, info, "admin-editor-archive");
+      await page.getByRole("alertdialog").getByRole("button", { name: "Lưu trữ" }).click();
+      await expect(page.getByRole("status")).toHaveText("Đã lưu trữ");
+      await expect(page.getByRole("button", { name: "Lưu bản nháp" })).toHaveCount(0);
+    });
+
+    test("private preview switches language and keeps draft off the site", async ({ page, baseURL }, info) => {
+      await signIn(page, baseURL!);
+      const slug = await createPost(page, baseURL!);
+      await page.goto(`/admin/journal/edit/${slug}`);
+      await page.getByRole("link", { name: "Xem trước" }).click();
+      await expect(page.getByRole("heading", { name: content.vi.title })).toBeVisible();
+      await page.getByLabel("Ngôn ngữ xem trước").selectOption("en");
+      await expect(page.getByRole("heading", { name: content.en.title })).toBeVisible();
+      await expect(page.getByRole("article").locator("img, a")).toHaveCount(0);
+      await expect(page.getByRole("article")).toContainText("javascript:alert(1)");
+      expect((await page.request.get(`/api/journal/${slug}`)).status()).toBe(404);
+      await screenshot(page, info, "admin-preview");
+    });
+
+    test("public journal is reachable from the footer and lists only published posts", async ({ page, baseURL }, info) => {
+      await signIn(page, baseURL!);
+      const hidden = await createPost(page, baseURL!);
+      const visible = await createPost(page, baseURL!, true);
+      await page.context().clearCookies();
+      await page.goto("/stores");
+      const footerLink = page.getByRole("contentinfo").getByRole("link", { name: "Nhật ký", exact: true });
+      await footerLink.focus();
+      await footerLink.press("Enter");
+      await expect(page.getByRole("heading", { name: "Nhật ký" })).toBeVisible();
+      await expect(page.locator(`a[href='/journal/${visible}']`)).toHaveAccessibleName(content.vi.title);
+      await expect(page.locator(`a[href='/journal/${hidden}']`)).toHaveCount(0);
+      await expect(page).toHaveTitle("Nhật ký | Tori");
+      await expect(page.locator('head meta[name="description"]')).toHaveCount(1);
+      await screenshot(page, info, "public-list");
+    });
+
+    test("public article updates metadata and renders untrusted content as text", async ({ page, baseURL }, info) => {
+      await signIn(page, baseURL!);
+      const slug = await createPost(page, baseURL!, true);
+      await page.context().clearCookies();
+      await page.goto(`/journal/${slug}`);
+      await expect(page.getByRole("heading", { name: content.vi.title })).toBeVisible();
+      await expect(page).toHaveTitle(`${content.vi.title} | Tori`);
+      await expect(page.locator('head meta[name="description"]')).toHaveAttribute("content", content.vi.description);
+      await page.getByLabel("Ngôn ngữ", { exact: true }).selectOption("en");
+      await expect(page.getByRole("heading", { name: content.en.title })).toBeVisible();
+      await expect(page).toHaveTitle(`${content.en.title} | Tori`);
+      await expect(page.locator('head meta[name="description"]')).toHaveAttribute("content", content.en.description);
+      await expect(page.getByRole("article").locator("img, a, script")).toHaveCount(0);
+      await expect(page.getByRole("article")).toContainText("javascript:alert(1)");
+      await screenshot(page, info, "public-article");
+      await page.getByRole("link", { name: "Journal", exact: false }).first().click();
+      await expect(page).toHaveTitle("Journal | Tori");
+    });
+  });
+}
+
+test("the first articles are listed and link to the size finder", async ({ page }) => {
+  await page.goto("/journal");
+  await page.getByRole("link", { name: "Chọn cỡ xe đạp vừa người" }).click();
+  const article = page.getByRole("article");
+  await expect(article.getByRole("heading", { level: 2, name: "Nguồn tham khảo" })).toBeVisible();
+  await article.getByRole("link", { name: "Tìm cỡ xe" }).click();
+  await expect(page).toHaveURL("/fit");
+});
+
+test("each card is one link with a cover, and dashes become a list", async ({ page }) => {
+  await page.goto("/journal");
+  const card = page.getByRole("listitem").filter({ has: page.locator("a[href='/journal/chon-mu-bao-hiem']") });
+  await expect(card.getByRole("link")).toHaveCount(1);
+  await card.locator("img").scrollIntoViewIfNeeded();
+  await expect(card.locator("img")).toHaveJSProperty("complete", true);
+  await card.locator("img").click();
+  const article = page.getByRole("article");
+  await expect(article.getByRole("listitem").first()).toBeVisible();
+  await expect(article.getByText(/^- /)).toHaveCount(0);
+});
+
+test("every internal link in the first articles opens a real page", async ({ page }) => {
+  test.slow();
+  const links = new Set<string>();
+  for (const slug of ["chon-co-xe", "chon-loai-xe", "cham-soc-xe-moi", "chon-mu-bao-hiem"]) {
+    for (const locale of ["vi", "en"]) {
+      const { body } = await (await page.request.get(`/api/journal/${slug}?locale=${locale}`)).json() as { body: string };
+      for (const match of body.matchAll(/\]\((\/[^)]*)\)/g)) links.add(match[1]);
+    }
+  }
+  expect(links.size).toBeGreaterThan(5);
+  for (const link of links) {
+    await page.goto(link);
+    await expect(page.getByRole("heading", { level: 1 }), link).toBeVisible();
+    await page.waitForLoadState("networkidle");
+    await expect(page.locator("main"), link).not.toContainText(/Không tìm thấy|not found|Không có sản phẩm phù hợp/i);
+  }
+});

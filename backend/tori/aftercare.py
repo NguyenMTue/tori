@@ -1,5 +1,5 @@
 import hashlib
-from datetime import UTC, datetime, time, timedelta
+from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from tori.admin_audit import audit_change
 from tori.checkout import QuoteView, conflict
 from tori.db import Database
 from tori.fulfilment import (
@@ -47,7 +48,7 @@ from tori.orders import (
     locked_order,
     restore_stock,
 )
-from tori.rates import database_time, local_time
+from tori.rates import database_time, return_cutoff
 from tori.workshop import has_dependent_work
 
 router = APIRouter()
@@ -319,13 +320,6 @@ def cancel_shipment(
     )
 
 
-def return_cutoff(received: datetime) -> datetime:
-    local_day = received.astimezone(local_time).date()
-    return datetime.combine(
-        local_day + timedelta(days=8), time.min, local_time
-    ).astimezone(UTC)
-
-
 def fitted_with_terms(db: Session, ids: set[UUID]) -> set[UUID]:
     return set(
         db.scalars(
@@ -578,6 +572,7 @@ def update_claim(
         result: dict[str, object] = {"status": next_status}
         if actor.role == "admin":
             result["refund_minor"] = amount
+        audit_change(db, actor.id, "return.update", subject_id=claim.id)
         db.add(
             OrderAction(
                 order_id=order.id, key=scoped_key, digest=digest, response=result

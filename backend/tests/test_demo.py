@@ -1,5 +1,7 @@
+import csv
 import json
 import os
+import re
 import subprocess
 import sys
 from collections.abc import Iterator
@@ -13,9 +15,16 @@ from sqlalchemy.orm import Session
 from test_checkout import headers, origin, pay_request
 
 from tori.db import database_engine
-from tori.demo import accounts, provinces_path
+from tori.demo import (
+    accounts,
+    catalogue_path,
+    provinces_path,
+    weight_bands,
+    weights_path,
+)
 from tori.main import app
 from tori.orders import decide_capture
+from tori.real_catalogue import VariantWeightSource, read_variant_weights
 
 backend = Path(__file__).resolve().parents[1]
 secrets = {variable: f"{variable.lower()}-{uuid4().hex}" for *_, variable in accounts}
@@ -156,6 +165,59 @@ def test_one_command_makes_an_empty_database_sellable(empty_database: None) -> N
     assert counts() == before == seeded
 
 
+def test_every_weighed_bike_fits_the_seeded_delivery_bands() -> None:
+    weights = read_variant_weights(weights_path)
+    slugs = {
+        f"TORI-{row['id'].upper()}-"
+        for row in json.loads(catalogue_path.read_text())
+        if row["department"] == "bikes"
+    }
+    bikes = {
+        sku: source
+        for sku, source in weights.items()
+        if sku[: sku.rindex("-") + 1] in slugs
+    }
+    assert len(bikes) == 138
+    assert max(source.source_grams for source in bikes.values()) == 24_303
+    assert weight_bands[-1][0] >= 24_303
+
+
+def test_only_a_plain_maker_figure_counts_for_the_whole_model(tmp_path: Path) -> None:
+    row = {
+        "sku": "BIKE-1",
+        "status": "model_figure",
+        "variant_size": "S",
+        "finish": "",
+        "source_grams": "13600",
+        "applicable_size": "M",
+        "url": "https://www.example.com/bike",
+        "access_date": "2026-12-22",
+        "quoted_figure": "13.6 kg (M)",
+        "source_level": "maker",
+        "weight_basis": "bare",
+    }
+    path = tmp_path / "weights.csv"
+
+    def read(**changes: str) -> dict[str, VariantWeightSource]:
+        with path.open("w", newline="") as target:
+            writer = csv.DictWriter(target, fieldnames=list(row))
+            writer.writeheader()
+            writer.writerow({**row, **changes})
+        return read_variant_weights(path)
+
+    assert read()["BIKE-1"].status == "model_figure"
+    assert read(status="other_size") == {}
+    changes: dict[str, str]
+    for changes in (
+        {"quoted_figure": "From 13.6 kg"},
+        {"quoted_figure": "ab 13,6 kg"},
+        {"source_level": "dealer"},
+        {"status": "exact"},
+    ):
+        with pytest.raises(ValueError, match="BIKE-1"):
+            read(**changes)
+
+
 def test_checkout_provinces_match_the_delivery_areas() -> None:
     fields = ("code", "name_vi", "name_en")
     areas = json.loads(provinces_path.read_text())
@@ -167,3 +229,30 @@ def test_checkout_provinces_match_the_delivery_areas() -> None:
         [row[field] for field in fields] for row in areas
     ]
     assert sum(len(row["wards"]) for row in picker) == 3321
+
+
+def test_journal_is_added_once_and_keeps_edits(empty_database: None) -> None:
+    assert run("alembic", "upgrade", "head")[0] == 0
+    code, output = run("tori.demo")
+    assert code == 0 and "Added 4 journal articles." in output, output
+    with database_engine().begin() as db:
+        db.execute(
+            text(
+                "UPDATE journal_posts SET title_vi = 'Edited' WHERE slug = 'chon-co-xe'"
+            )
+        )
+        covers = db.scalar(text("SELECT count(cover_url) FROM journal_posts"))
+    assert covers == 4
+    code, output = run("tori.demo", "--journal-only")
+    assert code == 0 and "Added 0 journal articles." in output, output
+    with TestClient(app, base_url=origin) as client:
+        for locale in ("vi", "en"):
+            listed = client.get(f"/api/journal?locale={locale}").json()
+            assert len(listed) == 4
+            for post in listed:
+                article = client.get(f"/api/journal/{post['slug']}?locale={locale}")
+                assert article.json()["body"]
+                words = len(re.sub(r"\]\([^)]*\)", "]", article.json()["body"]).split())
+                assert 400 <= words <= 700, (post["slug"], locale, words)
+        edited = client.get("/api/journal/chon-co-xe?locale=vi").json()
+        assert edited["title"] == "Edited"

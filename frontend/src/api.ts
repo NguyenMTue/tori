@@ -11,6 +11,7 @@ export interface BikeCard {
   poster_path?: string | null;
   slug: string;
   category: string;
+  category_name?: string;
   name: string;
   demo: boolean;
   from_price_vnd: number | null;
@@ -33,14 +34,17 @@ export interface BikeMedia {
   poster_path: string;
   angle_paths: string[];
   reference_size: string | null;
+  photo_alts?: string[];
 }
 
 export interface BikeDetail {
-  provenance: { photos?: { url: string; color?: string }[]; price?: { converted?: boolean } | null };
+  provenance: { photos?: { url: string; source_url: string; color?: string }[]; price?: { converted?: boolean } | null };
   slug: string;
   name: string;
   description: string;
   category: string;
+  category_name?: string;
+  photos?: { url: string; alt: string }[];
   specs: Record<string, unknown>;
   media: BikeMedia | null;
   demo: boolean;
@@ -56,6 +60,7 @@ export interface BikeDetail {
     purchasable: boolean;
     price_usd_minor: number | null;
     available: number;
+    pickup_only: boolean;
   }[];
 }
 
@@ -74,6 +79,9 @@ async function request<T>(path: string, locale: Locale, signal: AbortSignal, fil
 
 export const getBikes = (locale: Locale, signal: AbortSignal, filters?: Record<string, string>) =>
   request<ProductCard[]>("/bikes", locale, signal, { limit: "100", ...filters });
+
+export const getBikeCategories = (locale: Locale, signal: AbortSignal) =>
+  request<{ code: string; name: string }[]>("/catalogue/categories", locale, signal, { kind: "bike" });
 
 export const getBike = (slug: string, locale: Locale, signal: AbortSignal) =>
   request<BikeDetail>(`/bikes/${encodeURIComponent(slug)}`, locale, signal);
@@ -105,6 +113,8 @@ export interface CartLine {
   quantity: number;
   unit_vnd: number | null;
   unit_usd_minor: number | null;
+  /** Null when no usable weight is recorded: the item can only be picked up. */
+  weight_grams: number | null;
   includes_bike: boolean;
   stock: { store_id: number; available: number }[];
 }
@@ -118,7 +128,7 @@ export interface Cart {
 }
 
 export class ShopApiError extends Error {
-  constructor(readonly status: number, readonly code?: string, readonly order?: { id: string; state: string }) {
+  constructor(readonly status: number, readonly code?: string, readonly order?: { id: string; state: string }, readonly sku?: string, readonly fields: string[] = []) {
     super(code ?? `HTTP ${status}`);
   }
 }
@@ -134,7 +144,9 @@ export async function shopRequest<T>(path: string, method = "GET", body?: unknow
     const error = await response.json().catch(() => null);
     const detail = error?.detail;
     throw new ShopApiError(response.status, typeof detail?.code === "string" ? detail.code : undefined,
-      typeof detail?.order_id === "string" && typeof detail?.state === "string" ? { id: detail.order_id, state: detail.state } : undefined);
+      typeof detail?.order_id === "string" && typeof detail?.state === "string" ? { id: detail.order_id, state: detail.state } : undefined,
+      typeof detail?.sku === "string" ? detail.sku : undefined,
+      Array.isArray(detail) ? detail.map((item) => String(item?.loc?.[1])) : []);
   }
   return response.json() as Promise<T>;
 }

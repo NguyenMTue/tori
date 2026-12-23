@@ -7,6 +7,7 @@
 @import "@fontsource/be-vietnam-pro/400.css";
 @import "@fontsource/be-vietnam-pro/600.css";
 @import "@fontsource/be-vietnam-pro/700.css";
+@import "./fonts.css";
 
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
@@ -124,7 +125,8 @@
     -webkit-font-smoothing: antialiased;
   }
 
-  main { width: 100%; max-width: var(--page); margin-inline: auto; flex: 1; }
+  /* A full screen high, so that the footer starts below it and does not jump when the page arrives. */
+  main { width: 100%; min-height: 100svh; max-width: var(--page); margin-inline: auto; flex: 1; }
 
   nav, .settings, label {
     display: flex;
@@ -203,6 +205,8 @@
 /* The label may wrap, and icons beside it are laid out by the button itself. */
 .astryx-button > span:first-child:not([aria-hidden]), .astryx-button > span:first-child:not([aria-hidden]) > span:only-child { display: contents; }
 
+button[data-slot="button"][data-variant="link"] { padding-inline: 0; background: none; border-color: transparent; box-shadow: none; text-decoration: underline; text-underline-offset: .3em; }
+
 .skip-link { position: fixed; left: 1rem; top: -5rem; z-index: 99; padding: .8rem 1.2rem; border-radius: var(--round); background: var(--wheel); color: var(--on-wheel); font-weight: 600; }
 .skip-link:focus { top: 1rem; }
 
@@ -274,6 +278,7 @@
 .footer-links a:not(.wordmark) { display: inline-flex; align-items: center; min-width: 2.75rem; min-height: 2.75rem; text-decoration: none; }
 .footer-links a:not(.wordmark):hover { text-decoration: underline; text-underline-offset: .4em; }
 .site-footer p { max-width: 70ch; margin: 0; color: var(--on-wheel-soft); font-size: var(--small); }
+.site-footer p strong { color: var(--on-wheel); }
 .admin-shell .site-footer { grid-column: 1 / -1; padding: 1.1rem 1rem; }
 
 .on-wheel { background: var(--wheel); color: var(--on-wheel); --primary: var(--rim); --primary-foreground: var(--on-rim); }

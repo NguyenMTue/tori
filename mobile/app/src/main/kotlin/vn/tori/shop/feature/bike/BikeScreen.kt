@@ -1,0 +1,309 @@
+package vn.tori.shop.feature.bike
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import vn.tori.shop.R
+import vn.tori.shop.data.Nearby
+import vn.tori.shop.data.Photo
+import vn.tori.shop.data.Question
+import vn.tori.shop.data.allSpecs
+import vn.tori.shop.data.api.BikeDetail
+import vn.tori.shop.data.api.Load
+import vn.tori.shop.data.api.Variant
+import vn.tori.shop.data.api.data
+import vn.tori.shop.data.isConverted
+import vn.tori.shop.data.isRealSize
+import vn.tori.shop.data.mainParts
+import vn.tori.shop.data.pairedVariant
+import vn.tori.shop.data.photos
+import vn.tori.shop.data.questionName
+import vn.tori.shop.data.questions
+import vn.tori.shop.data.sizeName
+import vn.tori.shop.ui.common.BackButton
+import vn.tori.shop.ui.common.Centred
+import vn.tori.shop.ui.common.Choice
+import vn.tori.shop.ui.common.ErrorWithRetry
+import vn.tori.shop.ui.common.Loading
+import vn.tori.shop.ui.common.RateCredit
+import vn.tori.shop.ui.common.ShopImage
+import vn.tori.shop.ui.common.isVietnamese
+import vn.tori.shop.ui.common.pageBar
+import vn.tori.shop.ui.common.priceText
+import vn.tori.shop.ui.theme.OnWheel
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+/** The order of the web page: photo, name, colour, size, price, stock, buying, pickup and delivery, specifications. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun BikeScreen(
+    state: BikeState,
+    onBack: () -> Unit,
+    onRetry: () -> Unit,
+    onChoose: (key: String, value: String) -> Unit,
+    onRetryNearby: () -> Unit,
+    onOpen3d: (model: String) -> Unit,
+    onBuy: () -> Unit,
+) {
+    Scaffold(topBar = { TopAppBar(title = {}, navigationIcon = { BackButton(onBack) }, colors = pageBar()) }) { padding ->
+        when (val load = state.bike) {
+            Load.Loading -> Centred(Modifier.padding(padding)) { Loading() }
+            is Load.Failed -> ErrorWithRetry(load.error, onRetry, Modifier.padding(padding))
+            is Load.Ready -> Column(
+                Modifier.padding(top = padding.calculateTopPadding()).verticalScroll(rememberScrollState()),
+            ) {
+                val bike = load.data
+                Head(bike, state, onChoose, onOpen3d)
+                Wheel(bike, state, onChoose, onRetryNearby, onBuy)
+                Facts(bike)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Head(bike: BikeDetail, state: BikeState, onChoose: (String, String) -> Unit, onOpen3d: (String) -> Unit) {
+    val vi = isVietnamese()
+    val variant = state.variant
+    val photos = photos(bike, variant)
+    Photos(photos, bike.name)
+    Padded {
+        val model = variant?.media?.glbPath
+        if (model != null) OutlinedButton({ onOpen3d(model) }) { Text(stringResource(R.string.bike_view_3d)) }
+        Column {
+            Soft(if (bike.demo) "${bike.categoryName} · ${stringResource(R.string.demo)}" else bike.categoryName)
+            Text(bike.name, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineMedium)
+        }
+        questions(bike.variants).filter { it.key != "size" }.forEach { question ->
+            Ask(question, variant?.options?.get(question.key)) { value, chosen ->
+                // Another colour may exist in other sizes only; the page then changes the size and says so.
+                val exists = question.key == "finish" || variant != null && pairedVariant(bike.variants, variant, question.key, value) != null
+                val label = if (exists) value else stringResource(R.string.not_made, value)
+                Choice(label, chosen, { onChoose(question.key, value) }, enabled = exists)
+            }
+        }
+        val finish = variant?.options?.get("finish")
+        val shown = photos.firstOrNull()?.colour
+        if (finish != null && shown != null && finish != shown) Soft(stringResource(R.string.photo_other_colour, shown, finish))
+    }
+}
+
+@Composable
+private fun Photos(photos: List<Photo>, name: String) {
+    if (photos.isEmpty()) {
+        Box(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant).padding(48.dp), Alignment.Center) {
+            Text(stringResource(R.string.photo_none), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        return
+    }
+    val pager = rememberPagerState { photos.size }
+    // Another colour puts its own photo first.
+    LaunchedEffect(photos) { pager.scrollToPage(0) }
+    // The makers' photos have a white ground, in the dark theme too.
+    HorizontalPager(pager, Modifier.fillMaxWidth().aspectRatio(4f / 3f).background(Color.White)) { page ->
+        photos.getOrNull(page)?.let {
+            ShopImage(it.url, stringResource(R.string.photo_of, page + 1, photos.size, it.alt ?: name), Modifier.fillMaxSize())
+        }
+    }
+    if (photos.size > 1) {
+        Soft("${pager.currentPage + 1} / ${photos.size}", Modifier.padding(start = 24.dp, top = 8.dp))
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Ask(question: Question, chosen: String?, option: @Composable (value: String, chosen: Boolean) -> Unit) {
+    val vi = isVietnamese()
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        val value = chosen?.let { if (question.key == "size") sizeName(it, vi) else it }
+        Text(
+            questionName(question, vi) + if (value == null) "" else ": $value",
+            Modifier.semantics { heading() },
+            style = MaterialTheme.typography.titleSmall,
+        )
+        if (question.values.size > 1) {
+            FlowRow(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                question.values.forEach { option(it, it == chosen) }
+            }
+        }
+    }
+}
+
+/** The dark wheel of the web page: size, price, stock, buying, pickup and delivery. */
+@Composable
+private fun Wheel(bike: BikeDetail, state: BikeState, onChoose: (String, String) -> Unit, onRetryNearby: () -> Unit, onBuy: () -> Unit) {
+    val vi = isVietnamese()
+    val variant = state.variant
+    OnWheel {
+        Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large) {
+            Padded {
+                if (variant == null) {
+                    Text(stringResource(R.string.variants_none))
+                    return@Padded
+                }
+                questions(bike.variants).find { it.key == "size" }?.let { Sizes(bike, it, variant, state.moved, onChoose) }
+                Text(
+                    priceText(variant.priceVnd, variant.priceUsdMinor, isConverted(bike)),
+                    Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    style = MaterialTheme.typography.headlineSmall,
+                )
+                RateCredit(bike.usdRate)
+                Column {
+                    Text(if (variant.available > 0) stringResource(R.string.stock_bikes, variant.available) else stringResource(R.string.out_of_stock))
+                    when (val nearby = state.nearby) {
+                        Load.Loading -> Soft(stringResource(R.string.nearby_loading))
+                        is Load.Failed -> {
+                            Soft(stringResource(R.string.nearby_failed))
+                            TextButton(onRetryNearby) { Text(stringResource(R.string.retry)) }
+                        }
+                        is Load.Ready -> nearby.data.stores.forEach { (store, count) ->
+                            if (count != null) {
+                                val stock = if (count > 0) stringResource(R.string.store_has, count) else stringResource(R.string.store_none)
+                                Soft("${store.name(vi)}: $stock")
+                            }
+                        }
+                    }
+                }
+                if (variant.purchasable) {
+                    Button(onBuy, Modifier.fillMaxWidth()) { Text(stringResource(R.string.buy_on_web)) }
+                    Soft(stringResource(R.string.buy_on_web_note))
+                    state.nearby.data?.let { Promises(it) }
+                    Promise(R.string.returns, stringResource(R.string.returns_text))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Sizes(bike: BikeDetail, sizes: Question, variant: Variant, moved: Moved?, onChoose: (String, String) -> Unit) {
+    val vi = isVietnamese()
+    if (sizes.values.size == 1 && !isRealSize(sizes.values[0])) {
+        Text(stringResource(R.string.one_size))
+        return
+    }
+    Ask(sizes, variant.options["size"]) { value, chosen ->
+        val pair = pairedVariant(bike.variants, variant, "size", value)
+        val name = sizeName(value, vi)
+        val label = when {
+            pair == null -> stringResource(R.string.not_made, name)
+            pair.available < 1 -> stringResource(R.string.size_out, name)
+            else -> name
+        }
+        Choice(label, chosen, { onChoose("size", value) }, enabled = pair != null)
+    }
+    moved?.let {
+        val lost = sizeName(it.lost, vi)
+        val now = it.now?.let { size -> sizeName(size, vi) }
+        Text(
+            stringResource(R.string.moved, sizeName(it.picked, vi), lost) + if (now == null) "" else " " + stringResource(R.string.moved_to, now),
+            Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        )
+    }
+}
+
+@Composable
+private fun Promises(nearby: Nearby) {
+    val vi = isVietnamese()
+    val soonest = nearby.soonest
+    Promise(
+        R.string.pickup,
+        if (soonest == null) stringResource(R.string.pickup_none) else stringResource(R.string.pickup_from, shopTime(soonest.slot!!, vi), soonest.store.name(vi)),
+    )
+    Promise(R.string.delivery, nearby.leadDays?.let { pluralStringResource(R.plurals.delivery_from, it, it) } ?: stringResource(R.string.delivery_none))
+}
+
+@Composable
+private fun Promise(title: Int, text: String) = Column(Modifier.semantics(mergeDescendants = true) {}) {
+    Text(stringResource(title), style = MaterialTheme.typography.titleSmall)
+    Soft(text)
+}
+
+/** What the maker says: the usual parts first, every raw line on request. */
+@Composable
+private fun Facts(bike: BikeDetail) {
+    val vi = isVietnamese()
+    val main = mainParts(bike.specs, vi)
+    val all = allSpecs(bike.specs, vi)
+    var everything by rememberSaveable { mutableStateOf(false) }
+    Padded(Modifier.navigationBarsPadding()) {
+        if (bike.description.isBlank() && all.isEmpty()) return@Padded
+        Text(stringResource(R.string.facts), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+        if (bike.description.isNotBlank()) Text(bike.description)
+        Specs(if (everything) all else main)
+        if (all.size > main.size) {
+            TextButton({ everything = !everything }, Modifier.heightIn(min = 48.dp)) {
+                Text(if (everything) stringResource(R.string.facts_less) else stringResource(R.string.facts_all, all.size))
+            }
+        }
+    }
+}
+
+@Composable
+private fun Specs(rows: List<Pair<String, String>>) = Column {
+    rows.forEach { (name, value) ->
+        // One under the other, so long values and large text need no second layout.
+        Column(Modifier.fillMaxWidth().padding(vertical = 8.dp).semantics(mergeDescendants = true) {}) {
+            Soft(name)
+            Text(value)
+        }
+        HorizontalDivider()
+    }
+}
+
+@Composable
+private fun Padded(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) =
+    Column(modifier.fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp), content = content)
+
+@Composable
+private fun Soft(text: String, modifier: Modifier = Modifier) =
+    Text(text, modifier, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+/** Always the shop's own clock, wherever the phone is. */
+private fun shopTime(time: Instant, vi: Boolean): String =
+    DateTimeFormatter.ofPattern("EEE d/M, HH:mm", if (vi) Locale.forLanguageTag("vi-VN") else Locale.UK)
+        .format(time.atZone(ZoneId.of("Asia/Ho_Chi_Minh")))

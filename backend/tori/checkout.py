@@ -40,6 +40,7 @@ from tori.models import (
     Product,
     ProductTranslation,
     Quote,
+    RewardRule,
     Service,
     ShippingWeightBand,
     Store,
@@ -49,6 +50,7 @@ from tori.models import (
 )
 from tori.models import Session as LoginSession
 from tori.rates import charge_minor, database_time, latest_rate, local_time
+from tori.rewards import active_rule, balance, earned_points, reward_value
 from tori.workshop import (
     CartServiceView,
     FittedReturnTerms,
@@ -68,6 +70,7 @@ router = APIRouter()
 guest_cookie = "__Host-tori-guest"
 max_line_quantity = 10
 max_cart_lines = 10
+unwritten_cart = UUID(int=0)
 CashMethod = Literal["cash_pickup", "cash_delivery"]
 PaymentMethod = Literal["card", "no_charge", "cash_pickup", "cash_delivery"]
 
@@ -153,6 +156,7 @@ class QuoteRequest(CartRevision):
     pickup_slot_id: int | None = Field(default=None, gt=0, le=2_147_483_647)
     delivery_locality: str | None = Field(default=None, min_length=1, max_length=128)
     delivery_address: str | None = Field(default=None, min_length=1, max_length=500)
+    reward_points: int = Field(default=0, strict=True, ge=0, le=2_147_483_647)
 
     discount_codes: list[Annotated[str, Field(max_length=80)]] = Field(
         default_factory=list, max_length=3
@@ -228,6 +232,11 @@ class CheckoutOffer(BaseModel):
     discount_policy_revision: int | None = None
     discount_minor: int = 0
     discounts: list[AppliedCode] = Field(default_factory=list)
+    reward_rule_version: int | None = None
+    reward_points: int = 0
+    reward_vnd: int = 0
+    reward_minor: int = 0
+    reward_earn_points: int = 0
     transfer_days: tuple[int, int] | None
     allocations: list[Allocation]
     total_minor: int
@@ -296,6 +305,17 @@ def lock_guest(request: Request, db: Database) -> GuestSession | None:
     )
 
 
+def set_guest_cookie(response: Response, token: str, lifetime: timedelta) -> None:
+    response.set_cookie(
+        guest_cookie,
+        token,
+        max_age=int(lifetime.total_seconds()),
+        secure=True,
+        httponly=True,
+        samesite="lax",
+    )
+
+
 def issue_guest(
     response: Response, db: Database, *, request: Request | None = None
 ) -> GuestSession:
@@ -306,14 +326,7 @@ def issue_guest(
     )
     db.add(guest)
     db.flush()
-    response.set_cookie(
-        guest_cookie,
-        guest_token,
-        max_age=int(session_lifetime.total_seconds()),
-        secure=True,
-        httponly=True,
-        samesite="lax",
-    )
+    set_guest_cookie(response, guest_token, session_lifetime)
     if request is not None:
         request.cookies[guest_cookie] = guest_token
     return guest
@@ -325,6 +338,7 @@ def active_checkout(
     db: Database,
     *,
     create: bool = True,
+    start: bool = True,
     pay_checkout_id: UUID | None = None,
 ) -> Checkout:
     response.headers["Cache-Control"] = "no-store"
@@ -334,7 +348,7 @@ def active_checkout(
     guest = lock_guest(request, db)
 
     if user is None and guest is None:
-        if not create:
+        if not create or not start:
             raise HTTPException(404, detail={"code": "checkout_not_found"})
         guest = issue_guest(response, db)
 
@@ -408,7 +422,7 @@ def active_checkout(
     if checkout is not None:
         return checkout
 
-    if not create:
+    if not create or not start:
         raise HTTPException(404, detail={"code": "checkout_not_found"})
     db.flush()
     checkout = Checkout(
@@ -437,7 +451,8 @@ def locked_edit_cart(
     db: Database, request: Request, response: Response, expected: CartVersion
 ) -> Cart:
     cart = locked_cart(db, active_checkout(request, response, db))
-    if cart.checkout_id != expected.checkout_id:
+    # Whoever edits the unwritten cart gets a new one, which also starts at revision 1.
+    if expected.checkout_id not in (cart.checkout_id, unwritten_cart):
         raise conflict("cart_changed", revision=cart.revision)
     check_revision(cart, expected.revision)
     return cart
@@ -562,7 +577,13 @@ def goods_view(
 @router.get("/cart")
 def get_cart(request: Request, response: Response, db: Database) -> CartView:
     with db.begin():
-        checkout = active_checkout(request, response, db)
+        try:
+            checkout = active_checkout(request, response, db, start=False)
+        except HTTPException as error:
+            if error.status_code != 404:
+                raise
+            # Most visitors only look: their cart is written with its first item.
+            return cart_view(db, Cart(checkout_id=unwritten_cart, revision=1))
         return cart_view(db, locked_cart(db, checkout))
 
 
@@ -772,6 +793,12 @@ def project_checkout(
     )
     if services and not fits(db, load_days(db, keys), services, now):
         raise conflict("workshop_unavailable", revision=cart.revision)
+    rule = active_rule(db) if checkout.user_id is not None else None
+    if data.reward_points and (
+        checkout.user_id is None
+        or data.reward_points > balance(db, checkout.user_id, now)
+    ):
+        raise conflict("reward_balance_changed", revision=cart.revision)
     offer = quote_view(
         data,
         snapshot,
@@ -781,6 +808,7 @@ def project_checkout(
         load_discounts(db, data.discount_codes),
         now,
         services,
+        rule,
     )
     slot = None
     earliest = None
@@ -1023,6 +1051,7 @@ def quote_view(
     discounts: DiscountTerms,
     now: datetime,
     services: list[ServiceOffer],
+    reward_rule: RewardRule | None = None,
 ) -> CheckoutOffer:
     if not cart.lines and not services:
         raise conflict("cart_empty", revision=cart.revision)
@@ -1196,13 +1225,32 @@ def quote_view(
         raise conflict("transfer_slot_unavailable", revision=cart.revision)
     gross_minor = sum(item.quantity * item.unit_minor for item in allocations)
     saving, applied = discount_total(discounts, now, gross_vnd, gross_minor, rate)
+    reward_earn = reward_vnd = reward_minor = 0
+    if data.reward_points:
+        if data.discount_codes:
+            raise conflict("reward_with_discount_code", revision=cart.revision)
+        reward_vnd = reward_value(reward_rule, data.reward_points, gross_vnd)
+        reward_minor = charge_minor(reward_vnd, rate)
+        if not reward_minor:
+            raise conflict("reward_below_minimum", revision=cart.revision)
+    if reward_rule is not None and reward_rule.earn_vnd is not None:
+        reward_earn = earned_points(
+            reward_rule.earn_vnd, gross_minor - saving - reward_minor, rate
+        )
     shares = allocate_discount(
-        [(item.unit_minor, item.quantity) for item in allocations], saving
+        [(item.unit_minor, item.quantity) for item in allocations],
+        saving + reward_minor,
     )
     for allocation, (base, extra) in zip(allocations, shares, strict=True):
         allocation.unit_discount_minor = base
         allocation.extra_discount_units = extra
-    total = gross_minor - saving + fee_minor + sum(row.net_minor for row in services)
+    total = (
+        gross_minor
+        - saving
+        - reward_minor
+        + fee_minor
+        + sum(row.net_minor for row in services)
+    )
     currency: Literal["VND", "USD"] = (
         "USD" if data.locale == "en" and data.payment_method is None else "VND"
     )
@@ -1251,6 +1299,13 @@ def quote_view(
         discount_policy_revision=discounts.policy.revision,
         discount_minor=saving,
         discounts=applied,
+        reward_rule_version=reward_rule.version
+        if reward_rule is not None and reward_rule.earn_vnd is not None
+        else None,
+        reward_points=data.reward_points,
+        reward_minor=reward_minor,
+        reward_vnd=reward_vnd,
+        reward_earn_points=reward_earn,
         total_minor=total,
         payment_method=data.payment_method,
         services=services,

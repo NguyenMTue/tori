@@ -7,19 +7,26 @@ from datetime import UTC, date, datetime, timedelta, tzinfo
 from threading import Barrier, BrokenBarrierError, Event
 from time import sleep
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx2
 import pytest
 import test_checkout
 from fake_claude import Block, Server, events_of
 from fastapi.testclient import TestClient
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, select, text, update
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 from starlette.types import Message
 from test_assistant import login
-from test_checkout import headers, origin, pay_request, pickup_slot, staff_login
+from test_checkout import (
+    headers,
+    origin,
+    pay_request,
+    pickup_slot,
+    staff_login,
+    start_guest,
+)
 
 from tori import assistant_ai, assistant_budget, assistant_memory, auth
 from tori.assistant_budget import Reservation
@@ -33,10 +40,14 @@ from tori.models import (
     AssistantExchange,
     AssistantSetting,
     AssistantTurn,
+    Cart,
+    CartLine,
+    Checkout,
     GuestSession,
     LoginLimit,
     Product,
     ProductTranslation,
+    Variant,
 )
 from tori.rates import database_time, local_time
 
@@ -139,6 +150,7 @@ def test_price_guard_replaces_only_unverified_sentence(
         "Đây là mẫu xe.",
         "Hãy xem giá đã xác minh trên thẻ sản phẩm hoặc hỏi nhân viên.",
         "Giá đúng là 6.500.125đ.",
+        assistant_ai.NOTES["stock"][0],
     ]
 
 
@@ -173,7 +185,8 @@ def test_visitor_budget_passes_only_as_a_limit(
         Server([[("get_products", {"product_ids": [sku]})], [sentence]]),
     )
     texts = of(ask(client, "Có xe nào dưới 5tr không?"), "text")
-    assert texts == [sentence if passes else CHECK_CARD]
+    note = assistant_ai.NOTES["offer"][0] if "Giảm giá" in sentence else CHECK_CARD
+    assert texts == [sentence if passes else note]
 
 
 def test_budget_range_must_hold_a_real_price(
@@ -334,6 +347,14 @@ def test_proposal_requires_explicit_confirm(
         ("Không lấy màu đỏ, lấy màu đen", True, None),
         ("Cho 2 cái vào giỏ", True, None),
         ("them xe nay vao gio", True, None),
+        ("Lấy cho mình 1 cái màu đen", True, None),
+        ("Đặt giúp mình size M", True, None),
+        ("Order TORI-ESCAPE-2 please", True, None),
+        ("Mình muốn mua xe đi làm, tư vấn giúp", True, "visitor_did_not_ask_to_add"),
+        ("Cho mình thêm thông tin", True, "visitor_did_not_ask_to_add"),
+        ("Cho mình thêm thông tin về size M", True, "visitor_did_not_ask_to_add"),
+        ("Mình muốn đặt lịch sửa xe", True, "visitor_did_not_ask_to_add"),
+        ("Where is my order?", True, "visitor_did_not_ask_to_add"),
     ],
 )
 def test_proposal_needs_a_lookup_and_a_request(
@@ -998,7 +1019,7 @@ def test_disconnect_cancels_model_and_counts_turn(
     shop: Data, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     client, _, _ = shop
-    assert client.get("/api/cart").is_success
+    start_guest(client)
     token = client.cookies.get(guest_cookie)
     assert token is not None
     before = spend()
@@ -1063,3 +1084,98 @@ def test_disconnect_cancels_model_and_counts_turn(
     with Session(database_engine()) as db:
         newest = db.scalars(select(AssistantTurn).order_by(AssistantTurn.at.desc()))
         assert next(iter(newest)).mode == "stopped"
+
+
+def test_each_kind_of_correction_gets_one_note_and_is_counted(
+    shop: Data, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, sku, _ = shop
+    answer = "Xe đang khuyến mãi 10%. Xe giá 9.000.000 ₫. Hôm nay giảm giá. Xe đẹp."
+    use_server(
+        monkeypatch, Server([[("get_products", {"product_ids": [sku]})], [answer]])
+    )
+    with TestClient(app, base_url=origin) as admin:
+        staff_login(admin, None)
+        before = admin.get("/api/admin/assistant/turns").json()["corrected"]
+    events = ask(client, "Xe này có khuyến mãi không?")
+    shown = " ".join(of(events, "text"))
+    offer, price = assistant_ai.NOTES["offer"][0], assistant_ai.NOTES["price"][0]
+    assert shown.split() == f"{offer} {price} Xe đẹp.".split()
+    turn_id = of(events, "done")[0]["turn_id"]
+    with TestClient(app, base_url=origin) as admin:
+        staff_login(admin, None)
+        report = admin.get("/api/admin/assistant/turns")
+    (turn,) = [turn for turn in report.json()["turns"] if turn["id"] == turn_id]
+    assert turn["corrections"] == ["offer", "price", "offer"]
+    assert report.json()["corrected"] == before + 1
+    assert "10%" not in report.text
+
+
+def test_the_first_turn_of_a_day_prunes_old_rows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with Session(database_engine()) as db, db.begin():
+        db.execute(delete(AssistantDailySpend))
+        now = database_time(db)
+        today = now.astimezone(local_time).date()
+        day = timedelta(days=1)
+        old, kept = uuid4(), uuid4()
+        db.add_all(
+            [
+                AssistantDailyTurn(day=today - day, principal=old, turns=3),
+                AssistantDailyTurn(day=today, principal=kept, turns=3),
+            ]
+        )
+        for name, age in ((old, 91), (kept, 89)):
+            db.add(
+                AssistantTurn(
+                    id=name,
+                    at=now - age * day,
+                    mode="model",
+                    tools=[],
+                    stops=[],
+                    milliseconds=1,
+                    nanodollars=0,
+                )
+            )
+        guests = {
+            name: GuestSession(
+                token_hash=token_hash(str(uuid4())), expires_at=now + left
+            )
+            for name, left in (
+                ("expired!", -day),
+                ("current!", day),
+                ("has-cart", -day),
+            )
+        }
+        db.add_all(guests.values())
+        db.flush()
+        checkout = Checkout(guest_id=guests["has-cart"].id)
+        db.add(checkout)
+        db.flush()
+        db.add(Cart(checkout_id=checkout.id))
+        db.flush()
+        variant = db.scalars(select(Variant.id).limit(1)).one()
+        db.add(CartLine(checkout_id=checkout.id, variant_id=variant, quantity=1))
+        ids = {name: guest.id for name, guest in guests.items()}
+
+    def left() -> tuple[set[UUID], set[UUID], set[str]]:
+        with Session(database_engine()) as db:
+            return (
+                set(db.scalars(select(AssistantDailyTurn.principal))) & {old, kept},
+                set(db.scalars(select(AssistantTurn.id))) & {old, kept},
+                {name for name, key in ids.items() if db.get(GuestSession, key)},
+            )
+
+    with monkeypatch.context() as broken:
+
+        def fail(db: Session, _: object) -> None:
+            db.execute(text("SELECT 1 / 0"))
+
+        broken.setattr(assistant_budget, "prune", fail)
+        assert not isinstance(assistant_budget.reserve(uuid4(), 0), str)
+    assert left()[1] == {old, kept}
+    with Session(database_engine()) as db, db.begin():
+        db.execute(delete(AssistantDailySpend))
+    assert not isinstance(assistant_budget.reserve(uuid4(), 0), str)
+    assert left() == ({kept}, {kept}, {"current!", "has-cart"})

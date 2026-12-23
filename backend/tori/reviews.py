@@ -5,6 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import Select, exists, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 
+from tori.admin_audit import audit_change
 from tori.auth import require_origin
 from tori.checkout import lock_login_user
 from tori.db import Database
@@ -185,6 +186,7 @@ def moderate(
             raise HTTPException(404, "Review not found")
         if review.hidden != data.hidden:
             review.hidden = data.hidden
+            audit_change(db, actor.id, "review.moderate", subject_id=review_id)
             db.add(
                 ReviewChange(
                     review_id=review_id,

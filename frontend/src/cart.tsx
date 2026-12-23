@@ -108,6 +108,31 @@ export function useCart() {
   return state;
 }
 
+const lineName = (line: CartLine, locale: Locale) => (locale === "vi" ? line.name_vi : line.name_en) ?? line.sku;
+const inStock = (line: CartLine) => line.stock.reduce((total, store) => total + store.available, 0);
+
+/** One sentence for each line that cannot be bought as it is now. */
+export function cartProblems(cart: Cart, locale: Locale) {
+  const vi = locale === "vi";
+  return cart.lines.flatMap((line) => {
+    const name = lineName(line, locale);
+    const available = inStock(line);
+    if (available === 0) return vi ? `${name} đã hết hàng.` : `${name} is sold out.`;
+    if (available < line.quantity) return vi ? `${name} chỉ còn ${available}, trong giỏ có ${line.quantity}.` : `Only ${available} of ${name} left; your cart has ${line.quantity}.`;
+    if (line.unit_vnd === null) return vi ? `${name} chưa có giá xác minh.` : `${name} has no verified price.`;
+    return [];
+  });
+}
+
+/** Said wherever an item without a usable weight is shown, before the customer picks a delivery method. */
+export function PickupOnly({ locale, names }: { locale: Locale; names?: string[] }) {
+  const vi = locale === "vi";
+  return <p><strong>{vi ? "Chỉ nhận tại cửa hàng" : "Store pickup only"}{names && `: ${names.join(", ")}`}.</strong>{" "}
+    {vi ? "Chưa có cân nặng chính thức để tính phí giao hàng." : "There is no official weight to work out a delivery fee."}</p>;
+}
+
+export const pickupOnlyNames = (cart: Cart, locale: Locale) => cart.lines.filter((line) => line.weight_grams === null).map((line) => lineName(line, locale));
+
 export function AddToCart({ sku, locale, loose = false }: { sku: string; locale: Locale; loose?: boolean }) {
   const { busy, run, notice } = useCart();
   const [result, setResult] = useState<"added" | "failed">();
@@ -140,7 +165,6 @@ function useCards(locale: Locale) {
 }
 
 const linePhoto = ({ product_slug: slug, options }: CartLine) => slug ? finishCutout(slug, options.finish === "standard" ? undefined : options.finish) ?? slug : "";
-const lineName = (line: CartLine, locale: Locale) => (locale === "vi" ? line.name_vi : line.name_en) ?? line.sku;
 
 function CartContents({ locale, currency, cards, onNavigate }: Display & { cards?: Map<string, ProductCard>; onNavigate?: () => void }) {
   const { cart, busy, notice, run, refresh } = useCart();
@@ -155,7 +179,7 @@ function CartContents({ locale, currency, cards, onNavigate }: Display & { cards
       {cart.lines.map((line) => {
         const name = lineName(line, locale);
         const path = line.product_slug ? `/${line.includes_bike ? "bikes" : "gear"}/${encodeURIComponent(line.product_slug)}` : null;
-        const available = line.stock.reduce((total, store) => total + store.available, 0);
+        const available = inStock(line);
         const setQuantity = (quantity: number) => void run(() => changeCartLine(cart.checkout_id, cart.revision, line.sku, quantity));
         const card = cards?.get(line.product_slug ?? "");
         const price = (count: number) => priceText(line.unit_vnd && line.unit_vnd * count, line.unit_usd_minor && line.unit_usd_minor * count, card?.price_converted, { locale, currency });
@@ -168,6 +192,7 @@ function CartContents({ locale, currency, cards, onNavigate }: Display & { cards
             <p>{optionText(line.options, locale)}</p>
             {shown && line.options.finish && line.options.finish !== "standard" && shown !== line.options.finish && <p>{vi ? `Ảnh màu ${shown}.` : `Photo shows ${shown}.`}</p>}
             <p data-short={available < line.quantity || undefined}>{available < line.quantity ? text.noStock : text.stock(available)}</p>
+            {line.weight_grams === null && <PickupOnly locale={locale} />}
             {!unknown && line.quantity > 1 && <p>{price(1)} {text.perUnit}</p>}
           </div>
           <div className="cart-deal">
@@ -225,6 +250,7 @@ export function CartPage({ locale, currency }: Display) {
   const vi = locale === "vi";
   useEffect(() => { void refresh(); }, [refresh]);
   const lines = cart?.lines ?? [];
+  const problems = cart ? cartProblems(cart, locale) : [];
   const known = lines.filter((line) => (currency === "VND" ? line.unit_vnd : line.unit_usd_minor) != null);
   const sum = (unit: "unit_vnd" | "unit_usd_minor") => known.reduce((total, line) => total + (line[unit] ?? 0) * line.quantity, 0);
   const subtotal = known.length ? priceText(sum("unit_vnd"), sum("unit_usd_minor"), known.some(({ product_slug }) => cards?.get(product_slug ?? "")?.price_converted), { locale, currency })
@@ -244,14 +270,15 @@ export function CartPage({ locale, currency }: Display) {
         <dl>
           {!!lines.length && <><dt className="cart-subtotal">{vi ? "Tạm tính" : "Subtotal"}</dt><dd className="cart-subtotal">{subtotal}</dd></>}
           {!!lines.length && <><dt>{vi ? "Nhận tại cửa hàng" : "Store pickup"}</dt><dd>{vi ? "Không mất phí" : "Free"}</dd></>}
-          {!!lines.length && <><dt>{vi ? "Giao tận nơi" : "Delivery"}</dt><dd>{vi ? "Chưa tính, tùy khu vực bạn chọn ở bước sau" : "Not included; depends on the area you choose next"}</dd></>}
+          {!!lines.length && <><dt>{vi ? "Giao tận nơi" : "Delivery"}</dt><dd>{cart && pickupOnlyNames(cart, locale).length ? (vi ? "Không có cho giỏ hàng này" : "Not available for this cart")
+            : vi ? "Chưa tính, tùy khu vực bạn chọn ở bước sau" : "Not included; depends on the area you choose next"}</dd></>}
           {!!cart.services.length && <><dt>{text.services}</dt><dd>{vi ? "Chưa tính, hiện ở bước sau" : "Not included; shown at the next step"}</dd></>}
         </dl>
         {unpriced > 0 && known.length > 0 && <p>{vi ? `Chưa gồm ${unpriced} món chưa có giá.` : `${unpriced} unpriced ${unpriced === 1 ? "item is" : "items are"} not included.`}</p>}
-        <div className="cart-checkout">
+        {problems.length ? <p role="status">{problems.join(" ")} {vi ? "Hãy giảm số lượng hoặc xóa món đó để thanh toán." : "Reduce the quantity or remove the item to check out."}</p> : <div className="cart-checkout">
           {!!lines.length && <strong aria-hidden="true">{subtotal}</strong>}
           <Link className="button inverse" to="/checkout">{vi ? "Tiếp tục thanh toán" : "Continue to checkout"}</Link>
-        </div>
+        </div>}
         <small>{vi ? "Tổng cuối cùng hiện ra trước khi bạn trả tiền." : "You see the final total before you pay."}</small>
       </section>}
     </div>

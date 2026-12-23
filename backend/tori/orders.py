@@ -15,7 +15,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from tori.auth import rate_limit, require_origin
-from tori.catalogue import variant_media_id
+from tori.catalogue import photo_url, variant_media_id
 from tori.checkout import (
     CartRevision,
     CartView,
@@ -61,9 +61,11 @@ from tori.models import (
     Payment,
     PickupSlot,
     Product,
+    ProductPhoto,
     ProductTranslation,
     Quote,
     Refund,
+    RewardRule,
     Shipment,
     StockMovement,
     Transfer,
@@ -71,6 +73,7 @@ from tori.models import (
     WorkshopDay,
 )
 from tori.rates import database_time, local_time
+from tori.rewards import reserve_rewards, sync_rewards
 from tori.stripe_request import session_request, stripe_ready
 from tori.workshop import (
     day_key,
@@ -346,6 +349,7 @@ def snapshot_fulfilment(
             )
             if origin != offer.pickup_store_id
         }
+    variant_ids = [item.variant_id for item in cart.lines]
     labels_and_media = {
         variant_id: (name, media_id)
         for variant_id, name, media_id in db.execute(
@@ -355,9 +359,20 @@ def snapshot_fulfilment(
                 (Variant.product_id == ProductTranslation.product_id)
                 & (ProductTranslation.locale == locale),
             )
-            .where(Variant.id.in_([item.variant_id for item in cart.lines]))
+            .where(Variant.id.in_(variant_ids))
         )
     }
+    photo_rows = db.execute(
+        select(Variant.id, ProductPhoto)
+        .join(ProductPhoto, ProductPhoto.product_id == Variant.product_id)
+        .where(Variant.id.in_(variant_ids), ProductPhoto.retired.is_(False))
+        .order_by(ProductPhoto.position, ProductPhoto.id)
+    )
+    photo_snapshots: dict[int, list[dict[str, str]]] = {}
+    for photo_variant, photo in photo_rows:
+        photo_snapshots.setdefault(photo_variant, []).append(
+            {"url": photo_url(photo.id), "alt_vi": photo.alt_vi, "alt_en": photo.alt_en}
+        )
     prices = {
         allocation.variant_id: allocation.unit_minor for allocation in offer.allocations
     }
@@ -368,6 +383,7 @@ def snapshot_fulfilment(
             sku=item.sku,
             name=labels_and_media[item.variant_id][0] or item.sku,
             media_id=labels_and_media[item.variant_id][1],
+            photos=photo_snapshots.get(item.variant_id, []),
             size=item.size,
             finish=item.finish,
             options=item.options,
@@ -512,7 +528,11 @@ def start_order(
     bind_fit(current, services, pairs)
     if not fits(db, days, services, now):
         raise conflict("workshop_unavailable", revision=cart.revision)
-    latest = quote_view(terms, current, rate, routes, bands, discounts, now, services)
+    version = offered.reward_rule_version
+    rule = db.get(RewardRule, version) if version is not None else None
+    latest = quote_view(
+        terms, current, rate, routes, bands, discounts, now, services, rule
+    )
     frozen_lots = quote.snapshot.get(
         "stock_lots", [item.lot_quantities() for item in offered.allocations]
     )
@@ -582,6 +602,9 @@ def start_order(
     )
     db.add(order)
     db.flush()
+    if version is not None:
+        assert checkout.user_id is not None
+        reserve_rewards(db, checkout.user_id, order, offered.reward_points)
     counts: Counter[tuple[int, int, str]] = Counter()
     for allocation in latest.allocations:
         assert allocation.variant_id is not None
@@ -1042,6 +1065,7 @@ def expire_cash_order(db: Session, order: Order) -> bool:
             details={"by": "system", "deadline": order.deadline.isoformat()},
         )
     )
+    sync_rewards(db, order)
     return True
 
 
@@ -1074,6 +1098,7 @@ def close_without_capture(
         if payment is not None:
             payment.state = "closed"
             payment.review_reason = None
+        sync_rewards(db, order)
 
 
 def decide_capture(
@@ -1195,6 +1220,7 @@ def decide_capture(
             order.state = "closed"
             if payment is not None:
                 payment.state = "reversal_due"
+            sync_rewards(db, order)
     outcome = "sale" if keep else "reversal"
     db.add(
         CaptureDecision(

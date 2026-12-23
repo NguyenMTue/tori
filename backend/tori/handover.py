@@ -13,6 +13,7 @@ from pydantic import (
 from sqlalchemy import Select, func, select
 from sqlalchemy.orm import Session
 
+from tori.admin_audit import audit_change
 from tori.catalogue import media_view, variant_media_id
 from tori.checkout import (
     CartItem,
@@ -334,6 +335,7 @@ def append(
         )
         db.add(event)
         db.flush()
+        audit_change(db, actor.id, "order.handover", subject_id=order.id)
         return {"id": event.id}
 
 

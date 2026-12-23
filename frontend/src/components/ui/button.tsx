@@ -40,6 +40,7 @@ function Button({ variant = "default", size = "default", render, loading, disabl
   return (
     <AstryxButton
       data-slot="button"
+      data-variant={variant}
       {...props}
       {...link}
       ref={merged}

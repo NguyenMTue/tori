@@ -5,13 +5,13 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI, Request, Response
-from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.middleware.base import RequestResponseEndpoint
 
 from tori.account import router as account_router
 from tori.admin import router as admin_router
+from tori.admin_csv import router as admin_csv_router
 from tori.aftercare import router as aftercare_router
 from tori.assistant import router as assistant_router
 from tori.assistant_ai import router as assistant_ai_router
@@ -29,15 +29,18 @@ from tori.fit_withdrawal import router as fit_withdrawal_router
 from tori.fulfilment import router as fulfilment_router
 from tori.handover import router as handover_router
 from tori.hardware_fit import router as hardware_fit_router
+from tori.journal import router as journal_router
 from tori.order_access import router as order_access_router
 from tori.orders import expire_due
 from tori.orders import router as orders_router
 from tori.payments import router as payments_router
 from tori.pricing_api import router as pricing_router
+from tori.product_photos import router as photo_router
 from tori.public_stock import router as public_stock_router
 from tori.rates import refresh_daily
 from tori.repair import router as repair_router
 from tori.reviews import router as reviews_router
+from tori.rewards import router as rewards_router
 from tori.setups import router as setups_router
 from tori.staff_desk import router as staff_desk_router
 from tori.staff_operations import router as staff_operations_router
@@ -80,6 +83,8 @@ app.include_router(auth_router, prefix="/api")
 app.include_router(account_router, prefix="/api")
 app.include_router(order_access_router, prefix="/api")
 app.include_router(admin_router, prefix="/api")
+app.include_router(photo_router, prefix="/api")
+app.include_router(admin_csv_router, prefix="/api")
 app.include_router(catalogue_router, prefix="/api")
 app.include_router(public_stock_router, prefix="/api")
 app.include_router(fit_router, prefix="/api")
@@ -104,6 +109,8 @@ app.include_router(assistant_questions_router, prefix="/api")
 app.include_router(support_router, prefix="/api")
 app.include_router(reviews_router, prefix="/api")
 app.include_router(handover_router, prefix="/api")
+app.include_router(journal_router, prefix="/api")
+app.include_router(rewards_router, prefix="/api")
 
 
 @app.middleware("http")
@@ -125,6 +132,8 @@ async def private_response(
             "/api/recommendations",
             "/api/support",
             "/api/admin/reviews/",
+            "/api/admin/journal",
+            "/api/journal",
         )
     ):
         response.headers["Cache-Control"] = "no-store"
@@ -134,25 +143,16 @@ async def private_response(
 
 @app.exception_handler(RequestValidationError)
 async def validation_error(request: Request, error: RequestValidationError) -> Response:
-    if request.url.path.startswith(
-        (
-            "/api/auth/",
-            "/api/order-access",
-            "/api/order-claims",
-            "/api/chat",
-            "/api/support",
-        )
-    ):
-        return JSONResponse(
-            status_code=422,
-            content={
-                "detail": [
-                    {key: issue[key] for key in ("type", "loc", "msg")}
-                    for issue in error.errors()
-                ]
-            },
-        )
-    return await request_validation_exception_handler(request, error)
+    # Never `input` or `ctx`: they repeat names, addresses and passwords.
+    return JSONResponse(
+        status_code=422,
+        content={
+            "detail": [
+                {key: issue[key] for key in ("type", "loc", "msg")}
+                for issue in error.errors()
+            ]
+        },
+    )
 
 
 @app.get("/api/health")

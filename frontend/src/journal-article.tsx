@@ -1,0 +1,15 @@
+import { Link, useParams } from "react-router";
+import type { Locale } from "./api";
+import { JournalBody, JournalLoad, useJournal, useJournalMetadata, type Article } from "./journal";
+
+export function JournalArticle({ locale }: { locale: Locale }) {
+  const { slug } = useParams();
+  const vi = locale === "vi";
+  const title = vi ? "Nhật ký" : "Journal";
+  const result = useJournal<Article>(`/journal/${encodeURIComponent(slug ?? "")}?locale=${locale}`);
+  useJournalMetadata(result?.data?.title ?? title, result?.data?.description ?? (vi ? "Nhật ký Tori." : "The Tori journal."));
+  return <section className="space-y-5">
+    <Link className="back-link" to="/journal">← {title}</Link>
+    {result?.data ? <JournalBody copy={result.data} cover={result.data.cover_url} /> : <JournalLoad locale={locale} error={result?.error} />}
+  </section>;
+}

@@ -15,13 +15,23 @@ from tori.catalogue import (
     Language,
     availability,
     catalogue_poster,
+    photo_query,
+    photo_url,
     product_detail,
     quantity,
     visible_variants,
 )
 from tori.fit import ChartKey, find_fit
 from tori.hardware_fit import Check, check_hardware
-from tori.models import Bike, Order, OrderClaim, Product, ProductTranslation, Variant
+from tori.models import (
+    Bike,
+    Order,
+    OrderClaim,
+    Product,
+    ProductPhoto,
+    ProductTranslation,
+    Variant,
+)
 from tori.public_stock import StoreCode, snapshot, store_codes, stores
 from tori.rates import database_time, local_time
 from tori.support import availability as staff_availability
@@ -145,8 +155,14 @@ def search(db: Session, data: Search, locale: Language) -> list[Card]:
     ):
         return []
     price = func.min(Variant.price_vnd)
+    poster = (
+        photo_query(Product.id)
+        .with_only_columns(ProductPhoto.id)
+        .limit(1)
+        .scalar_subquery()
+    )
     query = (
-        select(Product, ProductTranslation.name, price, func.sum(quantity))
+        select(Product, ProductTranslation.name, price, func.sum(quantity), poster)
         .outerjoin(Bike, Product.bike_id == Bike.id)
         .join(ProductTranslation, ProductTranslation.product_id == Product.id)
         .join(Variant, Variant.product_id == Product.id)
@@ -204,11 +220,11 @@ def search(db: Session, data: Search, locale: Language) -> list[Card]:
             kind=product.kind,
             category=product.category,
             name=name,
-            poster_path=catalogue_poster(product),
+            poster_path=photo_url(photo_id) if photo_id else catalogue_poster(product),
             from_price_vnd=amount,
             available=stock,
         )
-        for product, name, amount, stock in db.execute(query)
+        for product, name, amount, stock, photo_id in db.execute(query)
     ]
 
 
@@ -231,6 +247,20 @@ def recorded_weight(provenance: Mapping[str, JsonValue] | None) -> str | None:
     if isinstance(weight, str) and re.search(r"\d\s*kg\b", weight, re.IGNORECASE):
         return " ".join(weight.split())
     return None
+
+
+def model_weights(
+    provenance: Mapping[str, JsonValue] | None, grams: Mapping[str, int | None]
+) -> dict[str, str]:
+    """The maker's one figure for the model, by SKU: not the weight of that size."""
+    sources = (provenance or {}).get("variant_weight_sources")
+    return {
+        sku: str(source["quoted_figure"])
+        for sku, source in (sources if isinstance(sources, dict) else {}).items()
+        if isinstance(source, dict)
+        and source.get("status") == "model_figure"
+        and source.get("source_grams") == grams.get(sku)
+    }
 
 
 def details(db: Session, data: Details, locale: Language) -> ToolResult:
@@ -275,13 +305,17 @@ def details(db: Session, data: Details, locale: Language) -> ToolResult:
         product_facts = card.facts()
         if weight := recorded_weight(product.provenance):
             product_facts["recorded_weight"] = weight
+        if model := model_weights(product.provenance, variants):
+            product_facts["maker_weight_for_the_model_not_each_size"] = next(
+                iter(model.values())
+            )
         product_facts["variants"] = [
             {
                 "sku": item.sku,
                 "price_vnd": item.price_vnd,
                 "options": dict(item.options),
                 "available": item.available,
-                "weight_grams": variants.get(item.sku),
+                "weight_grams": None if item.sku in model else variants.get(item.sku),
             }
             for item in product.variants[:16]
         ]
