@@ -24,6 +24,8 @@ function Switch({ checked, onCheckedChange, "aria-label": name, "aria-labelledby
         // Astryx's input is a native checkbox; the attribute repeats its state for code that reads it.
         ref={(input) => input?.setAttribute("aria-checked", String(checked))}
         className={className}
+        // For `.hint`: focus sits on the hidden input, so the field around it shows the name.
+        data-hint={name}
         label=""
         isLabelHidden
         aria-labelledby={name ? id : namedBy}

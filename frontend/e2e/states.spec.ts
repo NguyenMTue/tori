@@ -322,7 +322,8 @@ test("the store choice is a set of tabs that the arrow keys move through", async
 test("an icon button shows its name to a keyboard user", async ({ page }) => {
   await page.goto("/stores");
   const theme = page.getByRole("switch", { name: "Giao diện tối" });
-  const name = () => theme.evaluate((node) => getComputedStyle(node, "::after").content);
+  // Astryx keeps the switch input itself invisible; the field around it shows the name.
+  const name = () => theme.evaluate((node) => getComputedStyle(node.closest(".hint")!, "::after").content);
   expect(await name()).not.toContain("Giao diện tối");
   await page.keyboard.press("Tab");
   await theme.focus();
