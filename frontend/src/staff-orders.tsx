@@ -2,10 +2,11 @@ import { useState } from "react";
 import { Link, useParams } from "react-router";
 import { Button } from "./components/ui/button";
 import type { Locale } from "./api";
-import { request, useAdminData } from "./staff-request";
+import { request, RequestError, useAdminData } from "./staff-request";
 import { actions } from "./handover";
 import { NativeSelect, NativeSelectOption } from "./components/ui/native-select";
 import { Input } from "./components/ui/input";
+import { optionText } from "./variant-choices";
 import { Label } from "./components/ui/label";
 import type { Store } from "./use-stores";
 
@@ -18,7 +19,7 @@ type Order = Summary & {
   units: { last_event_id: number; owned_bike: OwnedBike | null; id: string; name: string; sku: string; size: string | null; finish: string | null; disposition: string }[];
   pickup: { store_id: number; starts_at: string; state: string } | null;
   cash?: { state: string } | null;
-  returns: { id: string; unit_id: string; status: string; reason: string; condition: string | null; verified_issue: string | null; inspection_reason: string | null }[];
+  returns: { id: string; unit_id: string; status: string; reason: string; condition: string | null; verified_issue: string | null; inspection_reason: string | null; photos?: string[]; exchange?: { sku: string; options: Record<string, string>; reserved: boolean; expires_at: string | null } | null; exchange_lot?: string | null }[];
 };
 
 const states: Record<string, string> = {
@@ -27,7 +28,7 @@ const states: Record<string, string> = {
   allocated: "Đã phân bổ", in_transit: "Đang chuyển", arrived: "Đã đến",
   active: "Đang xử lý", awaiting_receipt: "Chờ nhận", quarantined: "Đã cách ly", restored: "Đã nhập lại kho",
   held: "Đã giữ chỗ", booked: "Đã đặt lịch", collected: "Đã nhận hàng", released: "Đã hủy giữ chỗ",
-  requested: "Đã yêu cầu", approved: "Đã duyệt", rejected: "Đã từ chối", received: "Đã tiếp nhận", completed: "Đã hoàn tất",
+  requested: "Đã yêu cầu", approved: "Đã duyệt", rejected: "Đã từ chối", received: "Đã tiếp nhận", completed: "Đã hoàn tất", withdrawn: "Khách đã rút", exchanged: "Đã đổi",
   saleable: "Có thể bán", damaged: "Hư hỏng", unused: "Chưa sử dụng", faulty: "Có lỗi", wrong: "Sai sản phẩm",
   wrong_fit: "Không vừa", ineligible: "Không đủ điều kiện",
 };
@@ -44,6 +45,12 @@ const reviewReasons: Record<string, { vi: string; en: string }> = {
   unknown_refund: { vi: "Stripe có khoản hoàn tiền không do Tori tạo", en: "Stripe shows a refund Tori did not create" },
   exceeds_capture: { vi: "Tiền hoàn vượt quá số đã thu", en: "The refund exceeds the captured amount" },
   capture_mismatch: { vi: "Số tiền đã thu không khớp với Stripe", en: "The captured amount does not match Stripe" },
+};
+
+const exchangeProblems: Record<string, { vi: string; en: string }> = {
+  exchange_out_of_stock: { vi: "Món mới đã hết ở cửa hàng này. Có thể duyệt như trả hàng.", en: "The new item is out of stock at this store. You can approve it as a return." },
+  exchange_price_differs: { vi: "Món mới nay đã khác giá. Có thể duyệt như trả hàng.", en: "The new item now has a different price. You can approve it as a return." },
+  exchange_unavailable: { vi: "Món mới không còn bán. Có thể duyệt như trả hàng.", en: "The new item is no longer sold. You can approve it as a return." },
 };
 
 function reviewText(reasons: string[], locale: Locale) {
@@ -106,8 +113,8 @@ export function StaffOrder({ locale, role }: { locale: Locale; role: string }) {
       });
       setNotice(vi ? "Đã lưu thay đổi." : "Change saved.");
       setData(await request<Order>(path));
-    } catch {
-      setNotice(vi ? "Không thể xác nhận thay đổi. Hãy tải lại đơn." : "Could not confirm the change. Reload the order.");
+    } catch (error) {
+      setNotice((error instanceof RequestError && error.code && exchangeProblems[error.code]?.[locale]) || (vi ? "Không thể xác nhận thay đổi. Hãy tải lại đơn." : "Could not confirm the change. Reload the order."));
     } finally {
       setBusy(false);
     }
@@ -148,10 +155,16 @@ export function StaffOrder({ locale, role }: { locale: Locale; role: string }) {
         {data.pickup.state === "booked" && data.cash?.state !== "cash_due" && <Button disabled={busy} onClick={() => void act("/collect")}>{vi ? "Xác nhận đã nhận hàng" : "Mark collected"}</Button>}
       </section>}
       {data.returns.map((claim) => <section key={claim.id} className="admin-panel">
-        <h2>{vi ? "Trả hàng" : "Return"} · {data.units.find((unit) => unit.id === claim.unit_id)?.name}</h2>
+        <h2>{claim.exchange ? vi ? "Đổi hàng" : "Exchange" : vi ? "Trả hàng" : "Return"} · {data.units.filter((unit) => unit.id === claim.unit_id).map((unit) => `${unit.name} · ${unit.sku}`)}</h2>
         <p>{statusLabel(claim.status, locale)} · {claim.reason}</p>
+        {claim.exchange && <p>{vi ? "Đổi sang" : "New item"}: {[claim.exchange.sku, optionText(claim.exchange.options, locale), claim.exchange_lot && `${vi ? "lô" : "lot"} ${claim.exchange_lot}`].filter(Boolean).join(" · ")}
+          {claim.exchange.reserved ? ` · ${vi ? "đang giữ" : "held"}${claim.exchange.expires_at ? ` ${vi ? "đến" : "until"} ${new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Ho_Chi_Minh" }).format(new Date(claim.exchange.expires_at))}` : ""}`
+            : ["approved", "received"].includes(claim.status) ? ` · ${vi ? "không giữ hàng, xử lý như trả hàng" : "not held, handle as a return"}` : ""}</p>}
+        {!!claim.photos?.length && <p className="flex flex-wrap gap-2">{claim.photos.map((id, index) => <a key={id} href={`/api${path}/return-photos/${id}`} target="_blank" rel="noreferrer">
+          <img className="h-24 w-24 object-cover" src={`/api${path}/return-photos/${id}`} alt={vi ? `Ảnh lỗi ${index + 1}` : `Fault photo ${index + 1}`} loading="lazy" />
+        </a>)}</p>}
         {claim.inspection_reason && <p>{claim.inspection_reason} · {[claim.condition, claim.verified_issue].filter((value): value is string => !!value).map((value) => statusLabel(value, locale)).join(" · ")}</p>}
-        {(claim.status === "approved" || role === "admin" && ["requested", "received"].includes(claim.status)) && <form className="staff-actions" onSubmit={(event) => {
+        {(claim.status === "approved" || claim.status === "received" && claim.exchange?.reserved || role === "admin" && ["requested", "received"].includes(claim.status)) && <form className="staff-actions" onSubmit={(event) => {
           event.preventDefault();
           const form = new FormData(event.currentTarget);
           const submitter = (event.nativeEvent as SubmitEvent).submitter;
@@ -163,9 +176,13 @@ export function StaffOrder({ locale, role }: { locale: Locale; role: string }) {
             <label>{vi ? "Vấn đề đã xác minh" : "Verified issue"}<select name="verified_issue" required defaultValue=""><option value="" disabled>—</option>{["unused", "faulty", "wrong", "wrong_fit", "ineligible"].map((choice) => <option key={choice} value={choice}>{statusLabel(choice, locale)}</option>)}</select></label>
             <Button type="submit" value="receive" disabled={busy}>{vi ? "Tiếp nhận" : "Receive return"}</Button>
           </> : claim.status === "requested" ? <>
-            <Button type="submit" value="approve" disabled={busy}>{vi ? "Duyệt" : "Approve"}</Button>
+            <Button type="submit" value="approve" disabled={busy}>{claim.exchange ? vi ? "Duyệt đổi, giữ hàng" : "Approve and hold new item" : vi ? "Duyệt" : "Approve"}</Button>
+            {claim.exchange && <Button type="submit" value="approve_as_return" disabled={busy}>{vi ? "Duyệt như trả hàng" : "Approve as return"}</Button>}
             <Button type="submit" value="reject" disabled={busy}>{vi ? "Từ chối" : "Reject"}</Button>
-          </> : <Button type="submit" value="settle" disabled={busy}>{vi ? "Hoàn tất trả hàng" : "Settle return"}</Button>}
+          </> : <>
+            {claim.exchange?.reserved && <Button type="submit" value="exchange" disabled={busy}>{vi ? "Đã giao món mới" : "New item handed over"}</Button>}
+            {role === "admin" && <Button type="submit" value="settle" disabled={busy}>{claim.exchange?.reserved ? vi ? "Trả hàng, không đổi" : "Return instead of exchange" : vi ? "Hoàn tất trả hàng" : "Settle return"}</Button>}
+          </>}
         </form>}
       </section>)}
     </div>}
