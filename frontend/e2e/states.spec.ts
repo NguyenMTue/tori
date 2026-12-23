@@ -223,6 +223,13 @@ for (const [path, ready, apis] of [
   });
 }
 
+test("the staff side keeps a way back to the shop before sign-in", async ({ page }) => {
+  await answer(page, { "/api/me": 401 });
+  await page.goto("/admin");
+  await expect(page.getByRole("heading", { name: "Đăng nhập quản trị" })).toBeVisible();
+  await expect(page.locator(".admin-sidebar").getByRole("link", { name: "Cửa hàng ↗" })).toBeVisible();
+});
+
 test("the support chat follows new messages only for a reader at the end", async ({ page }) => {
   const thread = { id: "chat01", assigned: true, closed: false, position: null, created_at: "2026-12-17T00:00:00Z" };
   let count = 30;

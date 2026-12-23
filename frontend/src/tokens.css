@@ -466,7 +466,7 @@ button[data-slot="button"][data-variant="link"] { padding-inline: 0; background:
   .admin-shell { grid-template-rows: auto 1fr auto; }
   .admin-product-list.staff-list a { grid-template-columns: minmax(0, 1fr); gap: .2rem; }
   .admin-sidebar { display: flex; align-items: center; flex-wrap: wrap; gap: .65rem; border-inline-end: 0; border-block-end: 1px solid var(--line); }
-  .admin-sidebar .admin-nav { display: none; }
+  .admin-sidebar:has(.admin-menu) .admin-nav { display: none; }
   .admin-sidebar .admin-menu { display: inline-flex; order: -1; }
   .admin-appearance { margin-inline-start: auto; }
 }
