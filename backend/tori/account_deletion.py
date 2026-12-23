@@ -362,6 +362,14 @@ def lock_history(db: Database, user: User) -> list[UUID]:
         ).all()
         if locked_order(db, order_id) is not None
     ]
+    # A claim can commit while we wait on an order lock; keep only orders still linked.
+    held = list(
+        db.scalars(
+            select(Order.id)
+            .where(Order.id.in_(held), Order.id.in_(linked_orders(user)))
+            .order_by(Order.checkout_id, Order.id)
+        ).all()
+    )
     db.scalars(
         select(Booking)
         .where(Booking.id.in_(own_bookings(user, held)))
