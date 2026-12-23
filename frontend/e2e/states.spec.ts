@@ -162,3 +162,42 @@ test("a staff save confirms on screen, and a failed one explains itself beside t
   await toasts.getByLabel("Đóng thông báo").click();
   await expect(toasts.getByText("Đã lưu.")).toHaveCount(0);
 });
+
+test("the support chat follows new messages only for a reader at the end", async ({ page }) => {
+  const thread = { id: "chat01", assigned: true, closed: false, position: null, created_at: "2026-12-17T00:00:00Z" };
+  let count = 30;
+  await answer(page, {
+    "/api/me": staff, "/api/support/threads": { role: "staff", order_id: null, threads: [thread], open: true, next_open: null },
+    "/api/support/threads/chat01/messages": (request: { url(): string }) => ({ messages: Array.from({ length: count }, (_, at) => ({
+      seq: at + 1, staff: false, body: `Tin nhắn ${at + 1}`, sent_at: thread.created_at })).slice(Number(new URL(request.url()).searchParams.get("after"))) }),
+  });
+  await page.goto("/admin/support");
+  await page.getByRole("button", { name: /chat01/ }).click();
+  const log = page.getByRole("log");
+  const fromEnd = () => log.evaluate((node) => node.scrollHeight - node.scrollTop - node.clientHeight);
+  await expect(log.getByText("Tin nhắn 30", { exact: true })).toBeAttached();
+  expect(await fromEnd()).toBeLessThan(5);
+  count = 31;
+  await expect(log.getByText("Tin nhắn 31", { exact: true })).toBeAttached();
+  await expect.poll(fromEnd).toBeLessThan(5);
+  const fresh = page.getByRole("button", { name: "Tin nhắn mới" });
+  await expect(fresh).toHaveCount(0);
+  await log.evaluate((node) => { node.scrollTop = 0; });
+  count = 32;
+  await expect(fresh).toBeVisible();
+  expect(await log.evaluate((node) => node.scrollTop)).toBe(0);
+  await fresh.click();
+  await expect.poll(fromEnd).toBeLessThan(5);
+  await expect(fresh).toHaveCount(0);
+  await expect(log).toBeFocused();
+});
+
+test("support stops asking the server once it knows nobody is signed in", async ({ page }) => {
+  let asked = 0;
+  await answer(page, { "/api/support/threads": () => { asked += 1; return 401; } });
+  await page.goto("/support");
+  await expect(page.getByRole("link", { name: "mở đơn hàng" })).toBeVisible();
+  const first = asked;
+  await page.waitForTimeout(6000);
+  expect(asked).toBe(first);
+});

@@ -39,6 +39,8 @@ export function Support({ locale }: { locale: Locale }) {
   const [refresh, update] = useState(0);
   const pending = useRef<{ body: string; client_id: string } | null>(null);
   const log = useRef<HTMLDivElement>(null);
+  const follow = useRef(true);
+  const [unread, setUnread] = useState(false);
   const operator = inbox?.role === "staff" || inbox?.role === "admin";
   const thread = inbox?.threads.find(t => t.id === selected);
   useNavCount("support", inbox?.threads.filter(t => !t.assigned && !t.closed).length);
@@ -50,6 +52,8 @@ export function Support({ locale }: { locale: Locale }) {
     if (selected === id) return;
     select(id);
     setMessages([]);
+    follow.current = true;
+    setUnread(false);
     setDraft("");
     setFailed("");
     pending.current = null;
@@ -95,8 +99,22 @@ export function Support({ locale }: { locale: Locale }) {
   }, [selected, refresh]);
 
   useEffect(() => {
-    if (log.current) log.current.scrollTop = log.current.scrollHeight;
+    const own = messages.at(-1)?.staff === operator;
+    if (follow.current || own) toEnd();
+    else setUnread(messages.length > 0);
   }, [messages.length]);
+
+  function toEnd() {
+    if (log.current) log.current.scrollTop = log.current.scrollHeight;
+    follow.current = true;
+    setUnread(false);
+  }
+
+  /** Someone who scrolled up to read stays where they are. */
+  function scrolled(node: HTMLElement) {
+    follow.current = node.scrollHeight - node.scrollTop - node.clientHeight < 80;
+    if (follow.current) setUnread(false);
+  }
 
   async function act(action: "claim" | "close" | "messages") {
     const sending = action === "messages";
@@ -163,12 +181,13 @@ export function Support({ locale }: { locale: Locale }) {
             {inbox.order_id && <p>{vi ? "Đơn hàng " : "Order "}{inbox.order_id}</p>}
             {!operator && <p>{vi ? "Gửi câu hỏi để vào hàng chờ. Không gửi mật khẩu hay thông tin thẻ." : "Send a question to join the queue. Keep passwords and card details private."}</p>}
           </div>}
-          {thread && <div className="support-log" role="log" ref={log} tabIndex={0}>
+          {thread && <div className="support-log" role="log" ref={log} tabIndex={0} onScroll={event => scrolled(event.currentTarget)}>
             {messages.map(m => <article key={m.seq} data-own={m.staff === operator}>
               <small>{m.staff ? (vi ? "Nhân viên" : "Team") : (vi ? "Khách hàng" : "Customer")} · {format.format(new Date(m.sent_at))}</small>
               <div>{m.body}</div>
             </article>)}
           </div>}
+          {thread && unread && <Button type="button" className="support-new" onClick={() => { toEnd(); log.current?.focus(); }}>↓ {vi ? "Tin nhắn mới" : "New message"}</Button>}
           {!thread?.closed && (!operator || thread?.assigned) && <form onSubmit={event => { event.preventDefault(); void act("messages"); }}>
             <Textarea aria-label={vi ? "Tin nhắn" : "Message"} placeholder={vi ? "Viết tin nhắn…" : "Write a message…"} maxLength={2000} value={draft} readOnly={busy} onChange={event => setDraft(event.target.value)} />
             <WaitButton type="submit" busy={busy} disabled={!draft.trim()}>{vi ? "Gửi" : "Send"}</WaitButton>
