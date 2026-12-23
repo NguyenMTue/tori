@@ -12,6 +12,7 @@ import { WheelTop } from "./wheel-top";
 import { RateCredit } from "./rate-credit";
 import { Button } from "./components/ui/button";
 import { Sheet, SheetClose, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle, SheetTrigger } from "./components/ui/sheet";
+import { Loading, Nothing, WaitButton } from "./states";
 
 type Display = { locale: Locale; currency: Currency };
 
@@ -146,8 +147,8 @@ export function AddToCart({ sku, locale, loose = false }: { sku: string; locale:
   }
 
   return <div className="purchase">
-    <Button className="w-full" disabled={busy} onClick={() => void add()}>{loose ? text.addLoose : text.add}</Button>
-    {result === "added" && <p role="status">{text.added}</p>}
+    <WaitButton className="w-full" busy={busy} onClick={() => void add()}>{loose ? text.addLoose : text.add}</WaitButton>
+    {result === "added" && <p role="status" className="notice" data-tone="success">{text.added}</p>}
     {result === "failed" && notice && <p role="alert">{text[notice]}</p>}
   </div>;
 }
@@ -174,10 +175,11 @@ function CartContents({ locale, currency, cards, onNavigate }: Display & { cards
   const list = useRef<HTMLUListElement>(null);
   useReflow(list, cart);
   return <>
-    {busy && <p role="status">{text.busy}</p>}
+    {busy && cart && <p role="status" className="sr-only">{text.busy}</p>}
+    {busy && !cart && <Loading locale={locale} rows={2} />}
     {notice && <p role="alert">{text[notice]}</p>}
-    {notice === "error" && <Button variant="outline" disabled={busy} onClick={() => void refresh()}>{text.retry}</Button>}
-    {cart && !cart.lines.length && !cart.services.length && <p>{text.empty}</p>}
+    {notice === "error" && <WaitButton variant="outline" busy={busy} onClick={() => void refresh()}>{text.retry}</WaitButton>}
+    {cart && !cart.lines.length && !cart.services.length && <Nothing next={<Link className="button inverse" to="/bikes" onClick={onNavigate}>{vi ? "Xem xe đạp" : "Shop bikes"}</Link>}>{text.empty}</Nothing>}
     {!!cart?.lines.length && <ul className="cart-lines" aria-label={text.title} ref={list}>
       {cart.lines.map((line) => {
         const name = lineName(line, locale);
@@ -204,11 +206,11 @@ function CartContents({ locale, currency, cards, onNavigate }: Display & { cards
           <div className="cart-deal">
             <strong><Tick>{price(line.quantity)}</Tick></strong>
             <div className="stepper">
-              <Button variant="outline" disabled={busy || !!line.bike_unit_id || line.quantity <= 1} aria-label={`${text.decrease}: ${name}`} onClick={() => setQuantity(line.quantity - 1)}>−</Button>
+              <WaitButton variant="outline" busy={busy} disabled={!!line.bike_unit_id || line.quantity <= 1} aria-label={`${text.decrease}: ${name}`} onClick={() => setQuantity(line.quantity - 1)}>−</WaitButton>
               <span><span className="sr-only">{text.quantity}: </span><Tick>{line.quantity}</Tick></span>
-              <Button variant="outline" disabled={busy || !!line.bike_unit_id || line.quantity >= Math.min(available, 10) || line.unit_vnd === null} aria-label={`${text.increase}: ${name}`} onClick={() => setQuantity(line.quantity + 1)}>+</Button>
+              <WaitButton variant="outline" busy={busy} disabled={!!line.bike_unit_id || line.quantity >= Math.min(available, 10) || line.unit_vnd === null} aria-label={`${text.increase}: ${name}`} onClick={() => setQuantity(line.quantity + 1)}>+</WaitButton>
             </div>
-            <Button variant="ghost" disabled={busy} aria-label={`${text.remove}: ${name}`} onClick={() => setQuantity(0)}>{text.remove}</Button>
+            <WaitButton variant="ghost" busy={busy} aria-label={`${text.remove}: ${name}`} onClick={() => setQuantity(0)}>{text.remove}</WaitButton>
           </div>
         </li>;
       })}
@@ -218,7 +220,7 @@ function CartContents({ locale, currency, cards, onNavigate }: Display & { cards
       <ul className="cart-lines">{cart.services.map((service) => <li className="cart-service" key={service.id}>
         <strong>{service.service}</strong>
         <p><time dateTime={service.starts_at}>{new Intl.DateTimeFormat(vi ? "vi-VN" : "en-US", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Ho_Chi_Minh" }).format(new Date(service.starts_at))}</time></p>
-        <Button variant="ghost" disabled={busy} onClick={() => void run(() => removeCartService(cart.checkout_id, cart.revision, service.id))}>{text.remove}</Button>
+        <WaitButton variant="ghost" busy={busy} onClick={() => void run(() => removeCartService(cart.checkout_id, cart.revision, service.id))}>{text.remove}</WaitButton>
       </li>)}</ul>
     </section>}
     {currency === "USD" && <RateCredit locale={locale} rate={cart?.usd_rate} />}
@@ -276,8 +278,7 @@ export function CartPage({ locale, currency }: Display) {
       <p>{text.noHold}</p>
     </WheelTop>
     <div className="cart-body">
-      <div><CartContents locale={locale} currency={currency} cards={cards} />
-        {cart && !lines.length && !cart.services.length && <Link className="button inverse" to="/bikes">{vi ? "Xem xe đạp" : "Shop bikes"}</Link>}</div>
+      <div><CartContents locale={locale} currency={currency} cards={cards} /></div>
       {cart && (lines.length > 0 || cart.services.length > 0) && <section className="cart-summary" aria-labelledby="summary-heading">
         <h2 id="summary-heading">{vi ? "Tóm tắt" : "Summary"}</h2>
         <dl>
@@ -288,7 +289,7 @@ export function CartPage({ locale, currency }: Display) {
           {!!cart.services.length && <><dt>{text.services}</dt><dd>{vi ? "Chưa tính, hiện ở bước sau" : "Not included; shown at the next step"}</dd></>}
         </dl>
         {unpriced > 0 && known.length > 0 && <p>{vi ? `Chưa gồm ${unpriced} món chưa có giá.` : `${unpriced} unpriced ${unpriced === 1 ? "item is" : "items are"} not included.`}</p>}
-        {problems.length ? <p role="status">{problems.join(" ")} {vi ? "Hãy giảm số lượng hoặc xóa món đó để thanh toán." : "Reduce the quantity or remove the item to check out."}</p> : <div className="cart-checkout">
+        {problems.length ? <p role="status" className="notice">{problems.join(" ")} {vi ? "Hãy giảm số lượng hoặc xóa món đó để thanh toán." : "Reduce the quantity or remove the item to check out."}</p> : <div className="cart-checkout">
           {!!lines.length && <strong aria-hidden="true"><Tick>{subtotal}</Tick></strong>}
           <Link className="button inverse" to="/checkout">{vi ? "Tiếp tục thanh toán" : "Continue to checkout"}</Link>
         </div>}
