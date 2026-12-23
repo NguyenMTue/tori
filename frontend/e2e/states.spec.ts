@@ -93,3 +93,45 @@ test("my bikes asks to sign in only when that is the reason", async ({ page }) =
   await expect(page.getByRole("link", { name: "Đăng nhập để xem xe của bạn" })).toBeVisible();
   await expect(page.getByRole("alert")).toHaveCount(0);
 });
+
+test("the staff menu groups the pages, marks the open one and counts loaded work", async ({ page, isMobile }) => {
+  await answer(page, {
+    "/api/me": staff, "/api/admin/desk-stores": stores, "/api/admin/orders": [],
+    "/api/admin/pickup-queue/1": { day: "2026-12-23", items: ["a", "a", "b"].map((order_id, at) => ({
+      order_id, step: "pick", state: "allocated", due_at: null, sku: `sku-${at}`, quantity: 1, unpaid_vnd: null, pay_by: null })) },
+  });
+  await page.goto("/admin/pickup-queue");
+  const menu = page.getByRole("navigation", { name: "Quản trị" });
+  const open = page.getByRole("button", { name: "Mở menu" });
+  if (isMobile) {
+    await expect(menu).toBeHidden();
+    await open.focus();
+    await page.keyboard.press("Enter");
+  }
+  await expect(menu.getByRole("list")).toHaveCount(5);
+  await expect(menu.locator("[aria-current=page]")).toHaveText("Hàng chờ nhận tại cửa hàng2 việc đang chờ");
+  if (isMobile) {
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
+    await expect(open).toBeFocused();
+    await open.click();
+  }
+  await menu.getByRole("link", { name: "Đơn hàng", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Đơn hàng", exact: true })).toBeVisible();
+  if (isMobile) {
+    await expect(menu).toBeHidden();
+    await expect(open).toBeFocused();
+    await open.click();
+  }
+  await expect(menu.locator("[aria-current=page]")).toHaveText("Đơn hàng");
+});
+
+test("staff see only the pages of their role", async ({ page, isMobile }) => {
+  await answer(page, { "/api/me": { ...staff, role: "staff" }, "/api/admin/desk-stores": stores, "/api/admin/orders": [] });
+  await page.goto("/admin/orders");
+  if (isMobile) await page.getByRole("button", { name: "Mở menu" }).click();
+  const menu = page.getByRole("navigation", { name: "Quản trị" });
+  await expect(menu.getByRole("link", { name: "Dữ liệu CSV" })).toBeVisible();
+  await expect(menu.getByRole("link")).toHaveCount(12);
+  await expect(menu.getByRole("link", { name: "Doanh thu" })).toHaveCount(0);
+});

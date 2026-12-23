@@ -5,6 +5,7 @@ import { Button } from "./components/ui/button";
 import { LoadStatus, StoreSelect, type Store } from "./staff-desk-controls";
 import { statusLabel } from "./staff-orders";
 import { useAdminData } from "./staff-request";
+import { useNavCount } from "./states";
 
 const steps = {
   pick: ["Chuẩn bị hàng", "Prepare items"],
@@ -34,6 +35,7 @@ export function StaffPickupQueue({ locale }: { locale: Locale }) {
     if (group) group.push(item);
     else groups.set(key, [item]);
   }
+  useNavCount("pickup-queue", groups.size);
 
   return <>
     <h1>{vi ? "Hàng chờ nhận tại cửa hàng" : "Pickup queue"}</h1>

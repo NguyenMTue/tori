@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { createContext, useContext, useEffect, useId } from "react";
 import type { ComponentProps, ReactNode } from "react";
 import type { Locale } from "./api";
 import { Button } from "./components/ui/button";
@@ -65,4 +65,13 @@ export function WaitButton({ busy, disabled, onClick, children, ...props }: Comp
   return <Button {...props} disabled={busy || disabled} aria-busy={waiting || undefined} onClick={(event) => { pressed = id; onClick?.(event); }}>
     {children}{waiting && <Spinner role={undefined} aria-label={undefined} aria-hidden="true" />}
   </Button>;
+}
+
+/** Where an open staff page tells the menu how much work waits. The shop has no such menu. */
+export const NavCount = createContext<(path: string, value?: number) => void>(() => {});
+
+/** Puts a number the page has already loaded beside its name in the menu, until the page closes: nobody updates it after that. */
+export function useNavCount(path: string, value?: number) {
+  const count = useContext(NavCount);
+  useEffect(() => { count(path, value); return () => count(path); }, [count, path, value]);
 }

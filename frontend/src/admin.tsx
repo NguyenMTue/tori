@@ -3,7 +3,7 @@ import { StaffAudit } from "./staff-audit";
 import { AdminJournalEditor } from "./admin-journal-editor";
 import { AdminJournalList } from "./admin-journal-list";
 import { AdminJournalPreview } from "./admin-journal-preview";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { Link, Navigate, Route, Routes, useParams } from "react-router";
 import { BirdControls } from "./bird-controls";
@@ -12,6 +12,7 @@ import { SiteFooter } from "./site-footer";
 import { DeliveryAreas } from "./delivery-areas";
 import { DeliveryFees } from "./delivery-fees";
 import type { Locale } from "./api";
+import { AdminMenu, AdminNav } from "./admin-nav";
 import { AdminCsv } from "./admin-csv";
 import { AdminRewards } from "./admin-rewards";
 import { clearDraft } from "./checkout-draft";
@@ -28,7 +29,7 @@ import { AdminDiscounts } from "./admin-discounts";
 import { request, RequestError, useAdminData } from "./staff-request";
 import { AssessmentDesk } from "./workshop";
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "./components/ui/table";
-import { Loading, WaitButton } from "./states";
+import { Loading, NavCount, WaitButton } from "./states";
 import "./staff-desk.css";
 
 type Profile = { email: string; role: string };
@@ -257,6 +258,8 @@ export function Admin({ locale, dark, setDark }: { locale: Locale; dark: boolean
   const [profile, setProfile] = useState<Profile | null>();
   const [error, setError] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [counts, setCounts] = useState<Record<string, number | undefined>>({});
+  const count = useCallback((path: string, value?: number) => setCounts((old) => ({ ...old, [path]: value })), []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -300,31 +303,11 @@ export function Admin({ locale, dark, setDark }: { locale: Locale; dark: boolean
   }
 
   const allowed = profile?.role === "admin" || profile?.role === "staff";
-  return <div className="admin-shell" data-admin-theme={dark ? "dark" : "light"}>
+  return <NavCount value={count}><div className="admin-shell" data-admin-theme={dark ? "dark" : "light"}>
     <aside className="admin-sidebar">
       <BrandLink to="/admin" />
-      <nav aria-label={vi ? "Quản trị" : "Administration"}>
-        {allowed && <Link to="/admin/orders">{vi ? "Đơn hàng" : "Orders"}</Link>}
-        {allowed && <Link to="/admin/pickup-queue">{vi ? "Hàng chờ nhận tại cửa hàng" : "Pickup queue"}</Link>}
-        {allowed && <Link to="/admin/stock">{vi ? "Kho hàng" : "Inventory"}</Link>}
-        {allowed && <Link to="/admin/pickup-calendar">{vi ? "Lịch nhận hàng" : "Pickup calendar"}</Link>}
-        {allowed && <Link to="/admin/delivery-areas">{vi ? "Khu vực giao hàng" : "Delivery areas"}</Link>}
-        {allowed && <Link to="/admin/delivery-fees">{vi ? "Phí giao hàng" : "Shipping fees"}</Link>}
-        {allowed && <Link to="/admin/workshop-calendar">{vi ? "Lịch xưởng" : "Workshop calendar"}</Link>}
-        {profile?.role === "admin" && <Link to="/admin/users">{vi ? "Người dùng" : "Users"}</Link>}
-        {profile?.role === "admin" && <Link to="/admin/revenue">{vi ? "Doanh thu" : "Revenue"}</Link>}
-        {profile?.role === "admin" && <Link to="/admin/assistant">{vi ? "Trợ lý AI" : "AI assistant"}</Link>}
-        {profile?.role === "admin" && <Link to="/admin/discounts">{vi ? "Mã giảm giá" : "Discounts"}</Link>}
-        {profile?.role === "admin" && <Link to="/admin/audit">{vi ? "Nhật ký thay đổi" : "Change log"}</Link>}
-        {allowed && <Link to="/admin/products">{vi ? "Sản phẩm" : "Products"}</Link>}
-        {profile?.role === "admin" && <Link to="/admin/categories">{vi ? "Danh mục sản phẩm" : "Product categories"}</Link>}
-        {profile?.role === "admin" && <Link to="/admin/journal">{vi ? "Nhật ký" : "Journal"}</Link>}
-        {profile?.role === "admin" && <Link to="/admin/rewards">{vi ? "Điểm thưởng" : "Rewards"}</Link>}
-        {allowed && <Link to="/admin/csv">{vi ? "Dữ liệu CSV" : "CSV data"}</Link>}
-        {allowed && <Link to="/admin/workshop/assessments">{vi ? "Lịch kiểm tra xe" : "Repair assessments"}</Link>}
-        {allowed && <Link to="/admin/support">{vi ? "Hỗ trợ" : "Support"}</Link>}
-        <Link to="/">{vi ? "Cửa hàng" : "View shop"} ↗</Link>
-      </nav>
+      <AdminNav locale={locale} role={profile?.role} counts={counts} />
+      {allowed && <AdminMenu locale={locale} role={profile.role} counts={counts} />}
       <div className="admin-appearance">
         <button aria-pressed={dark} onClick={() => setDark(!dark)}>{vi ? "Giao diện tối" : "Dark theme"}</button>
         <BirdControls locale={locale} />
@@ -372,5 +355,5 @@ export function Admin({ locale, dark, setDark }: { locale: Locale; dark: boolean
       {error && <p role="alert">{vi ? "Không thể hoàn tất yêu cầu." : "Could not complete the request."}</p>}
     </main>
     <SiteFooter admin locale={locale} />
-  </div>;
+  </div></NavCount>;
 }

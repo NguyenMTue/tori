@@ -4,7 +4,7 @@ import { formatPrice, type Locale } from "./api";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
 import { PageButtons } from "./staff-desk-controls";
-import { Bars, Loading, WaitButton } from "./states";
+import { Bars, Loading, useNavCount, WaitButton } from "./states";
 import "./workshop.css";
 
 type Text = (english: string, vietnamese: string) => string;
@@ -253,6 +253,8 @@ export function AssessmentDesk({ locale }: { locale: Locale }) {
   const [view, setView] = useState("active");
   const [offset, setOffset] = useState(0);
   const latest = useRef("");
+  // A full page of 50 may have more behind it, so it gives no number.
+  useNavCount("workshop/assessments", view === "active" && !offset && bookings && bookings.length < 50 ? bookings.length : undefined);
   const refresh = () => {
     const path = `/admin/workshop/assessments?view=${view}&offset=${offset}`;
     latest.current = path;

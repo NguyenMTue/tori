@@ -6,7 +6,7 @@ import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
 import { Textarea } from "./components/ui/textarea";
 import { Switch } from "./components/ui/switch";
-import { Loading, WaitButton } from "./states";
+import { Loading, useNavCount, WaitButton } from "./states";
 import "./support.css";
 
 type Thread = { id: string; created_at: string; assigned: boolean; closed: boolean; position: number | null };
@@ -41,6 +41,7 @@ export function Support({ locale }: { locale: Locale }) {
   const log = useRef<HTMLDivElement>(null);
   const operator = inbox?.role === "staff" || inbox?.role === "admin";
   const thread = inbox?.threads.find(t => t.id === selected);
+  useNavCount("support", inbox?.threads.filter(t => !t.assigned && !t.closed).length);
   const format = new Intl.DateTimeFormat(vi ? "vi-VN" : "en-GB", {
     timeZone: "Asia/Ho_Chi_Minh", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit",
   });
