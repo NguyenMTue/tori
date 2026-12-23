@@ -7,7 +7,7 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, Request, Response
-from sqlalchemy import Select, Text, func, or_, select
+from sqlalchemy import Select, Text, false, func, or_, select
 from sqlalchemy.dialects.postgresql import array
 
 from tori.account_security import limit_account, mutation
@@ -60,6 +60,30 @@ def owned_orders(user: User) -> Select[UUID]:
     )
 
 
+def linked_orders(user: User) -> Select[UUID]:
+    """Own orders, and unclaimed guest orders under the address the person proved."""
+    if user.email_verified_at is None:
+        return owned_orders(user)
+    contact = Order.snapshot["contact"]["email"].astext
+    guest = (
+        Order.principal.not_in(select(User.id))
+        & ~select(OrderClaim.order_id).where(OrderClaim.order_id == Order.id).exists()
+        & (func.lower(func.btrim(contact)) == user.email.lower())
+    )
+    return select(Order.id).where(or_(Order.id.in_(owned_orders(user)), guest))
+
+
+def guest_visits(user: User) -> Select[UUID]:
+    """Workshop visits booked without an account under the address the person proved."""
+    contact = Assessment.request_data["contact"].astext
+    return select(Assessment.booking_id).where(
+        false()
+        if user.email_verified_at is None
+        else Assessment.principal.not_in(select(User.id))
+        & (func.lower(func.btrim(contact)) == user.email.lower())
+    )
+
+
 def records(db: Database, query: Select[*tuple[Any, ...]]) -> list[Record]:
     return [dict(row) for row in db.execute(query).mappings()]
 
@@ -72,7 +96,7 @@ def by_order(db: Database, query: Select[*tuple[Any, ...]]) -> dict[UUID, list[R
 
 
 def order_records(db: Database, user: User) -> list[Record]:
-    owned = owned_orders(user)
+    owned = linked_orders(user)
     lines = by_order(
         db,
         select(
@@ -227,8 +251,9 @@ def booking_records(db: Database, user: User) -> list[Record]:
         .outerjoin(Order, Order.id == Booking.order_id)
         .where(
             or_(
-                Booking.order_id.in_(owned_orders(user)),
+                Booking.order_id.in_(linked_orders(user)),
                 Assessment.principal == user.id,
+                Booking.id.in_(guest_visits(user)),
             )
         )
         .order_by(Booking.starts_at, Booking.id)
@@ -300,7 +325,7 @@ def address_records(db: Database, user: User) -> list[Record]:
             Quote.snapshot["principal"].astext == str(user.id),
         )
     )
-    ordered = select(Order.snapshot).where(Order.id.in_(owned_orders(user)))
+    ordered = select(Order.snapshot).where(Order.id.in_(linked_orders(user)))
     found = {
         (request.get("delivery_locality"), request["delivery_address"])
         for query in (typed, ordered)

@@ -426,6 +426,66 @@ def test_export_leaves_out_what_a_guest_did_in_the_same_browser(shop: Shop) -> N
     assert data["orders"] == data["bookings"] == []
 
 
+@accessory
+def test_export_holds_what_a_guest_did_under_the_proven_address(shop: Shop) -> None:
+    """The same rule as deletion: what would be erased can be read first."""
+    mine, other = (f"pii-{uuid4().hex[:24]}" for _ in range(2))
+    client, member = visitor(uuid4().hex), visitor(uuid4().hex)
+    email = sign_in(client, email=f"{mine}@EXAMPLE.test")
+    sign_in(member)
+    order = place(visitor(uuid4().hex), shop, mine, None)
+    place(visitor(uuid4().hex), shop, other, None)
+    # Typed with the same address, but added to another account: theirs now.
+    claimed = place(visitor(uuid4().hex), shop, mine, None)
+    with Session(database_engine()) as db, db.begin():
+        close_without_capture(db, claimed)
+        owner = db.scalars(select(User.id).where(User.role == "admin").limit(1)).one()
+        db.add(OrderClaim(order_id=claimed, user_id=owner))
+    visits = []
+    days = test_abuse_limits.open_days(shop.stores[0], 3)
+    for day, buyer, contact in zip(
+        days,
+        (visitor(uuid4().hex), visitor(uuid4().hex), member),
+        (email.lower(), f"{other}@example.test", email),
+        strict=True,
+    ):
+        booked = test_abuse_limits.book(
+            buyer, shop.stores[0], test_abuse_limits.at(day, 0), contact
+        )
+        assert booked.status_code == 201, booked.text
+        visits.append(booked.json()["id"])
+
+    response = client.post(export_url)
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert [row["id"] for row in data["orders"]] == [str(order)]
+    assert [row["address"] for row in data["addresses"]] == [f"12 Hidden Street {mine}"]
+    # The guest's visit only: not another guest's, not one another account booked.
+    [visit] = data["bookings"]
+    assert (visit["id"], visit["contact"]) == (visits[0], email.lower())
+    [theirs] = member.post(export_url).json()["bookings"]
+    assert theirs["id"] == visits[2] and set(theirs) == set(visit)
+    assert other not in response.text
+
+
+@accessory
+def test_export_links_nothing_to_an_unproven_address(shop: Shop) -> None:
+    mark = f"pii-{uuid4().hex[:24]}"
+    client = visitor(uuid4().hex)
+    email = sign_in(client, email=f"{mark}@example.test", verified=False)
+    place(visitor(uuid4().hex), shop, mark, None)
+    [day] = test_abuse_limits.open_days(shop.stores[0], 1)
+    booked = test_abuse_limits.book(
+        visitor(uuid4().hex), shop.stores[0], test_abuse_limits.at(day, 0), email
+    )
+    assert booked.status_code == 201, booked.text
+
+    response = client.post(export_url)
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["orders"] == data["bookings"] == data["addresses"] == []
+
+
 def test_export_of_a_new_account_is_empty_but_complete(
     checkout_data: tuple[TestClient, str, list[int]],
 ) -> None:
