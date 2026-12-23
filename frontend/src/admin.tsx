@@ -24,6 +24,7 @@ import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
 import { Toaster } from "./components/ui/toast";
 import { NativeSelect } from "./components/ui/native-select";
+import { StaffKnowledge } from "./staff-knowledge";
 import { StaffPickupQueue } from "./staff-pickup-queue";
 import { StaffCalendar, StaffRevenue, StaffStock, StaffUsers } from "./staff-operations";
 import { AdminDiscounts } from "./admin-discounts";
@@ -187,8 +188,8 @@ function AssistantSettings({ locale }: { locale: Locale }) {
   const [failed, setFailed] = useState(false);
   const usd = (nanodollars: number, digits = 2) => `US$${(nanodollars / 1e9).toFixed(digits)}`;
   const corrections: Record<string, string> = vi
-    ? { price: "giá", stock: "tồn kho", size: "cỡ", offer: "ưu đãi", warranty: "bảo hành", product: "sản phẩm lạ", length: "quá dài" }
-    : { price: "price", stock: "stock", size: "size", offer: "offer", warranty: "warranty", product: "unknown product", length: "too long" };
+    ? { price: "giá", stock: "tồn kho", size: "cỡ", offer: "ưu đãi", warranty: "bảo hành", product: "sản phẩm lạ", length: "quá dài", rule: "quy định", delivery: "cách nhận hàng", colour: "màu", parts: "trang bị, thông số", contact: "liên hệ", measure: "số đo", promise: "hứa quá quyền", language: "ngôn ngữ" }
+    : { price: "price", stock: "stock", size: "size", offer: "offer", warranty: "warranty", product: "unknown product", length: "too long", rule: "shop rule", delivery: "delivery", colour: "colour", parts: "parts and specs", contact: "contact details", measure: "measure", promise: "promise", language: "language" };
   const modes: Record<string, string> = vi
     ? { model: "AI trả lời", handover: "Chuyển nhân viên", fallback: "Dự phòng", stopped: "Khách dừng" }
     : { model: "AI answer", handover: "Sent to staff", fallback: "Fallback", stopped: "Visitor stopped" };
@@ -338,6 +339,7 @@ export function Admin({ locale, dark, setDark }: { locale: Locale; dark: boolean
           <Route path="/admin/users" element={profile.role === "admin" ? <StaffUsers locale={locale} email={profile.email} /> : <h1>{vi ? "Bạn không có quyền truy cập" : "Access denied"}</h1>} />
           <Route path="/admin/revenue" element={profile.role === "admin" ? <StaffRevenue locale={locale} /> : <h1>{vi ? "Bạn không có quyền truy cập" : "Access denied"}</h1>} />
           <Route path="/admin/assistant" element={profile.role === "admin" ? <AssistantSettings locale={locale} /> : <h1>{vi ? "Bạn không có quyền truy cập" : "Access denied"}</h1>} />
+          <Route path="/admin/knowledge" element={profile.role === "admin" ? <StaffKnowledge locale={locale} /> : <h1>{vi ? "Bạn không có quyền truy cập" : "Access denied"}</h1>} />
           <Route path="/admin/discounts" element={profile.role === "admin" ? <AdminDiscounts locale={locale} /> : <h1>{vi ? "Bạn không có quyền truy cập" : "Access denied"}</h1>} />
           <Route path="/admin/audit" element={profile.role === "admin" ? <StaffAudit locale={locale} /> : <h1>{vi ? "Bạn không có quyền truy cập" : "Access denied"}</h1>} />
           <Route path="/admin/products" element={<ProductList locale={locale} />} />

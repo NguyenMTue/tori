@@ -34,6 +34,7 @@ const groups: { vi: string; en: string; items: Item[] }[] = [
     ["revenue", "Doanh thu", "Revenue", true],
     ["users", "Người dùng", "Users", true],
     ["assistant", "Trợ lý AI", "AI assistant", true],
+    ["knowledge", "Dạy trợ lý", "Teach the assistant", true],
     ["audit", "Nhật ký thay đổi", "Change log", true],
     ["csv", "Dữ liệu CSV", "CSV data"],
   ] },
