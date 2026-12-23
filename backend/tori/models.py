@@ -850,6 +850,43 @@ class Shipment(Base):
     delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class DeliveryTrip(Base):
+    """One simulated ride of a shipment. Nothing is really on the road."""
+
+    __tablename__ = "delivery_trips"
+    __table_args__ = (
+        UniqueConstraint("shipment_id", "attempt"),
+        CheckConstraint("pace IN ('demo', 'real')", name="pace"),
+        CheckConstraint(
+            "duration_seconds > 0 AND base_seconds BETWEEN 0 AND duration_seconds "
+            "AND speed BETWEEN 1 AND 30",
+            name="clock",
+        ),
+        CheckConstraint(
+            "(failed_at IS NULL) = (failed_reason IS NULL)", name="failure"
+        ),
+    )
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    shipment_id: Mapped[UUID] = mapped_column(ForeignKey("shipments.id"))
+    attempt: Mapped[int]
+    # Ward whose centre ends the ride; none when there is no road on file for it.
+    place: Mapped[str | None] = mapped_column(Text)
+    pace: Mapped[str] = mapped_column(Text)
+    duration_seconds: Mapped[int]
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # Seconds of the ride covered at moved_at. The rest follows from the clock.
+    base_seconds: Mapped[float]
+    moved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    speed: Mapped[int] = mapped_column(server_default="1")
+    paused: Mapped[bool] = mapped_column(server_default=text("false"))
+    on_way_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    near_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    arrived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    failed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    failed_reason: Mapped[str | None] = mapped_column(Text)
+    revision: Mapped[int] = mapped_column(server_default="1")
+
+
 class Transfer(Base):
     __tablename__ = "transfers"
     __table_args__ = (
