@@ -29,7 +29,7 @@ main:has(> .product) > .reviews { width: calc(100% - 2 * var(--edge)); max-width
 [data-theme="dark"] .viewer[data-free] .product-still { background: none; }
 .viewer[data-free] .product-still[data-hidden] { visibility: hidden; }
 .viewer[data-free] .cutout { position: absolute; max-width: none; }
-.viewer[data-free] .poster { position: absolute; left: 50%; bottom: 1rem; width: auto; height: auto; max-width: min(88%, 44rem); max-height: calc(100% - 1.5rem); aspect-ratio: auto; translate: -50% 0; border-radius: var(--radius); background: #fff; }
+.viewer[data-free] .poster { position: absolute; left: 50%; bottom: 1rem; width: auto; height: calc(100% - 1.5rem); max-width: min(88%, 44rem); aspect-ratio: auto; object-fit: contain; object-position: bottom; translate: -50% 0; border-radius: var(--radius); background: #fff; }
 :root:not([data-theme="dark"]) .viewer[data-free] .poster { background: none; mix-blend-mode: multiply; }
 .viewer[data-free] .no-photo { position: absolute; left: 50%; bottom: 1.5rem; width: min(14rem, 60%); aspect-ratio: 1; padding: 1.5rem; translate: -50% 0; border: 3px solid var(--border); border-radius: 50%; background: none; }
 .viewer[data-free] .model { position: absolute; inset: 0; }

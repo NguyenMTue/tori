@@ -58,9 +58,11 @@
 		}
 		reverse_proxy api:8000
 	}
-	handle /assets/* {
+	# Names that change with the content: a hash in the name, or in the query for cut-outs.
+	@kept `path('/assets/*', '/photos/*') || (path('/cutouts/*') && query({'v': '*'}))`
+	handle @kept {
 		root * /srv
-		# Hashed names. A missing file must not be cached for a year.
+		# A missing file must not be cached for a year.
 		@found file
 		header @found Cache-Control "public, max-age=31536000, immutable"
 		file_server {

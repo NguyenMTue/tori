@@ -6,6 +6,7 @@ import { useCart } from "./cart";
 import { CustomerAftercare } from "./customer-aftercare";
 import type { Aftercare } from "./customer-aftercare";
 import { Button } from "./components/ui/button";
+import { thumbnail } from "./media";
 import { rewardNumber } from "./rewards";
 import { NativeSelect, NativeSelectOption } from "./components/ui/native-select";
 
@@ -137,7 +138,7 @@ function OrderView({ locale, orderId, result }: { locale: Locale; orderId: strin
       {result ? <p><Link to={path}>{text.details}</Link></p> : <>
         {order.lines.length > 0 && <><h2>{text.goods}</h2><ul>{order.lines.map((line) => {
           const photo = line.photos?.[0];
-          return <li key={line.id}>{photo && <img className="me-2 inline-block h-12 w-16 object-contain" src={photo.url} alt={photo[locale === "vi" ? "alt_vi" : "alt_en"]} loading="lazy" />}{line.quantity} × {line.name}{[line.size, line.finish].filter(Boolean).map((option, index) => <span key={index}> · {option}</span>)}</li>;
+          return <li key={line.id}>{photo && <img className="me-2 inline-block h-12 w-16 object-contain" src={thumbnail(photo.url)} alt={photo[locale === "vi" ? "alt_vi" : "alt_en"]} loading="lazy" />}{line.quantity} × {line.name}{[line.size, line.finish].filter(Boolean).map((option, index) => <span key={index}> · {option}</span>)}</li>;
         })}</ul></>}
         {order.state === "kept" && !order.shipments.length && order.units?.length > 0 && order.appointment?.state !== "collected" && order.units.every((unit) => unit.disposition === "restored" || unit.disposition === "awaiting_receipt") && <p>{locale === "vi" ? "Đã hủy hàng nhận tại cửa hàng" : "Pickup goods cancelled"}</p>}
         {order.shipments.length > 0 && <><h2>{text.shipments}</h2><ul>{order.shipments.map((shipment) => <li key={shipment.id}>{status(shipment.status)} · {text.promise}: {shipment.promised_on}{shipment.tracking && <> · {text.tracking}: {shipment.tracking}</>}</li>)}</ul></>}
