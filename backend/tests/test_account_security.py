@@ -15,6 +15,7 @@ from sqlalchemy import func, select, text, update
 from sqlalchemy.orm import Session
 
 from tori.account_mail import FakeMailtrap, MailMessage, deliver_mail
+from tori.account_security import max_requests, password_tries
 from tori.auth import (
     account_attempts,
     device_words,
@@ -129,6 +130,46 @@ def test_password_change_keeps_this_session_and_ends_the_others() -> None:
         "/api/auth/email/reset", json={"token": token, "password": old_password}
     )
     assert spent.status_code == 400
+
+
+def test_password_change_ends_copies_of_this_session_too() -> None:
+    email = register()
+    here = sign_in(email, agent=windows_edge)
+    copy = browser()
+    copy.cookies.set(session_cookie, here.cookies[session_cookie])
+    assert copy.get("/api/me").status_code == 200
+    changed = here.post(
+        password_url, json={"current_password": old_password, "password": new_password}
+    )
+    assert changed.status_code == 204
+    cookie = changed.headers["set-cookie"]
+    assert all(word in cookie for word in ("HttpOnly", "Secure", "SameSite=lax"))
+    assert copy.get("/api/me").status_code == 401
+    [row] = listed(here)
+    assert (row["browser"], row["current"]) == ("Edge", True)
+
+
+def test_moving_to_another_address_gives_no_new_tries() -> None:
+    email, unset = register(), register(None)
+    client, social = sign_in(email), social_session(unset)
+
+    def elsewhere(person: TestClient) -> TestClient:
+        moved = browser()
+        moved.cookies.set(session_cookie, person.cookies[session_cookie])
+        return moved
+
+    codes = [change(elsewhere(client), "guess")[0] for _ in range(password_tries + 1)]
+    assert codes == [400] * password_tries + [429]
+    assert change(elsewhere(client), old_password)[0] == 429
+    # The count belongs to the account: someone else is not held up.
+    assert change(sign_in(register()), old_password)[0] == 204
+
+    links = [
+        elsewhere(social).post(f"{password_url}/link").status_code
+        for _ in range(max_requests + 1)
+    ]
+    assert links == [204] * max_requests + [429]
+    assert len(mails(unset)) == max_requests
 
 
 def test_password_change_needs_a_session_the_site_and_few_tries() -> None:

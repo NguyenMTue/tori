@@ -154,11 +154,14 @@ def forgot(data: Mailbox, request: Request, db: Database) -> Response:
     rate_limit(db, request, account=data.email)
     with db.begin():
         user_id = db.scalar(
-            select(User.id).where(
+            select(User.id)
+            .where(
                 func.lower(User.email) == data.email,
                 User.active,
                 User.password_hash.is_not(None),
             )
+            # A deletion under way empties this row: wait, then look again.
+            .with_for_update()
         )
         if user_id is not None:
             queue_proof(db, "reset", data.email, user_id=user_id)

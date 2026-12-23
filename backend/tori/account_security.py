@@ -1,5 +1,5 @@
-from datetime import datetime
-from typing import Annotated
+from datetime import UTC, datetime
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -9,7 +9,9 @@ from sqlalchemy import ColumnElement, and_, delete, func, select
 from tori.account import NewPassword, set_password
 from tori.account_mail import queue_proof
 from tori.auth import (
+    count_attempt,
     current_user,
+    issue_session,
     passwords,
     rate_limit,
     require_origin,
@@ -23,6 +25,9 @@ from tori.models import User
 
 router = APIRouter(prefix="/me")
 mutation = [Depends(require_origin)]
+# In half an hour for one account, wherever the requests come from.
+max_requests = 3
+password_tries = 10
 SignedIn = Annotated[User, Depends(current_user)]
 
 
@@ -50,6 +55,21 @@ def lock_account(request: Request, db: Database) -> User:
     return user
 
 
+def limit_account(
+    db: Database,
+    user: User,
+    action: Literal["export", "deletion", "password", "password-link"],
+    limit: int = max_requests,
+) -> None:
+    """The caller commits the count."""
+    now = datetime.now(UTC)
+    window = now.replace(minute=now.minute // 30 * 30, second=0, microsecond=0)
+    if count_attempt(db, f"{action}:{user.id}", window) > limit:
+        db.commit()
+        wait = 1800 - int((now - window).total_seconds())
+        raise HTTPException(429, "Too many requests", {"Retry-After": str(wait)})
+
+
 def current_hash(request: Request) -> bytes:
     return token_hash(request.cookies[session_cookie])
 
@@ -71,23 +91,27 @@ def change_password(
     data: PasswordChange, request: Request, user: SignedIn, db: Database
 ) -> Response:
     # The same count as signing in: a borrowed session is no way around it.
+    limit_account(db, user, "password", password_tries)
     rate_limit(db, request, account=user.email)
-    with db.begin():
-        user = lock_account(request, db)
-        if user.password_hash is None:
-            raise conflict("password_not_set")
-        current = data.current_password.get_secret_value()
-        if not passwords.verify(current, user.password_hash):
-            raise HTTPException(400, detail={"code": "wrong_password"})
-        set_password(db, user, data)
-        db.execute(delete(LoginSession).where(other_sessions(request, user)))
-        queue_proof(db, "password_changed", user.email.lower(), user_id=user.id)
-    return Response(status_code=204)
+    user = lock_account(request, db)
+    if user.password_hash is None:
+        raise conflict("password_not_set")
+    current = data.current_password.get_secret_value()
+    if not passwords.verify(current, user.password_hash):
+        raise HTTPException(400, detail={"code": "wrong_password"})
+    set_password(db, user, data)
+    queue_proof(db, "password_changed", user.email.lower(), user_id=user.id)
+    # This session as well: someone may hold a copy of its cookie.
+    db.execute(delete(LoginSession).where(LoginSession.user_id == user.id))
+    response = Response(status_code=204)
+    issue_session(db, request, response, user)
+    return response
 
 
 @router.post("/password/link", status_code=204, dependencies=mutation)
 def mail_password_link(request: Request, user: SignedIn, db: Database) -> Response:
     """A first password needs the mailbox: an open session alone proves too little."""
+    limit_account(db, user, "password-link")
     rate_limit(db, request, account=user.email)
     with db.begin():
         user = lock_account(request, db)

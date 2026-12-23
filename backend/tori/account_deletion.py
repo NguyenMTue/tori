@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -6,9 +6,9 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel
 from sqlalchemy import Select, and_, delete, func, or_, select, update
 
-from tori.account_export import limit_account, owned_orders
+from tori.account_export import owned_orders
 from tori.account_mail import queue_proof
-from tori.account_security import mutation
+from tori.account_security import current_hash, limit_account, mutation
 from tori.admin_audit import audit_change
 from tori.db import Database
 from tori.fulfilment import staff_user
@@ -52,6 +52,8 @@ router = APIRouter()
 # Enough for the desk; the oldest requests come first.
 page_size = 50
 removed = "[deleted]"
+# What cannot be undone needs more than a session somebody left open.
+recent_sign_in = timedelta(minutes=15)
 
 
 class DeletionState(BaseModel):
@@ -265,6 +267,12 @@ def deletion_requests(
 def confirm_deletion(request_id: UUID, request: Request, db: Database) -> Response:
     with db.begin():
         actor = staff_user(request, db, admin_only=True)
+        recent = select(LoginSession.id).where(
+            LoginSession.token_hash == current_hash(request),
+            LoginSession.created_at > func.clock_timestamp() - recent_sign_in,
+        )
+        if db.scalar(recent) is None:
+            raise HTTPException(401, detail={"code": "recent_sign_in_required"})
         user_id = db.scalar(
             select(AccountDeletion.user_id).where(AccountDeletion.id == request_id)
         )

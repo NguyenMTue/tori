@@ -1,3 +1,4 @@
+import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
@@ -19,7 +20,7 @@ from test_account_security import mails
 from test_cash import sign_in
 from test_checkout import audit_mark, pay_request, pickup_slot
 
-from tori.account_deletion import blockers
+from tori.account_deletion import blockers, erase
 from tori.account_mail import queue_proof
 from tori.auth import passwords
 from tori.db import Base, database_engine
@@ -39,6 +40,7 @@ from tori.models import (
     SupportThread,
     User,
 )
+from tori.models import Session as LoginSession
 from tori.orders import close_without_capture
 from tori.rates import database_time
 
@@ -430,6 +432,63 @@ def test_deletion_is_refused_to_everyone_without_the_right(
     assert owner.get("/api/me").status_code == 200
     assert shop.admin.post(path).status_code == 204
     assert shop.admin.post(path).status_code == 404
+
+
+def test_confirming_needs_a_recent_sign_in(shop: Shop) -> None:
+    client = visitor(uuid4().hex)
+    email = sign_in(client)
+    requested(client)
+    [row] = [row for row in shop.admin.get(desk_url).json() if row["email"] == email]
+    path = f"{desk_url}/{row['id']}/confirm"
+
+    def signed_in(minutes: int) -> None:
+        with Session(database_engine()) as db, db.begin():
+            db.execute(
+                update(LoginSession)
+                .where(LoginSession.user_id == shop.admin_id)
+                .values(created_at=func.now() - timedelta(minutes=minutes))
+            )
+
+    signed_in(16)
+    refused = shop.admin.post(path)
+    assert refused.status_code == 401
+    assert refused.json()["detail"] == {"code": "recent_sign_in_required"}
+    # Only the last step asks for it: the list still opens.
+    assert shop.admin.get(desk_url).status_code == 200
+    assert client.get("/api/me").status_code == 200
+    signed_in(14)
+    assert shop.admin.post(path).status_code == 204
+
+
+def test_a_reset_mail_cannot_bring_the_address_back(shop: Shop) -> None:
+    client = visitor(uuid4().hex)
+    email = sign_in(client)
+    with Session(database_engine()) as db, ThreadPoolExecutor(max_workers=1) as pool:
+        user = db.scalars(
+            select(User).where(User.email == email).with_for_update()
+        ).one()
+        erase(db, user)
+        db.flush()
+        holder = db.scalar(select(func.pg_backend_pid()))
+        asked = pool.submit(
+            visitor(uuid4().hex).post, "/api/auth/email/forgot", json={"email": email}
+        )
+        blocked = text(
+            "SELECT EXISTS (SELECT 1 FROM pg_stat_activity "
+            "WHERE :pid = ANY(pg_blocking_pids(pid)))"
+        )
+        with database_engine().connect() as watcher:
+            for _ in range(200):
+                if watcher.scalar(blocked, {"pid": holder}):
+                    break
+                watcher.rollback()
+                time.sleep(0.05)
+            else:
+                pytest.fail("The form never waited for the deletion")
+        db.commit()
+        assert asked.result().status_code == 202
+    assert traces(email) == set()
+    assert mails(email) == []
 
 
 def test_withdrawal_and_confirmation_have_one_winner(shop: Shop) -> None:

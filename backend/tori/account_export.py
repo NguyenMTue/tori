@@ -2,15 +2,14 @@
 column stays out until someone decides that the customer may read it."""
 
 from collections import defaultdict
-from datetime import UTC, datetime
-from typing import Any, Literal
+from datetime import datetime
+from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, Request, Response
 from sqlalchemy import Select, func, or_, select
 
-from tori.account_security import mutation
-from tori.auth import count_attempt
+from tori.account_security import limit_account, mutation
 from tori.checkout import QuoteView
 from tori.db import Database
 from tori.models import (
@@ -43,8 +42,6 @@ from tori.repair import history, quote_view
 from tori.rewards import balance
 
 router = APIRouter()
-# In half an hour, for each kind of request.
-max_requests = 3
 Record = dict[str, Any]
 
 
@@ -243,7 +240,15 @@ def support_records(db: Database, user: User) -> list[Record]:
 
 def address_records(db: Database, user: User) -> list[Record]:
     """Addresses live in orders and in prices asked for at checkout."""
-    typed = select(Quote.snapshot).join(Checkout).where(Checkout.user_id == user.id)
+    typed = (
+        select(Quote.snapshot)
+        .join(Checkout)
+        .where(
+            Checkout.user_id == user.id,
+            # A sign-in takes over the browser's cart with the prices a guest asked for.
+            Quote.snapshot["principal"].astext == str(user.id),
+        )
+    )
     ordered = select(Order.snapshot).where(Order.id.in_(owned_orders(user)))
     found = {
         (request.get("delivery_locality"), request["delivery_address"])
@@ -323,17 +328,6 @@ def account_data(db: Database, user: User, now: datetime) -> Record:
         },
         "setups": setups,
     }
-
-
-def limit_account(
-    db: Database, user: User, action: Literal["export", "deletion"]
-) -> None:
-    now = datetime.now(UTC)
-    window = now.replace(minute=now.minute // 30 * 30, second=0, microsecond=0)
-    if count_attempt(db, f"{action}:{user.id}", window) > max_requests:
-        db.commit()
-        wait = 1800 - int((now - window).total_seconds())
-        raise HTTPException(429, "Too many requests", {"Retry-After": str(wait)})
 
 
 @router.post("/me/export", dependencies=mutation)

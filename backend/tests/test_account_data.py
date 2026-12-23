@@ -8,7 +8,7 @@ import pytest
 import test_abuse_limits
 import test_checkout
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from test_account_security import mails
 from test_cash import cash_headers, delivery_zone, sign_in
@@ -18,9 +18,11 @@ from test_rewards import past_order
 from tori.db import database_engine
 from tori.main import app
 from tori.models import (
+    Checkout,
     Identity,
     Inventory,
     OrderClaim,
+    Quote,
     RewardAccount,
     RewardEntry,
     Setup,
@@ -301,6 +303,46 @@ def test_export_holds_the_customers_own_data_and_nothing_else(shop: Shop) -> Non
         "$argon2",
     ):
         assert foreign not in text
+
+
+@accessory
+def test_export_leaves_out_what_a_guest_did_in_the_same_browser(shop: Shop) -> None:
+    """The guest cookie outlives a sign-in, and the cart moves to the account."""
+    guest, member = f"pii-{uuid4().hex[:24]}", f"pii-{uuid4().hex[:24]}"
+    browser = visitor(uuid4().hex)
+
+    def price(mark: str) -> None:
+        terms: dict[str, Any] = {
+            "delivery_locality": shop.sku,
+            "delivery_address": f"12 Hidden Street {mark}",
+        }
+        pay_request(browser, shop.sku, 1, **terms)
+
+    order = place(browser, shop, guest, None)
+    with Session(database_engine()) as db, db.begin():
+        close_without_capture(db, order)
+    [day] = test_abuse_limits.open_days(shop.stores[0], 1)
+    booked = test_abuse_limits.book(
+        browser, shop.stores[0], test_abuse_limits.at(day, 0), f"{guest}@example.test"
+    )
+    assert booked.status_code == 201, booked.text
+    price(guest)
+    sign_in(browser)
+    price(member)
+    with Session(database_engine()) as db:
+        prices = select(func.count()).select_from(Quote).join(Checkout)
+        moved = Quote.snapshot["request"]["delivery_address"].astext.contains(guest)
+        # The prices the guest asked for now hang on the member's own checkout.
+        assert db.scalar(prices.where(moved, Checkout.user_id.is_not(None))) == 2
+
+    response = browser.post(export_url)
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert guest not in response.text
+    assert [row["address"] for row in data["addresses"]] == [
+        f"12 Hidden Street {member}"
+    ]
+    assert data["orders"] == data["bookings"] == []
 
 
 def test_export_of_a_new_account_is_empty_but_complete(
