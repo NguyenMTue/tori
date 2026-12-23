@@ -33,9 +33,9 @@ export function ReviewDesk({ slug, locale }: { slug: string; locale: Locale }) {
   return <section className="reviews admin-panel">
     <h2>{vi ? "Đánh giá từ người mua" : "Buyer reviews"}</h2>
     <div>
-      {error && <p role="alert">{vi ? "Không thể cập nhật đánh giá." : "Could not update reviews."}</p>}
+      {error && <p role="alert">{vi ? "Không thể tải đánh giá." : "Could not load reviews."}</p>}
       {!data && !error && <Loading locale={locale} rows={2} />}
-      {data?.length === 0 && <Nothing next={vi ? "Đánh giá hiện ở đây khi khách đã nhận hàng gửi." : "Reviews appear here once customers who received the product write them."}>{vi ? "Chưa có đánh giá." : "No reviews yet."}</Nothing>}
+      {data?.length === 0 && <Nothing next={vi ? "Đánh giá hiện ở đây khi khách đã nhận hàng viết đánh giá." : "Reviews appear here once customers who received the product write them."}>{vi ? "Chưa có đánh giá." : "No reviews yet."}</Nothing>}
       {data?.map(item => <form key={item.id + item.hidden} onSubmit={event => change(event, item)}>
         <Entry review={item} vi={vi} />
         <label>{vi ? "Lý do thay đổi" : "Reason for change"}<Textarea name="reason" required maxLength={500} disabled={saving} /></label>
