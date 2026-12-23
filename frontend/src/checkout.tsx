@@ -212,9 +212,11 @@ function CheckoutForm({ locale, cardReady, checkoutId }: { locale: Locale; cardR
     return () => { place.current = ""; };
   }, [location.key]);
   useEffect(() => {
-    if (focusWrong.current) page.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+    // An earlier render's effect can run after markWrong but before the fields are marked: keep the request until one is.
+    const field = focusWrong.current ? page.current?.querySelector<HTMLElement>('[aria-invalid="true"]') : undefined;
+    if (field) field.focus();
     else if (shownStep.current !== step) heading.current?.focus();
-    focusWrong.current = false;
+    if (field || shownStep.current !== step) focusWrong.current = false;
     shownStep.current = step;
   });
   useEffect(() => {
