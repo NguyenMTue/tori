@@ -37,10 +37,10 @@ for (const colorScheme of ["light", "dark"] as const) {
       await page.screenshot({ path: info.outputPath(name + ".png"), fullPage: true });
     }
     await page.goto("/account/login");
-    await page.locator(".chat-button").press("Enter");
-    await expect(page).toHaveURL(/\/assistant$/);
-    await page.getByRole("link", { name: vi ? /Trò chuyện với nhân viên/ : /Talk to staff/ }).click();
+    await page.getByRole("button", { name: vi ? "Trò chuyện với Tori" : "Chat with Tori" }).press("Enter");
+    await page.getByRole("link", { name: vi ? "Trò chuyện với nhân viên" : "Talk to staff" }).click();
     await expect(page).toHaveURL(/\/support$/);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(page.getByText(/Mở lại|Next opening/)).toBeVisible();
     const message = page.getByRole("textbox", { name: vi ? "Tin nhắn" : "Message" });
     await message.fill("City bike");

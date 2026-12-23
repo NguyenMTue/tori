@@ -15,10 +15,10 @@ import { sizeName, sortSizes } from "./variant-choices";
 import { Loading, Nothing, ProductShape } from "./states";
 import { WheelTop } from "./wheel-top";
 import { FitFinder } from "./fit";
-import { Assistant, ProductQuestions } from "./assistant";
+import { Assistant } from "./assistant";
+import { ChatDock, ChatProvider, ProductQuestions } from "./chat";
 import { ProductReviews } from "./reviews";
 import { Bikes, PartViewer } from "./handover";
-import { ChatButton } from "./bird-controls";
 import { BrandLink } from "./bird-mark";
 import { SiteFooter } from "./site-footer";
 import { lazyPage, PageBoundary } from "./lazy-page";
@@ -146,7 +146,7 @@ function BikePage({ locale, currency }: Display) {
           <ProductFacts product={bike} locale={locale} />
         </>} />
     </article>
-    <ProductQuestions key={`${locale}:${bike.slug}`} locale={locale} slug={bike.slug} name={bike.name} />
+    <ProductQuestions locale={locale} slug={bike.slug} />
     <ProductReviews key={slug} slug={slug} locale={locale} />
   </>;
 }
@@ -283,7 +283,6 @@ function App() {
             <Switch className="hint" aria-label={copy.dark} checked={dark} onCheckedChange={setDark} />
             <span className="sr-only">{copy.dark}</span>
           </label>
-          <ChatButton locale={locale} />
           <NavLink to="/account">{locale === "vi" ? "Tài khoản" : "Account"}</NavLink>
           <CartTray locale={locale} currency={currency} />
           <div className="phone-menu">
@@ -332,6 +331,7 @@ function App() {
         </Routes></PageBoundary>
       </main>
       <SiteFooter locale={locale} />
+      <ChatDock locale={locale} />
     </>
   );
 }
@@ -341,6 +341,6 @@ if (!root) throw new Error("Missing app root");
 
 createRoot(root).render(
   <StrictMode>
-    <BrowserRouter><CartProvider><App /></CartProvider></BrowserRouter>
+    <BrowserRouter><CartProvider><ChatProvider><App /></ChatProvider></CartProvider></BrowserRouter>
   </StrictMode>,
 );

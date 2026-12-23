@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { useCart } from "./cart";
+import { useChat } from "./chat";
 import { clearDraft } from "./checkout-draft";
 import type { Locale } from "./api";
 import { Button } from "./components/ui/button";
@@ -138,6 +139,7 @@ function AccountForm({ locale, mode }: { locale: Locale; mode: AccountMode }) {
 
 function AccountHome({ locale }: { locale: Locale }) {
   const { invalidate } = useCart();
+  const { forget } = useChat();
   const copy = labels[locale];
   const navigate = useNavigate();
   const [profile, setProfile] = useState<{ email: string; role: string }>();
@@ -166,6 +168,7 @@ function AccountHome({ locale }: { locale: Locale }) {
       await api("/logout", undefined, "POST");
       clearDraft();
       invalidate();
+      forget(false); // Answers can hold their orders. The server has deleted its part.
       navigate("/account/login", { replace: true });
     } catch {
       setFailed(true);
