@@ -316,7 +316,7 @@ button[data-slot="button"][data-variant="link"] { padding-inline: 0; background:
 :focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
 /* The text colour of a main button is close to the page or the wheel behind it. */
 :is(.inverse, button[data-slot="button"][data-variant="default"]):focus-visible { outline-color: var(--primary); }
-.toolbar + section > h2 { margin-top: var(--s-3); }
+.toolbar + [role="tabpanel"] > section > h2 { margin-top: var(--s-3); }
 .toolbar { display: flex; flex-wrap: wrap; gap: .45rem; align-items: center; }
 .hero, .detail { display: grid; gap: clamp(1rem, 3vw, 2.75rem); align-items: start; }
 .hero { grid-template-columns: minmax(0, .83fr) minmax(0, 1.17fr); align-items: center; }
