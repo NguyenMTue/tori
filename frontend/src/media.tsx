@@ -129,7 +129,7 @@ export function Viewer({ media, name, locale, initialAngle = 0, transitionName, 
   useEffect(() => {
     if (!viewingModel) return;
     const close = () => { setLoaded(false); setMode("poster"); };
-    if (!near) return close();
+    if (near === false) return close();
     return claimStage(close);
   }, [viewingModel, near]);
 

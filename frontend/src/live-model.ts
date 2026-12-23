@@ -24,9 +24,9 @@ export const modelPath = (name: string) => `/models/${name}.glb`;
 /** The visitor asked the browser to save data (Chromium only; the others never say so). */
 export const savesData = () => !!(navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData;
 
-/** Whether the element is on the screen or within half a screen of it. */
+/** Whether the element is on the screen or within half a screen of it; undefined until the browser has said. */
 export function useNear(element: RefObject<Element | null>) {
-  const [near, setNear] = useState(false);
+  const [near, setNear] = useState<boolean>();
   useEffect(() => {
     if (!element.current) return;
     const observer = new IntersectionObserver((entries) => setNear(entries.at(-1)!.isIntersecting), { rootMargin: "50% 0px" });

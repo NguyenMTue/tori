@@ -9,7 +9,8 @@
   /* Lists: a photo rolls onto its line as the page scrolls to it. */
   @supports (animation-timeline: view()) {
     .shop-photo > :is(.cutout, .photo-disc) { animation: photo-roll linear both; animation-timeline: view(); animation-range: entry 0% entry 95%; }
-    @keyframes photo-roll { from { transform: translateX(22%) rotate(7deg); } to { transform: none; } }
+    /* From the left: a photo waiting below the screen must not widen the page. */
+    @keyframes photo-roll { from { transform: translateX(-22%) rotate(-7deg); } to { transform: none; } }
     .product-facts :is(h2, dl > div), .home-numbers .counts > li, .home-workshop .jobs > li {
       animation: settle linear both;
       animation-timeline: view();

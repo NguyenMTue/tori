@@ -2,7 +2,10 @@ import { expect, test, type Page } from "@playwright/test";
 
 function errors(page: Page) {
   const found: string[] = [];
-  page.on("console", (message) => { if (message.type() === "error") found.push(message.text()); });
+  page.on("console", (message) => {
+    // The checkout asks for the points of a signed-in buyer; a guest gets 401.
+    if (message.type() === "error" && !(message.text().includes("401") && message.location().url.endsWith("/api/me/rewards"))) found.push(message.text());
+  });
   page.on("pageerror", (error) => found.push(error.message));
   return found;
 }
@@ -23,7 +26,7 @@ test("a filter lets the products that stay glide to their new places", async ({ 
   await expect(tiles.nth(8)).toBeAttached();
   const all = await tiles.count();
   expect(await glides(page)).toBe(0);
-  await page.locator(".wheel-items button").last().click();
+  await page.locator(".wheel-items").getByRole("button", { name: "Đường trường" }).click();
   await expect.poll(() => tiles.count()).toBeLessThan(all);
   expect(await glides(page)).toBeGreaterThan(0);
   expect(await fits(page)).toBe(true);
