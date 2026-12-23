@@ -79,12 +79,56 @@ settings persist in the browser.
 
 ## Shopping assistant
 
-Set `ANTHROPIC_API_KEY` in the backend process to enable Claude Haiku 5.5.
-Without a key, the same panel offers the existing catalogue filter and staff
-chat. The admin assistant switch (`GET`/`PATCH /api/admin/assistant`) pauses
-new model requests without disabling the filter or staff inbox. Product pages
-offer up to three questions whose answers are recorded for that product, and a
-question box.
+Customers ask the assistant from the bird on every shop page, from the question box on a
+product page, or at `/assistant`. Set `ANTHROPIC_API_KEY` in the backend process to enable
+Claude Haiku 5.5. Without a key, or when a limit is reached, the chat shows the closest
+answer that the shop has written and the products that the question names; the catalogue
+filter and staff chat keep working. The admin assistant switch
+(`GET`/`PATCH /api/admin/assistant`) pauses new model requests.
+
+An answer is made in four steps, so that the model only has to write:
+
+1. **Look up** (`assistant_shop.py`, `knowledge.py`). Code finds the products that a
+   question names or points at ("this one", "the second one"), the goods of the kind it asks
+   for, what a budget buys, the sizes for a height and the difference of two prices. A search
+   finds the written answers that fit.
+2. **Write** (`assistant_ai.py`). The instructions hold one page with every product, price
+   and stock level, read anew for each question. The provider caches it, so the first words
+   come after about a second.
+3. **Check**. Each sentence is compared with the records before the visitor sees it. Of the
+   goods (`assistant_grounding.py`, `assistant_specs.py`): prices, totals and differences,
+   stock per store, sizes, colours, how many of them and of the models there are, weights and
+   other measures, frame, brakes, gears and fitted parts, which of two costs or weighs more,
+   and which is the cheapest or lightest. Of the shop (`assistant_rules.py`): delivery,
+   deadlines and fees, what is free, ways to pay, services, offers and gifts, warranties,
+   address, hours and telephone, and promises that the assistant cannot keep. A sentence that
+   names no product is about the goods of the question, and a bare "yes" says what the
+   question has asked. When an answer begins wrong the model writes it anew, once; a wrong
+   sentence later on is left out.
+
+   The check is a net and no proof. It knows wordings, so a rule that is told wrongly in new
+   words ("you can cancel after it was sent") can pass, and a true but unclear sentence can
+   go. Of 240 sentences that a second reader wrote without seeing the code, it let 41 of the
+   120 false ones pass and held 8 of the 120 true ones. Taste and general advice are not
+   checked.
+4. **Learn** (`assistant_desk.py`). A question without a good answer waits at
+   `/admin/knowledge`. Staff link it to an answer or write a new one, and the next customer
+   who asks something close to it gets that answer.
+
+`data/assistant/answers.json` holds the written answers and `questions.txt` the ways in which
+people ask for them. `python -m tori.demo` loads both (`--answers-only` on a shop that has
+orders) and never overwrites an answer that staff have edited. The search compares letters
+(`pg_trgm`), which finds what is misspelt or has no accents, and meaning (`pgvector`), which
+finds other words for the same thing. The model for meaning is small and runs in the API
+process. Download it once (123 MB) from `backend/`; without it the search works on letters
+alone:
+
+```sh
+uv run --locked python -m tori.vectors
+```
+
+The API works out the vectors of new texts in the background. The first time takes about
+15 seconds.
 
 The assistant uses the public catalogue, current stock, recorded fit rules, and
 a minimal view of the signed-in customer's own orders. It never receives account
@@ -94,44 +138,38 @@ street addresses, labelled or long identity, card and account numbers, and
 announced names by pattern, and writes shop shorthand as clear values ("1tr5"
 becomes 1.500.000 VND, "1m7" becomes 170 cm). Every other word reaches the
 model, so a bare personal name can pass, and an unlabelled round number is read
-as an amount; the panel asks people not to type private details. Conversation
-text is not logged. The last six answered turns (filtered question, checked
+as an amount; the panel asks people not to type private details.
+
+Conversation text is not logged. The last six answered turns (filtered question, checked
 answer, product slugs) are stored with the login or guest session, are filtered
-again on every read, and are deleted with that session. A guest conversation
-ends at sign-in and at sign-out: an answer that arrives later is dropped.
-Follow-up requests re-read the recent products; neither the browser nor an old
-turn can supply price evidence. The model can propose only an SKU that was read
-in this turn, after a message that asks to add or buy; the proposal still needs
-the customer's cart confirmation; there are no payment or order action tools.
+again on every read, and are deleted with that session or by "New chat". A guest conversation
+ends at sign-in and at sign-out: an answer that arrives later is dropped. Only a question
+without a good answer is kept for staff, filtered in the same way, with the question before it
+and the answer that was given, and without the person. It is deleted after 90 days, and the
+chat says so.
+
+The model can propose only an SKU that was read in this turn, after a message that asks to
+add or buy; the proposal still needs the customer's cart confirmation; there are no payment or
+order action tools. A cart proposal needs a request that names the cart, or a size, colour or
+SKU.
 
 The model makes at most four calls per turn within 20 seconds. PostgreSQL
-reserves a conservative upper bound (US$0.024) for each turn and records the
-spend per shop day and month. There is no spending cap by default; an admin can
-set or remove a daily and a monthly cap, and switch the assistant off, at
+reserves a conservative upper bound (US$0.048) for each turn and records the
+spend per shop day and month. An answer costs about US$0.001. There is no spending cap by
+default; an admin can set or remove a daily and a monthly cap, and switch the assistant off, at
 `/admin/assistant`. Each account or guest session gets 30 admitted turns a day,
 including timed-out and interrupted turns, and each network address can send 12
-questions a minute (`TORI_CHAT_PER_MINUTE`; raise it when a class shares one address). Complete calls settle from reported input, cache and output
-usage; interrupted calls without final usage are charged their reservation.
-Set a provider spending limit too if the same key is used outside Tori.
-
-The cards are authoritative, and the model is told to leave numbers to them. A
-streamed sentence that still states a price, a stock level or a size must match
-the record, read in this turn, of the product it is said about; counts are checked
-per store. Spelled-out prices, advice on a size without a size-chart result,
-offers and percentages off, warranty periods (the shop records none), and a price
-or stock level next to a product that was not read never pass. Such a sentence is
-replaced by a note that fits the kind of claim, once per kind in an answer. The
-check is strict, so a true but unclear sentence can be replaced too. The visitor's
-own budget passes as a limit ("no bike under 10 million") or as an opening ("with
-16 million, you can ..."), never as a price or a discount. Other facts, such as
-weight or material, are not checked. A cart proposal needs a request that names
-the cart, or a size, colour or SKU.
+questions a minute (`TORI_CHAT_PER_MINUTE`; raise it when a class shares one address). Complete
+calls settle from reported input, cache and output usage; interrupted calls without final usage
+are charged their reservation. Set a provider spending limit too if the same key is used
+outside Tori.
 
 Each turn records its result, tools, stop reasons, time, cost and thumbs up or
-down, and the kind of each replaced sentence, without the text or the person;
+down, and the kind of each held sentence, without the text or the person;
 admins see the newest 50 turns and how many answers were corrected this month.
-The first admitted turn of a day deletes turns older than 90 days, turn counts of
-past days, and expired guest sessions without a checkout, order or booking. A hash of
+Turns older than 90 days are deleted within a minute. The first admitted turn of a day
+deletes turn counts of past days, and expired guest sessions without a checkout, order or
+booking. A hash of
 the turn and its session lets only that session rate it. For staff
 help the panel shows the reason, the products, the customer's own last two
 questions and the last answer. Nothing is attached until the customer ticks the
@@ -144,7 +182,7 @@ checks, that unbacked sentences are not shown, and that correct ones are kept,
 without a key (it needs Docker, or `DATABASE_URL` for a server where it
 may create databases). `--live` uses `ANTHROPIC_API_KEY` from the process,
 costs real money, and stops before US$1. Its report counts the answers with a
-replaced sentence and prints each one, so a person can judge if it was wrong.
+held sentence and prints each one, so a person can judge if it was wrong.
 
 ## Social sign-in
 
@@ -229,8 +267,9 @@ idle and shows as unhealthy until the next deployment; the site is not affected.
 An empty provider key leaves that feature off.
 
 Actions are pinned by commit and images by digest. When you change a version,
-change its pin in the same commit; `postgres` is pinned in `compose.yaml`,
-`compose.prod.yaml`, `ci.yml` and `frontend/e2e/start-api.sh`.
+change its pin in the same commit; the database image, PostgreSQL 18.7 with
+pgvector, is pinned in `compose.yaml`, `compose.prod.yaml`, `ci.yml` and
+`frontend/e2e/start-api.sh`.
 
 ## Withdrawn workshop fits
 
