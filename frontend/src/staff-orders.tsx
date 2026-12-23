@@ -7,6 +7,7 @@ import { actions } from "./handover";
 import { NativeSelect, NativeSelectOption } from "./components/ui/native-select";
 import { Input } from "./components/ui/input";
 import { Label } from "./components/ui/label";
+import { TripDesk } from "./staff-trip";
 import type { Store } from "./use-stores";
 
 type Summary = { id: string; state: string; payment_reviews: string[] };
@@ -137,6 +138,7 @@ export function StaffOrder({ locale, role }: { locale: Locale; role: string }) {
         }}><label>{vi ? "Mã vận đơn" : "Tracking number"}<input name="tracking" required maxLength={200} /></label>
           <Button type="submit" disabled={busy}>{vi ? "Xác nhận gửi" : "Dispatch"}</Button></form>}
         {data.state === "kept" && row.status === "shipped" && <Button disabled={busy} onClick={() => void act(`/shipments/${row.id}/deliver`)}>{vi ? "Xác nhận đã giao" : "Mark delivered"}</Button>}
+        {data.state === "kept" && ["preparing", "shipped", "delivered"].includes(row.status) && <TripDesk locale={locale} path={path} shipmentId={row.id} busy={busy} act={act} />}
       </section>)}
       {data.transfers.map((row) => <section key={row.id} className="admin-panel">
         <h2>{vi ? "Chuyển kho" : "Transfer"} · {row.source_store_id} → {row.destination_store_id}</h2><p>{statusLabel(row.status, locale)}</p>

@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
 import { formatPrice, shopRequest } from "./api";
 import type { Currency, Locale } from "./api";
 import { useCart } from "./cart";
+import { DeliveryTrips } from "./delivery-trip";
 import { CustomerAftercare } from "./customer-aftercare";
 import type { Aftercare } from "./customer-aftercare";
 import { Button } from "./components/ui/button";
@@ -67,6 +68,8 @@ function OrderView({ locale, orderId, result }: { locale: Locale; orderId: strin
   const [bookFailed, setBookFailed] = useState(false);
   const storeId = order?.can_book && !result ? order.pickup_store_id : null;
 
+  const reload = useCallback(() => setVersion((current) => current + 1), []);
+
   useEffect(() => { heading.current?.focus(); }, []);
   useEffect(() => {
     if (order?.state === "kept") invalidate();
@@ -127,6 +130,7 @@ function OrderView({ locale, orderId, result }: { locale: Locale; orderId: strin
     {order && <>
       {!result && <p role="status">{status(order.state)}</p>}
       <p>{text.reference}: <strong>{order.id}</strong></p>
+      {!result && order.state === "kept" && order.shipments.length > 0 && <DeliveryTrips locale={locale} path={path} onChange={reload} />}
       {order.state === "pending" && <p>{text.pendingPayment}</p>}
       {order.state === "checking" && <p>{text.payment}</p>}
       {order.state === "pending" && order.total_minor > 0 && <p><Link to={`/checkout?payment=${encodeURIComponent(order.id)}`}>{text.resume}</Link></p>}
