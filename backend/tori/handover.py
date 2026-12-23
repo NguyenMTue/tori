@@ -97,16 +97,21 @@ def received(db: Session, order: Order, unit: OrderUnit) -> datetime | None:
     )
 
 
-def revision(db: Session, order: Order, unit: OrderUnit, line: OrderLine) -> int | None:
-    swapped_in = db.scalar(
-        select(OrderHistory.details).where(
+def swap(db: Session, order: Order, unit: OrderUnit) -> OrderHistory | None:
+    """The exchange that put this item in place of a returned one."""
+    return db.scalar(
+        select(OrderHistory).where(
             OrderHistory.order_id == order.id,
             OrderHistory.operation.startswith("return:exchange:"),
             OrderHistory.details["unit"].astext == str(unit.id),
         )
     )
-    if swapped_in is not None:
-        return int(swapped_in["revision"])
+
+
+def revision(db: Session, order: Order, unit: OrderUnit, line: OrderLine) -> int | None:
+    swapped_in = swap(db, order, unit)
+    if swapped_in is not None and swapped_in.details:
+        return int(swapped_in.details["revision"])
     return next(
         (
             item.get("variant_revision")
@@ -376,7 +381,9 @@ def card(
     db: Session, order: Order, bike: OrderUnit, line: OrderLine, when: datetime
 ) -> dict[str, Any]:
     media = db.get(ProductMedia, line.media_id) if line.media_id else None
-    serial = last_serial(db, bike.id)
+    active = bike.disposition == "active"
+    # A bike that went back may already be someone else's.
+    serial = last_serial(db, bike.id) if active else None
     history = events(db, bike.id)
     ids = {bike.id, *(event.unit_id for event in history)}
     returns = list(
@@ -406,7 +413,7 @@ def card(
         "serial": serial.serial if serial else None,
         "revision": revision(db, order, bike, line),
         "received_at": when,
-        "active": bike.disposition == "active",
+        "active": active,
         "media": media_view(media) if media and media.photo_reviewed_at else None,
         "events": [
             dict(

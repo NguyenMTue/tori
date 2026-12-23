@@ -1,4 +1,5 @@
 import json
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime
 from pathlib import Path
@@ -8,6 +9,8 @@ from uuid import UUID, uuid4
 
 import pytest
 import test_checkout
+import test_rewards
+import test_size_exchange
 from fastapi.testclient import TestClient
 from sqlalchemy import select, text
 from sqlalchemy.exc import DBAPIError
@@ -19,6 +22,7 @@ from test_checkout import (
     origin,
     staff_login,
 )
+from test_size_exchange import act, add_size, asked, bought, done
 
 from tori.auth import passwords
 from tori.catalogue import BikeDetail
@@ -26,6 +30,7 @@ from tori.db import database_engine
 from tori.main import app
 from tori.models import (
     AdminAuditEvent,
+    Bike,
     FrameSerial,
     Order,
     OrderClaim,
@@ -33,9 +38,11 @@ from tori.models import (
     OrderLine,
     OrderUnit,
     Product,
+    ProductFinish,
     ReturnClaim,
     Shipment,
     User,
+    Variant,
 )
 from tori.real_catalogue import KINDS
 from tori.warranty import ends_on
@@ -43,6 +50,9 @@ from tori.warranty_terms import find_terms, records
 
 pytestmark = test_checkout.pytestmark
 checkout_data = test_checkout.checkout_data
+shop = test_rewards.shop
+large = test_size_exchange.large
+Shop = test_size_exchange.Shop
 official_hosts = {
     "Giant": {"giant.vn", "www.giant-bicycles.com"},
     "Liv": {"www.liv-cycling.com"},
@@ -355,8 +365,11 @@ def test_one_serial_is_one_bike_per_brand_until_it_is_sold_again(
         returned.disposition = "restored"
     assert save(blocked) == 200
     assert save(kept) == 409
+    # Only the bike the customer still has is theirs to see.
     shown = guest.get(f"/api/orders/{order_id}/warranty").json()
-    assert [row["serial"] for row in shown] == [serial, serial]
+    assert [(row["unit_id"], row["serial"]) for row in shown] == [
+        (str(units[blocked].id), serial)
+    ]
 
     # Another brand may use the same number.
     with Session(database_engine()) as db, db.begin():
@@ -544,3 +557,314 @@ def test_a_part_without_terms_can_be_claimed_but_a_returned_one_cannot(
     desk = staff(None).get(f"/api/admin/orders/{order_id}/warranty").json()
     claimed = next(row for row in desk if row["unit_id"] == str(first.id))
     assert claimed["terms"] == [] and claimed["requests"][0]["fault"] == "It broke"
+
+
+passed = {"condition": "saleable", "verified_issue": "unused"}
+
+
+def put_serial(
+    client: TestClient, unit: OrderUnit, order_id: UUID, **data: str | None
+) -> tuple[int, str | None]:
+    result = client.put(
+        f"/api/admin/orders/{order_id}/units/{unit.id}/serial",
+        headers=headers,
+        json={"previous": None, **data},
+    )
+    detail = result.json().get("detail")
+    return result.status_code, detail["code"] if detail else None
+
+
+def warranty(client: TestClient, order_id: UUID) -> list[dict[str, Any]]:
+    result = client.get(f"/api/orders/{order_id}/warranty")
+    assert result.status_code == 200, result.text
+    return list(result.json())
+
+
+def request_service(client: TestClient, order_id: UUID, unit: OrderUnit) -> Any:
+    return client.post(
+        f"/api/orders/{order_id}/warranty-requests",
+        headers={**headers, "Idempotency-Key": uuid4().hex},
+        json={"unit_id": str(unit.id), "fault": "It creaks"},
+    )
+
+
+def set_disposition(unit: OrderUnit, value: str) -> None:
+    with Session(database_engine()) as db, db.begin():
+        db.get_one(OrderUnit, unit.id).disposition = value
+
+
+def test_a_return_pauses_the_warranty_work_and_a_withdrawal_resumes_it(
+    shop: Shop,
+) -> None:
+    buyer, admin, _, _ = shop
+    order_id = bought(shop)
+    (unit,) = order_units(order_id)
+    serial = uuid4().hex[:12].upper()
+    assert put_serial(admin, unit, order_id, serial=serial)[0] == 200
+    request_id = request_service(buyer, order_id, unit).json()["request_id"]
+    before = warranty(buyer, order_id)
+    path = f"/api/admin/orders/{order_id}/warranty-requests/{request_id}"
+
+    def move(previous: str, status: str) -> int:
+        return admin.post(
+            path,
+            headers=headers,
+            json={"previous": previous, "status": status, "note": "Checked"},
+        ).status_code
+
+    def offered() -> list[str]:
+        (row,) = admin.get(f"/api/admin/orders/{order_id}/warranty").json()
+        return list(row["next_steps"])
+
+    def ask_return() -> str:
+        result = buyer.post(
+            f"/api/orders/{order_id}/returns",
+            headers={**headers, "Idempotency-Key": uuid4().hex},
+            json={"unit_ids": [str(unit.id)], "reason": "Changed my mind"},
+        )
+        assert result.status_code == 201, result.text
+        return str(result.json()["claim_ids"][0])
+
+    # An open request never costs the buyer the days they have to return the bike.
+    claim = ask_return()
+    assert offered() == ["refused"]
+    assert move("requested", "accepted") == 409
+    withdrawn = buyer.post(
+        f"/api/orders/{order_id}/returns/{claim}/withdraw",
+        headers={**headers, "Idempotency-Key": uuid4().hex},
+    )
+    assert withdrawn.status_code == 200, withdrawn.text
+    assert warranty(buyer, order_id) == before
+    assert offered() == ["accepted", "refused"]
+    assert move("requested", "accepted") == 200
+
+    claim = ask_return()
+    done(act(admin, order_id, claim, "approve"))
+    done(act(admin, order_id, claim, "receive", **passed))
+    done(act(admin, order_id, claim, "settle"))
+    assert offered() == ["refused", "closed"]
+    assert move("accepted", "sent_to_brand") == move("accepted", "repaired") == 409
+    # The store still sees the request, so it can close it.
+    queue = "/api/admin/warranty-requests"
+    assert request_id in {row["id"] for row in admin.get(queue).json()}
+    assert move("accepted", "closed") == 200
+    # The bike is no longer the buyer's, and neither is its serial.
+    assert warranty(buyer, order_id) == []
+    assert serial not in buyer.get(f"/api/orders/{order_id}/handover").text
+
+
+def test_an_exchanged_bike_starts_its_own_warranty_and_serial(
+    shop: Shop, large: str
+) -> None:
+    buyer, admin, sku, _ = shop
+    set_brand(sku, "Giant")
+    order_id = bought(shop)
+    (old,) = order_units(order_id)
+    first = uuid4().hex[:12].upper()
+    assert put_serial(admin, old, order_id, serial=first)[0] == 200
+    test_rewards.days_pass(order_id, 3)
+    (before,) = warranty(buyer, order_id)
+    claim = asked(buyer, order_id, large)
+    done(act(admin, order_id, claim, "approve"))
+    done(act(admin, order_id, claim, "receive", **passed))
+    # Until the swap the buyer's bike is still the first one.
+    assert warranty(buyer, order_id)[0]["serial"] == first
+    assert put_serial(admin, old, order_id, serial=first)[0] == 200
+    done(act(admin, order_id, claim, "exchange"))
+
+    (after,) = warranty(buyer, order_id)
+    new = next(unit for unit in order_units(order_id) if unit.id != old.id)
+    assert after["unit_id"] == str(new.id) and after["size"] == "L"
+    assert after["serial"] is None and after["can_request"]
+    assert after["saved_with_order"]
+    with Session(database_engine()) as db:
+        swapped_at = db.scalars(
+            select(OrderHistory.recorded_at).where(
+                OrderHistory.order_id == order_id,
+                OrderHistory.operation == f"return:exchange:{claim}",
+            )
+        ).one()
+    assert datetime.fromisoformat(after["received_at"]) == swapped_at
+    assert before["received_at"] < after["received_at"]
+    assert [
+        (term["part"], term["term"], term["ends_on"]) for term in after["terms"]
+    ] == [
+        (term["part"], term["term"], ends and ends.isoformat())
+        for term in before["terms"]
+        for ends in [ends_on(swapped_at, term["term"])]
+    ]
+    # The first bike left with its number; the new one cannot borrow a live number.
+    assert first not in buyer.get(f"/api/orders/{order_id}/handover").text
+    assert put_serial(admin, old, order_id, serial=first) == (
+        409,
+        "bike_not_handed_over",
+    )
+    second = uuid4().hex[:12].upper()
+    assert put_serial(admin, new, order_id, serial=second)[0] == 200
+    assert warranty(buyer, order_id)[0]["serial"] == second
+    # The first bike is on the shelf again, so its next buyer gets its number.
+    other = bought(shop)
+    (resold,) = order_units(other)
+    assert put_serial(admin, resold, other, serial=second) == (409, "serial_taken")
+    assert put_serial(admin, resold, other, serial=first)[0] == 200
+
+
+@pytest.mark.parametrize("held", ["quarantined", "awaiting_receipt"])
+def test_a_bike_that_is_not_back_on_the_shelf_keeps_its_serial(
+    shop: Shop, held: str
+) -> None:
+    _, admin, _, _ = shop
+    orders = [bought(shop), bought(shop)]
+    units = [order_units(order_id)[0] for order_id in orders]
+    serial = uuid4().hex[:12].upper()
+    assert put_serial(admin, units[0], orders[0], serial=serial)[0] == 200
+    set_disposition(units[0], held)
+    refused = put_serial(admin, units[1], orders[1], serial=serial)
+    assert refused == (409, "serial_taken")
+
+
+def test_two_stores_racing_for_a_returned_serial_get_one_winner(shop: Shop) -> None:
+    _, admin, _, _ = shop
+    orders = [bought(shop) for _ in range(3)]
+    units = [order_units(order_id)[0] for order_id in orders]
+    serial = uuid4().hex[:12].upper()
+    assert put_serial(admin, units[0], orders[0], serial=serial)[0] == 200
+    set_disposition(units[0], "restored")
+    desks = [staff(None), staff(None)]
+    with ThreadPoolExecutor(2) as pool:
+        with Session(database_engine()) as db, db.begin():
+            db.scalars(
+                select(FrameSerial)
+                .where(FrameSerial.unit_id == units[0].id)
+                .with_for_update()
+            ).all()
+            saves = [
+                pool.submit(
+                    put_serial, desks[i], units[i + 1], orders[i + 1], serial=serial
+                )
+                for i in range(2)
+            ]
+            blocked = text(
+                "SELECT count(*) FROM pg_stat_activity"
+                " WHERE datname = current_database() AND wait_event_type = 'Lock'"
+            )
+            deadline = time.monotonic() + 20
+            while db.scalar(blocked) != 2 and time.monotonic() < deadline:
+                time.sleep(0.05)
+                db.execute(text("SELECT pg_stat_clear_snapshot()"))
+        results = sorted((save.result(timeout=20) for save in saves), key=str)
+    assert results == [(200, None), (409, "serial_taken")]
+
+
+def test_a_substitute_bike_brings_its_own_brand_and_terms(shop: Shop) -> None:
+    buyer, admin, sku, stores = shop
+    set_brand(sku, "Giant")
+    order_id = bought(shop)
+    (unit,) = order_units(order_id)
+    serial = uuid4().hex[:12].upper()
+    assert put_serial(admin, unit, order_id, serial=serial)[0] == 200
+    (before,) = warranty(buyer, order_id)
+    other_size = add_size(sku, "XL", stores)
+    other_brand = f"trek-{uuid4().hex}"
+    with Session(database_engine()) as db, db.begin():
+        first = db.scalars(select(Product).where(Product.slug == sku)).one()
+        model = db.scalars(select(Variant).where(Variant.sku == sku)).one()
+        trek_bike = Bike(slug=other_brand, category=first.category)
+        db.add(trek_bike)
+        db.flush()
+        trek = Product(
+            slug=other_brand,
+            kind=first.kind,
+            category=first.category,
+            bike_id=trek_bike.id,
+            provenance={"brand": "Trek"},
+        )
+        db.add(trek)
+        db.flush()
+        db.add(ProductFinish(product_id=trek.id, name="black"))
+        db.flush()
+        db.add(
+            Variant(
+                product_id=trek.id,
+                bike_id=trek_bike.id,
+                sku=other_brand,
+                size="M",
+                finish="black",
+                options={"size": "M", "finish": "black"},
+                price_vnd=model.price_vnd,
+                weight_grams=5000,
+                archived=True,
+            )
+        )
+
+    def substitute(target: str, previous: int) -> int:
+        result = admin.post(
+            f"/api/admin/orders/{order_id}/handover",
+            headers=headers,
+            json={
+                "bike_unit_id": str(unit.id),
+                "unit_id": str(unit.id),
+                "previous": previous,
+                "kind": "replacement",
+                "substitute_sku": target,
+                "substitute_lot": "B2",
+                "consent_reference": "Signed note",
+            },
+        )
+        assert result.status_code == 201, result.text
+        return int(result.json()["id"])
+
+    # Another size of the same bike keeps what the order saved.
+    event = substitute(other_size, 0)
+    assert warranty(buyer, order_id) == [before]
+    substitute(other_brand, event)
+    (after,) = warranty(buyer, order_id)
+    assert {term["part"]["en"]: term["term"] for term in after["terms"]}[
+        "Frame and rigid fork"
+    ] == "lifetime"
+    # The order never saved these terms, so the shop gives no end date.
+    assert not after["saved_with_order"]
+    assert {term["ends_on"] for term in after["terms"]} == {None}
+    kept = {"serial": serial, "previous": serial}
+    assert put_serial(admin, unit, order_id, **kept) == (409, "reason_required")
+    kept["reason"] = "The substitute is a Trek"
+    assert put_serial(admin, unit, order_id, **kept)[0] == 200
+    with Session(database_engine()) as db:
+        rows = db.execute(
+            select(FrameSerial.brand, FrameSerial.holds)
+            .where(FrameSerial.unit_id == unit.id)
+            .order_by(FrameSerial.id)
+        ).all()
+    assert [tuple(row) for row in rows] == [("Giant", False), ("Trek", True)]
+
+
+def test_a_serial_waits_for_the_customer_to_take_the_bike(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    _, sku, stores = checkout_data
+    guest = TestClient(app, base_url=origin, client=(uuid4().hex, 50000))
+    order_id = create_paid_split_delivery(guest, sku, stores)
+    unit = order_units(order_id)[0]
+    with Session(database_engine()) as db, db.begin():
+        shipment = db.get_one(Shipment, unit.shipment_id)
+        shipment.status = "shipped"
+        shipment.shipped_at = now
+    desk = staff(stores[0])
+    serial = uuid4().hex[:12].upper()
+    assert put_serial(desk, unit, order_id, serial=serial)[0] == 200
+    assert serial not in str(warranty(guest, order_id))
+    assert serial in desk.get(f"/api/admin/orders/{order_id}/warranty").text
+    deliver(unit.shipment_id, now)
+    assert serial in str(warranty(guest, order_id))
+
+
+def test_a_store_cannot_tell_whether_another_stores_order_exists(shop: Shop) -> None:
+    _, _, _, stores = shop
+    order_id = bought(shop)
+    answers = [
+        staff(stores[1]).get(f"/api/admin/orders/{target}/warranty")
+        for target in (order_id, uuid4())
+    ]
+    assert [answer.status_code for answer in answers] == [404, 404]
+    assert answers[0].json() == answers[1].json()
+    assert staff(stores[0]).get(f"/api/admin/orders/{order_id}/warranty").is_success

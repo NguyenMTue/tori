@@ -5,7 +5,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import AfterValidator, BaseModel, ConfigDict, StringConstraints
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -22,9 +22,17 @@ from tori.fulfilment import (
     staff_order,
     staff_user,
 )
-from tori.handover import available, handover_store, last_serial, missing, received
+from tori.handover import (
+    available,
+    handover_store,
+    last_serial,
+    missing,
+    received,
+    swap,
+)
 from tori.models import (
     FrameSerial,
+    HandoverEvent,
     Order,
     OrderAction,
     OrderLine,
@@ -36,7 +44,8 @@ from tori.models import (
 )
 from tori.orders import IdempotencyKey
 from tori.rates import database_time, local_time
-from tori.warranty_terms import Term, product_terms, variant_terms
+from tori.staff_desk import order_scope
+from tori.warranty_terms import Term, product_terms
 
 router = APIRouter()
 
@@ -75,7 +84,7 @@ class UnitWarranty(BaseModel):
     size: str | None
     received_at: datetime | None
     serial: str | None
-    # False for orders placed before the shop kept terms: these are today's, not the order's.
+    # False when the order never saved these terms: they are today's, not the order's.
     saved_with_order: bool
     terms: list[DatedTerm]
     requests: list[RequestView]
@@ -158,16 +167,50 @@ def product_warranty(slug: str, db: Database) -> list[Term]:
     return product_terms(product)
 
 
+def handed_variant(db: Session, unit: OrderUnit, line: OrderLine) -> Variant:
+    """What the customer really holds: staff may have handed over a substitute."""
+    substitute = db.scalar(
+        select(Variant)
+        .join(HandoverEvent, HandoverEvent.facts["sku"].astext == Variant.sku)
+        .where(
+            HandoverEvent.unit_id == unit.id,
+            HandoverEvent.facts.has_key("consent_reference"),
+        )
+        .order_by(HandoverEvent.id.desc())
+        .limit(1)
+    )
+    return substitute or db.get_one(Variant, line.variant_id)
+
+
+def saved_terms(db: Session, order: Order, product_id: int) -> list[Term] | None:
+    """Terms belong to the product, so another size bought or swapped keeps them."""
+    saved = order.snapshot.get("warranties", {})
+    for sku in db.scalars(
+        select(OrderLine.sku)
+        .join(Variant, Variant.id == OrderLine.variant_id)
+        .where(OrderLine.order_id == order.id, Variant.product_id == product_id)
+    ):
+        if sku in saved:
+            return [Term.model_validate(term) for term in saved[sku]]
+    return None
+
+
+def next_steps(db: Session, order: Order, unit: OrderUnit, status: str) -> list[str]:
+    allowed = steps.get(status, [])
+    if available(db, order, unit):
+        return allowed
+    # The item is coming back or is gone: all that is left is to end the request.
+    return [step for step in allowed if step not in steps]
+
+
 def unit_warranty(
     db: Session, order: Order, unit: OrderUnit, line: OrderLine
 ) -> UnitWarranty:
-    frozen = order.snapshot.get("warranties", {}).get(line.sku)
-    terms = (
-        [Term.model_validate(term) for term in frozen]
-        if frozen is not None
-        else variant_terms(db, {line.variant_id}).get(line.sku, [])
-    )
-    start = received(db, order, unit)
+    product = db.get_one(Product, handed_variant(db, unit, line).product_id)
+    saved = saved_terms(db, order, product.id)
+    terms = product_terms(product) if saved is None else saved
+    exchange = swap(db, order, unit)
+    start = exchange.recorded_at if exchange else received(db, order, unit)
     serial = last_serial(db, unit.id)
     requests = db.scalars(
         select(WarrantyRequest)
@@ -182,12 +225,12 @@ def unit_warranty(
         size=line.size,
         received_at=start,
         serial=serial.serial if serial else None,
-        saved_with_order=frozen is not None,
+        saved_with_order=saved is not None,
         terms=[
             DatedTerm(
                 **term.model_dump(),
                 ends_on=ends_on(start, term.term)
-                if frozen is not None and term.vietnam
+                if saved is not None and term.vietnam
                 else None,
             )
             for term in terms
@@ -217,10 +260,16 @@ def order_warranty(
 ) -> list[UnitWarranty]:
     with db.begin():
         order = owner_order(db, order_id, request, allow_grant=True)
-        return [
+        views = [
             unit_warranty(db, order, unit, line)
             for unit, line in order_pairs(db, order)
+            # A returned or exchanged item has no warranty left with this customer.
+            if unit.disposition == "active"
         ]
+        for view in views:
+            if view.received_at is None:
+                view.serial = None
+        return views
 
 
 @router.post(
@@ -327,7 +376,7 @@ def update_request(
         require_store(actor, store)
         if row.status != data.previous:
             raise conflict("warranty_changed")
-        if data.status not in steps.get(row.status, []):
+        if data.status not in next_steps(db, order, unit, row.status):
             raise conflict("warranty_step_unavailable")
         if data.status == "refused" and data.note is None:
             raise conflict("reason_required")
@@ -364,7 +413,12 @@ def staff_warranty(
     response.headers["Cache-Control"] = "no-store"
     with db.begin():
         actor = staff_user(request, db)
-        order = staff_order(db, order_id)
+        query = select(Order).where(Order.id == order_id)
+        if actor.store_id is not None:
+            query = query.where(order_scope(actor.store_id))
+        order = db.scalar(query)
+        if order is None:
+            raise HTTPException(404, detail={"code": "order_not_found"})
         views = []
         for unit, line in order_pairs(db, order):
             if actor.role != "admin" and actor.store_id != handover_store(unit):
@@ -374,7 +428,7 @@ def staff_warranty(
                 StaffUnitWarranty(
                     **dict(view),
                     can_record_serial=handed_over(db, order, unit, line),
-                    next_steps=steps.get(view.requests[-1].status, [])
+                    next_steps=next_steps(db, order, unit, view.requests[-1].status)
                     if view.requests
                     else [],
                 )
@@ -408,24 +462,22 @@ def record_serial(
             raise missing()
         if not handed_over(db, order, unit, line):
             raise conflict("bike_not_handed_over")
+        product = db.get_one(Product, handed_variant(db, unit, line).product_id)
+        # Products without a brand share one empty brand.
+        brand = str(product.provenance.get("brand") or "")
         current = last_serial(db, unit.id)
-        if current and current.holds and current.serial == data.serial:
+        if (
+            current
+            and current.holds
+            and (current.serial, current.brand) == (data.serial, brand)
+        ):
             return SerialView(serial=current.serial)
         if data.previous != (current.serial if current else None):
             raise conflict("serial_changed")
         if current and data.reason is None:
             raise conflict("reason_required")
-        # Products without a brand share one empty brand.
-        brand = str(
-            db.scalar(
-                select(Product.provenance["brand"].astext)
-                .join(Variant, Variant.product_id == Product.id)
-                .where(Variant.id == line.variant_id)
-            )
-            or ""
-        )
         holder = db.execute(
-            select(FrameSerial, OrderUnit.disposition)
+            select(FrameSerial.id, OrderUnit.disposition)
             .join(OrderUnit, OrderUnit.id == FrameSerial.unit_id)
             .where(
                 func.lower(FrameSerial.brand) == brand.lower(),
@@ -433,11 +485,17 @@ def record_serial(
                 FrameSerial.holds,
             )
         ).one_or_none()
-        if holder:
-            if holder.disposition == "active":
-                raise conflict("serial_taken")
-            # The returned bike was sold again; its old order keeps showing the serial.
-            holder.FrameSerial.holds = False
+        # Only a bike back on the shelf can be sold again, and only once.
+        if holder and (
+            holder.disposition != "restored"
+            or not db.scalar(
+                update(FrameSerial)
+                .where(FrameSerial.id == holder.id, FrameSerial.holds)
+                .values(holds=False)
+                .returning(FrameSerial.id)
+            )
+        ):
+            raise conflict("serial_taken")
         if current:
             current.holds = False
         db.flush()
