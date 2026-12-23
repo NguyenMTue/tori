@@ -333,6 +333,22 @@ def test_photo_uploads_are_limited_per_person_and_left_behind_ones_are_removed(
 
 
 @needs_decoder
+def test_photo_uploads_per_minute_are_limited_so_one_person_cannot_hold_the_decoder(
+    shop: Shop,
+) -> None:
+    buyer = shop[0]
+    order_id = bought(shop)
+    # A busy decoder leaves no photo row, so the daily limit never stops this loop.
+    with product_photos.decoder:
+        codes = [upload(buyer, order_id, png()).status_code for _ in range(6)]
+        limited = upload(buyer, order_id, png())
+    assert codes == [503] * 6
+    assert limited.status_code == 429
+    assert limited.json()["detail"]["code"] == "photo_rate"
+    assert limited.headers["Retry-After"] == "60"
+
+
+@needs_decoder
 def test_sending_photos_racing_their_removal_never_loses_a_sent_one(shop: Shop) -> None:
     buyer, _, _, _ = shop
     order_id = bought(shop)
