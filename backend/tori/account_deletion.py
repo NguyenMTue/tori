@@ -4,7 +4,17 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel
-from sqlalchemy import ColumnElement, Select, and_, delete, func, or_, select, update
+from sqlalchemy import (
+    ColumnElement,
+    Select,
+    and_,
+    case,
+    delete,
+    func,
+    or_,
+    select,
+    update,
+)
 
 from tori.account_export import owned_orders
 from tori.account_mail import queue_proof
@@ -27,6 +37,7 @@ from tori.models import (
     MailProof,
     Order,
     OrderAccessGrant,
+    OrderHistory,
     OrderLine,
     OrderUnit,
     OutboxJob,
@@ -42,6 +53,7 @@ from tori.models import (
     SupportMessage,
     SupportThread,
     User,
+    WarrantyRequest,
 )
 from tori.models import Session as LoginSession
 from tori.order_access import customer
@@ -374,6 +386,25 @@ def erase(db: Database, user: User) -> None:
         )
     )
     db.execute(delete(OrderAccessGrant).where(OrderAccessGrant.order_id.in_(owned)))
+    # Warranty claims keep their steps for the brand; the words of both sides go.
+    # Frame serials stay: they name the bike, not its rider.
+    db.execute(
+        update(WarrantyRequest)
+        .where(WarrantyRequest.order_id.in_(owned))
+        .values(
+            fault=removed,
+            note=case((WarrantyRequest.note.is_(None), None), else_=removed),
+        )
+    )
+    db.execute(
+        update(OrderHistory)
+        .where(
+            OrderHistory.order_id.in_(owned),
+            OrderHistory.operation.startswith("warranty:"),
+            OrderHistory.details.has_key("note"),
+        )
+        .values(details={"note": removed})
+    )
 
     # Workshop visits: the time and the work stay, the contact and the words go.
     visits: ColumnElement[bool] = Assessment.booking_id.in_(bookings)

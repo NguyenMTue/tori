@@ -18,10 +18,12 @@ from tori.models import (
     Assessment,
     Booking,
     Checkout,
+    FrameSerial,
     Identity,
     Order,
     OrderClaim,
     OrderLine,
+    OrderUnit,
     Payment,
     PickupSlot,
     Quote,
@@ -38,6 +40,7 @@ from tori.models import (
     SupportThread,
     User,
     Variant,
+    WarrantyRequest,
 )
 from tori.order_access import customer
 from tori.rates import database_time
@@ -146,6 +149,36 @@ def order_records(db: Database, user: User) -> list[Record]:
         .where(ReturnClaim.order_id.in_(owned))
         .order_by(ReturnClaim.requested_at, ReturnClaim.id),
     )
+    warranties = by_order(
+        db,
+        select(
+            WarrantyRequest.order_id,
+            OrderLine.name.label("item"),
+            WarrantyRequest.requested_at,
+            WarrantyRequest.updated_at,
+            WarrantyRequest.status,
+            WarrantyRequest.fault,
+            WarrantyRequest.note,
+        )
+        .join(OrderUnit, OrderUnit.id == WarrantyRequest.unit_id)
+        .join(OrderLine, OrderLine.id == OrderUnit.line_id)
+        .where(WarrantyRequest.order_id.in_(owned))
+        .order_by(WarrantyRequest.requested_at, WarrantyRequest.id),
+    )
+    # The serial the customer is shown: the one that still holds.
+    frames = by_order(
+        db,
+        select(
+            OrderLine.order_id,
+            OrderLine.name.label("item"),
+            FrameSerial.brand,
+            FrameSerial.serial,
+        )
+        .join(OrderUnit, OrderUnit.id == FrameSerial.unit_id)
+        .join(OrderLine, OrderLine.id == OrderUnit.line_id)
+        .where(OrderLine.order_id.in_(owned), FrameSerial.holds)
+        .order_by(FrameSerial.id),
+    )
     result = []
     for order in db.scalars(
         select(Order)
@@ -173,6 +206,8 @@ def order_records(db: Database, user: User) -> list[Record]:
                 "pickup": next(iter(pickups[order.id]), None),
                 "refunds": refunds[order.id],
                 "returns": returns[order.id],
+                "warranties": warranties[order.id],
+                "frame_serials": frames[order.id],
             }
         )
     return result
