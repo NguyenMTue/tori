@@ -10,13 +10,15 @@ from functools import cache
 from itertools import pairwise
 from math import cos, hypot, radians
 from pathlib import Path
-from typing import Literal, NotRequired, TypedDict
+from typing import Annotated, Literal, NotRequired, TypedDict
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Request, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy import select
 
+from tori.admin_audit import audit_change
+from tori.cash import CashAbsence, cash_delivery
 from tori.checkout import conflict
 from tori.db import Database
 from tori.fulfilment import (
@@ -28,7 +30,7 @@ from tori.fulfilment import (
     staff_order,
     staff_user,
 )
-from tori.models import DeliveryTrip, Order, Shipment, Store
+from tori.models import DeliveryTrip, Order, OrderAction, Payment, Shipment, Store
 from tori.rates import database_time
 
 router = APIRouter()
@@ -283,7 +285,9 @@ def delivery_view(
     )
 
 
-def deliveries(db: Database, order: Order, store_id: int | None) -> DeliveriesView:
+def deliveries(
+    db: Database, order: Order, store_id: int | None, *, startable: bool = False
+) -> DeliveriesView:
     now = database_time(db)
     shipments = select(Shipment).where(Shipment.order_id == order.id)
     if store_id is not None:
@@ -294,11 +298,17 @@ def deliveries(db: Database, order: Order, store_id: int | None) -> DeliveriesVi
     ]
     return DeliveriesView(
         server_time=now,
-        # A parcel sent without a simulated ride has nothing to follow.
+        # A parcel sent without a simulated ride has nothing to follow; staff can start one.
         deliveries=[
             row
             for row in rows
-            if order.state == "kept" and (row.trip or row.status == "preparing")
+            if order.state == "kept"
+            and (
+                row.trip
+                or row.status == "preparing"
+                or startable
+                and row.status == "shipped"
+            )
         ],
     )
 
@@ -348,7 +358,7 @@ def staff_trips(
     response.headers["Cache-Control"] = "no-store"
     with db.begin():
         actor = staff_user(request, db)
-        return deliveries(db, staff_order(db, order_id), actor.store_id)
+        return deliveries(db, staff_order(db, order_id), actor.store_id, startable=True)
 
 
 @router.get("/admin/orders/{order_id}/trips/{trip_id}/road")
@@ -366,18 +376,137 @@ class TripStart(BaseModel):
     pace: Pace
 
 
+class TripChange(BaseModel):
+    # The trip the staff screen showed: two people pressing at once change it once.
+    revision: int = Field(ge=1, strict=True)
+
+
+class TripMove(TripChange):
+    action: Literal["pause", "resume", "next"]
+
+
+class TripSpeed(TripChange):
+    action: Literal["speed"]
+    speed: Literal[1, 2, 5, 10, 30]
+
+
+class TripFailure(TripChange):
+    action: Literal["fail"]
+    reason: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)
+    ]
+
+
+TripAction = Annotated[
+    TripStart | TripMove | TripSpeed | TripFailure, Field(discriminator="action")
+]
+
+
+def running(db: Database, shipment: Shipment, revision: int) -> DeliveryTrip:
+    """The trip on the road, if it still is the one the staff screen showed."""
+    trip = last_trip(db, shipment.id)
+    if shipment.status != "shipped" or trip is None or trip.failed_at is not None:
+        raise conflict("trip_not_running")
+    if trip.revision != revision:
+        raise conflict("trip_changed", revision=trip.revision)
+    return trip
+
+
 @router.post(
     "/admin/orders/{order_id}/shipments/{shipment_id}/trip", dependencies=mutation
 )
 def steer(
     order_id: UUID,
     shipment_id: UUID,
-    data: TripStart,
+    data: TripAction,
     request: Request,
     response: Response,
     db: Database,
 ) -> DeliveryView:
     response.headers["Cache-Control"] = "no-store"
+    if isinstance(data, TripStart):
+        return start(order_id, shipment_id, data.pace, request, response, db)
+    if isinstance(data, TripFailure):
+        return fail(order_id, shipment_id, data, request, response, db)
+    with db.begin():
+        actor = staff_user(request, db)
+        order = staff_order(db, order_id)
+        shipment = locked_shipment(db, order_id, shipment_id, actor)
+        trip = running(db, shipment, data.revision)
+        now = database_time(db)
+        settle(trip, now)
+        if trip.arrived_at is not None:
+            raise conflict("trip_arrived", revision=trip.revision)
+        if isinstance(data, TripSpeed):
+            trip.speed = data.speed
+        elif data.action == "next":
+            skip(trip, now)
+        else:
+            trip.paused = data.action == "pause"
+        trip.revision += 1
+        db.flush()
+        return delivery_view(db, order, shipment, now)
+
+
+def fail(
+    order_id: UUID,
+    shipment_id: UUID,
+    data: TripFailure,
+    request: Request,
+    response: Response,
+    db: Database,
+) -> DeliveryView:
+    """Nobody took the parcel. It stays sent, and a new start is the next attempt."""
+    with db.begin():
+        actor = staff_user(request, db)
+        order = staff_order(db, order_id)
+        shipment = locked_shipment(db, order_id, shipment_id, actor)
+        trip = running(db, shipment, data.revision)
+        key = f"trip:{trip.id}"
+        payment = db.get_one(Payment, order.id)
+        # Cash orders already count missed visits, and send the parcel back at the second.
+        # A request cut off after the count was made must not count again.
+        count = (
+            payment.method == "cash_delivery"
+            and db.get(OrderAction, (order.id, f"cash:{key}")) is None
+        )
+        missed = shipment.cash_delivery_attempts
+    if count:
+        absence = CashAbsence(
+            action="absent", failed_attempts=missed, reason=data.reason
+        )
+        cash_delivery(order_id, shipment_id, absence, request, response, db, key)
+    with db.begin():
+        actor = staff_user(request, db)
+        order = staff_order(db, order_id)
+        shipment = locked_shipment(db, order_id, shipment_id, actor)
+        trip = db.get_one(DeliveryTrip, trip.id, populate_existing=True)
+        now = database_time(db)
+        if trip.failed_at is None:
+            settle(trip, now)
+            trip.paused = True
+            trip.failed_at = now
+            trip.failed_reason = data.reason
+            trip.revision += 1
+            audit_change(
+                db,
+                actor.id,
+                "shipment.miss",
+                subject_id=shipment.id,
+                store_id=shipment.store_id,
+            )
+            db.flush()
+        return delivery_view(db, order, shipment, now)
+
+
+def start(
+    order_id: UUID,
+    shipment_id: UUID,
+    pace: Pace,
+    request: Request,
+    response: Response,
+    db: Database,
+) -> DeliveryView:
     with db.begin():
         actor = staff_user(request, db)
         staff_order(db, order_id)
@@ -403,7 +532,7 @@ def steer(
         now = database_time(db)
         trip = last_trip(db, shipment.id)
         if trip is not None and trip.failed_at is None:
-            if trip.pace != data.pace:
+            if trip.pace != pace:
                 raise conflict("trip_running", revision=trip.revision)
             return delivery_view(db, order, shipment, now)
         store = db.get_one(Store, shipment.store_id).code
@@ -414,10 +543,8 @@ def steer(
                 shipment_id=shipment.id,
                 attempt=trip.attempt + 1 if trip else 1,
                 place=place,
-                pace=data.pace,
-                duration_seconds=trip_seconds(
-                    data.pace, length(line) if line else None
-                ),
+                pace=pace,
+                duration_seconds=trip_seconds(pace, length(line) if line else None),
                 started_at=now,
                 base_seconds=0,
                 moved_at=now,

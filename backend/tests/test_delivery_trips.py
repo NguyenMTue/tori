@@ -1,6 +1,7 @@
 """A simulated trip: who may see it, who may steer it, and what it never decides."""
 
 from datetime import timedelta
+from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
@@ -8,13 +9,20 @@ import test_checkout
 from fastapi.testclient import TestClient
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
-from test_cash import history, sign_in, together
-from test_checkout import headers, origin, pay_request, staff_login
+from test_cash import (
+    delivery_order,
+    delivery_zone,
+    history,
+    sign_in,
+    together,
+)
+from test_checkout import headers, origin, pay_request, set_price, staff_login
 
 from tori.auth import token_hash
 from tori.db import database_engine
 from tori.main import app
 from tori.models import (
+    AdminAuditEvent,
     DeliveryCoverage,
     DeliveryLocality,
     DeliveryTrip,
@@ -218,3 +226,131 @@ def test_two_people_start_one_trip(
             select(DeliveryTrip).join(Shipment).where(Shipment.order_id == order_id)
         ).all()
         assert [row.attempt for row in rows] == [1]
+
+
+def steer(staff: TestClient, path: str, code: int = 200, **body: object) -> Any:
+    answer = staff.post(f"{path}/trip", headers=headers, json=body)
+    assert answer.status_code == code, answer.text
+    return answer.json()["trip" if code == 200 else "detail"]
+
+
+@pytest.mark.parametrize("checkout_data", ["accessory"], indirect=True)
+def test_staff_pause_speed_up_and_skip_a_trip(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    buyer, sku, stores = checkout_data
+    order_id, path, store, elsewhere = hanoi_order(buyer, sku, stores)
+    with client("staff") as staff, client("there") as there:
+        staff_login(staff, store)
+        staff_login(there, elsewhere)
+        steer(staff, path, 409, action="pause", revision=1)
+        # Sent with the ordinary form: nothing for the buyer to follow until staff start a ride.
+        sent = {"tracking": "BY-HAND"}
+        assert (
+            staff.post(f"{path}/dispatch", headers=headers, json=sent).status_code
+            == 200
+        )
+        assert buyer.get(f"/api/orders/{order_id}/trips").json()["deliveries"] == []
+        desk = staff.get(f"/api/admin/orders/{order_id}/trips").json()["deliveries"]
+        assert desk[0]["status"] == "shipped" and desk[0]["trip"] is None
+        steer(staff, path, action="start", pace="demo")
+        rewind(30)
+        stopped = steer(staff, path, action="pause", revision=1)
+        assert stopped["state"] == "paused" and stopped["revision"] == 2
+        assert 0.25 <= stopped["fraction"] < 0.35
+        rewind(1000)
+        assert (
+            buyer.get(f"/api/orders/{order_id}/trips").json()["deliveries"][0]["trip"][
+                "fraction"
+            ]
+            == stopped["fraction"]
+        )
+        # A second screen still showing the first state changes nothing.
+        stale = steer(staff, path, 409, action="speed", revision=1, speed=10)
+        assert stale["code"] == "trip_changed"
+        steer(staff, path, 422, action="speed", revision=2, speed=31)
+        steer(there, path, 404, action="resume", revision=2)
+        assert (
+            buyer.post(
+                f"{path}/trip", headers=headers, json={"action": "next", "revision": 2}
+            ).status_code
+            == 403
+        )
+        steer(staff, path, action="resume", revision=2)
+        fast = steer(staff, path, action="speed", revision=3, speed=10)
+        assert fast["speed"] == 10 and fast["state"] == "moving"
+        near = steer(staff, path, action="next", revision=4)
+        assert near["step"] == "near" and 0.85 <= near["fraction"] < 1
+        door = steer(staff, path, action="next", revision=5)
+        assert door["state"] == "arrived"
+        for action in ({"action": "next"}, {"action": "pause"}):
+            assert (
+                steer(staff, path, 409, revision=6, **action)["code"] == "trip_arrived"
+            )
+    shipment = buyer.get(f"/api/orders/{order_id}").json()["shipments"][0]
+    assert shipment["status"] == "shipped"
+
+
+@pytest.mark.parametrize("checkout_data", ["accessory"], indirect=True)
+def test_a_failed_attempt_keeps_its_reason_and_the_next_start_is_a_new_attempt(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    buyer, sku, stores = checkout_data
+    order_id, path, store, _ = hanoi_order(buyer, sku, stores)
+    seen = f"/api/orders/{order_id}/trips"
+    with client("staff") as staff:
+        staff_login(staff, store)
+        steer(staff, path, action="start", pace="demo")
+        rewind(5000)
+        steer(staff, path, 422, action="fail", revision=1, reason="   ")
+        failed = steer(staff, path, action="fail", revision=1, reason="Không có nhà")
+        assert failed["state"] == "failed" and failed["failed_reason"] == "Không có nhà"
+        assert (
+            steer(staff, path, 409, action="fail", revision=2, reason="x")["code"]
+            == "trip_not_running"
+        )
+        shown = buyer.get(seen).json()["deliveries"][0]
+        assert shown["status"] == "shipped" and shown["trip"]["state"] == "failed"
+        again = steer(staff, path, action="start", pace="demo")
+        assert again["attempt"] == 2 and again["state"] == "moving"
+        assert again["failed_reason"] is None
+    with Session(database_engine()) as db:
+        logged = db.scalars(
+            select(AdminAuditEvent.action).where(
+                AdminAuditEvent.subject_id == path.rsplit("/", 1)[1]
+            )
+        ).all()
+    assert sorted(logged) == ["shipment.dispatch", "shipment.miss"]
+
+
+@pytest.mark.parametrize("checkout_data", ["accessory"], indirect=True)
+def test_a_failed_attempt_with_cash_counts_as_a_missed_visit(
+    checkout_data: tuple[TestClient, str, list[int]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    buyer, sku, stores = checkout_data
+    monkeypatch.setenv("TORI_CASH_ENABLED", "1")
+    sign_in(buyer)
+    set_price(sku, 200_000)
+    delivery_zone(sku, stores[0])
+    order_id, path, _ = delivery_order(buyer, sku)
+    with client("staff") as staff, client("two") as two:
+        staff_login(staff, stores[0])
+        staff_login(two, stores[0])
+        steer(staff, path, action="start", pace="demo")
+        fail: dict[str, object] = {"action": "fail", "revision": 1, "reason": "Vắng"}
+        # Two people report the same visit: it counts once.
+        assert 200 in together(
+            (staff, f"{path}/trip", "a", fail), (two, f"{path}/trip", "b", fail)
+        )
+        assert len(history(order_id, "cash:absent:")) == 1
+        # Arriving never takes the money: the order is still unpaid at the door.
+        steer(staff, path, action="start", pace="demo")
+        rewind(5000)
+        assert buyer.get(f"/api/orders/{order_id}").json()["cash"]["state"] == (
+            "cash_due"
+        )
+        back = steer(staff, path, action="fail", revision=1, reason="Vắng lần hai")
+        assert back["state"] == "returning"
+        assert len(history(order_id, "cash:absent:")) == 2
+        steer(staff, path, 409, action="start", pace="demo")

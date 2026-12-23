@@ -39,6 +39,7 @@ const actions = {
   "fit.withdraw": ["Thu hồi quy tắc lắp ráp", "Withdraw fit rule"],
   "pickup.slot": ["Sửa khung giờ nhận hàng", "Edit pickup slot"],
   "shipment.dispatch": ["Gửi hàng", "Dispatch shipment"],
+  "shipment.miss": ["Giao hụt (mô phỏng)", "Failed delivery (simulated)"],
   "shipment.deliver": ["Giao hàng xong", "Mark delivered"],
   "transfer.update": ["Chuyển kho", "Stock transfer"],
   "order.collect": ["Khách nhận hàng", "Order collected"],

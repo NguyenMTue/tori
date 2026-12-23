@@ -123,3 +123,51 @@ test("keeps still for reduced motion until asked", async ({ page }) => {
   await card(page).getByRole("button", { name: "Cho chuyển động" }).click();
   await expect.poll(async () => JSON.stringify(await rider.boundingBox())).not.toBe(JSON.stringify(place));
 });
+
+test("staff send a real order on its way and the buyer follows it", async ({ page, browser, baseURL, isMobile }) => {
+  test.setTimeout(90_000);
+  const headers = { Origin: baseURL! };
+  const cart = await (await page.request.get("/api/cart")).json();
+  const { checkout_id, revision } = await (await page.request.put("/api/cart/lines/TORI-WAHOO-RPM-CADENCE-SENSOR-1", { headers, data: { checkout_id: cart.checkout_id, revision: cart.revision, quantity: 1 } })).json();
+  const quote = await page.request.post("/api/quotes", { headers, data: { checkout_id, revision, locale: "vi", delivery_locality: "ho-chi-minh", delivery_address: "1 Đường Thử, Phường Phú Nhuận, Thành phố Hồ Chí Minh" } });
+  expect(quote.status(), await quote.text()).toBe(201);
+  const placed = await page.request.post("/api/orders", { headers: { ...headers, "Idempotency-Key": randomUUID() }, data: { checkout_id, revision, quote_id: (await quote.json()).quote_id, name: "Trip Buyer", email: "trip-buyer@example.test", phone: "0900000000" } });
+  const order = `/orders/${(await placed.json()).order_id}`;
+  await page.request.post(`/api/e2e${order}/capture`, { headers });
+  const context = await browser.newContext({ baseURL, viewport: page.viewportSize(), isMobile });
+  try {
+    const desk = await context.newPage();
+    await desk.request.post("/api/auth/login", { headers, data: { email: "aftercare-staff@example.test", password: "aftercare-fixture" } });
+    await desk.goto(`/admin${order}`);
+    await desk.getByRole("button", { name: "Bắt đầu giao (mô phỏng)" }).click();
+    await expect(card(desk).getByRole("heading")).toContainText(/Vừa rời cửa hàng|Đang tới/);
+    expect(await width(desk)).toBeLessThanOrEqual(0);
+    await page.goto(order);
+    await expect(card(page).locator(".trip-map[data-ready]")).toBeVisible({ timeout: 20_000 });
+    // Staff stop, hurry and skip with the keyboard; the buyer's page follows.
+    const controls = desk.getByRole("group", { name: "Điều khiển mô phỏng" });
+    await controls.getByRole("button", { name: "Tạm dừng" }).focus();
+    await desk.keyboard.press("Enter");
+    await expect(card(desk).getByRole("heading")).toHaveText("Đang tạm dừng");
+    await expect(card(page).getByRole("heading")).toHaveText("Đang tạm dừng", { timeout: 15_000 });
+    await controls.getByRole("button", { name: "Đi tiếp" }).click();
+    await controls.getByRole("combobox", { name: "Tốc độ đi" }).selectOption("30");
+    await expect(card(desk).getByRole("heading")).toHaveText("Đã tới nơi", { timeout: 20_000 });
+    await expect(controls).toHaveCount(0);
+    // Nobody was home: the reason reaches the buyer, and a new start is attempt 2.
+    await desk.getByRole("textbox", { name: "Lý do giao hụt" }).fill("Không có người nhận");
+    await desk.getByRole("button", { name: "Ghi nhận giao hụt" }).click();
+    await expect(card(page).getByRole("heading")).toHaveText("Lần giao này chưa thành công", { timeout: 15_000 });
+    await expect(card(page)).toContainText("Không có người nhận");
+    await desk.getByRole("button", { name: "Giao lại (mô phỏng)" }).click();
+    await expect(card(desk)).toContainText("Lần giao thứ 2");
+    await controls.getByRole("button", { name: "Sang bước tiếp theo" }).click();
+    await expect(card(desk).getByRole("heading")).toContainText("Đang tới");
+    // The exact address stays on the server.
+    expect(await (await page.request.get(`/api${order}/trips`)).text()).not.toContain("Đường Thử");
+    await desk.getByRole("button", { name: "Xác nhận đã giao" }).click();
+    await expect(card(page).getByRole("heading")).toHaveText("Đã giao", { timeout: 15_000 });
+  } finally {
+    await context.close();
+  }
+});
