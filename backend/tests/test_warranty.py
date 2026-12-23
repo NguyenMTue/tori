@@ -139,6 +139,12 @@ def test_product_shows_brand_terms_or_says_none(
     set_brand(sku, "Giant")
     terms = client.get(path).json()
     assert {term["part"]["en"]: term["term"] for term in terms}["Frame"] == 60
+    assert (terms[0]["source_url"], terms[0]["read_on"]) == (
+        "https://giant.vn/bao-hanh",
+        "2026-12-23",
+    )
+    # The shop is the dealer, so a term never sends the buyer to look for one.
+    assert not any("authorised" in row.condition.en for row in records() if row.vietnam)
     assert all(
         term["condition"]["vi"] and term["source_url"] and term["read_on"]
         for term in terms

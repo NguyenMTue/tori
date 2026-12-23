@@ -129,7 +129,7 @@ export function OrderWarranty({ path, version, reload, locale }: { path: string;
     <h2>{vi ? "Bảo hành" : "Warranty"}</h2>
     {lines.map((items) => <section className="order-warranty" key={items[0].line_id}>
       <h3>{[items[0].name, items[0].size].filter(Boolean).join(" · ")}</h3>
-      {!items[0].saved_with_order && items[0].terms.length > 0 && <p>{vi ? "Đơn này đặt trước khi cửa hàng lưu điều kiện bảo hành. Dưới đây là thông tin hiện tại, hãy hỏi cửa hàng để xác nhận." : "This order predates saved warranty terms. This is today's record; ask the store to confirm it."}</p>}
+      {!items[0].saved_with_order && items[0].terms.length > 0 && <p>{vi ? "Đơn này không lưu điều kiện bảo hành của sản phẩm. Dưới đây là thông tin hiện tại, hãy hỏi cửa hàng để xác nhận." : "This order did not save the warranty terms of this item. This is today's record; ask the store to confirm it."}</p>}
       {items.map((unit) => <div key={unit.unit_id}>
         {items.length > 1 && <h4>{vi ? "Món" : "Unit"} {unit.ordinal}</h4>}
         <WarrantyDates unit={unit} locale={locale} />

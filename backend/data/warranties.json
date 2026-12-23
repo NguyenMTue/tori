@@ -10,8 +10,8 @@
     },
     "term": 60,
     "condition": {
-      "vi": "Theo nhà phân phối Giant tại Việt Nam: cần phiếu bảo hành còn hạn; không áp dụng cho hao mòn, tai nạn, thiếu bảo dưỡng hoặc tự ý thay đổi xe. Không gồm móc đề sau và lớp sơn.",
-      "en": "From Giant's distributor in Vietnam: needs a valid warranty card; wear, accidents, missing maintenance and changes to the bike are not covered. The rear derailleur hanger and paint are excluded."
+      "vi": "Cần phiếu bảo hành còn hạn; không áp dụng cho hao mòn, tai nạn, thiếu bảo dưỡng hoặc tự ý thay đổi xe. Không gồm móc đề sau và lớp sơn.",
+      "en": "Needs a valid warranty card; wear, accidents, missing maintenance and changes to the bike are not covered. The rear derailleur hanger and paint are excluded."
     },
     "vietnam": true,
     "source_url": "https://giant.vn/bao-hanh",
@@ -28,8 +28,8 @@
     },
     "term": 12,
     "condition": {
-      "vi": "Theo nhà phân phối Giant tại Việt Nam: chỉ khi lỗi do vật liệu hoặc kỹ thuật, không gồm hư hỏng do sử dụng hay bảo quản.",
-      "en": "From Giant's distributor in Vietnam: only for faults in material or workmanship, not for damage from use or storage."
+      "vi": "Chỉ khi lỗi do vật liệu hoặc kỹ thuật, không gồm hư hỏng do sử dụng hay bảo quản.",
+      "en": "Only for faults in material or workmanship, not for damage from use or storage."
     },
     "vietnam": true,
     "source_url": "https://giant.vn/bao-hanh",
@@ -46,8 +46,8 @@
     },
     "term": 12,
     "condition": {
-      "vi": "Theo nhà phân phối Giant tại Việt Nam: cần phiếu bảo hành còn hạn; không áp dụng cho hao mòn, tai nạn, thiếu bảo dưỡng hoặc tự ý thay đổi xe.",
-      "en": "From Giant's distributor in Vietnam: needs a valid warranty card; wear, accidents, missing maintenance and changes to the bike are not covered."
+      "vi": "Cần phiếu bảo hành còn hạn; không áp dụng cho hao mòn, tai nạn, thiếu bảo dưỡng hoặc tự ý thay đổi xe.",
+      "en": "Needs a valid warranty card; wear, accidents, missing maintenance and changes to the bike are not covered."
     },
     "vietnam": true,
     "source_url": "https://giant.vn/bao-hanh",
@@ -64,8 +64,8 @@
     },
     "term": 6,
     "condition": {
-      "vi": "Theo nhà phân phối Giant tại Việt Nam: cần phiếu bảo hành còn hạn; không áp dụng cho hao mòn, tai nạn, thiếu bảo dưỡng hoặc tự ý thay đổi xe.",
-      "en": "From Giant's distributor in Vietnam: needs a valid warranty card; wear, accidents, missing maintenance and changes to the bike are not covered."
+      "vi": "Cần phiếu bảo hành còn hạn; không áp dụng cho hao mòn, tai nạn, thiếu bảo dưỡng hoặc tự ý thay đổi xe.",
+      "en": "Needs a valid warranty card; wear, accidents, missing maintenance and changes to the bike are not covered."
     },
     "vietnam": true,
     "source_url": "https://giant.vn/bao-hanh",
@@ -82,8 +82,8 @@
     },
     "term": 12,
     "condition": {
-      "vi": "Theo trang toàn cầu của Giant: người mua đầu tiên tại đại lý ủy quyền; 2 năm nếu đi theo xe đã đăng ký. Điều kiện ở Việt Nam có thể khác.",
-      "en": "From Giant's global page: first buyer at an authorised dealer; 2 years when fitted to a registered bike. Terms in Vietnam may differ."
+      "vi": "Theo trang toàn cầu của Giant: dành cho người mua đầu tiên; 2 năm nếu đi theo xe đã đăng ký. Điều kiện ở Việt Nam có thể khác.",
+      "en": "From Giant's global page: for the first buyer; 2 years when fitted to a registered bike. Terms in Vietnam may differ."
     },
     "vietnam": false,
     "source_url": "https://www.giant-bicycles.com/global/warranty-v2",
@@ -103,8 +103,8 @@
     },
     "term": 12,
     "condition": {
-      "vi": "Trang toàn cầu của Giant không nêu riêng món này; mục dành cho sản phẩm không nêu tên ghi 1 năm, với người mua đầu tiên tại đại lý ủy quyền. Điều kiện ở Việt Nam có thể khác.",
-      "en": "Giant's global page does not name this item; its line for items not named gives 1 year, for the first buyer at an authorised dealer. Terms in Vietnam may differ."
+      "vi": "Trang toàn cầu của Giant không nêu riêng món này; mục dành cho sản phẩm không nêu tên ghi 1 năm, dành cho người mua đầu tiên. Điều kiện ở Việt Nam có thể khác.",
+      "en": "Giant's global page does not name this item; its line for items not named gives 1 year, for the first buyer. Terms in Vietnam may differ."
     },
     "vietnam": false,
     "source_url": "https://www.giant-bicycles.com/global/warranty-v2",
@@ -121,8 +121,8 @@
     },
     "term": "lifetime",
     "condition": {
-      "vi": "Theo trang toàn cầu của Liv: chủ đầu tiên, xe mua mới và lắp tại đại lý ủy quyền. Điều kiện ở Việt Nam có thể khác.",
-      "en": "From Liv's global page: first owner, bought new and assembled at an authorised dealer. Terms in Vietnam may differ."
+      "vi": "Theo trang toàn cầu của Liv: dành cho chủ đầu tiên của xe mua mới. Điều kiện ở Việt Nam có thể khác.",
+      "en": "From Liv's global page: for the first owner of a bike bought new. Terms in Vietnam may differ."
     },
     "vietnam": false,
     "source_url": "https://www.liv-cycling.com/global/warranty-v2",
@@ -139,8 +139,8 @@
     },
     "term": 120,
     "condition": {
-      "vi": "Theo trang toàn cầu của Liv: chủ đầu tiên, xe mua mới và lắp tại đại lý ủy quyền. Điều kiện ở Việt Nam có thể khác.",
-      "en": "From Liv's global page: first owner, bought new and assembled at an authorised dealer. Terms in Vietnam may differ."
+      "vi": "Theo trang toàn cầu của Liv: dành cho chủ đầu tiên của xe mua mới. Điều kiện ở Việt Nam có thể khác.",
+      "en": "From Liv's global page: for the first owner of a bike bought new. Terms in Vietnam may differ."
     },
     "vietnam": false,
     "source_url": "https://www.liv-cycling.com/global/warranty-v2",
@@ -157,8 +157,8 @@
     },
     "term": 24,
     "condition": {
-      "vi": "Theo trang toàn cầu của Liv: chủ đầu tiên, xe mua mới và lắp tại đại lý ủy quyền. Điều kiện ở Việt Nam có thể khác. Yên, tay nắm, dây quấn tay lái và bàn đạp là 1 năm nếu xe chưa đăng ký.",
-      "en": "From Liv's global page: first owner, bought new and assembled at an authorised dealer. Terms in Vietnam may differ. Saddle, grips, bar tape and pedals have 1 year unless the bike is registered."
+      "vi": "Theo trang toàn cầu của Liv: dành cho chủ đầu tiên của xe mua mới. Điều kiện ở Việt Nam có thể khác. Yên, tay nắm, dây quấn tay lái và bàn đạp là 1 năm nếu xe chưa đăng ký.",
+      "en": "From Liv's global page: for the first owner of a bike bought new. Terms in Vietnam may differ. Saddle, grips, bar tape and pedals have 1 year unless the bike is registered."
     },
     "vietnam": false,
     "source_url": "https://www.liv-cycling.com/global/warranty-v2",
@@ -175,8 +175,8 @@
     },
     "term": 12,
     "condition": {
-      "vi": "Theo trang toàn cầu của Liv: chủ đầu tiên, xe mua mới và lắp tại đại lý ủy quyền. Điều kiện ở Việt Nam có thể khác.",
-      "en": "From Liv's global page: first owner, bought new and assembled at an authorised dealer. Terms in Vietnam may differ."
+      "vi": "Theo trang toàn cầu của Liv: dành cho chủ đầu tiên của xe mua mới. Điều kiện ở Việt Nam có thể khác.",
+      "en": "From Liv's global page: for the first owner of a bike bought new. Terms in Vietnam may differ."
     },
     "vietnam": false,
     "source_url": "https://www.liv-cycling.com/global/warranty-v2",
@@ -194,8 +194,8 @@
     },
     "term": 12,
     "condition": {
-      "vi": "Trang toàn cầu của Liv không nêu riêng món này; mục dành cho sản phẩm không nêu tên ghi 1 năm, với người mua đầu tiên tại đại lý ủy quyền. Điều kiện ở Việt Nam có thể khác.",
-      "en": "Liv's global page does not name this item; its line for items not named gives 1 year, for the first buyer at an authorised dealer. Terms in Vietnam may differ."
+      "vi": "Trang toàn cầu của Liv không nêu riêng món này; mục dành cho sản phẩm không nêu tên ghi 1 năm, dành cho người mua đầu tiên. Điều kiện ở Việt Nam có thể khác.",
+      "en": "Liv's global page does not name this item; its line for items not named gives 1 year, for the first buyer. Terms in Vietnam may differ."
     },
     "vietnam": false,
     "source_url": "https://www.liv-cycling.com/global/warranty-v2",
@@ -212,8 +212,8 @@
     },
     "term": "lifetime",
     "condition": {
-      "vi": "Dành cho chủ đầu tiên, mua qua đại lý ủy quyền và còn chứng từ mua hàng. Không gồm hao mòn, tai nạn hoặc xe đã bị sửa đổi.",
-      "en": "For the first owner, bought through an authorised dealer, with proof of purchase. Wear, accidents and modified bikes are excluded."
+      "vi": "Dành cho chủ đầu tiên còn giữ chứng từ mua hàng. Không gồm hao mòn, tai nạn hoặc xe đã bị sửa đổi.",
+      "en": "For the first owner, with proof of purchase. Wear, accidents and modified bikes are excluded."
     },
     "vietnam": true,
     "source_url": "https://www.trekbikes.com/international/en_IN_TL/warranty_policy/",
@@ -501,8 +501,8 @@
     },
     "term": 12,
     "condition": {
-      "vi": "Người mua đầu tiên từ đại lý ủy quyền, dùng cá nhân, chỉ tại nước đã mua. Không gồm hao mòn, trầy xước và hư hỏng do nước.",
-      "en": "First buyer from an authorised retailer, private use, only in the country of purchase. Wear, scratches and water damage are excluded."
+      "vi": "Người mua đầu tiên, dùng cá nhân, chỉ tại nước đã mua. Không gồm hao mòn, trầy xước và hư hỏng do nước.",
+      "en": "First buyer, private use, only in the country of purchase. Wear, scratches and water damage are excluded."
     },
     "vietnam": true,
     "source_url": "https://www.wahoofitness.com/returns-and-warranty",
