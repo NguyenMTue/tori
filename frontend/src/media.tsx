@@ -1,17 +1,24 @@
-import { createElement, useState, type ComponentProps, type CSSProperties, type ReactNode } from "react";
+import { createElement, useEffect, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from "react";
 import type { BikeDetail, BikeMedia, Locale } from "./api";
-import { cutouts, finishCutout, sameFinish, type Cutout } from "./cutouts";
+import { ZoomIn } from "lucide-react";
+import { cutoutFile, cutouts, finishCutout, sameFinish, type Cutout } from "./cutouts";
+import { bikeFieldOfView, claimStage, loadModelViewer, modelPath, models, savesData, useNear } from "./live-model";
 import { Button } from "./components/ui/button";
+import { Dialog, DialogClose, DialogContent, DialogTitle, DialogTrigger } from "./components/ui/photo-dialog";
 import { ToggleGroup, ToggleGroupItem } from "./components/ui/toggle-group";
 
-export function Poster({ path, name, locale, eager = false, onError }: {
-  path?: string; name: string; locale: Locale; eager?: boolean; onError?: () => void;
+/** The smaller copies of a photo. The names come from product_photos.py and fetch_catalogue_photos.py. */
+export function photoSet(path: string) {
+  if (path.startsWith("/pilot/") && !path.endsWith("-640.webp")) return `${path.replace(".webp", "-640.webp")} 640w, ${path} 1440w`;
+  if (path.startsWith("/photos/")) return `${path.replace(".webp", "-720.webp")} 720w, ${path} 1200w`;
+  if (path.startsWith("/api/catalogue/photos/")) return [320, 720, 1200].map((width) => `${path}/${width}.webp ${width}w`).join(", ");
+}
+
+export function Poster({ path, name, locale, eager = false, sizes = "(max-width: 700px) 95vw, 60vw", onError }: {
+  path?: string; name: string; locale: Locale; eager?: boolean; sizes?: string; onError?: () => void;
 }) {
   if (!path) return <div className="no-photo">{locale === "vi" ? "Chưa có ảnh xe" : "Photo unavailable"}</div>;
-  const srcSet = path.startsWith("/pilot/")
-    ? `${path.replace(".webp", "-640.webp")} 640w, ${path} 1440w`
-    : undefined;
-  return <img className="poster" src={path} srcSet={srcSet} sizes="(max-width: 700px) 95vw, 60vw"
+  return <img className="poster" src={path} srcSet={photoSet(path)} sizes={sizes}
     width="1440" height="900" alt={name} referrerPolicy="no-referrer" loading={eager ? "eager" : "lazy"} fetchPriority={eager ? "high" : "auto"} onError={onError} />;
 }
 
@@ -26,10 +33,10 @@ export function ProductPhoto({ slug, path, name, locale, sizes, upload, ...image
   const source = `/cutouts/${slug}`;
   const fail = (key: string) => () => setFailed((known) => [...known, key]);
   if (cutout && !failed.includes(slug)) return <img className="cutout" src={`${source}.webp`} width={cutout.w} height={cutout.h}
-    srcSet={cutout.ground ? `${source}-280.webp 280w, ${source}-600.webp 600w${cutout.w > 600 ? `, ${source}.webp ${cutout.w}w` : ""}` : undefined}
+    srcSet={cutout.ground ? `${cutoutFile(slug, 280)} 280w, ${cutoutFile(slug, 600)} 600w${cutout.w > 600 ? `, ${cutoutFile(slug)} ${cutout.w}w` : ""}` : `${cutoutFile(slug)} 1x`}
     sizes={cutout.ground ? sizes : undefined} alt={name} onError={fail(slug)} {...image} />;
   return <span className="photo-disc" style={image.style}>
-    {path && !failed.includes(path) ? <Poster path={path} name={name} locale={locale} onError={fail(path)} />
+    {path && !failed.includes(path) ? <Poster path={path} name={name} locale={locale} eager={image.fetchPriority === "high"} sizes={sizes} onError={fail(path)} />
       : <span className="no-photo">{locale === "vi" ? "Chưa có ảnh" : "No photo yet"}</span>}
   </span>;
 }
@@ -37,13 +44,42 @@ export function ProductPhoto({ slug, path, name, locale, sizes, upload, ...image
 const cutoutPath = /^\/cutouts\/(.+)\.webp$/;
 
 /** A small copy of a photo, where there is one. */
-function thumbnail(path: string) {
+export function thumbnail(path: string) {
   const key = cutoutPath.exec(path)?.[1];
-  if (key) return cutouts[key]?.ground ? `/cutouts/${key}-280.webp` : path;
+  if (key) return cutoutFile(key, cutouts[key]?.ground ? 280 : undefined);
+  if (path.startsWith("/api/catalogue/photos/")) return `${path}/320.webp`;
   return path.replace(/^(\/photos\/.+)\.webp$/, "$1-160.webp");
 }
 
 const viewLimit = 6;
+
+/** The photo on show over the whole window. The page opens it from this button or from the photo itself. */
+function LargePhoto({ src, alt, locale, open, onOpenChange }: {
+  src: string; alt: string; locale: Locale; open: boolean; onOpenChange: (open: boolean) => void;
+}) {
+  const [closer, setCloser] = useState(false);
+  const area = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const vi = locale === "vi";
+  // Looking closer starts in the middle, where the product is.
+  useEffect(() => {
+    const box = area.current;
+    if (closer && box) box.scrollTo((box.scrollWidth - box.clientWidth) / 2, (box.scrollHeight - box.clientHeight) / 2);
+  }, [closer]);
+  return <Dialog open={open} onOpenChange={(next) => { setCloser(false); onOpenChange(next); }}>
+    <DialogTrigger ref={button} render={<Button variant="outline" className="view-more hint" aria-label={vi ? "Phóng to ảnh" : "Enlarge photo"} />}><ZoomIn aria-hidden="true" /></DialogTrigger>
+    <DialogContent className="photo-dialog" showCloseButton={false} finalFocus={button}>
+      <DialogTitle>{alt}</DialogTitle>
+      <div ref={area} className="photo-area" data-closer={closer || undefined} role="region" aria-label={vi ? "Ảnh phóng to" : "Enlarged photo"} tabIndex={closer ? 0 : undefined}>
+        <img src={src} alt={alt} referrerPolicy="no-referrer" onClick={() => setCloser(!closer)} />
+      </div>
+      <div className="toolbar">
+        <Button variant="outline" aria-pressed={closer} onClick={() => setCloser(!closer)}>{vi ? "Xem gần hơn" : "Look closer"}</Button>
+        <DialogClose render={<Button variant="outline" />}>{vi ? "Đóng" : "Close"}</DialogClose>
+      </div>
+    </DialogContent>
+  </Dialog>;
+}
 
 /** The photos and 3D model of a product. With `stand` the photo stands free on a stage; without it, in a frame. */
 export function Viewer({ media, name, locale, initialAngle = 0, transitionName, gear = false, stand, children }: {
@@ -53,24 +89,56 @@ export function Viewer({ media, name, locale, initialAngle = 0, transitionName, 
   const [chosen, setChosen] = useState<string>();
   const [failed, setFailed] = useState<string[]>([]);
   const [everyView, setEveryView] = useState(false);
+  const swipe = useRef<[x: number, y: number] | null>(null);
+  const [large, setLarge] = useState(false);
   const [mode, setMode] = useState<"poster" | "loading" | "model" | "error">("poster");
   const [loaded, setLoaded] = useState(false);
   const [rotation, setRotation] = useState(0);
   const vi = locale === "vi";
+  const views = media ? [media.poster_path, ...media.angle_paths] : [];
   // A photo that does not load leaves the row, so nobody meets a broken picture.
-  const angles = media ? [media.poster_path, ...media.angle_paths].filter((path) => !failed.includes(path)) : [];
+  const angles = views.filter((path) => !failed.includes(path));
   const poster = chosen && angles.includes(chosen) ? chosen : angles[initialAngle] ?? angles[0];
   const angle = angles.indexOf(poster);
+  const alt = media?.photo_alts?.[views.indexOf(poster)] ?? name;
   const viewingModel = mode === "loading" || mode === "model";
   const cutoutKey = cutoutPath.exec(poster ?? "")?.[1];
   const cutout = cutoutKey ? cutouts[cutoutKey] : undefined;
-  const fail = (path: string) => () => setFailed((known) => [...known, path]);
+  const section = useRef<HTMLElement>(null);
+  const near = useNear(section);
+  const [photoDone, setPhotoDone] = useState(false);
+  const [photoWanted, setPhotoWanted] = useState(false);
+  // A bike with a model of ours turns from photo to 3D by itself, in the place where the photo stands.
+  const fit = !gear && media?.orbit && cutout ? stand?.(cutout) : undefined;
+  const alive = !!fit && !photoWanted && !matchMedia("(prefers-reduced-motion: reduce)").matches && !savesData();
+  const row = useRef<HTMLDivElement>(null);
+  const focused = useRef(false);
+  const fail = (path: string) => () => {
+    focused.current = !!row.current?.contains(document.activeElement);
+    setFailed((known) => [...known, path]);
+  };
+  // The button of a failed photo takes the focus with it: the photo on show gets it back.
+  useEffect(() => {
+    if (focused.current && !row.current?.contains(document.activeElement)) row.current?.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus();
+    focused.current = false;
+  }, [failed]);
+
+  useEffect(() => {
+    if (alive && near && photoDone) void open();
+  }, [alive, near, photoDone]);
+  // A model that is out of sight, or behind another one, gives its memory back.
+  useEffect(() => {
+    if (!viewingModel) return;
+    const close = () => { setLoaded(false); setMode("poster"); };
+    if (near === false) return close();
+    return claimStage(close);
+  }, [viewingModel, near]);
 
   async function open() {
     setMode("loading");
     setRotation(0);
     try {
-      await import("@google/model-viewer");
+      await loadModelViewer();
       setMode((current) => current === "loading" ? "model" : current);
     } catch {
       setMode((current) => current === "loading" ? "error" : current);
@@ -78,51 +146,73 @@ export function Viewer({ media, name, locale, initialAngle = 0, transitionName, 
   }
 
   function still(path: string) {
+    setPhotoWanted(true);
     setChosen(path);
     setRotation(0);
     setLoaded(false);
     setMode("poster");
   }
 
-  return <section className="viewer" data-free={!!stand || undefined} aria-label={gear ? (vi ? "Hình ảnh sản phẩm" : "Product media") : (vi ? "Hình ảnh xe" : "Bike media")}>
+  const [theta, phi, distance] = media?.orbit?.split(" ") ?? [];
+  const model = mode === "model" && media?.glb_path && createElement("model-viewer", {
+    src: media.glb_path, alt: name, "camera-controls": true, "disable-zoom": true,
+    "touch-action": "pan-y", "interaction-prompt": "none", "shadow-intensity": fit ? "0" : "1",
+    // Once it stands where the photo stood, a bike turns a little to show that it can.
+    "camera-orbit": theta ? `${parseFloat(theta) + rotation + (fit && loaded ? 24 : 0)}deg ${fit && loaded ? "82deg" : phi} ${distance}`
+      : `${(angle === 0 ? 72 : 90) + rotation}deg ${angle === 0 ? 78 : 90}deg auto`,
+    ...(fit && { "field-of-view": bikeFieldOfView, "max-camera-orbit": "auto auto 20m" }),
+    "interpolation-decay": matchMedia("(prefers-reduced-motion: reduce)").matches ? "0" : fit ? "200" : "50",
+    onload: () => setLoaded(true),
+    onerror: () => { setLoaded(false); setMode("error"); },
+    className: loaded ? "model loaded" : "model",
+  }, children);
+  return <section ref={section} className="viewer" data-free={!!stand || undefined} aria-label={gear ? (vi ? "Hình ảnh sản phẩm" : "Product media") : (vi ? "Hình ảnh xe" : "Bike media")}>
     <div className="stage product-stage">
-      <div className="product-still" data-hidden={loaded || undefined} style={{ viewTransitionName: transitionName }}>
+      <div className="product-still" data-hidden={loaded || undefined} data-fit={!!fit || undefined} style={{ viewTransitionName: transitionName }}
+        onPointerDown={(event) => { swipe.current = event.pointerType === "touch" && event.isPrimary ? [event.clientX, event.clientY] : null; }}
+        onPointerCancel={() => { swipe.current = null; }}
+        onPointerUp={(event) => {
+          const start = swipe.current;
+          swipe.current = null;
+          if (!start || viewingModel) return;
+          const [x, y] = [event.clientX - start[0], event.clientY - start[1]];
+          const next = angles[angles.indexOf(poster) + (x < 0 ? 1 : -1)];
+          if (next && Math.abs(x) > 40 && Math.abs(x) > 2 * Math.abs(y)) still(next);
+        }}
+        onClick={(event) => { if (!viewingModel && event.target instanceof HTMLImageElement) setLarge(true); }}>
         {!poster ? <div className="no-photo">{gear ? (vi ? "Chưa có ảnh sản phẩm" : "Photo unavailable") : (vi ? "Chưa có ảnh xe" : "Photo unavailable")}</div>
           : cutout && stand ? <img key={poster} className="cutout" src={poster} width={cutout.w} height={cutout.h} style={stand(cutout)}
-            srcSet={cutout.ground ? `/cutouts/${cutoutKey}-600.webp 600w, ${poster} ${cutout.w}w` : undefined}
-            sizes={cutout.ground ? `${Math.round(Number(stand(cutout).width))}px` : undefined} alt={name} fetchPriority="high" onError={fail(poster)} />
-          : <Poster path={poster} name={media?.photo_alts?.[media ? [media.poster_path, ...media.angle_paths].indexOf(poster) : 0] ?? name} locale={locale} eager onError={fail(poster)} />}
+            srcSet={cutout.ground ? `${cutoutFile(cutoutKey!, 600)} 600w, ${cutoutFile(cutoutKey!)} ${cutout.w}w` : `${cutoutFile(cutoutKey!)} 1x`}
+            sizes={cutout.ground ? `${Math.round(Number(stand(cutout).width))}px` : undefined} alt={name} fetchPriority="high" onLoad={() => setPhotoDone(true)} onError={fail(poster)} />
+          : <Poster path={poster} name={alt} locale={locale} eager sizes={stand && "(max-width: 700px) 88vw, 600px"} onError={fail(poster)} />}
       </div>
-      {mode === "model" && media?.glb_path && createElement("model-viewer", {
-        src: media.glb_path, alt: name, "camera-controls": true, "disable-zoom": true,
-        "touch-action": "pan-y", "interaction-prompt": "none", "shadow-intensity": "1",
-        "camera-orbit": `${(angle === 0 ? 72 : 90) + rotation}deg ${angle === 0 ? 78 : 90}deg auto`,
-        "interpolation-decay": matchMedia("(prefers-reduced-motion: reduce)").matches ? "0" : "50",
-        onload: () => setLoaded(true),
-        onerror: () => { setLoaded(false); setMode("error"); },
-        className: loaded ? "model loaded" : "model",
-      }, children)}
+      {model && fit ? <div className="model-fit" style={fit}>{model}</div> : model}
       {media?.glb_path && (!viewingModel || angles.length === 1) && <Button variant="outline" className="stage-action" onClick={() => viewingModel ? still(poster) : void open()}>
         {viewingModel ? (vi ? (gear ? "Quay lại ảnh sản phẩm" : "Quay lại ảnh xe") : "Back to photo") : (vi ? "Mở mô hình 3D" : "Open 3D viewer")}
       </Button>}
     </div>
     {media && <div className="toolbar media-controls">
-      {angles.length > 1 && <ToggleGroup aria-label={vi ? "Góc nhìn" : "Photo views"}
+      {poster && !viewingModel && <LargePhoto src={poster} alt={alt} locale={locale} open={large} onOpenChange={setLarge} />}
+      {views.length > 1 && <ToggleGroup ref={row} aria-label={vi ? "Góc nhìn" : "Photo views"}
         value={mode === "poster" ? [poster] : []}
         onValueChange={([value]) => { if (value !== undefined) still(value); }}>
-        {(everyView ? angles : angles.slice(0, viewLimit)).map((path, index) => <ToggleGroupItem key={path} value={path} className="view-thumb"
-          aria-label={index === 0 ? (vi ? "Góc chính" : "Main view") : index === 1 && media.id != null ? (vi ? "Góc ngang" : "Side view") : `${vi ? "Góc" : "View"} ${index + 1}`}>
-          <img src={thumbnail(path)} alt="" width="56" height="56" loading="lazy" referrerPolicy="no-referrer" onError={fail(path)} />
-        </ToggleGroupItem>)}
+        {(everyView ? angles : angles.slice(0, viewLimit)).map((path, index) => {
+          const small = thumbnail(path);
+          const source = failed.includes(small) ? path : small;
+          return <ToggleGroupItem key={path} value={path} className="view-thumb"
+            aria-label={index === 0 ? (vi ? "Góc chính" : "Main view") : index === 1 && media.id != null ? (vi ? "Góc ngang" : "Side view") : `${vi ? "Góc" : "View"} ${index + 1}`}>
+            <img src={source} alt="" width="56" height="56" loading="lazy" referrerPolicy="no-referrer" onError={fail(source)} />
+          </ToggleGroupItem>;
+        })}
       </ToggleGroup>}
-      {angles.length > viewLimit && <Button variant="outline" className="view-more" aria-expanded={everyView} onClick={() => setEveryView(!everyView)}
+      {angles.length > viewLimit && <Button variant="outline" className="view-more hint" aria-expanded={everyView} onClick={() => setEveryView(!everyView)}
         aria-label={everyView ? (vi ? "Thu gọn ảnh" : "Show fewer photos") : (vi ? `Xem thêm ${angles.length - viewLimit} ảnh` : `Show ${angles.length - viewLimit} more photos`)}>
         {everyView ? "−" : `+${angles.length - viewLimit}`}
       </Button>}
       {loaded && <Button variant="outline" onClick={() => setRotation(rotation + 45)}>{vi ? "Xoay 45°" : "Rotate 45°"}</Button>}
       {media.reference_size && <small>{vi ? "Cỡ mô hình" : "Model size"} {media.reference_size}</small>}
     </div>}
-    {viewingModel && !loaded && <p role="status">{vi ? "Đang tải mô hình…" : "Loading 3D model…"}</p>}
+    {viewingModel && !loaded && !alive && <p role="status">{vi ? "Đang tải mô hình…" : "Loading 3D model…"}</p>}
     {mode === "error" && <p role="status">{vi ? (gear ? "Không tải được mô hình 3D. Bạn vẫn có thể xem ảnh sản phẩm." : "Không tải được mô hình 3D. Bạn vẫn có thể xem ảnh xe.") : "The 3D model could not load. You can still browse the photos."}</p>}
   </section>;
 }
@@ -156,12 +246,16 @@ export function finishPhotos(product: BikeDetail, finish?: string | null, review
   const wanted = finish === "standard" ? undefined : finish;
   const key = finishCutout(product.slug, wanted) ?? (cutouts[product.slug] ? product.slug : undefined);
   const photos = cataloguePhotos(product, wanted);
-  if (!key) return { media: catalogueMedia(photos.map(({ url }) => url)) };
+  const model = models[key ?? product.slug] && { glb_path: modelPath(key ?? product.slug), orbit: models[key ?? product.slug] };
+  if (!key) {
+    const media = catalogueMedia(photos.map(({ url }) => url));
+    return { media: model ? { poster_path: "", angle_paths: [], reference_size: null, ...media, ...model } : media };
+  }
   const single = new Set(product.variants.map((variant) => variant.finish)).size < 2;
   // Our copies have names without a meaning: the maker's address tells the colour.
   const others = sameFinish[key] ? photos.filter(({ source_url }) => sameFinish[key].test(source_url)) : single ? photos.slice(1) : [];
   return {
-    media: catalogueMedia([`/cutouts/${key}.webp`, ...others.map(({ url }) => url)]),
+    media: { ...catalogueMedia([`/cutouts/${key}.webp`, ...others.map(({ url }) => url)])!, ...model },
     shown: cutouts[key].finish,
   };
 }

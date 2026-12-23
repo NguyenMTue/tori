@@ -41,8 +41,7 @@ export function PhoneMenu({ locale }: { locale: Locale }) {
     {createPortal(<div ref={listRef} id="phone-menu" popover="auto" role="menu" aria-label={label} className="phone-menu-popup"
       onKeyDown={keys} onToggle={(event) => { if (event.newState === "open") focusFirst(); }}>
       {entries.map(([path, name]) => <Link key={path} role="menuitem" to={`/${path}`} onClick={close}>{name[locale]}</Link>)}
-      {/* Keyboard and screen-reader users close the menu with Escape. */}
-      <button type="button" tabIndex={-1} onClick={close}>{locale === "vi" ? "Đóng" : "Close"}</button>
+      <button type="button" role="menuitem" onClick={close}>{locale === "vi" ? "Đóng" : "Close"}</button>
     </div>, document.body)}
   </div>;
 }

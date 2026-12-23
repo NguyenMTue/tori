@@ -35,17 +35,24 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(page.getByText(orderId, { exact: false })).toBeVisible();
     await expect(page.getByRole("alert")).toHaveText("Cần kiểm tra thanh toán: Chưa rõ Stripe đã hoàn tiền hay chưa");
     await fitsViewport();
-    await page.getByRole("link", { name: "Kho hàng" }).click();
+    const open = async (name: string) => {
+      const menu = page.getByRole("button", { name: "Mở menu" });
+      if (await menu.isVisible()) await menu.click();
+      await page.getByRole("link", { name }).click();
+    };
+    await open("Kho hàng");
     await expect(page.getByRole("heading", { name: "Nhập lô mới" })).toBeVisible();
     await fitsViewport();
-    await page.getByRole("link", { name: "Lịch nhận hàng" }).click();
+    await open("Lịch nhận hàng");
     await expect(page.getByText("Không có khung giờ.")).toBeVisible();
-    await page.getByRole("link", { name: "Lịch xưởng" }).click();
+    await open("Lịch xưởng");
     await expect(page.getByRole("heading", { name: "Kiểm tra xe" })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Sửa xe" })).toBeVisible();
     const orderLink = page.getByRole("link", { name: "Xem đơn hàng" });
     await expect(orderLink).toHaveCount(1);
     await expect(orderLink).toHaveAttribute("href", `/admin/orders/${orderId}`);
+    const menu = page.getByRole("button", { name: "Mở menu" });
+    if (await menu.isVisible()) await menu.click();
     await expect(page.getByRole("link", { name: "Doanh thu" })).toHaveCount(0);
     await expect(page.getByRole("link", { name: "Người dùng" })).toHaveCount(0);
     await page.goto("/admin/revenue");
@@ -54,6 +61,45 @@ for (const colorScheme of ["light", "dark"] as const) {
   });
 }
 
+test("searches and filters the order list on the server", async ({ page }) => {
+  const asked: string[] = [];
+  let stores = [{ id: 1, name_vi: "Hà Nội", name_en: "Hanoi" }, { id: 2, name_vi: "Huế", name_en: "Hue" }];
+  await page.route("**/api/me", (route) => route.fulfill({ json: { email: "admin@example.test", role: "admin" } }));
+  await page.route("**/api/admin/desk-stores", (route) => route.fulfill({ json: stores }));
+  await page.route((url) => url.pathname === "/api/admin/orders", (route) => {
+    const query = new URL(route.request().url()).searchParams;
+    asked.push(query.toString());
+    const rows = query.get("q") ? [orderId] : Array.from({ length: 25 }, (_, index) => orderId.slice(0, -2) + String(index + 10));
+    return route.fulfill({ json: query.get("q") === "nobody" ? [] : rows.map((id) => ({ id, state: "kept", payment_reviews: [] })) });
+  });
+  await page.goto("/admin/orders");
+  const rows = page.getByRole("main").getByRole("listitem");
+  await expect(rows).toHaveCount(25);
+  await page.getByRole("button", { name: "Trang sau" }).click();
+  await expect.poll(() => asked.at(-1)).toBe("offset=25");
+  const search = page.getByRole("searchbox", { name: "Tìm theo mã đơn, tên, điện thoại hoặc email" });
+  await search.fill("  0901 234 567 ");
+  await search.press("Enter");
+  await expect(rows).toHaveCount(1);
+  expect(asked.at(-1)).toBe("offset=0&q=0901+234+567");
+  // Contact details stay out of the page address.
+  expect(new URL(page.url()).search).toBe("");
+  await page.getByRole("combobox", { name: "Trạng thái" }).selectOption({ label: "Đã xác nhận" });
+  await expect.poll(() => asked.at(-1)).toBe("offset=0&q=0901+234+567&state=kept");
+  await page.getByRole("combobox", { name: "Cửa hàng" }).selectOption({ label: "Huế" });
+  await expect.poll(() => asked.at(-1)).toBe("offset=0&q=0901+234+567&state=kept&store_id=2");
+  await search.fill("nobody");
+  await page.getByRole("button", { name: "Tìm", exact: true }).click();
+  await expect(page.getByText("Không có đơn hàng.")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
+  // A member of one store has no store to choose.
+  stores = stores.slice(0, 1);
+  await page.reload();
+  await expect(rows).toHaveCount(25);
+  await expect(page.getByRole("combobox", { name: "Trạng thái" })).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "Cửa hàng" })).toHaveCount(0);
+});
+
 test("admin can open role and currency revenue screens", async ({ page }) => {
   await page.route("**/api/me", (route) => route.fulfill({ json: { email: "admin@example.test", role: "admin" } }));
   await page.route("**/api/admin/desk-stores", (route) => route.fulfill({ json: [{ id: 1, name_vi: "Hà Nội", name_en: "Hanoi" }] }));
@@ -61,6 +107,8 @@ test("admin can open role and currency revenue screens", async ({ page }) => {
   await page.route("**/api/admin/revenue", (route) => route.fulfill({ json: [{ currency: "VND", captured_sales_minor: 120000, settled_sale_refunds_minor: 20000, net_minor: 100000 }] }));
   await page.goto("/admin/users");
   await expect(page.getByRole("button", { name: "Lưu vai trò" })).toBeVisible();
+  const menu = page.getByRole("button", { name: "Mở menu" });
+  if (await menu.isVisible()) await menu.click();
   await page.getByRole("link", { name: "Doanh thu" }).click();
   await expect(page.getByRole("heading", { name: "VND" })).toBeVisible();
   await expect(page.getByText("Doanh thu ròng")).toBeVisible();

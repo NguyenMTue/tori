@@ -3,9 +3,10 @@ import type { CSSProperties, ReactNode } from "react";
 import { Link } from "react-router";
 import { priceText, shopRequest } from "./api";
 import type { BikeDetail, Display, Locale } from "./api";
+import { BrandLogo } from "./brand-logo";
 import { bikeParts, specValue } from "./bike-facts";
 import { AddToCart, PickupOnly } from "./cart";
-import { bikeCutout, cutouts, finishCutout } from "./cutouts";
+import { bikeCutout, cutoutFile, cutouts, finishCutout } from "./cutouts";
 import type { BikeCutout, Cutout } from "./cutouts";
 import { useBox, useReducedMotion } from "./home";
 import { RateCredit } from "./rate-credit";
@@ -29,7 +30,8 @@ export function standOn(cutout: BikeCutout, width: number, radius: number): CSSP
 /** Turns the tyre to `degrees`, rolling there unless the visitor asked for less motion. */
 export function useRoll(degrees: number) {
   const tyre = useRef<TyreHandle>(null);
-  const now = useRef(degrees);
+  // It rolls in on arrival, together with what stands on it.
+  const now = useRef(degrees + 13);
   const still = useReducedMotion();
   useEffect(() => {
     const from = now.current;
@@ -37,7 +39,7 @@ export function useRoll(degrees: number) {
     let start: number | undefined;
     const step = (time: number) => {
       start ??= time;
-      const left = still ? 0 : 1 - Math.min(1, (time - start) / 700);
+      const left = still ? 0 : 1 - Math.min(1, (time - start) / 800);
       now.current = degrees + (from - degrees) * left ** 3;
       tyre.current?.turn(now.current);
       if (left) frame = requestAnimationFrame(step);
@@ -112,7 +114,7 @@ function Swatch({ slug, finish }: { slug: string; finish: string }) {
   const key = finishCutout(slug, finish);
   if (!key) return null;
   const bike = bikeCutout(key);
-  return <span className="swatch" data-bike={!!bike || undefined} aria-hidden="true" style={{ backgroundImage: `url("/cutouts/${key}${bike ? "-280" : ""}.webp")` }} />;
+  return <span className="swatch" data-bike={!!bike || undefined} aria-hidden="true" style={{ backgroundImage: `url("${cutoutFile(key, bike ? 280 : undefined)}")` }} />;
 }
 
 /** A product on the wheel: name and colour beside it, its sizes on the rim, price and basket below. */
@@ -184,6 +186,7 @@ export function ProductStage({ product, variant, choose, gear = false, shown, ba
   return <div className="product-top" ref={stage}>
     <div className="product-head">
       {back}
+      <BrandLogo brand={product.provenance.brand} name={product.name} />
       <h1>{product.name}</h1>
       {others.map(({ key, values }) => <fieldset className="finishes" key={key} data-many={values.length > 6 || undefined}>
         <legend>{choiceName(key, values, locale)}: <b>{variant?.options[key]}</b></legend>

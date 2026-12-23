@@ -6,6 +6,7 @@ import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
 import { Viewer } from "./media";
 import { request, useAdminData } from "./staff-request";
+import { Loading, Nothing, WaitButton } from "./states";
 import "./handover.css";
 
 type Point = {
@@ -25,7 +26,7 @@ export const actions = {
 
 type Card = {
   bike_unit_id: string; order_id: string; name: string; sku: string; size: string; finish: string;
-  lot: string; revision: number | null; ordinal: number; received_at: string; active: boolean; media: BikeMedia | null;
+  lot: string; serial?: string | null; revision: number | null; ordinal: number; received_at: string; active: boolean; media: BikeMedia | null;
   events: { id: number; kind: keyof typeof actions; position: string | null; sku: string; service?: string; lot: string; recorded_at: string }[];
   returns: { status: string; requested_at: string; unit_id: string }[];
   notices: { reason: string; withdrawn_at: string }[];
@@ -51,8 +52,8 @@ function AddItem({ bike, locale, sku }: { bike: string; locale: Locale; sku?: st
     {!sku && <label>{vi ? "Mã sản phẩm mới" : "New item SKU"}
       <Input name="sku" required maxLength={128} onChange={() => setState("idle")} disabled={state === "busy"} />
     </label>}
-    <Button type="submit" disabled={state === "busy" || state === "added"}>{vi ? "Thêm vào giỏ, giao rời" : "Add loose to cart"}</Button>
-    {state === "added" && <p role="status">{vi ? "Đã thêm sản phẩm. Không tính lại tiền xe." : "Item added. The bike won’t be charged again."}</p>}
+    <WaitButton type="submit" busy={state === "busy"} disabled={state === "added"}>{vi ? "Thêm vào giỏ, giao rời" : "Add loose to cart"}</WaitButton>
+    {state === "added" && <p role="status" className="notice" data-tone="success">{vi ? "Đã thêm sản phẩm. Không tính lại tiền xe." : "Item added. The bike won’t be charged again."}</p>}
     {state === "error" && <p role="alert">{vi ? "Không thể thêm. Hãy kiểm tra mã, giỏ hàng và trạng thái xe." : "Could not add this item. Check the SKU, cart and bike status."}</p>}
   </form>;
 }
@@ -95,17 +96,18 @@ export function PartViewer({ path, bike, stage = (photos) => photos(), ...viewer
 export function Bikes({ locale }: { locale: Locale }) {
   const vi = locale === "vi";
   const { orderId } = useParams();
-  const { data, error } = useAdminData<Card[]>(orderId ? "/orders/" + encodeURIComponent(orderId) + "/handover" : "/me/bikes");
+  const { data, error, status } = useAdminData<Card[]>(orderId ? "/orders/" + encodeURIComponent(orderId) + "/handover" : "/me/bikes");
   const date = (value: string) => new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: "Asia/Ho_Chi_Minh" }).format(new Date(value));
-  const states: Record<string, string> = { requested: "Đã yêu cầu", approved: "Đã duyệt", received: "Đã nhận lại", completed: "Hoàn tất", rejected: "Đã từ chối" };
+  const states: Record<string, string> = { requested: "Đã yêu cầu", approved: "Đã duyệt", received: "Đã nhận lại", completed: "Hoàn tất", rejected: "Đã từ chối", withdrawn: "Đã rút", exchanged: "Đã đổi" };
   return <section className="bike-book">
     <Link to="/account">← {vi ? "Tài khoản" : "Account"}</Link>
     <h1>{orderId ? vi ? "Phiếu bàn giao" : "Handover Card" : vi ? "Xe của tôi" : "My bikes"}</h1>
-    {error ? <p role="alert"><Link to="/account/login">{vi ? "Đăng nhập để xem xe của bạn" : "Sign in to view your bikes"}</Link></p>
-      : !data ? <p role="status">{vi ? "Đang tải…" : "Loading…"}</p>
-      : !data.length && <p>{vi ? "Chưa có xe đã nhận." : "No bikes received yet."}</p>}
+    {status === 401 ? <p className="notice" data-tone="info"><Link to="/account/login">{vi ? "Đăng nhập để xem xe của bạn" : "Sign in to view your bikes"}</Link></p>
+      : error ? <p role="alert">{vi ? "Không tải được danh sách xe. Hãy tải lại trang." : "Could not load your bikes. Reload the page."}</p>
+      : !data ? <Loading locale={locale} rows={2} />
+      : !data.length && <Nothing next={<Link to="/account">{vi ? "Xem đơn hàng của bạn" : "View your orders"}</Link>}>{vi ? "Chưa có xe đã nhận." : "No bikes received yet."}</Nothing>}
     {data?.map(card => {
-      const active = card.active && !card.returns.some(r => r.unit_id === card.bike_unit_id && r.status !== "rejected");
+      const active = card.active && !card.returns.some(r => r.unit_id === card.bike_unit_id && !["rejected", "withdrawn"].includes(r.status));
       return <article className="detail" key={card.bike_unit_id}>
         <PartViewer media={card.media ?? undefined} name={card.name} locale={locale} bike={active ? card.bike_unit_id : undefined}
           path={active ? "/me/bikes/" + card.bike_unit_id + "/parts" : null} />
@@ -114,6 +116,7 @@ export function Bikes({ locale }: { locale: Locale }) {
           <h2>{card.name}</h2>
           <p>{card.sku} · #{card.ordinal} · {card.size} · {card.finish}</p>
           <p>{vi ? "Phiên bản" : "Revision"} {card.revision ?? "—"} · {vi ? "Lô" : "Lot"} {card.lot === "unverified" ? "—" : card.lot}</p>
+          <p>{vi ? "Số khung" : "Frame serial"}: {card.serial ?? (vi ? "chưa ghi nhận" : "not recorded")}</p>
           <h3>{vi ? "Lịch sử bàn giao" : "Handover history"}</h3>
           {!card.events.some(e => e.kind === "installed" || e.kind === "loose") && <p>{vi ? "Chưa có xác nhận lắp đặt." : "Installation unconfirmed."}</p>}
           {card.events.map(e => <p key={e.id}><small>{date(e.recorded_at)}</small><br />
@@ -121,6 +124,7 @@ export function Bikes({ locale }: { locale: Locale }) {
           {card.returns.map((r, i) => <p key={i}>{date(r.requested_at)} · {vi ? "Trả hàng" : "Return"} · {vi ? states[r.status] : r.status}</p>)}
           {card.notices.map((n, i) => <p key={i}>{date(n.withdrawn_at)} · {vi ? "Thu hồi xác nhận độ vừa" : "Fit withdrawn"} · {n.reason}</p>)}
           {active && <AddItem bike={card.bike_unit_id} locale={locale} />}
+          <Link to={"/orders/" + card.order_id}>{vi ? "Bảo hành và yêu cầu bảo hành" : "Warranty and warranty requests"}</Link>
           {!orderId && <Link to={"/orders/" + card.order_id + "/handover"}>{vi ? "Phiếu bàn giao" : "Handover Card"}</Link>}
         </div>
       </article>;

@@ -80,6 +80,29 @@ MIT License, Copyright (c) 2021 Thang Le Quoc. The permission notice above appli
 - Lenis 1.3.32, https://github.com/darkroomengineering/lenis. MIT license, text in
   `frontend/public/licenses/lenis.txt`.
 
+## Opening film
+
+`frontend/src/film` and the posters in `frontend/public/film` are cut from three clips on Pexels, shortened,
+cropped, slowed and recoloured. Pexels License, https://www.pexels.com/license/ (read 23 December 2026):
+free to use and change, no credit required; the people and brands in a clip do not endorse the shop.
+
+- Wheel close up: Samson Katt, https://www.pexels.com/video/close-up-of-a-bicycle-wheel-5228664/
+- Rider from above: cottonbro studio, https://www.pexels.com/video/city-bird-s-eye-view-road-woman-4612892/
+- Rider on the road: Pavel Danilyuk, https://www.pexels.com/video/a-cyclist-on-the-road-5789978/
+
+## 3D models
+
+The files in `frontend/public/models` were made for this project after the makers' product photos.
+The products, names and marks on them belong to the brands. Sides that no photo shows are plain or estimated.
+
+- Modelled in Blender for this project: `specialized-sirrus-x-2-0`, `giant-recon-hl-900`, `giant-illuminator-light-combo`.
+- Built from the outline and surface of the maker's photo: `liv-zorya-long-finger-gloves`, `giant-podium-gel-gloves`.
+- Shape started from an image-to-3D model, then rebuilt and textured from the maker's photo:
+  `giant-path-mips`, `sahoo-le-saddle-bag`, `giant-transfer-long-sleeve-jersey`. Tools used, none of them shipped here:
+  TRELLIS.2, https://github.com/microsoft/TRELLIS.2 (MIT); nvdiffrast 0.4.0, https://github.com/NVlabs/nvdiffrast
+  (NVIDIA Source Code License: non-commercial, research or evaluation only); DINOv3 weights,
+  https://github.com/facebookresearch/dinov3 (DINOv3 License). These three models are for coursework, not for a real shop.
+
 ## Icons and share picture
 
 `favicon.ico`, `apple-touch-icon.png` and `icon-*.png` in `frontend/public` are renders of
@@ -93,3 +116,57 @@ The pictures in `frontend/public/cutouts` are the manufacturers' product photos 
 the background removed. The pictures in `frontend/public/photos` are resized copies of the
 makers' and shops' product photos; `backend/data/catalogue-real.json` records where each came
 from (`source_url`). All of them belong to the brands and are not covered by the licenses above.
+
+## Single parts borrowed from component registries
+
+Each is one file of our own, cut down or rewritten from the source named; none was installed
+as a package.
+
+- `frontend/src/step-list.tsx` and `.checkout-steps` in `tokens.css`: the look of Dice UI `stepper`
+  (indicator, separator, completed state).
+- `frontend/src/file-drop.tsx` and the upload rows in `staff-product-photos.tsx`: the drop zone
+  and progress bar of Dice UI `file-upload`, https://github.com/sadmann7/diceui. MIT License, Copyright (c) 2024 Sadman Sakib.
+- `frontend/src/count-up.tsx` (after `CountUp`) and `frontend/src/name-loop.tsx` (after
+  `LogoLoop`): React Bits, https://github.com/DavidHDev/react-bits. MIT + Commons Clause
+  License Condition v1.0, Copyright (c) 2026 David Haz. They are part of the shop and are not
+  to be sold as components.
+
+Dice UI (MIT): Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal in the Software
+without restriction, including without limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to
+whom the Software is furnished to do so, subject to the following conditions:
+
+React Bits (MIT + Commons Clause): Permission is hereby granted, free of charge, to any person
+obtaining a copy of this software and associated documentation files (the "Software"), to use,
+copy, modify, merge, publish, and distribute the Software as part of an application, website,
+or product, subject to the following conditions. You may not sell, sublicense, or redistribute
+the components themselves, whether alone, in a bundle, or as a ported version.
+
+Both: The above copyright notice and this permission notice shall be included in all copies or
+substantial portions of the Software. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR
+THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+## Brand logos on the home page
+
+The marks belong to their owners and are shown only to say which brands the shop sells. Files in
+`frontend/public/brands/` were stripped of metadata, scripts and links; the home page draws them in one
+colour. All fetched 2026-12-22.
+
+- Brompton, `brompton.svg`: https://www.brompton.com/icons/brompton-logo-original.svg
+- CamelBak, `camelbak.png`: https://commons.wikimedia.org/wiki/File:Logo_of_CamelBak_Products,_LLC.png
+- Canyon, `canyon.svg`: https://commons.wikimedia.org/wiki/File:CanyonBicycles.svg (same mark as canyon.com)
+- Fizik, `fizik.svg`: https://www.fizik.com/ (header)
+- Giant, `giant.svg`: https://www.giant-bicycles.com/us (header)
+- Liv, `liv.svg`: https://www.liv-cycling.com/us (header)
+- Maxxis, `maxxis.svg`: https://www.maxxis.com/us/wp-content/themes/maxxis/assets/images/logo.svg
+- Shimano, `shimano.svg`: https://commons.wikimedia.org/wiki/File:Shimano.svg
+- Specialized, `specialized.svg`: https://www.specialized.com/us/en (header)
+- SRAM, `sram.svg`: https://www.sram.com/en/sram (header)
+- Topeak, `topeak.svg`: https://www.topeak.com/assets/front/images/common/site-logo-v2019-light.svg
+- Trek, `trek.svg`: https://www.trekbikes.com/us/en_US/ (header)
+- Wahoo, `wahoo.png`: https://www.wahoofitness.com/media/logo/default/wahoo-fitness-logo-header.png

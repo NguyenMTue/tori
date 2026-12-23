@@ -36,9 +36,12 @@ test("rolls to a chosen type when motion is allowed", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.goto("/");
   await expect(page.locator("html")).toHaveClass(/lenis/);
+  await page.getByRole("button", { name: "Lăn tiếp" }).click();
+  // The film rolls away over nine tenths of a screen, then every bike has a screen of its own.
+  await expect.poll(() => page.evaluate(() => scrollY / innerHeight)).toBeCloseTo(.9, 1);
   await kinds(page).getByRole("button", { name: "Xe gấp" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Gấp lại, mang lên nhà." })).toBeVisible();
-  await expect.poll(() => page.evaluate(() => scrollY / innerHeight)).toBeCloseTo(2, 1);
+  await expect.poll(() => page.evaluate(() => scrollY / innerHeight)).toBeCloseTo(2.9, 1);
   await page.getByRole("link", { name: "Xem xe", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Khám phá xe đạp." })).toBeVisible();
   await expect(page.locator("html")).not.toHaveClass(/lenis/);
@@ -51,6 +54,7 @@ test("stays still and loads no motion code under reduced motion", async ({ page 
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "Đủ đồ rồi hẵng đi." })).toBeVisible();
+  await kinds(page).scrollIntoViewIfNeeded();
   const before = await page.evaluate(() => scrollY);
   await kinds(page).getByRole("button", { name: "Xe phố" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Phố đông, mình vẫn lướt." })).toBeVisible();
@@ -118,6 +122,7 @@ test("says where to pick up and how long a return may take, without moving the m
   await page.goto("/");
   await expect(page.getByText("Nhận miễn phí tại cửa hàng.")).toBeVisible();
   await page.evaluate(() => document.fonts.ready);
+  await page.getByRole("button", { name: "Lăn tiếp" }).click();
   const shop = page.getByRole("link", { name: "Xem xe", exact: true });
   const before = await shop.boundingBox();
   answer();
@@ -142,7 +147,7 @@ test("says on every page that this is coursework in test mode", async ({ page })
 
 test("an uploaded photo replaces the cut-out art on the home gear strip", async ({ page }) => {
   const upload = "/api/catalogue/photos/uploaded";
-  await page.route(`**${upload}`, (route) => route.fulfill({
+  await page.route(new RegExp(upload), (route) => route.fulfill({
     contentType: "image/png",
     body: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64"),
   }));
@@ -152,5 +157,56 @@ test("an uploaded photo replaces the cut-out art on the home gear strip", async 
     await route.fulfill({ response, json: items.map((item) => item.slug === "fizik-kudo-mips" ? { ...item, poster_path: upload } : item) });
   });
   await page.goto("/");
-  await expect(page.locator(`.goods-photo img[src="${upload}"]`)).toHaveCount(1);
+  const photo = page.locator(`.goods-photo img[src="${upload}"]`);
+  await expect(photo).toHaveCount(1);
+  await photo.scrollIntoViewIfNeeded();
+  await expect.poll(() => photo.evaluate((image: HTMLImageElement) => image.currentSrc)).toContain(`${upload}/320.webp`);
+});
+
+test("shows the shop's own numbers and a strip of brand names that can be stopped", async ({ page, request }, info) => {
+  const brands: string[] = await (await request.get("/api/catalogue/brands")).json();
+  const stores: unknown[] = await (await request.get("/api/stores")).json();
+  await page.goto("/");
+  const numbers = page.getByRole("region", { name: "Trong cửa hàng." });
+  await numbers.scrollIntoViewIfNeeded();
+  await expect(numbers.getByRole("listitem").filter({ hasText: "thương hiệu" }).locator(".sr-only")).toHaveText(String(brands.length));
+  await expect(numbers.getByRole("listitem").filter({ hasText: "thương hiệu" }).locator("[aria-hidden]")).toHaveText(String(brands.length));
+  await expect(numbers.getByRole("listitem").filter({ hasText: "cửa hàng" }).locator(".sr-only")).toHaveText(String(stores.length));
+  // One list in the accessibility tree, each name in it once.
+  const strip = numbers.getByRole("list", { name: "Thương hiệu đang bán" });
+  expect(await strip.getByRole("listitem").evaluateAll((items) => items.map((item) => item.querySelector("img")?.alt ?? item.textContent))).toEqual(brands);
+  // Each logo file loads; a brand without one shows its name.
+  const logos = strip.locator("img");
+  await logos.evaluateAll((images) => images.forEach((image) => { (image as HTMLImageElement).loading = "eager"; }));
+  await expect.poll(() => logos.evaluateAll((images) => images.every((image) => (image as HTMLImageElement).naturalWidth > 0))).toBe(true);
+  await expect(numbers.getByRole("list")).toHaveCount(2);
+  const running = numbers.locator(".name-loop-window > div");
+  const speed = () => running.evaluate((element) => element.getAnimations()[0].playbackRate);
+  await page.mouse.move(0, 0);
+  await expect.poll(speed).toBe(1);
+  await numbers.getByRole("button", { name: "Dừng chạy chữ" }).press("Enter");
+  await page.mouse.move(0, 0);
+  await expect.poll(speed).toBe(0);
+  await numbers.getByRole("button", { name: "Cho chữ chạy" }).press("Enter");
+  await expect.poll(speed).toBe(1);
+  await numbers.locator(".name-loop-window").hover();
+  await expect.poll(speed).toBe(0);
+  await page.mouse.move(0, 0);
+  await numbers.getByRole("button", { name: "Dừng chạy chữ" }).press("Enter");
+  await expect.poll(speed).toBe(0);
+  // The three numbers stand on one row, each at the left of its label.
+  const places = await numbers.locator(".counts li").evaluateAll((items) => items.map((item) => [item.getBoundingClientRect().top, item.querySelector("strong")!.getBoundingClientRect().left - item.querySelector("li > span")!.getBoundingClientRect().left]));
+  expect(new Set(places.map(([top]) => top)).size).toBe(1);
+  expect(places.map(([, offset]) => offset)).toEqual([0, 0, 0]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(await page.evaluate(() => innerWidth));
+  const directory = process.env.TORI_HOME_SCREENSHOTS;
+  for (const theme of ["light", "dark"] as const) {
+    await page.evaluate((value) => { document.documentElement.dataset.theme = value; }, theme);
+    const file = `numbers-${info.project.name}-${theme}.png`;
+    await numbers.screenshot({ path: directory ? `${directory}/${file}` : info.outputPath(file) });
+  }
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect.poll(() => running.evaluate((element) => getComputedStyle(element).animationName)).toBe("none");
+  await expect(numbers.getByRole("button")).toHaveCount(0);
+  await expect(numbers.getByText(brands[0], { exact: true }).first()).toBeVisible();
 });

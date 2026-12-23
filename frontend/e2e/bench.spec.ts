@@ -19,12 +19,12 @@ for (const colorScheme of ["light", "dark"] as const) {
       await expect(bell).toHaveAttribute("aria-pressed", "true");
       await expect(page.getByTestId("bench-verdict")).toContainText("Vừa");
       const total = await page.getByTestId("bench-total").innerText();
-      await page.getByRole("button", { name: "Bình và gọng", exact: true }).click();
+      await page.getByRole("button", { name: /^Bình và gọng.*₫$/ }).click();
       await expect(page.getByTestId("bench-total")).not.toHaveText(total);
-      await page.getByRole("button", { name: "Chuông kẹp 31,8 mm", exact: true }).click();
+      await page.getByRole("button", { name: /^Chuông kẹp 31,8 mm.*₫$/ }).click();
       await expect(page.getByTestId("bench-verdict")).toContainText("Không vừa");
       await expect(page.getByTestId("bench-verdict")).toContainText("22,2 mm");
-      await page.getByRole("button", { name: "Đèn ngàm nhanh", exact: true }).click();
+      await page.getByRole("button", { name: /^Đèn ngàm nhanh.*₫$/ }).click();
       await expect(page.getByTestId("bench-verdict")).toContainText("Chưa rõ");
       await page.getByRole("button", { name: "Vào giỏ" }).click();
       await expect(page.getByRole("dialog")).toContainText("Bình và gọng");
@@ -57,7 +57,9 @@ for (const colorScheme of ["light", "dark"] as const) {
         await expect(page.locator(".site-header .bird-toggle")).toBeHidden();
         await page.setViewportSize({ width: 360, height: 844 });
         await menu.click();
-        await expect(page.getByRole("menuitem")).toHaveCount(7);
+        // Seven pages and the close button.
+        await expect(page.getByRole("menuitem")).toHaveCount(8);
+        await expect(page.getByRole("menuitem").last()).toHaveText(language === "vi" ? "Đóng" : "Close");
         await expect(page.getByRole("menuitem", { name: language === "vi" ? "Tài khoản" : "Account" })).toHaveAttribute("href", "/account");
         const popup = await page.getByRole("menu").boundingBox();
         expect(popup!.x).toBeGreaterThanOrEqual(0);

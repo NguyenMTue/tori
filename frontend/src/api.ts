@@ -13,6 +13,7 @@ export interface BikeCard {
   category: string;
   category_name?: string;
   name: string;
+  brand?: string | null;
   demo: boolean;
   from_price_vnd: number | null;
   from_price_usd_minor: number | null;
@@ -35,10 +36,12 @@ export interface BikeMedia {
   angle_paths: string[];
   reference_size: string | null;
   photo_alts?: string[];
+  /** Where the camera stands to see the model as the photo does; only the shop's own models have it. */
+  orbit?: string;
 }
 
 export interface BikeDetail {
-  provenance: { photos?: { url: string; source_url: string; color?: string }[]; price?: { converted?: boolean } | null };
+  provenance: { photos?: { url: string; source_url: string; color?: string }[]; price?: { converted?: boolean } | null; brand?: string };
   slug: string;
   name: string;
   description: string;

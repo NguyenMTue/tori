@@ -49,6 +49,10 @@ test("delivery areas: search, create, update coverage, retire and restore", asyn
   await expect(store.getByLabel(text("Lead time (days)", "Số ngày chuẩn bị"))).toHaveValue("3");
   await expect(store.getByRole("checkbox", { name: text("Sun", "Chủ nhật"), exact: true })).not.toBeChecked();
   await screenshot(page, testInfo, "delivery-areas");
+  // An active area shows at checkout, where later tests count the provinces.
+  await localityStatus.selectOption("false");
+  await page.getByRole("button", { name: text("Save locality", "Lưu khu vực") }).press("Enter");
+  await expect(page.getByText(text("This locality is retired.", "Khu vực đã ngừng."), { exact: false })).toBeVisible();
 });
 
 test("shipping fees: create, move a boundary, reject overlap and delete", async ({ page, baseURL, isMobile }, testInfo) => {
@@ -68,13 +72,14 @@ test("shipping fees: create, move a boundary, reject overlap and delete", async 
     await page.getByLabel(text("Maximum weight (g)", "Khối lượng tối đa (g)")).fill(String(max));
     await page.getByLabel(text("Fee (VND)", "Phí (VND)")).fill(String(fee));
     await page.getByRole("button", { name: text("Save fee", "Lưu phí") }).press("Enter");
-    await expect(page.getByText(text("Fee saved.", "Đã lưu biểu phí."), { exact: true })).toBeVisible();
+    await expect(page.getByLabel(text("Maximum weight (g)", "Khối lượng tối đa (g)"))).toHaveCount(0);
+    await expect(page.getByText(text("Fee saved.", "Đã lưu biểu phí."), { exact: true }).first()).toBeVisible();
   }
   const edit = page.getByRole("button", { name: new RegExp(`^${text("Edit band", "Sửa khoảng")} 1–`) });
   await edit.press("Enter");
   await page.getByLabel(text("Maximum weight (g)", "Khối lượng tối đa (g)")).fill("10000");
   await page.getByRole("button", { name: text("Save fee", "Lưu phí") }).press("Enter");
-  await expect(page.getByRole("status")).toContainText(text("boundary overlaps", "Ngưỡng bị trùng"));
+  await expect(page.getByRole("alert")).toContainText(text("boundary overlaps", "Ngưỡng bị trùng"));
   await edit.press("Enter");
   await page.getByLabel(text("Maximum weight (g)", "Khối lượng tối đa (g)")).fill("6000");
   await page.getByRole("button", { name: text("Save fee", "Lưu phí") }).press("Enter");

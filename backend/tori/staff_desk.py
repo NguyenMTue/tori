@@ -1,17 +1,20 @@
+import re
 from datetime import date, datetime, time, timedelta
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel
-from sqlalchemy import func, or_, select, union_all
+from sqlalchemy import Text, cast, func, or_, select, union_all
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
+from tori.aftercare import claim_photos
 from tori.db import Database
 from tori.fulfilment import (
     BookingView,
     CashRefundView,
+    ExchangeView,
     ShipmentView,
     TransferView,
     require_store,
@@ -34,6 +37,7 @@ from tori.models import (
 )
 from tori.orders import CashPaymentView, cash_view
 from tori.rates import local_time
+from tori.size_exchange import exchange_views
 from tori.staff_pickup_queue import router as pickup_queue_router
 from tori.workshop import capacity_states
 
@@ -97,6 +101,9 @@ class DeskReturn(BaseModel):
     condition: str | None
     verified_issue: str | None
     inspection_reason: str | None
+    photos: list[UUID]
+    exchange: ExchangeView | None
+    exchange_lot: str | None
 
 
 class DeskOrder(DeskOrderSummary):
@@ -129,6 +136,13 @@ def unit_scope(store_id: int) -> ColumnElement[bool]:
     )
 
 
+def claim_scope(store_id: int) -> ColumnElement[bool]:
+    return or_(
+        OrderUnit.pickup_store_id == store_id,
+        OrderUnit.shipment_id.in_(select(Shipment.id).where(shipment_scope(store_id))),
+    )
+
+
 def order_scope(store_id: int) -> ColumnElement[bool]:
     return or_(
         Order.id.in_(
@@ -140,6 +154,26 @@ def order_scope(store_id: int) -> ColumnElement[bool]:
     )
 
 
+def order_match(term: str) -> ColumnElement[bool]:
+    """Order number, or name, phone or email of the contact, holding this text."""
+    contact = Order.snapshot["contact"]
+    matches = [
+        column.icontains(term, autoescape=True)
+        for column in (
+            cast(Order.id, Text),
+            contact["name"].astext,
+            contact["email"].astext,
+            contact["phone"].astext,
+        )
+    ]
+    if re.fullmatch(r"[\d\s+().-]*\d[\d\s+().-]*", term):
+        # 0901 234 567 and +84 901-234-567 are one number.
+        digits = re.sub(r"^(?:84|0)(?=\d{9}$)", "", re.sub(r"\D", "", term))
+        phone = func.regexp_replace(contact["phone"].astext, "[^0-9]", "", "g")
+        matches.append(phone.contains(digits))
+    return or_(*matches)
+
+
 @router.get("/orders")
 def orders(
     request: Request,
@@ -147,13 +181,24 @@ def orders(
     db: Database,
     offset: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=100)] = 25,
+    q: Annotated[str, Query(max_length=320)] = "",
+    state: Literal["pending", "checking", "kept", "closed"] | None = None,
+    store_id: Annotated[int | None, Query(gt=0, le=2_147_483_647)] = None,
 ) -> list[DeskOrderSummary]:
     response.headers["Cache-Control"] = "no-store"
     with db.begin():
         actor = staff_user(request, db)
+        if store_id is not None:
+            require_store(actor, store_id)
         query = select(Order.id, Order.state)
         if actor.store_id is not None:
             query = query.where(order_scope(actor.store_id))
+        elif store_id is not None:
+            query = query.where(order_scope(store_id))
+        if state is not None:
+            query = query.where(Order.state == state)
+        if term := q.strip():
+            query = query.where(order_match(term))
         rows = db.execute(
             query.order_by(
                 Order.id.in_(select(payment_reviews.c.order_id)).desc(),
@@ -208,16 +253,11 @@ def order_detail(
             transfers = transfers.where(transfer_scope(store_id))
             units = units.where(unit_scope(store_id))
             pickup = pickup.where(PickupSlot.store_id == store_id)
-            claims = claims.where(
-                or_(
-                    OrderUnit.pickup_store_id == store_id,
-                    OrderUnit.shipment_id.in_(
-                        select(Shipment.id).where(shipment_scope(store_id))
-                    ),
-                )
-            )
+            claims = claims.where(claim_scope(store_id))
         appointment = db.execute(pickup).one_or_none()
         cash = cash_view(db.get(Payment, order.id))
+        photos = claim_photos(db, order.id)
+        exchanges = exchange_views(db, order.id)
         return DeskOrder(
             id=order.id,
             state=order.state,
@@ -281,6 +321,9 @@ def order_detail(
                     condition=claim.condition,
                     verified_issue=claim.verified_issue,
                     inspection_reason=claim.inspection_reason,
+                    photos=photos.get(claim.id, []),
+                    exchange=exchanges.get(claim.id),
+                    exchange_lot=claim.exchange_lot,
                 )
                 for claim in db.scalars(
                     claims.order_by(ReturnClaim.requested_at, ReturnClaim.id)

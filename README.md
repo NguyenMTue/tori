@@ -39,6 +39,11 @@ wrong: the mail stays pending and the worker exits with status 1. Database error
 are logged and waited out. Delivery is at-least-once: an accepted send with a lost
 response or interrupted acknowledgment can be retried.
 
+Order mails (ready to collect, shipped, delivered, withdrawn fit) go through the
+same outbox, in the language of the order. The worker checks the order again when
+it prepares each one and closes it without sending if it is no longer true or has
+waited more than 24 hours.
+
 To make a migrated database ready for orders, run
 `uv run --locked python -m tori.demo` in `backend/` with `DATABASE_URL` exported.
 It adds the source-backed catalogue and simulated stock, delivery to all 34
@@ -113,8 +118,9 @@ The cards are authoritative, and the model is told to leave numbers to them. A
 streamed sentence that still states a price, a stock level or a size must match
 the record, read in this turn, of the product it is said about; counts are checked
 per store. Spelled-out prices, advice on a size without a size-chart result,
-offers and percentages off, warranty periods (the shop records none), and a price
-or stock level next to a product that was not read never pass. Such a sentence is
+offers and percentages off, warranty periods (the assistant does not read the
+recorded terms), and a price or stock level next to a product that was not read
+never pass. Such a sentence is
 replaced by a note that fits the kind of claim, once per kind in an answer. The
 check is strict, so a true but unclear sentence can be replaced too. The visitor's
 own budget passes as a limit ("no bike under 10 million") or as an opening ("with
@@ -302,7 +308,11 @@ The API needs ImageMagick (`magick`, or the ImageMagick 6 `convert` command) and
 an existing writable directory outside the source tree. For local development,
 create the directory yourself and set `TORI_PRODUCT_PHOTO_DIR` to its absolute
 path before starting the API. PNG and JPEG uploads are limited to 8 MiB and
-4096 × 4096 input pixels; the API re-encodes them as metadata-free JPEGs.
+4096 × 4096 input pixels; the API re-encodes them as metadata-free JPEGs with
+WebP copies 1200, 720 and 320 pixels wide. Browsers keep the copies for five
+minutes, so a retired photo stops showing soon; a new upload gets a new address. The first
+visitor of a photo uploaded before the copies existed makes them; no command is
+needed.
 
 In `compose.prod.yaml`, add `TORI_PRODUCT_PHOTO_DIR: /var/lib/tori/product-photos`
 to the API service's environment and mount a persistent volume there (for example,
@@ -313,3 +323,25 @@ and configure the reverse proxy to allow 8 MiB request bodies on photo uploads.
 Back up and restore the volume with PostgreSQL. Do not delete retired files:
 past orders may still reference them. A failed database commit can leave an
 unreferenced file; verify against the database before cleaning up any file.
+
+### Photos in return requests
+
+A customer can add up to three photos of one faulty item to a return request.
+They pass through the same decoder and limits as product photos, but the result
+is kept in PostgreSQL (`return_photos`), never in the public photo folder. Only
+the customer who owns the order and staff who handle the item can open them. One
+person can upload 20 photos in 24 hours; the API removes photos that no request
+used after 24 hours. Photos in a request are kept with it.
+
+### Exchanges for another size or colour
+
+An exchange is a return request that names another variant of the same product.
+It is allowed while the customer can still return the item for a change of mind,
+and only when the new variant costs today exactly what the customer paid before
+discounts. Approval holds one item at the store that handles the old one, until
+the end of the seventh day after approval; the API then frees it and the request
+goes on as a normal return, also when the old item arrives later. Staff record
+the hand-over after the old item passes inspection. No payment, refund or change
+of points takes place, and the new item keeps the original price and return
+deadline. `rollback.sh` refuses a release from before exchanges while the database
+holds one (see `DEPLOY.md`).

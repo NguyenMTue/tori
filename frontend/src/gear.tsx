@@ -8,6 +8,9 @@ import { ProductList } from "./product-list";
 import { firstVariant, ProductFacts, ProductStage } from "./product-stage";
 import { gearEntries } from "./shop-menu";
 import { ProductQuestions } from "./assistant";
+import { ProductWarranty } from "./warranty";
+import { ProductReviews } from "./reviews";
+import { ProductShape } from "./states";
 
 const sections = {
   "riding-gear": ["accessory", "helmet", "wear", "electronics"],
@@ -24,8 +27,8 @@ const names = {
 };
 
 const copy = {
-  vi: { loading: "Đang tải…", error: "Không thể tải sản phẩm. Chưa xác nhận được tồn kho.", missing: "Không tìm thấy sản phẩm.", filter: "Chỉ hiện hàng có sẵn", stock: (count: number) => `Còn ${count} sản phẩm`, count: (count: number) => `${count} sản phẩm`, show: "Xem sản phẩm" },
-  en: { loading: "Loading…", error: "Could not load products. Stock is unconfirmed.", missing: "Product not found.", filter: "In stock only", stock: (count: number) => `${count} in stock`, count: (count: number) => `${count} ${count === 1 ? "product" : "products"}`, show: "Show products" },
+  vi: { error: "Không thể tải sản phẩm. Chưa xác nhận được tồn kho.", missing: "Không tìm thấy sản phẩm.", filter: "Chỉ hiện hàng có sẵn", stock: (count: number) => `Còn ${count} sản phẩm`, count: (count: number) => `${count} sản phẩm`, show: "Xem sản phẩm" },
+  en: { error: "Could not load products. Stock is unconfirmed.", missing: "Product not found.", filter: "In stock only", stock: (count: number) => `${count} in stock`, count: (count: number) => `${count} ${count === 1 ? "product" : "products"}`, show: "Show products" },
 };
 
 const onWheel: Record<GearKind, string> = {
@@ -62,7 +65,7 @@ export function GearPage({ locale, currency }: Display) {
   }, [key, slug, locale]);
 
   const product = result?.key === key ? result.product : undefined;
-  if (product === undefined) return <p role="status">{text.loading}</p>;
+  if (product === undefined) return <ProductShape locale={locale} />;
   if (product === "error") return <p role="alert">{text.error}</p>;
   if (product === "missing" || product.kind === "bike") return <h1>{text.missing}</h1>;
 
@@ -76,7 +79,9 @@ export function GearPage({ locale, currency }: Display) {
         back={<Link className="back-link" to={`/${path}?kind=${product.kind}`}>← {names[product.kind][locale]}<span className="sr-only">, {name[locale]}</span></Link>}
         photos={(stand) => <Viewer key={media?.id ?? media?.poster_path ?? slug} media={media} name={product.name} locale={locale} gear stand={stand} />} />
       <ProductFacts product={product} gear locale={locale} />
+      <ProductWarranty slug={product.slug} locale={locale} />
     </article>
     <ProductQuestions key={`${locale}:${product.slug}`} locale={locale} slug={product.slug} name={product.name} />
+    <ProductReviews key={slug} slug={slug} locale={locale} />
   </>;
 }
