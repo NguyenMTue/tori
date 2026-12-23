@@ -50,17 +50,17 @@ test("sign-in, checkout and the workspace run under the content policy", async (
   await visit(page, "/checkout");
 
   // What Stripe.js needs on this page: its script, its frames and its API.
-  const stripe = ["https://js.stripe.com/", "https://b.js.stripe.com/", "https://hooks.stripe.com/", "https://api.stripe.com/"];
+  const stripe = ["https://js.stripe.com/", "https://b.js.stripe.com/", "https://hooks.stripe.com/", "https://checkout.stripe.com/", "https://api.stripe.com/"];
   for (const origin of stripe) {
     await page.route(`${origin}**`, (route) => route.fulfill({ headers: { "access-control-allow-origin": "*" }, contentType: route.request().resourceType() === "script" ? "text/javascript" : "text/html", body: "" }));
   }
-  await page.evaluate(async ([script, inner, hooks, api]) => {
+  await page.evaluate(async ([script, inner, hooks, checkout, api]) => {
     const add = (name: "script" | "iframe", src: string) => new Promise((done, fail) => {
       const element = Object.assign(document.createElement(name), { src, onload: done, onerror: fail });
       document.body.append(element);
     });
     await add("script", script);
-    for (const frame of [script, inner, hooks]) await add("iframe", frame);
+    for (const frame of [script, inner, hooks, checkout]) await add("iframe", frame);
     await fetch(api);
   }, stripe);
 

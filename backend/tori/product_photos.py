@@ -41,6 +41,8 @@ max_uploads = 100
 widths = (1200, 720, 320)
 # One decoder at a time: its memory ceiling is most of the API container's.
 decoder = Lock()
+# Files that did not decode: not tried again for every visitor.
+undecodable: set[UUID] = set()
 Alt = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)
 ]
@@ -355,7 +357,7 @@ def photo_file(
     original = path = root / f"{photo_id}.jpg"
     if width is not None:
         path = root / f"{photo_id}-{width}.webp"
-        if not path.is_file() and original.is_file():
+        if not path.is_file() and original.is_file() and photo_id not in undecodable:
             # Uploaded before the copies existed. Until they can be made, the original answers.
             try:
                 with TemporaryDirectory(dir=root) as temporary:
@@ -363,18 +365,19 @@ def photo_file(
                     reencode(original.read_bytes(), copy, widths)
                     for made in Path(temporary).glob("*.webp"):
                         made.replace(root / made.name)
-            except (HTTPException, OSError):
-                path = original
+            except (HTTPException, OSError) as error:
+                if isinstance(error, HTTPException) and error.status_code == 422:
+                    undecodable.add(photo_id)
+        if not path.is_file():
+            path = original
     if not path.is_file():
         raise HTTPException(404, "Photo not found")
-    # A photo's id never gets other content, so a copy can stay in the browser. The
-    # original's address is short-lived, so that retiring a photo takes effect.
-    cache = "max-age=300" if path == original else "max-age=31536000, immutable"
+    # Short-lived, so that retiring a photo takes effect.
     return FileResponse(
         path,
         media_type="image/jpeg" if path == original else "image/webp",
         headers={
-            "Cache-Control": f"public, {cache}" if public else "private, no-store",
+            "Cache-Control": "public, max-age=300" if public else "private, no-store",
             "X-Content-Type-Options": "nosniff",
         },
     )

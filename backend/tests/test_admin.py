@@ -447,7 +447,7 @@ def test_largest_photo_is_accepted_and_failed_commit_leaves_nothing(
     not (shutil.which("magick") or shutil.which("convert")),
     reason="ImageMagick is not installed",
 )
-def test_photo_copies_are_kept_for_a_year_and_made_for_earlier_uploads(
+def test_photo_copies_are_made_for_earlier_uploads(
     workspace: tuple[str, str, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     unique, product_path, slug = workspace
@@ -472,7 +472,7 @@ def test_photo_copies_are_kept_for_a_year_and_made_for_earlier_uploads(
     for width, real in ((320, 320), (720, 720), (1200, 1000)):
         copy = visitor.get(f"{row['url']}/{width}.webp")
         assert copy.headers["Content-Type"] == "image/webp"
-        assert copy.headers["Cache-Control"] == "public, max-age=31536000, immutable"
+        assert copy.headers["Cache-Control"] == "public, max-age=300"
         assert copy.headers["X-Content-Type-Options"] == "nosniff"
         assert width_of(copy.content) == real
     assert visitor.get(f"{row['url']}/640.webp").status_code == 404
@@ -498,7 +498,10 @@ def test_photo_copies_are_kept_for_a_year_and_made_for_earlier_uploads(
     for file in copies:
         file.unlink()
     (tmp_path / f"{row['id']}.jpg").write_bytes(b"\xff\xd8\xffbroken")
-    assert visitor.get(small).headers["Cache-Control"] == "public, max-age=300"
+    assert visitor.get(small).headers["Content-Type"] == "image/jpeg"
+    with monkeypatch.context() as patch:
+        patch.setattr(product_photos, "reencode", pytest.fail)
+        assert visitor.get(small).headers["Content-Type"] == "image/jpeg"
 
     client.post(f"{path}/{row['id']}/retire", headers=headers)
     assert visitor.get(small).status_code == 404
