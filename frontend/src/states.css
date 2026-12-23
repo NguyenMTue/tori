@@ -79,3 +79,4 @@ p[role="alert"]::before, .notice::before {
 .hint::after { position: absolute; z-index: 5; inset: calc(100% + .4rem) 0 auto auto; width: max-content; max-width: 14rem; padding: .3rem .7rem; border-radius: .5rem; background: var(--inverse); color: var(--on-inverse); font-size: var(--small); font-weight: 400; line-height: 1.4; pointer-events: none; }
 /* A sideways swipe changes the photo; up and down still scrolls the page. */
 .product-still { touch-action: pan-y pinch-zoom; }
+h2[data-slot="toast-title"] { margin: 0; font-size: 1rem; line-height: 1.4; letter-spacing: 0; }
