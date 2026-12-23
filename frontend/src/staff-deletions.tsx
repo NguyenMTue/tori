@@ -32,6 +32,7 @@ export function StaffDeletions({ locale }: { locale: Locale }) {
       const status = failure instanceof RequestError ? failure.status : 0;
       setNotice(status === 409 ? (vi ? "Chưa xóa được: có việc còn dở. Xem lý do bên dưới." : "Not deleted: something is still open. See the reason below.")
         : status === 404 ? (vi ? "Khách đã rút yêu cầu, hoặc yêu cầu đã được xác nhận." : "The customer withdrew the request, or it is already confirmed.")
+        : status === 401 ? (vi ? "Chưa xóa: bước này cần lần đăng nhập trong 15 phút gần đây. Hãy đăng xuất, đăng nhập lại rồi xác nhận." : "Not deleted: this step needs a sign-in from the last 15 minutes. Sign out, sign in again, then confirm.")
         : (vi ? "Không xác nhận được. Danh sách đang được tải lại." : "Could not confirm. Reloading the list."));
     } finally {
       setVersion((value) => value + 1);

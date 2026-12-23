@@ -19,6 +19,7 @@ async function open(page: Page, locale: "vi" | "en", hasPassword = true, role = 
   await page.route("**/api/me/orders", (route) => route.fulfill({ json: [] }));
   await page.route("**/api/me/password", (route) => route.request().method() === "GET" ? route.fulfill({ json: { set: hasPassword } }) : route.fallback());
   await page.route("**/api/me/deletion", (route) => route.request().method() === "GET" ? route.fulfill({ json: { requested_at: null } }) : route.fallback());
+  await page.route("**/api/me/rewards", (route) => route.fulfill({ json: { balance: 0, terms: null, waiting: [], next_expiry: null, entries: [] } }));
   await page.route("**/api/me/sessions", (route) => route.request().method() === "GET" ? route.fulfill({ json: devices }) : route.fallback());
 }
 
@@ -128,6 +129,41 @@ test("deletion is asked for twice and can be withdrawn", async ({ page }) => {
   expect(sent).toEqual(["POST", "DELETE", "POST"]);
 });
 
+test("the points a deletion takes are counted before the request is sent", async ({ page }, info) => {
+  const directory = process.env.TORI_ACCOUNT_SCREENSHOTS;
+  const wallet = { balance: 20000, terms: null, waiting: [] as { points: number; usable_at: null }[], next_expiry: null, entries: [] };
+  for (const locale of ["vi", "en"] as const) {
+    await open(page, locale);
+    await page.route("**/api/me/rewards", (route) => route.fulfill({ json: wallet }));
+    const section = page.getByRole("region", { name: locale === "vi" ? "Xóa tài khoản" : "Delete my account" });
+    const ask = section.getByRole("button", { name: locale === "vi" ? "Yêu cầu xóa tài khoản" : "Request deletion" });
+    for (const [balance, points, text] of [
+      [20000, [], locale === "vi" ? "Số điểm thưởng bạn sẽ mất: 20.000." : "Reward points you will lose: 20,000."],
+      [20000, [12000, 990], locale === "vi" ? "Số điểm thưởng bạn sẽ mất: 32.990 (gồm 12.990 điểm đang chờ)." : "Reward points you will lose: 32,990 (including 12,990 still waiting)."],
+    ] as [number, number[], string][]) {
+      Object.assign(wallet, { balance, waiting: points.map((count) => ({ points: count, usable_at: null })) });
+      await page.goto("/account/security");
+      await expect(section.getByText(text, { exact: true })).toBeVisible();
+      await ask.click();
+      await expect(page.getByRole("alertdialog")).toContainText(text);
+      await noOverflow(page);
+    }
+    const file = `deletion-points-${info.project.name}-${locale}.png`;
+    await page.screenshot({ path: directory ? join(directory, file) : info.outputPath(file) });
+    // Nothing to lose, nothing to say.
+    Object.assign(wallet, { balance: 0, waiting: [] });
+    await page.goto("/account/security");
+    await ask.click();
+    await expect(page.getByRole("alertdialog")).toBeVisible();
+    await expect(page.getByText(/điểm thưởng bạn sẽ mất|points you will lose/)).toHaveCount(0);
+  }
+  // Without the count there is no button to press.
+  await page.route("**/api/me/rewards", (route) => route.fulfill({ status: 503 }));
+  await page.goto("/account/security");
+  await expect(page.getByRole("region", { name: "Delete my account" }).getByRole("alert")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Request deletion" })).toHaveCount(0);
+});
+
 const waiting = [
   { id: "0b6c2f8e-7d0a-4a51-8d0c-3a9f7a3c0001", email: "blocked@example.test", requested_at: "2026-12-21T02:00:00Z", blockers: ["open_order", "workshop"] },
   { id: "0b6c2f8e-7d0a-4a51-8d0c-3a9f7a3c0002", email: "ready@example.test", requested_at: "2026-12-22T02:00:00Z", blockers: [] },
@@ -141,7 +177,7 @@ test("the desk sees why a deletion must wait and confirms the rest", async ({ pa
   await page.route("**/api/admin/account-deletions?**", (route) => route.fulfill({ json: rows }));
   await page.route("**/api/admin/account-deletions/*/confirm", (route) => {
     confirmed.push(new URL(route.request().url()).pathname);
-    if (confirmed.length === 1) return route.fulfill({ status: 409 });
+    if (confirmed.length < 3) return route.fulfill({ status: confirmed.length === 1 ? 401 : 409 });
     rows = waiting.slice(0, 1);
     return route.fulfill({ status: 204 });
   });
@@ -161,14 +197,14 @@ test("the desk sees why a deletion must wait and confirms the rest", async ({ pa
     }
   }
   const ready = page.getByRole("region", { name: "ready@example.test" });
-  for (const answer of ["Not deleted: something is still open.", "The account's personal data was deleted."]) {
+  for (const answer of ["Sign out, sign in again, then confirm.", "Not deleted: something is still open.", "The account's personal data was deleted."]) {
     await ready.getByRole("button", { name: "Confirm deletion" }).click();
     await expect(page.getByRole("alertdialog")).toContainText("ready@example.test will lose the account.");
     await page.getByRole("alertdialog").getByRole("button", { name: "Confirm deletion" }).click();
     await expect(page.getByRole("status").filter({ hasText: answer })).toBeVisible();
   }
   await expect(ready).toHaveCount(0);
-  expect(confirmed).toEqual([1, 2].map(() => `/api/admin/account-deletions/${waiting[1].id}/confirm`));
+  expect(confirmed).toEqual([1, 2, 3].map(() => `/api/admin/account-deletions/${waiting[1].id}/confirm`));
 });
 
 test("shop staff cannot open the deletion desk", async ({ page }) => {
