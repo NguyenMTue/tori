@@ -39,6 +39,11 @@ wrong: the mail stays pending and the worker exits with status 1. Database error
 are logged and waited out. Delivery is at-least-once: an accepted send with a lost
 response or interrupted acknowledgment can be retried.
 
+Order mails (ready to collect, shipped, delivered, withdrawn fit) go through the
+same outbox, in the language of the order. The worker checks the order again when
+it prepares each one and closes it without sending if it is no longer true or has
+waited more than 24 hours.
+
 To make a migrated database ready for orders, run
 `uv run --locked python -m tori.demo` in `backend/` with `DATABASE_URL` exported.
 It adds the source-backed catalogue and simulated stock, delivery to all 34
@@ -314,3 +319,25 @@ and configure the reverse proxy to allow 8 MiB request bodies on photo uploads.
 Back up and restore the volume with PostgreSQL. Do not delete retired files:
 past orders may still reference them. A failed database commit can leave an
 unreferenced file; verify against the database before cleaning up any file.
+
+### Photos in return requests
+
+A customer can add up to three photos of one faulty item to a return request.
+They pass through the same decoder and limits as product photos, but the result
+is kept in PostgreSQL (`return_photos`), never in the public photo folder. Only
+the customer who owns the order and staff who handle the item can open them. One
+person can upload 20 photos in 24 hours; the API removes photos that no request
+used after 24 hours. Photos in a request are kept with it.
+
+### Exchanges for another size or colour
+
+An exchange is a return request that names another variant of the same product.
+It is allowed while the customer can still return the item for a change of mind,
+and only when the new variant costs today exactly what the customer paid before
+discounts. Approval holds one item at the store that handles the old one, until
+the end of the seventh day after approval; the API then frees it and the request
+goes on as a normal return, also when the old item arrives later. Staff record
+the hand-over after the old item passes inspection. No payment, refund or change
+of points takes place, and the new item keeps the original price and return
+deadline. `rollback.sh` refuses a release from before exchanges while the database
+holds one (see `DEPLOY.md`).
