@@ -6,12 +6,13 @@ import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
 import { NativeSelect, NativeSelectOption } from "./components/ui/native-select";
 import { Textarea } from "./components/ui/textarea";
+import { optionText } from "./variant-choices";
 
 export type Aftercare = {
   cancel_pickup: boolean;
   cancel_shipment_ids: string[];
-  return_units: { unit_id: string; cutoff_at: string; change_of_mind: boolean }[];
-  return_claims: { id: string; unit_id: string; status: string; requested_at: string; photos?: string[] }[];
+  return_units: { unit_id: string; cutoff_at: string; change_of_mind: boolean; exchange?: { sku: string; options: Record<string, string>; status: "available" | "out_of_stock" | "price_differs" }[] }[];
+  return_claims: { id: string; unit_id: string; status: string; requested_at: string; photos?: string[]; exchange?: { options: Record<string, string>; reserved: boolean; expires_at: string | null } | null }[];
 };
 
 type AftercareOrder = {
@@ -22,7 +23,9 @@ type AftercareOrder = {
   shipments: { id: string; promised_on: string }[];
 };
 
-type Attempt = { endpoint: string; key: string; body?: object; done: "cancelled" | "requested" | "withdrawn" };
+type Attempt = { endpoint: string; key: string; body?: object; done: "cancelled" | "requested" | "withdrawn" | "exchangeRequested" };
+const successes = ["cancelled", "requested", "withdrawn", "exchangeRequested"];
+const exchangeErrors = ["exchange_price_differs", "exchange_out_of_stock", "exchange_unavailable"] as const;
 
 const copy = {
   en: {
@@ -36,8 +39,14 @@ const copy = {
     withdraw: "Withdraw request", withdrawTitle: "Withdraw this request?", withdrawTerms: "The item stays with you and the return deadline does not change. After the deadline you can no longer return it for a change of mind.", keep: "Keep request", withdrawn: "Request withdrawn.",
     photos: "Photos of the fault (optional)", photoTerms: "Up to 3 JPEG or PNG photos of one item, 8 MiB and 4096 px per side at most. Only you and the shop can see them.", photoChoice: "Choose at most 3 photos and only one item.", photo: "Photo",
     photoInvalid: "A photo could not be read. Use a JPEG or PNG up to 8 MiB and 4096 px per side. Nothing was sent.", photoLimit: "You have uploaded too many photos today. Send the request without photos or try again tomorrow.", photoFailed: "The photos could not be uploaded. Nothing was sent, please try again.",
+    exchange: "Exchange size or colour", exchangeTerms: "Same product and same price only. The unused item must reach the shop first. The shop keeps the new one for 7 days after approval and hands it over once the old one passes inspection; otherwise the request goes on as a return.",
+    target: "New size or colour", chooseTarget: "Choose what you want instead", outOfStock: "out of stock", priceDiffers: "different price",
+    priceHelp: "An exchange cannot cover a price difference. For an option with a different price, return this item and buy the other one.",
+    exchangeRequested: "Exchange request received. Keep the item until the shop approves.", exchange_price_differs: "That option now has a different price, so it cannot be exchanged. Return this item and buy the other one.",
+    exchange_out_of_stock: "That option is now out of stock at the shop that handles this item. Choose another one or return the item.", exchange_unavailable: "That option is no longer sold. Choose another one or return the item.",
+    exchangeTo: "Exchange for", kept: "kept for you until", waits: "ready for you at the shop", notKept: "no longer kept: this goes on as a return with a refund",
     issues: { change_of_mind: "Change of mind", faulty: "Faulty goods", wrong: "Wrong goods", wrong_fit: "Wrong fit" },
-    statuses: { requested: "Awaiting review", approved: "Approved", received: "Received for inspection", rejected: "Rejected", completed: "Return completed", withdrawn: "Withdrawn" },
+    statuses: { requested: "Awaiting review", approved: "Approved", received: "Received for inspection", rejected: "Rejected", completed: "Return completed", withdrawn: "Withdrawn", exchanged: "Exchanged" },
   },
   vi: {
     cancel: "Hủy hàng", pickup: "Hủy toàn bộ hàng nhận tại cửa hàng", shipments: "Hủy các kiện hàng đã chọn", shipment: "Kiện hàng",
@@ -50,8 +59,14 @@ const copy = {
     withdraw: "Rút yêu cầu", withdrawTitle: "Rút yêu cầu này?", withdrawTerms: "Bạn giữ lại món hàng, hạn trả hàng không thay đổi. Quá hạn đó, bạn không thể trả hàng vì đổi ý nữa.", keep: "Giữ yêu cầu", withdrawn: "Đã rút yêu cầu.",
     photos: "Ảnh chỗ lỗi (không bắt buộc)", photoTerms: "Tối đa 3 ảnh JPEG hoặc PNG của một món, mỗi ảnh tối đa 8 MiB và 4096 px mỗi chiều. Chỉ bạn và cửa hàng xem được.", photoChoice: "Chọn tối đa 3 ảnh và chỉ một món.", photo: "Ảnh",
     photoInvalid: "Có ảnh không đọc được. Hãy dùng ảnh JPEG hoặc PNG, tối đa 8 MiB và 4096 px mỗi chiều. Yêu cầu chưa được gửi.", photoLimit: "Hôm nay bạn đã tải lên quá nhiều ảnh. Hãy gửi yêu cầu không kèm ảnh hoặc thử lại vào ngày mai.", photoFailed: "Chưa tải được ảnh lên. Yêu cầu chưa được gửi, hãy thử lại.",
+    exchange: "Đổi cỡ hoặc màu", exchangeTerms: "Chỉ đổi cùng sản phẩm và cùng giá. Món chưa dùng phải về cửa hàng trước. Cửa hàng giữ món mới 7 ngày sau khi duyệt và giao khi món cũ đạt kiểm tra; nếu không đạt, yêu cầu được xử lý như trả hàng.",
+    target: "Cỡ hoặc màu mới", chooseTarget: "Chọn món muốn đổi", outOfStock: "hết hàng", priceDiffers: "khác giá",
+    priceHelp: "Đổi hàng không bù được chênh lệch giá. Với lựa chọn khác giá, hãy trả món này rồi mua món kia.",
+    exchangeRequested: "Đã nhận yêu cầu đổi hàng. Hãy giữ món hàng cho đến khi cửa hàng duyệt.", exchange_price_differs: "Lựa chọn đó nay đã khác giá nên không đổi được. Hãy trả món này rồi mua món kia.",
+    exchange_out_of_stock: "Lựa chọn đó nay đã hết tại cửa hàng xử lý món này. Hãy chọn món khác hoặc trả hàng.", exchange_unavailable: "Lựa chọn đó không còn bán. Hãy chọn món khác hoặc trả hàng.",
+    exchangeTo: "Đổi sang", kept: "giữ cho bạn đến", waits: "đang chờ bạn tại cửa hàng", notKept: "không còn giữ hàng: yêu cầu được xử lý như trả hàng có hoàn tiền",
     issues: { change_of_mind: "Đổi ý", faulty: "Hàng lỗi", wrong: "Giao sai hàng", wrong_fit: "Không tương thích" },
-    statuses: { requested: "Chờ xem xét", approved: "Đã duyệt", received: "Đã nhận để kiểm tra", rejected: "Đã từ chối", completed: "Đã hoàn tất trả hàng", withdrawn: "Đã rút" },
+    statuses: { requested: "Chờ xem xét", approved: "Đã duyệt", received: "Đã nhận để kiểm tra", rejected: "Đã từ chối", completed: "Đã hoàn tất trả hàng", withdrawn: "Đã rút", exchanged: "Đã đổi" },
   },
 };
 
@@ -72,6 +87,7 @@ export function CustomerAftercare({ locale, path, order, money, time, refreshVer
   const [confirmed, setConfirmed] = useState(false);
   const [issue, setIssue] = useState("");
   const [reason, setReason] = useState("");
+  const [target, setTarget] = useState("");
   const [photos, setPhotos] = useState<File[]>([]);
   const photoInput = useRef<HTMLInputElement>(null);
   const uploads = useRef(new Map<File, string>());
@@ -79,14 +95,17 @@ export function CustomerAftercare({ locale, path, order, money, time, refreshVer
   const [attempt, setAttempt] = useState<Attempt>();
   const [busy, setBusy] = useState(false);
   const sending = useRef(false);
-  const [notice, setNotice] = useState<Attempt["done"] | "stale" | "refreshError" | "uncertain" | "photoInvalid" | "photoLimit" | "photoFailed">();
+  const [notice, setNotice] = useState<Attempt["done"] | typeof exchangeErrors[number] | "stale" | "refreshError" | "uncertain" | "photoInvalid" | "photoLimit" | "photoFailed">();
   const [failedRefresh, setFailedRefresh] = useState<number>();
   const [selectionRevision, setSelectionRevision] = useState(order.revision);
   const eligibleShipments = order.shipments.filter((shipment) => aftercare.cancel_shipment_ids.includes(shipment.id));
-  const eligibleUnits = aftercare.return_units.filter((unit) => issue !== "change_of_mind" || unit.change_of_mind);
+  const exchanging = issue === "exchange";
+  const eligibleUnits = aftercare.return_units.filter((unit) => exchanging ? unit.exchange?.length : issue !== "change_of_mind" || unit.change_of_mind);
   const currentSelection = selectionRevision === order.revision;
   const selectedShipments = currentSelection ? eligibleShipments.map(({ id }) => id).filter((id) => shipmentIds.includes(id)) : [];
   const selectedUnits = currentSelection ? eligibleUnits.map(({ unit_id }) => unit_id).filter((id) => unitIds.includes(id)) : [];
+  const options = exchanging ? eligibleUnits.find((unit) => unit.unit_id === selectedUnits[0])?.exchange ?? [] : [];
+  const targetMissing = exchanging && !options.some((option) => option.sku === target && option.status === "available");
   const chosenPhotos = issue === "faulty" ? photos : [];
   const photoProblem = chosenPhotos.length > 3 || chosenPhotos.length > 0 && selectedUnits.length > 1;
   const disabled = busy || !!attempt || failedRefresh === refreshVersion;
@@ -112,6 +131,7 @@ export function CustomerAftercare({ locale, path, order, money, time, refreshVer
     sending.current = true;
     setBusy(true);
     setNotice(undefined);
+    let outcome: typeof notice = next.done;
     try {
       await shopRequest(`${path}/${next.endpoint}`, "POST", next.body, { "Idempotency-Key": next.key });
     } catch (error) {
@@ -122,11 +142,12 @@ export function CustomerAftercare({ locale, path, order, money, time, refreshVer
         setBusy(false);
         return;
       }
-      setNotice("stale");
+      const { code } = error;
+      outcome = exchangeErrors.find((known) => known === code) ?? "stale";
     }
     try {
       await reload();
-      setNotice((current) => current === "stale" ? current : next.done);
+      setNotice(outcome);
     } catch {
       setNotice("refreshError");
       setFailedRefresh(refreshVersion);
@@ -144,7 +165,10 @@ export function CustomerAftercare({ locale, path, order, money, time, refreshVer
 
   async function sendReturn() {
     if (sending.current) return;
-    const body = { revision: order.revision, unit_ids: selectedUnits, issue, reason: reason.trim() };
+    const body = {
+      revision: order.revision, unit_ids: selectedUnits, reason: reason.trim(),
+      ...(exchanging ? { issue: "change_of_mind", exchange_sku: target } : { issue }),
+    };
     if (chosenPhotos.length) {
       sending.current = true;
       setBusy(true);
@@ -164,7 +188,7 @@ export function CustomerAftercare({ locale, path, order, money, time, refreshVer
       }
     }
     await submit({
-      endpoint: "returns", done: "requested", key: crypto.randomUUID(),
+      endpoint: "returns", done: exchanging ? "exchangeRequested" : "requested", key: crypto.randomUUID(),
       body: chosenPhotos.length ? { ...body, photo_ids: chosenPhotos.map((file) => uploads.current.get(file)) } : body,
     });
   }
@@ -197,19 +221,33 @@ export function CustomerAftercare({ locale, path, order, money, time, refreshVer
       <p>{text.terms}</p>
       <form className="checkout-fields" onSubmit={(event) => {
         event.preventDefault();
-        if (!disabled && issue && selectedUnits.length && selectedUnits.length <= 100 && reason.trim() && !photoProblem) void sendReturn();
+        if (!disabled && issue && selectedUnits.length && selectedUnits.length <= 100 && reason.trim() && !photoProblem && !targetMissing) void sendReturn();
       }}>
         <fieldset className="checkout-fields" disabled={disabled}>
           <label>{text.issue}<NativeSelect value={issue} onChange={(event) => { setIssue(event.target.value); setUnitIds([]); setPhotos([]); }} required>
             <NativeSelectOption value="">{text.choose}</NativeSelectOption>
             {Object.entries(text.issues).map(([value, label]) => <NativeSelectOption key={value} value={value} disabled={value === "change_of_mind" && !aftercare.return_units.some((unit) => unit.change_of_mind)}>{label}</NativeSelectOption>)}
+            {aftercare.return_units.some((unit) => unit.exchange?.length) && <NativeSelectOption value="exchange">{text.exchange}</NativeSelectOption>}
           </NativeSelect></label>
+          {exchanging && <p>{text.exchangeTerms}</p>}
           {issue && eligibleUnits.map((unit) => <label key={unit.unit_id}>
-            <input type="checkbox" checked={selectedUnits.includes(unit.unit_id)} onChange={(event) => {
+            <input type={exchanging ? "radio" : "checkbox"} name="return-unit" checked={selectedUnits.includes(unit.unit_id)} onChange={(event) => {
               startSelection();
-              setUnitIds(event.target.checked ? [...selectedUnits, unit.unit_id] : selectedUnits.filter((id) => id !== unit.unit_id));
-            }} /> {unitLabel(unit.unit_id)}{issue === "change_of_mind" && ` · ${text.cutoff}: ${time(unit.cutoff_at)}`}
+              if (exchanging) {
+                setTarget("");
+                setUnitIds([unit.unit_id]);
+              } else setUnitIds(event.target.checked ? [...selectedUnits, unit.unit_id] : selectedUnits.filter((id) => id !== unit.unit_id));
+            }} /> {unitLabel(unit.unit_id)}{(exchanging || issue === "change_of_mind") && ` · ${text.cutoff}: ${time(unit.cutoff_at)}`}
           </label>)}
+          {options.length > 0 && <>
+            <label>{text.target}<NativeSelect value={target} onChange={(event) => setTarget(event.target.value)} required>
+              <NativeSelectOption value="">{text.chooseTarget}</NativeSelectOption>
+              {options.map((option) => <NativeSelectOption key={option.sku} value={option.sku} disabled={option.status !== "available"}>
+                {optionText(option.options, locale) || option.sku}{option.status === "out_of_stock" ? ` · ${text.outOfStock}` : option.status === "price_differs" ? ` · ${text.priceDiffers}` : ""}
+              </NativeSelectOption>)}
+            </NativeSelect></label>
+            {options.some((option) => option.status === "price_differs") && <p>{text.priceHelp}</p>}
+          </>}
           <label>{text.reason}<Textarea value={reason} onChange={(event) => setReason(event.target.value)} maxLength={1000} required /></label>
           {issue === "faulty" && <>
             <label>{text.photos}<Input ref={photoInput} type="file" accept="image/jpeg,image/png" multiple aria-describedby="return-photo-terms" onChange={(event) => setPhotos([...event.target.files ?? []])} /></label>
@@ -217,13 +255,15 @@ export function CustomerAftercare({ locale, path, order, money, time, refreshVer
             {photoProblem && <p role="alert">{text.photoChoice}</p>}
           </>}
         </fieldset>
-        <Button type="submit" disabled={disabled || !issue || !selectedUnits.length || selectedUnits.length > 100 || !reason.trim() || photoProblem}>{text.send}</Button>
+        <Button type="submit" disabled={disabled || !issue || !selectedUnits.length || selectedUnits.length > 100 || !reason.trim() || photoProblem || targetMissing}>{text.send}</Button>
       </form>
     </>}
-    {notice && <p role={notice === "cancelled" || notice === "requested" || notice === "withdrawn" ? "status" : "alert"}>{text[notice]}</p>}
+    {notice && <p role={successes.includes(notice) ? "status" : "alert"}>{text[notice]}</p>}
     {attempt && <Button type="button" disabled={busy} onClick={() => void submit(attempt)}>{text.retry}</Button>}
     {aftercare.return_claims.length > 0 && <><h2>{text.claims}</h2><ul>{aftercare.return_claims.map((claim) => <li key={claim.id}>
       {unitLabel(claim.unit_id)} · {text.statuses[claim.status as keyof typeof text.statuses] ?? claim.status} · {time(claim.requested_at)}
+      {claim.exchange && ` · ${text.exchangeTo} ${optionText(claim.exchange.options, locale)}`}
+      {claim.exchange && ["approved", "received"].includes(claim.status) && ` · ${!claim.exchange.reserved ? text.notKept : claim.exchange.expires_at ? `${text.kept} ${time(claim.exchange.expires_at)}` : text.waits}`}
       {["requested", "approved"].includes(claim.status) && <AlertDialog open={withdrawing === claim.id} onOpenChange={(open) => setWithdrawing(open ? claim.id : undefined)}>
         <AlertDialogTrigger render={<Button type="button" variant="outline" className="ms-2" disabled={disabled} />}>{text.withdraw}</AlertDialogTrigger>
         <AlertDialogContent>

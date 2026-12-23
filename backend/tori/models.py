@@ -1086,6 +1086,12 @@ class ReturnClaim(Base):
                 "status IN ('requested', 'approved', 'received', 'completed')"
             ),
         ),
+        CheckConstraint(
+            "(exchange_lot IS NULL OR (exchange_variant_id IS NOT NULL "
+            "AND status IN ('approved', 'received'))) "
+            "AND (exchange_expires_at IS NULL OR exchange_lot IS NOT NULL)",
+            name="exchange_hold",
+        ),
     )
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
     unit_id: Mapped[UUID] = mapped_column(ForeignKey("order_units.id"))
@@ -1098,6 +1104,12 @@ class ReturnClaim(Base):
     condition: Mapped[str | None] = mapped_column(Text)
     verified_issue: Mapped[str | None] = mapped_column(Text)
     inspection_reason: Mapped[str | None] = mapped_column(Text)
+    exchange_variant_id: Mapped[int | None] = mapped_column(ForeignKey("variants.id"))
+    # Set while one item of this lot is held at the store that takes the old one back.
+    exchange_lot: Mapped[str | None] = mapped_column(Text)
+    exchange_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True)
+    )
 
 
 class ReturnPhoto(Base):

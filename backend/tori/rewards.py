@@ -204,7 +204,9 @@ def lots(db: Session, user_id: UUID) -> list[Lot]:
         select(ReturnClaim.id)
         .where(
             *in_time,
-            ReturnClaim.status.not_in(("completed", "rejected", "withdrawn")),
+            ReturnClaim.status.not_in(
+                ("completed", "rejected", "withdrawn", "exchanged")
+            ),
         )
         .exists()
     )
@@ -216,7 +218,11 @@ def lots(db: Session, user_id: UUID) -> list[Lot]:
             ReturnClaim,
             (ReturnClaim.order_id == OrderHistory.order_id)
             & OrderHistory.operation.in_(
-                ("return:reject:" + claim_id, "return:settle:" + claim_id)
+                (
+                    "return:reject:" + claim_id,
+                    "return:settle:" + claim_id,
+                    "return:exchange:" + claim_id,
+                )
             ),
         )
         .where(*in_time)
@@ -365,7 +371,11 @@ def sync_rewards(db: Session, order: Order) -> None:
         )
         .join(OrderLine, OrderLine.id == OrderUnit.line_id)
         .outerjoin(Shipment, Shipment.id == OrderUnit.shipment_id)
-        .where(OrderLine.order_id == order.id)
+        .where(
+            OrderLine.order_id == order.id,
+            # The item given in exchange carries the price from here on.
+            ~claims.where(ReturnClaim.status == "exchanged").exists(),
+        )
     ):
         # A refused return is quarantined too, but the buyer still paid for it.
         if (

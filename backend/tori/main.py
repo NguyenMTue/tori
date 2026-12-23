@@ -45,6 +45,7 @@ from tori.return_photos import router as return_photos_router
 from tori.reviews import router as reviews_router
 from tori.rewards import router as rewards_router
 from tori.setups import router as setups_router
+from tori.size_exchange import expire_exchanges
 from tori.staff_desk import router as staff_desk_router
 from tori.staff_operations import router as staff_operations_router
 from tori.support import router as support_router
@@ -58,7 +59,7 @@ def expire_cash_orders(engine: Engine) -> None:
 async def sweep() -> None:
     while True:
         await asyncio.sleep(30)
-        for job in (expire_cash_orders, drop_left_photos):
+        for job in (expire_cash_orders, expire_exchanges, drop_left_photos):
             try:
                 await asyncio.to_thread(job, database_engine())
             except Exception as error:  # noqa: BLE001 - keep doing the other jobs

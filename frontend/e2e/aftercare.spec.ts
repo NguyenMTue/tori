@@ -124,10 +124,10 @@ async function placeCapturedOrder(page: Page, origin: string, cart: { checkout_i
   return path;
 }
 
-async function placeShipmentOrder(page: Page, origin: string, quantity: number) {
+async function placeShipmentOrder(page: Page, origin: string, quantity: number, sku = "TORI-WAHOO-RPM-CADENCE-SENSOR-1") {
   const cart = await page.request.get("/api/cart");
   const currentCart = await cart.json();
-  const edit = await page.request.put("/api/cart/lines/TORI-WAHOO-RPM-CADENCE-SENSOR-1", {
+  const edit = await page.request.put(`/api/cart/lines/${sku}`, {
     headers: { Origin: origin }, data: { checkout_id: currentCart.checkout_id, revision: currentCart.revision, quantity },
   });
   expect(edit.ok(), await edit.text()).toBe(true);
@@ -271,6 +271,55 @@ test("sends photos of a fault that only the customer and the shop can open", asy
     await staff.close();
     await stranger.close();
   }
+});
+
+test("swaps a delivered helmet for its other colour without moving money", async ({ page, browser, baseURL, isMobile }) => {
+  await page.emulateMedia({ reducedMotion: "reduce", colorScheme: isMobile ? "dark" : "light" });
+  const path = await placeShipmentOrder(page, baseURL!, 1, "TORI-GIANT-PATH-MIPS-1");
+  const before = await (await page.request.get(`/api${path}`)).json();
+  await deliver(browser, baseURL!, path, before.shipments[0].id);
+  await openOrderDetails(page, path);
+  await page.getByRole("combobox", { name: "Loại yêu cầu trả hàng" }).selectOption("exchange");
+  await page.getByRole("radio", { name: /Món 1.*Hạn đổi ý/ }).check();
+  await page.getByRole("textbox", { name: "Lý do trả hàng" }).fill("Other colour");
+  const send = page.getByRole("button", { name: "Gửi yêu cầu trả hàng" });
+  await expect(send).toBeDisabled();
+  await page.getByRole("combobox", { name: "Cỡ hoặc màu mới" }).selectOption("TORI-GIANT-PATH-MIPS-2");
+  await send.click();
+  await expect(page.getByRole("status").getByText(/Đã nhận yêu cầu đổi hàng/)).toBeVisible();
+  await expect(page.getByText(/Chờ xem xét.*Đổi sang/)).toBeVisible();
+  const admin = await staffContext(browser, baseURL!, "delivery-admin@example.test");
+  const staff = await staffContext(browser, baseURL!);
+  try {
+    for (const context of [admin, staff]) await context.addInitScript(() => localStorage.setItem("tori-locale", "en"));
+    const office = await admin.newPage();
+    await office.goto(`/admin${path}`);
+    await office.getByRole("textbox", { name: "Reason" }).fill("In stock");
+    await office.getByRole("button", { name: "Approve and hold new item" }).click();
+    await expect(office.getByText(/New item: TORI-GIANT-PATH-MIPS-2.*Phantom Green.*held until/)).toBeVisible();
+    await page.reload();
+    await expect(page.getByText(/Đã duyệt.*giữ cho bạn đến/)).toBeVisible();
+    const desk = await staff.newPage();
+    await desk.goto(`/admin${path}`);
+    await desk.getByRole("textbox", { name: "Reason" }).fill("Like new");
+    await desk.getByRole("combobox", { name: "Condition" }).selectOption("saleable");
+    await desk.getByRole("combobox", { name: "Verified issue" }).selectOption("unused");
+    await desk.getByRole("button", { name: "Receive return" }).click();
+    await desk.getByRole("textbox", { name: "Reason" }).fill("Given to the customer");
+    await expect(desk.getByRole("button", { name: "Return instead of exchange" })).toHaveCount(0);
+    await desk.getByRole("button", { name: "New item handed over" }).click();
+    await expect(desk.getByText(/^exchanged/)).toBeVisible();
+  } finally {
+    await admin.close();
+    await staff.close();
+  }
+  await page.reload();
+  await expect(page.getByText(/Đã đổi.*Đổi sang/)).toBeVisible();
+  await expect(page.getByRole("listitem").filter({ hasText: /^1 × / })).toHaveText(["1 × Giant Path Mips · Cỡ M/L 53-61CM, Phantom Green"]);
+  const after = await (await page.request.get(`/api${path}`)).json();
+  expect(after).toMatchObject({ total_minor: before.total_minor, refunds: [] });
+  expect(after.aftercare.return_units).toHaveLength(1);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
 });
 
 test("opens and cancels a persisted prepaid visit from the order", async ({ page, baseURL, isMobile }) => {

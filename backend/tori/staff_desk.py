@@ -13,6 +13,7 @@ from tori.db import Database
 from tori.fulfilment import (
     BookingView,
     CashRefundView,
+    ExchangeView,
     ShipmentView,
     TransferView,
     require_store,
@@ -35,6 +36,7 @@ from tori.models import (
 )
 from tori.orders import CashPaymentView, cash_view
 from tori.rates import local_time
+from tori.size_exchange import exchange_views
 from tori.staff_pickup_queue import router as pickup_queue_router
 from tori.workshop import capacity_states
 
@@ -99,6 +101,7 @@ class DeskReturn(BaseModel):
     verified_issue: str | None
     inspection_reason: str | None
     photos: list[UUID]
+    exchange: ExchangeView | None
 
 
 class DeskOrder(DeskOrderSummary):
@@ -221,6 +224,7 @@ def order_detail(
         appointment = db.execute(pickup).one_or_none()
         cash = cash_view(db.get(Payment, order.id))
         photos = claim_photos(db, order.id)
+        exchanges = exchange_views(db, order.id)
         return DeskOrder(
             id=order.id,
             state=order.state,
@@ -285,6 +289,7 @@ def order_detail(
                     verified_issue=claim.verified_issue,
                     inspection_reason=claim.inspection_reason,
                     photos=photos.get(claim.id, []),
+                    exchange=exchanges.get(claim.id),
                 )
                 for claim in db.scalars(
                     claims.order_by(ReturnClaim.requested_at, ReturnClaim.id)
