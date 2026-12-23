@@ -103,7 +103,7 @@ function StoreStock({ store, sku, locale }: { store: Store; sku: string; locale:
       <Button variant="outline" render={<Link to={store.pickup_path} />}>{vi ? "Chọn lịch nhận khi thanh toán" : "Choose pickup at checkout"}</Button>
     </div>
     <h3>{vi ? "Tồn kho có thể bán" : "Sellable stock"}</h3>
-    <p role="status">{snapshot === undefined ? (vi ? "Đang tải tồn kho…" : "Loading stock…") : snapshot
+    <p role="status" className={snapshot === null ? "notice" : undefined} data-tone="info">{snapshot === undefined ? (vi ? "Đang tải tồn kho…" : "Loading stock…") : snapshot
       ? (vi ? "Tồn kho đã xác nhận. Lịch nhận được xác nhận khi thanh toán." : "Stock confirmed. Pickup times are confirmed at checkout.")
       : (vi ? "Tồn kho chưa xác nhận. Đang thử kết nối lại." : "Stock unconfirmed. Trying to reconnect.")}</p>
     {snapshot === undefined && <Rows count={6} />}

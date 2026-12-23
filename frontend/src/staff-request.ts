@@ -16,20 +16,22 @@ export async function request<T>(path: string, options?: RequestInit): Promise<T
 }
 
 export function useAdminData<T>(path: string | null) {
-  const [result, setResult] = useState<{ path: string; data?: T; error?: boolean }>();
+  const [result, setResult] = useState<{ path: string; data?: T; error?: number }>();
   useEffect(() => {
     if (path === null) return;
     const controller = new AbortController();
     void request<T>(path, { signal: controller.signal }).then((data) => {
       if (!controller.signal.aborted) setResult({ path, data });
-    }, () => {
-      if (!controller.signal.aborted) setResult({ path, error: true });
+    }, (failure: unknown) => {
+      if (!controller.signal.aborted) setResult({ path, error: failure instanceof RequestError ? failure.status : 0 });
     });
     return () => controller.abort();
   }, [path]);
   return {
     data: result?.path === path ? result.data : undefined,
-    error: result?.path === path && result.error,
+    error: result?.path === path && result.error !== undefined,
+    /** The HTTP status of the error; 0 without an answer. */
+    status: result?.path === path ? result.error : undefined,
     setData: (data: T) => { if (path !== null) setResult({ path, data }); },
   };
 }

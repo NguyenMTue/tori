@@ -27,3 +27,41 @@ button[aria-busy="true"] > [data-slot="spinner"] { position: absolute; inset: 0;
   [data-slot="skeleton"] { animation: none; }
   [data-slot="spinner"] { animation-duration: 3s; }
 }
+
+/* Messages: every alert, and any text with the class `notice`. The tone is an error unless data-tone says success or info. */
+p[role="alert"], .notice {
+  --tone: var(--destructive);
+  --sign: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3Cpath d='M12 7v6M12 16.5v.01'/%3E%3C/svg%3E");
+  position: relative;
+  width: fit-content;
+  max-width: 100%;
+  padding: .7rem 1.1rem .7rem 2.9rem;
+  border: 1px solid color-mix(in srgb, var(--tone) 55%, transparent);
+  border-radius: calc(var(--radius) * .6);
+  background: color-mix(in srgb, var(--tone) 9%, var(--panel));
+  color: var(--text);
+  font-size: 1rem;
+  font-weight: 400;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.notice[data-tone="success"] {
+  --tone: var(--inverse);
+  --sign: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3Cpath d='m8 12.5 2.7 2.7L16 9.5'/%3E%3C/svg%3E");
+}
+.notice[data-tone="info"] {
+  --tone: var(--muted);
+  --sign: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3Cpath d='M12 11v6M12 7.5v.01'/%3E%3C/svg%3E");
+}
+p[role="alert"]::before, .notice::before {
+  content: "";
+  position: absolute;
+  left: 1.05rem;
+  top: calc(.7rem + (1lh - 1.2rem) / 2);
+  width: 1.2rem;
+  height: 1.2rem;
+  background: var(--tone);
+  mask: var(--sign) center / contain no-repeat;
+  forced-color-adjust: none;
+}
+.notice > p { margin: 0; }

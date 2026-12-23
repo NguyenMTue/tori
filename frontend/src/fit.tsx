@@ -100,7 +100,7 @@ export function FitFinder({ locale }: { locale: Locale }) {
     <div className="fit-answer">
     <Dial result={result} height={Number(height)} locale={locale} />
     {status === "loading" && <p role="status">{vi ? "Đang tra cỡ xe…" : "Checking size…"}</p>}
-    {status === "error" && <p role="status">{vi ? "Chưa tra được cỡ xe. Hãy thử lại." : "Could not check sizes. Try again."}</p>}
+    {status === "error" && <p role="alert">{vi ? "Chưa tra được cỡ xe. Hãy thử lại." : "Could not check sizes. Try again."}</p>}
     {result && <section className="fit-result" aria-live="polite">
       <h2>{vi ? "Kết quả theo chiều cao" : "Height chart results"}</h2>
       {result.overlap && <p>{vi ? "Nhiều cỡ có khoảng chiều cao trùng nhau. Hãy thử các cỡ phù hợp." : "Published ranges overlap. Try the matching sizes in person."}</p>}

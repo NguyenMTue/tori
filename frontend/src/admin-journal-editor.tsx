@@ -147,7 +147,7 @@ function Editor({ locale, initial }: { locale: Locale; initial: JournalPost }) {
         </AlertDialog>}
       </div>
       {dirty && !creating && <p className="text-sm text-muted-foreground">{vi ? "Lưu thay đổi trước khi xem trước hoặc xuất bản." : "Save your changes before previewing or publishing."}</p>}
-      {status && <p role={status.error ? "alert" : "status"}>{status.message}</p>}
+      {status && <p role={status.error ? "alert" : "status"} className="notice" data-tone={status.error ? undefined : "success"}>{status.message}</p>}
     </form>
   </section>;
 }

@@ -450,7 +450,6 @@ button[data-slot="button"][data-variant="link"] { padding-inline: 0; background:
 .admin-panel textarea { min-height: 5rem; resize: vertical; }
 .admin-stock li { display: flex; justify-content: space-between; gap: .6rem; padding: .6rem 0; overflow-wrap: anywhere; }
 .admin-stock small { display: block; }
-.admin-status { margin: .6rem 0 0; }
 .admin-login { max-width: 24rem; }
 @media (max-width: 760px) {
   .admin-shell, .admin-editor { grid-template-columns: minmax(0, 1fr); }

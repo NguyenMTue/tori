@@ -59,3 +59,37 @@ test("only the pressed button shows that it waits, and keeps its width", async (
   wait.release();
   await expect(page.locator("[aria-busy=true]")).toHaveCount(0);
 });
+
+for (const colorScheme of ["light", "dark"] as const) {
+  test(`errors and confirmations stand out from the text in ${colorScheme}`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+    await answer(page, { "/api/auth/login": 401, "/api/auth/email/forgot": 202 });
+    const look = (role: "alert" | "status") => page.getByRole(role).evaluate((node) => {
+      const [box, sign] = [getComputedStyle(node), getComputedStyle(node, "::before")];
+      return { border: box.borderTopWidth, sign: sign.maskImage.startsWith("url"), tone: sign.backgroundColor };
+    });
+    await page.goto("/account/login");
+    await page.getByLabel("Địa chỉ email").fill("an@example.test");
+    await page.getByLabel("Mật khẩu").fill("wrong");
+    await page.getByRole("button", { name: "Đăng nhập" }).click();
+    const error = await look("alert");
+    expect(error).toMatchObject({ border: "1px", sign: true });
+    await page.goto("/account/forgot");
+    await page.getByLabel("Địa chỉ email").fill("an@example.test");
+    await page.locator("form button").click();
+    const info = await look("status");
+    expect(info).toMatchObject({ border: "1px", sign: true });
+    expect(info.tone).not.toBe(error.tone);
+  });
+}
+
+test("my bikes asks to sign in only when that is the reason", async ({ page }) => {
+  await answer(page, { "/api/me/bikes": 500 });
+  await page.goto("/me/bikes");
+  await expect(page.getByRole("alert")).toHaveText("Không tải được danh sách xe. Hãy tải lại trang.");
+  await page.unrouteAll();
+  await answer(page, { "/api/me/bikes": 401 });
+  await page.reload();
+  await expect(page.getByRole("link", { name: "Đăng nhập để xem xe của bạn" })).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});

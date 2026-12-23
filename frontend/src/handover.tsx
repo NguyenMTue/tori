@@ -53,7 +53,7 @@ function AddItem({ bike, locale, sku }: { bike: string; locale: Locale; sku?: st
       <Input name="sku" required maxLength={128} onChange={() => setState("idle")} disabled={state === "busy"} />
     </label>}
     <WaitButton type="submit" busy={state === "busy"} disabled={state === "added"}>{vi ? "Thêm vào giỏ, giao rời" : "Add loose to cart"}</WaitButton>
-    {state === "added" && <p role="status">{vi ? "Đã thêm sản phẩm. Không tính lại tiền xe." : "Item added. The bike won’t be charged again."}</p>}
+    {state === "added" && <p role="status" className="notice" data-tone="success">{vi ? "Đã thêm sản phẩm. Không tính lại tiền xe." : "Item added. The bike won’t be charged again."}</p>}
     {state === "error" && <p role="alert">{vi ? "Không thể thêm. Hãy kiểm tra mã, giỏ hàng và trạng thái xe." : "Could not add this item. Check the SKU, cart and bike status."}</p>}
   </form>;
 }
@@ -96,13 +96,14 @@ export function PartViewer({ path, bike, stage = (photos) => photos(), ...viewer
 export function Bikes({ locale }: { locale: Locale }) {
   const vi = locale === "vi";
   const { orderId } = useParams();
-  const { data, error } = useAdminData<Card[]>(orderId ? "/orders/" + encodeURIComponent(orderId) + "/handover" : "/me/bikes");
+  const { data, error, status } = useAdminData<Card[]>(orderId ? "/orders/" + encodeURIComponent(orderId) + "/handover" : "/me/bikes");
   const date = (value: string) => new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: "Asia/Ho_Chi_Minh" }).format(new Date(value));
   const states: Record<string, string> = { requested: "Đã yêu cầu", approved: "Đã duyệt", received: "Đã nhận lại", completed: "Hoàn tất", rejected: "Đã từ chối" };
   return <section className="bike-book">
     <Link to="/account">← {vi ? "Tài khoản" : "Account"}</Link>
     <h1>{orderId ? vi ? "Phiếu bàn giao" : "Handover Card" : vi ? "Xe của tôi" : "My bikes"}</h1>
-    {error ? <p role="alert"><Link to="/account/login">{vi ? "Đăng nhập để xem xe của bạn" : "Sign in to view your bikes"}</Link></p>
+    {status === 401 ? <p className="notice" data-tone="info"><Link to="/account/login">{vi ? "Đăng nhập để xem xe của bạn" : "Sign in to view your bikes"}</Link></p>
+      : error ? <p role="alert">{vi ? "Không tải được danh sách xe. Hãy tải lại trang." : "Could not load your bikes. Reload the page."}</p>
       : !data ? <Loading locale={locale} rows={2} />
       : !data.length && <p>{vi ? "Chưa có xe đã nhận." : "No bikes received yet."}</p>}
     {data?.map(card => {

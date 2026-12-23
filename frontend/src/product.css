@@ -103,7 +103,7 @@ main:has(> .product) > .reviews { width: calc(100% - 2 * var(--edge)); max-width
 /* The buy button keeps to the bottom of the screen until its place on the wheel is in view. */
 .product-buy.on-wheel { position: sticky; bottom: 0; z-index: 4; display: grid; justify-items: center; padding: .9rem var(--edge); background: none; text-align: center; pointer-events: none; }
 .product-buy .purchase { width: min(22rem, 100%); pointer-events: auto; }
-.product-buy .purchase p { width: fit-content; margin: .5rem auto 0; padding: .3rem 1rem; border-radius: var(--round); background: var(--wheel); }
+.product-buy .purchase p { margin: .5rem auto 0; }
 .promises { display: flex; flex-wrap: wrap; justify-content: center; gap: .5rem 2.2rem; max-width: 64rem; margin: 0; padding: 0; list-style: none; color: var(--on-wheel-soft); font-size: var(--small); }
 .promises li { max-width: 19rem; }
 .promises b { display: block; color: var(--on-wheel); font-weight: 600; }

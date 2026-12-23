@@ -118,9 +118,9 @@ function AccountForm({ locale, mode }: { locale: Locale; mode: AccountMode }) {
   return <section className="account-panel" aria-labelledby="account-title">
     <h1 id="account-title">{copy[mode]}</h1>
     {mode === "claim" && <p>{copy.claimHelp} <Link target="_blank" rel="noreferrer" to="/account/login">{copy.login}</Link></p>}
-    {notice && <p role="status">{copy[notice]}</p>}
+    {notice && <p role="status" className="notice" data-tone={notice === "requested" ? "info" : "success"}>{copy[notice]}</p>}
     {failed && <p role="alert">{copy.error}</p>}
-    {missing && <p>{copy.missing}</p>}
+    {missing && <p className="notice" data-tone="info">{copy.missing}</p>}
     {!missing && notice !== "changed" && notice !== "requested" && <form onSubmit={submit}>
       {email && <label>{copy.email}<Input type="email" name="email" autoComplete="email" maxLength={254} required /></label>}
       {order && <label>{copy.order}<Input name="order_id" maxLength={36} required /></label>}

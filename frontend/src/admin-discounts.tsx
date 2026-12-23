@@ -213,7 +213,7 @@ function CodeRow({
         </WaitButton>
       </form>
       {clientError && <p role="alert">{clientError}</p>}
-      {notice && <p role={notice.tone}>{notice.text}</p>}
+      {notice && <p role={notice.tone} className="notice" data-tone={notice.tone === "status" ? "success" : undefined}>{notice.text}</p>}
     </section>
   );
 }
@@ -461,7 +461,7 @@ export function AdminDiscounts({ locale }: { locale: Locale }) {
               </WaitButton>
             </form>
           )}
-          {policyNotice && <p role={policyNotice.tone}>{policyNotice.text}</p>}
+          {policyNotice && <p role={policyNotice.tone} className="notice" data-tone={policyNotice.tone === "status" ? "success" : undefined}>{policyNotice.text}</p>}
         </section>
 
         <section className="admin-panel" key={`create:${createKey}`}>
@@ -518,7 +518,7 @@ export function AdminDiscounts({ locale }: { locale: Locale }) {
               {vi ? "Tạo mã" : "Create code"}
             </WaitButton>
           </form>
-          {createNotice && <p role={createNotice.tone}>{createNotice.text}</p>}
+          {createNotice && <p role={createNotice.tone} className="notice" data-tone={createNotice.tone === "status" ? "success" : undefined}>{createNotice.text}</p>}
         </section>
 
         <section className="admin-panel">

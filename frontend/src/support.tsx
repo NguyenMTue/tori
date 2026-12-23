@@ -131,7 +131,7 @@ export function Support({ locale }: { locale: Locale }) {
     {signedOut && <p><Link to="/account/login">{vi ? "Đăng nhập" : "Sign in"}</Link>
       {vi ? " hoặc " : " or "}<Link to="/account/order-access">{vi ? "mở đơn hàng" : "open your guest order"}</Link>
       {vi ? " để trò chuyện." : " to start chatting."}</p>}
-    {offline && <p role="status">{vi ? "Đang kết nối lại…" : "Reconnecting…"}</p>}
+    {offline && <p role="status" className="notice" data-tone="info">{vi ? "Đang kết nối lại…" : "Reconnecting…"}</p>}
     {!inbox && !signedOut && !offline && <Loading locale={locale} />}
     {inbox && <>
       <p className="support-hours" role="status">

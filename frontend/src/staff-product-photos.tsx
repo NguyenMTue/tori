@@ -184,7 +184,7 @@ function ProductPhotos({ locale, slug }: { locale: Locale; slug: string }) {
               {item.progress !== undefined && <div role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={item.progress} aria-label={`${vi ? "Đang tải" : "Uploading"} ${item.file.name}`} className="my-2 h-1.5 overflow-hidden rounded-full bg-(--stage)">
                 <div className="h-full bg-(--inverse) transition-transform duration-300 ease-linear motion-reduce:transition-none" style={{ transform: `translateX(${item.progress - 100}%)` }} />
               </div>}
-              {item.note && <p role="alert" className={item.failed ? "text-(--destructive)" : "text-(--muted)"}>{item.note}</p>}
+              {item.note && <p role={item.failed ? "alert" : "status"} className="notice" data-tone={item.failed ? undefined : "info"}>{item.note}</p>}
               <Button type="button" variant="ghost" aria-label={`${vi ? "Bỏ" : "Remove"} ${item.file.name}`} onClick={() => drop(item)}>{vi ? "Bỏ" : "Remove"}</Button>
             </div>
           </li>)}

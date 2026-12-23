@@ -147,7 +147,7 @@ export function AddToCart({ sku, locale, loose = false }: { sku: string; locale:
 
   return <div className="purchase">
     <WaitButton className="w-full" busy={busy} onClick={() => void add()}>{loose ? text.addLoose : text.add}</WaitButton>
-    {result === "added" && <p role="status">{text.added}</p>}
+    {result === "added" && <p role="status" className="notice" data-tone="success">{text.added}</p>}
     {result === "failed" && notice && <p role="alert">{text[notice]}</p>}
   </div>;
 }
@@ -280,7 +280,7 @@ export function CartPage({ locale, currency }: Display) {
           {!!cart.services.length && <><dt>{text.services}</dt><dd>{vi ? "Chưa tính, hiện ở bước sau" : "Not included; shown at the next step"}</dd></>}
         </dl>
         {unpriced > 0 && known.length > 0 && <p>{vi ? `Chưa gồm ${unpriced} món chưa có giá.` : `${unpriced} unpriced ${unpriced === 1 ? "item is" : "items are"} not included.`}</p>}
-        {problems.length ? <p role="status">{problems.join(" ")} {vi ? "Hãy giảm số lượng hoặc xóa món đó để thanh toán." : "Reduce the quantity or remove the item to check out."}</p> : <div className="cart-checkout">
+        {problems.length ? <p role="status" className="notice">{problems.join(" ")} {vi ? "Hãy giảm số lượng hoặc xóa món đó để thanh toán." : "Reduce the quantity or remove the item to check out."}</p> : <div className="cart-checkout">
           {!!lines.length && <strong aria-hidden="true">{subtotal}</strong>}
           <Link className="button inverse" to="/checkout">{vi ? "Tiếp tục thanh toán" : "Continue to checkout"}</Link>
         </div>}

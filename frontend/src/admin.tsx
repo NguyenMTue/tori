@@ -98,8 +98,6 @@ function ProductEditor({ locale, role }: { locale: Locale; role: string }) {
   const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved" | "conflict" | "error">("idle");
   const readonly = role !== "admin";
   const messages = {
-    idle: "",
-    saving: vi ? "Đang lưu…" : "Saving…",
     saved: vi ? "Đã lưu." : "Saved.",
     conflict: vi ? "Sản phẩm đã thay đổi. Tải lại trang trước khi lưu." : "The product changed. Reload before saving.",
     error: vi ? "Không lưu được thay đổi." : "Could not save changes.",
@@ -159,7 +157,7 @@ function ProductEditor({ locale, role }: { locale: Locale; role: string }) {
               </fieldset>;
             })}
             {!readonly && <WaitButton type="submit" busy={saveStatus === "saving"} disabled={saveStatus === "conflict"}>{vi ? "Lưu thay đổi" : "Save changes"}</WaitButton>}
-            {saveStatus !== "idle" && <p className="admin-status" role="status">{messages[saveStatus]}</p>}
+            {saveStatus !== "idle" && saveStatus !== "saving" && <p role={saveStatus === "saved" ? "status" : "alert"} className="notice" data-tone={saveStatus === "saved" ? "success" : undefined}>{messages[saveStatus]}</p>}
           </form>
           <section className="admin-panel admin-stock">
             <h2>{vi ? "Tồn kho" : "Stock"}</h2>

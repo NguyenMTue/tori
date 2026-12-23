@@ -169,7 +169,7 @@ export function CustomerAftercare({ locale, path, order, money, time, refreshVer
         <Button type="submit" disabled={disabled || !issue || !selectedUnits.length || selectedUnits.length > 100 || !reason.trim()}>{text.send}</Button>
       </form>
     </>}
-    {notice && <p role={notice === "cancelled" || notice === "requested" ? "status" : "alert"}>{text[notice]}</p>}
+    {notice && <p role={notice === "cancelled" || notice === "requested" ? "status" : "alert"} className="notice" data-tone={notice === "cancelled" || notice === "requested" ? "success" : undefined}>{text[notice]}</p>}
     {attempt && <WaitButton type="button" busy={busy} onClick={() => void submit(attempt)}>{text.retry}</WaitButton>}
     {aftercare.return_claims.length > 0 && <><h2>{text.claims}</h2><ul>{aftercare.return_claims.map((claim) => <li key={claim.id}>
       {unitLabel(claim.unit_id)} · {text.statuses[claim.status as keyof typeof text.statuses] ?? claim.status} · {time(claim.requested_at)}

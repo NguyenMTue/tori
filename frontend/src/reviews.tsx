@@ -87,7 +87,7 @@ export function ProductReviews({ slug, locale }: Props) {
         <small id="review-privacy">{vi ? "Nhận xét sẽ hiển thị công khai. Đừng ghi thông tin cá nhân hoặc mã đơn hàng." : "Your review will be public. Leave out personal details and order numbers."}</small>
         <WaitButton type="submit" busy={sending} disabled={status === "stale"}>{vi ? "Đăng đánh giá" : "Publish review"}</WaitButton>
       </form> : null}
-      {status === "saved" && <p role="status">{vi ? "Đã đăng đánh giá." : "Review published."}</p>}
+      {status === "saved" && <p role="status" className="notice" data-tone="success">{vi ? "Đã đăng đánh giá." : "Review published."}</p>}
       {status === "stale" && <p role="alert">{vi ? "Hãy tải lại trang để kiểm tra lần mua này." : "Reload to check this purchase again."}</p>}
       {status === "error" && <p role="alert">{vi ? "Chưa đăng được. Hãy kiểm tra nội dung và thử lại." : "Could not publish. Check your review and try again."}</p>}
       {status === "failed" && <p role="alert">{vi ? "Không kiểm tra được lần mua." : "Could not check your purchases."}</p>}

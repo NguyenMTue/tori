@@ -50,7 +50,7 @@ export function StaffPickupQueue({ locale }: { locale: Locale }) {
           return <section className="admin-panel" key={key}>
             <h2>{first.step === "collect" && first.unpaid_vnd !== null ? (vi ? "Thu tiền rồi giao hàng" : "Take payment, then hand over") : steps[first.step][vi ? 0 : 1]}</h2>
             <p>{first.due_at ? <time dateTime={first.due_at}>{format.format(new Date(first.due_at))}</time> : (vi ? "Chưa có giờ hẹn" : "No appointment time")}</p>
-            {first.unpaid_vnd !== null && first.pay_by && <div>
+            {first.unpaid_vnd !== null && first.pay_by && <div className="notice">
               <p><strong>{vi ? "Chưa thanh toán" : "Unpaid"}</strong> · {vi ? "Cần thu" : "Collect"} {vnd.format(first.unpaid_vnd)} · {vi ? "Hạn" : "Deadline"} <time dateTime={first.pay_by}>{format.format(new Date(first.pay_by))}</time></p>
               <p>{vi ? "Phải thu tiền trước khi giao hàng." : "Take payment before handing over the items."}</p>
               {/* Issue #11: the button that records the cash goes here. */}
