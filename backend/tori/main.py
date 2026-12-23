@@ -52,6 +52,7 @@ from tori.size_exchange import expire_exchanges
 from tori.staff_desk import router as staff_desk_router
 from tori.staff_operations import router as staff_operations_router
 from tori.support import router as support_router
+from tori.warranty import router as warranty_router
 
 
 def expire_cash_orders(engine: Engine) -> None:
@@ -125,6 +126,7 @@ app.include_router(reviews_router, prefix="/api")
 app.include_router(handover_router, prefix="/api")
 app.include_router(journal_router, prefix="/api")
 app.include_router(rewards_router, prefix="/api")
+app.include_router(warranty_router, prefix="/api")
 
 
 @app.middleware("http")

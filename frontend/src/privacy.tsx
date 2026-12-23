@@ -8,8 +8,8 @@ const text = {
     sections: [
       ["Dữ liệu chúng tôi giữ", [
         "Tài khoản: địa chỉ email và mật khẩu ở dạng không đọc ngược lại được. Nếu bạn đăng nhập bằng Google hoặc Facebook, chúng tôi giữ mã tài khoản của bạn ở dịch vụ đó.",
-        "Đơn hàng và lịch hẹn: họ tên, số điện thoại, email, địa chỉ giao hàng, món hàng và số tiền.",
-        "Nội dung bạn gửi: đánh giá, tin nhắn hỗ trợ, lý do trả hàng kèm ảnh, câu hỏi cho trợ lý và cấu hình xe đã lưu.",
+        "Đơn hàng và lịch hẹn: họ tên, số điện thoại, email, địa chỉ giao hàng, món hàng, số tiền và số khung của xe đã mua.",
+        "Nội dung bạn gửi: đánh giá, tin nhắn hỗ trợ, lý do trả hàng kèm ảnh, yêu cầu bảo hành, câu hỏi cho trợ lý và cấu hình xe đã lưu.",
         "Thiết bị đang đăng nhập: tên trình duyệt, hệ điều hành, lúc đăng nhập và lúc dùng lần cuối. Danh sách này không có vị trí hay địa chỉ mạng.",
         "Địa chỉ mạng chỉ dùng để chặn việc thử quá nhiều lần, rồi bị xóa sau khoảng nửa giờ, hoặc một ngày với lịch hẹn kiểm tra xe.",
       ]],
@@ -28,8 +28,8 @@ const text = {
       ["Khi bạn xóa tài khoản", [
         "Bạn gửi yêu cầu, quản trị viên xác nhận. Bạn có thể rút yêu cầu trước khi được xác nhận.",
         "Chúng tôi chưa xác nhận khi còn đơn hàng, yêu cầu trả hàng hoặc hoàn tiền chưa xong, có lịch hẹn hoặc xe ở xưởng, hoặc điểm thưởng đang chờ.",
-        "Bị xóa: email, mật khẩu, họ tên, số điện thoại, địa chỉ, liên kết Google và Facebook, thiết bị đăng nhập, giỏ hàng, cấu hình xe, tin nhắn hỗ trợ, ảnh trả hàng và thư chưa gửi.",
-        "Được giữ nhưng không còn tên: đơn hàng, thanh toán, hoàn tiền, lịch hẹn, sổ điểm và ghi chú xử lý của nhân viên. Chúng tôi cần các mục này để đối soát. Điểm còn lại không dùng được nữa.",
+        "Bị xóa: email, mật khẩu, họ tên, số điện thoại, địa chỉ, liên kết Google và Facebook, thiết bị đăng nhập, giỏ hàng, cấu hình xe, tin nhắn hỗ trợ, ảnh trả hàng, nội dung yêu cầu bảo hành và thư chưa gửi.",
+        "Được giữ nhưng không còn tên: đơn hàng, thanh toán, hoàn tiền, lịch hẹn, các bước bảo hành, số khung xe, sổ điểm và ghi chú xử lý của nhân viên. Chúng tôi cần các mục này để đối soát. Điểm còn lại không dùng được nữa.",
         "Đánh giá vẫn hiển thị và vốn không kèm tên. Nếu nội dung có thông tin riêng, hãy nhờ chúng tôi ẩn trước khi xóa tài khoản.",
         "Đơn mua không cần tài khoản mà bạn chưa thêm vào tài khoản thì không bị xóa theo. Hãy thêm đơn đó trước. Lịch hẹn kiểm tra xe đặt không cần tài khoản chỉ bị xóa liên hệ khi đó là email đã xác minh của tài khoản; nếu bạn để lại số điện thoại, chúng tôi không biết lịch đó là của bạn. Stripe và các dịch vụ trên giữ hồ sơ riêng của họ.",
       ]],
@@ -42,8 +42,8 @@ const text = {
     sections: [
       ["What we keep", [
         "Account: your email address and your password in a form that cannot be read back. If you sign in with Google or Facebook, we keep your account number at that service.",
-        "Orders and bookings: name, phone number, email, delivery address, items and amounts.",
-        "What you send us: reviews, support messages, reasons and photos for returns, questions to the assistant and saved setups.",
+        "Orders and bookings: name, phone number, email, delivery address, items, amounts and the frame number of a bike you bought.",
+        "What you send us: reviews, support messages, reasons and photos for returns, warranty requests, questions to the assistant and saved setups.",
         "Signed-in devices: browser name, operating system, time of sign-in and last use. The list holds no location and no network address.",
         "Your network address is used only to stop too many tries. It is dropped after about half an hour, or a day for workshop assessments.",
       ]],
@@ -62,8 +62,8 @@ const text = {
       ["When you delete your account", [
         "You send a request and an administrator confirms it. You can withdraw it until then.",
         "We do not confirm while an order, a return or a refund is open, a visit is booked or your bike is in the workshop, or reward points are on hold.",
-        "Deleted: email, password, name, phone number, addresses, Google and Facebook links, signed-in devices, cart, saved setups, support messages, return photos and unsent mail.",
-        "Kept without your name: orders, payments, refunds, bookings, the points ledger and staff notes on how a case was handled. We need these for our accounts. Points you have left can no longer be used.",
+        "Deleted: email, password, name, phone number, addresses, Google and Facebook links, signed-in devices, cart, saved setups, support messages, return photos, the text of warranty requests and unsent mail.",
+        "Kept without your name: orders, payments, refunds, bookings, warranty steps, frame numbers, the points ledger and staff notes on how a case was handled. We need these for our accounts. Points you have left can no longer be used.",
         "Reviews stay visible; they never showed a name. If yours contains private details, ask us to hide it before you delete the account.",
         "Orders placed without an account, and not added to it, are not deleted with it. Add them first. A workshop visit booked without an account loses its contact only if that contact is your account's verified email; if you left a phone number, we cannot tell the visit is yours. Stripe and the other services keep their own records.",
       ]],

@@ -20,7 +20,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select, text, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
-from test_account_data import Person, Shop, customer_life, visitor
+from test_account_data import Person, Shop, customer_life, visitor, warranty_life
 from test_account_security import mails
 from test_cash import sign_in
 from test_checkout import audit_mark, pay_request, pickup_slot
@@ -34,9 +34,11 @@ from tori.models import (
     AdminAuditEvent,
     Assessment,
     Booking,
+    FrameSerial,
     Identity,
     Order,
     OrderClaim,
+    OrderHistory,
     Payment,
     Refund,
     RepairQuote,
@@ -46,6 +48,7 @@ from tori.models import (
     SupportMessage,
     SupportThread,
     User,
+    WarrantyRequest,
 )
 from tori.models import Session as LoginSession
 from tori.orders import close_without_capture
@@ -180,6 +183,56 @@ def test_confirmed_deletion_removes_the_person_and_keeps_the_accounts(
     assert fresh.post("/api/auth/login", json=login).status_code == 200
     data = fresh.post("/api/me/export").json()
     assert (data["orders"], data["support"], data["addresses"]) == ([], [], [])
+
+
+def warranty_rows(
+    person: Person,
+) -> tuple[list[tuple[str, str, str | None]], list[object]]:
+    with Session(database_engine()) as db:
+        claims = db.execute(
+            select(
+                WarrantyRequest.status, WarrantyRequest.fault, WarrantyRequest.note
+            ).where(WarrantyRequest.order_id == person.order)
+        ).tuples()
+        notes = db.scalars(
+            select(OrderHistory.details)
+            .where(
+                OrderHistory.order_id == person.order,
+                OrderHistory.operation.startswith("warranty:"),
+            )
+            .order_by(OrderHistory.id)
+        ).all()
+        return list(claims), list(notes)
+
+
+def frame(serial: str) -> tuple[str, bool] | None:
+    with Session(database_engine()) as db:
+        row = db.execute(
+            select(FrameSerial.brand, FrameSerial.holds).where(
+                FrameSerial.serial == serial
+            )
+        ).one_or_none()
+        return None if row is None else (row.brand, row.holds)
+
+
+@accessory
+def test_warranty_words_go_and_the_claim_and_frame_stay(shop: Shop) -> None:
+    other, person = customer_life(shop), customer_life(shop)
+    kept, serial = warranty_life(shop, other), warranty_life(shop, person)
+    assert {"warranty_requests", "order_history"} <= traces(person.mark)
+    theirs = warranty_rows(other)
+
+    requested(person.client)
+    assert confirm(shop.admin, person) == (204, None)
+
+    assert traces(person.mark) == set()
+    # The brand and the books still see which bike was claimed and how it ended.
+    assert warranty_rows(person) == (
+        [("refused", "[deleted]", "[deleted]")],
+        [None, {"note": "[deleted]"}],
+    )
+    assert frame(serial) == frame(kept) == ("Tori", True)
+    assert warranty_rows(other) == theirs
 
 
 @accessory

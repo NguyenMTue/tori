@@ -33,6 +33,7 @@ AuditAction = Literal[
     "fit.withdraw",
     "order.collect",
     "order.handover",
+    "order.serial",
     "photo.alt",
     "photo.reorder",
     "photo.retire",
@@ -50,6 +51,7 @@ AuditAction = Literal[
     "support.hours",
     "support.reply",
     "transfer.update",
+    "warranty.update",
     "workshop.day",
 ]
 

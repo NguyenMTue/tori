@@ -19,9 +19,13 @@ from tori.db import database_engine
 from tori.main import app
 from tori.models import (
     Checkout,
+    FrameSerial,
     Identity,
     Inventory,
     OrderClaim,
+    OrderHistory,
+    OrderLine,
+    OrderUnit,
     Quote,
     ReturnPhoto,
     RewardAccount,
@@ -30,6 +34,7 @@ from tori.models import (
     SetupItem,
     User,
     Variant,
+    WarrantyRequest,
 )
 from tori.orders import close_without_capture
 from tori.rates import database_time
@@ -243,10 +248,61 @@ def customer_life(shop: Shop) -> Person:
     )
 
 
+def warranty_life(shop: Shop, person: Person) -> str:
+    """A refused claim with words from both sides, and the frame serial staff read."""
+    serial = f"TR-{uuid4().hex[:12].upper()}"
+    with Session(database_engine()) as db, db.begin():
+        unit = db.scalars(
+            select(OrderUnit.id)
+            .join(OrderLine)
+            .where(OrderLine.order_id == person.order)
+        ).first()
+        assert unit is not None
+        now = database_time(db)
+        claim = WarrantyRequest(
+            order_id=person.order,
+            unit_id=unit,
+            status="refused",
+            fault=f"Creaks, call {person.mark}",
+            note=f"Not covered, sorry {person.mark}",
+            requested_at=now,
+            updated_at=now,
+        )
+        db.add_all(
+            [
+                claim,
+                FrameSerial(
+                    unit_id=unit,
+                    brand="Tori",
+                    serial=serial,
+                    actor_id=shop.staff_id,
+                    store_id=shop.stores[0],
+                ),
+            ]
+        )
+        db.flush()
+        db.add_all(
+            OrderHistory(
+                order_id=person.order,
+                operation=f"warranty:{claim.id}:{step}",
+                actor_id=actor,
+                recorded_at=now,
+                details=details,
+            )
+            for step, actor, details in (
+                ("requested", person.id, None),
+                ("refused", shop.staff_id, {"note": claim.note}),
+            )
+        )
+    return serial
+
+
 @accessory
 def test_export_holds_the_customers_own_data_and_nothing_else(shop: Shop) -> None:
     other = customer_life(shop)
     person = customer_life(shop)
+    warranty_life(shop, other)
+    serial = warranty_life(shop, person)
     response = person.client.post(export_url)
     assert response.status_code == 200, response.text
     assert response.headers["Cache-Control"] == "no-store"
@@ -290,6 +346,16 @@ def test_export_holds_the_customers_own_data_and_nothing_else(shop: Shop) -> Non
     [photo] = claim["photos"]
     assert person.client.get(photo).content == b"photo"
     assert claim["exchange_sku"] is None
+    [warranty] = order["warranties"]
+    assert (warranty["status"], warranty["fault"], warranty["note"]) == (
+        "refused",
+        f"Creaks, call {person.mark}",
+        f"Not covered, sorry {person.mark}",
+    )
+    assert warranty["item"] == order["lines"][0]["name"]
+    assert order["frame_serials"] == [
+        {"item": warranty["item"], "brand": "Tori", "serial": serial}
+    ]
 
     [booking] = data["bookings"]
     assert booking["id"] == person.booking
