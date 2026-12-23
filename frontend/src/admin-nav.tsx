@@ -52,7 +52,7 @@ export function AdminNav({ locale, role, counts, close }: Props & { close?: () =
         <p aria-hidden="true">{group[locale]}</p>
         <ul aria-label={group[locale]}>{items.map(([path, viName, enName]) => <li key={path}>
           <NavLink to={`/admin/${path}`} onClick={close}>{vi ? viName : enName}
-            {!!counts[path] && <span className="admin-count">{counts[path]}<span className="sr-only">{vi ? " việc đang chờ" : " waiting"}</span></span>}
+            {!!counts[path] && <>{" "}<span className="admin-count">{counts[path]}<span className="sr-only">{vi ? " việc đang chờ" : " waiting"}</span></span></>}
           </NavLink>
         </li>)}</ul>
       </div>;

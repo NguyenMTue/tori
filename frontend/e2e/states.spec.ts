@@ -109,7 +109,7 @@ test("the staff menu groups the pages, marks the open one and counts loaded work
     await page.keyboard.press("Enter");
   }
   await expect(menu.getByRole("list")).toHaveCount(5);
-  await expect(menu.locator("[aria-current=page]")).toHaveText("Hàng chờ nhận tại cửa hàng2 việc đang chờ");
+  await expect(menu.locator("[aria-current=page]")).toHaveText("Hàng chờ nhận tại cửa hàng 2 việc đang chờ");
   if (isMobile) {
     await page.keyboard.press("Escape");
     await expect(menu).toBeHidden();
