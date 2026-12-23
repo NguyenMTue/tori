@@ -98,7 +98,7 @@ export function Bikes({ locale }: { locale: Locale }) {
   const { orderId } = useParams();
   const { data, error, status } = useAdminData<Card[]>(orderId ? "/orders/" + encodeURIComponent(orderId) + "/handover" : "/me/bikes");
   const date = (value: string) => new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: "Asia/Ho_Chi_Minh" }).format(new Date(value));
-  const states: Record<string, string> = { requested: "Đã yêu cầu", approved: "Đã duyệt", received: "Đã nhận lại", completed: "Hoàn tất", rejected: "Đã từ chối" };
+  const states: Record<string, string> = { requested: "Đã yêu cầu", approved: "Đã duyệt", received: "Đã nhận lại", completed: "Hoàn tất", rejected: "Đã từ chối", withdrawn: "Đã rút", exchanged: "Đã đổi" };
   return <section className="bike-book">
     <Link to="/account">← {vi ? "Tài khoản" : "Account"}</Link>
     <h1>{orderId ? vi ? "Phiếu bàn giao" : "Handover Card" : vi ? "Xe của tôi" : "My bikes"}</h1>
@@ -107,7 +107,7 @@ export function Bikes({ locale }: { locale: Locale }) {
       : !data ? <Loading locale={locale} rows={2} />
       : !data.length && <Nothing next={<Link to="/account">{vi ? "Xem đơn hàng của bạn" : "View your orders"}</Link>}>{vi ? "Chưa có xe đã nhận." : "No bikes received yet."}</Nothing>}
     {data?.map(card => {
-      const active = card.active && !card.returns.some(r => r.unit_id === card.bike_unit_id && r.status !== "rejected");
+      const active = card.active && !card.returns.some(r => r.unit_id === card.bike_unit_id && !["rejected", "withdrawn"].includes(r.status));
       return <article className="detail" key={card.bike_unit_id}>
         <PartViewer media={card.media ?? undefined} name={card.name} locale={locale} bike={active ? card.bike_unit_id : undefined}
           path={active ? "/me/bikes/" + card.bike_unit_id + "/parts" : null} />
