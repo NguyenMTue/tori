@@ -1,6 +1,6 @@
 import os
 from collections.abc import Iterator
-from datetime import UTC, datetime, tzinfo
+from datetime import UTC, datetime, timedelta, tzinfo
 from typing import Self
 from uuid import uuid4
 
@@ -8,10 +8,11 @@ import pytest
 from fastapi.testclient import TestClient
 from httpx2 import Response
 from sqlalchemy import delete, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from tori.account_mail import mail_kind
-from tori.auth import address_attempts, login_provider, passwords
+from tori.auth import account_failures, address_attempts, login_provider, passwords
 from tori.db import database_engine
 from tori.login_providers import ProviderError, VerifiedIdentity
 from tori.main import app
@@ -125,6 +126,49 @@ def test_guessing_one_account_is_blocked_without_blocking_its_neighbours(
         assert response.status_code == 429
         assert response.headers["retry-after"] == "60"
     assert sign_in(client, f"other-{email}", "wrong").status_code == 401
+
+
+def test_guesses_from_many_addresses_lock_the_account_for_half_an_hour(
+    account: tuple[str, TestClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("tori.auth.datetime", FixedClock)
+    email, _ = account
+    unique = email.partition("@")[0]
+    missing = f"missing-{email}"
+    # Ten per address stays under the per-address limit of each one.
+    for host in range(account_failures // 10):
+        with TestClient(app, base_url=origin, client=(f"{unique}-{host}", 5000)) as ip:
+            for _ in range(10):
+                assert sign_in(ip, email, "wrong").status_code == 401
+                assert sign_in(ip, missing, "wrong").status_code == 401
+    with TestClient(app, base_url=origin, client=(f"{unique}-new", 5000)) as fresh:
+        for address, password in ((email, "test-password"), (missing, "wrong")):
+            capped = sign_in(fresh, address, password)
+            assert capped.status_code == 429
+            assert capped.json() == {"detail": "Too many sign-in attempts"}
+            assert capped.headers["retry-after"] == "1800"
+            assert fresh.get("/api/me").status_code == 401
+
+        class HalfHourLater(datetime):
+            @classmethod
+            def now(cls, tz: tzinfo | None = None) -> Self:
+                return cls(2026, 1, 1, tzinfo=tz) + timedelta(minutes=30)
+
+        monkeypatch.setattr("tori.auth.datetime", HalfHourLater)
+        assert sign_in(fresh, email, "test-password").status_code == 200
+    with Session(database_engine()) as db, db.begin():
+        db.execute(delete(LoginLimit).where(LoginLimit.client.like("login-fail:%")))
+
+
+def test_database_errors_do_not_show_bound_parameters(
+    account: tuple[str, TestClient],
+) -> None:
+    email, _ = account
+    with Session(database_engine()) as db, pytest.raises(IntegrityError) as error:
+        db.add(User(email=email.upper(), password_hash="secret-password-hash"))
+        db.commit()
+    assert email.upper() not in str(error.value)
+    assert "secret-password-hash" not in str(error.value)
 
 
 def test_class_behind_one_address_signs_in_within_a_higher_ceiling(

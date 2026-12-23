@@ -67,6 +67,8 @@ systems = (
 # Per minute. A class shares one address, so an address may try many accounts.
 account_attempts = 12
 address_attempts = 120
+# Per half hour and account, over every address: caps guessing from many IPs.
+account_failures = 30
 LoginErrorCode = (
     ProviderErrorCode
     | Literal[
@@ -126,6 +128,11 @@ def count_attempt(db: Session, key: str, window: datetime) -> int:
             },
         ).returning(LoginLimit.attempts)
     ).one()
+
+
+def half_hour() -> datetime:
+    now = datetime.now(UTC)
+    return now.replace(minute=now.minute // 30 * 30, second=0, microsecond=0)
 
 
 def client_address(request: Request) -> str:
@@ -291,6 +298,18 @@ def issue_session(
 def login(data: Credentials, req: Request, res: Response, db: Database) -> Profile:
     rate_limit(db, req, account=data.email)
     email = data.email.strip().lower()
+    # Counted for every address, known or not, so the cap reveals no account.
+    failures, window = f"login-fail:{token_hash(email).hex()}", half_hour()
+    counted = db.scalar(
+        select(LoginLimit.attempts).where(
+            LoginLimit.client == failures, LoginLimit.window_start == window
+        )
+    )
+    if (counted or 0) >= account_failures:
+        wait = 1800 - int((datetime.now(UTC) - window).total_seconds())
+        raise HTTPException(
+            429, "Too many sign-in attempts", {"Retry-After": str(wait)}
+        )
     user = db.scalar(
         select(User).where(func.lower(User.email) == email).with_for_update()
     )
@@ -299,6 +318,8 @@ def login(data: Credentials, req: Request, res: Response, db: Database) -> Profi
         data.password, stored_hash or dummy_hash
     )
     if not valid or user is None or not user.active or not stored_hash:
+        count_attempt(db, failures, window)
+        db.commit()
         raise HTTPException(401, "Invalid credentials")
     if updated:
         user.password_hash = updated

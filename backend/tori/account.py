@@ -7,7 +7,7 @@ from sqlalchemy import Select, delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from tori.account_mail import queue_proof
+from tori.account_mail import queue_proof, recipient_allowed
 from tori.auth import (
     issue_session,
     oauth_headers,
@@ -119,10 +119,9 @@ def signup(
 ) -> dict[str, bool]:
     rate_limit(db, request, account=data.email)
     with db.begin():
-        if (
-            db.scalar(select(User.id).where(func.lower(User.email) == data.email))
-            is None
-        ):
+        if db.scalar(
+            select(User.id).where(func.lower(User.email) == data.email)
+        ) is None and recipient_allowed(db, data.email):
             queue_proof(db, "verify", data.email)
     response.headers["Cache-Control"] = "no-store"
     return {"accepted": True}
@@ -163,7 +162,7 @@ def forgot(data: Mailbox, request: Request, db: Database) -> Response:
             # A deletion under way empties this row: wait, then look again.
             .with_for_update()
         )
-        if user_id is not None:
+        if user_id is not None and recipient_allowed(db, data.email):
             queue_proof(db, "reset", data.email, user_id=user_id)
     return Response(status_code=202, headers={"Cache-Control": "no-store"})
 

@@ -8,17 +8,42 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from tori.account_mail import FakeMailtrap, deliver_mail
-from tori.auth import session_cookie, token_hash
+from tori.account_mail import FakeMailtrap, deliver_mail, mails_per_recipient
+from tori.auth import passwords, session_cookie, token_hash
 from tori.db import database_engine
 from tori.main import app
-from tori.models import MailProof, MailProofToken, OutboxJob
+from tori.models import MailProof, MailProofToken, OutboxJob, User
 from tori.rates import database_time
 
 pytestmark = pytest.mark.skipif(
     "TORI_TEST_DATABASE_URL" not in os.environ,
     reason="Set TORI_TEST_DATABASE_URL to a migrated disposable PostgreSQL database",
 )
+
+
+def test_one_inbox_gets_a_few_mails_however_many_addresses_ask(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    origin = "https://tori.test"
+    monkeypatch.setenv("APP_ORIGIN", origin)
+    monkeypatch.setenv("DATABASE_URL", os.environ["TORI_TEST_DATABASE_URL"])
+    newcomer, member = (f"{uuid4().hex}@example.test" for _ in range(2))
+    with Session(database_engine()) as db, db.begin():
+        db.add(User(email=member, password_hash=passwords.hash("test-password")))
+    for path, email in (("signup", newcomer), ("forgot", member)):
+        for address in range(mails_per_recipient + 3):
+            with TestClient(
+                app, base_url=origin, client=(f"{email}-{address}", 5000)
+            ) as client:
+                answer = client.post(
+                    f"/api/auth/email/{path}",
+                    json={"email": f" {email.upper()} "},
+                    headers={"Origin": origin},
+                )
+                assert answer.status_code == 202
+        with Session(database_engine()) as db:
+            sent = db.scalars(select(MailProof.id).where(MailProof.email == email))
+            assert len(sent.all()) == mails_per_recipient
 
 
 def test_signup_requires_mailbox_proof(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -15,7 +15,7 @@ from sqlalchemy import Engine, func, or_, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from tori.auth import token_hash
+from tori.auth import count_attempt, half_hour, token_hash
 from tori.models import (
     Appointment,
     Booking,
@@ -274,6 +274,16 @@ class FakeMailtrap:
 
     def send(self, message: MailMessage) -> None:
         self.messages.append(message)
+
+
+# Per half hour and recipient, over every address: one inbox cannot be flooded.
+mails_per_recipient = 3
+
+
+def recipient_allowed(db: Session, email: str) -> bool:
+    """Counts one mail to email; callers still answer as if it was sent."""
+    key = f"mail:{token_hash(email.strip().lower()).hex()}"
+    return count_attempt(db, key, half_hour()) <= mails_per_recipient
 
 
 def queue_proof(
