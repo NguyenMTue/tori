@@ -26,14 +26,16 @@
 		X-Content-Type-Options nosniff
 		# A student demo with real brand names: keep it out of search engines.
 		X-Robots-Tag "noindex, nofollow"
-		X-Frame-Options SAMEORIGIN
+		X-Frame-Options DENY
 		?Referrer-Policy strict-origin-when-cross-origin
 		# One day while the address can still change.
 		Strict-Transport-Security max-age=86400
-		# Stripe card form, YouTube videos, redirects to Google and Facebook sign-in, and
-		# the 3D viewer (data: and blob:). Photos are our own files. Report-only: browsers log
-		# violations, block nothing.
-		Content-Security-Policy-Report-Only "default-src 'self'; script-src 'self' https://js.stripe.com https://*.js.stripe.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' data: blob: https://api.stripe.com; worker-src 'self' blob:; frame-src https://js.stripe.com https://*.js.stripe.com https://hooks.stripe.com https://www.youtube-nocookie.com https://www.youtube.com; form-action 'self' https://accounts.google.com https://www.facebook.com; object-src 'none'; base-uri 'self'; frame-ancestors 'self'"
+		# Everything comes from this host except the Stripe card form. blob: is for the textures
+		# of 3D models, 'wasm-unsafe-eval' for the decoder the 3D viewer starts with, and
+		# 'unsafe-inline' for the styles that the viewer and the UI library add.
+		# Sign-in at Google and Facebook, and payment at VNPay, are ordinary page moves, which
+		# the policy does not limit. vite preview sends the same line, so the browser tests run under it.
+		Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://js.stripe.com https://*.js.stripe.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' blob: https://api.stripe.com; frame-src https://js.stripe.com https://*.js.stripe.com https://hooks.stripe.com; form-action 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
 		-Server
 	}
 	# The API caps photos at 8 MiB itself and answers with its own message.
