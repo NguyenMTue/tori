@@ -38,6 +38,7 @@ import "./account.css";
 import "./support.css";
 import "./workshop.css";
 import "./tokens.css";
+import "./motion.css";
 import "./bench.css";
 
 const Admin = lazyPage(async () => (await import("./admin")).Admin);
