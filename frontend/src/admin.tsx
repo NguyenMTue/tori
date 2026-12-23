@@ -30,7 +30,7 @@ import { AdminDiscounts } from "./admin-discounts";
 import { request, RequestError, useAdminData } from "./staff-request";
 import { AssessmentDesk } from "./workshop";
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "./components/ui/table";
-import { Loading, NavCount, Nothing, WaitButton } from "./states";
+import { Loading, NavCount, Nothing, Rows, WaitButton } from "./states";
 import "./staff-desk.css";
 
 type Profile = { email: string; role: string };
@@ -230,7 +230,7 @@ function AssistantSettings({ locale }: { locale: Locale }) {
     {!data && !error && <Loading locale={locale} />}
     {(error || failed) && <p role="alert">{vi ? "Không thể lưu hoặc tải cài đặt." : "Could not load or save the setting."}</p>}
     {reportError && <p role="alert">{vi ? "Không thể tải nhật ký AI." : "Could not load the AI log."}</p>}
-    {!report && !reportError && <Loading locale={locale} />}
+    {!report && !reportError && (!data && !error ? <Rows count={4} /> : <Loading locale={locale} />)}
     {report && <>
       <p>{vi ? "Hôm nay" : "Today"} {usd(report.today_nanodollars, 4)} · {vi ? "Tháng này" : "This month"} {usd(report.month_nanodollars, 4)} · {vi ? "Hữu ích" : "Helpful"} {report.helpful} · {vi ? "Chưa hữu ích" : "Not helpful"} {report.unhelpful} · {vi ? "Có câu bị thay" : "Corrected answers"} {report.corrected}</p>
       <Table>

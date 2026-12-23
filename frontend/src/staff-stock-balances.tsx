@@ -4,7 +4,7 @@ import { Button } from "./components/ui/button";
 import { NativeSelect } from "./components/ui/native-select";
 import { LoadStatus, PageButtons } from "./staff-desk-controls";
 import { useAdminData } from "./staff-request";
-import { Nothing } from "./states";
+import { Nothing, Rows } from "./states";
 
 const labels = {
   zero: ["Hết hàng có thể bán", "Zero sellable stock"],
@@ -15,7 +15,8 @@ const labels = {
 type Level = keyof typeof labels;
 type Balances = { low_threshold: number; items: { sku: string; level: Level; sellable: number | null }[] };
 
-export function StaffStockBalances({ locale, store, version, showLots }: { locale: Locale; store: number; version: number; showLots: (sku: string) => void }) {
+/** `quiet`: another list on the page already says that it loads. */
+export function StaffStockBalances({ locale, store, version, quiet, showLots }: { locale: Locale; store: number; version: number; quiet: boolean; showLots: (sku: string) => void }) {
   const vi = locale === "vi";
   const language = vi ? 0 : 1;
   const [level, setLevel] = useState("");
@@ -34,7 +35,7 @@ export function StaffStockBalances({ locale, store, version, showLots }: { local
       </NativeSelect></label>
       {data && <span>{vi ? "Ngưỡng tồn kho thấp" : "Low-stock threshold"}: {data.low_threshold || (vi ? "Tắt" : "Off")}</span>}
     </div>
-    {!data ? <LoadStatus locale={locale} error={error} /> : data.items.length === 0 ? <Nothing next={vi ? "Chọn mức tồn kho khác." : "Choose another stock level."}>{vi ? "Không có số liệu ở mức này." : "No stock balances at this level."}</Nothing> :
+    {!data ? quiet && !error ? <Rows count={4} /> : <LoadStatus locale={locale} error={error} /> : data.items.length === 0 ? <Nothing next={vi ? "Chọn mức tồn kho khác." : "Choose another stock level."}>{vi ? "Không có số liệu ở mức này." : "No stock balances at this level."}</Nothing> :
       <ul className="staff-list">{data.items.map((item) => <li key={item.sku} className="staff-actions">
         <strong>{item.sku}</strong><span>{labels[item.level][language]}{item.sellable === null ? "" : ` · ${item.sellable}`}</span>
         <Button size="sm" variant="outline" onClick={() => showLots(item.sku)}>{vi ? "Xem lô" : "View lots"}<span className="sr-only"> {item.sku}</span></Button>

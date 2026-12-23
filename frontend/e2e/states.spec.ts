@@ -208,6 +208,21 @@ test("a staff form stays locked until the data after its save arrives", async ({
   await expect(row.getByRole("button", { name: "Ghi nhận" })).toBeEnabled();
 });
 
+for (const [path, ready, apis] of [
+  ["/admin/assistant", "Trợ lý AI", ["/api/admin/assistant", "/api/admin/assistant/turns"]],
+  ["/admin/discounts", "Mã giảm giá", ["/api/admin/discount-policy", "/api/admin/discount-codes"]],
+  ["/admin/stock", "Kho hàng", ["/api/admin/stock-balances/1", "/api/admin/stock/1"]],
+] as const) {
+  test(`${path} says once that its parts load`, async ({ page }) => {
+    const wait = held([]);
+    await answer(page, { "/api/me": staff, "/api/admin/desk-stores": stores, ...Object.fromEntries(apis.map((api) => [api, wait.reply])) });
+    await page.goto(path);
+    await expect(page.getByRole("heading", { name: ready, exact: true })).toBeVisible();
+    await expect(page.locator("main [data-slot=skeleton]").nth(1)).toBeVisible();
+    expect(await page.getByRole("status").filter({ hasText: /^Đang tải…$/ }).count()).toBe(1);
+  });
+}
+
 test("the support chat follows new messages only for a reader at the end", async ({ page }) => {
   const thread = { id: "chat01", assigned: true, closed: false, position: null, created_at: "2026-12-17T00:00:00Z" };
   let count = 30;
