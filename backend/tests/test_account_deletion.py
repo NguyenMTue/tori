@@ -1,7 +1,11 @@
+import os
+import subprocess
+import sys
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
@@ -20,7 +24,7 @@ from test_account_security import mails
 from test_cash import sign_in
 from test_checkout import audit_mark, pay_request, pickup_slot
 
-from tori.account_deletion import blockers, erase
+from tori.account_deletion import blockers, erase, page_size
 from tori.account_mail import queue_proof
 from tori.auth import passwords
 from tori.db import Base, database_engine
@@ -59,12 +63,24 @@ def requested(client: TestClient) -> None:
     assert response.json()["requested_at"] is not None
 
 
+def desk_pages(admin: TestClient) -> list[dict[str, object]]:
+    rows: list[dict[str, object]] = []
+    for offset in range(0, 10_000, page_size):
+        listed = admin.get(desk_url, params={"offset": offset})
+        assert listed.status_code == 200, listed.text
+        assert listed.headers["Cache-Control"] == "no-store"
+        page: list[dict[str, object]] = listed.json()
+        rows += page
+        if len(page) < page_size:
+            return rows
+    raise AssertionError("The desk never reached its last page")
+
+
 def waiting(admin: TestClient, person: Person) -> dict[str, object] | None:
-    listed = admin.get(desk_url)
-    assert listed.status_code == 200, listed.text
-    assert listed.headers["Cache-Control"] == "no-store"
-    rows: list[dict[str, object]] = listed.json()
-    return next((row for row in rows if row["email"] == person.email), None)
+    # Other tests leave blocked requests open, so look through every page.
+    return next(
+        (row for row in desk_pages(admin) if row["email"] == person.email), None
+    )
 
 
 def confirm(admin: TestClient, person: Person) -> tuple[int, object]:
@@ -546,3 +562,141 @@ def test_downgrade_keeps_the_record_of_deletions(shop: Shop) -> None:
         revision.module.downgrade()
         revision.module.upgrade()
         transaction.rollback()
+
+
+@accessory
+def test_the_desk_shows_what_it_can_confirm_first_and_pages_the_rest(
+    shop: Shop,
+) -> None:
+    tag = uuid4().hex[:12]
+    names = [f"blocked-{tag}-{number}@example.test" for number in range(page_size + 1)]
+    with Session(database_engine()) as db, db.begin():
+        # A staff account cannot be deleted, so each of these stays blocked.
+        held = [User(email=name, role="admin") for name in names]
+        db.add_all(held)
+        db.flush()
+        ids = [user.id for user in held]
+        earlier = database_time(db) - timedelta(days=1)
+        db.add_all(AccountDeletion(user_id=id, requested_at=earlier) for id in ids)
+    client = visitor(uuid4().hex)
+    email = sign_in(client)
+    requested(client)
+    try:
+        first = shop.admin.get(desk_url).json()
+        assert email in [row["email"] for row in first]
+        rows = desk_pages(shop.admin)
+        listed = [row["email"] for row in rows]
+        assert len(listed) == len(set(listed))
+        assert set(names) <= set(listed)
+        blocked = [bool(row["blockers"]) for row in rows]
+        assert blocked == sorted(blocked)
+    finally:
+        client.delete(own_url)
+        with Session(database_engine()) as db, db.begin():
+            db.execute(
+                update(AccountDeletion)
+                .where(
+                    AccountDeletion.user_id.in_(ids),
+                    AccountDeletion.withdrawn_at.is_(None),
+                )
+                .values(withdrawn_at=func.clock_timestamp())
+            )
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        "nothing",
+        "notice sent",
+        "password notice",
+        "deletion notice",
+        "deletion",
+        "same release",
+    ],
+)
+def test_rollback_stops_when_the_older_release_would_misread_account_data(
+    shop: Shop, state: str, tmp_path: Path
+) -> None:
+    client = visitor(uuid4().hex)
+    email = sign_in(client)
+    with Session(database_engine()) as db, db.begin():
+        user_id = db.scalar(select(User.id).where(User.email == email))
+        assert user_id is not None
+        if state in ("notice sent", "password notice", "same release"):
+            queue_proof(db, "password_changed", email, user_id=user_id)
+    if state in ("deletion notice", "deletion"):
+        requested(client)
+    if state in ("notice sent", "deletion"):
+        mails(email)
+    if state == "deletion":
+        with Session(database_engine()) as db:
+            request_id = db.scalar(
+                select(AccountDeletion.id).where(AccountDeletion.user_id == user_id)
+            )
+        done = shop.admin.post(f"{desk_url}/{request_id}/confirm")
+        assert done.status_code == 204, done.text
+
+    here = Path(__file__).parents[2]
+    marker = "backend/migrations/versions/f_account_deletion.py"
+    assert (here / marker).exists()
+    for release in ("new", "old"):
+        saved = tmp_path / "state/releases" / release / marker
+        saved.parent.mkdir(parents=True)
+        if release == "new" or state == "same release":
+            saved.touch()
+    active = tmp_path / "state/active"
+    active.write_text("new\nold\n")
+    (tmp_path / "settings").touch()
+    docker = tmp_path / "bin/docker"
+    docker.parent.mkdir()
+    # Stands in for Docker, but the question goes to the real database.
+    docker.write_text(
+        f"""#!{sys.executable}
+import os, sys
+from sqlalchemy import create_engine, text
+args = sys.argv[1:]
+if "compose" in args:
+    step = next(word for word in args if word in ("up", "stop", "exec"))
+    services = [
+        word for word in args if word in ("api", "web", "mail-worker", "payment-worker")
+    ]
+    with open({str(tmp_path / "steps")!r}, "a") as steps:
+        print(os.environ.get("TORI_RELEASE"), step, *services, file=steps)
+if "psql" in " ".join(args):
+    with create_engine(os.environ["DATABASE_URL"]).connect() as db:
+        # Other tests leave mail and deletions behind: only this person's rows count.
+        for table, column in (("mail_proofs", "user_id"), ("admin_audit_events", "subject_id")):
+            db.execute(text(
+                f"CREATE TEMP TABLE {{table}} AS SELECT * FROM public.{{table}} "
+                f"WHERE {{column}}::text = '{user_id}'"
+            ))
+        print("t" if db.scalar(text(sys.stdin.read())) else "f")
+"""
+    )
+    docker.chmod(0o755)
+    result = subprocess.run(
+        [here / "rollback.sh"],
+        check=False,
+        env={
+            **os.environ,
+            "PATH": f"{docker.parent}:{os.environ['PATH']}",
+            "TORI_DEPLOY_DIR": str(tmp_path / "state"),
+            "TORI_ENV_FILE": str(tmp_path / "settings"),
+        },
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    steps = (tmp_path / "steps").read_text().splitlines()
+    question = ["new stop api mail-worker payment-worker", "new exec"]
+    back = ["new up api web", "new up mail-worker payment-worker"]
+    switch = ["old up api web", "old up mail-worker payment-worker"]
+    if state in ("password notice", "deletion notice", "deletion"):
+        assert result.returncode == 1
+        assert "Not rolled back" in result.stderr
+        assert active.read_text() == "new\nold\n"
+        assert steps == question + back
+    else:
+        assert result.returncode == 0, result.stderr
+        assert active.read_text() == "old\nnew\n"
+        assert steps == (question if state != "same release" else []) + switch

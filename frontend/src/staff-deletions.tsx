@@ -1,10 +1,13 @@
 import { useState } from "react";
 import type { Locale } from "./api";
 import { ConfirmButton } from "./confirm-button";
-import { LoadStatus } from "./staff-desk-controls";
+import { LoadStatus, PageButtons } from "./staff-desk-controls";
 import { request, RequestError, useAdminData } from "./staff-request";
 
 type Deletion = { id: string; email: string; requested_at: string; blockers: string[] };
+
+// The server's page size: requests it can confirm come first.
+const pageSize = 50;
 
 const reasons: Record<string, [string, string]> = {
   open_order: ["Đơn hàng chưa xong: chưa thanh toán, chưa giao hoặc chưa nhận", "An order is open: not paid, not delivered or not collected"],
@@ -20,7 +23,8 @@ export function StaffDeletions({ locale }: { locale: Locale }) {
   const [version, setVersion] = useState(0);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
-  const { data, error } = useAdminData<Deletion[]>(`/admin/account-deletions?v=${version}`);
+  const [offset, setOffset] = useState(0);
+  const { data, error } = useAdminData<Deletion[]>(`/admin/account-deletions?offset=${offset}&v=${version}`);
 
   async function confirm(row: Deletion) {
     setBusy(true);
@@ -54,5 +58,6 @@ export function StaffDeletions({ locale }: { locale: Locale }) {
           text={vi ? `${row.email} sẽ mất tài khoản. Không thể hoàn tác.` : `${row.email} will lose the account. This cannot be undone.`} /></div>
       </section>)}
     </div>}
+    {(offset > 0 || data?.length === pageSize) && <PageButtons locale={locale} offset={offset} go={setOffset} size={pageSize} more={data?.length === pageSize} />}
   </>;
 }

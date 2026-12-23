@@ -228,14 +228,19 @@ def device_words(agent: str) -> tuple[str | None, str | None]:
     return first(browsers), first(systems)
 
 
-def note_use(db: Session, token: str) -> None:
-    db.execute(
-        update(LoginSession)
-        .where(
-            LoginSession.token_hash == token_hash(token),
-            LoginSession.last_used_at < func.clock_timestamp() - last_use_step,
+def note_use(db: Session, token: str) -> bool:
+    """Whether the time was written: at most once a step, so most calls write nothing."""
+    return (
+        db.scalar(
+            update(LoginSession)
+            .where(
+                LoginSession.token_hash == token_hash(token),
+                LoginSession.last_used_at < func.clock_timestamp() - last_use_step,
+            )
+            .values(last_used_at=func.clock_timestamp())
+            .returning(LoginSession.id)
         )
-        .values(last_used_at=func.clock_timestamp())
+        is not None
     )
 
 
@@ -302,6 +307,9 @@ def current_user(request: Request, response: Response, db: Database) -> User:
     token = request.cookies.get(session_cookie)
     if token is None:
         raise HTTPException(401, "Sign-in required")
+    # Inside a caller's transaction the time is saved with its work; alone it is
+    # saved here, because read-only pages never commit.
+    alone = not db.in_transaction()
     user = db.scalar(
         select(User)
         .join(LoginSession, User.id == LoginSession.user_id)
@@ -314,6 +322,8 @@ def current_user(request: Request, response: Response, db: Database) -> User:
     )
     if user is None:
         raise HTTPException(401, "Sign-in required")
+    if note_use(db, token) and alone:
+        db.commit()
     return user
 
 

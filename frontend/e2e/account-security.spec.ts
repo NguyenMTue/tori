@@ -207,6 +207,27 @@ test("the desk sees why a deletion must wait and confirms the rest", async ({ pa
   expect(confirmed).toEqual([1, 2, 3].map(() => `/api/admin/account-deletions/${waiting[1].id}/confirm`));
 });
 
+test("the desk pages through more requests than one page holds", async ({ page }) => {
+  await open(page, "en", true, "admin");
+  const many = Array.from({ length: 51 }, (_, index) => ({ ...waiting[0], id: `0b6c2f8e-7d0a-4a51-8d0c-${String(index).padStart(12, "0")}`, email: `blocked-${index}@example.test` }));
+  const asked: string[] = [];
+  await page.route("**/api/admin/account-deletions?**", (route) => {
+    const offset = Number(new URL(route.request().url()).searchParams.get("offset"));
+    asked.push(String(offset));
+    return route.fulfill({ json: many.slice(offset, offset + 50) });
+  });
+  await page.goto("/admin/account-deletions");
+  await expect(page.getByRole("region", { name: "blocked-49@example.test" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Previous page" })).toBeDisabled();
+  await page.getByRole("button", { name: "Next page" }).click();
+  await expect(page.getByRole("region", { name: "blocked-50@example.test" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "blocked-0@example.test" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Next page" })).toBeDisabled();
+  await page.getByRole("button", { name: "Previous page" }).click();
+  await expect(page.getByRole("region", { name: "blocked-0@example.test" })).toBeVisible();
+  expect(asked).toEqual(["0", "50", "0"]);
+});
+
 test("shop staff cannot open the deletion desk", async ({ page }) => {
   await open(page, "en", true, "staff");
   await page.goto("/admin/account-deletions");

@@ -318,7 +318,9 @@ def test_session_list_names_devices_and_hides_secrets() -> None:
     assert "Mozilla" not in stored and "143" not in stored
 
 
-def test_last_use_moves_forward_in_steps() -> None:
+# The cart locks the account; /api/me only reads it, as the staff pages do.
+@pytest.mark.parametrize("path", ["/api/cart", "/api/me"])
+def test_last_use_moves_forward_in_steps(path: str) -> None:
     email = register()
     client = sign_in(email)
 
@@ -331,10 +333,10 @@ def test_last_use_moves_forward_in_steps() -> None:
             return row.last_used_at
 
     recent = stored(5)
-    assert client.get("/api/cart").status_code == 200
+    assert client.get(path).status_code == 200
     assert stored() == recent
     old = stored(60)
-    assert client.get("/api/cart").status_code == 200
+    assert client.get(path).status_code == 200
     assert stored() > old + timedelta(minutes=60)
 
 

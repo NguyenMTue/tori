@@ -1,8 +1,8 @@
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel
 from sqlalchemy import Select, and_, delete, func, or_, select, update
 
@@ -50,7 +50,7 @@ from tori.rates import database_time
 from tori.rewards import lots
 
 router = APIRouter()
-# Enough for the desk; the oldest requests come first.
+# What the desk can confirm comes first, then the rest, oldest first.
 page_size = 50
 removed = "[deleted]"
 # What cannot be undone needs more than a session somebody left open.
@@ -240,12 +240,17 @@ def blockers(db: Database, user: User) -> list[str]:
 
 @router.get("/admin/account-deletions")
 def deletion_requests(
-    request: Request, response: Response, db: Database
+    request: Request,
+    response: Response,
+    db: Database,
+    offset: Annotated[int, Query(ge=0, le=2_147_483_647)] = 0,
 ) -> list[DeletionRequest]:
     response.headers["Cache-Control"] = "no-store"
     with db.begin():
         staff_user(request, db, admin_only=True)
-        return [
+        # shortcut: blockers are worked out for every open request on each page;
+        # move them into SQL if open requests ever reach the thousands.
+        rows = [
             DeletionRequest(
                 id=found.id,
                 email=user.email,
@@ -257,9 +262,11 @@ def deletion_requests(
                 .join(User, User.id == AccountDeletion.user_id)
                 .where(*still_open)
                 .order_by(AccountDeletion.requested_at, AccountDeletion.id)
-                .limit(page_size)
             )
         ]
+    # Stable: within each group the oldest request stays first.
+    rows.sort(key=lambda row: bool(row.blockers))
+    return rows[offset : offset + page_size]
 
 
 @router.post(
