@@ -1,8 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
 
-// The policy the site will be served with. The map has to work under it.
-const policy = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://js.stripe.com https://*.js.stripe.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' blob: https://api.stripe.com; frame-src https://js.stripe.com https://*.js.stripe.com https://hooks.stripe.com; form-action 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
 const line = [[106.69435, 10.7707], [106.6921, 10.7742], [106.6885, 10.7801], [106.6803, 10.7873], [106.6771, 10.7952]];
 const path = "/orders/trip-browser-fixture";
 
@@ -38,12 +36,9 @@ const width = (page: Page) => page.evaluate(() => document.documentElement.scrol
 test("draws the city from our own host, under the strict policy, and rides along in 3D", async ({ page, baseURL }) => {
   const outside: string[] = [];
   const refused: string[] = [];
+  // vite preview sends the Caddyfile policy (vite.config.ts), so the map is checked under the real one.
   page.on("request", (request) => { if (!/^(data|blob):/.test(request.url()) && !request.url().startsWith(baseURL!)) outside.push(request.url()); });
   page.on("console", (message) => { if (/Content Security Policy/i.test(message.text())) refused.push(message.text()); });
-  await page.route((url) => url.pathname === path || url.pathname.endsWith(".js"), async (route) => {
-    const response = await route.fetch();
-    await route.fulfill({ response, headers: { ...response.headers(), "content-security-policy": policy } });
-  });
   const tiles = page.waitForResponse((response) => response.url().endsWith(".pmtiles") && response.status() === 206);
   await openOrder(page, { trip: ride() });
   await tiles;
