@@ -135,3 +135,30 @@ test("staff see only the pages of their role", async ({ page, isMobile }) => {
   await expect(menu.getByRole("link")).toHaveCount(12);
   await expect(menu.getByRole("link", { name: "Doanh thu" })).toHaveCount(0);
 });
+
+test("a staff save confirms on screen, and a failed one explains itself beside the button", async ({ page }) => {
+  const rows = Array.from({ length: 12 }, (_, at) => ({ sku: `sku-${at}`, lot: "a", on_hand: 5, held: 0, revision: 1 }));
+  let status = 409;
+  await answer(page, { "/api/me": staff, "/api/admin/desk-stores": stores, "/api/admin/stock-balances/1": { low_threshold: 3, items: [] },
+    "/api/admin/stock/1": (request: { method(): string }) => request.method() === "GET" ? rows : status === 200 ? {} : status });
+  await page.goto("/admin/stock");
+  const row = page.locator("section.admin-panel", { has: page.getByRole("heading", { name: "sku-11 · a" }) });
+  await row.getByLabel("Thay đổi số lượng").fill("2");
+  await row.getByLabel("Lý do").fill("Kiểm kho");
+  const save = row.getByRole("button", { name: "Ghi nhận" });
+  await save.click();
+  await expect(row.getByRole("alert")).toBeInViewport();
+  await expect(page.getByRole("alert")).toHaveCount(1);
+  await expect(row.getByLabel("Lý do")).toHaveValue("Kiểm kho");
+  status = 200;
+  const scrolled = await page.evaluate(() => scrollY);
+  expect(scrolled).toBeGreaterThan(0);
+  await save.click();
+  const toasts = page.getByRole("region", { name: "Thông báo" });
+  await expect(toasts).toHaveAttribute("aria-live", "polite");
+  await expect(toasts.getByText("Đã lưu.")).toBeInViewport();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  expect(await page.evaluate(() => scrollY)).toBeGreaterThan(scrolled - 200);
+  await toasts.getByLabel("Đóng thông báo").click();
+  await expect(toasts.getByText("Đã lưu.")).toHaveCount(0);
+});

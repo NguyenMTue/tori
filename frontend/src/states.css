@@ -65,3 +65,4 @@ p[role="alert"]::before, .notice::before {
   forced-color-adjust: none;
 }
 .notice > p { margin: 0; }
+.staff-actions > p[role="alert"] { margin: 0; }

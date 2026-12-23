@@ -7,7 +7,7 @@ import { Input } from "./components/ui/input";
 import { Label } from "./components/ui/label";
 import { NativeSelect, NativeSelectOption } from "./components/ui/native-select";
 import { request, RequestError, useAdminData } from "./staff-request";
-import { Loading, WaitButton } from "./states";
+import { Loading, saved, WaitButton } from "./states";
 
 type Coverage = { store_id: number; lead_days: number; service_days: number[]; revision: number; active: boolean };
 type Store = { id: number; name_vi: string; name_en: string };
@@ -77,7 +77,7 @@ export function DeliveryAreas({ locale, role }: { locale: Locale; role: string }
     try {
       update(await request<Result>(path, { method: "PUT", body: JSON.stringify(payload) }));
       setRefresh((value) => value + 1);
-      setMessage(vi ? "Đã lưu." : "Saved.");
+      saved(vi ? "Đã lưu." : "Saved.");
     } catch (error) {
       setMessage(error instanceof RequestError && error.status === 409
         ? conflict
@@ -133,7 +133,7 @@ export function DeliveryAreas({ locale, role }: { locale: Locale; role: string }
               <Label>{vi ? "Tên tiếng Việt" : "Vietnamese name"}<Input name="name_vi" defaultValue={area?.name_vi ?? area?.code} required maxLength={128} /></Label>
               <Label>{vi ? "Tên tiếng Anh" : "English name"}<Input name="name_en" defaultValue={area?.name_en ?? area?.code} required maxLength={128} /></Label>
               <ActiveField active={area?.active ?? true} locale={locale} />
-              <WaitButton type="submit" busy={busy}>{vi ? "Lưu khu vực" : "Save locality"}</WaitButton>
+              <WaitButton type="submit" busy={busy} error={message} place="area">{vi ? "Lưu khu vực" : "Save locality"}</WaitButton>
             </fieldset>
           </form> : <p>{area?.code} · {area?.active ? (vi ? "Hoạt động" : "Active") : (vi ? "Đã ngừng" : "Retired")}</p>}
         </section>
@@ -153,13 +153,12 @@ export function DeliveryAreas({ locale, role }: { locale: Locale; role: string }
                     <div className="flex flex-wrap gap-x-5 gap-y-1">{weekdays[locale].map((day, index) => <Label key={day} style={{ display: "flex" }}><Checkbox aria-label={day} name="day" value={String(index)} defaultChecked={current?.service_days.includes(index) ?? true} disabled={busy} />{day}</Label>)}</div>
                   </fieldset>
                   <ActiveField active={current?.active ?? true} locale={locale} />
-                  <WaitButton type="submit" busy={busy}>{current ? (vi ? "Lưu phạm vi" : "Save coverage") : (vi ? "Thêm phạm vi" : "Add coverage")}</WaitButton>
+                  <WaitButton type="submit" busy={busy} error={message} place={`store-${store.id}`}>{current ? (vi ? "Lưu phạm vi" : "Save coverage") : (vi ? "Thêm phạm vi" : "Add coverage")}</WaitButton>
                 </fieldset>
               </form> : current ? <p>{current.lead_days} {vi ? "ngày chuẩn bị" : "days lead time"} · {current.service_days.map((day) => weekdays[locale][day]).join(", ")} · {current.active ? (vi ? "Hoạt động" : "Active") : (vi ? "Đã ngừng" : "Retired")}</p> : <p>{vi ? "Chưa thiết lập." : "Not configured."}</p>}
             </section>;
           })}
         </section>}
-        <p className="sticky bottom-0 bg-background" role="status">{message}</p>
       </>}
   </div>;
 }

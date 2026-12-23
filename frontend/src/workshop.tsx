@@ -4,7 +4,7 @@ import { formatPrice, type Locale } from "./api";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
 import { PageButtons } from "./staff-desk-controls";
-import { Bars, Loading, useNavCount, WaitButton } from "./states";
+import { Bars, Loading, saved, useNavCount, WaitButton } from "./states";
 import "./workshop.css";
 
 type Text = (english: string, vietnamese: string) => string;
@@ -289,7 +289,7 @@ function AssessmentEditor({ locale, initial, onChange }: { locale: Locale; initi
   useEffect(() => { readQuote<StaffQuote>(path).then(setQuote).catch(setError); }, [path]);
   const act = async (callback: () => Promise<void>) => {
     setBusy(true); setError(undefined);
-    try { await callback(); } catch (cause) { setError(cause); }
+    try { await callback(); saved(text("Saved.", "Đã lưu.")); } catch (cause) { setError(cause); }
     finally { setBusy(false); }
   };
   const editable = booking.state === "completed" && quote !== undefined;

@@ -3,7 +3,7 @@ import type { Locale } from "./api";
 import { Input } from "./components/ui/input";
 import { NativeSelect, NativeSelectOption } from "./components/ui/native-select";
 import { useAdminData } from "./staff-request";
-import { WaitButton } from "./states";
+import { saved, WaitButton } from "./states";
 
 type Import = "stock" | "weights";
 type Review = {
@@ -70,7 +70,7 @@ export function AdminCsv({ locale, canImport }: { locale: Locale; canImport: boo
       const result = await response.json() as Review;
       if (phase === "apply" && !result.errors.length) {
         setReview(undefined);
-        setMessage(vi ? `Đã lưu ${result.changes.length} thay đổi.` : `Saved ${result.changes.length} changes.`);
+        saved(vi ? `Đã lưu ${result.changes.length} thay đổi.` : `Saved ${result.changes.length} changes.`);
       } else {
         setReview(result);
       }
@@ -124,7 +124,7 @@ export function AdminCsv({ locale, canImport }: { locale: Locale; canImport: boo
         }} required /></label>
         <WaitButton type="submit" busy={busy} disabled={!file}>{vi ? "Xem trước" : "Preview"}</WaitButton>
       </form>
-      {message && <p role="status">{message}</p>}
+      {message && <p role="alert">{message}</p>}
       {review && <div className="staff-list">
         <p role="status">{vi ? `${review.rows} dòng · ${review.changes.length} thay đổi · ${review.errors.length} lỗi` : `${review.rows} rows · ${review.changes.length} changes · ${review.errors.length} errors`}</p>
         {review.errors.length > 0 && <ul>{review.errors.map((error) => <li key={`${error.row}-${error.code}`}>

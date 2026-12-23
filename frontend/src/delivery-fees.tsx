@@ -7,7 +7,7 @@ import { Input } from "./components/ui/input";
 import { Label } from "./components/ui/label";
 import { LocalityList } from "./delivery-areas";
 import { request, RequestError, useAdminData } from "./staff-request";
-import { Loading, WaitButton } from "./states";
+import { Loading, saved, WaitButton } from "./states";
 
 type Band = { max_weight_grams: number; fee_vnd: number; revision: number };
 
@@ -58,7 +58,7 @@ function WeightBands({ code, locale, canWrite }: { code: string; locale: Locale;
     setDeleting(null);
     try {
       setData(await request<Band[]>(path));
-      if (success) setMessage(success);
+      if (success) saved(success);
     } catch {
       setMessage(vi ? "Không tải lại được biểu phí. Hãy tải lại trang." : "Could not reload fees. Refresh the page.");
     } finally {
@@ -91,7 +91,7 @@ function WeightBands({ code, locale, canWrite }: { code: string; locale: Locale;
             <div><strong>{range}</strong> · {vnd.format(band.fee_vnd)}</div>
             {canWrite && Number.isSafeInteger(band.max_weight_grams) && Number.isSafeInteger(band.fee_vnd) && <div className="flex flex-wrap gap-2">
               <Button variant="outline" disabled={busy} aria-label={`${vi ? "Sửa khoảng" : "Edit band"} ${range}`} onClick={() => { setEditing(band); setMessage(""); }}>{vi ? "Sửa" : "Edit"}</Button>
-              <AlertDialog open={deleting === band} onOpenChange={(open) => setDeleting(open ? band : null)}>
+              <AlertDialog open={deleting === band} onOpenChange={(open) => { setDeleting(open ? band : null); setMessage(""); }}>
                 <AlertDialogTrigger render={<Button variant="outline" disabled={busy} aria-label={`${vi ? "Xóa khoảng" : "Delete band"} ${range}`} />}>{vi ? "Xóa" : "Delete"}</AlertDialogTrigger>
                 <AlertDialogContent>
                   <AlertDialogHeader><AlertDialogTitle>{vi ? "Xóa khoảng phí?" : "Delete this weight band?"}</AlertDialogTitle>
@@ -99,6 +99,7 @@ function WeightBands({ code, locale, canWrite }: { code: string; locale: Locale;
                       ? (vi ? "Đơn hàng trong khoảng này sẽ không còn được giao hàng." : "Orders in this weight range will no longer be eligible for delivery.")
                       : (vi ? "Khoảng kế tiếp sẽ áp dụng mức phí của nó cho các khối lượng này." : "The next band’s fee will apply to these weights.")}</AlertDialogDescription>
                   </AlertDialogHeader>
+                  {message && <p role="alert">{message}</p>}
                   <AlertDialogFooter>
                     <AlertDialogCancel disabled={busy}>{vi ? "Hủy" : "Cancel"}</AlertDialogCancel>
                     <AlertDialogAction disabled={busy} onClick={() => void mutate(`${band.max_weight_grams}?revision=${band.revision}`, { method: "DELETE" }, vi ? "Đã xóa khoảng phí." : "Band deleted.")}>{vi ? "Xác nhận xóa" : "Confirm deletion"}</AlertDialogAction>
@@ -108,6 +109,7 @@ function WeightBands({ code, locale, canWrite }: { code: string; locale: Locale;
             </div>}
           </li>;
         })}</ul>}
+      {message && !editing && !deleting && <p role="alert">{message}</p>}
       {data && canWrite && !editing && <Button disabled={busy} onClick={() => { setEditing("new"); setMessage(""); }}>{vi ? "Thêm khoảng phí" : "Add weight band"}</Button>}
     </section>
     {editing && <form className="admin-panel" key={current?.max_weight_grams ?? "new"} onSubmit={save}>
@@ -115,12 +117,12 @@ function WeightBands({ code, locale, canWrite }: { code: string; locale: Locale;
         <legend tabIndex={-1} ref={focusForm}>{current ? (vi ? "Sửa khoảng phí" : "Edit weight band") : (vi ? "Khoảng phí mới" : "New weight band")}</legend>
         <Label>{vi ? "Khối lượng tối đa (g)" : "Maximum weight (g)"}<Input name="max" type="number" required min={1} max={Number.MAX_SAFE_INTEGER} step={1} defaultValue={current?.max_weight_grams} /></Label>
         <Label>{vi ? "Phí (VND)" : "Fee (VND)"}<Input name="fee" type="number" required min={0} max={Number.MAX_SAFE_INTEGER} step={1} defaultValue={current?.fee_vnd} /></Label>
+        {message && <p role="alert">{message}</p>}
         <div className="staff-actions">
           <WaitButton type="submit" busy={busy}>{vi ? "Lưu phí" : "Save fee"}</WaitButton>
           <Button variant="outline" type="button" onClick={() => setEditing(null)}>{vi ? "Hủy" : "Cancel"}</Button>
         </div>
       </fieldset>
     </form>}
-    <p role="status">{message}</p>
   </>;
 }

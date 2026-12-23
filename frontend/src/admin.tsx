@@ -22,6 +22,7 @@ import { StaffCategories, type Category } from "./staff-categories";
 import { StaffProductPhotos } from "./staff-product-photos";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
+import { Toaster } from "./components/ui/toast";
 import { NativeSelect } from "./components/ui/native-select";
 import { StaffPickupQueue } from "./staff-pickup-queue";
 import { StaffCalendar, StaffRevenue, StaffStock, StaffUsers } from "./staff-operations";
@@ -355,5 +356,6 @@ export function Admin({ locale, dark, setDark }: { locale: Locale; dark: boolean
       {error && <p role="alert">{vi ? "Không thể hoàn tất yêu cầu." : "Could not complete the request."}</p>}
     </main>
     <SiteFooter admin locale={locale} />
+    <Toaster label={vi ? "Thông báo" : "Notifications"} closeLabel={vi ? "Đóng thông báo" : "Close notification"} />
   </div></NavCount>;
 }

@@ -2,7 +2,7 @@ import { useState, type FormEvent } from "react";
 import type { Locale } from "./api";
 import { Input } from "./components/ui/input";
 import { request, RequestError, useAdminData } from "./staff-request";
-import { Loading, WaitButton } from "./states";
+import { Loading, saved, WaitButton } from "./states";
 
 export type Category = { code: string; name_vi: string; name_en: string; retired: boolean };
 
@@ -19,9 +19,9 @@ export function StaffCategories({ locale }: { locale: Locale }) {
     setBusy(true);
     setStatus("");
     try {
-      const saved = await request<Category>(path, { method, body: body ? JSON.stringify(body) : undefined });
-      setData([...data.filter(({ code }) => code !== saved.code), saved].sort((left, right) => Number(left.retired) - Number(right.retired) || left.code.localeCompare(right.code)));
-      setStatus(vi ? "Đã lưu danh mục." : "Category saved.");
+      const next = await request<Category>(path, { method, body: body ? JSON.stringify(body) : undefined });
+      setData([...data.filter(({ code }) => code !== next.code), next].sort((left, right) => Number(left.retired) - Number(right.retired) || left.code.localeCompare(right.code)));
+      saved(vi ? "Đã lưu danh mục." : "Category saved.");
       return true;
     } catch (failure) {
       setStatus(failure instanceof RequestError && failure.status === 409
@@ -51,10 +51,9 @@ export function StaffCategories({ locale }: { locale: Locale }) {
         <label>{vi ? "Mã danh mục (ví dụ: xe-gap)" : "Category code (e.g. folding-bikes)"}<Input name="code" required maxLength={80} pattern="[a-z0-9]+(?:-[a-z0-9]+)*" /></label>
         <label>{nameVi}<Input name="name_vi" required maxLength={180} /></label>
         <label>{nameEn}<Input name="name_en" required maxLength={180} /></label>
-        <WaitButton type="submit" busy={busy}>{vi ? "Thêm danh mục" : "Add category"}</WaitButton>
+        <WaitButton type="submit" busy={busy} error={status}>{vi ? "Thêm danh mục" : "Add category"}</WaitButton>
       </fieldset>
     </form>
-    <p className="my-3" role="status">{status}</p>
     {error ? <p role="alert">{vi ? "Không tải được danh mục." : "Could not load categories."}</p>
       : !data ? <Loading locale={locale} rows={6} />
       : <div className="grid gap-3 lg:grid-cols-2">{data.map((row) => <form className="admin-panel wrap-anywhere" aria-label={row.code} key={row.code} onSubmit={(event) => void save(event, row.code)}>
@@ -64,8 +63,8 @@ export function StaffCategories({ locale }: { locale: Locale }) {
           <label>{nameVi}<Input name="name_vi" key={row.name_vi} required maxLength={180} defaultValue={row.name_vi} /></label>
           <label>{nameEn}<Input name="name_en" key={row.name_en} required maxLength={180} defaultValue={row.name_en} /></label>
           <div className="flex flex-wrap gap-2">
-            <WaitButton type="submit" busy={busy}>{vi ? "Lưu tên" : "Save names"}</WaitButton>
-            {!row.retired && <WaitButton variant="outline" type="button" busy={busy} onClick={() => void mutate("POST", `/admin/categories/${encodeURIComponent(row.code)}/retire`)}>{vi ? "Ngừng dùng" : "Retire"}</WaitButton>}
+            <WaitButton type="submit" busy={busy} error={status}>{vi ? "Lưu tên" : "Save names"}</WaitButton>
+            {!row.retired && <WaitButton variant="outline" type="button" busy={busy} error={status} onClick={() => void mutate("POST", `/admin/categories/${encodeURIComponent(row.code)}/retire`)}>{vi ? "Ngừng dùng" : "Retire"}</WaitButton>}
           </div>
         </fieldset>
       </form>)}</div>}

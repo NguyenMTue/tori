@@ -3,7 +3,7 @@ import type { Locale } from "./api";
 import { Input } from "./components/ui/input";
 import { RewardRules, type RewardTerms } from "./rewards";
 import { request, RequestError, useAdminData } from "./staff-request";
-import { Loading, WaitButton } from "./states";
+import { Loading, saved, WaitButton } from "./states";
 
 type Rule = { revision: number } & { [Term in keyof RewardTerms]: number | null };
 
@@ -32,11 +32,11 @@ export function AdminRewards({ locale }: { locale: Locale }) {
     setBusy(true);
     setMessage("");
     try {
-      const saved = await request<Rule>(path, {
+      const rule = await request<Rule>(path, {
         method: "POST", body: JSON.stringify({ revision: current?.revision ?? 0, ...terms }),
       });
-      setData([saved, ...data]);
-      setMessage(vi ? "Đã lưu phiên bản mới." : "New version saved.");
+      setData([rule, ...data]);
+      saved(vi ? "Đã lưu phiên bản mới." : "New version saved.");
     } catch (failure) {
       if (failure instanceof RequestError && failure.status === 409) {
         setMessage(vi ? "Quy tắc đã thay đổi. Hãy tải lại trang." : "The rule changed. Reload the page.");
@@ -64,13 +64,12 @@ export function AdminRewards({ locale }: { locale: Locale }) {
       <form key={current?.revision} onSubmit={submit} className="staff-actions">
         {fields.map(([name, launch, max, labelVi, labelEn]) => <label key={name}>{vi ? labelVi : labelEn}
           <Input name={name} type="number" min="1" max={max} defaultValue={current?.[name] ?? launch} required /></label>)}
-        <WaitButton type="submit" busy={busy}>{isOn(current) ? vi ? "Lưu phiên bản mới" : "Publish new version" : vi ? "Bật điểm thưởng" : "Turn on rewards"}</WaitButton>
-        {isOn(current) && <WaitButton type="button" variant="outline" busy={busy} onClick={() => void publish({})}>{vi ? "Tắt điểm thưởng" : "Turn off rewards"}</WaitButton>}
+        <WaitButton type="submit" busy={busy} error={message}>{isOn(current) ? vi ? "Lưu phiên bản mới" : "Publish new version" : vi ? "Bật điểm thưởng" : "Turn on rewards"}</WaitButton>
+        {isOn(current) && <WaitButton type="button" variant="outline" busy={busy} error={message} onClick={() => void publish({})}>{vi ? "Tắt điểm thưởng" : "Turn off rewards"}</WaitButton>}
       </form>
       {data.length > 0 && <><h2>{vi ? "Lịch sử phiên bản" : "Version history"}</h2><ul>
         {data.map((rule) => <li key={rule.revision}>{vi ? "Phiên bản" : "Version"} {rule.revision}{isOn(rule) ? <RewardRules terms={rule} locale={locale} /> : vi ? ": Tắt" : ": Off"}</li>)}
       </ul></>}
     </>}
-    {message && <p role="status">{message}</p>}
   </section>;
 }

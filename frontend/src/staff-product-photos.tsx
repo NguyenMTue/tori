@@ -5,7 +5,7 @@ import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
 import { FileDrop } from "./file-drop";
 import { request, RequestError, useAdminData } from "./staff-request";
-import { Loading, WaitButton } from "./states";
+import { Loading, saved, WaitButton } from "./states";
 
 type Photo = { id: string; url: string; alt_vi: string; alt_en: string; retired: boolean };
 type Queued = { key: number; file: File; preview: string; alt_vi: string; alt_en: string; progress?: number; note?: string; failed?: boolean };
@@ -40,6 +40,7 @@ function ProductPhotos({ locale, slug }: { locale: Locale; slug: string }) {
   const { data, setData, error } = useAdminData<Photo[]>(path);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
+  const [failure, setFailure] = useState("");
   const active = data?.filter((photo) => !photo.retired) ?? [];
   const [queue, setQueue] = useState<Queued[]>([]);
   const lastKey = useRef(0);
@@ -93,8 +94,8 @@ function ProductPhotos({ locale, slug }: { locale: Locale; slug: string }) {
       for (let attempt = 0; ; attempt += 1) {
         try {
           update(item.key, { progress: 0, note: undefined, failed: false });
-          const saved = await send(url, item.file, (progress) => update(item.key, { progress }));
-          rows = [...rows.filter((row) => !row.retired), saved, ...rows.filter((row) => row.retired)];
+          const photo = await send(url, item.file, (progress) => update(item.key, { progress }));
+          rows = [...rows.filter((row) => !row.retired), photo, ...rows.filter((row) => row.retired)];
           setData(rows);
           drop(item);
         } catch (failure) {
@@ -109,8 +110,8 @@ function ProductPhotos({ locale, slug }: { locale: Locale; slug: string }) {
         break;
       }
     }
-    const saved = queue.length - failed;
-    setStatus(failed ? (vi ? `Đã tải ${saved} ảnh, ${failed} ảnh chưa tải được.` : `${saved} uploaded, ${failed} failed.`)
+    const done = queue.length - failed;
+    setStatus(failed ? (vi ? `Đã tải ${done} ảnh, ${failed} ảnh chưa tải được.` : `${done} uploaded, ${failed} failed.`)
       : (vi ? "Đã lưu ảnh." : "Photo changes saved."));
     setBusy(false);
   }
@@ -119,11 +120,12 @@ function ProductPhotos({ locale, slug }: { locale: Locale; slug: string }) {
     if (!data || busy) return;
     setBusy(true);
     setStatus("");
+    setFailure("");
     try {
       await action();
-      setStatus(vi ? "Đã lưu ảnh." : "Photo changes saved.");
-    } catch (failure) {
-      setStatus(problem(failure));
+      saved(vi ? "Đã lưu ảnh." : "Photo changes saved.");
+    } catch (error) {
+      setFailure(problem(error));
     } finally {
       setBusy(false);
     }
@@ -190,9 +192,9 @@ function ProductPhotos({ locale, slug }: { locale: Locale; slug: string }) {
           </li>)}
         </ul>}
         <WaitButton type="submit" busy={busy} disabled={!queue.length}>{vi ? "Tải ảnh lên" : "Upload"}</WaitButton>
+        <p role="status">{status}</p>
       </fieldset>
     </form>
-    <p className="my-3" role="status">{status}</p>
     {error ? <p role="alert">{vi ? "Không tải được bộ ảnh." : "Could not load the gallery."}</p>
       : !data ? <Loading locale={locale} rows={2} />
       : !data.length ? <p>{vi ? "Chưa có ảnh tải lên." : "No uploaded photos yet."}</p>
@@ -202,10 +204,10 @@ function ProductPhotos({ locale, slug }: { locale: Locale; slug: string }) {
         {!photo.retired && <fieldset disabled={busy}>
           {altFields(photo)}
           <div className="flex flex-wrap gap-2">
-            <WaitButton type="submit" busy={busy}>{vi ? "Lưu mô tả" : "Save alt text"}</WaitButton>
-            <WaitButton type="button" busy={busy} variant="outline" disabled={index === 0} onClick={() => move(index, -1)}>{vi ? "Đưa lên" : "Move up"}</WaitButton>
-            <WaitButton type="button" busy={busy} variant="outline" disabled={index + 1 === active.length} onClick={() => move(index, 1)}>{vi ? "Đưa xuống" : "Move down"}</WaitButton>
-            <WaitButton type="button" busy={busy} variant="outline" onClick={() => retire(photo)}>{vi ? "Ngừng dùng" : "Retire"}</WaitButton>
+            <WaitButton type="submit" busy={busy} error={failure}>{vi ? "Lưu mô tả" : "Save alt text"}</WaitButton>
+            <WaitButton type="button" busy={busy} error={failure} variant="outline" disabled={index === 0} onClick={() => move(index, -1)}>{vi ? "Đưa lên" : "Move up"}</WaitButton>
+            <WaitButton type="button" busy={busy} error={failure} variant="outline" disabled={index + 1 === active.length} onClick={() => move(index, 1)}>{vi ? "Đưa xuống" : "Move down"}</WaitButton>
+            <WaitButton type="button" busy={busy} error={failure} variant="outline" onClick={() => retire(photo)}>{vi ? "Ngừng dùng" : "Retire"}</WaitButton>
           </div>
         </fieldset>}
       </form>)}</div>}

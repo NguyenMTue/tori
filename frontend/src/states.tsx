@@ -4,6 +4,7 @@ import type { Locale } from "./api";
 import { Button } from "./components/ui/button";
 import { Skeleton } from "./components/ui/skeleton";
 import { Spinner } from "./components/ui/spinner";
+import { toast } from "./components/ui/toast";
 import "./states.css";
 
 /** The waiting states of the whole shop. Another component kit replaces them here. */
@@ -58,14 +59,25 @@ export function ArticleShape() {
 // Several buttons often share one busy flag; only the pressed one shows the spinner.
 let pressed = "";
 
-/** A button that starts a request: locked while `busy`, with a spinner on the one that was pressed. */
-export function WaitButton({ busy, disabled, onClick, children, ...props }: ComponentProps<typeof Button> & { busy: boolean }) {
-  const id = useId();
+/** The error stands below the button, which can be the last thing on the screen. */
+const show = (node: HTMLElement | null) => node?.scrollIntoView({ block: "nearest" });
+
+/** A button that starts a request: locked while `busy`, with a spinner on the one that was pressed.
+ * That one also carries the `error`. Give `place` where a new answer replaces the form around the button. */
+export function WaitButton({ busy, error, place, disabled, onClick, children, ...props }: ComponentProps<typeof Button> & { busy: boolean; error?: string; place?: string }) {
+  const own = useId();
+  const id = place ?? own;
   const waiting = busy && pressed === id;
-  return <Button {...props} disabled={busy || disabled} aria-busy={waiting || undefined} onClick={(event) => { pressed = id; onClick?.(event); }}>
-    {children}{waiting && <Spinner role={undefined} aria-label={undefined} aria-hidden="true" />}
-  </Button>;
+  return <>
+    <Button {...props} disabled={busy || disabled} aria-busy={waiting || undefined} onClick={(event) => { pressed = id; onClick?.(event); }}>
+      {children}{waiting && <Spinner role={undefined} aria-label={undefined} aria-hidden="true" />}
+    </Button>
+    {error && !busy && pressed === id && <p role="alert" ref={show}>{error}</p>}
+  </>;
 }
+
+/** Confirms a staff save in the corner of the screen, wherever the person has scrolled to. */
+export const saved = (title: string) => toast.add({ title, type: "success" });
 
 /** Where an open staff page tells the menu how much work waits. The shop has no such menu. */
 export const NavCount = createContext<(path: string, value?: number) => void>(() => {});
