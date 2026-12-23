@@ -121,7 +121,7 @@ function WeightBands({ code, locale, canWrite }: { code: string; locale: Locale;
         {message && <p role="alert">{message}</p>}
         <div className="staff-actions">
           <WaitButton type="submit" busy={busy}>{vi ? "Lưu phí" : "Save fee"}</WaitButton>
-          <Button variant="outline" type="button" onClick={() => setEditing(null)}>{vi ? "Hủy" : "Cancel"}</Button>
+          <Button variant="outline" type="button" onClick={() => { setEditing(null); setMessage(""); }}>{vi ? "Hủy" : "Cancel"}</Button>
         </div>
       </fieldset>
     </form>}

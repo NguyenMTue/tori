@@ -230,6 +230,19 @@ test("the staff side keeps a way back to the shop before sign-in", async ({ page
   await expect(page.locator(".admin-sidebar").getByRole("link", { name: "Cửa hàng ↗" })).toBeVisible();
 });
 
+test("cancelling a failed fee change leaves no error behind", async ({ page }) => {
+  await answer(page, { "/api/me": staff, "/api/zones/x/weight-bands": [], "/api/admin/zones/x/weight-bands/5000": 500 });
+  await page.goto("/admin/delivery-fees?locality=x");
+  await page.getByRole("button", { name: "Thêm khoảng phí" }).click();
+  await page.getByLabel("Khối lượng tối đa (g)").fill("5000");
+  await page.getByLabel("Phí (VND)").fill("1000");
+  await page.getByRole("button", { name: "Lưu phí" }).click();
+  await expect(page.getByRole("alert")).toHaveText("Không lưu được thay đổi.");
+  await page.getByRole("button", { name: "Hủy", exact: true }).click();
+  await expect(page.getByLabel("Khối lượng tối đa (g)")).toHaveCount(0);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
 test("the support chat follows new messages only for a reader at the end", async ({ page }) => {
   const thread = { id: "chat01", assigned: true, closed: false, position: null, created_at: "2026-12-17T00:00:00Z" };
   let count = 30;
