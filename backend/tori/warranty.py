@@ -37,6 +37,7 @@ from tori.models import (
     OrderAction,
     OrderLine,
     OrderUnit,
+    Payment,
     Product,
     Shipment,
     Variant,
@@ -167,6 +168,17 @@ def product_warranty(slug: str, db: Database) -> list[Term]:
     return product_terms(product)
 
 
+def purchased(db: Session, order: Order, unit: OrderUnit) -> datetime | None:
+    """When the order was paid: cash at the hand-over, a card when it was placed."""
+    payment = db.get(Payment, order.id)
+    if payment is not None and payment.method.startswith("cash_"):
+        return received(db, order, unit)
+    # shortcut: no capture time is stored, so a card counts from the order (charged
+    # within the 30-minute hold); store the capture time if a day's gap ever matters.
+    placed = order.snapshot.get("reserved_at")
+    return datetime.fromisoformat(placed) if placed else None
+
+
 def handed_variant(db: Session, unit: OrderUnit, line: OrderLine) -> Variant:
     """What the customer really holds: staff may have handed over a substitute."""
     substitute = db.scalar(
@@ -211,6 +223,7 @@ def unit_warranty(
     terms = product_terms(product) if saved is None else saved
     exchange = swap(db, order, unit)
     start = exchange.recorded_at if exchange else received(db, order, unit)
+    bought = purchased(db, order, unit)
     serial = last_serial(db, unit.id)
     requests = db.scalars(
         select(WarrantyRequest)
@@ -229,7 +242,10 @@ def unit_warranty(
         terms=[
             DatedTerm(
                 **term.model_dump(),
-                ends_on=ends_on(start, term.term)
+                # No end date until the customer has the item, whichever day it counts from.
+                ends_on=ends_on(
+                    bought if term.starts == "purchase" and start else start, term.term
+                )
                 if saved is not None and term.vietnam
                 else None,
             )
@@ -466,11 +482,7 @@ def record_serial(
         # Products without a brand share one empty brand.
         brand = str(product.provenance.get("brand") or "")
         current = last_serial(db, unit.id)
-        if (
-            current
-            and current.holds
-            and (current.serial, current.brand) == (data.serial, brand)
-        ):
+        if current and (current.serial, current.brand) == (data.serial, brand):
             return SerialView(serial=current.serial)
         if data.previous != (current.serial if current else None):
             raise conflict("serial_changed")

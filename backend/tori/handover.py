@@ -10,7 +10,7 @@ from pydantic import (
     StringConstraints,
     ValidationError,
 )
-from sqlalchemy import Select, func, select
+from sqlalchemy import Select, func, select, update
 from sqlalchemy.orm import Session
 
 from tori.admin_audit import audit_change
@@ -135,7 +135,7 @@ def events(db: Session, bike: UUID) -> list[HandoverEvent]:
 def last_serial(db: Session, unit_id: UUID) -> FrameSerial | None:
     return db.scalar(
         select(FrameSerial)
-        .where(FrameSerial.unit_id == unit_id)
+        .where(FrameSerial.unit_id == unit_id, FrameSerial.holds)
         .order_by(FrameSerial.id.desc())
         .limit(1)
     )
@@ -346,6 +346,12 @@ def append(
             )
             if not actual or (actual.size is None) != (line.size is None):
                 raise missing()
+            # The frame that went back is no longer this customer's.
+            db.execute(
+                update(FrameSerial)
+                .where(FrameSerial.unit_id == unit.id, FrameSerial.holds)
+                .values(holds=False)
+            )
             facts.update(
                 revision=actual.revision,
                 lot=data.substitute_lot,

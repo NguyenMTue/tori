@@ -37,6 +37,7 @@ from tori.models import (
     OrderHistory,
     OrderLine,
     OrderUnit,
+    Payment,
     Product,
     ProductFinish,
     ReturnClaim,
@@ -175,7 +176,21 @@ def test_order_keeps_the_terms_it_was_placed_with(
     assert terms["Frame and rigid fork"]["term"] == "lifetime"
     assert terms["Frame and rigid fork"]["ends_on"] is None
     parts = "Trek and Bontrager parts, paint and decals"
-    assert terms[parts]["ends_on"] == "2028-12-20"
+    # Trek counts from the purchase: a card is paid when the order is placed.
+    with Session(database_engine()) as db:
+        placed = datetime.fromisoformat(
+            db.get_one(Order, order_id).snapshot["reserved_at"]
+        )
+    assert terms[parts]["ends_on"] == str(ends_on(placed, 24))
+    with Session(database_engine()) as db, db.begin():
+        payment = db.get_one(Payment, order_id)
+        payment.provider_session_id = payment.provider_intent_id = None
+        payment.method, payment.state = "cash_delivery", "cash_received"
+    # Cash is paid when the bike arrives.
+    cash = {UUID(unit["unit_id"]): unit for unit in client.get(path).json()}[first.id]
+    assert {term["part"]["en"]: term for term in cash["terms"]}[parts][
+        "ends_on"
+    ] == "2028-12-20"
     assert units[second.id]["received_at"] is None
     assert all(term["ends_on"] is None for term in units[second.id]["terms"])
 
@@ -211,6 +226,8 @@ def test_no_end_date_when_the_page_does_not_cover_vietnam(
     )
     assert unit["received_at"] and unit["terms"][0]["term"] == 72
     assert [term["ends_on"] for term in unit["terms"]] == [None, None]
+    # Fizik's page lists the countries it ships to, and Vietnam is not one of them.
+    assert {row.vietnam for row in records() if row.brand == "Fizik"} == {False}
 
 
 def customer(order_id: UUID | None = None) -> TestClient:
@@ -820,9 +837,14 @@ def test_a_substitute_bike_brings_its_own_brand_and_terms(shop: Shop) -> None:
         assert result.status_code == 201, result.text
         return int(result.json()["id"])
 
-    # Another size of the same bike keeps what the order saved.
+    # Another size of the same bike keeps what the order saved, but not the frame.
     event = substitute(other_size, 0)
-    assert warranty(buyer, order_id) == [before]
+    assert warranty(buyer, order_id) == [{**before, "serial": None}]
+    assert serial not in buyer.get(f"/api/orders/{order_id}/handover").text
+    # The frame that went back is free for whoever buys it next.
+    other = bought(shop)
+    (resold,) = order_units(other)
+    assert put_serial(admin, resold, other, serial=serial)[0] == 200
     substitute(other_brand, event)
     (after,) = warranty(buyer, order_id)
     assert {term["part"]["en"]: term["term"] for term in after["terms"]}[
@@ -831,10 +853,9 @@ def test_a_substitute_bike_brings_its_own_brand_and_terms(shop: Shop) -> None:
     # The order never saved these terms, so the shop gives no end date.
     assert not after["saved_with_order"]
     assert {term["ends_on"] for term in after["terms"]} == {None}
-    kept = {"serial": serial, "previous": serial}
-    assert put_serial(admin, unit, order_id, **kept) == (409, "reason_required")
-    kept["reason"] = "The substitute is a Trek"
-    assert put_serial(admin, unit, order_id, **kept)[0] == 200
+    trek_serial = uuid4().hex[:12].upper()
+    assert put_serial(admin, unit, order_id, serial=trek_serial)[0] == 200
+    assert warranty(buyer, order_id)[0]["serial"] == trek_serial
     with Session(database_engine()) as db:
         rows = db.execute(
             select(FrameSerial.brand, FrameSerial.holds)

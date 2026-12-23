@@ -32,6 +32,8 @@ class Term(BaseModel):
     part: Both
     # Months, without any extension the owner has to register for.
     term: Annotated[int, Field(gt=0)] | Literal["lifetime"]
+    # Whether the brand's page counts from the purchase or from the hand-over.
+    starts: Literal["handover", "purchase"] = "handover"
     condition: Both
     # False when the page limits itself to another region or defers to a page we could not read.
     vietnam: bool

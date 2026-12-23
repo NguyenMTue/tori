@@ -211,6 +211,7 @@
       "en": "Frame and rigid fork"
     },
     "term": "lifetime",
+    "starts": "purchase",
     "condition": {
       "vi": "Dành cho chủ đầu tiên còn giữ chứng từ mua hàng. Không gồm hao mòn, tai nạn hoặc xe đã bị sửa đổi.",
       "en": "For the first owner, with proof of purchase. Wear, accidents and modified bikes are excluded."
@@ -229,6 +230,7 @@
       "en": "Trek and Bontrager parts, paint and decals"
     },
     "term": 24,
+    "starts": "purchase",
     "condition": {
       "vi": "Tính từ ngày mua, cần chứng từ mua hàng. Phụ tùng của hãng khác theo bảo hành của hãng đó.",
       "en": "From the purchase date, with proof of purchase. Parts from other makers follow their own maker's warranty."
@@ -247,6 +249,7 @@
       "en": "Whole product"
     },
     "term": 24,
+    "starts": "purchase",
     "condition": {
       "vi": "Tính từ ngày mua, cần chứng từ mua hàng. Không gồm hao mòn, lắp sai hoặc tai nạn.",
       "en": "From the purchase date, with proof of purchase. Wear, wrong assembly and accidents are excluded."
@@ -265,6 +268,7 @@
       "en": "Specialized frame and rigid fork"
     },
     "term": 24,
+    "starts": "purchase",
     "condition": {
       "vi": "Trọn đời cho chủ đầu tiên nếu đăng ký xe với Specialized trong 90 ngày sau khi mua. Không gồm phuộc nhún, va chạm và ăn mòn.",
       "en": "Lifetime for the first owner if the bike is registered with Specialized within 90 days of purchase. Suspension forks, crashes and corrosion are excluded."
@@ -283,6 +287,7 @@
       "en": "Specialized components and frame paint"
     },
     "term": 24,
+    "starts": "purchase",
     "condition": {
       "vi": "Tính từ ngày mua lẻ đầu tiên, cần chứng từ mua hàng. Phụ tùng của hãng khác theo bảo hành của hãng đó.",
       "en": "From the first retail purchase, with proof of purchase. Parts from other makers follow their own maker's warranty."
@@ -429,10 +434,10 @@
     },
     "term": 24,
     "condition": {
-      "vi": "Tính từ ngày giao hàng, cần chứng từ mua hàng. Không gồm hao mòn, tai nạn, dùng cho thuê hoặc thương mại và lỗi thẩm mỹ.",
-      "en": "From the delivery date, with proof of purchase. Wear, accidents, rental or commercial use and cosmetic flaws are excluded."
+      "vi": "Trang của hãng ghi bảo hành theo luật hai năm tính từ ngày giao hàng, cần chứng từ mua hàng. Danh sách nước của trang không có Việt Nam.",
+      "en": "The maker's page gives a two-year legal warranty from the delivery date, with proof of purchase. Its list of countries does not include Vietnam."
     },
-    "vietnam": true,
+    "vietnam": false,
     "source_url": "https://www.fizik.com/pages/warranty-policy",
     "read_on": "2026-12-23"
   },
@@ -464,6 +469,7 @@
       "en": "Whole product"
     },
     "term": 24,
+    "starts": "purchase",
     "condition": {
       "vi": "Áp dụng tại Nam Á và Đông Nam Á, tính từ ngày mua lẻ, cần hóa đơn. Không gồm hao mòn, tự sửa đổi và dùng cho thuê hoặc thương mại.",
       "en": "Applies in South and Southeast Asia, from the retail purchase, with the receipt. Wear, modification and rental or commercial use are excluded."
