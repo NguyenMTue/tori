@@ -60,7 +60,8 @@ _private = re.compile(
             # Phones: Vietnamese numbers never start with 00, so grouped prices are safe.
             r"(?<![\w.,])(?!\+\d{1,3}(?:[.,]\d{3})+(?!\d))(?:\+|00)[1-9]\d{0,2}(?:[ .()\-/]*\d){7,12}(?!\d)",
             r"\(\d{3}\)\s*\d{3}[ .-]\d{4}\b",
-            r"(?<!\w)(?:\(?\+?84\)?|\(?0(?=[ ._()\-/,]*[1-9]))(?:[ ._()\-/,]*\d){8,10}(?!\d)",
+            # The 0 of "Sirrus X 2.0 (24.439.032 ₫)" starts no phone number.
+            r"(?<!\w)(?<!\d[.,])(?:\(?\+?84\)?|\(?0(?=[ ._()\-/,]*[1-9]))(?:[ ._()\-/,]*\d){8,10}(?!\d)",
             (
                 r"\b(?:(?:không|một|hai|ba|bốn|tư|năm|sáu|bảy|tám|chín)[\s,.-]+){7,}"
                 r"(?:không|một|hai|ba|bốn|tư|năm|sáu|bảy|tám|chín)\b"
@@ -130,7 +131,10 @@ _plain = re.compile(
     rf"(?<![\w.,-])(\d{{3,8}}000)\b(?!\s*(?:km|m|mah|wh|w|lumens?|lux|g|gram|vòng|bước)\b){_currency}",
     re.IGNORECASE,
 )
-_metres = re.compile(r"(?<![\w.,])([12])m\s?(\d{1,2})(?!\w|[.,]\d)", re.IGNORECASE)
+# "1m73", "1.73m" and "1,7 m".
+_metres = re.compile(
+    r"(?<![\w.,])([12])(?:m\s?(\d{1,2})|[.,](\d{1,2})\s?m)(?!\w|[.,]\d)", re.IGNORECASE
+)
 
 
 def _vnd(amount: float) -> str:
@@ -167,5 +171,5 @@ def model_text(message: str) -> str:
     )
     message = clear_amounts(_private.sub("[private]", message))
     return _metres.sub(
-        lambda found: f"{int(found[1]) * 100 + int(found[2].ljust(2, '0'))} cm", message
+        lambda found: f"{found[1]}{(found[2] or found[3]).ljust(2, '0')} cm", message
     ).strip()
