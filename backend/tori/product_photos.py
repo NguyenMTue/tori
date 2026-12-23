@@ -225,6 +225,15 @@ def gallery(slug: str, db: Database, user: Operator) -> list[PhotoView]:
     ]
 
 
+async def read_body(request: Request) -> bytes:
+    content = bytearray()
+    async for chunk in request.stream():
+        if len(content) + len(chunk) > max_bytes:
+            raise HTTPException(413, "Photo exceeds 8 MiB")
+        content.extend(chunk)
+    return bytes(content)
+
+
 @router.post("/admin/products/{slug}/photos", status_code=201, dependencies=write)
 async def upload(
     slug: str,
@@ -234,13 +243,9 @@ async def upload(
     alt_vi: Annotated[Alt, Query()],
     alt_en: Annotated[Alt, Query()],
 ) -> PhotoView:
-    content = bytearray()
-    async for chunk in request.stream():
-        if len(content) + len(chunk) > max_bytes:
-            raise HTTPException(413, "Photo exceeds 8 MiB")
-        content.extend(chunk)
+    content = await read_body(request)
     alt = PhotoAlt(alt_vi=alt_vi, alt_en=alt_en)
-    return await run_in_threadpool(store_photo, db, user.id, slug, alt, bytes(content))
+    return await run_in_threadpool(store_photo, db, user.id, slug, alt, content)
 
 
 @router.put("/admin/products/{slug}/photos/order", dependencies=write)
