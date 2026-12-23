@@ -155,9 +155,10 @@ test("a staff save confirms on screen, and a failed one explains itself beside t
   expect(scrolled).toBeGreaterThan(0);
   await save.click();
   const toasts = page.getByRole("region", { name: "Thông báo" });
-  await expect(toasts).toHaveAttribute("aria-live", "polite");
+  // Astryx speaks a toast from a polite live region of its own; the card on screen is not live.
+  await expect(page.getByRole("status").filter({ hasText: "Đã lưu." })).toHaveAttribute("aria-live", "polite");
   await expect(toasts.getByText("Đã lưu.")).toBeInViewport();
-  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(page.getByRole("main").getByRole("alert")).toHaveCount(0);
   expect(await page.evaluate(() => scrollY)).toBeGreaterThan(scrolled - 200);
   await toasts.getByLabel("Đóng thông báo").click();
   await expect(toasts.getByText("Đã lưu.")).toHaveCount(0);

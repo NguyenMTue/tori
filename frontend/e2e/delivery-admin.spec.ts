@@ -79,7 +79,7 @@ test("shipping fees: create, move a boundary, reject overlap and delete", async 
   await edit.press("Enter");
   await page.getByLabel(text("Maximum weight (g)", "Khối lượng tối đa (g)")).fill("10000");
   await page.getByRole("button", { name: text("Save fee", "Lưu phí") }).press("Enter");
-  await expect(page.getByRole("alert")).toContainText(text("boundary overlaps", "Ngưỡng bị trùng"));
+  await expect(page.getByRole("main").getByRole("alert")).toContainText(text("boundary overlaps", "Ngưỡng bị trùng"));
   await edit.press("Enter");
   await page.getByLabel(text("Maximum weight (g)", "Khối lượng tối đa (g)")).fill("6000");
   await page.getByRole("button", { name: text("Save fee", "Lưu phí") }).press("Enter");
