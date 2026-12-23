@@ -37,7 +37,8 @@ export function TripDesk({ locale, path, shipmentId, busy, act }: {
       event.preventDefault();
       steer("fail", { reason: new FormData(event.currentTarget).get("reason") });
     }}>
-      <label>{vi ? "Lý do giao hụt" : "Reason for the failed attempt"}<Input name="reason" required maxLength={500} pattern=".*\S.*" /></label>
+      <div className="grid gap-1"><label>{vi ? "Lý do giao hụt" : "Reason for the failed attempt"}<Input name="reason" required maxLength={500} pattern=".*\S.*" aria-describedby={`trip-reason-${shipmentId}`} /></label>
+      <small id={`trip-reason-${shipmentId}`}>{vi ? "Khách sẽ thấy lý do này." : "The customer sees this reason."}</small></div>
       <Button type="submit" variant="outline" disabled={wait}>{vi ? "Ghi nhận giao hụt" : "Record failed attempt"}</Button>
     </form>}
     {(!trip || trip.state === "failed") && <form className="staff-actions" onSubmit={(event) => {

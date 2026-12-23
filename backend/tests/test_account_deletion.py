@@ -23,7 +23,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 from test_account_data import Person, Shop, customer_life, visitor, warranty_life
 from test_account_security import mails
-from test_cash import sign_in
+from test_cash import cash_headers, sign_in
 from test_checkout import audit_mark, pay_request, pickup_slot
 from test_social_signup import FakeProvider
 
@@ -40,6 +40,7 @@ from tori.models import (
     Assessment,
     Booking,
     CartLine,
+    DeliveryTrip,
     FrameSerial,
     Identity,
     Order,
@@ -243,6 +244,71 @@ def test_warranty_words_go_and_the_claim_and_frame_stay(shop: Shop) -> None:
     )
     assert frame(serial) == frame(kept) == ("Tori", True)
     assert warranty_rows(other) == theirs
+
+
+@accessory
+def test_a_simulated_delivery_is_exported_and_then_loses_its_words(
+    shop: Shop,
+) -> None:
+    person = customer_life(shop)
+    order = test_account_data.place(person.client, shop, person.mark, "cash_delivery")
+    detail = person.client.get(f"/api/orders/{order}").json()
+    shipment_id = detail["shipments"][0]["id"]
+    shipment = f"/api/admin/orders/{order}/shipments/{shipment_id}"
+    for body in (
+        {"action": "start", "pace": "demo"},
+        {"action": "fail", "revision": 1, "reason": f"Nobody home, call {person.mark}"},
+        {"action": "start", "pace": "demo"},
+    ):
+        steered = shop.staff.post(f"{shipment}/trip", json=body)
+        assert steered.status_code == 200, steered.text
+    paid = shop.staff.post(
+        f"{shipment}/cash",
+        headers=cash_headers("collect"),
+        json={"action": "collect", "amount_minor": detail["total_minor"]},
+    )
+    assert paid.status_code == 200, paid.text
+    with Session(database_engine()) as db, db.begin():
+        # The ward stands for the address; this test's address has no road on file.
+        db.execute(
+            update(DeliveryTrip)
+            .where(DeliveryTrip.shipment_id == shipment_id)
+            .values(place="Phường Cầu Giấy")
+        )
+
+    exported = person.client.post("/api/me/export").json()
+    [row] = [row for row in exported["orders"] if row["id"] == str(order)]
+    [sent] = row["shipments"]
+    assert [trip["attempt"] for trip in sent["trips"]] == [1, 2]
+    missed, delivered = sent["trips"]
+    assert missed["state"] == "failed" and missed["failed_at"] is not None
+    assert missed["failed_reason"] == f"Nobody home, call {person.mark}"
+    assert [step["step"] for step in missed["steps"]] == [
+        "left",
+        "on_way",
+        "near",
+        "arrived",
+    ]
+    assert delivered["state"] == "delivered" and delivered["failed_reason"] is None
+    assert {"delivery_trips", "order_history"} <= traces(person.mark)
+
+    requested(person.client)
+    assert confirm(shop.admin, person) == (204, None)
+    assert traces(person.mark) == set()
+    with Session(database_engine()) as db:
+        trips = db.execute(
+            select(DeliveryTrip.place, DeliveryTrip.failed_reason)
+            .where(DeliveryTrip.shipment_id == shipment_id)
+            .order_by(DeliveryTrip.attempt)
+        ).all()
+        assert [tuple(trip) for trip in trips] == [(None, "[deleted]"), (None, None)]
+        [miss] = db.scalars(
+            select(OrderHistory.details).where(
+                OrderHistory.order_id == order,
+                OrderHistory.operation.startswith("cash:absent:"),
+            )
+        )
+        assert miss == {"store_id": shop.stores[0], "reason": "[deleted]"}
 
 
 @accessory

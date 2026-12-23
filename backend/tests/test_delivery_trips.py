@@ -19,6 +19,7 @@ from test_cash import (
 from test_checkout import headers, origin, pay_request, set_price, staff_login
 
 from tori.auth import token_hash
+from tori.cash import cash_delivery
 from tori.db import database_engine
 from tori.main import app
 from tori.models import (
@@ -289,6 +290,25 @@ def test_staff_pause_speed_up_and_skip_a_trip(
             )
     shipment = buyer.get(f"/api/orders/{order_id}").json()["shipments"][0]
     assert shipment["status"] == "shipped"
+    # Each change staff made is on the record, the refused ones are not.
+    with Session(database_engine()) as db:
+        logged = db.execute(
+            select(AdminAuditEvent.store_id, AdminAuditEvent.details)
+            .where(
+                AdminAuditEvent.subject_id == shipment["id"],
+                AdminAuditEvent.action == "shipment.trip",
+            )
+            .order_by(AdminAuditEvent.id)
+        ).all()
+    assert {row.store_id for row in logged} == {store}
+    assert [row.details for row in logged] == [
+        {"action": "start", "pace": "demo"},
+        {"action": "pause"},
+        {"action": "resume"},
+        {"action": "speed", "speed": 10},
+        {"action": "next"},
+        {"action": "next"},
+    ]
 
 
 @pytest.mark.parametrize("checkout_data", ["accessory"], indirect=True)
@@ -320,7 +340,12 @@ def test_a_failed_attempt_keeps_its_reason_and_the_next_start_is_a_new_attempt(
                 AdminAuditEvent.subject_id == path.rsplit("/", 1)[1]
             )
         ).all()
-    assert sorted(logged) == ["shipment.dispatch", "shipment.miss"]
+    assert sorted(logged) == [
+        "shipment.dispatch",
+        "shipment.miss",
+        "shipment.trip",
+        "shipment.trip",
+    ]
 
 
 @pytest.mark.parametrize("checkout_data", ["accessory"], indirect=True)
@@ -351,6 +376,54 @@ def test_a_failed_attempt_with_cash_counts_as_a_missed_visit(
             "cash_due"
         )
         back = steer(staff, path, action="fail", revision=1, reason="Vắng lần hai")
-        assert back["state"] == "returning"
+        assert back["state"] == "returning" and back["failed_reason"] == "Vắng lần hai"
         assert len(history(order_id, "cash:absent:")) == 2
         steer(staff, path, 409, action="start", pace="demo")
+
+
+@pytest.mark.parametrize("checkout_data", ["accessory"], indirect=True)
+@pytest.mark.parametrize("meanwhile", ["delivered", "resumed"])
+def test_a_failure_lands_only_on_the_ride_staff_saw(
+    checkout_data: tuple[TestClient, str, list[int]],
+    monkeypatch: pytest.MonkeyPatch,
+    meanwhile: str,
+) -> None:
+    """Between counting the missed visit and marking the ride, another screen acts."""
+    buyer, sku, stores = checkout_data
+    monkeypatch.setenv("TORI_CASH_ENABLED", "1")
+    sign_in(buyer)
+    set_price(sku, 200_000)
+    delivery_zone(sku, stores[0])
+    _, path, _ = delivery_order(buyer, sku)
+    shipment_id = UUID(path.rsplit("/", 1)[1])
+
+    def count_then_act(*args: Any) -> Any:
+        result = cash_delivery(*args)
+        with Session(database_engine()) as db, db.begin():
+            if meanwhile == "delivered":
+                shipment = db.get_one(Shipment, shipment_id)
+                shipment.status = "delivered"
+                shipment.delivered_at = database_time(db)
+            else:
+                db.execute(
+                    update(DeliveryTrip)
+                    .where(DeliveryTrip.shipment_id == shipment_id)
+                    .values(revision=DeliveryTrip.revision + 1)
+                )
+        return result
+
+    monkeypatch.setattr("tori.delivery_trips.cash_delivery", count_then_act)
+    with client("staff") as staff:
+        staff_login(staff, stores[0])
+        steer(staff, path, action="start", pace="demo")
+        steer(staff, path, action="fail", revision=1, reason="Vắng")
+    with Session(database_engine()) as db:
+        trip = db.scalars(
+            select(DeliveryTrip).where(DeliveryTrip.shipment_id == shipment_id)
+        ).one()
+        assert (trip.failed_at, trip.failed_reason, trip.paused) == (None, None, False)
+        missed = select(AdminAuditEvent).where(
+            AdminAuditEvent.subject_id == str(shipment_id),
+            AdminAuditEvent.action == "shipment.miss",
+        )
+        assert db.scalars(missed).all() == []

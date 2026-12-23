@@ -1,4 +1,4 @@
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID
 
 from sqlalchemy.orm import Session
@@ -47,6 +47,7 @@ AuditAction = Literal[
     "shipment.deliver",
     "shipment.dispatch",
     "shipment.miss",
+    "shipment.trip",
     "support.claim",
     "support.close",
     "support.hours",
@@ -64,6 +65,7 @@ def audit_change(
     *,
     subject_id: UUID | int | str | None = None,
     store_id: int | None = None,
+    details: dict[str, Any] | None = None,
 ) -> None:
     db.add(
         AdminAuditEvent(
@@ -71,5 +73,6 @@ def audit_change(
             action=action,
             subject_id=str(subject_id) if subject_id is not None else None,
             store_id=store_id,
+            details=details,
         )
     )

@@ -164,7 +164,9 @@ test("staff send a real order on its way and the buyer follows it", async ({ pag
     await expect(card(desk).getByRole("heading")).toHaveText("Đã tới nơi", { timeout: 20_000 });
     await expect(controls).toHaveCount(0);
     // Nobody was home: the reason reaches the buyer, and a new start is attempt 2.
-    await desk.getByRole("textbox", { name: "Lý do giao hụt" }).fill("Không có người nhận");
+    const reason = desk.getByRole("textbox", { name: "Lý do giao hụt" });
+    await expect(reason).toHaveAccessibleDescription("Khách sẽ thấy lý do này.");
+    await reason.fill("Không có người nhận");
     await desk.getByRole("button", { name: "Ghi nhận giao hụt" }).click();
     await expect(card(page).getByRole("heading")).toHaveText("Lần giao này chưa thành công", { timeout: 15_000 });
     await expect(card(page)).toContainText("Không có người nhận");

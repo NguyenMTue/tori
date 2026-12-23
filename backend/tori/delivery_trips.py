@@ -402,6 +402,19 @@ TripAction = Annotated[
 ]
 
 
+def audit_trip(
+    db: Database, actor_id: UUID, shipment: Shipment, details: dict[str, str | int]
+) -> None:
+    audit_change(
+        db,
+        actor_id,
+        "shipment.trip",
+        subject_id=shipment.id,
+        store_id=shipment.store_id,
+        details=details,
+    )
+
+
 def running(db: Database, shipment: Shipment, revision: int) -> DeliveryTrip:
     """The trip on the road, if it still is the one the staff screen showed."""
     trip = last_trip(db, shipment.id)
@@ -437,13 +450,15 @@ def steer(
         settle(trip, now)
         if trip.arrived_at is not None:
             raise conflict("trip_arrived", revision=trip.revision)
+        details: dict[str, str | int] = {"action": data.action}
         if isinstance(data, TripSpeed):
-            trip.speed = data.speed
+            trip.speed = details["speed"] = data.speed
         elif data.action == "next":
             skip(trip, now)
         else:
             trip.paused = data.action == "pause"
         trip.revision += 1
+        audit_trip(db, actor.id, shipment, details)
         db.flush()
         return delivery_view(db, order, shipment, now)
 
@@ -482,7 +497,15 @@ def fail(
         shipment = locked_shipment(db, order_id, shipment_id, actor)
         trip = db.get_one(DeliveryTrip, trip.id, populate_existing=True)
         now = database_time(db)
-        if trip.failed_at is None:
+        # Another screen may have delivered or steered it meanwhile. A cash order may
+        # be on its way back because of the miss just counted.
+        if (
+            trip.failed_at is None
+            and trip.revision == data.revision
+            and (
+                shipment.status == "shipped" or count and shipment.status == "returning"
+            )
+        ):
             settle(trip, now)
             trip.paused = True
             trip.failed_at = now
@@ -550,5 +573,6 @@ def start(
                 moved_at=now,
             )
         )
+        audit_trip(db, actor.id, shipment, {"action": "start", "pace": pace})
         db.flush()
         return delivery_view(db, order, shipment, now)

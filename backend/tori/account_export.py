@@ -13,11 +13,13 @@ from sqlalchemy.dialects.postgresql import array
 from tori.account_security import limit_account, mutation
 from tori.checkout import QuoteView
 from tori.db import Database
+from tori.delivery_trips import trip_view
 from tori.models import (
     Appointment,
     Assessment,
     Booking,
     Checkout,
+    DeliveryTrip,
     FrameSerial,
     Identity,
     Order,
@@ -97,6 +99,7 @@ def order_records(db: Database, user: User) -> list[Record]:
         db,
         select(
             Shipment.order_id,
+            Shipment.id,
             Shipment.status,
             Shipment.tracking,
             Shipment.promised_on,
@@ -106,6 +109,29 @@ def order_records(db: Database, user: User) -> list[Record]:
         .where(Shipment.order_id.in_(owned))
         .order_by(Shipment.id),
     )
+    # What the tracker showed for each ride; a missed one stays missed.
+    trips = defaultdict(list)
+    now = database_time(db)
+    for trip, shipment, store in db.execute(
+        select(DeliveryTrip, Shipment, Store.code)
+        .join(Shipment, Shipment.id == DeliveryTrip.shipment_id)
+        .join(Store, Store.id == Shipment.store_id)
+        .where(Shipment.order_id.in_(owned))
+        .order_by(DeliveryTrip.attempt)
+    ):
+        view = trip_view(trip, shipment, store, now)
+        trips[shipment.id].append(
+            {
+                "attempt": view.attempt,
+                "state": "failed" if view.failed_at else view.state,
+                "steps": [step.model_dump() for step in view.steps],
+                "failed_at": view.failed_at,
+                "failed_reason": view.failed_reason,
+            }
+        )
+    for rows in shipments.values():
+        for row in rows:
+            row["trips"] = trips[row.pop("id")]
     pickups = by_order(
         db,
         select(
