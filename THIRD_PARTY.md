@@ -68,6 +68,19 @@ MIT License, Copyright (c) 2021 Thang Le Quoc. The permission notice above appli
 - Lenis 1.3.32, https://github.com/darkroomengineering/lenis. MIT license, text in
   `frontend/public/licenses/lenis.txt`.
 
+## 3D models
+
+The files in `frontend/public/models` were made for this project after the makers' product photos.
+The products, names and marks on them belong to the brands. Sides that no photo shows are plain or estimated.
+
+- Modelled in Blender for this project: `specialized-sirrus-x-2-0`, `giant-recon-hl-900`, `giant-illuminator-light-combo`.
+- Built from the outline and surface of the maker's photo: `liv-zorya-long-finger-gloves`, `giant-podium-gel-gloves`.
+- Shape started from an image-to-3D model, then rebuilt and textured from the maker's photo:
+  `giant-path-mips`, `sahoo-le-saddle-bag`, `giant-transfer-long-sleeve-jersey`. Tools used, none of them shipped here:
+  TRELLIS.2, https://github.com/microsoft/TRELLIS.2 (MIT); nvdiffrast 0.4.0, https://github.com/NVlabs/nvdiffrast
+  (NVIDIA Source Code License: non-commercial, research or evaluation only); DINOv3 weights,
+  https://github.com/facebookresearch/dinov3 (DINOv3 License). These three models are for coursework, not for a real shop.
+
 ## Icons and share picture
 
 `favicon.ico`, `apple-touch-icon.png` and `icon-*.png` in `frontend/public` are renders of
