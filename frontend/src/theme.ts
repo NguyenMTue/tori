@@ -3,6 +3,15 @@ import { defineTheme } from "@astryxdesign/core/theme";
 const idle = ':is([aria-disabled="true"]):not([aria-busy="true"])';
 const pressed = ':is([aria-pressed="true"])';
 const disabled = { opacity: "1", color: "var(--muted)", backgroundColor: "var(--panel)", borderColor: "var(--border)" };
+const chosen = { color: "var(--on-chosen)", backgroundColor: "var(--chosen)", borderColor: "var(--chosen)" };
+const plain = {
+  color: "var(--text)",
+  backgroundColor: "var(--panel)",
+  borderColor: "var(--border)",
+  ":hover": { boxShadow: "inset 0 0 0 1px currentColor" },
+  [pressed]: chosen,
+  [idle]: disabled,
+};
 const field = {
   height: "auto",
   minHeight: "3.25rem",
@@ -82,23 +91,18 @@ export const theme = {
           borderWidth: "1.5px",
           borderStyle: "solid",
         },
-        "variant:primary": {
+        "variant:default": {
           minHeight: "3.25rem",
           padding: ".7rem 1.6rem",
           color: "var(--primary-foreground)",
           backgroundColor: "var(--primary)",
           borderColor: "var(--primary)",
           ":hover": { boxShadow: "inset 0 0 0 1px currentColor" },
+          [pressed]: chosen,
           [idle]: disabled,
         },
-        "variant:secondary": {
-          color: "var(--text)",
-          backgroundColor: "var(--panel)",
-          borderColor: "var(--border)",
-          ":hover": { boxShadow: "inset 0 0 0 1px currentColor" },
-          [pressed]: { color: "var(--on-chosen)", backgroundColor: "var(--chosen)", borderColor: "var(--chosen)" },
-          [idle]: disabled,
-        },
+        "variant:outline": plain,
+        "variant:link": plain,
       },
       "text-input": { base: field },
       selector: { base: field },

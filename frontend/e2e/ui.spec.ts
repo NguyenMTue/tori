@@ -42,6 +42,20 @@ test("a disabled or loading button sends nothing and says why", async ({ page })
   await expect(page.getByRole("form", { name: "open" }).getByRole("status")).toHaveCount(0);
 });
 
+test("the main action and the plain button wear Tori's colours", async ({ page }) => {
+  const worn = (name: string) => page.getByRole("button", { name, exact: true }).evaluate((button) => {
+    const probe = document.body.appendChild(document.createElement("i"));
+    const colour = (token: string) => { probe.style.color = `var(${token})`; return getComputedStyle(probe).color; };
+    const look = { main: getComputedStyle(button).backgroundColor === colour("--primary"), plain: getComputedStyle(button).backgroundColor === colour("--panel") };
+    probe.remove();
+    return look;
+  });
+  expect(await worn("Gửi")).toEqual({ main: true, plain: false });
+  expect(await worn("Cất bài")).toEqual({ main: false, plain: true });
+  // Only the main action is this tall.
+  expect((await page.getByRole("button", { name: "Gửi", exact: true }).boundingBox())!.height).toBeGreaterThanOrEqual(52);
+});
+
 test("a field shows and announces its error, and a group sends each box", async ({ page }) => {
   const form = page.getByRole("form", { name: "open" });
   for (const [field, error] of [
@@ -80,4 +94,48 @@ test("dialog, tabs and toast work by keyboard and have names", async ({ page }) 
 
   await page.getByRole("button", { name: "Lưu" }).click();
   await expect(page.getByText("Đã lưu").first()).toBeVisible();
+});
+
+test("a question starts on the harmless answer and says what will happen", async ({ page }) => {
+  const trigger = page.getByRole("button", { name: "Cất bài" });
+  await trigger.press("Enter");
+  const question = page.getByRole("alertdialog", { name: "Cất bài viết?" });
+  await expect(question).toHaveAccessibleDescription("Không thể sửa lại.");
+  await expect(question.getByRole("button", { name: "Hủy" })).toBeFocused();
+  // A press beside the question is no answer.
+  await page.mouse.click(5, 5);
+  await expect(question).toBeVisible();
+  await question.getByRole("button", { name: "Hủy" }).press("Enter");
+  await expect(question).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+});
+
+test("a group of toggles holds the pressed one", async ({ page }) => {
+  const group = page.getByRole("group", { name: "Góc nhìn" });
+  await expect(group.getByRole("button", { name: "Trước" })).toHaveAttribute("aria-pressed", "true");
+  await group.getByRole("button", { name: "Trước" }).press("ArrowRight");
+  await expect(group.getByRole("button", { name: "Ngang" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(group.getByRole("button", { pressed: true })).toHaveText("Ngang");
+  // A pressed main button looks chosen too, not like the next step.
+  const colour = (name: string) => page.getByRole("button", { name, exact: true }).evaluate((button) => getComputedStyle(button).backgroundColor);
+  await expect.poll(async () => await colour("Đang xem") === await colour("Ngang")).toBe(true);
+});
+
+test("the phone menu is a menu on the keyboard too", async ({ page, isMobile }) => {
+  test.skip(!isMobile, "The menu button is only there on a phone");
+  const trigger = page.getByRole("button", { name: "Mở menu" });
+  await trigger.press("Enter");
+  const menu = page.getByRole("menu", { name: "Mở menu" });
+  await expect(menu.getByRole("menuitem").first()).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(menu.getByRole("menuitem").nth(1)).toBeFocused();
+  await page.keyboard.press("End");
+  await expect(menu.getByRole("menuitem").last()).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
+  await expect(trigger).toBeFocused();
+  await trigger.press("Enter");
+  await page.keyboard.press("Enter");
+  await expect(menu).toBeHidden();
 });

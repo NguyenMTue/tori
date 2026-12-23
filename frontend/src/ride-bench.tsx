@@ -1,5 +1,3 @@
-import { Button } from "@base-ui/react/button";
-import { Dialog } from "@base-ui/react/dialog";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { formatPrice } from "./api";
@@ -7,6 +5,8 @@ import type { Locale } from "./api";
 import { demoBench as offer } from "./bench-data";
 import type { BenchItem, FitState, Mount } from "./bench-data";
 import type { BenchScene } from "./bench-scene";
+import { Button } from "./components/ui/button";
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogTitle, DialogTrigger } from "./components/ui/dialog";
 
 const points = [
   { mount: "bell", vi: "Ghi đông", en: "Handlebar" },
@@ -182,18 +182,18 @@ export function RideBench({ locale }: { locale: Locale }) {
               return <div className="bench-point" data-mount={point.mount} key={point.mount}>
                 {mounted.has(point.mount) && <img className="bench-still-part" alt="" src={"/bench/" + point.mount + "-detail.webp"} />}
                 <span className="bench-leader" aria-hidden="true" />
-                <Button type="button" aria-pressed={mounted.has(point.mount)} data-current={selected.id === item.id}
-                  onClick={() => choose(item)}><span aria-hidden="true">{mounted.has(point.mount) ? "−" : "+"}</span>{point[locale]}</Button>
+                <button type="button" aria-pressed={mounted.has(point.mount)} data-current={selected.id === item.id}
+                  onClick={() => choose(item)}><span aria-hidden="true">{mounted.has(point.mount) ? "−" : "+"}</span>{point[locale]}</button>
               </div>;
             })}
           </div>
           <div className="bench-stage-note">
             <span>{offer.demo && (vi ? "Dữ liệu minh họa" : "Demo data")}</span>
             <div>
-              {sceneStatus === "still" && <Button onClick={() => { requested.current = true; setOpening(true); }}>{vi ? "Mở 3D" : "Open 3D"}</Button>}
+              {sceneStatus === "still" && <button type="button" onClick={() => { requested.current = true; setOpening(true); }}>{vi ? "Mở 3D" : "Open 3D"}</button>}
               {sceneStatus === "loading" && <small role="status">{vi ? "Đang mở 3D…" : "Loading 3D…"}</small>}
               {sceneStatus === "error" && <small role="status">{vi ? "3D không khả dụng." : "3D is unavailable."}</small>}
-              {sceneStatus === "live" && <Button ref={rotateButton} onClick={() => scene.current?.rotate()} aria-label={vi ? "Xoay xe 30°" : "Rotate bike 30°"}>↻</Button>}
+              {sceneStatus === "live" && <button type="button" ref={rotateButton} onClick={() => scene.current?.rotate()} aria-label={vi ? "Xoay xe 30°" : "Rotate bike 30°"}>↻</button>}
             </div>
           </div>
         </div>
@@ -203,12 +203,12 @@ export function RideBench({ locale }: { locale: Locale }) {
         <div className="bench-items">
           {offer.items.map((item) => {
             const on = item.fit.state === "fits" && mounted.has(item.mount);
-            return <Button key={item.id} aria-pressed={item.fit.state === "fits" ? on : undefined}
+            return <button type="button" key={item.id} aria-pressed={item.fit.state === "fits" ? on : undefined}
               data-current={selected.id === item.id} onClick={() => choose(item)} aria-label={item.name[locale]}>
               <img src={"/bench/" + item.mount + "-detail.webp"} alt="" width="44" height="38" />
               <span><strong>{item.name[locale]}</strong><small>{price(item.price)}</small></span>
               <span aria-hidden="true">{item.fit.state !== "fits" ? "›" : on ? "−" : "+"}</span>
-            </Button>;
+            </button>;
           })}
         </div>
         <div className="bench-summary">
@@ -218,19 +218,16 @@ export function RideBench({ locale }: { locale: Locale }) {
           </div>
           <div className="bench-purchase">
             <div><small>{vi ? "Tổng bộ xe" : "Build total"}</small><strong data-testid="bench-total">{price(total)}</strong></div>
-            <Dialog.Root>
-              <Dialog.Trigger className="inverse">{vi ? "Vào giỏ" : "Go to bag"} <span aria-hidden="true">↗</span></Dialog.Trigger>
-              <Dialog.Portal>
-                <Dialog.Backdrop className="bench-backdrop" />
-                <Dialog.Popup className="bench-bag">
-                  <Dialog.Title>{vi ? "Giỏ đồ minh họa" : "Demo bag"}</Dialog.Title>
-                  <Dialog.Description>{vi ? "Bộ xe này dùng phụ kiện minh họa." : "This build uses sample accessories."}</Dialog.Description>
-                  <ul><li>Tori City</li>{installed.map((item) => <li key={item.id}>{item.name[locale]}</li>)}</ul>
-                  <p><strong>{price(total)}</strong></p>
-                  <Dialog.Close>{vi ? "Đóng" : "Close"}</Dialog.Close>
-                </Dialog.Popup>
-              </Dialog.Portal>
-            </Dialog.Root>
+            <Dialog>
+              <DialogTrigger render={<Button />}>{vi ? "Vào giỏ" : "Go to bag"} <span aria-hidden="true">↗</span></DialogTrigger>
+              <DialogContent>
+                <DialogTitle>{vi ? "Giỏ đồ minh họa" : "Demo bag"}</DialogTitle>
+                <DialogDescription>{vi ? "Bộ xe này dùng phụ kiện minh họa." : "This build uses sample accessories."}</DialogDescription>
+                <ul><li>Tori City</li>{installed.map((item) => <li key={item.id}>{item.name[locale]}</li>)}</ul>
+                <p><strong>{price(total)}</strong></p>
+                <DialogFooter><DialogClose>{vi ? "Đóng" : "Close"}</DialogClose></DialogFooter>
+              </DialogContent>
+            </Dialog>
           </div>
         </div>
       </div>

@@ -40,7 +40,8 @@ function Button({ variant = "default", size = "default", render, loading, disabl
   return (
     <AstryxButton
       data-slot="button"
-      data-variant={variant}
+      // The theme chooses the look by this name.
+      data-variant={variant === "ghost" || variant === "secondary" ? "outline" : variant}
       {...props}
       {...link}
       ref={merged}

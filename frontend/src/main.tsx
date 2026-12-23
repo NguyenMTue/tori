@@ -1,4 +1,3 @@
-import { Menu } from "@base-ui/react/menu";
 import { StrictMode, useCallback, useEffect, useLayoutEffect, useState } from "react";
 import type { CSSProperties } from "react";
 import { createRoot } from "react-dom/client";
@@ -21,7 +20,7 @@ import { ChatButton } from "./bird-controls";
 import { BrandLink } from "./bird-mark";
 import { SiteFooter } from "./site-footer";
 import { lazyPage, PageBoundary } from "./lazy-page";
-import { ShopMenu, entries, gearEntries } from "./shop-menu";
+import { PhoneMenu, ShopMenu, gearEntries } from "./shop-menu";
 import { GearCatalogue, GearPage } from "./gear";
 import { CartPage, CartProvider, CartTray } from "./cart";
 import { Stores } from "./stores";
@@ -247,7 +246,6 @@ function App() {
   const { dark, setDark } = useTheme(!!admin);
   const currency = locale === "vi" ? "VND" : "USD";
   const copy = messages[locale];
-  const [menuOpen, setMenuOpen] = useState(false);
   const { pathname } = useLocation();
   const navigation = useNavigationType();
 
@@ -283,22 +281,7 @@ function App() {
           <ChatButton locale={locale} />
           <NavLink to="/account">{locale === "vi" ? "Tài khoản" : "Account"}</NavLink>
           <CartTray locale={locale} currency={currency} />
-          <div className="phone-menu">
-            <Menu.Root open={menuOpen} onOpenChange={setMenuOpen}>
-              <Menu.Trigger aria-label={locale === "vi" ? "Mở menu" : "Open menu"}>
-                <svg viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" aria-hidden="true"><path d="M3 8h18M3 16h18" /></svg>
-              </Menu.Trigger>
-              <Menu.Portal>
-                <Menu.Positioner className="phone-menu-place">
-                  <Menu.Popup className="phone-menu-popup">
-                    {entries.map(([path, name]) => <Menu.LinkItem key={path} closeOnClick render={<Link to={"/" + path} />}>{name[locale]}</Menu.LinkItem>)}
-                    {/* Keyboard and screen-reader users close the menu with Escape. */}
-                    <button type="button" tabIndex={-1} onClick={() => setMenuOpen(false)}>{locale === "vi" ? "Đóng" : "Close"}</button>
-                  </Menu.Popup>
-                </Menu.Positioner>
-              </Menu.Portal>
-            </Menu.Root>
-          </div>
+          <PhoneMenu locale={locale} />
         </div>
       </header>
       <main id="main" tabIndex={-1}>
