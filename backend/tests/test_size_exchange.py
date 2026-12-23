@@ -857,7 +857,17 @@ def test_a_swapped_bike_keeps_the_revision_it_was_handed_over_with(
     assert card["events"][0]["revision"] == 7
 
 
-@pytest.mark.parametrize("state", ["requested", "held", "exchanged", "same release"])
+@pytest.mark.parametrize(
+    "state",
+    [
+        "requested",
+        "held",
+        "exchanged",
+        "same release",
+        "check fails",
+        "old release fails",
+    ],
+)
 def test_rollback_stops_when_the_older_release_would_misread_an_exchange(
     shop: Shop, large: str, state: str, tmp_path: Path
 ) -> None:
@@ -872,7 +882,7 @@ def test_rollback_stops_when_the_older_release_would_misread_an_exchange(
         )
     order_id = bought(shop, 1)
     claim = asked(buyer, order_id, large)
-    if state != "requested":
+    if state in ("held", "exchanged", "same release"):
         done(act(admin, order_id, claim, "approve"))
     if state in ("exchanged", "same release"):
         done(act(admin, order_id, claim, "receive", **passed))
@@ -896,7 +906,20 @@ def test_rollback_stops_when_the_older_release_would_misread_an_exchange(
         f"""#!{sys.executable}
 import os, sys
 from sqlalchemy import create_engine, text
-if "psql" in " ".join(sys.argv):
+args = sys.argv[1:]
+release = os.environ.get("TORI_RELEASE")
+if "compose" in args:
+    step = next(word for word in args if word in ("up", "stop", "exec"))
+    services = [
+        word for word in args if word in ("api", "web", "mail-worker", "payment-worker")
+    ]
+    with open({str(tmp_path / "steps")!r}, "a") as steps:
+        print(release, step, *services, file=steps)
+    if {state!r} == "old release fails" and (release, step) == ("old", "up"):
+        sys.exit(1)
+if "psql" in " ".join(args):
+    if {state!r} == "check fails":
+        sys.exit(1)
     with create_engine(os.environ["DATABASE_URL"]).connect() as db:
         print("t" if db.scalar(text(sys.stdin.read())) else "f")
 """
@@ -915,9 +938,19 @@ if "psql" in " ".join(sys.argv):
         text=True,
         timeout=60,
     )
-    if state in ("held", "exchanged"):
-        assert result.returncode == 1 and "exchange" in result.stderr
-        assert active.read_text() == "new\nold\n"
-    else:
+    steps = (tmp_path / "steps").read_text().splitlines()
+    # Nobody can approve an exchange between the question and the switch.
+    question = ["new stop api mail-worker payment-worker", "new exec"]
+    back = ["new up api web", "new up mail-worker payment-worker"]
+    switch = ["old up api web", "old up mail-worker payment-worker"]
+    if state in ("requested", "same release"):
         assert result.returncode == 0, result.stderr
         assert active.read_text() == "old\nnew\n"
+        assert steps == (question if state == "requested" else []) + switch
+    else:
+        assert result.returncode == 1
+        assert ("Not rolled back" in result.stderr) == (state in ("held", "exchanged"))
+        assert active.read_text() == "new\nold\n"
+        # The shop is open again on the release it had.
+        tried = switch[:1] if state == "old release fails" else []
+        assert steps == question + tried + back

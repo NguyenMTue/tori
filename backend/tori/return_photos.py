@@ -14,6 +14,7 @@ from tori.checkout import conflict
 from tori.db import Database
 from tori.fulfilment import mutation, owner_order, staff_user
 from tori.models import OrderClaim, OrderUnit, ReturnClaim, ReturnPhoto
+from tori.order_access import lock_photo_limit
 from tori.orders import lock_units
 from tori.product_photos import read_body, reencode
 from tori.rates import database_time
@@ -42,9 +43,7 @@ def start_upload(db: Session, order_id: UUID, request: Request) -> UUID:
         claim = db.get(OrderClaim, order.id)
         owner_id = claim.user_id if claim is not None else order.principal
         # The order is locked, but the limit covers every order of the person.
-        db.execute(
-            select(func.pg_advisory_xact_lock(15024, func.hashtext(str(owner_id))))
-        )
+        lock_photo_limit(db, owner_id)
         now = database_time(db)
         recent = db.scalar(
             select(func.count())
