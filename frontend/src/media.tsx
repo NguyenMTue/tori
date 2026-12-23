@@ -66,7 +66,7 @@ function LargePhoto({ src, alt, locale, open, onOpenChange }: {
     if (closer && box) box.scrollTo((box.scrollWidth - box.clientWidth) / 2, (box.scrollHeight - box.clientHeight) / 2);
   }, [closer]);
   return <Dialog open={open} onOpenChange={(next) => { setCloser(false); onOpenChange(next); }}>
-    <DialogTrigger ref={button} render={<Button variant="outline" className="view-more" aria-label={vi ? "Phóng to ảnh" : "Enlarge photo"} />}><ZoomIn aria-hidden="true" /></DialogTrigger>
+    <DialogTrigger ref={button} render={<Button variant="outline" className="view-more hint" aria-label={vi ? "Phóng to ảnh" : "Enlarge photo"} />}><ZoomIn aria-hidden="true" /></DialogTrigger>
     <DialogContent className="photo-dialog" showCloseButton={false} finalFocus={button}>
       <DialogTitle>{alt}</DialogTitle>
       <div ref={area} className="photo-area" data-closer={closer || undefined} role="region" aria-label={vi ? "Ảnh phóng to" : "Enlarged photo"} tabIndex={closer ? 0 : undefined}>
@@ -88,6 +88,7 @@ export function Viewer({ media, name, locale, initialAngle = 0, transitionName, 
   const [chosen, setChosen] = useState<string>();
   const [failed, setFailed] = useState<string[]>([]);
   const [everyView, setEveryView] = useState(false);
+  const swipe = useRef<[x: number, y: number] | null>(null);
   const [large, setLarge] = useState(false);
   const [mode, setMode] = useState<"poster" | "loading" | "model" | "error">("poster");
   const [loaded, setLoaded] = useState(false);
@@ -135,6 +136,16 @@ export function Viewer({ media, name, locale, initialAngle = 0, transitionName, 
   return <section className="viewer" data-free={!!stand || undefined} aria-label={gear ? (vi ? "Hình ảnh sản phẩm" : "Product media") : (vi ? "Hình ảnh xe" : "Bike media")}>
     <div className="stage product-stage">
       <div className="product-still" data-hidden={loaded || undefined} style={{ viewTransitionName: transitionName }}
+        onPointerDown={(event) => { swipe.current = event.pointerType === "touch" && event.isPrimary ? [event.clientX, event.clientY] : null; }}
+        onPointerCancel={() => { swipe.current = null; }}
+        onPointerUp={(event) => {
+          const start = swipe.current;
+          swipe.current = null;
+          if (!start || viewingModel) return;
+          const [x, y] = [event.clientX - start[0], event.clientY - start[1]];
+          const next = angles[angles.indexOf(poster) + (x < 0 ? 1 : -1)];
+          if (next && Math.abs(x) > 40 && Math.abs(x) > 2 * Math.abs(y)) still(next);
+        }}
         onClick={(event) => { if (!viewingModel && event.target instanceof HTMLImageElement) setLarge(true); }}>
         {!poster ? <div className="no-photo">{gear ? (vi ? "Chưa có ảnh sản phẩm" : "Photo unavailable") : (vi ? "Chưa có ảnh xe" : "Photo unavailable")}</div>
           : cutout && stand ? <img key={poster} className="cutout" src={poster} width={cutout.w} height={cutout.h} style={stand(cutout)}
@@ -169,7 +180,7 @@ export function Viewer({ media, name, locale, initialAngle = 0, transitionName, 
           </ToggleGroupItem>;
         })}
       </ToggleGroup>}
-      {angles.length > viewLimit && <Button variant="outline" className="view-more" aria-expanded={everyView} onClick={() => setEveryView(!everyView)}
+      {angles.length > viewLimit && <Button variant="outline" className="view-more hint" aria-expanded={everyView} onClick={() => setEveryView(!everyView)}
         aria-label={everyView ? (vi ? "Thu gọn ảnh" : "Show fewer photos") : (vi ? `Xem thêm ${angles.length - viewLimit} ảnh` : `Show ${angles.length - viewLimit} more photos`)}>
         {everyView ? "−" : `+${angles.length - viewLimit}`}
       </Button>}
