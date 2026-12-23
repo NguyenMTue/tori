@@ -75,6 +75,32 @@ class User(Base):
     )
 
 
+class AccountDeletion(Base):
+    __tablename__ = "account_deletions"
+    __table_args__ = (
+        CheckConstraint(
+            "(confirmed_at IS NULL) = (confirmed_by IS NULL) "
+            "AND num_nonnulls(withdrawn_at, confirmed_at) <= 1",
+            name="outcome",
+        ),
+        Index(
+            "uq_account_deletions_open",
+            "user_id",
+            unique=True,
+            postgresql_where=text("withdrawn_at IS NULL AND confirmed_at IS NULL"),
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
+    requested_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.clock_timestamp()
+    )
+    withdrawn_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    confirmed_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
+
+
 class Identity(Base):
     __tablename__ = "identities"
 
@@ -94,6 +120,18 @@ class Session(Base):
     )
     role: Mapped[str] = mapped_column(Text)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    # Names the row to its owner; the token hash never leaves the server.
+    id: Mapped[UUID] = mapped_column(
+        Uuid, unique=True, server_default=func.gen_random_uuid()
+    )
+    browser: Mapped[str | None] = mapped_column(Text)
+    system: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    last_used_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
 
 
 class Bike(Base):

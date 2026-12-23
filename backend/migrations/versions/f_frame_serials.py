@@ -4,7 +4,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "f_frame_serials"
-down_revision = "f_return_exchange"
+down_revision = "f_account_deletion"
 branch_labels = None
 depends_on = None
 
