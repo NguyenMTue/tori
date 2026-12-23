@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import type { Locale } from "./api";
 import { Button } from "./components/ui/button";
-import { Loading, Rows } from "./states";
+import { Loading, Nothing, Rows } from "./states";
+import { ViewTabs } from "./view-tabs";
 
 type Store = { code: string; name: string; workshop_path: string; pickup_path: string };
 type Snapshot = { store: string; server_time: string; entries: { name: string; sku: string; available: number; revision: number }[] };
@@ -108,7 +109,7 @@ function StoreStock({ store, sku, locale }: { store: Store; sku: string; locale:
       : (vi ? "Tồn kho chưa xác nhận. Đang thử kết nối lại." : "Stock unconfirmed. Trying to reconnect.")}</p>
     {snapshot === undefined && <Rows count={6} />}
     {snapshot && (snapshot.entries.length === 0
-      ? <p>{vi ? "Không có mặt hàng nào được niêm yết trong lựa chọn này." : "No public items match this selection."}</p>
+      ? <Nothing next={vi ? "Chọn cửa hàng khác để xem tồn kho." : "Choose another store to see its stock."}>{vi ? "Không có mặt hàng nào được niêm yết trong lựa chọn này." : "No public items match this selection."}</Nothing>
       : <ul>{snapshot.entries.map((item) => <li key={item.sku}>
         <strong>{item.name}</strong> · {item.sku} · {vi ? `${item.available} sản phẩm` : `${item.available} available`}
       </li>)}</ul>)}
@@ -140,16 +141,15 @@ export function Stores({ locale }: { locale: Locale }) {
       <Button variant="outline" onClick={() => { setStoreList(undefined); setRetry(retry + 1); }}>{vi ? "Thử lại" : "Try again"}</Button>
     </>}
     {selected && <>
-      <div className="toolbar" role="group" aria-label={vi ? "Chọn cửa hàng" : "Choose a store"}>
-        {stores.map((store) => <Button key={store.code} variant="outline" aria-pressed={store.code === selected.code}
-          onClick={() => setParams((current) => {
-            const next = new URLSearchParams(current);
-            next.set("store", store.code);
-            return next;
-          })}>{store.name}</Button>)}
+      <ViewTabs label={vi ? "Chọn cửa hàng" : "Choose a store"} value={selected.code} views={stores.map((store) => [store.code, store.name] as const)}
+        choose={(code) => setParams((current) => {
+          const next = new URLSearchParams(current);
+          next.set("store", code);
+          return next;
+        })}>
         {sku && <Button variant="outline" onClick={() => setParams({ store: selected.code })}>{vi ? "Xem tất cả mặt hàng" : "Show all items"}</Button>}
-      </div>
-      <StoreStock key={JSON.stringify([selected.code, sku, locale])} store={selected} sku={sku} locale={locale} />
+        <StoreStock key={JSON.stringify([selected.code, sku, locale])} store={selected} sku={sku} locale={locale} />
+      </ViewTabs>
     </>}
   </>;
 }

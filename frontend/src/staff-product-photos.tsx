@@ -5,7 +5,8 @@ import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
 import { FileDrop } from "./file-drop";
 import { request, RequestError, useAdminData } from "./staff-request";
-import { Loading, saved, WaitButton } from "./states";
+import { Loading, Nothing, WaitButton } from "./states";
+import { saved } from "./staff-saved";
 
 type Photo = { id: string; url: string; alt_vi: string; alt_en: string; retired: boolean };
 type Queued = { key: number; file: File; preview: string; alt_vi: string; alt_en: string; progress?: number; note?: string; failed?: boolean };
@@ -197,7 +198,7 @@ function ProductPhotos({ locale, slug }: { locale: Locale; slug: string }) {
     </form>
     {error ? <p role="alert">{vi ? "Không tải được bộ ảnh." : "Could not load the gallery."}</p>
       : !data ? <Loading locale={locale} rows={2} />
-      : !data.length ? <p>{vi ? "Chưa có ảnh tải lên." : "No uploaded photos yet."}</p>
+      : !data.length ? <Nothing next={vi ? "Chọn ảnh ở biểu mẫu trên để tải lên." : "Choose photos in the form above to upload them."}>{vi ? "Chưa có ảnh tải lên." : "No uploaded photos yet."}</Nothing>
       : <div className="grid gap-3 lg:grid-cols-2">{data.map((photo, index) => <form className="admin-panel" key={photo.id} aria-label={`${vi ? "Ảnh" : "Photo"} ${index + 1}`} onSubmit={(event) => save(event, photo)}>
         <h2>{vi ? "Ảnh" : "Photo"} {index + 1}{photo.retired && (vi ? " · Đã ngừng dùng" : " · Retired")}</h2>
         <img className="my-2 aspect-video w-full object-contain" src={photo.url} alt={photo[vi ? "alt_vi" : "alt_en"]} loading="lazy" />

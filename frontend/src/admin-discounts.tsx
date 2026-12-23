@@ -3,7 +3,7 @@ import type { FormEvent } from "react";
 import type { Locale } from "./api";
 import { Button } from "./components/ui/button";
 import { request, RequestError, useAdminData } from "./staff-request";
-import { Loading, WaitButton } from "./states";
+import { Loading, Nothing, WaitButton } from "./states";
 
 type DiscountKind = "percent" | "fixed";
 
@@ -546,7 +546,7 @@ export function AdminDiscounts({ locale }: { locale: Locale }) {
         ) : !codes.data ? (
           <Loading locale={locale} />
         ) : !filteredCodes.length ? (
-          <p>{vi ? "Không tìm thấy mã giảm giá nào." : "No discount codes found."}</p>
+          <Nothing next={vi ? "Tạo mã mới ở trên hoặc xóa từ khóa tìm kiếm." : "Create a code above, or clear the search."}>{vi ? "Không tìm thấy mã giảm giá nào." : "No discount codes found."}</Nothing>
         ) : (
           filteredCodes.map((row) => (
             <CodeRow

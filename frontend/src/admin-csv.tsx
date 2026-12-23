@@ -3,7 +3,8 @@ import type { Locale } from "./api";
 import { Input } from "./components/ui/input";
 import { NativeSelect, NativeSelectOption } from "./components/ui/native-select";
 import { useAdminData } from "./staff-request";
-import { saved, WaitButton } from "./states";
+import { WaitButton } from "./states";
+import { saved } from "./staff-saved";
 
 type Import = "stock" | "weights";
 type Review = {

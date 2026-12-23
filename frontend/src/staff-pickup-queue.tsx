@@ -5,7 +5,7 @@ import { Button } from "./components/ui/button";
 import { LoadStatus, StoreSelect, type Store } from "./staff-desk-controls";
 import { statusLabel } from "./staff-orders";
 import { useAdminData } from "./staff-request";
-import { useNavCount } from "./states";
+import { Nothing, useNavCount } from "./states";
 
 const steps = {
   pick: ["Chuẩn bị hàng", "Prepare items"],
@@ -46,7 +46,7 @@ export function StaffPickupQueue({ locale }: { locale: Locale }) {
       </div>
       {!queue.data ? <LoadStatus locale={locale} error={queue.error} /> : <div className="staff-panels">
         <p>{vi ? "Ngày làm việc (giờ Việt Nam)" : "Queue date (Vietnam time)"}: <time dateTime={queue.data.day}>{dateFormat.format(new Date(`${queue.data.day}T00:00:00+07:00`))}</time></p>
-        {groups.size === 0 && <p>{vi ? "Không có việc nhận hàng đang chờ." : "No pending pickup work."}</p>}
+        {groups.size === 0 && <Nothing next={vi ? "Bấm “Tải lại” để kiểm tra đơn mới." : "Press “Refresh” to check for new orders."}>{vi ? "Không có việc nhận hàng đang chờ." : "No pending pickup work."}</Nothing>}
         {Array.from(groups, ([key, items]) => {
           const first = items[0];
           return <section className="admin-panel" key={key}>

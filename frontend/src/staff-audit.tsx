@@ -4,7 +4,7 @@ import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
 import { NativeSelect } from "./components/ui/native-select";
 import { useAdminData } from "./staff-request";
-import { Loading } from "./states";
+import { Loading, Nothing } from "./states";
 
 const actions = {
   "product.edit": ["Sửa sản phẩm", "Edit product"],
@@ -105,7 +105,7 @@ export function StaffAudit({ locale }: { locale: Locale }) {
           {entry.subject_id && <p>{vi ? "Mã đối tượng" : "Subject ID"}: {entry.subject_id}</p>}
           {entry.store_id !== null && <p>{vi ? "Cửa hàng" : "Store"}: {entry.store_id}</p>}
         </li>)}
-      </ul> : <p>{vi ? "Không có thay đổi." : "No changes found."}</p>}
+      </ul> : <Nothing next={vi ? "Đổi khoảng ngày hoặc bộ lọc rồi tìm lại." : "Change the dates or filters and search again."}>{vi ? "Không có thay đổi." : "No changes found."}</Nothing>}
     <div className="flex flex-wrap gap-2">
       <Button variant="outline" disabled={!cursors.length} onClick={() => setCursors(cursors.slice(0, -1))}>{vi ? "Trang trước" : "Previous"}</Button>
       <Button variant="outline" disabled={!data?.next_before} onClick={() => { if (data?.next_before) setCursors([...cursors, data.next_before]); }}>{vi ? "Trang sau" : "Next"}</Button>

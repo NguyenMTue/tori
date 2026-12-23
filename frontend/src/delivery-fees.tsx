@@ -7,7 +7,8 @@ import { Input } from "./components/ui/input";
 import { Label } from "./components/ui/label";
 import { LocalityList } from "./delivery-areas";
 import { request, RequestError, useAdminData } from "./staff-request";
-import { Loading, saved, WaitButton } from "./states";
+import { Loading, Nothing, WaitButton } from "./states";
+import { saved } from "./staff-saved";
 
 type Band = { max_weight_grams: number; fee_vnd: number; revision: number };
 
@@ -84,7 +85,7 @@ function WeightBands({ code, locale, canWrite }: { code: string; locale: Locale;
       <p>{vi ? "Các khoảng liền nhau, bắt đầu từ 1 g và tự điều chỉnh khi thay đổi ngưỡng. Đơn nặng hơn ngưỡng cuối không được giao hàng." : "Ranges start at 1 g with no gaps. Changing a boundary adjusts the adjacent range. Orders above the last boundary cannot be delivered."}</p>
       {error ? <p role="alert">{vi ? "Không tải được biểu phí." : "Could not load fees."}</p>
         : !data ? <Loading locale={locale} />
-        : !data.length ? <p role="status">{vi ? "Chưa có biểu phí." : "No weight bands."}</p>
+        : !data.length ? <Nothing next={canWrite ? vi ? "Thêm khoảng phí để cửa hàng giao đến đây." : "Add a weight band so the shop can deliver here." : undefined}>{vi ? "Chưa có biểu phí." : "No weight bands."}</Nothing>
         : <ul className="divide-y list-none p-0">{data.map((band, index) => {
           const range = `${integer.format((data[index - 1]?.max_weight_grams ?? 0) + 1)}–${integer.format(band.max_weight_grams)} g`;
           return <li key={band.max_weight_grams} className="flex flex-wrap items-center justify-between gap-2 py-3">

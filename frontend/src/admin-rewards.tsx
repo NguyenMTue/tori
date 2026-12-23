@@ -3,7 +3,8 @@ import type { Locale } from "./api";
 import { Input } from "./components/ui/input";
 import { RewardRules, type RewardTerms } from "./rewards";
 import { request, RequestError, useAdminData } from "./staff-request";
-import { Loading, saved, WaitButton } from "./states";
+import { Loading, WaitButton } from "./states";
+import { saved } from "./staff-saved";
 
 type Rule = { revision: number } & { [Term in keyof RewardTerms]: number | null };
 

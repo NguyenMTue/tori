@@ -66,3 +66,16 @@ p[role="alert"]::before, .notice::before {
 }
 .notice > p { margin: 0; }
 .staff-actions > p[role="alert"] { margin: 0; }
+
+/* Empty lists. */
+.nothing { border: 0; background: var(--stage); border-radius: var(--radius); }
+.nothing p { margin: 0; color: var(--text); font-size: 1rem; }
+.nothing p + p { margin-top: .35rem; color: var(--muted); }
+
+/* The name of a button that shows only an icon, for a pointer and for the keyboard. */
+.hint { position: relative; }
+.hint:focus-visible::after { content: attr(aria-label); }
+@media (hover: hover) { .hint:hover::after { content: attr(aria-label); } }
+.hint::after { position: absolute; z-index: 5; inset: calc(100% + .4rem) 0 auto auto; width: max-content; max-width: 14rem; padding: .3rem .7rem; border-radius: .5rem; background: var(--inverse); color: var(--on-inverse); font-size: var(--small); font-weight: 400; line-height: 1.4; pointer-events: none; }
+/* A sideways swipe changes the photo; up and down still scrolls the page. */
+.product-still { touch-action: pan-y pinch-zoom; }

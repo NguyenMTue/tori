@@ -6,7 +6,7 @@ import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
 import { Viewer } from "./media";
 import { request, useAdminData } from "./staff-request";
-import { Loading, WaitButton } from "./states";
+import { Loading, Nothing, WaitButton } from "./states";
 import "./handover.css";
 
 type Point = {
@@ -105,7 +105,7 @@ export function Bikes({ locale }: { locale: Locale }) {
     {status === 401 ? <p className="notice" data-tone="info"><Link to="/account/login">{vi ? "Đăng nhập để xem xe của bạn" : "Sign in to view your bikes"}</Link></p>
       : error ? <p role="alert">{vi ? "Không tải được danh sách xe. Hãy tải lại trang." : "Could not load your bikes. Reload the page."}</p>
       : !data ? <Loading locale={locale} rows={2} />
-      : !data.length && <p>{vi ? "Chưa có xe đã nhận." : "No bikes received yet."}</p>}
+      : !data.length && <Nothing next={<Link to="/account">{vi ? "Xem đơn hàng của bạn" : "View your orders"}</Link>}>{vi ? "Chưa có xe đã nhận." : "No bikes received yet."}</Nothing>}
     {data?.map(card => {
       const active = card.active && !card.returns.some(r => r.unit_id === card.bike_unit_id && r.status !== "rejected");
       return <article className="detail" key={card.bike_unit_id}>

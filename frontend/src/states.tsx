@@ -2,9 +2,9 @@ import { createContext, useContext, useEffect, useId } from "react";
 import type { ComponentProps, ReactNode } from "react";
 import type { Locale } from "./api";
 import { Button } from "./components/ui/button";
+import { Empty, EmptyDescription } from "./components/ui/empty";
 import { Skeleton } from "./components/ui/skeleton";
 import { Spinner } from "./components/ui/spinner";
-import { toast } from "./components/ui/toast";
 import "./states.css";
 
 /** The waiting states of the whole shop. Another component kit replaces them here. */
@@ -76,8 +76,10 @@ export function WaitButton({ busy, error, place, disabled, onClick, children, ..
   </>;
 }
 
-/** Confirms a staff save in the corner of the screen, wherever the person has scrolled to. */
-export const saved = (title: string) => toast.add({ title, type: "success" });
+/** An empty list: what is not there, and what to do next (a sentence, a link or a button). */
+export function Nothing({ children, next }: { children: ReactNode; next?: ReactNode }) {
+  return <Empty className="nothing"><EmptyDescription><p>{children}</p>{typeof next === "string" && <p>{next}</p>}</EmptyDescription>{typeof next !== "string" && next}</Empty>;
+}
 
 /** Where an open staff page tells the menu how much work waits. The shop has no such menu. */
 export const NavCount = createContext<(path: string, value?: number) => void>(() => {});

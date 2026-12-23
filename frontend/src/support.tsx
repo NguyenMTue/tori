@@ -6,7 +6,7 @@ import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
 import { Textarea } from "./components/ui/textarea";
 import { Switch } from "./components/ui/switch";
-import { Loading, useNavCount, WaitButton } from "./states";
+import { Loading, Nothing, useNavCount, WaitButton } from "./states";
 import "./support.css";
 
 type Thread = { id: string; created_at: string; assigned: boolean; closed: boolean; position: number | null };
@@ -162,7 +162,7 @@ export function Support({ locale }: { locale: Locale }) {
       <div className="support-layout">
         <aside>
           {!operator && <Button disabled={busy} variant={!selected ? "default" : "outline"} onClick={() => choose("")}>{vi ? "Cuộc trò chuyện mới" : "New conversation"}</Button>}
-          {operator && !inbox.threads.length && <p>{vi ? "Không có yêu cầu đang chờ." : "No requests waiting."}</p>}
+          {operator && !inbox.threads.length && <Nothing next={vi ? "Yêu cầu mới tự hiện ở đây." : "New requests appear here by themselves."}>{vi ? "Không có yêu cầu đang chờ." : "No requests waiting."}</Nothing>}
           {inbox.threads.map(t => <Button key={t.id} aria-pressed={t.id === selected} variant={t.id === selected ? "default" : "outline"} disabled={busy} onClick={() => choose(t.id)}>
             {status(t)}<small>{format.format(new Date(t.created_at))} · {t.id.slice(0, 6)}</small>
           </Button>)}

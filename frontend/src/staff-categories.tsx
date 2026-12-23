@@ -2,7 +2,8 @@ import { useState, type FormEvent } from "react";
 import type { Locale } from "./api";
 import { Input } from "./components/ui/input";
 import { request, RequestError, useAdminData } from "./staff-request";
-import { Loading, saved, WaitButton } from "./states";
+import { Loading, Nothing, WaitButton } from "./states";
+import { saved } from "./staff-saved";
 
 export type Category = { code: string; name_vi: string; name_en: string; retired: boolean };
 
@@ -56,6 +57,7 @@ export function StaffCategories({ locale }: { locale: Locale }) {
     </form>
     {error ? <p role="alert">{vi ? "Không tải được danh mục." : "Could not load categories."}</p>
       : !data ? <Loading locale={locale} rows={6} />
+      : !data.length ? <Nothing next={vi ? "Thêm danh mục đầu tiên ở biểu mẫu trên." : "Add the first one in the form above."}>{vi ? "Chưa có danh mục." : "No categories yet."}</Nothing>
       : <div className="grid gap-3 lg:grid-cols-2">{data.map((row) => <form className="admin-panel wrap-anywhere" aria-label={row.code} key={row.code} onSubmit={(event) => void save(event, row.code)}>
         <h2>{row[vi ? "name_vi" : "name_en"]}</h2>
         <p>{row.code}{row.retired && (vi ? " · Đã ngừng dùng" : " · Retired")}</p>

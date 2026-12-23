@@ -4,7 +4,9 @@ import { formatPrice, type Locale } from "./api";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
 import { PageButtons } from "./staff-desk-controls";
-import { Bars, Loading, saved, useNavCount, WaitButton } from "./states";
+import { Bars, Loading, Nothing, useNavCount, WaitButton } from "./states";
+import { ViewTabs } from "./view-tabs";
+import { saved } from "./staff-saved";
 import "./workshop.css";
 
 type Text = (english: string, vietnamese: string) => string;
@@ -266,13 +268,14 @@ export function AssessmentDesk({ locale }: { locale: Locale }) {
     {error != null && <p role="alert">{errorCopy(error, text)}</p>}
     <article className="workshop-panel">
       <h2>{text("Assessments", "Lịch kiểm tra")}</h2>
-      <div className="workshop-actions">{([["active", "To do", "Cần làm"], ["completed", "Inspected", "Đã kiểm tra"], ["closed", "Cancelled or missed", "Đã hủy hoặc vắng"]] as const).map(([value, english, vietnamese]) =>
-        <Button key={value} variant={value === view ? "default" : "outline"} aria-pressed={value === view} onClick={() => { setView(value); setOffset(0); }}>{text(english, vietnamese)}</Button>)}</div>
-      {!bookings ? error == null && <Loading locale={locale} /> : !bookings.length && <p>{text("Nothing here.", "Không có lịch nào.")}</p>}
+      <ViewTabs label={text("Which bookings", "Nhóm lịch hẹn")} value={view} choose={(value) => { setView(value); setOffset(0); }}
+        views={[["active", text("To do", "Cần làm")], ["completed", text("Inspected", "Đã kiểm tra")], ["closed", text("Cancelled or missed", "Đã hủy hoặc vắng")]]}>
+      {!bookings ? error == null && <Loading locale={locale} /> : !bookings.length && <Nothing next={text("Choose another list above.", "Chọn danh sách khác ở trên.")}>{text("Nothing here.", "Không có lịch nào.")}</Nothing>}
       {bookings?.map((booking) => <Button key={booking.id} variant="outline" aria-pressed={booking.id === selected?.id} onClick={() => setSelected(booking)}>
         {when(locale, booking.starts_at, "medium")} · {bookingStates[booking.state] ? text(...bookingStates[booking.state]) : text("Pending", "Đang chờ")} · {booking.id.slice(0, 8)}
       </Button>)}
       <PageButtons locale={locale} offset={offset} go={setOffset} size={50} more={bookings?.length === 50} />
+      </ViewTabs>
     </article>
     {selected && <AssessmentEditor key={selected.id} locale={locale} initial={selected} onChange={refresh} />}
   </section>;

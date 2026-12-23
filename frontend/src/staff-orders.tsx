@@ -8,7 +8,8 @@ import { NativeSelect, NativeSelectOption } from "./components/ui/native-select"
 import { Input } from "./components/ui/input";
 import { Label } from "./components/ui/label";
 import type { Store } from "./use-stores";
-import { Loading, saved, WaitButton } from "./states";
+import { Loading, Nothing, WaitButton } from "./states";
+import { saved } from "./staff-saved";
 
 type Summary = { id: string; state: string; payment_reviews: string[] };
 type OwnedBike = { id: string; sku: string; last_event_id: number };
@@ -81,7 +82,7 @@ export function StaffOrders({ locale }: { locale: Locale }) {
       : !data ? <Loading locale={locale} rows={8} />
       : data.length ? <ul className="admin-product-list staff-list">{data.map((row) =>
         <li key={row.id}><Link to={`/admin/orders/${row.id}`}><strong>{row.id}</strong><span>{statusLabel(row.state, locale)}{!!row.payment_reviews.length && ` · ${reviewText(row.payment_reviews, locale)}`}</span></Link></li>)}</ul>
-      : <p>{vi ? "Không có đơn hàng." : "No orders found."}</p>}
+      : <Nothing next={vi ? "Đổi từ khóa, trạng thái hoặc cửa hàng để tìm đơn khác." : "Change the search, status or store to find other orders."}>{vi ? "Không có đơn hàng." : "No orders found."}</Nothing>}
     <div className="staff-actions">
       <Button disabled={!offset} onClick={() => setOffset(offset - 25)}>{vi ? "Trang trước" : "Previous page"}</Button>
       <Button disabled={data?.length !== 25} onClick={() => setOffset(offset + 25)}>{vi ? "Trang sau" : "Next page"}</Button>

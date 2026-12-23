@@ -12,7 +12,7 @@ import { finishPhotos } from "./media";
 import { ProductList } from "./product-list";
 import { firstVariant, ProductFacts, ProductStage } from "./product-stage";
 import { sizeName, sortSizes } from "./variant-choices";
-import { Loading, ProductShape } from "./states";
+import { Loading, Nothing, ProductShape } from "./states";
 import { WheelTop } from "./wheel-top";
 import { FitFinder } from "./fit";
 import { Assistant, ProductQuestions } from "./assistant";
@@ -217,6 +217,7 @@ function Comparison({ locale, currency }: Display) {
       </label>)}
     </div> : catalogue.status === "error" ? <p role="alert">{copy.error}</p>
       : <Loading locale={locale}><div className="compare-selectors">{[1, 2, 3].map((item) => <Skeleton key={item} className="loading-row" />)}</div></Loading>}
+    {!slugs.length && catalogue.status === "ready" && <Nothing next={vi ? "Chọn xe trong các ô ở trên để bắt đầu." : "Pick a bike in the fields above to begin."}>{vi ? "Chưa có xe nào để so sánh." : "No bikes to compare yet."}</Nothing>}
     {slugs.length > 0 && catalogue.status === "ready" && details.status === "loading" && <Loading locale={locale} rows={8} />}
     {!!columns.length && <>
       <div className="compare-options">
@@ -279,7 +280,7 @@ function App() {
             </NativeSelect>
           </label>
           <label className="theme">
-            <Switch aria-label={copy.dark} checked={dark} onCheckedChange={setDark} />
+            <Switch className="hint" aria-label={copy.dark} checked={dark} onCheckedChange={setDark} />
             <span className="sr-only">{copy.dark}</span>
           </label>
           <ChatButton locale={locale} />

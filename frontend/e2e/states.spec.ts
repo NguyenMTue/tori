@@ -201,3 +201,72 @@ test("support stops asking the server once it knows nobody is signed in", async 
   await page.waitForTimeout(6000);
   expect(asked).toBe(first);
 });
+
+for (const [path, sentence, action] of [
+  ["/cart", "Giỏ hàng đang trống.", "Xem xe đạp"],
+  ["/bikes?min_price_vnd=900000000", "Bỏ bớt bộ lọc để thấy thêm sản phẩm.", "Xem tất cả"],
+  ["/compare", "Chưa có xe nào để so sánh.", "Chọn xe trong các ô ở trên để bắt đầu."],
+  ["/me/bikes", "Chưa có xe đã nhận.", "Xem đơn hàng của bạn"],
+  ["/account", "Bạn chưa có đơn hàng nào.", "Xem xe đạp"],
+  ["/admin/orders", "Không có đơn hàng.", "Đổi từ khóa, trạng thái hoặc cửa hàng để tìm đơn khác."],
+  ["/admin/categories", "Chưa có danh mục.", "Thêm danh mục đầu tiên ở biểu mẫu trên."],
+] as const) {
+  test(`${path} without content says what to do next`, async ({ page }) => {
+    await answer(page, { "/api/me": path === "/account" ? { ...staff, role: "customer" } : staff, "/api/me/bikes": [], "/api/me/orders": [], "/api/admin/orders": [], "/api/admin/categories": [],
+      "/api/admin/desk-stores": stores });
+    await page.goto(path);
+    const empty = page.locator("[data-slot=empty]");
+    await expect(empty).toHaveCount(1);
+    await expect(empty).toContainText(sentence);
+    await expect(empty).toContainText(action);
+  });
+}
+
+test("clearing the filters of an empty list brings the products back", async ({ page }) => {
+  await page.goto("/bikes?min_price_vnd=900000000");
+  await page.getByRole("button", { name: "Xem tất cả" }).click();
+  await expect(page.locator(".shop-list .shop-tile").first()).toBeVisible();
+});
+
+test("the store choice is a set of tabs that the arrow keys move through", async ({ page }) => {
+  await page.goto("/stores");
+  const tabs = page.getByRole("tablist", { name: "Chọn cửa hàng" }).getByRole("tab");
+  await tabs.first().focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(tabs.nth(1)).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(tabs.nth(1)).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tabpanel")).toHaveAccessibleName((await tabs.nth(1).textContent())!);
+});
+
+test("an icon button shows its name to a keyboard user", async ({ page }) => {
+  await page.goto("/stores");
+  const theme = page.getByRole("switch", { name: "Giao diện tối" });
+  const name = () => theme.evaluate((node) => getComputedStyle(node, "::after").content);
+  expect(await name()).not.toContain("Giao diện tối");
+  await page.keyboard.press("Tab");
+  await theme.focus();
+  expect(await name()).toContain("Giao diện tối");
+});
+
+test("a sideways swipe changes the product photo, a vertical one does not", async ({ page, isMobile }) => {
+  test.skip(!isMobile, "touch only");
+  await page.goto("/bikes/brompton-c-line-4-speed");
+  const photo = page.locator(".product-still");
+  const shown = () => page.locator(".view-thumb").evaluateAll((all) => all.findIndex((node) => node.getAttribute("aria-pressed") === "true"));
+  await expect(page.locator(".view-thumb").nth(1)).toBeVisible();
+  const start = await shown();
+  const box = (await photo.boundingBox())!;
+  const touch = await page.context().newCDPSession(page);
+  async function swipe(dx: number, dy: number) {
+    const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+    await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+    for (const part of [.25, .5, .75, 1]) await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x + dx * part, y: y + dy * part }] });
+    await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  }
+  await swipe(10, -60);
+  expect(await shown()).toBe(start);
+  await swipe(start === 0 ? -120 : 120, 5);
+  await expect.poll(shown).toBe(start === 0 ? 1 : start - 1);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+});

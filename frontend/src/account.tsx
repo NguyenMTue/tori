@@ -6,7 +6,7 @@ import type { Locale } from "./api";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
 import { RewardWallet } from "./rewards";
-import { Loading, WaitButton } from "./states";
+import { Loading, Nothing, WaitButton } from "./states";
 import "./account.css";
 
 export type AccountMode = "login" | "signup" | "verify" | "forgot" | "reset" | "order-access" | "claim";
@@ -183,7 +183,7 @@ function AccountHome({ locale }: { locale: Locale }) {
         {order.state === "kept" && <Link to={`/orders/${order.order_id}/handover`}>{locale === "vi" ? "Phiếu bàn giao" : "Handover Card"}</Link>}
         <span>{copy[order.state]} · {new Intl.NumberFormat(locale, { style: "currency", currency: order.currency }).format(order.total_minor / (order.currency === "USD" ? 100 : 1))}</span>
       </li>)}
-    </ul> : <p>{copy.none}</p>}<Link to="/account/claim">{copy.claim}</Link><RewardWallet locale={locale} /></>}
+    </ul> : <Nothing next={<Link to="/bikes">{locale === "vi" ? "Xem xe đạp" : "Shop bikes"}</Link>}>{copy.none}</Nothing>}<Link to="/account/claim">{copy.claim}</Link><RewardWallet locale={locale} /></>}
   </section>;
 }
 

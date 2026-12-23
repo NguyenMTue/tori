@@ -3,7 +3,8 @@ import type { Locale } from "./api";
 import { Textarea } from "./components/ui/textarea";
 import { Entry, type Review } from "./reviews";
 import { request, useAdminData } from "./staff-request";
-import { Loading, saved, WaitButton } from "./states";
+import { Loading, Nothing, WaitButton } from "./states";
+import { saved } from "./staff-saved";
 
 type Managed = Review & { id: string; hidden: boolean };
 
@@ -34,7 +35,7 @@ export function ReviewDesk({ slug, locale }: { slug: string; locale: Locale }) {
     <div>
       {error && <p role="alert">{vi ? "Không thể cập nhật đánh giá." : "Could not update reviews."}</p>}
       {!data && !error && <Loading locale={locale} rows={2} />}
-      {data?.length === 0 && <p>{vi ? "Chưa có đánh giá." : "No reviews yet."}</p>}
+      {data?.length === 0 && <Nothing next={vi ? "Đánh giá hiện ở đây khi khách đã nhận hàng gửi." : "Reviews appear here once customers who received the product write them."}>{vi ? "Chưa có đánh giá." : "No reviews yet."}</Nothing>}
       {data?.map(item => <form key={item.id + item.hidden} onSubmit={event => change(event, item)}>
         <Entry review={item} vi={vi} />
         <label>{vi ? "Lý do thay đổi" : "Reason for change"}<Textarea name="reason" required maxLength={500} disabled={saving} /></label>

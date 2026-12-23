@@ -7,7 +7,8 @@ import { Input } from "./components/ui/input";
 import { Label } from "./components/ui/label";
 import { NativeSelect, NativeSelectOption } from "./components/ui/native-select";
 import { request, RequestError, useAdminData } from "./staff-request";
-import { Loading, saved, WaitButton } from "./states";
+import { Loading, Nothing, WaitButton } from "./states";
+import { saved } from "./staff-saved";
 
 type Coverage = { store_id: number; lead_days: number; service_days: number[]; revision: number; active: boolean };
 type Store = { id: number; name_vi: string; name_en: string };
@@ -40,7 +41,7 @@ export function LocalityList({ locale, refresh = 0, action }: {
     </div>
     {error ? <p role="alert">{vi ? "Không tải được khu vực." : "Could not load localities."}</p>
       : !data ? <Loading locale={locale} rows={6} />
-      : data.items.length === 0 ? <p role="status">{vi ? "Không tìm thấy khu vực." : "No localities found."}</p>
+      : data.items.length === 0 ? <Nothing next={vi ? "Đổi từ khóa hoặc trạng thái." : "Change the search or status."}>{vi ? "Không tìm thấy khu vực." : "No localities found."}</Nothing>
       : <ul className="divide-y list-none p-0">{data.items.map((row) => <li className="flex flex-wrap items-center justify-between gap-2 py-3 wrap-break-word" key={row.code}>
         <div className="min-w-0"><strong>{row[vi ? "name_vi" : "name_en"] ?? row.code}</strong> <span className="text-muted-foreground">· {row.active ? (vi ? "Hoạt động" : "Active") : (vi ? "Đã ngừng" : "Retired")}</span><div className="text-sm text-muted-foreground">{row.code}</div></div>
         {action(row)}

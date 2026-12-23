@@ -30,7 +30,7 @@ import { AdminDiscounts } from "./admin-discounts";
 import { request, RequestError, useAdminData } from "./staff-request";
 import { AssessmentDesk } from "./workshop";
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "./components/ui/table";
-import { Loading, NavCount, WaitButton } from "./states";
+import { Loading, NavCount, Nothing, WaitButton } from "./states";
 import "./staff-desk.css";
 
 type Profile = { email: string; role: string };
@@ -80,7 +80,7 @@ function ProductList({ locale }: { locale: Locale }) {
           <span>{product.published ? (vi ? "Đã đăng" : "Published") : (vi ? "Bản nháp" : "Draft")}</span>
           <span aria-hidden="true">↗</span>
         </Link>
-      </li>)}</ul> : <p>{vi ? "Không tìm thấy sản phẩm." : "No products found."}</p>
+      </li>)}</ul> : <Nothing next={vi ? "Đổi nhóm, danh mục hoặc từ khóa." : "Change the group, category or search words."}>{vi ? "Không tìm thấy sản phẩm." : "No products found."}</Nothing>
       : <Loading locale={locale} rows={8} />}
     <div className="flex flex-wrap gap-2">
       <Button type="button" variant="outline" disabled={offset === 0} onClick={() => setOffset(offset - 30)}>{vi ? "Trang trước" : "Previous"}</Button>

@@ -11,7 +11,7 @@ import { WheelTop } from "./wheel-top";
 import { RateCredit } from "./rate-credit";
 import { Button } from "./components/ui/button";
 import { Sheet, SheetClose, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle, SheetTrigger } from "./components/ui/sheet";
-import { Loading, WaitButton } from "./states";
+import { Loading, Nothing, WaitButton } from "./states";
 
 type Display = { locale: Locale; currency: Currency };
 
@@ -176,7 +176,7 @@ function CartContents({ locale, currency, cards, onNavigate }: Display & { cards
     {busy && !cart && <Loading locale={locale} rows={2} />}
     {notice && <p role="alert">{text[notice]}</p>}
     {notice === "error" && <WaitButton variant="outline" busy={busy} onClick={() => void refresh()}>{text.retry}</WaitButton>}
-    {cart && !cart.lines.length && !cart.services.length && <p>{text.empty}</p>}
+    {cart && !cart.lines.length && !cart.services.length && <Nothing next={<Link className="button inverse" to="/bikes" onClick={onNavigate}>{vi ? "Xem xe đạp" : "Shop bikes"}</Link>}>{text.empty}</Nothing>}
     {!!cart?.lines.length && <ul className="cart-lines" aria-label={text.title}>
       {cart.lines.map((line) => {
         const name = lineName(line, locale);
@@ -268,8 +268,7 @@ export function CartPage({ locale, currency }: Display) {
       <p>{text.noHold}</p>
     </WheelTop>
     <div className="cart-body">
-      <div><CartContents locale={locale} currency={currency} cards={cards} />
-        {cart && !lines.length && !cart.services.length && <Link className="button inverse" to="/bikes">{vi ? "Xem xe đạp" : "Shop bikes"}</Link>}</div>
+      <div><CartContents locale={locale} currency={currency} cards={cards} /></div>
       {cart && (lines.length > 0 || cart.services.length > 0) && <section className="cart-summary" aria-labelledby="summary-heading">
         <h2 id="summary-heading">{vi ? "Tóm tắt" : "Summary"}</h2>
         <dl>
