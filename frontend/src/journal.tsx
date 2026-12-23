@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { Link } from "react-router";
 import type { Locale } from "./api";
+import { photoSet } from "./media";
 import { request, RequestError } from "./staff-request";
 import { Loading } from "./states";
 import "./journal.css";
@@ -101,7 +102,7 @@ export function JournalBody({ copy, cover }: { copy: JournalCopy; cover?: string
       <h1>{copy.title}</h1>
       {copy.description && <p>{copy.description}</p>}
     </header>
-    {cover && <img src={cover} alt="" width={1420} height={1000} referrerPolicy="no-referrer" className="journal-photo" />}
+    {cover && <img src={cover} srcSet={photoSet(cover)} sizes="(max-width: 860px) 95vw, 50vw" alt="" width={1420} height={1000} referrerPolicy="no-referrer" className="journal-photo" />}
     <div className="journal-body">{blocks(copy.body)}</div>
   </article>;
 }
