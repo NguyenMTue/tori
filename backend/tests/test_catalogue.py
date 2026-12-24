@@ -172,3 +172,10 @@ def test_catalogue_in_stock_at_one_store(monkeypatch: pytest.MonkeyPatch) -> Non
             db.commit()
     for path in ("/api/bikes", "/api/products"):
         assert client.get(path, params={"store": "danang"}).status_code == 422
+
+
+def test_only_bikes_carry_bike_spec_tables() -> None:
+    # Shop pages reuse the bike table, keyed "Phuộc/Fork" and so on, under other products.
+    for record in json.loads(catalogue_path.read_text()):
+        if record["department"] != "bikes":
+            assert not any("/" in key for key in record["specs"] or {}), record["id"]

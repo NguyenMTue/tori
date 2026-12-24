@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -9,16 +9,15 @@ from sqlalchemy import (
     and_,
     case,
     delete,
-    false,
     func,
     or_,
     select,
     update,
 )
 
-from tori.account_export import owned_orders
+from tori.account_export import guest_visits, linked_orders
 from tori.account_mail import queue_proof
-from tori.account_security import current_hash, limit_account, mutation
+from tori.account_security import limit_account, mutation, require_recent_sign_in
 from tori.admin_audit import audit_change
 from tori.db import Database
 from tori.fulfilment import staff_user
@@ -37,7 +36,6 @@ from tori.models import (
     MailProof,
     Order,
     OrderAccessGrant,
-    OrderClaim,
     OrderHistory,
     OrderLine,
     OrderUnit,
@@ -67,8 +65,6 @@ router = APIRouter()
 # What the desk can confirm comes first, then the rest, oldest first.
 page_size = 50
 removed = "[deleted]"
-# What cannot be undone needs more than a session somebody left open.
-recent_sign_in = timedelta(minutes=15)
 
 
 class DeletionState(BaseModel):
@@ -92,15 +88,6 @@ def open_request(user: User) -> Select[AccountDeletion]:
     return select(AccountDeletion).where(
         AccountDeletion.user_id == user.id, *still_open
     )
-
-
-def require_recent_sign_in(request: Request, db: Database) -> None:
-    recent = select(LoginSession.id).where(
-        LoginSession.token_hash == current_hash(request),
-        LoginSession.proved_at > func.clock_timestamp() - recent_sign_in,
-    )
-    if db.scalar(recent) is None:
-        raise HTTPException(401, detail={"code": "recent_sign_in_required"})
 
 
 @router.get("/me/deletion")
@@ -135,30 +122,6 @@ def withdraw_deletion(request: Request, db: Database) -> Response:
             raise HTTPException(404, detail={"code": "deletion_not_found"})
         found.withdrawn_at = database_time(db)
     return Response(status_code=204)
-
-
-def linked_orders(user: User) -> Select[UUID]:
-    """Own orders, and unclaimed guest orders under the address the person proved."""
-    if user.email_verified_at is None:
-        return owned_orders(user)
-    contact = Order.snapshot["contact"]["email"].astext
-    guest = (
-        Order.principal.not_in(select(User.id))
-        & ~select(OrderClaim.order_id).where(OrderClaim.order_id == Order.id).exists()
-        & (func.lower(func.btrim(contact)) == user.email.lower())
-    )
-    return select(Order.id).where(or_(Order.id.in_(owned_orders(user)), guest))
-
-
-def guest_visits(user: User) -> Select[UUID]:
-    """Workshop visits booked without an account under the address the person proved."""
-    contact = Assessment.request_data["contact"].astext
-    return select(Assessment.booking_id).where(
-        false()
-        if user.email_verified_at is None
-        else Assessment.principal.not_in(select(User.id))
-        & (func.lower(func.btrim(contact)) == user.email.lower())
-    )
 
 
 def own_bookings(user: User, orders: Select[UUID] | list[UUID]) -> Select[UUID]:

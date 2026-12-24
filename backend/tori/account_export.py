@@ -7,10 +7,10 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, Request, Response
-from sqlalchemy import Select, Text, func, or_, select
+from sqlalchemy import ColumnElement, Select, Text, false, func, or_, select
 from sqlalchemy.dialects.postgresql import array
 
-from tori.account_security import limit_account, mutation
+from tori.account_security import limit_account, mutation, require_recent_sign_in
 from tori.checkout import QuoteView
 from tori.db import Database
 from tori.models import (
@@ -61,6 +61,35 @@ def owned_orders(user: User) -> Select[UUID]:
     )
 
 
+def under_address(contact: ColumnElement[str], user: User) -> ColumnElement[bool]:
+    """A guest's typed contact is the account's address, as `Mailbox` would store it."""
+    # The database's own lower() turns 'İ' into 'i'; ICU lowercases like Python.
+    return func.lower(func.btrim(contact).collate("und-x-icu")) == user.email.lower()
+
+
+def linked_orders(user: User) -> Select[UUID]:
+    """Own orders, and unclaimed guest orders under the address the person proved."""
+    if user.email_verified_at is None:
+        return owned_orders(user)
+    contact = Order.snapshot["contact"]["email"].astext
+    guest = (
+        Order.principal.not_in(select(User.id))
+        & ~select(OrderClaim.order_id).where(OrderClaim.order_id == Order.id).exists()
+        & under_address(contact, user)
+    )
+    return select(Order.id).where(or_(Order.id.in_(owned_orders(user)), guest))
+
+
+def guest_visits(user: User) -> Select[UUID]:
+    """Workshop visits booked without an account under the address the person proved."""
+    contact = Assessment.request_data["contact"].astext
+    return select(Assessment.booking_id).where(
+        false()
+        if user.email_verified_at is None
+        else Assessment.principal.not_in(select(User.id)) & under_address(contact, user)
+    )
+
+
 def records(db: Database, query: Select[*tuple[Any, ...]]) -> list[Record]:
     return [dict(row) for row in db.execute(query).mappings()]
 
@@ -73,7 +102,7 @@ def by_order(db: Database, query: Select[*tuple[Any, ...]]) -> dict[UUID, list[R
 
 
 def order_records(db: Database, user: User) -> list[Record]:
-    owned = owned_orders(user)
+    owned = linked_orders(user)
     lines = by_order(
         db,
         select(
@@ -228,8 +257,9 @@ def booking_records(db: Database, user: User) -> list[Record]:
         .outerjoin(Order, Order.id == Booking.order_id)
         .where(
             or_(
-                Booking.order_id.in_(owned_orders(user)),
+                Booking.order_id.in_(linked_orders(user)),
                 Assessment.principal == user.id,
+                Booking.id.in_(guest_visits(user)),
             )
         )
         .order_by(Booking.starts_at, Booking.id)
@@ -261,7 +291,7 @@ def support_records(db: Database, user: User) -> list[Record]:
             .where(
                 or_(
                     SupportThread.customer_id == user.id,
-                    SupportThread.order_id.in_(owned_orders(user)),
+                    SupportThread.order_id.in_(linked_orders(user)),
                 )
             )
             .order_by(SupportThread.created_at, SupportThread.id)
@@ -301,7 +331,7 @@ def address_records(db: Database, user: User) -> list[Record]:
             Quote.snapshot["principal"].astext == str(user.id),
         )
     )
-    ordered = select(Order.snapshot).where(Order.id.in_(owned_orders(user)))
+    ordered = select(Order.snapshot).where(Order.id.in_(linked_orders(user)))
     found = {
         (request.get("delivery_locality"), request["delivery_address"])
         for query in (typed, ordered)
@@ -417,6 +447,7 @@ def trade_in_records(db: Database, user: User) -> list[Record]:
 def export_account(request: Request, response: Response, db: Database) -> Record:
     """Built for this answer only: nothing is written to disk or kept."""
     user = customer(request, db)
+    require_recent_sign_in(request, db)
     limit_account(db, user, "export")
     data = account_data(db, user, database_time(db))
     db.commit()

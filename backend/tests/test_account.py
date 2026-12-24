@@ -1,24 +1,174 @@
 import os
-from datetime import timedelta
+from datetime import datetime, timedelta, tzinfo
+from typing import Self
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from tori.account_mail import FakeMailtrap, deliver_mail
-from tori.auth import session_cookie, token_hash
+from tori.account_mail import (
+    FakeMailtrap,
+    deliver_mail,
+    mails_per_recipient,
+    recipient_allowed,
+)
+from tori.auth import account_failures, half_hour, passwords, session_cookie, token_hash
 from tori.db import database_engine
 from tori.main import app
-from tori.models import MailProof, MailProofToken, OutboxJob
+from tori.models import LoginLimit, MailProof, MailProofToken, OutboxJob, User
 from tori.rates import database_time
 
 pytestmark = pytest.mark.skipif(
     "TORI_TEST_DATABASE_URL" not in os.environ,
     reason="Set TORI_TEST_DATABASE_URL to a migrated disposable PostgreSQL database",
 )
+
+
+class FixedClock(datetime):
+    @classmethod
+    def now(cls, tz: tzinfo | None = None) -> Self:
+        return cls(2026, 1, 1, 0, 10, tzinfo=tz)
+
+
+def test_one_inbox_gets_a_few_mails_however_many_addresses_ask(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # One half-hour window for the whole test, whenever it runs.
+    monkeypatch.setattr("tori.auth.datetime", FixedClock)
+    origin = "https://tori.test"
+    monkeypatch.setenv("APP_ORIGIN", origin)
+    monkeypatch.setenv("DATABASE_URL", os.environ["TORI_TEST_DATABASE_URL"])
+    newcomer, member = (f"{uuid4().hex}@example.test" for _ in range(2))
+    with Session(database_engine()) as db, db.begin():
+        db.add(User(email=member, password_hash=passwords.hash("test-password")))
+    for path, email in (("signup", newcomer), ("forgot", member)):
+        for address in range(mails_per_recipient + 3):
+            with TestClient(
+                app, base_url=origin, client=(f"{email}-{address}", 5000)
+            ) as client:
+                answer = client.post(
+                    f"/api/auth/email/{path}",
+                    json={"email": f" {email.upper()} "},
+                    headers={"Origin": origin},
+                )
+                assert answer.status_code == 202
+        with Session(database_engine()) as db:
+            sent = db.scalars(select(MailProof.id).where(MailProof.email == email))
+            assert len(sent.all()) == mails_per_recipient
+
+
+def test_other_mails_to_an_inbox_leave_its_reset_link(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("tori.auth.datetime", FixedClock)
+    origin = "https://tori.test"
+    monkeypatch.setenv("APP_ORIGIN", origin)
+    monkeypatch.setenv("DATABASE_URL", os.environ["TORI_TEST_DATABASE_URL"])
+    member = f"{uuid4().hex}@example.test"
+    with Session(database_engine()) as db, db.begin():
+        db.add(User(email=member, password_hash=passwords.hash("test-password")))
+        for _ in range(mails_per_recipient):
+            assert recipient_allowed(db, member)
+        assert not recipient_allowed(db, member)
+    with TestClient(app, base_url=origin, client=(member, 5000)) as client:
+        answer = client.post(
+            "/api/auth/email/forgot", json={"email": member}, headers={"Origin": origin}
+        )
+    assert answer.status_code == 202
+    with Session(database_engine()) as db:
+        sent = db.scalars(select(MailProof.purpose).where(MailProof.email == member))
+        assert sent.all() == ["reset"]
+
+
+def test_plus_tags_share_one_inbox_cap(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("tori.auth.datetime", FixedClock)
+    monkeypatch.setenv("DATABASE_URL", os.environ["TORI_TEST_DATABASE_URL"])
+    local = uuid4().hex
+    with Session(database_engine()) as db:
+        allowed = [
+            recipient_allowed(db, f"{local}+{tag}@example.test")
+            for tag in range(mails_per_recipient + 1)
+        ]
+    assert allowed == [True] * mails_per_recipient + [False]
+
+
+def test_domain_spellings_share_one_inbox_cap(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("tori.auth.datetime", FixedClock)
+    monkeypatch.setenv("DATABASE_URL", os.environ["TORI_TEST_DATABASE_URL"])
+    local = uuid4().hex
+    spellings = ["bücher.test", "xn--bcher-kva.test", "ｂücher.test", "bücher.test"]
+    with Session(database_engine()) as db:
+        allowed = [recipient_allowed(db, f"{local}@{domain}") for domain in spellings]
+    assert allowed == [True] * mails_per_recipient + [False]
+
+
+def test_gmail_spellings_share_one_inbox_cap(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("tori.auth.datetime", FixedClock)
+    monkeypatch.setenv("DATABASE_URL", os.environ["TORI_TEST_DATABASE_URL"])
+    local = uuid4().hex
+    dotted = f"{local[:4]}.{local[4:]}"
+    spellings = [
+        f"{dotted}@gmail.com",
+        f"{local}@googlemail.com",
+        f"{local[:2]}.{local[2:]}+shop@GMail.com",
+        f"{local}@gmail.com",
+    ]
+    with Session(database_engine()) as db:
+        allowed = [recipient_allowed(db, email) for email in spellings]
+        # Elsewhere a dot may name another inbox.
+        other = recipient_allowed(db, f"{dotted}@example.test")
+    assert allowed == [True] * mails_per_recipient + [False]
+    assert other
+
+
+def test_reset_lifts_the_lock_that_guesses_put_on_password_login(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("tori.auth.datetime", FixedClock)
+    origin = "https://tori.test"
+    monkeypatch.setenv("APP_ORIGIN", origin)
+    monkeypatch.setenv("DATABASE_URL", os.environ["TORI_TEST_DATABASE_URL"])
+    member = f"{uuid4().hex}@example.test"
+    failures = f"login-fail:{token_hash(member).hex()}"
+    headers = {"Origin": origin}
+    with Session(database_engine()) as db, db.begin():
+        db.add(User(email=member, password_hash=passwords.hash("test-password")))
+        db.add(
+            LoginLimit(
+                client=failures, window_start=half_hour(), attempts=account_failures
+            )
+        )
+    try:
+        with TestClient(app, base_url=origin, client=(member, 5000)) as client:
+            login = {"email": member, "password": "a brand new password"}
+            locked = client.post("/api/auth/login", json=login, headers=headers)
+            assert locked.status_code == 429
+            forgot = client.post(
+                "/api/auth/email/forgot", json={"email": member}, headers=headers
+            )
+            assert forgot.status_code == 202
+            mail = FakeMailtrap()
+            while deliver_mail(database_engine(), mail):
+                pass
+            (message,) = [m for m in mail.messages if m.recipient == member]
+            token = parse_qs(urlsplit(message.link).fragment)["token"][0]
+            reset = {"token": token, "password": login["password"]}
+            assert (
+                client.post(
+                    "/api/auth/email/reset", json=reset, headers=headers
+                ).status_code
+                == 204
+            )
+            assert (
+                client.post("/api/auth/login", json=login, headers=headers).status_code
+                == 200
+            )
+    finally:
+        with Session(database_engine()) as db, db.begin():
+            db.execute(delete(LoginLimit).where(LoginLimit.client == failures))
 
 
 def test_signup_requires_mailbox_proof(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -125,6 +275,8 @@ def test_signup_requires_mailbox_proof(monkeypatch: pytest.MonkeyPatch) -> None:
             ).status_code
             == 204
         )
+        # Signed in by the reset itself, before more guesses could lock them out.
+        assert client.get("/api/me").json() == {"email": email, "role": "customer"}
         assert (
             client.get(
                 "/api/me", headers={"Cookie": f"{session_cookie}={old_cookie}"}
