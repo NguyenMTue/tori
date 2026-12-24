@@ -9,6 +9,10 @@ on:
   workflow_call:
   workflow_dispatch:
     inputs:
+      randomly_seed:
+        description: Shuffle backend tests with this pytest-randomly seed to expose order dependence
+        type: string
+        default: ""
       grep:
         description: "Playwright --grep filter for e2e (empty = all)"
         type: string
@@ -59,7 +63,10 @@ jobs:
       - run: uv run --locked alembic check
       - run: uv run --locked alembic downgrade base
       - run: uv run --locked alembic upgrade head
-      - run: uv run --locked pytest
+      # Each xdist worker gets its own database clone (backend/tests/conftest.py).
+      - run: uv run --locked pytest -n 4 --dist loadfile ${RANDOMLY_SEED:+-p randomly -p no:cacheprovider --randomly-seed=$RANDOMLY_SEED}
+        env:
+          RANDOMLY_SEED: ${{ inputs.randomly_seed }}
   frontend:
     if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
