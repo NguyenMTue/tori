@@ -20,6 +20,8 @@ from test_checkout import (
     staff_login,
 )
 
+from tori.account_mail import mails_per_recipient, recipient_allowed
+from tori.auth import half_hour
 from tori.db import database_engine
 from tori.main import app
 from tori.models import (
@@ -203,4 +205,38 @@ def test_overtaken_ready_mail_is_not_sent(
             assert booked.status_code == 200, booked.text
             done = admin.post(f"/api/admin/orders/{order_id}/collect", headers=headers)
         assert done.status_code == 200, done.text
+    assert purposes(order_id) == ["confirm_order"]
+
+
+def test_a_card_capture_confirms_past_the_inbox_cap(
+    checkout_data: tuple[TestClient, str, list[int]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, sku, stores = checkout_data
+    # One window for the whole test, also across a :00 or :30 boundary.
+    window = half_hour()
+    monkeypatch.setattr("tori.account_mail.half_hour", lambda: window)
+    email = f"{sku}@example.test"
+    body = {
+        **pay_request(
+            client,
+            sku,
+            1,
+            pickup_store_id=stores[0],
+            pickup_slot_id=pickup_slot(stores[0]),
+        ),
+        "email": email,
+    }
+    placed = client.post(
+        "/api/orders", headers={**headers, "Idempotency-Key": "capped"}, json=body
+    )
+    assert placed.status_code == 201, placed.text
+    order_id = UUID(placed.json()["order_id"])
+    with Session(database_engine()) as db, db.begin():
+        order = db.get_one(Order, order_id)
+        for _ in range(mails_per_recipient):
+            assert recipient_allowed(db, email, f"order_mail:{order.principal}")
+        total = order.total_minor
+    with Session(database_engine()) as db, db.begin():
+        assert decide_capture(db, order_id, f"capped-{sku}", total, "VND") == "sale"
+    # A paid order always confirms: the cap is for orders that cost nothing to place.
     assert purposes(order_id) == ["confirm_order"]
