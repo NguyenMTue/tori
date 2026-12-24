@@ -13,12 +13,14 @@ import { OrderWarranty } from "./warranty";
 import { FirstService } from "./workshop";
 import { NativeSelect, NativeSelectOption } from "./components/ui/native-select";
 import { storeName, useStores } from "./use-stores";
+import { refundStatus } from "./refund-status";
 import { Loading, WaitButton } from "./states";
 import { GuestDone } from "./guest-done";
 
 interface Order {
   id: string;
   state: string;
+  cancelled?: boolean;
   revision: number;
   currency: Currency;
   total_minor: number;
@@ -46,13 +48,13 @@ const copy = {
     resume: "Tiếp tục thanh toán bằng thẻ",
     pendingPayment: "Chưa xác nhận đã thanh toán. Đừng đặt lại đơn hàng.",
     title: "Chi tiết đơn hàng", unavailable: "Không thể mở đơn hàng. Nếu đơn thuộc tài khoản của bạn, hãy đăng nhập. Nếu bạn mua không cần tài khoản, hãy tìm lại đơn bằng email đã đặt và mã đơn hàng trong địa chỉ trang này.", find: "Tìm đơn hàng mua không cần tài khoản", refresh: "Cập nhật trạng thái", reference: "Mã đơn hàng", details: "Xem chi tiết đơn hàng", total: "Tổng đơn hàng", fee: "Phí giao hàng", discount: "Giảm giá", rewards: "Giảm từ điểm thưởng", tradeIn: "Trừ khoản thu cũ", goods: "Sản phẩm", pickup: "Nhận tại cửa hàng", shipments: "Giao hàng", transfers: "Chuyển hàng", workshop: "Lịch xưởng", refunds: "Hoàn tiền", promise: "Dự kiến", tracking: "Mã vận đơn", choose: "Chọn giờ nhận hàng", book: "Đặt giờ nhận", retry: "Không thể đặt giờ này. Hãy kiểm tra lại trạng thái và chọn giờ khác.", noSlots: "Chưa có giờ nhận hàng.", payment: "Chưa xác nhận đã thanh toán. Không thanh toán lại cho cùng đơn hàng.",
-    statuses: { pending: "Đơn hàng đang chờ xác nhận", checking: "Đang kiểm tra thanh toán", kept: "Đơn hàng đã được xác nhận", closed: "Đơn hàng đã đóng", held: "Đang giữ chỗ", booked: "Đã đặt lịch", ready: "Sẵn sàng để nhận", collected: "Đã nhận hàng", released: "Đã hủy giữ chỗ", preparing: "Đang chuẩn bị", shipped: "Đã gửi", delivered: "Đã giao", cancelled: "Đã hủy", in_transit: "Đang chuyển", arrived: "Đã đến", checked_in: "Đã đến xưởng", completed: "Đã hoàn tất", expired: "Đã hết hạn", succeeded: "Đã hoàn tiền", failed: "Không thành công", needs_review: "Đang xem xét" },
+    statuses: { pending: "Đơn hàng đang chờ xác nhận", checking: "Đang kiểm tra thanh toán", kept: "Đơn hàng đã được xác nhận", closed: "Đơn hàng đã đóng", held: "Đang giữ chỗ", booked: "Đã đặt lịch", ready: "Sẵn sàng để nhận", collected: "Đã nhận hàng", released: "Đã hủy giữ chỗ", preparing: "Đang chuẩn bị", shipped: "Đã gửi", delivered: "Đã giao", cancelled: "Đã hủy", in_transit: "Đang chuyển", arrived: "Đã đến", checked_in: "Đã đến xưởng", completed: "Đã hoàn tất", expired: "Đã hết hạn", succeeded: "Đã hoàn tiền", failed: "Không thành công" },
   },
   en: {
     resume: "Resume card payment",
     pendingPayment: "Payment is not confirmed. Do not place another order.",
     title: "Order details", unavailable: "Could not open this order. If it belongs to your account, sign in. If you ordered without an account, find it again with your email address and the order ID in this page's address.", find: "Find a guest order", refresh: "Refresh status", reference: "Order reference", details: "View order details", total: "Order total", fee: "Delivery fee", discount: "Discount", rewards: "Points discount", tradeIn: "Trade-in credit", goods: "Items", pickup: "Store pickup", shipments: "Shipments", transfers: "Store transfers", workshop: "Workshop appointments", refunds: "Refunds", promise: "Estimated", tracking: "Tracking number", choose: "Choose a pickup time", book: "Book pickup", retry: "Could not book this time. Check the current status and choose another time.", noSlots: "No pickup times are available.", payment: "Payment is not confirmed. Do not repay the same order.",
-    statuses: { pending: "Order awaiting confirmation", checking: "Checking payment", kept: "Order confirmed", closed: "Order closed", held: "Held", booked: "Booked", ready: "Ready to collect", collected: "Collected", released: "Released", preparing: "Preparing", shipped: "Shipped", delivered: "Delivered", cancelled: "Cancelled", in_transit: "In transit", arrived: "Arrived", checked_in: "Checked in", completed: "Completed", expired: "Expired", succeeded: "Refunded", failed: "Failed", needs_review: "Under review" },
+    statuses: { pending: "Order awaiting confirmation", checking: "Checking payment", kept: "Order confirmed", closed: "Order closed", held: "Held", booked: "Booked", ready: "Ready to collect", collected: "Collected", released: "Released", preparing: "Preparing", shipped: "Shipped", delivered: "Delivered", cancelled: "Cancelled", in_transit: "In transit", arrived: "Arrived", checked_in: "Checked in", completed: "Completed", expired: "Expired", succeeded: "Refunded", failed: "Failed" },
   },
 };
 
@@ -123,20 +125,15 @@ function OrderView({ locale, orderId, result }: { locale: Locale; orderId: strin
     if (value === "allocated") return text.statuses.preparing;
     return text.statuses[value as keyof typeof text.statuses] ?? value;
   };
-  const refundStatus = (value: string) => {
-    if (value === "due") return locale === "vi" ? "Chờ hoàn tiền — chưa hoàn" : "Refund due — not yet refunded";
-    if (value === "checking") return locale === "vi" ? "Đang xác minh hoàn tiền" : "Verifying refund — not yet confirmed";
-    if (value === "blocked") return locale === "vi" ? "Hoàn tiền cần xem xét — chưa xác nhận" : "Refund needs review — not yet confirmed";
-    return status(value);
-  };
+  const headline = order && status(order.cancelled ? "cancelled" : order.state);
   const money = (amount: number) => formatPrice(amount, locale, order?.currency ?? "VND");
   const time = (value: string) => new Intl.DateTimeFormat(locale === "vi" ? "vi-VN" : "en-US", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Ho_Chi_Minh" }).format(new Date(value));
 
   return <section className="checkout-page">
-    <h1 ref={heading} tabIndex={-1}>{result && order ? status(order.state) : text.title}</h1>
+    <h1 ref={heading} tabIndex={-1}>{result && order ? headline : text.title}</h1>
     {!order && (failed ? <><p role="alert">{text.unavailable}</p><p><Link to="/account/order-access">{text.find}</Link></p></> : <Loading locale={locale} rows={6} />)}
     {order && <>
-      {!result && <p role="status">{status(order.state)}</p>}
+      {!result && <p role="status">{headline}</p>}
       <p>{text.reference}: <strong>{order.id}</strong></p>
       {pickupStore && <p>{text.pickup}: <strong>{storeName(pickupStore, locale)}</strong></p>}
       {order.state === "pending" && <p>{text.pendingPayment}</p>}
@@ -171,7 +168,7 @@ function OrderView({ locale, orderId, result }: { locale: Locale; orderId: strin
           {bookFailed && <p role="alert">{text.retry}</p>}
         </>}
         {order.workshop.length > 0 && <><h2>{text.workshop}</h2><ul>{order.workshop.map((visit) => <li key={visit.id}>{visit.name} · {time(visit.starts_at)} · {status(visit.state)} · {money(visit.net_minor)}{order.workshop_management && visit.state === "booked" && <> · <Link to={`/workshop/bookings/${visit.id}`}>{locale === "vi" ? "Quản lý lịch hẹn" : "Manage visit"}</Link></>}</li>)}</ul></>}
-        {order.refunds.length > 0 && <><h2>{text.refunds}</h2><ul>{order.refunds.map((refund, index) => <li key={index}>{money(refund.amount_minor)} · {refundStatus(refund.status)}{refund.includes_delivery_fee && ` · ${locale === "vi" ? "Bao gồm phí giao hàng" : "Includes delivery fee"}`}</li>)}</ul></>}
+        {order.refunds.length > 0 && <><h2>{text.refunds}</h2><ul>{order.refunds.map((refund, index) => <li key={index}>{money(refund.amount_minor)} · {refundStatus(refund.status, locale)}{refund.includes_delivery_fee && ` · ${locale === "vi" ? "Bao gồm phí giao hàng" : "Includes delivery fee"}`}</li>)}</ul></>}
         {order.aftercare && <CustomerAftercare locale={locale} path={path} order={order} money={money} time={time} refreshVersion={version} reload={async () => {
           setOrder(await shopRequest<Order>(path));
         }} />}

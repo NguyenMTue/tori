@@ -13,6 +13,8 @@ from tori.rates import database_time
 
 check_interval = timedelta(seconds=30)
 review_interval = timedelta(minutes=10)
+# Stripe asks for another way to pay a refused refund, so try few times, then stop.
+retry_waits = (timedelta(minutes=10), timedelta(hours=1))
 
 RefundStatus = Literal[
     "pending", "requires_action", "succeeded", "failed", "canceled", "unknown"
@@ -110,6 +112,10 @@ class RefundLease:
 negative = {"failed", "canceled"}
 
 
+def refused_for_good(attempt: RefundAttempt) -> bool:
+    return attempt.status in negative and attempt.generation > len(retry_waits)
+
+
 def hold_refund(
     refund: Refund, status: Literal["blocked", "needs_review"], reason: str
 ) -> None:
@@ -146,6 +152,16 @@ def lease_refund(engine: Engine, refund_id: UUID) -> RefundLease | None:
             return None
         if payment.refund_lease_until is not None and payment.refund_lease_until > now:
             return None
+        if refund.status == "due":
+            latest = db.scalar(
+                select(RefundAttempt)
+                .where(RefundAttempt.refund_id == refund.id)
+                .order_by(RefundAttempt.generation.desc())
+                .limit(1)
+            )
+            if latest is not None and refused_for_good(latest):
+                hold_refund(refund, "needs_review", "refund_refused")
+                return None
         payment.refund_generation += 1
         payment.refund_lease_until = now + timedelta(minutes=2)
         return RefundLease(
@@ -191,6 +207,8 @@ def apply_remote(
     if remote.status == "succeeded":
         refund.status = "succeeded"
         refund.review_reason = None
+    elif newest and refund.status != "succeeded" and refused_for_good(attempt):
+        hold_refund(refund, "needs_review", "refund_refused")
     elif newest and refund.status != "succeeded":
         refund.status = "due" if remote.status in negative else "checking"
         refund.review_reason = None
@@ -307,6 +325,14 @@ def prepare_submission(
         if latest is not None and latest.provider_refund_id not in seen:
             hold_refund(refund, "needs_review", "provider_refund_missing")
             return None
+        if latest is not None:
+            if refused_for_good(latest):
+                hold_refund(refund, "needs_review", "refund_refused")
+                return None
+            retry_at = latest.first_sent_at + retry_waits[latest.generation - 1]
+            if now < retry_at:
+                refund.next_attempt_at = retry_at
+                return None
         generation = latest.generation + 1 if latest else 1
         key = f"tori-refund:{refund.id}:{generation}"
         db.add(

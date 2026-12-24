@@ -16,8 +16,10 @@ from tori.fulfilment import (
     BookingView,
     CashRefundView,
     ExchangeView,
+    RefundView,
     ShipmentView,
     TransferView,
+    cancelled_orders,
     pickup_announced,
     require_announceable,
     require_store,
@@ -33,6 +35,7 @@ from tori.models import (
     Payment,
     PickupSlot,
     Refund,
+    RefundUnit,
     ReturnClaim,
     Shipment,
     TradeIn,
@@ -74,6 +77,7 @@ def review_reasons(db: Session, order_ids: list[UUID]) -> dict[UUID, list[str]]:
 class DeskOrderSummary(BaseModel):
     id: UUID
     state: str
+    cancelled: bool
     payment_reviews: list[str]
 
 
@@ -131,6 +135,8 @@ class DeskOrder(DeskOrderSummary):
     cash: CashPaymentView | None
     cash_deadline: datetime | None
     cash_refunds: list[CashRefundView]
+    currency: str
+    refunds: list[RefundView]
     shipments: list[ShipmentView]
     transfers: list[TransferView]
     units: list[DeskUnit]
@@ -184,6 +190,15 @@ def can_mark_ready(db: Session, order: Order, appointment: Appointment) -> bool:
     except HTTPException:
         return False
     return True
+
+
+def refund_scope(store_id: int) -> ColumnElement[bool]:
+    return or_(
+        Refund.id.in_(
+            select(RefundUnit.refund_id).join(OrderUnit).where(unit_scope(store_id))
+        ),
+        Refund.booking_id.in_(select(Booking.id).where(Booking.store_id == store_id)),
+    )
 
 
 def order_match(term: str) -> ColumnElement[bool]:
@@ -241,10 +256,12 @@ def orders(
             .limit(limit)
         ).all()
         reasons = review_reasons(db, [order_id for order_id, _, _ in rows])
+        cancelled = cancelled_orders(db, list(reasons))
         return [
             DeskOrderRow(
                 id=order_id,
                 state=state,
+                cancelled=order_id in cancelled,
                 payment_reviews=reasons[order_id],
                 customer_name=name,
             )
@@ -284,7 +301,9 @@ def order_detail(
             .where(ReturnClaim.order_id == order_id)
         )
         trade_in = select(TradeIn).where(TradeIn.order_id == order_id)
+        refunds = select(Refund).where(Refund.order_id == order_id)
         if store_id is not None:
+            refunds = refunds.where(refund_scope(store_id))
             shipments = shipments.where(shipment_scope(store_id))
             transfers = transfers.where(transfer_scope(store_id))
             units = units.where(unit_scope(store_id))
@@ -312,6 +331,7 @@ def order_detail(
         return DeskOrder(
             id=order.id,
             state=order.state,
+            cancelled=order.id in cancelled_orders(db, [order.id]),
             payment_reviews=review_reasons(db, [order.id])[order.id],
             operator_store_id=store_id,
             cash=cash,
@@ -326,6 +346,11 @@ def order_detail(
             ]
             if cash is not None and actor.role == "admin"
             else [],
+            currency=order.currency,
+            refunds=[
+                RefundView.model_validate(refund)
+                for refund in db.scalars(refunds.order_by(Refund.id))
+            ],
             shipments=[
                 ShipmentView.model_validate(row)
                 for row in db.scalars(shipments.order_by(Shipment.id))
