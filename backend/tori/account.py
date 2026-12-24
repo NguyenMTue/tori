@@ -41,7 +41,9 @@ class Mailbox(BaseModel):
         email = value.strip().lower()
         local, separator, domain = email.partition("@")
         if (
-            not local
+            # Checked again here: lower-casing can lengthen it, as U+0130 does.
+            len(email) > 254
+            or not local
             or not separator
             or '"' in local
             or "@" in domain
