@@ -2,6 +2,7 @@ plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
+    alias(libs.plugins.roborazzi)
 }
 
 kotlin {
@@ -44,6 +45,21 @@ android {
     }
 
     androidResources { localeFilters += listOf("en", "vi") }
+
+    testOptions {
+        unitTests {
+            // Robolectric reads the app's strings, fonts and themes.
+            isIncludeAndroidResources = true
+            // Roborazzi's advice: draws shadows and shapes as a phone does.
+            all { it.systemProperties["robolectric.pixelCopyRenderMode"] = "hardware" }
+        }
+    }
+}
+
+// The screenshots CI compares against; record them again with the Android workflow's `record` input.
+roborazzi {
+    outputDir.set(file("src/test/screenshots"))
+    compare { outputDir.set(file("build/outputs/roborazzi")) }
 }
 
 dependencies {
@@ -68,4 +84,9 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)
     testImplementation(libs.okhttp.mockwebserver)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.compose.ui.test.junit4)
+    testImplementation(libs.roborazzi)
+    // The empty activity that createComposeRule starts.
+    debugImplementation(libs.compose.ui.test.manifest)
 }
