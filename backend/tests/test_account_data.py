@@ -8,7 +8,7 @@ import pytest
 import test_abuse_limits
 import test_checkout
 from fastapi.testclient import TestClient
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 from test_account_security import mails
 from test_cash import cash_headers, delivery_zone, sign_in
@@ -38,6 +38,7 @@ from tori.models import (
     Variant,
     WarrantyRequest,
 )
+from tori.models import Session as LoginSession
 from tori.orders import close_without_capture
 from tori.rates import database_time
 
@@ -106,6 +107,15 @@ def shop(
         )
     # Other files expect to find an empty mail queue.
     mails("")
+
+
+def signed_in_ago(email: str, minutes: int) -> None:
+    with Session(database_engine()) as db, db.begin():
+        db.execute(
+            update(LoginSession)
+            .where(LoginSession.user_id.in_(select(User.id).where(User.email == email)))
+            .values(proved_at=func.clock_timestamp() - timedelta(minutes=minutes))
+        )
 
 
 def place(buyer: TestClient, shop: Shop, mark: str, method: str | None) -> UUID:
@@ -497,6 +507,41 @@ def test_export_holds_what_a_guest_did_under_the_proven_address(shop: Shop) -> N
     for foreign in (photos[theirs_order], photos[claimed]):
         assert client.get(foreign).status_code == 404
     assert member.get(photos[order]).status_code == 404
+
+
+@accessory
+def test_guest_data_needs_a_recent_sign_in(shop: Shop) -> None:
+    """A session left open reads no export and no photo of a guest order."""
+    mark = f"pii-{uuid4().hex[:24]}"
+    client = visitor(uuid4().hex)
+    email = sign_in(client, email=f"{mark}@example.test")
+    own, guest = (
+        place(client, shop, mark, None),
+        place(visitor(uuid4().hex), shop, mark, None),
+    )
+    links = {}
+    with Session(database_engine()) as db, db.begin():
+        for order_id in (own, guest):
+            photo = ReturnPhoto(
+                order_id=order_id,
+                owner_id=uuid4(),
+                created_at=database_time(db),
+                content=b"photo",
+            )
+            db.add(photo)
+            db.flush()
+            links[order_id] = f"/api/orders/{order_id}/return-photos/{photo.id}"
+    signed_in_ago(email, 16)
+    for late in (client.post(export_url), client.get(links[guest])):
+        assert late.status_code == 401
+        assert late.json()["detail"] == {"code": "recent_sign_in_required"}
+    # What the account owns itself stays as open as its order page.
+    assert client.get(links[own]).content == b"photo"
+    signed_in_ago(email, 14)
+    assert client.get(links[guest]).content == b"photo"
+    response = client.post(export_url)
+    assert response.status_code == 200, response.text
+    assert {row["id"] for row in response.json()["orders"]} == {str(own), str(guest)}
 
 
 @accessory

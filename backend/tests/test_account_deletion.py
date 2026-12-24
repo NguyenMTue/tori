@@ -21,7 +21,14 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select, text, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
-from test_account_data import Person, Shop, customer_life, visitor, warranty_life
+from test_account_data import (
+    Person,
+    Shop,
+    customer_life,
+    signed_in_ago,
+    visitor,
+    warranty_life,
+)
 from test_account_security import mails
 from test_cash import sign_in
 from test_checkout import audit_mark, pay_request, pickup_slot
@@ -398,15 +405,6 @@ def test_request_can_be_withdrawn_until_it_is_confirmed(shop: Shop) -> None:
     requested(client)
     client.delete(own_url)
     assert client.post(own_url).status_code == 429
-
-
-def signed_in_ago(email: str, minutes: int) -> None:
-    with Session(database_engine()) as db, db.begin():
-        db.execute(
-            update(LoginSession)
-            .where(LoginSession.user_id.in_(select(User.id).where(User.email == email)))
-            .values(proved_at=func.clock_timestamp() - timedelta(minutes=minutes))
-        )
 
 
 def test_requesting_needs_a_recent_sign_in(shop: Shop) -> None:

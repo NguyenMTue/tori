@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from tori.account_export import linked_orders
+from tori.account_security import require_recent_sign_in
 from tori.aftercare import lock_fulfilments, received_units
 from tori.auth import count_attempt
 from tori.checkout import conflict, lock_login_user
@@ -112,13 +113,18 @@ def customer_photo(
 ) -> Response:
     with db.begin():
         user = lock_login_user(request, db)
-        # Reading also follows the rule of export and deletion: a proven address.
-        if not (
-            user is not None
-            and user.role == "customer"
-            and db.scalar(linked_orders(user).where(Order.id == order_id))
-        ):
+        try:
             owner_order(db, order_id, request, allow_grant=True)
+        except HTTPException:
+            # A guest order under the proven address: as in the export, only right
+            # after a sign-in, not from any session left open.
+            if not (
+                user is not None
+                and user.role == "customer"
+                and db.scalar(linked_orders(user).where(Order.id == order_id))
+            ):
+                raise
+            require_recent_sign_in(request, db)
         return photo_response(
             db.scalar(
                 select(ReturnPhoto.content).where(
