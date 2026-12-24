@@ -21,6 +21,7 @@ from tori.account_mail import (
     MailMessage,
     MailtrapSandbox,
     deliver_mail,
+    is_demo_activity,
     main,
     max_mail_attempts,
     parse_retry_after,
@@ -549,6 +550,12 @@ def test_mailtrap_gets_the_order_subject_and_text(
     assert data["subject"] == "Đơn hàng Tori của bạn đã sẵn sàng để nhận"
     assert data["text"].endswith(f"/orders/{order_id}")
     assert "giờ nhận" in data["text"]
+
+
+def test_only_the_demo_activity_domain_is_kept_quiet() -> None:
+    assert is_demo_activity("Khach-Demo-01@Demo-Activity.test")
+    assert not is_demo_activity("someone@example.test")
+    assert not is_demo_activity("someone@not-demo-activity.test")
 
 
 @pytest.mark.parametrize(

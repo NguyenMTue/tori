@@ -47,6 +47,8 @@ order_mail_lifetime = timedelta(hours=24)
 # The shipment status each mail reports; a later status makes the mail stale.
 shipment_mail_status = {"notify_shipped": "shipped", "notify_delivered": "delivered"}
 order_mail_kinds = (*shipment_mail_status, "invite_pickup", "notify_fit_withdrawal")
+# Accounts made by `python -m tori.demo --activity`: their mail closes unsent.
+demo_activity_domain = "demo-activity.test"
 order_mail_text = {
     "invite_pickup": {
         "vi": (
@@ -451,6 +453,10 @@ def main() -> None:
         engine.dispose()
 
 
+def is_demo_activity(email: str) -> bool:
+    return email.lower().endswith("@" + demo_activity_domain)
+
+
 def prepare_message(db: Session, job: OutboxJob) -> MailMessage | None:
     origin = os.environ.get("APP_ORIGIN", "http://localhost:5173").rstrip("/")
     if job.kind == "confirm_order" or job.kind in order_mail_kinds:
@@ -459,7 +465,7 @@ def prepare_message(db: Session, job: OutboxJob) -> MailMessage | None:
         assert order is not None
         contact = order.snapshot.get("contact")
         email = contact.get("email") if isinstance(contact, dict) else None
-        if not isinstance(email, str) or not email:
+        if not isinstance(email, str) or not email or is_demo_activity(email):
             return None
         link = f"{origin}/orders/{order.id}"
         if job.kind == "confirm_order":
@@ -473,7 +479,7 @@ def prepare_message(db: Session, job: OutboxJob) -> MailMessage | None:
             MailProof.expires_at > func.clock_timestamp(),
         )
     )
-    if proof is None:
+    if proof is None or is_demo_activity(proof.email):
         return None
     purpose = proof.purpose
     if (
