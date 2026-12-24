@@ -12,7 +12,7 @@ import "./handover.css";
 type Point = {
   id: number; vi: string; en: string; dimension: string | null; interface: string;
   position: number[] | null;
-  options: { sku: string; available: boolean; previews: { store: string; total_minor: number; currency: "VND" | "USD"; transfer: number[] | null }[]; result: "fits" | "unknown" | "does_not_fit" }[];
+  options: { sku: string; available: boolean; previews: { store: string; total_minor: number; currency: "VND" | "USD"; transfer: number[] | null }[]; result: "fits" | "fits_by_specification" | "unknown" | "does_not_fit" }[];
   services: { code: string; vi: string; en: string }[];
 };
 
@@ -66,8 +66,8 @@ export function PartViewer({ path, bike, stage = (photos) => photos(), ...viewer
   const { data } = useAdminData<Point[]>(path ? path + (path.includes("?") ? "&" : "?") + "locale=" + locale : null);
   const [selected, select] = useState<number>();
   const point = data?.find(p => p.id === selected);
-  const results = vi ? { fits: "Vừa", unknown: "Cần kiểm tra", does_not_fit: "Không vừa" }
-    : { fits: "Fits", unknown: "Check required", does_not_fit: "Does not fit" };
+  const results = vi ? { fits: "Vừa", fits_by_specification: "Hợp theo thông số, cần kiểm tra tại cửa hàng", unknown: "Cần kiểm tra", does_not_fit: "Không vừa" }
+    : { fits: "Fits", fits_by_specification: "Matches the specifications, check at the store", unknown: "Check required", does_not_fit: "Does not fit" };
   return <div className="bike-parts">
     {stage((stand) => <Viewer key={viewer.media?.id ?? viewer.media?.poster_path} {...viewer} stand={stand}>{data?.map(p => p.position && <Button key={p.id} slot={"hotspot-" + p.id}
       data-position={p.position.map(n => n + "m").join(" ")} aria-pressed={selected === p.id}

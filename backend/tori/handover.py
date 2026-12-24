@@ -57,6 +57,7 @@ from tori.models import (
 )
 from tori.order_access import customer, mutation
 from tori.rates import database_time
+from tori.spec_fit import specification_fit
 
 router = APIRouter()
 TextValue = Annotated[
@@ -558,6 +559,7 @@ def parts(
             )
             status = "unknown"
             reason = "inspection_required"
+            evidence_id = None
             if history is not None and any(
                 e.facts["kind"] == "installed"
                 and e.facts["position"] == point.interface
@@ -589,6 +591,16 @@ def parts(
                     ),
                 )
                 status, reason = decision.result, decision.reason
+                evidence_id = decision.evidence_id
+            bike, part = (
+                db.get(Product, host.product_id),
+                db.get(Product, item.product_id),
+            )
+            if reason != "occupied" and evidence_id is None and bike and part:
+                # Without staff evidence the published specs may still decide.
+                specified = specification_fit(point.interface, bike, part)
+                if specified.result != "unknown":
+                    status, reason = specified.result, specified.reason
             options.append(
                 {
                     "sku": item.sku,
