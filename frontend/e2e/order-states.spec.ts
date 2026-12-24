@@ -26,7 +26,10 @@ async function open(page: Page, locale: (typeof locales)[number], path: string, 
 for (const locale of locales) test(`the desk reads what an inspection does to an exchange in ${locale}`, async ({ page }) => {
   const claim = { id: "claim", unit_id: "unit", status: "approved", reason: "Small", condition: null, verified_issue: null, inspection_reason: null,
     exchange: { sku: "HELMET-L", options: {}, reserved: true, expires_at: "2099-01-01T00:00:00Z" } };
-  await open(page, locale, `/admin/orders/${id}`, { ...deskOrder, returns: [claim] });
+  await open(page, locale, `/admin/orders/${id}`, { ...deskOrder, returns: [{ ...claim, exchange_lot: "unverified" }] });
+  await expect(page.getByText("HELMET-L")).not.toContainText("unverified");
+  await open(page, locale, `/admin/orders/${id}`, { ...deskOrder, returns: [{ ...claim, exchange_lot: "A-7" }] });
+  await expect(page.getByText("HELMET-L")).toContainText(locale === "vi" ? "lô A-7" : "lot A-7");
   await expect(page.locator(".admin-panel ul > li")).toHaveText(locale === "vi" ? [
     "“Có thể bán” và “Chưa sử dụng”: vẫn đổi hàng, món mới tiếp tục được giữ nếu tiếp nhận trước khi hết hạn giữ.",
     "“Hư hỏng”, “Có lỗi”, “Sai sản phẩm” hoặc “Không vừa”, trừ khi chọn “Không đủ điều kiện”: không đổi nữa, chuyển thành trả hàng và hoàn tiền. Món mới không còn được giữ.",

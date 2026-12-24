@@ -223,7 +223,7 @@ export function StaffOrder({ locale, role }: { locale: Locale; role: string }) {
       {data.returns.map((claim) => <section key={claim.id} className="admin-panel">
         <h2>{claim.exchange ? vi ? "Đổi hàng" : "Exchange" : vi ? "Trả hàng" : "Return"} · {data.units.filter((unit) => unit.id === claim.unit_id).map((unit) => `${unit.name} · ${unit.sku}`)}</h2>
         <p>{statusLabel(claim.status, locale)} · {claim.reason}</p>
-        {claim.exchange && <p>{vi ? "Đổi sang" : "New item"}: {[claim.exchange.sku, optionText(claim.exchange.options, locale), claim.exchange_lot && `${vi ? "lô" : "lot"} ${claim.exchange_lot}`].filter(Boolean).join(" · ")}
+        {claim.exchange && <p>{vi ? "Đổi sang" : "New item"}: {[claim.exchange.sku, optionText(claim.exchange.options, locale), claim.exchange_lot && claim.exchange_lot !== "unverified" && `${vi ? "lô" : "lot"} ${claim.exchange_lot}`].filter(Boolean).join(" · ")}
           {claim.exchange.reserved ? ` · ${vi ? "đang giữ" : "held"}${claim.exchange.expires_at ? ` ${vi ? "đến" : "until"} ${new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Ho_Chi_Minh" }).format(new Date(claim.exchange.expires_at))}` : ""}`
             : ["approved", "received"].includes(claim.status) ? ` · ${vi ? "không giữ hàng, xử lý như trả hàng" : "not held, handle as a return"}` : ""}</p>}
         {!!claim.photos?.length && <p className="flex flex-wrap gap-2">{claim.photos.map((id, index) => <a key={id} href={`/api${path}/return-photos/${id}`} target="_blank" rel="noreferrer">
