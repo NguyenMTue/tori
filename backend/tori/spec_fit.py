@@ -45,7 +45,7 @@ size_pattern = re.compile(
     r"\b(\d{2})-(349|406|507|559|584|622)\b"
     r"|\b(349|406|507|559|584|622|700|29|28|27[.,]5|26|24|20|16)c?\s*[\"”]?"
     r"\s*[x×]\s*(\d+(?:[.,]\d+)?)",
-    re.I,
+    re.IGNORECASE,
 )
 tyre_keys = r"tire|tyre|lốp|bánh xe|wheels|ruột"
 brake_keys = r"brake|thắng|phanh"
@@ -86,9 +86,10 @@ def find(
 ) -> list[tuple[re.Match[str], str]]:
     """Matches of value in spec lines whose key matches, each with its quote."""
     found = []
+    pattern = re.compile(value, re.IGNORECASE) if isinstance(value, str) else value
     for name, text in specs:
-        if re.search(key, name, re.I):
-            for match in re.finditer(value, text, re.I):
+        if re.search(key, name, re.IGNORECASE):
+            for match in pattern.finditer(text):
                 start, end = max(0, match.start() - 40), match.end() + 40
                 quote = (
                     ("…" if start else "")
@@ -146,16 +147,18 @@ class Host:
 
     def brakes(self) -> tuple[str | None, str | None]:
         """Disc or rim, from brake lines that name the brake system."""
-        kinds = {}
+        kinds: dict[str, str] = {}
         for name, text in self.specs:
-            if not re.search(brake_keys, name, re.I) or re.search(
-                "lever|tay", name, re.I
+            if not re.search(brake_keys, name, re.IGNORECASE) or re.search(
+                "lever|tay", name, re.IGNORECASE
             ):
                 continue
-            if re.search(r"disc|đĩa|rotor", name + " " + text, re.I):
+            if re.search(r"disc|đĩa|rotor", name + " " + text, re.IGNORECASE):
                 kinds.setdefault("disc", f"{name}: {text[:120]}")
             elif re.search(
-                r"caliper|v-brake|phanh v|linear pull|rim brake|dual pivot", text, re.I
+                r"caliper|v-brake|phanh v|linear pull|rim brake|dual pivot",
+                text,
+                re.IGNORECASE,
             ):
                 kinds.setdefault("rim", f"{name}: {text[:120]}")
         return kinds.popitem() if len(kinds) == 1 else (None, None)
@@ -171,7 +174,7 @@ class Host:
         ):
             kinds.add(
                 "hydraulic"
-                if re.fullmatch("hydraulic|thủy lực", match[0], re.I)
+                if re.fullmatch("hydraulic|thủy lực", match[0], re.IGNORECASE)
                 else "cable"
             )
         return (kinds.pop(), quote) if len(kinds) == 1 else (None, None)
@@ -198,6 +201,8 @@ def range_of(text: str) -> tuple[float, float] | None:
 def specification_fit(interface: str, bike: Product, item: Product) -> Decision:
     """Compare published specs of a bike and an item for one interface."""
     host = Host(bike)
+    key: str | None
+    quote: str | None
     mount = mounting(item)
     item_specs = item.specs if isinstance(item.specs, dict) else {}
 
@@ -218,7 +223,9 @@ def specification_fit(interface: str, bike: Product, item: Product) -> Decision:
             }
         )
 
-    def unknown(reason: str, host_spec: str | None = None, key: str | None = None):
+    def unknown(
+        reason: str, host_spec: str | None = None, key: str | None = None
+    ) -> Decision:
         return verdict("unknown", reason, host_spec, key)
 
     def fits(host_spec: str | None, key: str | None) -> Decision:
@@ -285,7 +292,7 @@ def specification_fit(interface: str, bike: Product, item: Product) -> Decision:
             match := re.search(
                 r"(700|29|28|27\.5|26|24|20|16)c?\s*[x×]\s*(\d+)\s*[–-]\s*(\d+)",
                 str(mount.get("tyre_size", "")),
-                re.I,
+                re.IGNORECASE,
             )
         ):
             key = "tyre_size"
@@ -318,13 +325,16 @@ def specification_fit(interface: str, bike: Product, item: Product) -> Decision:
         if system != needed:
             return conflict("brake_system_mismatch", quote, key)
         if key == "brake":
-            return fits(quote, key)
+            # "rim" alone does not say V-brake or caliper pad, so a rim bike stays open.
+            return unknown("pad_type_unspecified", quote, key)
         brand, _, models = str(mount[key]).partition(":")
         brake_text = " ".join(
-            text for name, text in host.specs if re.search(brake_keys, name, re.I)
+            text
+            for name, text in host.specs
+            if re.search(brake_keys, name, re.IGNORECASE)
         )
         if brand.split()[0].lower() in brake_text.lower() and any(
-            re.search(rf"\b{re.escape(model.strip())}\b", brake_text, re.I)
+            re.search(rf"\b{re.escape(model.strip())}\b", brake_text, re.IGNORECASE)
             for model in models.split(",")
             if model.strip()
         ):
@@ -342,10 +352,8 @@ def specification_fit(interface: str, bike: Product, item: Product) -> Decision:
     if interface == "gear_cable":
         if quote := host.electronic():
             return conflict("electronic_shifting", quote, None)
-        speeds, quote = host.speeds()
-        if speeds and speeds > 1:
-            return fits(quote, None)
-        return unknown("host_specification_missing")
+        # The catalogue states no cable standard for any gear cable yet.
+        return unknown("attachment_specification_missing")
 
     if interface == "chain":
         key = "drivetrain"
@@ -392,9 +400,13 @@ def specification_fit(interface: str, bike: Product, item: Product) -> Decision:
                     "position",
                 )
             return fits(plate, "position")
-        if key in mount:
-            return fits(quote, key)
-        return unknown("attachment_specification_missing")
+        if key not in mount:
+            return unknown("attachment_specification_missing")
+        if "clamp" in str(mount.get("position", "")) and (
+            carbon := host.frame(r"carbon|composite")
+        ):
+            return unknown("clamp_on_carbon_frame", carbon, "position")
+        return fits(quote, key)
 
     if interface == "child_seat_mount":
         if "rack_standard" in mount:
