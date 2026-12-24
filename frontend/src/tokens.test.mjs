@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import test from "node:test";
+import { test } from "vitest";
 
 import { theme } from "./theme.ts";
 
@@ -42,7 +42,7 @@ test("home sky colours keep their text readable", () => {
 });
 
 for (const mode of ["light", "dark"]) {
-  test(`${mode} palette meets text and control contrast`, (context) => {
+  test(`${mode} palette meets text and control contrast`, () => {
     assert.ok(byMode.has(mode));
     const surfaces = ["surface", "panel", "header"];
     const text = [
@@ -72,7 +72,7 @@ for (const mode of ["light", "dark"]) {
         assert.ok(ratio >= minimum, `${mode} ${foreground} / ${background}: ${ratio.toFixed(2)}:1 < ${minimum}:1`);
         lowest = Math.min(lowest, ratio);
       }
-      context.diagnostic(`${pairs.length} pairs at ${minimum}:1 minimum, lowest ${lowest.toFixed(2)}:1`);
+      console.log(`${pairs.length} pairs at ${minimum}:1 minimum, lowest ${lowest.toFixed(2)}:1`);
     }
   });
 }

@@ -1,0 +1,105 @@
+package vn.tori.shop
+
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelectable
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import vn.tori.shop.data.api.Load
+import vn.tori.shop.data.api.LoadError
+import vn.tori.shop.feature.catalogue.CatalogueScreen
+import vn.tori.shop.feature.catalogue.CatalogueState
+import vn.tori.shop.feature.catalogue.FilterSheet
+import vn.tori.shop.feature.catalogue.Filters
+import vn.tori.shop.ui.theme.ToriTheme
+
+@RunWith(RobolectricTestRunner::class)
+@Config(qualifiers = PHONE)
+class CatalogueScreenTest {
+    @get:Rule
+    val rule = screenRule()
+
+    private val filtered = mutableListOf<Filters>()
+    private var opened: String? = null
+    private var retried = false
+    private var closed = false
+
+    private fun show(state: CatalogueState) = rule.setContent {
+        ToriTheme {
+            CatalogueScreen(state, { filtered += it }, { retried = true }, {}, { opened = it.slug }, onOpen3dSample = null)
+        }
+    }
+
+    @Test
+    fun `shows every bike with its count and opens the tapped one`() {
+        show(catalogue())
+        rule.onNodeWithText("3 bikes").assertIsDisplayed()
+        rule.onNodeWithText("Sizes S to L").assertIsDisplayed()
+        rule.onNodeWithText("Out of stock").assertIsDisplayed()
+        rule.onNodeWithText("Sample Road 2").performClick()
+        assertEquals("sample-road", opened)
+    }
+
+    @Test
+    fun `a type filters by that type and drops the chosen size`() {
+        show(catalogue().copy(filters = Filters(sizes = listOf("S"))))
+        // The tiles name their type too; the chip is the one that can be chosen.
+        rule.onNode(hasText("Road") and isSelectable()).performClick()
+        assertEquals(listOf(Filters(category = "road")), filtered)
+    }
+
+    @Test
+    fun `filters in use are removed one at a time or all at once`() {
+        show(catalogue().copy(filters = Filters(category = "city", inStock = true)))
+        rule.onNodeWithText("Filters (2)").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Remove filter: In stock").performClick()
+        rule.onNodeWithText("Clear filters").performClick()
+        assertEquals(listOf(Filters(category = "city"), Filters()), filtered)
+    }
+
+    @Test
+    fun `a list that did not load says why and tries again`() {
+        show(CatalogueState(bikes = Load.Failed(LoadError.OFFLINE)))
+        rule.onNodeWithText("No connection. Check your network and try again.").assertIsDisplayed()
+        rule.onNodeWithText("Try again").performClick()
+        assertTrue(retried)
+    }
+
+    @Test
+    fun `the filter sheet opens from the list and every choice filters at once`() {
+        show(catalogue())
+        rule.onNodeWithText("Filters").performClick()
+        rule.onNodeWithText("Show bikes (3)").assertIsDisplayed()
+        rule.onNodeWithText("M").performClick()
+        rule.onNodeWithText("In stock").performClick()
+        rule.onNodeWithText("Hanoi").performClick()
+        rule.onNodeWithText("Minimum price (VND)").performTextInput("1.000.000")
+        assertEquals(
+            listOf(Filters(sizes = listOf("M")), Filters(inStock = true), Filters(store = "hn"), Filters(minPrice = 1_000_000)),
+            filtered,
+        )
+    }
+
+    @Test
+    fun `the filter sheet marks a minimum above the maximum and closes with its button`() {
+        rule.setContent {
+            ToriTheme {
+                FilterSheet(catalogue().copy(filters = Filters(minPrice = 5_000_000, maxPrice = 1_000_000)), { filtered += it }, { closed = true })
+            }
+        }
+        rule.onAllNodesWithText("The minimum price is above the maximum.").assertCountEquals(2)
+        rule.onNodeWithText("Show bikes (3)").performClick()
+        assertTrue(closed)
+    }
+}
