@@ -1,5 +1,6 @@
 """Search and filters of the staff order list."""
 
+from unicodedata import normalize
 from uuid import UUID, uuid4
 
 import pytest
@@ -110,3 +111,23 @@ def test_order_search_and_filters_stay_inside_store_rights(
         assert refused.json()["detail"] == {"code": "fulfilment_not_found"}
         for bad in ({"state": "lost"}, {"store_id": 0}, {"q": "x" * 321}):
             assert admin.get("/api/admin/orders", params=bad).status_code == 422, bad
+
+
+@pytest.mark.parametrize("checkout_data", ["accessory"], indirect=True)
+def test_order_search_by_name_ignores_accents(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    _, sku, stores = checkout_data
+    mark = sku[:12]
+    # One customer typed the marks apart from the letters, the other none at all.
+    names = (normalize("NFD", f"Đặng Nguyễn {mark}"), f"DANG NGUYEN {mark}")
+    orders = {
+        place(sku, store, "kept", name=name)
+        for store, name in zip(stores, names, strict=True)
+    }
+    with TestClient(app, base_url=origin, client=(f"adm-{sku}", 5000)) as admin:
+        staff_login(admin, None)
+        for typed in ("đặng nguyễn", "dang nguyen", "ĐẶNG NGUYỄN", "Đang nguyên"):
+            for term in (f"{typed} {mark}", normalize("NFD", f"{typed} {mark}")):
+                answer = admin.get("/api/admin/orders", params={"q": term})
+                assert {UUID(row["id"]) for row in answer.json()} == orders, term

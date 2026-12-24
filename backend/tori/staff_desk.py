@@ -9,6 +9,7 @@ from sqlalchemy import Text, cast, func, or_, select, union_all
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
+from tori.accents import fold, folded
 from tori.aftercare import claim_photos
 from tori.db import Database
 from tori.fulfilment import (
@@ -161,11 +162,11 @@ def order_match(term: str) -> ColumnElement[bool]:
         column.icontains(term, autoescape=True)
         for column in (
             cast(Order.id, Text),
-            contact["name"].astext,
             contact["email"].astext,
             contact["phone"].astext,
         )
     ]
+    matches.append(folded(contact["name"].astext).contains(fold(term), autoescape=True))
     if re.fullmatch(r"[\d\s+().-]*\d[\d\s+().-]*", term):
         # 0901 234 567 and +84 901-234-567 are one number.
         digits = re.sub(r"^(?:84|0)(?=\d{9}$)", "", re.sub(r"\D", "", term))
