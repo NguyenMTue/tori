@@ -29,7 +29,7 @@ from test_account_data import (
     visitor,
     warranty_life,
 )
-from test_account_security import mails
+from test_account_security import FixedClock, mails
 from test_cash import sign_in
 from test_checkout import audit_mark, pay_request, pickup_slot
 from test_social_signup import FakeProvider
@@ -377,7 +377,10 @@ def test_a_guest_visit_booked_while_confirming_keeps_its_contact(
 
 
 @accessory
-def test_request_can_be_withdrawn_until_it_is_confirmed(shop: Shop) -> None:
+def test_request_can_be_withdrawn_until_it_is_confirmed(
+    shop: Shop, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("tori.account_security.datetime", FixedClock)
     person = customer_life(shop)
     client = person.client
     assert client.get(own_url).json() == {"requested_at": None}
