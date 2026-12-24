@@ -1160,10 +1160,10 @@ def test_latest_filter_survives_model_failure(
     server = Server(
         [[("search_products", {"keywords": sku})]],
         status=529 if failure == "down" else 200,
-        delay=0.5 if failure == "slow" else 0,
+        delay=10 if failure == "slow" else 0,
     )
     use_server(monkeypatch, server)
-    monkeypatch.setattr(assistant_ai, "DEADLINE", 0.2 if failure == "slow" else 20)
+    monkeypatch.setattr(assistant_ai, "DEADLINE", 2 if failure == "slow" else 20)
     if failure == "no-key":
         monkeypatch.delenv("ANTHROPIC_API_KEY")
     filters = {"locale": "vi", "style": "city", "size": "M", "budget_vnd": 6_500_125}
@@ -1486,9 +1486,10 @@ def test_timeout_counts_against_turn_limit(
     shop: Data, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     client, _, _ = shop
-    server = Server([["Muộn."]], delay=1)
+    server = Server([["Muộn."]], delay=10)
     use_server(monkeypatch, server)
-    monkeypatch.setattr(assistant_ai, "DEADLINE", 0.18)
+    # Long enough to reach the model on a busy machine: only then is it paid for.
+    monkeypatch.setattr(assistant_ai, "DEADLINE", 2)
     monkeypatch.setattr(assistant_budget, "DAILY_TURNS", 1)
     before = spend()
     assert of(ask(client, "Tìm xe"), "notice") == [{"code": "timeout"}]

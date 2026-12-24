@@ -9,7 +9,8 @@ const signIn = async (page: Page, baseURL: string) => {
 
 test("staff teach the assistant, and the next visitor is answered", async ({ page, browser, baseURL }, info) => {
   // No model runs here, so this also proves that the shop answers without one.
-  const word = info.project.name;
+  // Not "phone": the shop sells a phone holder, so the assistant would show that.
+  const word = info.project.name === "phone" ? "mobi" : "desktop";
   const question = `có cho mượn xe chụp ảnh cưới ${word} không shop`;
   const odd = `coi giùm con ngựa sắt gập đôi ${word}`;
   const body = `Tori cho mượn xe chụp ảnh cưới, đợt ${word}.`;
