@@ -72,7 +72,7 @@ jobs:
       - run: uv run --locked alembic downgrade base
       - run: uv run --locked alembic upgrade head
       # Each xdist worker gets its own database clone (backend/tests/conftest.py).
-      - run: uv run --locked pytest -n 4 --dist loadfile -v --durations=0 --durations-min=0.5 --cov=tori --cov-report=xml --junitxml=junit.xml -o junit_family=legacy ${RANDOMLY_SEED:+-p randomly -p no:cacheprovider --randomly-seed=$RANDOMLY_SEED}
+      - run: uv run --locked pytest -n 4 --dist worksteal --durations=30 --cov=tori --cov-report=xml --junitxml=junit.xml -o junit_family=legacy ${RANDOMLY_SEED:+-p randomly -p no:cacheprovider --randomly-seed=$RANDOMLY_SEED}
         env:
           RANDOMLY_SEED: ${{ inputs.randomly_seed }}
       # Report only until then.
