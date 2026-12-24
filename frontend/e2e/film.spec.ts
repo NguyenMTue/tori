@@ -190,6 +190,9 @@ test("arrow keys and a drag turn the bike, and the side in view is told", async 
   await expect(told).toBeEmpty();
   await stage.focus();
   for (let press = 0; press < 8; press++) await page.keyboard.press("ArrowRight");
+  // The focus frame goes around the place of the photo, not around the wider canvas.
+  await expect(page.locator(".model-fit")).toHaveCSS("outline-style", "solid");
+  await expect(stage).toHaveCSS("outline-style", "none");
   await expect.poll(tyre).toBeLessThan(.4);
   await expect(told).toHaveText("Nhìn từ bên trái");
   // The height of the stage is a whole turn: half of it brings the first side back.
