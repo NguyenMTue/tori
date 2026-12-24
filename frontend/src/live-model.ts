@@ -73,6 +73,8 @@ export function useNear(element: RefObject<Element | null>) {
 export async function loadModelViewer() {
   const { ModelViewerElement } = await import("@google/model-viewer");
   ModelViewerElement.modelCacheSize = 0;
+  // The models are Draco-compressed; the decoder is served from this host because the CSP blocks the default CDN.
+  ModelViewerElement.dracoDecoderLocation = "/draco/";
 }
 
 let closeLast: (() => void) | undefined;

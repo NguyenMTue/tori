@@ -94,6 +94,8 @@ free to use and change, no credit required; the people and brands in a clip do n
 
 The files in `frontend/public/models` were made for this project after the makers' product photos.
 The products, names and marks on them belong to the brands. Sides that no photo shows are plain or estimated.
+Their geometry is Draco-compressed (gltf-transform 4.5.1). `frontend/public/draco` holds the Draco decoder
+(https://github.com/google/draco, Apache-2.0) as shipped with three.js 0.183.2.
 
 - Modelled in Blender for this project: `specialized-sirrus-x-2-0`, `giant-recon-hl-900`,
   `giant-illuminator-light-combo`, `bontrager-handlebar-water-bottle-cage-clamp`, `brompton-c-line-4-speed`,
