@@ -24,12 +24,13 @@ from test_checkout import (
     pay_request,
     pickup_slot,
     purposes,
+    quote_mixed_workshop,
     staff_login,
 )
 
 from tori.db import database_engine
 from tori.main import app
-from tori.models import Order, Refund, User
+from tori.models import Inventory, Order, Product, Refund, User, Variant
 from tori.orders import decide_capture, locked_order
 from tori.rates import database_time
 
@@ -306,6 +307,86 @@ def test_withdrawn_fit_takes_ready_back_and_stops_its_mail(
         )
         assert withdrawn.status_code == 200, withdrawn.text
         assert_no_longer_ready(client, admin, order_id)
+
+
+def test_arrived_transfer_is_mailed_while_a_withdrawn_fit_is_open(
+    checkout_data: Data,
+) -> None:
+    client, sku, stores = checkout_data
+    pin, host_sku = measured_fit(sku, stores[0])
+    other_sku = uuid4().hex
+    with Session(database_engine()) as db, db.begin():
+        product = Product(
+            slug=other_sku, category="city", kind="part", lifecycle="active"
+        )
+        db.add(product)
+        db.flush()
+        variant = Variant(
+            product_id=product.id,
+            options={},
+            sku=other_sku,
+            price_vnd=100_000,
+            weight_grams=500,
+        )
+        db.add(variant)
+        db.flush()
+        db.add(Inventory(store_id=stores[1], variant_id=variant.id, on_hand=1))
+    cart = client.get("/api/cart").json()
+    added = client.put(
+        f"/api/cart/lines/{other_sku}",
+        headers=headers,
+        json={
+            "checkout_id": cart["checkout_id"],
+            "revision": cart["revision"],
+            "quantity": 1,
+        },
+    )
+    assert added.status_code == 200, added.text
+    cart, with_slot, _ = quote_mixed_workshop(checkout_data, pin=pin, host_sku=host_sku)
+    # Goods that need a transfer get their pickup time only after they arrive.
+    assert with_slot.json()["detail"]["code"] == "transfer_slot_unavailable"
+    revision = {"checkout_id": cart["checkout_id"], "revision": cart["revision"]}
+    quote = client.post(
+        "/api/quotes",
+        headers=headers,
+        json={**revision, "locale": "vi", "pickup_store_id": stores[0]},
+    )
+    assert quote.status_code == 201, quote.text
+    placed = client.post(
+        "/api/orders",
+        headers={**headers, "Idempotency-Key": "transfer"},
+        json={
+            **revision,
+            "quote_id": quote.json()["quote_id"],
+            "email": "service@example.test",
+            "name": "Buyer",
+            "phone": "000123",
+        },
+    )
+    assert placed.status_code == 201, placed.text
+    order_id = UUID(placed.json()["order_id"])
+    with Session(database_engine()) as db, db.begin():
+        amount = quote.json()["total_minor"]
+        assert decide_capture(db, order_id, uuid4().hex, amount, "VND") == "sale"
+    order = client.get(f"/api/orders/{order_id}").json()
+    assert order["appointment"] is None
+    [transfer] = order["transfers"]
+    with new_client() as admin:
+        staff_login(admin, None)
+        withdrawn = admin.post(
+            f"/api/admin/fit-rules/{pin}/withdraw",
+            headers=headers,
+            json={"reason": "Measured again"},
+        )
+        assert withdrawn.status_code == 200, withdrawn.text
+        for step in ("dispatch", "receive"):
+            moved = admin.post(
+                f"/api/admin/orders/{order_id}/transfers/{transfer['id']}/{step}",
+                headers=headers,
+            )
+            assert moved.status_code == 200, moved.text
+    assert client.get(f"/api/orders/{order_id}").json()["can_book"] is True
+    assert purposes(order_id).count("invite_pickup") == 1
 
 
 def test_passed_cash_deadline_takes_ready_back_and_stops_its_mail(

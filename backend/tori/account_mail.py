@@ -556,7 +556,8 @@ def order_mail(db: Session, job: OutboxJob, order: Order) -> tuple[str, str] | N
         if (
             not pickup_units_active(db, order)
             or (appointment is not None and appointment.state == "collected")
-            or not pickup_open(db, order, now)
+            # Without an appointment the mail asks to choose a time, which stays true.
+            or (appointment is not None and not pickup_open(db, order, now))
         ):
             return None
     else:
