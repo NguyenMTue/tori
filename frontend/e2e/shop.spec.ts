@@ -394,6 +394,8 @@ test("says when the photo shows another colour", async ({ page }) => {
 
 test("leaves out a photo that does not load", async ({ page }) => {
   await page.route("**/*", (route) => /\/photos\/trek-fx-2-gen-4\//.test(route.request().url()) ? route.abort() : route.fallback());
+  // The photos are the subject: the bike stays a photo, so its 3D model does not compete with them for the main thread.
+  await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/bikes/trek-fx-2-gen-4");
   await expect(page.getByRole("img", { name: "Trek FX 2 Gen 4" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Góc 2" })).toHaveCount(0);
@@ -422,6 +424,8 @@ test("a chosen photo that fails hands the keyboard focus to the main view", asyn
 
 test("the photo stays in place when every other photo fails", async ({ page }) => {
   const photo = page.getByRole("img", { name: "Trek FX 2 Gen 4" });
+  // The photo is the subject: without motion the bike does not turn into its 3D model.
+  await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/bikes/trek-fx-2-gen-4");
   await expect(page.getByRole("button", { name: "Góc 2" })).toBeVisible();
   await page.waitForLoadState("networkidle");
