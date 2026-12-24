@@ -1,7 +1,7 @@
 import { startTransition, useEffect, useOptimistic, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Link, useSearchParams } from "react-router";
-import { formatPrice, priceText } from "./api";
+import { centsPerDong, dongBound, formatPrice, priceText } from "./api";
 import type { Display, Locale, ProductCard } from "./api";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
@@ -21,12 +21,12 @@ export type ProductGroup = { key: string; name: string; cutout: string };
 const text = {
   vi: {
     loading: "Đang tải…", error: "Không thể tải sản phẩm. Chưa xác nhận được tồn kho.", empty: "Không có sản phẩm phù hợp.", hint: "Chọn trên vành để lọc theo loại.",
-    filters: "Bộ lọc", all: "Tất cả", size: "Cỡ", price: "Giá (VND)", from: "Giá từ (VND)", to: "Giá tối đa (VND)", swapped: "Giá từ đang cao hơn giá tối đa.",
+    filters: "Bộ lọc", all: "Tất cả", size: "Cỡ", price: "Giá", from: "Giá từ", to: "Giá tối đa", swapped: "Giá từ đang cao hơn giá tối đa.",
     clear: "Xóa bộ lọc", drop: "Bỏ lọc", soldOut: "Hết hàng", at: "Còn hàng tại", where: "tại", above: "Từ", below: "Đến",
   },
   en: {
     loading: "Loading…", error: "Could not load products. Stock is unconfirmed.", empty: "No matching products.", hint: "Pick a type on the wheel.",
-    filters: "Filters", all: "All", size: "Size", price: "Price (VND)", from: "Minimum price (VND)", to: "Maximum price (VND)", swapped: "The minimum price is above the maximum.",
+    filters: "Filters", all: "All", size: "Size", price: "Price", from: "Minimum price", to: "Maximum price", swapped: "The minimum price is above the maximum.",
     clear: "Clear filters", drop: "Remove filter", soldOut: "Out of stock", at: "In stock in", where: "in", above: "From", below: "Up to",
   },
 };
@@ -108,7 +108,15 @@ export function ProductList<Card extends ProductCard>({ title, groupBy, groups, 
   const listed = items === undefined && !swapped && result && JSON.parse(result.key)[0] === title ? result.items : items;
   const list = useRef<HTMLUListElement>(null);
   useReflow(list, listed, true);
-  const price = (value: string) => formatPrice(Number(value), locale, "VND");
+  // The address keeps dong, so a link means the same in both languages; the fields show the currency of the page.
+  const cents = currency === "USD" ? centsPerDong(all ?? result?.items ?? undefined) : undefined;
+  const unit = cents ? "USD" : "VND";
+  const dollars = (value: string) => Math.round(Number(value) * cents! / 100);
+  const price = (value: string) => cents ? formatPrice(dollars(value) * 100, locale, "USD") : formatPrice(Number(value), locale, "VND");
+  const typed = (value: string, side: "from" | "to") => {
+    const digits = value.replace(/\D/g, "");
+    return digits && cents ? String(dongBound(Number(digits), cents, side)) : digits;
+  };
   const active: [string, string][] = [
     ...(group ? [[groupBy, groups.find((item) => item.key === group)!.name] as [string, string]] : []),
     ...(size ? [["size", `${copy.size} ${chosen?.label ?? size}`] as [string, string]] : []),
@@ -129,9 +137,9 @@ export function ProductList<Card extends ProductCard>({ title, groupBy, groups, 
   const fields = (where: "wide" | "sheet") => <>
     {where === "sheet" && sizeButtons}
     <fieldset className="filter-price">
-      <legend>{copy.price}</legend>
-      {([["min_price_vnd", copy.above, copy.from, min], ["max_price_vnd", copy.below, copy.to, max]] as const).map(([name, short, label, value]) =>
-        <label key={name}><span aria-hidden="true">{short}</span> <Input value={value} aria-label={label} aria-invalid={swapped || undefined} aria-describedby={swapped ? `${where}-swapped` : undefined} inputMode="numeric" maxLength={15} onChange={(event) => set({ [name]: event.target.value.replace(/\D/g, "") })} /></label>)}
+      <legend>{`${copy.price} (${unit})`}</legend>
+      {([["min_price_vnd", copy.above, copy.from, min, "from"], ["max_price_vnd", copy.below, copy.to, max, "to"]] as const).map(([name, short, label, value, side]) =>
+        <label key={name}><span aria-hidden="true">{short}</span> <Input value={value && cents ? dollars(value) : value} aria-label={`${label} (${unit})`} aria-invalid={swapped || undefined} aria-describedby={swapped ? `${where}-swapped` : undefined} inputMode="numeric" maxLength={cents ? 9 : 15} onChange={(event) => set({ [name]: typed(event.target.value, side) })} /></label>)}
       {swapped && <p id={`${where}-swapped`} role="alert">{copy.swapped}</p>}
     </fieldset>
     <label><input type="checkbox" checked={inStock} onChange={(event) => set({ in_stock: event.target.checked ? "true" : "" })} /> {stockLabel}</label>

@@ -1,6 +1,5 @@
 import { expect, test } from "@playwright/test";
-
-const english = () => localStorage.setItem("tori-locale", "en");
+import type { Page } from "@playwright/test";
 
 test("the size finder opens at the bike's own chart and keeps the chosen colour", async ({ page }) => {
   await page.goto("/bikes/giant-defy-advanced-2");
@@ -24,4 +23,42 @@ test("the size finder opens at the bike's own chart and keeps the chosen colour"
   await page.goto("/bikes/trek-fx-2-gen-4");
   await expect(page.locator(".size-hint")).toBeVisible();
   await expect(page.getByRole("link", { name: "Tìm cỡ", exact: true })).toHaveCount(0);
+});
+
+/** The shop's own prices at a fixed rate of 25,000 dong; the test database holds no rate. */
+async function dollars(page: Page) {
+  await page.addInitScript(() => localStorage.setItem("tori-locale", "en"));
+  await page.route(/\/api\/(bikes|products)\?/, async (route) => {
+    const response = await route.fetch();
+    const cards = await response.json() as { from_price_vnd: number | null }[];
+    await route.fulfill({ response, json: cards.map((card) => ({
+      ...card, from_price_usd_minor: card.from_price_vnd && Math.round(card.from_price_vnd / 250), usd_rate: { source: "Test", effective_on: "2026-12-25" },
+    })) });
+  });
+}
+
+test("the price filter takes dollars on an English page", async ({ page, isMobile }) => {
+  await dollars(page);
+  await page.goto("/bikes");
+  await expect(page.locator(".shop-tile").first()).toBeVisible();
+  if (isMobile) await page.getByRole("button", { name: /^Filters/ }).click();
+  const most = page.getByRole("textbox", { name: "Maximum price (USD)" });
+  await most.fill("1000");
+  await expect(most).toHaveValue("1000");
+  await expect(page).toHaveURL(/max_price_vnd=25000125/);
+  if (isMobile) await page.getByRole("button", { name: /^Show bikes/ }).click();
+  await expect(page.getByRole("button", { name: "Remove filter: Up to $1,000.00" })).toBeVisible();
+  await expect(page.locator("ul.shop-list")).not.toHaveAttribute("aria-busy", "true");
+  const prices = await page.locator(".shop-tile > strong").allTextContents();
+  expect(prices.length).toBeGreaterThan(0);
+  for (const price of prices) expect(Number(price.replace(/[^\d.]/g, ""))).toBeLessThanOrEqual(1000);
+});
+
+test("the bench and the home workshop show dollars on an English page", async ({ page }) => {
+  await dollars(page);
+  await page.goto("/bench");
+  await expect(page.getByTestId("bench-total")).toHaveText(/^\$[\d,]+\.\d\d$/);
+  await page.goto("/");
+  await expect(page.locator(".jobs b").filter({ hasText: "$" }).first()).toBeAttached();
+  await expect(page.locator(".jobs b").filter({ hasText: "₫" })).toHaveCount(0);
 });

@@ -305,7 +305,7 @@ function App() {
       <main id="main" tabIndex={-1}>
         <PageBoundary locale={locale} path={pathname}><Routes>
           <Route index element={<Home locale={locale} currency={currency} />} />
-          <Route path="/bench" element={<RideBench locale={locale} />} />
+          <Route path="/bench" element={<RideBench locale={locale} currency={currency} />} />
           <Route path="/bikes" element={<Catalogue locale={locale} currency={currency} />} />
           <Route path="/bikes/:slug" element={<BikePage locale={locale} currency={currency} />} />
           <Route path="/compare" element={<Comparison locale={locale} currency={currency} />} />
