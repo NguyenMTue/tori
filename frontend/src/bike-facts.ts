@@ -8,7 +8,7 @@ const parts: { vi: string; en: string; names: RegExp[] }[] = [
   { vi: "Líp", en: "Cassette", names: [/^cassette$/i, /^(ổ )?líp$/i, /\/cassette$/i, /^sprockets$/i] },
   { vi: "Phanh", en: "Brakes", names: [/^brakes$/i, /^phanh$/i, /^bộ thắng$/i, /^thắng xe$/i, /^hệ thống thắng$/i, /\/brakes$/i, /^disc brake$/i, /^shift-\/ brake lever$/i] },
   { vi: "Vành", en: "Rims", names: [/^rims$/i, /^vành( xe)?$/i, /\/rims$/i, /^front wheel$/i, /^bánh (xe|trước)$/i] },
-  { vi: "Lốp", en: "Tyres", names: [/^ty?i?res?$/i, /^lốp( xe)?$/i, /\/tires$/i, /^wheels & tires$/i] },
+  { vi: "Lốp", en: "Tyres", names: [/^ty?i?res?$/i, /^lốp( xe)?$/i, /\/tires$/i, /^bánh xe$/i, /^wheels & tires$/i] },
   { vi: "Yên", en: "Saddle", names: [/^saddle$/i, /^yên( xe)?$/i, /\/saddle$/i] },
 ];
 
@@ -22,6 +22,12 @@ export function specValue(value: unknown, locale: Locale): string | undefined {
   }
 }
 
+/** Some makers list the rims, hubs and tyres of both wheels in one line; only its tyres are the tyres. */
+function tyresOnly(value: string) {
+  const tyres = [...value.matchAll(/\b(?:Front|Rear) Tire (.+?)(?= (?:Front|Rear) (?:Tire|Wheel|Hub|Rim)\b| Inner Tubes\b|$)/g)].map(([, tyre]) => tyre.trim());
+  return [...new Set(tyres)].join(" / ") || value;
+}
+
 /** The parts every buyer compares, under one name whatever the maker calls them. */
 export const bikeParts = parts.map(({ names, ...label }) => ({
   label,
@@ -30,7 +36,7 @@ export const bikeParts = parts.map(({ names, ...label }) => ({
     for (const name of names) {
       const key = keys.find((item) => name.test(item.trim()));
       const value = key && specValue(specs?.[key], locale);
-      if (value) return value;
+      if (value) return label.en === "Tyres" ? tyresOnly(value) : value;
     }
   },
 }));

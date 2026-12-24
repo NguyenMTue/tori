@@ -118,8 +118,10 @@ function Swatch({ slug, finish }: { slug: string; finish: string }) {
 }
 
 /** A product on the wheel: name and colour beside it, its sizes on the rim, price and basket below. */
-export function ProductStage({ product, variant, choose, gear = false, shown, back, extra, photos, locale, currency }: Display & {
+export function ProductStage({ product, variant, choose, gear = false, worn = false, shown, back, extra, photos, locale, currency }: Display & {
   product: BikeDetail; variant?: Variant; choose: (sku: string) => void; gear?: boolean;
+  /** Clothes and helmets: the workshop has nothing to fit. */
+  worn?: boolean;
   /** The colour on the photo, when it is known. */
   shown?: string; back: ReactNode; extra?: ReactNode; photos: (stand: (cutout: Cutout) => CSSProperties) => ReactNode;
 }) {
@@ -230,7 +232,7 @@ export function ProductStage({ product, variant, choose, gear = false, shown, ba
           {currency === "USD" && <RateCredit locale={locale} rate={product.usd_rate} />}
         </> : <p role="status">{vi ? "Chưa có phiên bản để chọn." : "No options available."}</p>}
       </div>
-      {variant?.purchasable && <div className="product-buy on-wheel"><AddToCart key={variant.sku} sku={variant.sku} locale={locale} loose={gear} /></div>}
+      {variant?.purchasable && <div className="product-buy on-wheel"><AddToCart key={variant.sku} sku={variant.sku} locale={locale} loose={gear && !worn} /></div>}
       {variant && <div className="product-deal on-wheel">
         {variant.purchasable ? <ul className="promises">
           <li><b>{vi ? "Nhận tại cửa hàng" : "Store pickup"}</b> {!nearby ? null : soon ? (vi ? `sớm nhất ${day(soon.slot!)}, ${soon.name}` : `from ${day(soon.slot!)}, ${soon.name}`) : (vi ? "chưa có giờ trống cho món này" : "no open time for this item yet")}{" "}{stock}</li>

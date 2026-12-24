@@ -62,3 +62,17 @@ test("the bench and the home workshop show dollars on an English page", async ({
   await expect(page.locator(".jobs b").filter({ hasText: "$" }).first()).toBeAttached();
   await expect(page.locator(".jobs b").filter({ hasText: "₫" })).toHaveCount(0);
 });
+
+test("each page names its tab, and clothes have a plain cart button", async ({ page }) => {
+  await page.goto("/");
+  await expect(page).toHaveTitle("Tori");
+  await page.goto("/stores");
+  await expect(page).toHaveTitle("Cửa hàng | Tori");
+  await page.goto("/bikes/giant-talon-1");
+  await expect(page).toHaveTitle(/Talon 1.* \| Tori$/);
+  await page.locator(".back-link").click();
+  await expect(page).toHaveTitle("Xe đạp | Tori");
+  await page.goto("/gear/fizik-kudo-mips");
+  await expect(page).toHaveTitle(/Kudo.* \| Tori$/);
+  await expect(page.locator(".product-buy").getByRole("button", { name: "Thêm vào giỏ", exact: true })).toBeVisible();
+});

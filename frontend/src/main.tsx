@@ -8,6 +8,7 @@ import type { BikeCard, BikeDetail, Currency, Locale } from "./api";
 import { bikeParts, specValue } from "./bike-facts";
 import { RateCredit } from "./rate-credit";
 import { finishPhotos } from "./media";
+import { pathTitle, tabTitle, usePageTitle } from "./page-title";
 import { ProductList } from "./product-list";
 import { firstVariant, ProductFacts, ProductStage } from "./product-stage";
 import { sizeName, sortSizes } from "./variant-choices";
@@ -134,6 +135,7 @@ function BikePage({ locale, currency }: Display) {
   const copy = messages[locale];
   const vi = locale === "vi";
   const result = useResource(useCallback((signal) => getBike(slug, locale, signal), [slug, locale]));
+  usePageTitle(result.status === "ready" ? result.data.name : undefined);
   const [address, setAddress] = useSearchParams();
   const [sku, showSku] = useOptimistic(address.get("sku") ?? "");
   // In the address like the filters of the list, so a reload, a link and the back button keep the colour and size.
@@ -271,6 +273,9 @@ function App() {
     if (navigation !== "POP" && !(navigation === "REPLACE" && page.current === pathname)) window.scrollTo({ top: 0, behavior: "instant" });
     page.current = pathname;
   }, [pathname, navigation]);
+
+  // Before the effects of the page itself, which may know a better name.
+  useLayoutEffect(() => { document.title = tabTitle(pathTitle(pathname, locale)); }, [pathname, locale]);
 
   useEffect(() => {
     document.documentElement.lang = locale;

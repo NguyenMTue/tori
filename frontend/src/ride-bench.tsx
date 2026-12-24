@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { centsPerDong, formatPrice, getBench, getBikes } from "./api";
 import type { Display, ProductCard, Locale } from "./api";
-import { addable, points, reasonText, verdicts, zones } from "./bench-data";
+import { addable, points, reasonText, specText, verdicts, zones } from "./bench-data";
 import type { BenchItem, Mount } from "./bench-data";
 import type { BenchScene } from "./bench-scene";
 import { AddToCart } from "./cart";
@@ -264,7 +264,7 @@ export function RideBench({ locale, currency }: Display) {
             <strong>{verdicts[selected.fit.result][locale]} <span>· {selected.name}</span></strong>
             <p>{reasonText(selected.fit.reason, locale)}</p>
             {selected.fit.host_spec && <p><small>{vi ? "Xe" : "Bike"}: {selected.fit.host_spec}</small></p>}
-            {selected.fit.attachment_spec && <p><small>{vi ? "Phụ kiện" : "Item"}: {selected.fit.attachment_spec}</small></p>}
+            {selected.fit.attachment_spec && <p><small>{vi ? "Phụ kiện" : "Item"}: {specText(selected.fit.attachment_spec, locale)}</small></p>}
           </div>}
           <div className="bench-purchase">
             <div><small>{vi ? "Tổng bộ xe" : "Build total"}</small><strong data-testid="bench-total">{price(total)}</strong>{cents && <RateCredit locale={locale} rate={bikes?.[0]?.usd_rate} />}</div>
