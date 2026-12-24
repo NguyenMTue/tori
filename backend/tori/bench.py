@@ -4,7 +4,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import select
 
-from tori.catalogue import BikeCard, Language, list_catalogue
+from tori.catalogue import BikeCard, Language, availability, list_catalogue, quantity
 from tori.db import Database
 from tori.hardware_fit import Decision
 from tori.models import Product, Variant
@@ -47,19 +47,23 @@ def bench(slug: str, db: Database, locale: Language = "vi") -> list[BenchItem]:
             )
         )
     }
-    # shortcut: the first priced variant stands for the item; pick a variant on the
-    # bench once an accessory sells in more than one size or colour.
+    # shortcut: one priced variant stands for the item, one with sellable stock when
+    # there is one; pick a variant on the bench once an accessory sells in more than
+    # one size or colour.
     priced: dict[int, tuple[str | None, int | None]] = {}
-    for product_id, variant_sku, variant_price in db.execute(
-        select(Variant.product_id, Variant.sku, Variant.price_vnd)
+    for product_id, variant_sku, variant_price, stocked in db.execute(
+        select(Variant.product_id, Variant.sku, Variant.price_vnd, quantity > 0)
+        .outerjoin(availability, availability.c.variant_id == Variant.id)
         .where(
             Variant.product_id.in_([product.id for product in products.values()]),
             Variant.archived.is_(False),
             Variant.price_vnd.is_not(None),
         )
-        .order_by(Variant.sku.desc())
+        # The last row wins: stocked variants last, then the lowest SKU.
+        .order_by(quantity > 0, Variant.sku.desc())
     ):
-        priced[product_id] = variant_sku, variant_price
+        # Without stock the price still shows, but nothing can go in the cart.
+        priced[product_id] = variant_sku if stocked else None, variant_price
     items = []
     for card in cards:
         product = products.get(card.slug)

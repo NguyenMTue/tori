@@ -194,7 +194,7 @@ export function RideBench({ locale }: { locale: Locale }) {
     return <button type="button" key={item.slug} aria-pressed={ok ? on : undefined} data-fit={item.fit.result}
       data-current={selected?.slug === item.slug} onClick={() => choose(item)}>
       {item.poster_path ? <img src={item.poster_path} alt="" width="44" height="38" loading="lazy" /> : <span />}
-      <span><strong>{item.name}</strong><small>{item.price_vnd === null ? (vi ? "Chưa có giá" : "No price yet") : price(item.price_vnd)}</small></span>
+      <span><strong>{item.name}</strong><small>{item.price_vnd === null ? (vi ? "Chưa có giá" : "No price yet") : price(item.price_vnd) + (item.sku ? "" : vi ? " · Hết hàng" : " · Out of stock")}</small></span>
       <span aria-hidden="true">{!ok ? "›" : on ? "−" : "+"}</span>
     </button>;
   };
@@ -218,12 +218,13 @@ export function RideBench({ locale }: { locale: Locale }) {
               const item = picked.find(({ place }) => place === point.mount)
                 ?? items.find(({ place, visible }) => visible && place === point.mount);
               if (!item) return null;
-              const on = mounted.has(point.mount);
+              const ok = addable(item);
+              const on = ok && mounted.has(point.mount);
               return <div className="bench-point" data-mount={point.mount} key={point.mount}>
                 {on && item.poster_path && <img className="bench-still-part" alt="" src={item.poster_path} />}
                 <span className="bench-leader" aria-hidden="true" />
-                <button type="button" aria-pressed={on} data-current={selected?.slug === item.slug}
-                  onClick={() => choose(item)}><span aria-hidden="true">{on ? "−" : "+"}</span>{point[locale]}</button>
+                <button type="button" aria-pressed={ok ? on : undefined} data-current={selected?.slug === item.slug}
+                  onClick={() => choose(item)}><span aria-hidden="true">{!ok ? "›" : on ? "−" : "+"}</span>{point[locale]}</button>
               </div>;
             })}
           </div>

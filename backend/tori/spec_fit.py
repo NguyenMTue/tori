@@ -48,6 +48,10 @@ size_pattern = re.compile(
     re.IGNORECASE,
 )
 tyre_keys = r"tire|tyre|lốp|bánh xe|wheels|ruột"
+# "Material" alone, not "Wheel Material".
+frame_keys = r"^(main |rear )?frame|frameset|khung|^material$|chất liệu"
+metal = r"alumin(i)?um|aluxx|alloy|steel|titanium|chromoly|nhôm|thép"
+carbon = r"carbon|composite"
 brake_keys = r"brake|thắng|phanh"
 
 
@@ -180,7 +184,12 @@ class Host:
         return (kinds.pop(), quote) if len(kinds) == 1 else (None, None)
 
     def speeds(self) -> tuple[int | None, str | None]:
-        found = find(self.specs, ".", r"\b(\d{1,2})\s*-?\s*(?:speed|s\b|tốc độ)")
+        # Hub and frame lines name freehub standards or chain keepers, not gears.
+        found = find(
+            self.specs,
+            r"^(?!.*(wheel|hub|đùm|moay|khung|frame|previous))",
+            r"\b(\d{1,2})\s*-?\s*(?:speed|s\b|tốc độ)",
+        )
         counts = {int(match[1]) for match, _ in found}
         return (counts.pop(), found[0][1]) if len(counts) == 1 else (None, None)
 
@@ -189,7 +198,7 @@ class Host:
         return found[0][1] if found else None
 
     def frame(self, pattern: str) -> str | None:
-        found = find(self.specs, r"^(main )?frame|frameset|khung", pattern)
+        found = find(self.specs, frame_keys, pattern)
         return found[0][1] if found else None
 
 
@@ -233,6 +242,11 @@ def specification_fit(interface: str, bike: Product, item: Product) -> Decision:
 
     def conflict(reason: str, host_spec: str | None, key: str | None) -> Decision:
         return verdict("does_not_fit", reason, host_spec, key)
+
+    placed = placement(item)
+    if placed is None or placed[1] != interface:
+        # The interface may come from a client or a hotspot, not from the item.
+        return unknown("interface_not_item_category")
 
     if interface == "handlebar_clamp":
         key = next(
@@ -348,7 +362,11 @@ def specification_fit(interface: str, bike: Product, item: Product) -> Decision:
         actuation, quote = host.actuation()
         if actuation == "hydraulic":
             return conflict("hydraulic_brakes", quote, "brake")
-        if actuation == "cable" and bike.category in ("road", "gravel"):
+        if (
+            actuation == "cable"
+            and mount.get("brake") == "road"
+            and bike.category in ("road", "gravel")
+        ):
             return fits(quote, "brake")
         return unknown("host_specification_missing", quote, "brake")
 
@@ -364,18 +382,21 @@ def specification_fit(interface: str, bike: Product, item: Product) -> Decision:
         count = re.search(r"(\d{1,2})-speed", needed)
         if not count:
             return unknown("attachment_specification_missing")
-        if "transmission" in needed.lower() and (
-            found := find(host.specs, ".", r"eagle transmission|t-type")
-        ):
-            return fits(found[0][1], key)
         speeds, quote = host.speeds()
         if speeds is not None and speeds != int(count[1]):
             return conflict("speed_mismatch", quote, key)
+        if "transmission" in needed.lower() and (
+            found := find(host.specs, ".", r"\beagle transmission\b|\bt-type\b")
+        ):
+            return fits(found[0][1], key)
         return unknown("drivetrain_unverified", quote, key)
 
     if interface in ("rack_mount", "kickstand_mount"):
         bsd, width, quote = host.wheel()
         key = "wheel_size" if interface == "rack_mount" else "wheel_diameter_mm"
+        plate = "40 mm 2-bolt" in str(mount.get("position", ""))
+        if key not in mount and not plate:
+            return unknown("attachment_specification_missing")
         if key in mount:
             span = range_of(str(mount[key]))
             if (
@@ -394,30 +415,29 @@ def specification_fit(interface: str, bike: Product, item: Product) -> Decision:
             if eyelets is None:
                 return unknown("rack_mounts_unknown", None, key)
             return fits(eyelets, key)
-        if "40 mm 2-bolt" in str(mount.get("position", "")):
-            plate = host.frame(r"40\s?mm[^,;]*kickstand|kickstand[^,;]*40\s?mm")
-            if plate is None:
+        if plate:
+            boss = host.frame(r"40\s?mm[^,;]*kickstand|kickstand[^,;]*40\s?mm")
+            if boss is None:
                 return unknown(
                     "kickstand_plate_unknown",
                     host.frame("kickstand|chân chống"),
                     "position",
                 )
-            return fits(plate, "position")
-        if key not in mount:
+            return fits(boss, "position")
+        if "clamp" not in str(mount.get("position", "")):
             return unknown("attachment_specification_missing")
-        if "clamp" in str(mount.get("position", "")) and (
-            carbon := host.frame(r"carbon|composite")
-        ):
-            return unknown("clamp_on_carbon_frame", carbon, "position")
-        return fits(quote, key)
+        if composite := host.frame(carbon):
+            return unknown("clamp_on_carbon_frame", composite, "position")
+        # A clamp needs a metal tube; a frame line that names no material stays open.
+        if tube := host.frame(metal):
+            return fits(tube, "position")
+        return unknown("frame_material_unknown", None, "position")
 
     if interface == "child_seat_mount":
         if "rack_standard" in mount:
             return unknown("rack_load_unverified", None, "rack_min_load_kg")
-        if mount.get("carbon_frames") is False and (
-            carbon := host.frame(r"carbon|composite")
-        ):
-            return conflict("carbon_frame", carbon, "carbon_frames")
+        if mount.get("carbon_frames") is False and (composite := host.frame(carbon)):
+            return conflict("carbon_frame", composite, "carbon_frames")
         return unknown("host_specification_missing", None, "round_tube_mm")
 
     if interface == "fender_mount":
@@ -425,7 +445,7 @@ def specification_fit(interface: str, bike: Product, item: Product) -> Decision:
         if not family:
             return unknown("attachment_specification_missing")
         if bike.slug.startswith(family.lower().replace(" ", "-") + "-"):
-            return fits(None, "bike_range")
+            return fits(bike.slug, "bike_range")
         return unknown("outside_listed_bike_range", None, "bike_range")
 
     return unknown("host_specification_missing")

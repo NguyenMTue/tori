@@ -31,7 +31,13 @@ from tori.checkout import (
 from tori.db import Database as SessionDep
 from tori.discounts import load_discounts
 from tori.fulfilment import require_accepted, require_store, staff_order, staff_user
-from tori.hardware_fit import Check, Interface, active_variants, check_hardware
+from tori.hardware_fit import (
+    Check,
+    Decision,
+    Interface,
+    active_variants,
+    check_hardware,
+)
 from tori.models import (
     Booking,
     BookingUnit,
@@ -596,11 +602,18 @@ def parts(
                 db.get(Product, host.product_id),
                 db.get(Product, item.product_id),
             )
-            if reason != "occupied" and evidence_id is None and bike and part:
+            specified = (
+                specification_fit(point.interface, bike, part)
+                if bike and part
+                else Decision(result="unknown", reason="host_specification_missing")
+            )
+            if (
+                history is None
+                and evidence_id is None
+                and specified.result != "unknown"
+            ):
                 # Without staff evidence the published specs may still decide.
-                specified = specification_fit(point.interface, bike, part)
-                if specified.result != "unknown":
-                    status, reason = specified.result, specified.reason
+                status, reason = specified.result, specified.reason
             options.append(
                 {
                     "sku": item.sku,
@@ -611,6 +624,8 @@ def parts(
                     if lots and item.price_vnd
                     else [],
                 }
+                # A handover verdict needs an inspection; the specs are shown apart.
+                | ({} if history is None else {"specification": specified.result})
             )
         services = [
             {"code": s.code, "en": s.name_en, "vi": s.name_vi}

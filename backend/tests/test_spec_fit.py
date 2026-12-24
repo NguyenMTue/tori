@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from tori.models import Product
-from tori.spec_fit import placement, specification_fit
+from tori.spec_fit import lines, mounting, placement, specification_fit
 
 records = {
     record["id"]: record
@@ -140,6 +140,20 @@ def product(slug: str) -> Product:
             "unknown",
             "outside_listed_bike_range",
         ),
+        # "Seat Binder Bolt-type" is no T-Type drivetrain; the bike has 8 speeds.
+        (
+            "specialized-sirrus-x-2-0",
+            "sram-xx-sl-eagle-transmission-chain",
+            "does_not_fit",
+            "speed_mismatch",
+        ),
+        # "Material: Carbon (CF)" with no frame line naming the material.
+        (
+            "canyon-endurace-cf-6",
+            "jett-alloy-rear-kickstand",
+            "unknown",
+            "clamp_on_carbon_frame",
+        ),
     ],
 )
 def test_specification_fit(bike: str, item: str, result: str, reason: str) -> None:
@@ -182,4 +196,123 @@ def test_tyre_of_the_stock_size_fits() -> None:
     assert (decision.result, decision.reason) == (
         "fits_by_specification",
         "specifications_match",
+    )
+
+
+# Every pair the catalogue specs call a fit, reviewed by hand: (item, bikes).
+reviewed_fits = {
+    "bontrager-handlebar-water-bottle-cage-clamp": {
+        "giant-escape-disc-2",
+        "giant-talon-1",
+        "giant-talon-20-lite",
+        "liv-devote-2",
+        "specialized-chisel-comp",
+        "specialized-p-4",
+        "specialized-sirrus-x-2-0",
+        "specialized-tarmac-sl9-comp-shimano-105-di2",
+        "trek-marlin-6-gen-3",
+    },
+    "giant-escape-fender-set": {
+        "giant-escape-disc-2",
+    },
+    "jett-alloy-rear-kickstand": {
+        "giant-escape-disc-2",
+        "liv-devote-2",
+        "specialized-p-4",
+        "trek-checkpoint-alr-5-gen-3",
+        "trek-domane-al-2-gen-4",
+        "trek-fx-2-gen-4",
+    },
+    "jett-alloy-rear-rack": {
+        "specialized-sirrus-x-2-0",
+        "trek-checkpoint-alr-5-gen-3",
+        "trek-fx-2-gen-4",
+    },
+    "jett-handlebar-phone-holder": {
+        "giant-escape-disc-2",
+        "giant-talon-1",
+        "giant-talon-20-lite",
+        "liv-devote-2",
+        "specialized-chisel-comp",
+        "specialized-p-4",
+        "specialized-sirrus-x-2-0",
+        "specialized-tarmac-sl9-comp-shimano-105-di2",
+        "trek-marlin-6-gen-3",
+        "trek-precaliber-20-7-speed",
+    },
+    "jett-road-brake-cable": {
+        "liv-devote-2",
+        "trek-domane-al-2-gen-4",
+    },
+    "sram-hrd-disc-brake-pads": {
+        "specialized-diverge-4-pro-ltd-sram-red-xplr",
+    },
+    "topeak-cagemount": {
+        "giant-escape-disc-2",
+        "giant-talon-1",
+        "giant-talon-20-lite",
+        "liv-devote-2",
+        "specialized-chisel-comp",
+        "specialized-p-4",
+        "specialized-sirrus-x-2-0",
+        "specialized-tarmac-sl9-comp-shimano-105-di2",
+        "trek-marlin-6-gen-3",
+        "trek-precaliber-20-7-speed",
+    },
+    "tubolito-tubo-road-700c": {
+        "trek-domane-al-2-gen-4",
+    },
+}
+
+
+def test_every_fit_on_a_catalogue_bike_is_backed_by_data() -> None:
+    """Each catalogue bike against each bench item: a fit quotes both specs."""
+    fits: dict[str, set[str]] = {}
+    for bike_slug, record in records.items():
+        if record["department"] != "bikes":
+            continue
+        bike = product(bike_slug)
+        values = [text for _, text in lines(bike.specs)] + [bike_slug]
+        for item_slug in records:
+            item = product(item_slug)
+            placed = placement(item)
+            if placed is None:
+                continue
+            decision = specification_fit(placed[1], bike, item)
+            if decision.result != "fits_by_specification":
+                continue
+            fits.setdefault(item_slug, set()).add(bike_slug)
+            assert decision.host_spec and decision.attachment_spec, (
+                bike_slug,
+                item_slug,
+            )
+            quoted = decision.host_spec.partition(": ")[2] or decision.host_spec
+            assert any(
+                part in text for text in values for part in quoted.split("…") if part
+            ), (bike_slug, item_slug)
+            key = decision.attachment_spec.partition(":")[0]
+            assert key in {**(item.specs or {}), **mounting(item)}, (
+                bike_slug,
+                item_slug,
+            )
+    assert fits == reviewed_fits
+
+
+@pytest.mark.parametrize(
+    ("interface", "item"),
+    [
+        ("brake_cable", "jett-alloy-rear-rack"),
+        ("rack_mount", "jett-road-brake-cable"),
+        ("kickstand_mount", "jett-alloy-rear-rack"),
+        ("brake_cable", "jett-gear-cable"),
+    ],
+)
+def test_an_interface_the_item_does_not_have_stays_unknown(
+    interface: str, item: str
+) -> None:
+    """Setups take the interface from the client, so it is checked against the item."""
+    decision = specification_fit(interface, product("trek-fx-2-gen-4"), product(item))
+    assert (decision.result, decision.reason) == (
+        "unknown",
+        "interface_not_item_category",
     )

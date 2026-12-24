@@ -24,6 +24,11 @@ for (const colorScheme of ["light", "dark"] as const) {
       await expect(page.getByTestId("bench-total")).not.toHaveText(total);
       await page.getByRole("button", { name: "Chân chống", exact: true }).click();
       await expect(verdict).toContainText("Hợp theo thông số, cần kiểm tra tại cửa hàng · Jett Alloy Rear Kickstand");
+      // The rack is not stated on this frame, so its hotspot is no toggle.
+      const rack = page.getByRole("button", { name: "Baga sau", exact: true });
+      await rack.click();
+      await expect(verdict).toContainText("Chưa rõ");
+      await expect(rack).not.toHaveAttribute("aria-pressed");
       const pads = page.locator(".bench-parts").getByRole("button", { name: /^Jett Triple Compound 72 mm Rim Brake Pads/ });
       await pads.click();
       await expect(pads).not.toHaveAttribute("aria-pressed");
@@ -35,6 +40,28 @@ for (const colorScheme of ["light", "dark"] as const) {
       await expect(lines.filter({ hasText: "Giant Escape Fender Set" })).toBeVisible();
       await expect(lines.filter({ hasText: /Jett Alloy Rear Kickstand/ })).toBeVisible();
       await expect(lines.filter({ hasText: "Rim Brake Pads" })).toHaveCount(0);
+    });
+
+    test("reports a partial cart add and does not double items on retry", async ({ page }) => {
+      let puts = 0;
+      await page.route("**/api/cart/lines/*", (route) => {
+        if (route.request().method() !== "PUT") return route.continue();
+        // The second item of the first attempt sells out in between.
+        if (++puts === 2) return route.fulfill({ status: 409, json: { detail: { code: "stock_unavailable" } } });
+        return route.continue();
+      });
+      await page.goto("/bench");
+      await page.getByLabel("Xe của bạn").selectOption({ label: "Giant Escape Disc 2" });
+      await page.getByRole("button", { name: "Chắn bùn", exact: true }).click();
+      await page.getByRole("button", { name: "Chân chống", exact: true }).click();
+      await page.getByRole("button", { name: "Vào giỏ" }).click();
+      await expect(page.getByRole("alert").filter({ hasText: "1/2 món đã có trong giỏ; các món còn lại chưa thêm được." })).toBeVisible();
+      await expect(page.locator(".cart-trigger")).toHaveAccessibleName("Giỏ hàng (1)");
+      await page.getByRole("button", { name: "Vào giỏ" }).click();
+      await expect(page.getByRole("status").filter({ hasText: "Đã thêm vào giỏ hàng." })).toBeVisible();
+      // Only the missing item was sent again.
+      expect(puts).toBe(3);
+      await expect(page.locator(".cart-trigger")).toHaveAccessibleName("Giỏ hàng (2)");
     });
 
     for (const language of ["vi", "en"]) {

@@ -7,8 +7,9 @@ from sqlalchemy.orm import Session
 
 from tori.db import database_engine
 from tori.demo import seed_demo
+from tori.handover import parts
 from tori.main import app
-from tori.models import PartHotspot, Product, ProductMedia, Variant
+from tori.models import Inventory, PartHotspot, Product, ProductMedia, Variant
 from tori.rates import database_time
 from tori.setups import Selection, pair_fit
 
@@ -45,6 +46,30 @@ def test_bench_places_catalogue_items_on_a_catalogue_bike(
 
     assert client.get("/api/bench/jett-alloy-rear-rack").status_code == 404
     assert client.get("/api/bench/no-such-bike").status_code == 404
+
+    # Every variant sold out: the price still shows, but no SKU goes to the cart.
+    with Session(database_engine()) as db, db.begin():
+        stock = list(
+            db.scalars(
+                select(Inventory)
+                .join(Variant, Variant.id == Inventory.variant_id)
+                .join(Product, Product.id == Variant.product_id)
+                .where(Product.slug == "jett-alloy-rear-rack")
+            )
+        )
+        held = [((row.store_id, row.variant_id, row.lot), row.held) for row in stock]
+        for row in stock:
+            row.held = row.on_hand
+    try:
+        sold_out = {
+            item["slug"]: item
+            for item in client.get("/api/bench/trek-fx-2-gen-4").json()
+        }["jett-alloy-rear-rack"]
+        assert (sold_out["sku"], sold_out["price_vnd"]) == (None, rack["price_vnd"])
+    finally:
+        with Session(database_engine()) as db, db.begin():
+            for key, value in held:
+                db.get_one(Inventory, key).held = value
 
 
 @pytest.mark.skipif(
@@ -85,6 +110,23 @@ def test_setups_and_handover_fall_back_to_the_specifications(
         )
         assert fit is not None
         assert (fit.result, fit.evidence_id) == ("fits_by_specification", None)
+        # The client names the interface; a rack is no brake cable.
+        claimed = pair_fit(
+            db,
+            Selection(
+                sku=host.sku, mode="bike", variant_revision=1, product_revision=1
+            ),
+            Selection(
+                sku=rack.sku,
+                mode="installed",
+                position="rack",
+                interface="brake_cable",
+                variant_revision=1,
+                product_revision=1,
+            ),
+            {variant.sku: (variant, product) for variant, product in pairs.values()},
+        )
+        assert claimed is not None and claimed.result == "unknown"
 
         media = ProductMedia(
             product_id=bike.id,
@@ -120,3 +162,13 @@ def test_setups_and_handover_fall_back_to_the_specifications(
             rack.sku,
             "fits_by_specification",
         )
+        assert "specification" not in option
+
+        # A handover before inspection: no verdict, the specs only beside it.
+        [point] = parts(db, host, host.revision, media.id, None, [], "vi")
+        handover = point["options"][0]
+        assert (
+            handover["result"],
+            handover["reason"],
+            handover["specification"],
+        ) == ("unknown", "inspection_required", "fits_by_specification")

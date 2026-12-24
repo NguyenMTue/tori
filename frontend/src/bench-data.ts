@@ -66,6 +66,7 @@ const reasons: Record<string, Localized> = {
   speed_mismatch: { vi: "Số tốc độ không khớp.", en: "The number of speeds does not match." },
   rack_mounts_unknown: { vi: "Thông số khung chưa nêu chỗ bắt baga.", en: "The frame specifications do not state rack mounts." },
   kickstand_plate_unknown: { vi: "Chưa rõ khung có chỗ bắt chân chống 40 mm hai ốc.", en: "A 40 mm two-bolt kickstand plate is not stated." },
+  frame_material_unknown: { vi: "Thông số chưa nêu khung bằng kim loại để kẹp chân chống.", en: "The specifications do not state a metal frame to clamp the kickstand to." },
   clamp_on_carbon_frame: { vi: "Khung carbon: chưa rõ có kẹp chân chống được.", en: "Carbon frame: clamping a kickstand is not confirmed." },
   rack_load_unverified: { vi: "Chưa rõ tải trọng baga của xe.", en: "The rack's load rating is not stated." },
   carbon_frame: { vi: "Phụ kiện không dùng cho khung carbon.", en: "The item is not for carbon frames." },
