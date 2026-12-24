@@ -31,7 +31,7 @@ export const models: Record<string, string> = {
   "giant-defy-advanced-2": "0deg 90deg 3.94m",
   "brompton-electric-c-line-4-speed": "0deg 90deg 4.02m",
   "brompton-p-line-4-speed": "0deg 90deg 4.05m",
-  "brompton-t-line-explore-12-speed": "0deg 90deg 3.93m",
+  "brompton-t-line-explore-12-speed": "0deg 90deg 4.03m",
   "giant-talon-1": "0deg 90deg 3.82m",
   "trek-marlin-6-gen-3": "0deg 90deg 3.84m",
   "canyon-grizl-6": "0deg 90deg 3.95m",
