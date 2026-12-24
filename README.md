@@ -294,11 +294,13 @@ installing its locked dependencies.
 pnpm test:e2e
 ```
 
-The command installs Playwright's Chromium, builds the app, and starts a
-disposable PostgreSQL container. It migrates and seeds the real API, then
-runs the desktop and touch-phone projects. The container is removed at the
-end. To use an existing disposable test database, set
-`TORI_E2E_DATABASE_URL` before the run. Traces for failed tests are in
+The command installs Playwright's Chromium, builds the app, and starts one
+disposable PostgreSQL container, API and preview for each of the four
+workers. It migrates and seeds each API, then runs the desktop and
+touch-phone projects. The containers are removed at the end. To use an
+existing disposable test server instead, set `TORI_E2E_DATABASE_URL` before
+the run; the run drops and recreates the databases `<name>_0` to `<name>_3`
+there. Traces for failed tests are in
 `frontend/test-results/` and can be opened with
 `pnpm exec playwright show-trace <path-to-trace.zip>`.
 
