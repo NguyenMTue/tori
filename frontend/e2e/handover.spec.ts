@@ -74,7 +74,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await page.goto("/admin/orders/" + order);
     await page.getByLabel("Vị trí lắp").fill("pedal");
     await page.getByRole("button",{name:"Ghi nhận lắp đặt"}).press("Enter");
-    await expect(page.getByText("Đã lưu thay đổi.")).toBeVisible();
+    await expect(page.getByRole("region", { name: "Thông báo" }).getByText("Đã lưu thay đổi.")).toBeVisible();
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   });
 
@@ -93,7 +93,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await page.goto("/admin/orders/" + order);
     await page.getByLabel("Thực tế bàn giao").selectOption("loose");
     await page.getByRole("button",{name:"Ghi nhận bàn giao"}).press("Enter");
-    await expect(page.getByText("Đã lưu thay đổi.")).toBeVisible();
+    await expect(page.getByRole("region", { name: "Thông báo" }).getByText("Đã lưu thay đổi.")).toBeVisible();
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   });
 }

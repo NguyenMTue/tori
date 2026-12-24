@@ -71,7 +71,7 @@ main:has(> .product) > .reviews { width: calc(100% - 2 * var(--edge)); max-width
 .finishes label:hover { border-color: var(--text); }
 .finishes label:has(:checked) { border-color: var(--text); box-shadow: 0 0 0 1px var(--text); }
 .finishes label:has(:focus-visible) { outline: 2px solid var(--text); outline-offset: 3px; }
-:is(.finishes, .rim-sizes) input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: inherit; }
+:is(.finishes, .rim-sizes) input { position: absolute; z-index: 1; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: inherit; }
 .swatch { width: 2rem; height: 2rem; flex: none; border-radius: 50%; background: var(--stage) no-repeat 50% 50% / 86% auto; }
 .swatch[data-bike] { background-size: 420% auto; background-position: 60% 42%; }
 .finishes[data-many] label { width: 2.75rem; padding: 0; justify-content: center; border-radius: 50%; }

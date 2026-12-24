@@ -1,7 +1,8 @@
-@layer theme, base, components, utilities;
+@layer reset, theme, base, astryx-base, astryx-theme, components, utilities;
 @import "tailwindcss/theme.css" layer(theme);
 @import "tailwindcss/utilities.css" layer(utilities);
 @import "tw-animate-css";
+@import "@astryxdesign/core/astryx.css";
 @import "@fontsource-variable/manrope";
 @import "@fontsource/be-vietnam-pro/400.css";
 @import "@fontsource/be-vietnam-pro/600.css";
@@ -43,11 +44,12 @@
 
 :root {
   color-scheme: light;
-  --surface: #f6f8f9;
-  --text: #20282d;
-  --muted: #4e5b63;
-  --panel: #ffffff;
-  --header: #f6f8f9;
+  /* Tori's names for the values of theme.ts, which hold for light and dark. */
+  --surface: var(--color-background-body);
+  --text: var(--color-text-primary);
+  --muted: var(--color-text-secondary);
+  --panel: var(--color-background-surface);
+  --header: var(--surface);
   --stage: #e7ecee;
   --sky: #e7ecee;
   --wheel: #1b2226;
@@ -57,12 +59,12 @@
   --on-rim: #252c0b;
   --chosen: var(--wheel);
   --on-chosen: var(--on-wheel);
-  --inverse: #50591b;
-  --on-inverse: #ffffff;
-  --border: #65737a;
-  --line: #cbd4d8;
-  --radius: 1.75rem;
-  --display: "Manrope Variable", system-ui, sans-serif;
+  --inverse: var(--color-accent);
+  --on-inverse: var(--color-on-accent);
+  --border: var(--color-border-control);
+  --line: var(--color-border);
+  --radius: var(--radius-container);
+  --display: var(--font-family-heading);
   --h-hero: clamp(2.9rem, 5.9vw, 5.9rem);
   --h-1: clamp(2.5rem, 5.6vw, 5.25rem);
   --h-2: clamp(1.6rem, 2.6vw, 2.4rem);
@@ -76,7 +78,7 @@
   --s-6: clamp(5rem, 10vw, 9rem);
   --page: 90rem;
   --edge: clamp(1.25rem, 4.45vw, 4rem);
-  --round: 999px;
+  --round: var(--radius-full);
   --roll: cubic-bezier(.22, .9, .24, 1);
   --quick: .22s;
   --turn: .9s;
@@ -91,112 +93,122 @@
   --muted-foreground: var(--muted);
   --input: var(--border);
   --ring: var(--inverse);
-  --destructive: #b3261e;
+  --destructive: var(--color-error);
   --bench-night: #10161f;
   --bench-deep: #344b62;
   --bench-halo: #f9f7ed;
   --bench-beam: #ffffff8c;
   --bench-lit: #f5f8f9;
   --bench-shadow: #20282d39;
-  --bench-scrim: #151c2277;
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --surface: #171c20;
-  --text: #f5f8f9;
-  --muted: #c0ccd2;
-  --panel: #222a30;
-  --header: #171c20;
   --stage: #48545b;
   --sky: #2b3a48;
   --wheel: #0b1014;
   --chosen: var(--rim);
   --on-chosen: var(--on-rim);
-  --inverse: #d5e67d;
-  --on-inverse: #252c0b;
-  --border: #9bafb9;
-  --line: #4a5c66;
-  --destructive: #ffb4ab;
   --bench-shadow: #10151880;
   --bench-halo: #64747b;
   --bench-beam: #78929f2e;
 }
 
-body {
-  margin: 0;
-  background: var(--surface);
-  color: var(--text);
-  font: 1rem/1.55 "Be Vietnam Pro", system-ui, sans-serif;
-  -webkit-font-smoothing: antialiased;
+/* Bare elements. In a layer, so that Astryx's components and Tailwind classes win over them. */
+@layer base {
+  body {
+    margin: 0;
+    background: var(--surface);
+    color: var(--text);
+    font: 1rem/1.55 var(--font-family-body);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* A full screen high, so that the footer starts below it and does not jump when the page arrives. */
+  main { width: 100%; min-height: 100svh; max-width: var(--page); margin-inline: auto; flex: 1; }
+
+  nav, .settings, label {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+  }
+
+  a {
+    color: inherit;
+    text-underline-offset: 0.15em;
+  }
+
+  select, input, textarea {
+    font: inherit;
+    accent-color: var(--inverse);
+  }
+
+  select, textarea, input:not([type="checkbox"], [type="radio"]) {
+    min-width: 0;
+    min-height: 3.25rem;
+    padding: .7rem 1.25rem;
+    color: var(--text);
+    background: var(--panel);
+    border: 1.5px solid var(--border);
+    border-radius: var(--round);
+  }
+  textarea { border-radius: calc(var(--radius) * .7); }
+  input[type="file"] { border-radius: calc(var(--radius) * .7); }
+  :is(select, textarea, input):not([type="checkbox"], [type="radio"]):focus-visible { border-color: var(--text); outline: 2px solid var(--text); outline-offset: 1px; }
+  :is(input, select, textarea)[aria-invalid="true"] { border-color: var(--destructive); }
+  input:is([type="checkbox"], [type="radio"]) { width: 1.25rem; height: 1.25rem; flex: none; }
+
+  ::placeholder { color: var(--muted); opacity: 1; }
+
+  * { box-sizing: border-box; }
+  main { padding: clamp(1.25rem, 4vw, 3.5rem) var(--edge) var(--s-5); }
+
+  h1, h2, h3 { font-family: var(--display); font-weight: 800; text-wrap: balance; }
+  h1, h2, p { margin-top: 0; }
+  h1 { font-size: var(--h-1); line-height: 1.08; letter-spacing: -.05em; margin-bottom: var(--s-2); }
+  /* The letters of a title reach above its line box and would take the clicks of the link before it. */
+  a:has(+ h1) { position: relative; }
+  h2 { font-size: var(--h-2); line-height: 1.15; letter-spacing: -.035em; }
+  h3 { font-size: var(--h-3); line-height: 1.3; letter-spacing: -.02em; }
+
+  button, .button {
+    font: inherit;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: .5rem;
+    min-height: 2.75rem;
+    padding: .5rem 1.1rem;
+    color: var(--text);
+    background: var(--panel);
+    border: 1.5px solid var(--border);
+    border-radius: var(--round);
+    text-decoration: none;
+    cursor: pointer;
+    transition: scale var(--quick) var(--roll), background-color var(--quick), color var(--quick);
+  }
+  button:hover, .button:hover { box-shadow: inset 0 0 0 1px currentColor; }
+  button:active, .button:active { scale: .97; }
+  button:disabled { cursor: default; scale: none; box-shadow: none; color: var(--muted); background: var(--panel); border-color: var(--border); }
+  .inverse { min-height: 3.25rem; padding: .7rem 1.6rem; background: var(--primary); color: var(--primary-foreground); border-color: var(--primary); }
+  button:is([aria-pressed="true"], [role="tab"][aria-selected="true"]) { background: var(--chosen); color: var(--on-chosen); border-color: var(--chosen); }
+  .button-line { background: transparent; color: inherit; border-color: currentColor; min-height: 3.25rem; padding: .7rem 1.6rem; }
+
+  :focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+  /* The text colour of a main button is close to the page or the wheel behind it. */
+  :is(.inverse, button[data-slot="button"][data-variant="default"]):focus-visible { outline-color: var(--primary); --focus-outline-color: var(--primary); }
 }
 
 #root { display: flex; flex-direction: column; min-height: 100dvh; }
 /* On a page that opens with the wheel, the sky runs up behind the header. */
 #root:has(.product-top, .wheel-top) { background: linear-gradient(var(--sky) 12rem, transparent 0); }
 #root:has(.product-top, .wheel-top) .site-header { --bird-eye: var(--sky); }
-/* A full screen high, so that the footer starts below it and does not jump when the page arrives. */
-main { width: 100%; min-height: 100svh; max-width: var(--page); margin-inline: auto; flex: 1; }
+/* The label may wrap, and icons beside it are laid out by the button itself. */
+.astryx-button > span:first-child:not([aria-hidden]), .astryx-button > span:first-child:not([aria-hidden]) > span:only-child { display: contents; }
 
-nav, .settings, label {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.75rem;
-}
-
-a {
-  color: inherit;
-  text-underline-offset: 0.15em;
-}
-
-select, input, textarea {
-  font: inherit;
-  accent-color: var(--inverse);
-}
-
-select, textarea, input:not([type="checkbox"], [type="radio"]) {
-  min-width: 0;
-  min-height: 3.25rem;
-  padding: .7rem 1.25rem;
-  color: var(--text);
-  background: var(--panel);
-  border: 1.5px solid var(--border);
-  border-radius: var(--round);
-}
-textarea { border-radius: calc(var(--radius) * .7); }
-input[type="file"] { border-radius: calc(var(--radius) * .7); }
-:is(select, textarea, input):not([type="checkbox"], [type="radio"]):focus-visible { border-color: var(--text); outline: 2px solid var(--text); outline-offset: 1px; }
-:is(input, select, textarea)[aria-invalid="true"] { border-color: var(--destructive); }
-input:is([type="checkbox"], [type="radio"]) { width: 1.25rem; height: 1.25rem; flex: none; }
-
-::placeholder { color: var(--muted); opacity: 1; }
-
-.shadcn-switch {
-  display: inline-flex;
-  align-items: center;
-  width: 2.5rem;
-  min-height: 0;
-  height: 1.375rem;
-  padding: 0.125rem;
-  border: 1px solid var(--border);
-  border-radius: 1rem;
-  background: var(--card);
-  cursor: pointer;
-}
-
-[data-slot="switch-thumb"] {
-  width: 0.875rem;
-  height: 0.875rem;
-  border-radius: 50%;
-  background: var(--text);
-}
-
-.shadcn-switch[data-checked], .shadcn-switch[data-checked]:hover { border-color: var(--primary); background: var(--primary); }
-.shadcn-switch[data-checked] [data-slot="switch-thumb"] { margin-inline-start: auto; background: var(--primary-foreground); }
-
-* { box-sizing: border-box; }
-main { padding: clamp(1.25rem, 4vw, 3.5rem) var(--edge) var(--s-5); }
+button[data-slot="button"][data-variant="link"] { padding-inline: 0; background: none; border-color: transparent; box-shadow: none; text-decoration: underline; text-underline-offset: .3em; }
 
 .skip-link { position: fixed; left: 1rem; top: -5rem; z-index: 99; padding: .8rem 1.2rem; border-radius: var(--round); background: var(--wheel); color: var(--on-wheel); font-weight: 600; }
 .skip-link:focus { top: 1rem; }
@@ -245,22 +257,24 @@ main { padding: clamp(1.25rem, 4vw, 3.5rem) var(--edge) var(--s-5); }
 .language:has(select:focus-visible) { outline: 2px solid currentColor; outline-offset: -2px; }
 .language:hover { background: color-mix(in srgb, currentColor 9%, transparent); }
 .theme { position: relative; justify-content: center; }
-.theme .shadcn-switch, .theme .shadcn-switch[data-checked], .theme .shadcn-switch[data-checked]:hover { justify-content: center; width: 2.75rem; height: 2.75rem; padding: 0; border: 0; border-radius: 50%; background: none; }
-.theme .shadcn-switch [data-slot="switch-thumb"], .theme .shadcn-switch[data-checked] [data-slot="switch-thumb"] {
+.theme .astryx-switch { justify-content: center; width: 2.75rem; height: 2.75rem; padding: 0; border-radius: 50%; background: none; }
+.theme .astryx-switch-thumb {
+  inset: auto;
+  transform: none;
   width: 1.35rem;
   height: 1.35rem;
   margin: 0;
   border: 2px solid currentColor;
   background: linear-gradient(90deg, currentColor 50%, transparent 0);
 }
-.theme .shadcn-switch[data-checked] [data-slot="switch-thumb"] { rotate: 180deg; }
+.theme .astryx-switch[data-checked] .astryx-switch-thumb { rotate: 180deg; }
 .phone-menu { display: none; }
 .phone-menu > button svg { width: 1.5rem; height: 1.5rem; }
-.phone-menu-place { position: fixed !important; inset: 0 !important; transform: none !important; z-index: 60; }
-.phone-menu-popup { position: relative; width: 100%; height: 100dvh; padding: 5.5rem var(--edge) 2rem; overflow-y: auto; overscroll-behavior: contain; background: var(--wheel); color: var(--on-wheel); outline: none; }
+.phone-menu-popup { inset: 0; margin: 0; border: 0; width: 100%; max-width: none; max-height: none; height: 100dvh; padding: 5.5rem var(--edge) 2rem; overflow-y: auto; overscroll-behavior: contain; background: var(--wheel); color: var(--on-wheel); outline: none; }
 .phone-menu-popup a { display: block; padding: .7rem 0; font: 800 2.2rem/1.2 var(--display); letter-spacing: -.04em; text-decoration: none; }
-.phone-menu-popup a[data-highlighted] { color: var(--rim); outline: none; }
-.phone-menu-popup button[data-highlighted] { color: var(--rim); border-color: currentColor; outline: none; }
+html:has(.phone-menu-popup:popover-open) { overflow: hidden; }
+.phone-menu-popup a:is(:hover, :focus-visible) { color: var(--rim); outline: none; }
+.phone-menu-popup button:is(:hover, :focus-visible) { color: var(--rim); border-color: currentColor; outline: none; }
 .phone-menu-popup button { position: absolute; right: var(--edge); top: .55rem; color: inherit; background: none; border-color: transparent; box-shadow: none; }
 
 .site-footer { display: grid; gap: var(--s-4); padding: var(--s-5) max(var(--edge), calc((100% - var(--page)) / 2 + var(--edge))) var(--s-4); background: var(--wheel); color: var(--on-wheel); --bird-eye: var(--wheel); }
@@ -271,39 +285,6 @@ main { padding: clamp(1.25rem, 4vw, 3.5rem) var(--edge) var(--s-5); }
 .site-footer p strong { color: var(--on-wheel); }
 .admin-shell .site-footer { grid-column: 1 / -1; padding: 1.1rem 1rem; }
 
-h1, h2, h3 { font-family: var(--display); font-weight: 800; text-wrap: balance; }
-h1, h2, p { margin-top: 0; }
-h1 { font-size: var(--h-1); line-height: 1.08; letter-spacing: -.05em; margin-bottom: var(--s-2); }
-/* The letters of a title reach above its line box and would take the clicks of the link before it. */
-a:has(+ h1) { position: relative; }
-h2 { font-size: var(--h-2); line-height: 1.15; letter-spacing: -.035em; }
-h3 { font-size: var(--h-3); line-height: 1.3; letter-spacing: -.02em; }
-
-button, .button {
-  font: inherit;
-  font-weight: 600;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: .5rem;
-  min-height: 2.75rem;
-  padding: .55rem 1.1rem;
-  color: var(--text);
-  background: var(--panel);
-  border: 1.5px solid var(--border);
-  border-radius: var(--round);
-  text-decoration: none;
-  cursor: pointer;
-  transition: scale var(--quick) var(--roll), background-color var(--quick), color var(--quick);
-}
-button:hover, .button:hover { box-shadow: inset 0 0 0 1px currentColor; }
-button:active, .button:active { scale: .97; }
-button:disabled { cursor: default; scale: none; box-shadow: none; color: var(--muted); background: var(--panel); border-color: var(--border); }
-.inverse, button:where([data-slot="button"][data-variant="default"]) { min-height: 3.25rem; padding: .7rem 1.6rem; background: var(--primary); color: var(--primary-foreground); border-color: var(--primary); }
-button[data-slot="button"][data-variant="default"]:disabled { color: var(--muted); background: var(--panel); border-color: var(--border); }
-button:is([aria-pressed="true"], [role="tab"][aria-selected="true"]) { background: var(--chosen); color: var(--on-chosen); border-color: var(--chosen); }
-button[data-slot="button"][data-variant="link"] { padding-inline: 0; background: none; border-color: transparent; box-shadow: none; text-decoration: underline; text-underline-offset: .3em; }
-.button-line { background: transparent; color: inherit; border-color: currentColor; min-height: 3.25rem; padding: .7rem 1.6rem; }
 .on-wheel { background: var(--wheel); color: var(--on-wheel); --primary: var(--rim); --primary-foreground: var(--on-rim); }
 .on-wheel .inverse { background: var(--rim); color: var(--on-rim); border-color: var(--rim); }
 /* The small wheel inside a main button. It turns once when the button is pointed at. */
@@ -313,9 +294,6 @@ button[data-slot="button"][data-variant="link"] { padding-inline: 0; background:
 .link:hover { background-size: 0 1.5px; background-position: 100% 100%; }
 .back-link { text-decoration: none; }
 .back-link:hover { text-decoration: underline; }
-:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
-/* The text colour of a main button is close to the page or the wheel behind it. */
-:is(.inverse, button[data-slot="button"][data-variant="default"]):focus-visible { outline-color: var(--primary); }
 .toolbar + [role="tabpanel"] > section > h2 { margin-top: var(--s-3); }
 .toolbar { display: flex; flex-wrap: wrap; gap: .45rem; align-items: center; }
 .hero, .detail { display: grid; gap: clamp(1rem, 3vw, 2.75rem); align-items: start; }
@@ -345,14 +323,7 @@ button[data-slot="button"][data-variant="link"] { padding-inline: 0; background:
 .card small { color: var(--muted); display: block; }
 .eyebrow { font-size: var(--small); font-weight: 600; }
 .card .eyebrow { display: block; margin-top: .6rem; color: var(--muted); font-weight: 400; }
-.catalogue-filter-sheet[role="dialog"] {
-  max-height: 90dvh;
-  overflow: auto;
-  gap: 1rem;
-  padding: 1.25rem 1rem max(1rem, env(safe-area-inset-bottom));
-  border-color: var(--line);
-  border-radius: var(--radius) var(--radius) 0 0;
-}
+.catalogue-filter-sheet { padding: 0 1rem max(1rem, env(safe-area-inset-bottom)); }
 .catalogue-filter-sheet [data-slot="sheet-header"],
 .catalogue-filter-sheet [data-slot="sheet-footer"] { padding: 0; }
 .catalogue-filter-sheet [data-slot="sheet-title"] { margin: 0; font-size: 1.25rem; }
@@ -371,7 +342,7 @@ button[data-slot="button"][data-variant="link"] { padding-inline: 0; background:
 .price, .admin-stock { font-variant-numeric: tabular-nums; }
 .purchase p { margin: .65rem 0 0; }
 .settings .cart-trigger .cart-trigger-icon { display: none; }
-.cart-tray[role="dialog"] { width: min(100%, 26rem); max-width: none; height: 100dvh; overflow: hidden; }
+.cart-tray { height: 100dvh; }
 .cart-tray-items { overflow-y: auto; padding-inline: 1rem; }
 .cart-tray [data-slot="sheet-header"] > button, .cart-tray [data-slot="sheet-footer"] > a { align-self: start; }
 .checkout-page { width: 100%; max-width: 38rem; margin-inline: auto; overflow-wrap: anywhere; }
