@@ -41,6 +41,19 @@ for (const locale of locales) test(`the account list says which orders are cance
   await expect(list.last()).toContainText(locale === "vi" ? "Đã hủy · " : "Cancelled · ");
 });
 
+for (const locale of locales) test(`the handover form waits until the customer has the bike in ${locale}`, async ({ page }) => {
+  const bike = { id: "bike", name: "Escape", sku: "ESCAPE-M", size: "M", finish: null, disposition: "active", shipment_id: null, last_event_id: 0, owned_bike: null, can_hand_over: false };
+  const pickup = { store_id: 1, starts_at: "2026-12-26T02:00:00Z", state: "booked" };
+  const save = page.getByRole("button", { name: locale === "vi" ? "Ghi nhận bàn giao" : "Record handover" });
+  await open(page, locale, `/admin/orders/${id}`, { ...deskOrder, units: [bike], pickup });
+  await expect(page.getByText(locale === "vi" ? "Chỉ ghi được phiếu bàn giao sau khi khách đã nhận xe." : "You can fill in the handover card once the customer has the bike.")).toBeVisible();
+  await expect(save).toHaveCount(0);
+  await open(page, locale, `/admin/orders/${id}`, { ...deskOrder, units: [bike], pickup: { ...pickup, state: "collected" } });
+  await expect(page.getByText(locale === "vi" ? "vì xe đã hủy, đã trả hoặc đang có yêu cầu trả, đổi hàng" : "the bike was cancelled or returned, or has an open return")).toBeVisible();
+  await open(page, locale, `/admin/orders/${id}`, { ...deskOrder, units: [{ ...bike, can_hand_over: true }], pickup: { ...pickup, state: "collected" } });
+  await expect(save).toBeVisible();
+});
+
 for (const locale of locales) test(`an unpaid cash order says so to customer and desk in ${locale}`, async ({ page }) => {
   await open(page, locale, `/orders/${id}`, { ...customerOrder, shipments: [parcel], cash });
   await expect(page.getByText(locale === "vi" ? "Chưa thanh toán. Hãy trả 4.250.000 ₫ tiền mặt khi nhận hàng." : "Not paid yet. Pay ₫4,250,000 in cash when you receive the order.")).toBeVisible();

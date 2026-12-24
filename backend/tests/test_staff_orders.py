@@ -82,6 +82,8 @@ def test_desk_shows_each_store_its_refunds_and_when_all_is_cancelled(
 
         assert shown(admin) == shown(one) == shown(two) == []
         assert cancelled() == {False}
+        units = admin.get(desk).json()["units"]
+        assert {row["can_hand_over"] for row in units} == {False}
         for done, store in enumerate(stores[:2]):
             order = buyer.get(path).json()
             shipments = {

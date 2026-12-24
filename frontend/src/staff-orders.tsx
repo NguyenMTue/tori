@@ -23,7 +23,7 @@ type Order = Summary & {
   operator_store_id: number | null;
   shipments: { id: string; store_id: number; status: string; promised_on: string; tracking: string | null; cash_delivery_attempts?: number }[];
   transfers: { id: string; source_store_id: number; destination_store_id: number; status: string }[];
-  units: { last_event_id: number; owned_bike: OwnedBike | null; id: string; name: string; sku: string; size: string | null; finish: string | null; disposition: string; shipment_id: string | null }[];
+  units: { last_event_id: number; owned_bike: OwnedBike | null; can_hand_over?: boolean; id: string; name: string; sku: string; size: string | null; finish: string | null; disposition: string; shipment_id: string | null }[];
   pickup: { store_id: number; starts_at: string; state: string; ready?: boolean; can_mark_ready?: boolean } | null;
   cash?: { state: string; amount_minor: number } | null;
   trade_in?: TradeInCredit | null;
@@ -168,7 +168,11 @@ export function StaffOrder({ locale, role }: { locale: Locale; role: string }) {
         </li>)}</ul> : <p>{vi ? "Không có sản phẩm được phân công." : "No assigned items."}</p>}
       </section>
       {data.trade_in && <TradeInPanel credit={data.trade_in} locale={locale} />}
-      {data.state === "kept" && data.units.some(u => u.size) && <Evidence units={data.units} locale={locale} busy={busy} error={problem} save={body => act("/handover", body)} />}
+      {data.state === "kept" && data.units.some(u => u.size) && (data.units.some(u => u.size && u.can_hand_over)
+        ? <Evidence units={data.units.filter(u => u.can_hand_over)} locale={locale} busy={busy} error={problem} save={body => act("/handover", body)} />
+        : <section className="admin-panel"><h2>{vi ? "Phiếu bàn giao" : "Handover Card"}</h2><p>{data.units.some(u => u.size && unitState(u, data) === "active")
+          ? vi ? "Chỉ ghi được phiếu bàn giao sau khi khách đã nhận xe." : "You can fill in the handover card once the customer has the bike."
+          : vi ? "Không ghi được phiếu bàn giao vì xe đã hủy, đã trả hoặc đang có yêu cầu trả, đổi hàng." : "You cannot fill in the handover card: the bike was cancelled or returned, or has an open return or exchange request."}</p></section>)}
       {data.units.map(unit => unit.owned_bike && <OwnedBikeEvidence key={unit.id} unit={unit} bike={unit.owned_bike}
         locale={locale} busy={busy} error={problem} save={body => act("/handover", body)} />)}
       {data.shipments.map((row) => <section key={row.id} className="admin-panel">

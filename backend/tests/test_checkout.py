@@ -7173,6 +7173,8 @@ def test_handover_ownership_and_scope(
         assert staff.get(path).status_code == 401
     with TestClient(app, base_url=origin, client=(uuid4().hex, 50000)) as staff:
         staff_login(staff, stores[0])
+        units = staff.get(f"/api/admin/orders/{order_id}").json()["units"]
+        assert {row["can_hand_over"] for row in units} == {True}
         with ThreadPoolExecutor(2) as pool:
             assert sorted(
                 pool.map(
