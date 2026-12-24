@@ -9,7 +9,7 @@ import { optionText } from "./variant-choices";
 import { Button } from "./components/ui/button";
 import { thumbnail } from "./media";
 import { rewardNumber } from "./rewards";
-import { OrderWarranty } from "./warranty";
+import { day, OrderWarranty } from "./warranty";
 import { FirstService } from "./workshop";
 import { NativeSelect, NativeSelectOption } from "./components/ui/native-select";
 import { storeName, useStores } from "./use-stores";
@@ -29,13 +29,14 @@ interface Order {
   reward_points?: number;
   reward_minor?: number;
   trade_in_minor?: number;
+  cash?: { state: string; amount_minor: number } | null;
   appointment: { state: string; starts_at: string | null; ready?: boolean } | null;
   pickup_store_id: number | null;
   pickup_earliest_at: string | null;
   can_book: boolean;
   lines: { id: string; name: string; options: Record<string, string>; quantity: number; photos?: { url: string; alt_vi: string; alt_en: string }[] }[];
   units: { id: string; line_id: string; shipment_id: string | null; net_minor: number; disposition: string }[];
-  shipments: { id: string; status: string; promised_on: string; tracking: string | null }[];
+  shipments: { id: string; status: string; promised_on: string; tracking: string | null; cash_delivery_attempts?: number }[];
   transfers: { id: string; status: string }[];
   refunds: { amount_minor: number; status: string; includes_delivery_fee: boolean }[];
   workshop: { id: string; name: string; starts_at: string; state: string; net_minor: number }[];
@@ -121,11 +122,17 @@ function OrderView({ locale, orderId, result }: { locale: Locale; orderId: strin
   }
 
   const status = (value: string) => {
+    if (value === "returning") return locale === "vi" ? "Đang chuyển về cửa hàng" : "Going back to the store";
+    if (value === "returned") return locale === "vi" ? "Đã về cửa hàng" : "Back at the store";
     if (value === "reserved") return text.statuses.held;
     if (value === "allocated") return text.statuses.preparing;
     return text.statuses[value as keyof typeof text.statuses] ?? value;
   };
   const headline = order && status(order.cancelled ? "cancelled" : order.state);
+  const deliveryNote = ({ status, cash_delivery_attempts }: Order["shipments"][number]) => {
+    if (status === "returning" || status === "returned") return locale === "vi" ? "Không giao được hàng nên chúng tôi sẽ không giao lại. Bạn không phải trả tiền." : "The parcel could not be delivered and we will not send it again. You have nothing to pay.";
+    if (status === "shipped" && cash_delivery_attempts) return locale === "vi" ? "Lần giao đầu không gặp bạn. Chúng tôi sẽ giao thêm một lần nữa. Nếu vẫn không gặp, đơn hàng bị hủy và bạn không phải trả tiền." : "We missed you on the first visit. We will try once more. If we miss you again, the order is cancelled and you have nothing to pay.";
+  };
   const money = (amount: number) => formatPrice(amount, locale, order?.currency ?? "VND");
   const time = (value: string) => new Intl.DateTimeFormat(locale === "vi" ? "vi-VN" : "en-US", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Ho_Chi_Minh" }).format(new Date(value));
 
@@ -138,6 +145,9 @@ function OrderView({ locale, orderId, result }: { locale: Locale; orderId: strin
       {pickupStore && <p>{text.pickup}: <strong>{storeName(pickupStore, locale)}</strong></p>}
       {order.state === "pending" && <p>{text.pendingPayment}</p>}
       {order.state === "checking" && <p>{text.payment}</p>}
+      {order.cash?.state === "cash_due" && <p className="notice" data-tone="info">{locale === "vi"
+        ? `Chưa thanh toán. Hãy trả ${money(order.cash.amount_minor)} tiền mặt khi nhận hàng.`
+        : `Not paid yet. Pay ${money(order.cash.amount_minor)} in cash when you receive the order.`}</p>}
       {order.state === "pending" && order.total_minor > 0 && <p><Link to={`/checkout?payment=${encodeURIComponent(order.id)}`}>{text.resume}</Link></p>}
       <dl className="checkout-totals">
         {!result && <><dt>{text.fee}</dt><dd>{money(order.fee_minor)}</dd><dt>{text.discount}</dt><dd>{money(order.discount_minor)}</dd>{!!order.reward_minor && <><dt>{text.rewards} ({rewardNumber(order.reward_points ?? 0, locale)})</dt><dd>{money(order.reward_minor)}</dd></>}{!!order.trade_in_minor && <><dt>{text.tradeIn}</dt><dd>{money(order.trade_in_minor)}</dd></>}</>}
@@ -154,10 +164,10 @@ function OrderView({ locale, orderId, result }: { locale: Locale; orderId: strin
         {order.state === "kept" && <FirstService key={version} locale={locale} path={path} />}
         <OrderWarranty path={path} version={version} reload={() => setVersion((current) => current + 1)} locale={locale} />
         {order.state === "kept" && !order.shipments.length && order.units?.length > 0 && order.appointment?.state !== "collected" && order.units.every((unit) => unit.disposition === "restored" || unit.disposition === "awaiting_receipt") && <p>{locale === "vi" ? "Đã hủy hàng nhận tại cửa hàng" : "Pickup goods cancelled"}</p>}
-        {order.shipments.length > 0 && <><h2>{text.shipments}</h2><ul>{order.shipments.map((shipment) => <li key={shipment.id}>{status(shipment.status)} · {text.promise}: {shipment.promised_on}{shipment.tracking && <> · {text.tracking}: {shipment.tracking}</>}</li>)}</ul></>}
+        {order.shipments.length > 0 && <><h2>{text.shipments}</h2><ul>{order.shipments.map((shipment) => <li key={shipment.id}>{status(shipment.status)} · {text.promise}: {day(shipment.promised_on, locale)}{shipment.tracking && <> · {text.tracking}: {shipment.tracking}</>}{deliveryNote(shipment) && <p>{deliveryNote(shipment)}</p>}</li>)}</ul></>}
         {order.transfers.length > 0 && <><h2>{text.transfers}</h2><ul>{order.transfers.map((transfer) => <li key={transfer.id}>{status(transfer.status)}</li>)}</ul></>}
         {(order.appointment || order.can_book) && <><h2>{text.pickup}</h2>
-          {order.appointment && <p>{status(order.appointment.ready ? "ready" : order.appointment.state)}{order.appointment.starts_at && ` · ${time(order.appointment.starts_at)}`}</p>}
+          {order.appointment && <p>{status(order.appointment.ready ? "ready" : order.appointment.state)}{order.appointment.starts_at && order.appointment.state !== "collected" && ` · ${time(order.appointment.starts_at)}`}</p>}
           {order.can_book && (slots?.length ? <form className="checkout-fields" onSubmit={(event) => { event.preventDefault(); void bookPickup(); }}>
             <label>{text.choose}<NativeSelect value={slot} onChange={(event) => setSlot(event.target.value)} disabled={booking} required>
               <NativeSelectOption value="">{text.choose}</NativeSelectOption>

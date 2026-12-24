@@ -79,7 +79,7 @@ for (const [locale, colorScheme] of [["vi", "dark"], ["en", "light"]] as const) 
     await page.route((url) => url.pathname === "/api/admin/pickup-queue/1", (route) => route.fulfill({ json: { day: "2030-01-03", items } }));
     await page.route(`**/api/admin/orders/${earlier}`, (route) => route.fulfill({ json: {
       id: earlier, state: "kept", payment_reviews: [], operator_store_id: 1, shipments: [], transfers: [], units: [], returns: [],
-      pickup: { store_id: 1, starts_at: "2030-01-03T01:00:00Z", state: "booked" }, cash: { state: "cash_due" },
+      pickup: { store_id: 1, starts_at: "2030-01-03T01:00:00Z", state: "booked" }, cash: { state: "cash_due", amount_minor: 4250000 },
     } }));
 
     const collected = page.getByRole("heading", { name: vi ? "Xác nhận đã nhận hàng" : "Mark collected" });
