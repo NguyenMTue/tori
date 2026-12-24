@@ -22,6 +22,7 @@ from tori.checkout import (
     max_line_quantity,
 )
 from tori.db import Database
+from tori.errors import unprocessable
 from tori.models import (
     Appointment,
     Bike,
@@ -254,7 +255,7 @@ def chat(
         return propose(data, request, response, db)
 
 
-@router.post("/chat/proposals/{proposal_id}/confirm")
+@router.post("/chat/proposals/{proposal_id}/confirm", responses=unprocessable)
 def confirm(
     proposal_id: UUID,
     data: Confirmation,

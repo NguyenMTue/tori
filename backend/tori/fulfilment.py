@@ -12,6 +12,7 @@ from tori.admin_audit import audit_change
 from tori.auth import require_origin
 from tori.checkout import CartView, QuoteView, conflict, lock_guest, lock_login_user
 from tori.db import Database
+from tori.errors import unprocessable
 from tori.models import (
     Appointment,
     Booking,
@@ -666,7 +667,7 @@ def admin_zones(
         )
 
 
-@router.put("/admin/zones/{locality}", dependencies=mutation)
+@router.put("/admin/zones/{locality}", dependencies=mutation, responses=unprocessable)
 def update_locality(
     locality: str, data: LocalityEdit, request: Request, db: Database
 ) -> LocalityView:
@@ -722,7 +723,7 @@ def stores(db: Database) -> list[StoreView]:
     ]
 
 
-@router.get("/pickup-slots")
+@router.get("/pickup-slots", responses=unprocessable)
 def pickup_slots(store_id: int, db: Database) -> list[SlotView]:
     if store_id < 1 or store_id > 2_147_483_647:
         raise HTTPException(422, detail={"code": "unknown_store"})
@@ -761,7 +762,12 @@ def validate_slot(db: Database, data: SlotEdit) -> None:
         raise HTTPException(422, detail={"code": "unknown_store"})
 
 
-@router.post("/admin/pickup-slots", status_code=201, dependencies=mutation)
+@router.post(
+    "/admin/pickup-slots",
+    status_code=201,
+    dependencies=mutation,
+    responses=unprocessable,
+)
 def add_slot(data: SlotEdit, request: Request, db: Database) -> SlotView:
     with db.begin():
         actor = staff_user(request, db, admin_only=True)
@@ -779,7 +785,9 @@ def add_slot(data: SlotEdit, request: Request, db: Database) -> SlotView:
         )
 
 
-@router.put("/admin/zones/{locality}/{store_id}", dependencies=mutation)
+@router.put(
+    "/admin/zones/{locality}/{store_id}", dependencies=mutation, responses=unprocessable
+)
 def update_coverage(
     locality: str, store_id: int, data: ZoneEdit, request: Request, db: Database
 ) -> CoverageView:
@@ -822,7 +830,9 @@ def get_weight_bands(locality: str, db: Database) -> list[PublicWeightBand]:
 
 
 @router.put(
-    "/admin/zones/{locality}/weight-bands/{max_weight_grams}", dependencies=mutation
+    "/admin/zones/{locality}/weight-bands/{max_weight_grams}",
+    dependencies=mutation,
+    responses=unprocessable,
 )
 def update_weight_band(
     locality: str,
@@ -884,6 +894,7 @@ def update_weight_band(
     "/admin/zones/{locality}/weight-bands/{max_weight_grams}",
     status_code=204,
     dependencies=mutation,
+    responses=unprocessable,
 )
 def remove_weight_band(
     locality: str, max_weight_grams: int, revision: int, request: Request, db: Database
@@ -907,7 +918,9 @@ def remove_weight_band(
     return Response(status_code=204)
 
 
-@router.put("/admin/pickup-slots/{slot_id}", dependencies=mutation)
+@router.put(
+    "/admin/pickup-slots/{slot_id}", dependencies=mutation, responses=unprocessable
+)
 def update_slot(
     slot_id: int, data: SlotUpdate, request: Request, db: Database
 ) -> SlotView:
