@@ -11,6 +11,7 @@ import { Input } from "./components/ui/input";
 import { Message, MessageContent } from "./components/ui/message";
 import { NativeSelect, NativeSelectOption } from "./components/ui/native-select";
 import { Poster } from "./media";
+import { optionText } from "./variant-choices";
 import "./assistant.css";
 
 const styles = {
@@ -275,7 +276,7 @@ function AssistantChat({ locale, threadId, product, questions, getFilters, manua
     </div>}
     {proposal && <div className="assistant-proposal">
       <strong>{copy.proposal}</strong><p>{proposal.sku} · {proposal.quantity} × {formatPrice(proposal.unit_vnd, locale, "VND")}</p>
-      {!!Object.keys(proposal.options).length && <p>{Object.values(proposal.options).join(" · ")}</p>}
+      {optionText(proposal.options, locale) && <p>{optionText(proposal.options, locale)}</p>}
       <p>{copy.cartQuantity}: {proposal.previous_quantity + proposal.quantity}</p>
       <small>{copy.expires} {new Date(proposal.expires_at).toLocaleTimeString(locale)}</small>
       <div className="assistant-suggestions">
@@ -431,7 +432,7 @@ export function Assistant({ locale }: { locale: Locale }) {
           <Poster name={bike.name} locale={locale} path={bike.poster_path ?? undefined} />
           <div className="bike-answer">
             <h2><Link to={"/bikes/" + bike.slug}>{bike.name}</Link></h2>
-            <p>{vi ? "Còn hàng đúng cỡ" : "In stock in size"} {item.options.size} · {item.options.finish} · {bike.sku}</p>
+            <p>{vi ? "Còn hàng" : "In stock"}: {optionText(item.options, locale)} · {bike.sku}</p>
             <strong>{money(item.unit_vnd)}</strong>
             {review ? <>
               <p>{vi ? "Thêm 1 xe · Tổng số xe này trong giỏ" : "Add 1 · New quantity in cart"} {review.previous_quantity + review.quantity}</p>
