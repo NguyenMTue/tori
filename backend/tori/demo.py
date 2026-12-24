@@ -242,6 +242,7 @@ def main() -> None:
         if taken:
             print(
                 "Warning: rows the seed did not make already use these keys, "
+                "or their workshop time is full or closed, "
                 "so they were skipped: " + ", ".join(taken),
                 file=sys.stderr,
             )

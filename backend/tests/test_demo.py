@@ -11,7 +11,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, make_url, select, text
+from sqlalchemy import create_engine, func, make_url, select, text, update
 from sqlalchemy.orm import Session
 from test_checkout import headers, origin, pay_request
 
@@ -33,8 +33,9 @@ from tori.demo_activity import (
     reached,
     seed_activity,
 )
-from tori.main import app
+from tori.main import app, expire_cash_orders
 from tori.models import (
+    Assessment,
     DeskStockMovement,
     Inventory,
     Order,
@@ -46,9 +47,10 @@ from tori.models import (
     Refund,
     ReturnClaim,
     Shipment,
+    WorkshopDay,
 )
 from tori.orders import decide_capture
-from tori.rates import database_time
+from tori.rates import database_time, local_time
 from tori.real_catalogue import (
     VariantWeightSource,
     read_variant_weights,
@@ -473,6 +475,73 @@ def test_demo_activity_rerun_finishes_an_order_a_crash_left_half_done(
             assert reached(db, order_id) == planned[plan.outcome], plan.key
             marker = db.get(OrderAction, (order_id, backdated))
             assert (marker is None) == (plan.outcome in open_outcomes), plan.key
+
+
+def test_demo_activity_rerun_counts_a_voided_waiting_pickup_as_done(
+    empty_database: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TORI_CASH_ENABLED", "0")
+    status, output = run("alembic", "upgrade", "head")
+    assert status == 0, output
+    status, output = run("tori.demo")
+    assert status == 0, output
+    status, output = run("tori.demo", "--activity")
+    assert status == 0, output
+    engine = database_engine()
+    # The server voids open pickups once their deadline passes.
+    pickups = select(Payment.order_id).where(
+        Payment.method == "cash_pickup", Payment.state == "cash_due"
+    )
+    with Session(engine) as db, db.begin():
+        waiting = list(db.scalars(pickups))
+        assert len(waiting) == 18
+        db.execute(
+            update(Order)
+            .where(Order.id.in_(waiting))
+            .values(deadline=database_time(db) - timedelta(minutes=1))
+        )
+    expire_cash_orders(engine)
+    with Session(engine) as db:
+        assert {reached(db, order_id) for order_id in waiting} == {"void"}
+    before = activity_counts()
+
+    status, output = run("tori.demo", "--activity")
+    assert status == 0, output
+    assert "did not reach their planned state" not in output
+    assert "Finished" not in output
+    assert activity_counts() == before
+
+
+def test_demo_activity_skips_a_booking_whose_workshop_day_is_closed(
+    empty_database: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TORI_CASH_ENABLED", "1")
+    status, output = run("alembic", "upgrade", "head")
+    assert status == 0, output
+    status, output = run("tori.demo")
+    assert status == 0, output
+    engine = database_engine()
+    activity = Activity(engine, app)
+    # Bookings 1 and 15 both fall on the Hanoi workshop three days ahead.
+    with Session(engine) as db, db.begin():
+        today = database_time(db).astimezone(local_time).date()
+        closed = db.execute(
+            update(WorkshopDay)
+            .where(
+                WorkshopDay.store_id == activity.stores["hanoi"],
+                WorkshopDay.day == today + timedelta(days=3),
+            )
+            .values(intervals=[])
+            .returning(WorkshopDay.day)
+        ).all()
+        assert len(closed) == 1
+
+    assert activity.run_booking(1) == "full"
+    assert activity.run_booking(2) == "added"
+    assert activity.run_booking(15) == "full"
+    assert activity.run_booking(16) == "added"
+    with Session(engine) as db:
+        assert db.scalar(select(func.count()).select_from(Assessment)) == 2
 
 
 def test_demo_activity_leaves_a_real_order_under_a_demo_key_alone(

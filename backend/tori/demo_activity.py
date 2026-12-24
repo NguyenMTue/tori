@@ -378,7 +378,11 @@ class Activity:
             if order is not None:
                 order_id = order.id
                 payment = db.get(Payment, order_id)
-                done = reached(db, order_id) == planned[plan.outcome]
+                # A waiting pickup is done once placed, also after the server voided it.
+                done = (
+                    plan.outcome == "wait"
+                    or reached(db, order_id) == planned[plan.outcome]
+                )
                 dated = db.get(OrderAction, (order_id, backdated)) is not None
         result: str | None = None
         if order is None:
@@ -543,7 +547,7 @@ class Activity:
     # Workshop -------------------------------------------------------------
 
     def run_booking(self, number: int) -> str | None:
-        """What this run did to the booking: added, taken or nothing."""
+        """What this run did to the booking: added, taken, full or nothing."""
         key = f"demo-activity-booking-{number:02}"
         # Two per customer at most: the shop allows two open assessments each.
         customer = number % customer_count + 1
@@ -566,16 +570,20 @@ class Activity:
         store = store_codes[number % 2]
         day = today + timedelta(days=2 + number % 14)
         starts = datetime.combine(day, time(9 + number // 14 * 2), local_time)
-        self.post(
-            buyer,
+        done = buyer.post(
             "/api/bookings/assessments",
-            key,
-            {
+            headers={**self.headers, "Idempotency-Key": key},
+            json={
                 "store_id": self.stores[store],
                 "starts_at": starts.isoformat(),
                 "service_revision": service.revision,
             },
         )
+        if done.status_code == 409 and done.json()["detail"]["code"] == (
+            "workshop_unavailable"
+        ):
+            return "full"
+        assert done.status_code in (200, 201), done.text
         return "added"
 
 
@@ -625,7 +633,8 @@ def plan_orders(
 
 def seed_activity(engine: Engine) -> tuple[dict[str, int], list[str], list[str]]:
     """Counts of what was added or finished, the orders left half done, and the
-    keys skipped because a row the seed did not make already uses them."""
+    keys skipped because a row the seed did not make already uses them or the
+    workshop time is full or closed."""
     from tori.main import app
 
     # Cash is the only payment that needs no provider; this process only.
@@ -651,6 +660,6 @@ def seed_activity(engine: Engine) -> tuple[dict[str, int], list[str], list[str]]
         booked = activity.run_booking(number)
         if booked == "added":
             added["bookings"] += 1
-        elif booked == "taken":
+        elif booked in ("taken", "full"):
             taken.append(f"demo-activity-booking-{number:02}")
     return added, stuck, taken
