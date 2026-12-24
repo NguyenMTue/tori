@@ -1,10 +1,12 @@
 import { useState, type FormEvent } from "react";
+import { Link } from "react-router";
 import { formatPrice, type Locale } from "./api";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
 import { NativeSelect } from "./components/ui/native-select";
 import { useAdminData } from "./staff-request";
 import { Loading, Nothing } from "./states";
+import { storeName, useStores } from "./use-stores";
 
 const actions: Record<string, [string, string]> = {
   "account.delete": ["Xóa tài khoản khách", "Delete customer account"],
@@ -35,7 +37,12 @@ const actions: Record<string, [string, string]> = {
   "cash.pickup": ["Thu tiền khi nhận tại cửa hàng", "Cash at pickup"],
   "cash.delivery": ["Thu tiền khi giao hàng", "Cash on delivery"],
   "cash.refund": ["Hoàn tiền mặt", "Cash refund"],
-  "return.update": ["Xử lý yêu cầu trả hàng", "Update return claim"],
+  "return.approved": ["Duyệt yêu cầu trả, đổi hàng", "Approve return or exchange"],
+  "return.rejected": ["Từ chối yêu cầu trả, đổi hàng", "Refuse return or exchange"],
+  "return.received": ["Nhận lại hàng để kiểm tra", "Receive returned item"],
+  "return.exchanged": ["Giao món đổi cho khách", "Hand over exchanged item"],
+  "return.completed": ["Hoàn tất trả hàng", "Complete return"],
+  "return.update": ["Xử lý yêu cầu trả hàng (mục cũ)", "Update return claim (older entries)"],
   "workshop.day": ["Sửa lịch xưởng", "Edit workshop day"],
   "booking.action": ["Xử lý lịch hẹn", "Update booking"],
   "fit.withdraw": ["Thu hồi quy tắc lắp ráp", "Withdraw fit rule"],
@@ -59,12 +66,13 @@ const actions: Record<string, [string, string]> = {
   "trade_in.decline": ["Từ chối thu cũ", "Decline trade-in"],
 };
 
-type Entry = { id: number; occurred_at: string; actor_id: string; actor_email: string | null; action: string; subject_id: string | null; store_id: number | null;
+type Entry = { id: number; occurred_at: string; actor_id: string; actor_email: string | null; action: string; subject_id: string | null; store_id: number | null; order_id?: string | null;
   details?: { old_vnd?: number | null; new_vnd?: number | null } | null };
 type AuditPage = { entries: Entry[]; next_before: number | null };
 
 export function StaffAudit({ locale }: { locale: Locale }) {
   const vi = locale === "vi";
+  const stores = useStores();
   const [filters, setFilters] = useState("");
   const [cursors, setCursors] = useState<number[]>([]);
   const [rangeError, setRangeError] = useState(false);
@@ -107,14 +115,15 @@ export function StaffAudit({ locale }: { locale: Locale }) {
     {rangeError && <p role="alert">{vi ? "Ngày kết thúc phải bằng hoặc sau ngày bắt đầu." : "The end date must be on or after the start date."}</p>}
     {error ? <p role="alert">{vi ? "Không thể tải nhật ký." : "Could not load the change log."}</p> : !data ? <Loading locale={locale} rows={8} /> :
       data.entries.length ? <ul className="my-4 grid list-none gap-2 p-0 wrap-anywhere">
-        {data.entries.map((entry) => <li className="admin-panel" key={entry.id}>
+        {data.entries.map((entry) => { const store = stores?.find((item) => item.id === entry.store_id); return <li className="admin-panel" key={entry.id}>
           <strong>{actions[entry.action]?.[vi ? 0 : 1] ?? entry.action}</strong>
-          <p><time dateTime={entry.occurred_at}>{new Date(entry.occurred_at).toLocaleString(locale, { timeZone: "Asia/Ho_Chi_Minh", timeZoneName: "short" })}</time></p>
+          <p><time dateTime={entry.occurred_at}>{new Intl.DateTimeFormat(vi ? "vi-VN" : "en-US", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Ho_Chi_Minh" }).format(new Date(entry.occurred_at))}</time></p>
           <p>{vi ? "Người thực hiện" : "Actor"}: {entry.actor_email ?? entry.actor_id}</p>
           {entry.subject_id && <p>{vi ? "Mã đối tượng" : "Subject ID"}: {entry.subject_id}</p>}
-          {entry.store_id !== null && <p>{vi ? "Cửa hàng" : "Store"}: {entry.store_id}</p>}
+          {entry.order_id && <p>{vi ? "Đơn hàng" : "Order"}: <Link to={`/admin/orders/${entry.order_id}`}>{entry.order_id}</Link></p>}
+          {entry.store_id !== null && <p>{vi ? "Cửa hàng" : "Store"}: {store ? storeName(store, locale) : entry.store_id}</p>}
           {entry.details?.new_vnd !== undefined && <p>{vi ? "Khoản thu cũ" : "Trade-in credit"}: {amount(entry.details.old_vnd)} → {amount(entry.details.new_vnd)}</p>}
-        </li>)}
+        </li>; })}
       </ul> : <Nothing next={vi ? "Đổi khoảng ngày hoặc bộ lọc rồi tìm lại." : "Change the dates or filters and search again."}>{vi ? "Không có thay đổi." : "No changes found."}</Nothing>}
     <div className="flex flex-wrap gap-2">
       <Button variant="outline" disabled={!cursors.length} onClick={() => setCursors(cursors.slice(0, -1))}>{vi ? "Trang trước" : "Previous"}</Button>
