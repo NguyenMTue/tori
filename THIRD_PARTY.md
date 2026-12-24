@@ -109,7 +109,8 @@ Their geometry is Draco-compressed (gltf-transform 4.5.1). `frontend/public/drac
   `trek-precaliber-20-7-speed`, `wahoo-elemnt-bolt-3`, `wahoo-rpm-cadence-sensor`, `brompton-electric-c-line-4-speed`,
   `brompton-p-line-4-speed`, `brompton-t-line-explore-12-speed`, `giant-talon-1`, `trek-marlin-6-gen-3`,
   `canyon-grizl-6`, `liv-devote-2`, `specialized-diverge-4-pro-ltd-sram-red-xplr`,
-  `specialized-tarmac-sl9-comp-shimano-105-di2`, `canyon-endurace-cf-6`, `trek-checkpoint-alr-5-gen-3`.
+  `specialized-tarmac-sl9-comp-shimano-105-di2`, `canyon-endurace-cf-6`, `trek-checkpoint-alr-5-gen-3`,
+  `trek-domane-al-2-gen-4`, `giant-defy-advanced-2`.
 - Built from the outline and surface of the maker's photo: `liv-zorya-long-finger-gloves`, `giant-podium-gel-gloves`.
 - Shape started from an image-to-3D model, then rebuilt and textured from the maker's photo:
   `giant-path-mips`, `sahoo-le-saddle-bag`, `giant-transfer-long-sleeve-jersey`. Tools used, none of them shipped here:
