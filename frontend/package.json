@@ -9,7 +9,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "test": "node --test src/*.test.mjs",
+    "test": "vitest run",
     "test:e2e": "playwright install chromium && pnpm build && playwright test"
   },
   "dependencies": {
