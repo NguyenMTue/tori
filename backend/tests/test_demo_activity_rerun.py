@@ -1,0 +1,105 @@
+from datetime import timedelta
+
+import demo_helpers
+import pytest
+from demo_helpers import activity_counts, run
+from fastapi.testclient import TestClient
+from sqlalchemy import select, update
+from sqlalchemy.orm import Session
+
+from tori.db import database_engine
+from tori.demo_activity import (
+    Activity,
+    backdated,
+    open_outcomes,
+    plan_orders,
+    planned,
+    reached,
+    seed_activity,
+)
+from tori.main import app, expire_cash_orders
+from tori.models import (
+    Order,
+    OrderAction,
+    Payment,
+    Refund,
+    ReturnClaim,
+)
+from tori.rates import database_time
+
+# A module name, so pytest finds the fixture.
+empty_database = demo_helpers.empty_database
+
+
+def test_demo_activity_rerun_finishes_an_order_a_crash_left_half_done(
+    empty_database: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TORI_CASH_ENABLED", "0")
+    status, output = run("alembic", "upgrade", "head")
+    assert status == 0, output
+    status, output = run("tori.demo")
+    assert status == 0, output
+    post = Activity.post
+
+    def crash(
+        self: Activity, client: TestClient, path: str, key: str, body: object
+    ) -> object:
+        done = post(self, client, path, key, body)
+        if key.endswith("-approve"):
+            raise RuntimeError("stopped after the first refund approval")
+        return done
+
+    engine = database_engine()
+    monkeypatch.setattr(Activity, "post", crash)
+    with pytest.raises(RuntimeError):
+        seed_activity(engine)
+    monkeypatch.setattr(Activity, "post", post)
+
+    status, output = run("tori.demo", "--activity")
+    assert status == 0, output
+    assert "Finished 1 half-done orders." in output
+    plans, _ = plan_orders(engine, Activity(engine, app).stores)
+    with Session(engine) as db:
+        assert list(db.scalars(select(Refund.status))) == ["succeeded"] * 5
+        assert set(db.scalars(select(ReturnClaim.status))) == {"completed"}
+        for plan in plans:
+            order_id = db.scalar(select(Order.id).where(Order.request_key == plan.key))
+            assert order_id is not None, plan.key
+            assert reached(db, order_id) == planned[plan.outcome], plan.key
+            marker = db.get(OrderAction, (order_id, backdated))
+            assert (marker is None) == (plan.outcome in open_outcomes), plan.key
+
+
+def test_demo_activity_rerun_counts_a_voided_waiting_pickup_as_done(
+    empty_database: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TORI_CASH_ENABLED", "0")
+    status, output = run("alembic", "upgrade", "head")
+    assert status == 0, output
+    status, output = run("tori.demo")
+    assert status == 0, output
+    status, output = run("tori.demo", "--activity")
+    assert status == 0, output
+    engine = database_engine()
+    # The server voids open pickups once their deadline passes.
+    pickups = select(Payment.order_id).where(
+        Payment.method == "cash_pickup", Payment.state == "cash_due"
+    )
+    with Session(engine) as db, db.begin():
+        waiting = list(db.scalars(pickups))
+        assert len(waiting) == 18
+        db.execute(
+            update(Order)
+            .where(Order.id.in_(waiting))
+            .values(deadline=database_time(db) - timedelta(minutes=1))
+        )
+    expire_cash_orders(engine)
+    with Session(engine) as db:
+        assert {reached(db, order_id) for order_id in waiting} == {"void"}
+    before = activity_counts()
+
+    status, output = run("tori.demo", "--activity")
+    assert status == 0, output
+    assert "did not reach their planned state" not in output
+    assert "Finished" not in output
+    assert activity_counts() == before

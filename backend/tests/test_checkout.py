@@ -4536,6 +4536,16 @@ def test_imported_delivery_weights_and_manual_weight_survive_rerun(
     known = "wahoo-rpm-cadence-sensor"
     unknown = "bontrager-handlebar-water-bottle-cage-clamp"
     bike = "specialized-chisel-comp"
+    # These rows stay in the database, where the catalogue tests expect converted
+    # prices only on the shop's own products.
+    price = records[bike]["price"]
+    records[bike]["price"] = {
+        **price,
+        "original_amount": price["vnd"],
+        "original_currency": "VND",
+        "converted": False,
+        **dict.fromkeys(("rate_vnd_per_unit", "rate_date", "rate_source", "rate_type")),
+    }
     snapshot.write_text(
         json.dumps(
             [
