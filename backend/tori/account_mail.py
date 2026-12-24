@@ -53,12 +53,12 @@ order_mail_text = {
     "invite_pickup": {
         "vi": (
             "Đơn hàng Tori của bạn đã sẵn sàng để nhận",
-            "Hàng của bạn đã về cửa hàng nhận. Mở đơn hàng để chọn hoặc xem giờ nhận.",
+            "Hàng đã sẵn sàng tại cửa hàng nhận. Mở đơn hàng để chọn hoặc xem giờ nhận.",
         ),
         "en": (
             "Your Tori order is ready to collect",
             (
-                "Your goods have arrived at the pickup store. "
+                "Your order is ready for pickup at the store. "
                 "Open your order to choose or check your pickup time."
             ),
         ),

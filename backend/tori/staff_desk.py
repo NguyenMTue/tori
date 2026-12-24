@@ -18,6 +18,8 @@ from tori.fulfilment import (
     ExchangeView,
     ShipmentView,
     TransferView,
+    pickup_announced,
+    require_announceable,
     require_store,
     staff_user,
 )
@@ -37,7 +39,7 @@ from tori.models import (
     WorkshopDay,
 )
 from tori.orders import CashPaymentView, cash_view
-from tori.rates import local_time
+from tori.rates import database_time, local_time
 from tori.size_exchange import exchange_views
 from tori.staff_pickup_queue import router as pickup_queue_router
 from tori.workshop import capacity_states
@@ -92,6 +94,8 @@ class DeskPickup(BookingView):
     store_id: int
     day: date
     starts_at: datetime
+    ready: bool
+    can_mark_ready: bool
 
 
 class DeskReturn(BaseModel):
@@ -153,6 +157,16 @@ def order_scope(store_id: int) -> ColumnElement[bool]:
         ),
         Order.id.in_(select(Booking.order_id).where(Booking.store_id == store_id)),
     )
+
+
+def can_mark_ready(db: Session, order: Order, appointment: Appointment) -> bool:
+    if pickup_announced(db, order, appointment):
+        return False
+    try:
+        require_announceable(db, order, appointment, database_time(db))
+    except HTTPException:
+        return False
+    return True
 
 
 def order_match(term: str) -> ColumnElement[bool]:
@@ -309,6 +323,8 @@ def order_detail(
                     day=appointment[1].starts_at.astimezone(local_time).date(),
                     starts_at=appointment[1].starts_at,
                     state=appointment[0].state,
+                    ready=pickup_announced(db, order, appointment[0]),
+                    can_mark_ready=can_mark_ready(db, order, appointment[0]),
                 )
                 if appointment
                 else None

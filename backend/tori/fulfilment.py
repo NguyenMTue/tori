@@ -108,6 +108,7 @@ class BookingView(BaseModel):
 
 class PickupView(BookingView):
     starts_at: datetime | None
+    ready: bool
 
 
 class WorkshopView(BaseModel):
@@ -398,6 +399,53 @@ def pickup_units_active(db: Database, order: Order) -> bool:
     )
 
 
+def pickup_announced(db: Database, order: Order, appointment: Appointment) -> bool:
+    return (
+        appointment.state == "booked"
+        and db.scalar(
+            select(OrderHistory.id).where(
+                OrderHistory.order_id == order.id, OrderHistory.operation == "ready"
+            )
+        )
+        is not None
+    )
+
+
+def require_announceable(
+    db: Database, order: Order, appointment: Appointment | None, now: datetime
+) -> None:
+    """Goods wait at the store and nothing would stop their collection now."""
+    require_accepted(order)
+    if (
+        appointment is None
+        or appointment.state != "booked"
+        or not pickup_units_active(db, order)
+        # The arrival of transferred goods already mails the customer.
+        or order_transfers(db, order)
+    ):
+        raise conflict("pickup_not_ready")
+    # A refund with a booking is for a cancelled workshop service: the goods still wait.
+    if db.scalar(
+        select(Refund.id)
+        .where(Refund.order_id == order.id, Refund.booking_id.is_(None))
+        .limit(1)
+    ):
+        raise conflict("order_refunded")
+    cash = cash_view(db.get(Payment, order.id))
+    if cash is not None and cash.state == "cash_due" and now >= order.deadline:
+        raise conflict("cash_deadline_passed")
+    unit_ids = set(
+        db.scalars(
+            select(OrderUnit.id)
+            .join(OrderLine, OrderLine.id == OrderUnit.line_id)
+            .where(OrderLine.order_id == order.id)
+        )
+    )
+    require_fit_cleared(db, unit_ids)
+    if has_dependent_work(db, unit_ids):
+        raise conflict("goods_needed_by_booking")
+
+
 def ready_to_book(transfers: list[Transfer], appointment: Appointment | None) -> bool:
     return (
         bool(transfers)
@@ -522,6 +570,7 @@ def get_order(
                 slot_id=appointment.slot_id,
                 state=appointment.state,
                 starts_at=slot.starts_at if slot else None,
+                ready=pickup_announced(db, order, appointment),
             )
             if appointment
             else None,
@@ -1114,6 +1163,30 @@ def collect(
             complete_pickup(db, order, appointment)
             audit_change(db, actor.id, "order.collect", subject_id=order.id)
             record(db, order, "collect", actor.id, database_time(db))
+        return BookingView(slot_id=appointment.slot_id, state=appointment.state)
+
+
+@router.post("/admin/orders/{order_id}/ready", dependencies=mutation)
+def announce_ready(
+    order_id: UUID, request: Request, response: Response, db: Database
+) -> BookingView:
+    response.headers["Cache-Control"] = "no-store"
+    with db.begin():
+        actor = staff_user(request, db)
+        # This row lock makes the second of two presses see the first one's record.
+        order = staff_order(db, order_id)
+        store_id = pickup_store(order)
+        if store_id is None:
+            raise HTTPException(404, detail={"code": "fulfilment_not_found"})
+        require_store(actor, store_id)
+        appointment = db.get(Appointment, order.id, with_for_update=True)
+        now = database_time(db)
+        require_announceable(db, order, appointment, now)
+        assert appointment is not None
+        if not pickup_announced(db, order, appointment):
+            audit_change(db, actor.id, "order.ready", subject_id=order.id)
+            record(db, order, "ready", actor.id, now)
+            queue(db, order, "invite_pickup")
         return BookingView(slot_id=appointment.slot_id, state=appointment.state)
 
 
