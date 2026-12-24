@@ -170,3 +170,8 @@ colour. All fetched 2026-12-22.
 - Topeak, `topeak.svg`: https://www.topeak.com/assets/front/images/common/site-logo-v2019-light.svg
 - Trek, `trek.svg`: https://www.trekbikes.com/us/en_US/ (header)
 - Wahoo, `wahoo.png`: https://www.wahoofitness.com/media/logo/default/wahoo-fitness-logo-header.png
+
+## Sign-in provider marks
+
+- Google, `frontend/public/google-g.svg`: multicolor "G" mark per Google Identity branding guidelines, https://developers.google.com/identity/branding-guidelines
+- Facebook, `frontend/public/facebook-f.svg`: official 2023 Facebook icon fetched 2026-12-24 from Wikimedia Commons, https://commons.wikimedia.org/wiki/File:2023_Facebook_icon.svg
