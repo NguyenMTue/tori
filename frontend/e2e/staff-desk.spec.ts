@@ -100,6 +100,19 @@ test("searches and filters the order list on the server", async ({ page }) => {
   await expect(page.getByRole("combobox", { name: "Cửa hàng" })).toHaveCount(0);
 });
 
+test("staff see whether the customer already has an item", async ({ page }) => {
+  await page.route("**/api/me", (route) => route.fulfill({ json: { email: "staff@example.test", role: "staff" } }));
+  const unit = (id: string, disposition: string, shipment_id: string | null) => ({ id, sku: id, name: "Sahoo", size: null, finish: null, disposition, shipment_id, last_event_id: 0, owned_bike: null });
+  await page.route("**/api/admin/orders/order", (route) => route.fulfill({ json: {
+    id: "order", state: "kept", payment_reviews: [], operator_store_id: 1, transfers: [], returns: [],
+    shipments: [{ id: "home", store_id: 1, status: "delivered", promised_on: "2030-01-03", tracking: "A" }, { id: "road", store_id: 1, status: "shipped", promised_on: "2030-01-04", tracking: "B" }],
+    pickup: { store_id: 1, starts_at: "2030-01-03T01:00:00Z", state: "collected" },
+    units: [unit("STORE", "active", null), unit("BACK", "quarantined", null), unit("HOME", "active", "home"), unit("ROAD", "active", "road")],
+  } }));
+  await page.goto("/admin/orders/order");
+  await expect(page.getByRole("listitem").filter({ hasText: "Sahoo" })).toHaveText([/STORE · Đã nhận hàng/, /BACK · Đã cách ly/, /HOME · Đã giao/, /ROAD · Đang xử lý/]);
+});
+
 test("admin can open role and currency revenue screens", async ({ page }) => {
   await page.route("**/api/me", (route) => route.fulfill({ json: { email: "admin@example.test", role: "admin" } }));
   await page.route("**/api/admin/desk-stores", (route) => route.fulfill({ json: [{ id: 1, name_vi: "Hà Nội", name_en: "Hanoi" }] }));
