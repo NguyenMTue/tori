@@ -43,6 +43,7 @@ for (const dark of [false, true]) {
     await page.getByLabel(/^Phone number or email/).fill("0901234567");
     await page.getByRole("button", { name: "Confirm time" }).click();
     await expect(page).toHaveURL(/\/workshop\/bookings\/assessment$/);
+    await expect(page.getByText(/^1 Jun 2099, 08:00\s?[–-]\s?08:30 · Vietnam time$/)).toBeVisible();
     await expect(page.getByText("Pay at the store")).toBeVisible();
     await expect(page.getByText(/Price change:.*0/)).toBeVisible();
     await expect(page.getByText("Supplier substitution")).toBeVisible();

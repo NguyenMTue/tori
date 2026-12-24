@@ -71,6 +71,7 @@ test("shows handlebar heights in Vietnamese on the visit and at the staff desk",
   await page.addInitScript(() => { localStorage.setItem("tori-locale", "vi"); });
   await page.goto("/workshop/bookings/visit");
   await expect(page.getByText("C Line · Tay lái Cao", { exact: true })).toBeVisible();
+  await expect(page.getByText(/^08:00\s?[–-]\s?08:30 1 thg 6, 2099 · Giờ Việt Nam$/)).toBeVisible();
   await page.goto("/admin/workshop/assessments");
   await page.getByRole("button", { name: /Đạp thử xe/ }).click();
   await expect(page.getByRole("heading", { name: /^Đạp thử xe/ })).toBeVisible();

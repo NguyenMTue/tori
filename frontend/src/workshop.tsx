@@ -47,7 +47,8 @@ function post<T>(path: string, data: object, key?: string): Promise<T> {
 const language = (locale: Locale): Text => (english, vietnamese) => locale === "en" ? english : vietnamese;
 const money = (locale: Locale, amount: number) => formatPrice(amount, locale, "VND");
 const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Ho_Chi_Minh", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
-const when = (locale: Locale, date: string, dateStyle?: "medium") => new Intl.DateTimeFormat(locale === "vi" ? "vi-VN" : "en-GB", { timeZone: "Asia/Ho_Chi_Minh", dateStyle, timeStyle: "short" }).format(new Date(date));
+const clock = (locale: Locale, dateStyle?: "medium") => new Intl.DateTimeFormat(locale === "vi" ? "vi-VN" : "en-GB", { timeZone: "Asia/Ho_Chi_Minh", dateStyle, timeStyle: "short" });
+const when = (locale: Locale, date: string, dateStyle?: "medium") => clock(locale, dateStyle).format(new Date(date));
 
 function errorCopy(cause: unknown, text: Text) {
   if (cause instanceof ApiError) {
@@ -230,7 +231,7 @@ export function WorkshopBooking({ locale }: { locale: Locale }) {
       {booking.service_code === "test-ride" && <p>{text("Free.", "Miễn phí.")}</p>}
       {booking.service_code === "first-year-service" && <p>{text("Free first-year service. A missed visit uses it unless the store corrects it.", "Bảo dưỡng năm đầu miễn phí. Nếu vắng mặt, lượt này được tính là đã dùng trừ khi cửa hàng điều chỉnh.")}</p>}
       <p>{booking[`store_name_${locale}`]}</p>
-      <p>{when(locale, booking.starts_at, "medium")}–{when(locale, booking.ends_at)} · {text("Vietnam time", "Giờ Việt Nam")}</p>
+      <p>{clock(locale, "medium").formatRange(new Date(booking.starts_at), new Date(booking.ends_at))} · {text("Vietnam time", "Giờ Việt Nam")}</p>
       <p role="status">{bookingStates[booking.state] ? text(...bookingStates[booking.state]) : text("Pending", "Đang chờ")}</p>
       {booking.state === "booked" && <div className="workshop-actions">
         <Button variant="outline" type="button" disabled={busy} onClick={() => setMove(!move)}>{text("Reschedule", "Đổi lịch")}</Button>
