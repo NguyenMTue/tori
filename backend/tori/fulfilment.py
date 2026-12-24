@@ -184,6 +184,7 @@ class OrderDetail(BaseModel):
     discount_minor: int
     reward_points: int
     reward_minor: int
+    trade_in_minor: int
     refunds: list["RefundView"]
     shipments: list[ShipmentView]
     transfers: list[TransferView]
@@ -510,6 +511,7 @@ def get_order(
             discount_minor=quote.discount_minor,
             reward_points=quote.reward_points,
             reward_minor=quote.reward_minor,
+            trade_in_minor=quote.trade_in_minor,
             refunds=[
                 RefundView.model_validate(refund)
                 for refund in db.scalars(

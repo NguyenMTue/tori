@@ -396,6 +396,8 @@ def test_trade_in_credit_pays_once_and_comes_back_only_unused(shop: Shop) -> Non
     order_id = credit_purchase(buyer, sku, stores[0], credit)
     assert credit_order(credit) == order_id
     assert unit_amounts(order_id) == [(2_000_000, 4_500_125)]
+    detail = buyer.get(f"/api/orders/{order_id}").json()
+    assert (detail["trade_in_minor"], detail["discount_minor"]) == (2_000_000, 0)
     # The order holds it: no second quote can take it.
     status, refused = quote(
         buyer,

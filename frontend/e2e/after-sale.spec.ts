@@ -35,7 +35,7 @@ test("books a free test ride for a bike a store has on the floor", async ({ page
   });
   await page.goto("/test-ride?product=sirrus&store=hcmc");
   await expect(page.getByRole("heading", { name: "Book a test ride" })).toBeVisible();
-  await expect(page.getByLabel("Store", { exact: true })).toHaveValue("2");
+  await expect(page.getByRole("combobox", { name: "Store", exact: true })).toHaveValue("2");
   await expect(page.getByLabel("Bike and size")).toHaveValue("8");
   await page.getByLabel("Date", { exact: true }).fill("2099-06-01");
   await page.getByLabel("Time (Vietnam)").selectOption(slot);
@@ -48,7 +48,7 @@ test("books a free test ride for a bike a store has on the floor", async ({ page
 });
 
 test("books the free first-year service from the order page", async ({ page, baseURL }, testInfo) => {
-  const order = { id: "order", state: "kept", revision: 1, currency: "VND", total_minor: 0, fee_minor: 0, discount_minor: 0, appointment: null, pickup_store_id: null, pickup_earliest_at: null, can_book: false,
+  const order = { id: "order", state: "kept", revision: 1, currency: "VND", total_minor: 0, fee_minor: 0, discount_minor: 0, trade_in_minor: 2_000_000, appointment: null, pickup_store_id: null, pickup_earliest_at: null, can_book: false,
     lines: [], units: [], shipments: [], transfers: [], refunds: [], workshop: [], aftercare: null, workshop_management: false };
   const posted: unknown[] = [];
   await mock(page, baseURL, (path, method, body) => {
@@ -62,8 +62,9 @@ test("books the free first-year service from the order page", async ({ page, bas
   });
   await page.goto("/orders/order");
   await expect(page.getByText(/Sirrus · M · Free until/)).toBeVisible();
+  await expect(page.locator('dt:text-is("Trade-in credit") + dd')).toHaveText("₫2,000,000");
   await page.getByRole("button", { name: "Book free service" }).click();
-  await page.getByLabel("Store", { exact: true }).selectOption("2");
+  await page.getByRole("combobox", { name: "Store", exact: true }).selectOption("2");
   await page.getByLabel("Date", { exact: true }).fill("2099-06-01");
   await page.getByLabel("Time (Vietnam)").selectOption(slot);
   await page.screenshot({ path: testInfo.outputPath("first-service.png") });
@@ -96,7 +97,7 @@ test("asks for a trade-in quote with a photo and sees the quoted credit", async 
   await page.getByLabel("Photos of the old bike").setInputFiles("e2e/sirrus.jpg");
   await page.getByRole("button", { name: "Ask for a quote" }).click();
   await expect(page.getByText("Request sent.", { exact: false })).toBeVisible();
-  await expect(page.getByText(/Old Trek · Quoted · 2\.000\.000/)).toBeVisible();
+  await expect(page.getByText(/Old Trek · Quoted · ₫2,000,000/)).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("trade-in.png"), fullPage: true });
   expect(asked).toEqual([{ store_id: 1, bike: "Old Trek", condition: "Scratched", photo_ids: ["photo"] }]);
 });
