@@ -528,7 +528,11 @@ def test_a_delivered_item_is_swapped_from_the_store_that_sent_it(
     done(act(admin, order_id, claim, "exchange"))
     assert on_hand(large) == [(1, 0), (0, 0)]
     detail = buyer.get(f"/api/orders/{order_id}").json()
-    assert {row["shipment_id"] for row in detail["units"]} == {shipment["id"]}
+    # The old unit keeps its parcel: a list of its goods must look at the disposition.
+    assert {(row["shipment_id"], row["disposition"]) for row in detail["units"]} == {
+        (shipment["id"], "restored"),
+        (shipment["id"], "active"),
+    }
     assert len(detail["aftercare"]["return_units"]) == 1
 
 

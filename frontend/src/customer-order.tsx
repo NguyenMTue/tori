@@ -134,8 +134,9 @@ function OrderView({ locale, orderId, result }: { locale: Locale; orderId: strin
     if (status === "returning" || status === "returned") return locale === "vi" ? "Không giao được hàng nên chúng tôi sẽ không giao lại. Bạn không phải trả tiền." : "The parcel could not be delivered and we will not send it again. You have nothing to pay.";
     if (status === "shipped" && cash_delivery_attempts) return locale === "vi" ? "Lần giao đầu không gặp bạn. Chúng tôi sẽ giao thêm một lần nữa. Nếu vẫn không gặp, đơn hàng bị hủy và bạn không phải trả tiền." : "We missed you on the first visit. We will try once more. If we miss you again, the order is cancelled and you have nothing to pay.";
   };
-  const goodsIn = (shipmentId: string) => order?.lines.map((line) => {
-    const count = order.units.filter((unit) => unit.line_id === line.id && unit.shipment_id === shipmentId).length;
+  // Goods returned or exchanged keep their parcel; a cancelled parcel lists what it held.
+  const goodsIn = (shipment: Order["shipments"][number]) => order?.lines.map((line) => {
+    const count = order.units.filter((unit) => unit.line_id === line.id && unit.shipment_id === shipment.id && (unit.disposition === "active" || shipment.status === "cancelled")).length;
     return count && `${count} × ${[line.name, optionText(line.options, locale)].filter(Boolean).join(" · ")}`;
   }).filter(Boolean).join(", ");
   const money = (amount: number) => formatPrice(amount, locale, order?.currency ?? "VND");
@@ -169,7 +170,7 @@ function OrderView({ locale, orderId, result }: { locale: Locale; orderId: strin
         {order.state === "kept" && <FirstService key={version} locale={locale} path={path} />}
         <OrderWarranty path={path} version={version} reload={() => setVersion((current) => current + 1)} locale={locale} />
         {order.state === "kept" && !order.shipments.length && order.units?.length > 0 && order.appointment?.state !== "collected" && order.units.every((unit) => unit.disposition === "restored" || unit.disposition === "awaiting_receipt") && <p>{locale === "vi" ? "Đã hủy hàng nhận tại cửa hàng" : "Pickup goods cancelled"}</p>}
-        {order.shipments.length > 0 && <><h2>{text.shipments}</h2><ul>{order.shipments.map((shipment, index) => <li key={shipment.id}>{order.shipments.length > 1 && `${locale === "vi" ? "Kiện hàng" : "Shipment"} ${index + 1} · `}{status(shipment.status)}{!["returning", "returned", "cancelled"].includes(shipment.status) && ` · ${text.promise}: ${day(shipment.promised_on, locale)}`}{shipment.tracking && <> · {text.tracking}: {shipment.tracking}</>}{order.shipments.length > 1 && <p>{goodsIn(shipment.id)}</p>}{deliveryNote(shipment) && <p>{deliveryNote(shipment)}</p>}</li>)}</ul></>}
+        {order.shipments.length > 0 && <><h2>{text.shipments}</h2><ul>{order.shipments.map((shipment, index) => <li key={shipment.id}>{order.shipments.length > 1 && `${locale === "vi" ? "Kiện hàng" : "Shipment"} ${index + 1} · `}{status(shipment.status)}{!["returning", "returned", "cancelled"].includes(shipment.status) && ` · ${text.promise}: ${day(shipment.promised_on, locale)}`}{shipment.tracking && <> · {text.tracking}: {shipment.tracking}</>}{order.shipments.length > 1 && goodsIn(shipment) && <p>{goodsIn(shipment)}</p>}{deliveryNote(shipment) && <p>{deliveryNote(shipment)}</p>}</li>)}</ul></>}
         {order.transfers.length > 0 && <><h2>{text.transfers}</h2><ul>{order.transfers.map((transfer) => <li key={transfer.id}>{status(transfer.status)}</li>)}</ul></>}
         {(order.appointment || order.can_book) && <><h2>{text.pickup}</h2>
           {order.appointment && <p>{status(order.appointment.ready ? "ready" : order.appointment.state)}{order.appointment.starts_at && order.appointment.state !== "collected" && ` · ${time(order.appointment.starts_at)}`}</p>}

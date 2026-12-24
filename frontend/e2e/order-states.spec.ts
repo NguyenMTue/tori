@@ -127,6 +127,15 @@ for (const locale of locales) test(`two parcels have a number and their goods in
   }
 });
 
+for (const locale of locales) test(`a parcel lists what the customer still has, a cancelled one what it held, in ${locale}`, async ({ page }) => {
+  const shipments = [["one", "delivered"], ["two", "delivered"], ["three", "cancelled"]].map(([name, status]) => ({ ...parcel, id: name, status }));
+  const lines = [{ id: "blue", name: "Path Mips Blue", options: {}, quantity: 1 }, { id: "green", name: "Path Mips Green", options: {}, quantity: 1 }, { id: "bottle", name: "Purist Bottle", options: {}, quantity: 3 }];
+  const units = [["blue", "one", "restored"], ["green", "one", "active"], ["bottle", "two", "quarantined"], ["bottle", "two", "active"], ["bottle", "three", "restored"]]
+    .map(([line_id, shipment_id, disposition], index) => ({ id: `unit-${index}`, line_id, shipment_id, net_minor: 200000, disposition }));
+  await open(page, locale, `/orders/${id}`, { ...customerOrder, lines, units, shipments });
+  await expect(page.getByRole("listitem").filter({ hasText: /^(Kiện hàng|Shipment) \d/ }).locator("p")).toHaveText(["1 × Path Mips Green", "1 × Purist Bottle", "1 × Purist Bottle"]);
+});
+
 for (const locale of locales) test(`the desk names the stores of parcels and transfers in ${locale}`, async ({ page }) => {
   await page.route("**/api/stores", (route) => route.fulfill({ json: [{ id: 1, code: "HCM", name_vi: "Thành phố Hồ Chí Minh", name_en: "Ho Chi Minh City" }, { id: 2, code: "HN", name_vi: "Hà Nội", name_en: "Hanoi" }] }));
   const transfer = { id: "move", source_store_id: 2, destination_store_id: 1, status: "in_transit" };
