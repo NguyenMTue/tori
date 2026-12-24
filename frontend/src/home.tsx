@@ -9,7 +9,7 @@ import { Film } from "./film";
 import type { HomeMotion } from "./home-motion";
 import { ProductPhoto } from "./media";
 import { NameLoop } from "./name-loop";
-import { centsPerDong, RateCredit } from "./rate-credit";
+import { RateCredit } from "./rate-credit";
 import { Turntable, type TurntableHandle } from "./turntable";
 import { Tyre, type TyreHandle } from "./tyre";
 import { storeName, useStores } from "./use-stores";
@@ -349,8 +349,7 @@ function GearOrbit({ locale, currency, catalogue, failed, handle }: Display & { 
 
 type Service = { code: string; name_en: string; name_vi: string; assessment: boolean; price_vnd: number; minutes: number };
 
-function WorkshopWindow({ locale, currency, catalogue }: Display & { catalogue?: Catalogue }) {
-  const cents = currency === "USD" ? centsPerDong([...catalogue?.products.values() ?? []]) : undefined;
+function WorkshopWindow({ locale }: { locale: Locale }) {
   const vi = locale === "vi";
   const [services, setServices] = useState<Service[] | null>();
   useEffect(() => {
@@ -367,7 +366,7 @@ function WorkshopWindow({ locale, currency, catalogue }: Display & { catalogue?:
       <ul className="jobs">{services?.map((service) => <li key={service.code}><Link to="/workshop">
         <strong>{service[`name_${locale}`]}</strong>
         <span>{service.minutes} {vi ? "phút" : "min"}</span>
-        <b className="num">{service.assessment ? (vi ? "Miễn phí" : "Free") : cents ? formatPrice(Math.round(service.price_vnd * cents), locale, "USD") : formatPrice(service.price_vnd, locale, "VND")}</b>
+        <b className="num">{service.assessment ? (vi ? "Miễn phí" : "Free") : formatPrice(service.price_vnd, locale, "VND")}</b>
       </Link></li>)}</ul>
       <Link className="button inverse" to="/workshop">{vi ? "Đặt lịch xưởng" : "Book the workshop"} <span className="dot" aria-hidden="true" /></Link>
     </div>
@@ -475,7 +474,7 @@ export function Home({ locale, currency }: Display) {
     {!failed && <WheelSizes locale={locale} currency={currency} catalogue={catalogue} roll={roll} />}
     <GearOrbit locale={locale} currency={currency} catalogue={catalogue} failed={failed} handle={turnGear} />
     <ShopNumbers locale={locale} catalogue={catalogue} />
-    <WorkshopWindow locale={locale} currency={currency} catalogue={catalogue} />
+    <WorkshopWindow locale={locale} />
     <TwinStores locale={locale} />
     {currency === "USD" && <p className="home-rate"><RateCredit locale={locale} rate={catalogue?.products.values().next().value?.usd_rate} /></p>}
   </div>;
