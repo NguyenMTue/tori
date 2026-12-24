@@ -226,7 +226,7 @@ export function WorkshopBooking({ locale }: { locale: Locale }) {
     {!booking && error == null && <Loading locale={locale} />}
     {booking && <article className="workshop-panel">
       <h2>{booking[`name_${locale}`] || booking.name}</h2>
-      {booking.visit && <p>{[booking.visit[`name_${locale}`] ?? booking.visit.name, booking.visit.size, booking.visit.finish].filter(Boolean).join(" · ")}</p>}
+      {booking.visit && <p>{[booking.visit[`name_${locale}`] ?? booking.visit.name, options(booking.visit, locale)].filter(Boolean).join(" · ")}</p>}
       {booking.service_code === "test-ride" && <p>{text("Free.", "Miễn phí.")}</p>}
       {booking.service_code === "first-year-service" && <p>{text("Free first-year service. A missed visit uses it unless the store corrects it.", "Bảo dưỡng năm đầu miễn phí. Nếu vắng mặt, lượt này được tính là đã dùng trừ khi cửa hàng điều chỉnh.")}</p>}
       <p>{booking[`store_name_${locale}`]}</p>
@@ -311,7 +311,7 @@ function AssessmentEditor({ locale, initial, onChange }: { locale: Locale; initi
   const editable = repair && booking.state === "completed" && quote !== undefined;
   return <article className="workshop-panel">
     <h2>{repair ? text("Assessment", "Kiểm tra xe") : initial.name} {booking.id.slice(0, 8)}</h2>
-    {initial.visit && <p>{[initial.visit[`name_${locale}`] ?? initial.visit.name, initial.visit.size, initial.visit.finish, initial.visit.sku].filter(Boolean).join(" · ")}</p>}
+    {initial.visit && <p>{[initial.visit[`name_${locale}`] ?? initial.visit.name, options(initial.visit, locale), initial.visit.sku].filter(Boolean).join(" · ")}</p>}
     <Link to={`/workshop/bookings/${booking.id}`}>{text("Customer booking link", "Liên kết lịch hẹn cho khách")}</Link>
     <p>{text("Contact", "Liên hệ")}: {initial.contact ?? text("Not recorded", "Chưa có")}</p>
     {error != null && <p role="alert">{errorCopy(error, text)}</p>}
@@ -398,6 +398,8 @@ function useVisit(path: string) {
   };
 }
 
+const options = (item: { size?: string | null; finish?: string | null }, locale: Locale) => optionText({ size: item.size ?? "", finish: item.finish ?? "" }, locale);
+
 type RideBike = { variant_id: number; product: string; name_en: string; name_vi: string; size: string | null; finish: string | null; store_id: number };
 
 export function TestRide({ locale }: { locale: Locale }) {
@@ -429,7 +431,7 @@ export function TestRide({ locale }: { locale: Locale }) {
           {stores.filter((item) => bikes.some((row) => row.store_id === item.id)).map((item) => <NativeSelectOption key={item.id} value={item.id}>{item[`name_${locale}`]}</NativeSelectOption>)}
         </NativeSelect></label>
         <label>{text("Bike and size", "Xe và cỡ")}<NativeSelect value={bike?.variant_id ?? 0} onChange={(event) => setVariant(Number(event.target.value))}>
-          {here.map((item) => <NativeSelectOption key={item.variant_id} value={item.variant_id}>{[item[`name_${locale}`], optionText({ size: item.size ?? "", finish: item.finish ?? "" }, locale)].filter(Boolean).join(" · ")}</NativeSelectOption>)}
+          {here.map((item) => <NativeSelectOption key={item.variant_id} value={item.variant_id}>{[item[`name_${locale}`], options(item, locale)].filter(Boolean).join(" · ")}</NativeSelectOption>)}
         </NativeSelect></label>
       </div>
       {bike && <SlotPicker key={chosen} locale={locale} service="test-ride" stores={[]} storeId={chosen} askContact busy={busy} onPick={async (store_id, starts_at, service_revision, contact) => {
@@ -457,7 +459,7 @@ export function FirstService({ locale, path }: { locale: Locale; path: string })
     <h2 id="first-service">{text("Free first-year service", "Bảo dưỡng năm đầu miễn phí")}</h2>
     <p>{text("One free workshop service per bike in the first year after you receive it.", "Mỗi xe được một lần bảo dưỡng miễn phí tại xưởng trong năm đầu kể từ ngày nhận xe.")}</p>
     <ul>{units.map((unit) => <li key={unit.unit_id}>
-      {[unit.name, unit.size].filter(Boolean).join(" · ")} · {unit.until ? `${text("Free until", "Miễn phí đến")} ${new Intl.DateTimeFormat(locale === "vi" ? "vi-VN" : "en-GB", { timeZone: "Asia/Ho_Chi_Minh", dateStyle: "medium" }).format(new Date(unit.until))}` : text("Starts when you receive the bike", "Bắt đầu khi bạn nhận xe")}
+      {[unit.name, options(unit, locale)].filter(Boolean).join(" · ")} · {unit.until ? `${text("Free until", "Miễn phí đến")} ${new Intl.DateTimeFormat(locale === "vi" ? "vi-VN" : "en-GB", { timeZone: "Asia/Ho_Chi_Minh", dateStyle: "medium" }).format(new Date(unit.until))}` : text("Starts when you receive the bike", "Bắt đầu khi bạn nhận xe")}
       {unit.booking_id && <> · {bookingStates[unit.booking_state ?? ""] ? text(...bookingStates[unit.booking_state ?? ""]) : ""} · <Link to={`/workshop/bookings/${unit.booking_id}`}>{text("View visit", "Xem lịch hẹn")}</Link></>}
       {unit.can_book && <> · <Button variant="outline" aria-expanded={open === unit.unit_id} onClick={() => setOpen(open === unit.unit_id ? "" : unit.unit_id)}>{text("Book free service", "Đặt lịch bảo dưỡng")}</Button></>}
       {open === unit.unit_id && stores && <SlotPicker locale={locale} service="first-year-service" stores={stores} busy={busy} onPick={async (store_id, starts_at, service_revision) => {
