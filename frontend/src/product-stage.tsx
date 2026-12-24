@@ -120,7 +120,7 @@ function Swatch({ slug, finish }: { slug: string; finish: string }) {
 /** A product on the wheel: name and colour beside it, its sizes on the rim, price and basket below. */
 export function ProductStage({ product, variant, choose, gear = false, worn = false, shown, back, extra, photos, locale, currency }: Display & {
   product: BikeDetail; variant?: Variant; choose: (sku: string) => void; gear?: boolean;
-  /** Clothes and helmets: the workshop has nothing to fit. */
+  /** Clothes: the workshop has nothing to fit. */
   worn?: boolean;
   /** The colour on the photo, when it is known. */
   shown?: string; back: ReactNode; extra?: ReactNode; photos: (stand: (cutout: Cutout) => CSSProperties) => ReactNode;

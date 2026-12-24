@@ -77,7 +77,7 @@ export function GearPage({ locale, currency }: Display) {
   const [path, name] = product.kind === "part" || product.kind === "tool" ? gearEntries[1] : gearEntries[0];
   return <>
     <article className="product">
-      <ProductStage product={product} variant={variant} choose={(sku) => setSelection({ slug, sku })} shown={shown} gear worn={product.kind === "wear" || product.kind === "helmet"} locale={locale} currency={currency}
+      <ProductStage product={product} variant={variant} choose={(sku) => setSelection({ slug, sku })} shown={shown} gear worn={product.kind === "wear"} locale={locale} currency={currency}
         back={<Link className="back-link" to={`/${path}?kind=${product.kind}`}>← {names[product.kind][locale]}<span className="sr-only">, {name[locale]}</span></Link>}
         photos={(stand) => <Viewer key={media?.id ?? media?.poster_path ?? slug} media={media} name={product.name} locale={locale} gear stand={stand} />} />
       <ProductFacts product={product} gear locale={locale} />

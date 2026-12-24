@@ -43,6 +43,20 @@ export function ProductPhoto({ slug, path, name, locale, sizes, upload, ...image
 
 const cutoutPath = /^\/cutouts\/(.+)\.webp$/;
 
+/** Marks a photo taken on black, whose bike cannot be seen in a small round button as it is. */
+function markDark(image: HTMLImageElement) {
+  const side = 16;
+  const context = Object.assign(document.createElement("canvas"), { width: side, height: side }).getContext("2d");
+  if (!context) return;
+  context.fillStyle = "#fff";
+  context.fillRect(0, 0, side, side);
+  context.drawImage(image, 0, 0, side, side);
+  try {
+    const light = context.getImageData(0, 0, side, side).data.reduce((sum, value, index) => index % 4 === 3 ? sum : sum + value, 0) / (side * side * 3);
+    image.toggleAttribute("data-dark", light < 60);
+  } catch { /* A photo of another site cannot be read and stays as it is. */ }
+}
+
 /** A small copy of a photo, where there is one. */
 export function thumbnail(path: string) {
   const key = cutoutPath.exec(path)?.[1];
@@ -202,7 +216,7 @@ export function Viewer({ media, name, locale, initialAngle = 0, transitionName, 
           const source = failed.includes(small) ? path : small;
           return <ToggleGroupItem key={path} value={path} className="view-thumb"
             aria-label={index === 0 ? (vi ? "Góc chính" : "Main view") : index === 1 && media.id != null ? (vi ? "Góc ngang" : "Side view") : `${vi ? "Góc" : "View"} ${index + 1}`}>
-            <img src={source} alt="" width="56" height="56" loading="lazy" referrerPolicy="no-referrer" onError={fail(source)} />
+            <img src={source} alt="" width="56" height="56" loading="lazy" referrerPolicy="no-referrer" onLoad={(event) => markDark(event.currentTarget)} onError={fail(source)} />
           </ToggleGroupItem>;
         })}
       </ToggleGroup>}

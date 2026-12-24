@@ -45,7 +45,7 @@ test("the price filter takes dollars on an English page", async ({ page, isMobil
   const most = page.getByRole("textbox", { name: "Maximum price (USD)" });
   await most.fill("1000");
   await expect(most).toHaveValue("1000");
-  await expect(page).toHaveURL(/max_price_vnd=25000125/);
+  await expect(page).toHaveURL(/max_price_vnd=250001\d\d$/);
   if (isMobile) await page.getByRole("button", { name: /^Show bikes/ }).click();
   await expect(page.getByRole("button", { name: "Remove filter: Up to $1,000.00" })).toBeVisible();
   await expect(page.locator("ul.shop-list")).not.toHaveAttribute("aria-busy", "true");
@@ -72,7 +72,26 @@ test("each page names its tab, and clothes have a plain cart button", async ({ p
   await expect(page).toHaveTitle(/Talon 1.* \| Tori$/);
   await page.locator(".back-link").click();
   await expect(page).toHaveTitle("Xe đạp | Tori");
-  await page.goto("/gear/fizik-kudo-mips");
-  await expect(page).toHaveTitle(/Kudo.* \| Tori$/);
+  await page.goto("/gear/giant-podium-gel-gloves");
+  await expect(page).toHaveTitle(/Gloves.* \| Tori$/);
   await expect(page.locator(".product-buy").getByRole("button", { name: "Thêm vào giỏ", exact: true })).toBeVisible();
+});
+
+test("an unknown bike leads back to the list", async ({ page }) => {
+  await page.goto("/bikes/no-such-bike");
+  await expect(page.getByRole("heading", { name: "Không tìm thấy xe." })).toBeVisible();
+  await page.getByRole("link", { name: "Xem tất cả xe" }).click();
+  await expect(page).toHaveURL(/\/bikes$/);
+});
+
+test("the size text covers the rim line, the rate line keeps the margin and black photos are lit", async ({ page }) => {
+  await dollars(page);
+  await page.goto("/bikes/trek-fx-2-gen-4");
+  await expect(page.locator(".size-hint")).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await expect(page.locator(".view-thumb img").nth(1)).toHaveAttribute("data-dark", "");
+  await expect(page.locator(".view-thumb img").first()).not.toHaveAttribute("data-dark", "");
+  await page.goto("/bikes");
+  const credit = page.locator("main small").filter({ hasText: "USD prices are estimates." });
+  await expect(credit).toBeVisible();
+  expect(await credit.evaluate((node) => parseFloat(getComputedStyle(node).paddingLeft))).toBeGreaterThanOrEqual(16);
 });

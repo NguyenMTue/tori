@@ -63,18 +63,18 @@ const messages = {
   vi: {
     bikes: "Xe đạp", language: "Ngôn ngữ", dark: "Giao diện tối", demo: "Mẫu thử",
     loading: "Đang tải…", error: "Không thể tải dữ liệu.",
-    unknown: "Không tìm thấy trang.",
+    unknown: "Không tìm thấy trang.", missing: "Không tìm thấy xe.", all: "Xem tất cả xe",
     stock: (n: number) => `Còn ${n} xe`,
   },
   en: {
     bikes: "Bicycles", language: "Language", dark: "Dark theme", demo: "Demo",
     loading: "Loading…", error: "Could not load data.",
-    unknown: "Page not found.",
+    unknown: "Page not found.", missing: "Bike not found.", all: "See all bikes",
     stock: (n: number) => `${n} in stock`,
   },
 };
 
-type Resource<T> = { status: "loading" } | { status: "error" } | { status: "ready"; data: T };
+type Resource<T> = { status: "loading" } | { status: "error"; missing: boolean } | { status: "ready"; data: T };
 
 function useResource<T>(load: (signal: AbortSignal) => Promise<T>) {
   const [resource, setResource] = useState<Resource<T>>({ status: "loading" });
@@ -85,8 +85,8 @@ function useResource<T>(load: (signal: AbortSignal) => Promise<T>) {
       (data) => {
         if (!controller.signal.aborted) setResource({ status: "ready", data });
       },
-      () => {
-        if (!controller.signal.aborted) setResource({ status: "error" });
+      (error: unknown) => {
+        if (!controller.signal.aborted) setResource({ status: "error", missing: error instanceof Response && error.status === 404 });
       },
     );
     return () => controller.abort();
@@ -135,7 +135,7 @@ function BikePage({ locale, currency }: Display) {
   const copy = messages[locale];
   const vi = locale === "vi";
   const result = useResource(useCallback((signal) => getBike(slug, locale, signal), [slug, locale]));
-  usePageTitle(result.status === "ready" ? result.data.name : undefined);
+  usePageTitle(result.status === "ready" ? result.data.name : result.status === "error" && result.missing ? copy.missing : undefined);
   const [address, setAddress] = useSearchParams();
   const [sku, showSku] = useOptimistic(address.get("sku") ?? "");
   // In the address like the filters of the list, so a reload, a link and the back button keep the colour and size.
@@ -144,6 +144,7 @@ function BikePage({ locale, currency }: Display) {
     setAddress({ sku: next }, { replace: true });
   });
   if (result.status === "loading") return <ProductShape locale={locale} />;
+  if (result.status === "error" && result.missing) return <><h1>{copy.missing}</h1><p><Link className="button" to="/bikes">{copy.all}</Link></p></>;
   if (result.status === "error") return <p role="alert">{copy.error}</p>;
   const bike = result.data;
   const variant = bike.variants.find((item) => item.sku === sku) ?? firstVariant(bike);

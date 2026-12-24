@@ -46,6 +46,7 @@ main:has(> .product) > .reviews { width: calc(100% - 2 * var(--edge)); max-width
 .media-controls [data-slot="toggle-group-item"].view-thumb { width: 3.5rem; height: 3.5rem; min-width: 0; padding: 0; overflow: hidden; border: 2px solid var(--line); border-radius: 50%; background: #fff; }
 .media-controls [data-slot="toggle-group-item"].view-thumb[aria-pressed="true"] { border-color: var(--text); background: #fff; box-shadow: 0 0 0 1px var(--text); }
 .view-thumb img { width: 82%; height: 82%; object-fit: contain; }
+.view-thumb img[data-dark] { width: 100%; height: 100%; object-fit: cover; filter: brightness(2.2); }
 /* The photo over the whole window */
 .product-still img { cursor: zoom-in; }
 .photo-dialog[role="dialog"] { grid-template-rows: auto minmax(0, 1fr) auto; width: calc(100vw - 1rem); max-width: 90rem; height: calc(100dvh - 1rem); padding: .75rem; }
@@ -92,7 +93,8 @@ main:has(> .product) > .reviews { width: calc(100% - 2 * var(--edge)); max-width
 .product-deal.on-wheel { position: relative; display: grid; justify-items: center; gap: .9rem; padding-inline: var(--edge); background: none; text-align: center; }
 .product-deal:last-child { padding-bottom: 1.8rem; }
 .product-deal p { margin: 0; }
-.size-hint { color: var(--on-wheel-soft); }
+/* The wheel's own rim line passes behind this text on a phone, so the text covers it. */
+.size-hint { padding-inline: .4rem; background: var(--wheel); color: var(--on-wheel-soft); }
 .stock-link { display: inline-block; }
 .size-hint a, .product-deal .stock-link { color: var(--on-wheel); font-weight: 600; }
 .deal-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: .8rem clamp(1.5rem, 3.4vw, 3.5rem); }

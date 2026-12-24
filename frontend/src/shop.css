@@ -183,3 +183,5 @@ main:has(> .fit-page) { max-width: none; padding: 0; background: var(--sky); }
   main :is(.link, .stock-link, .cart-line h2 a, .comparison thead a, .reviews a) { position: relative; }
   main :is(.link, .stock-link, .cart-line h2 a, .comparison thead a, .reviews a)::after { content: ""; position: absolute; inset: 50% 0 auto; height: max(100%, 2.75rem); translate: 0 -50%; }
 }
+/* The rate line under a list or a comparison keeps the page margin. */
+main > small { display: block; padding: var(--s-3) var(--edge); }
