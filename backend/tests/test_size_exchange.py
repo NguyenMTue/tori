@@ -536,6 +536,37 @@ def test_a_delivered_item_is_swapped_from_the_store_that_sent_it(
     assert len(detail["aftercare"]["return_units"]) == 1
 
 
+@pytest.mark.parametrize(
+    ("status", "actions"),
+    [
+        ("approved", ["approve"]),
+        ("rejected", ["reject"]),
+        ("received", ["approve", "receive"]),
+        ("completed", ["approve", "receive", "settle"]),
+        ("exchanged", ["approve", "receive", "exchange"]),
+    ],
+)
+def test_the_change_log_shows_and_filters_every_outcome_of_a_claim(
+    shop: Shop, large: str, status: str, actions: list[str]
+) -> None:
+    buyer, admin, _, _ = shop
+    order_id = bought(shop)
+    claim = asked(buyer, order_id, large)
+    for action in actions:
+        data = passed if action == "receive" else {}
+        result = done(act(admin, order_id, claim, action, **data))
+    assert result["status"] == status
+    for action_filter in ({}, {"action": f"return.{status}"}):
+        log = admin.get("/api/admin/audit", params={**action_filter, "limit": 1})
+        assert log.status_code == 200, log.text
+        [entry] = log.json()["entries"]
+        assert (entry["action"], entry["subject_id"], entry["order_id"]) == (
+            f"return.{status}",
+            claim,
+            str(order_id),
+        )
+
+
 def test_the_database_refuses_stock_held_by_a_closed_claim(
     shop: Shop, large: str
 ) -> None:
