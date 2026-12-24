@@ -54,6 +54,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await page.keyboard.press("Enter");
     const dialog = page.getByRole("dialog", { name: "Giỏ hàng" });
     await expect(dialog.getByRole("link", { name: "Fizik Kudo MIPS" })).toBeVisible();
+    await expect(dialog).toHaveAccessibleDescription("Thêm vào giỏ không giữ hàng.");
     await page.keyboard.press("Escape");
     await expect(tray).toBeFocused();
     await page.keyboard.press("Enter");

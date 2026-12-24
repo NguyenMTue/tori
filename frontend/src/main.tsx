@@ -1,4 +1,3 @@
-import { Menu } from "@base-ui/react/menu";
 import { StrictMode, useCallback, useEffect, useLayoutEffect, useState } from "react";
 import type { CSSProperties } from "react";
 import { createRoot } from "react-dom/client";
@@ -23,10 +22,11 @@ import { Bikes, PartViewer } from "./handover";
 import { BrandLink } from "./bird-mark";
 import { SiteFooter } from "./site-footer";
 import { lazyPage, PageBoundary } from "./lazy-page";
-import { ShopMenu, entries, gearEntries } from "./shop-menu";
+import { PhoneMenu, ShopMenu, gearEntries } from "./shop-menu";
 import { GearCatalogue, GearPage } from "./gear";
 import { CartPage, CartProvider, CartTray } from "./cart";
 import { Stores } from "./stores";
+import { Look } from "./look";
 import { useTheme } from "./use-theme";
 import { Home } from "./home";
 import { Button } from "./components/ui/button";
@@ -41,6 +41,7 @@ import "./account.css";
 import "./support.css";
 import "./workshop.css";
 import "./tokens.css";
+import "virtual:theme.css";
 import "./motion.css";
 import "./bench.css";
 
@@ -254,7 +255,6 @@ function App() {
   const { dark, setDark } = useTheme(!!admin);
   const currency = locale === "vi" ? "VND" : "USD";
   const copy = messages[locale];
-  const [menuOpen, setMenuOpen] = useState(false);
   const { pathname } = useLocation();
   const navigation = useNavigationType();
 
@@ -267,10 +267,10 @@ function App() {
     document.documentElement.lang = locale;
     localStorage.setItem("tori-locale", locale);
   }, [locale]);
-  if (admin) return <PageBoundary locale={locale} path={pathname}><Admin locale={locale} dark={dark} setDark={setDark} /></PageBoundary>;
+  if (admin) return <Look locale={locale} dark={dark}><PageBoundary locale={locale} path={pathname}><Admin locale={locale} dark={dark} setDark={setDark} /></PageBoundary></Look>;
 
   return (
-    <>
+    <Look locale={locale} dark={dark}>
       <a className="skip-link" href="#main">{locale === "vi" ? "Tới nội dung" : "Skip to content"}</a>
       <header className="site-header">
         <BrandLink to="/" />
@@ -289,21 +289,7 @@ function App() {
           </label>
           <NavLink to="/account">{locale === "vi" ? "Tài khoản" : "Account"}</NavLink>
           <CartTray locale={locale} currency={currency} />
-          <div className="phone-menu">
-            <Menu.Root open={menuOpen} onOpenChange={setMenuOpen}>
-              <Menu.Trigger aria-label={locale === "vi" ? "Mở menu" : "Open menu"}>
-                <svg viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" aria-hidden="true"><path d="M3 8h18M3 16h18" /></svg>
-              </Menu.Trigger>
-              <Menu.Portal>
-                <Menu.Positioner className="phone-menu-place">
-                  <Menu.Popup className="phone-menu-popup">
-                    {entries.map(([path, name]) => <Menu.LinkItem key={path} closeOnClick render={<Link to={"/" + path} />}>{name[locale]}</Menu.LinkItem>)}
-                    <Menu.Item nativeButton render={<button type="button" />}>{locale === "vi" ? "Đóng" : "Close"}</Menu.Item>
-                  </Menu.Popup>
-                </Menu.Positioner>
-              </Menu.Portal>
-            </Menu.Root>
-          </div>
+          <PhoneMenu locale={locale} />
         </div>
       </header>
       <main id="main" tabIndex={-1}>
@@ -337,7 +323,7 @@ function App() {
       </main>
       <SiteFooter locale={locale} />
       <ChatDock locale={locale} />
-    </>
+    </Look>
   );
 }
 

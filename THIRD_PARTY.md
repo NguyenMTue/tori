@@ -46,6 +46,18 @@ On 2026-12-16 the rest of the Base Nova components were added with
 license as above. Icons come from `lucide-react` (ISC), animation classes from
 `tw-animate-css` (MIT).
 
+## Astryx design system
+
+`@astryxdesign/core` 0.7.31 (MIT, Meta Platforms, https://github.com/meta/astryx) gives the
+base styles and components, and `@stylexjs/stylex` 0.19.1 (MIT, Meta Platforms,
+https://github.com/facebook/stylex) is its styling runtime. Both are npm packages pinned in
+`frontend/package.json`; no source is copied. In `frontend/src/components/ui`, button, input,
+textarea, native-select, checkbox, switch, toggle-group, badge, card, table, tabs, dialog,
+alert-dialog, sheet and toast are Tori's own thin layer over Astryx and replace the shadcn/ui files of the same name. `frontend/src/theme.ts` holds Tori's own look.
+`@astryxdesign/cli` 0.7.31 (MIT, same authors) looks up its components while developing and is not
+shipped; `astryx init` is not used, because it writes instruction files into the repository.
+The install scripts of both packages are refused in `frontend/pnpm-workspace.yaml`.
+
 ## Vietnamese provinces and wards
 
 `frontend/src/provinces.json` and `backend/data/provinces.json` come from
