@@ -23,23 +23,23 @@ Repo công khai nên phút chạy trên máy chủ tiêu chuẩn của GitHub l�
    - Có sửa `backend`: `uv run --locked ruff check .`, `uv run --locked ruff format --check .`, `uv run --locked mypy tori tests migrations`.
 3. PR đang chờ duyệt mà cần sửa: gom hết góp ý, sửa xong rồi đẩy **một lần**.
 4. CI đỏ: đọc lỗi trước, đừng bấm chạy lại ngay. Lỗi không liên quan đến phần mình thì ghi vào PR và nhắn trưởng nhóm.
-5. PR chỉ sửa tệp `.md` không chạy CI, trưởng nhóm đọc rồi gộp.
+5. PR chỉ sửa tệp `.md` vẫn chạy CI như mọi PR khác (`main` bắt buộc có kết quả `ci-ok`).
 
-## Quick local loop
+## Chạy test nhanh trên máy
 
-Run only what your change touches. The full test suite, the browser (e2e) suite and the builds run on CI.
+Chỉ chạy phần test mà thay đổi của mình đụng tới. Bộ test đầy đủ, test trình duyệt (e2e) và bản build để CI chạy.
 
-Run `git fetch origin` first: the frontend commands compare with `origin/main`.
+Chạy `git fetch origin` trước, vì các lệnh frontend so với `origin/main`.
 
-| Where | Command | What it runs |
+| Ở đâu | Lệnh | Chạy những gì |
 | --- | --- | --- |
-| `backend/` | `uv run --locked pytest --testmon` | Tests that use Python code changed since the last run |
-| `frontend/` | `pnpm test:changed` | Unit tests that import a file changed since `origin/main` |
-| `frontend/` | `pnpm e2e:changed` | Browser specs changed since `origin/main`, or importing a changed file |
+| `backend/` | `uv run --locked pytest --testmon` | Test dùng code Python đã đổi từ lần chạy trước |
+| `frontend/` | `pnpm test:changed` | Unit test có import tệp đã đổi so với `origin/main` |
+| `frontend/` | `pnpm e2e:changed` | Spec trình duyệt đã đổi so với `origin/main`, hoặc có import tệp đã đổi |
 
-- **Backend:** the first run has no record yet, so it runs everything; name a test file to keep it small. Set `TORI_TEST_DATABASE_URL` (a disposable, migrated database) before that first run: tests skipped without it stay deselected afterwards. To start over, delete `backend/.testmondata*`. Changes to non-Python files (SQL, JSON) are not detected.
-- **Unit tests:** a change to `package.json` or a Vite/Vitest config reruns all of them.
-- **Browser tests:** a change to application code alone selects no spec; name the spec instead, for example `pnpm exec playwright test e2e/cart.spec.ts`. The run serves the existing `dist/`, so it needs a current `pnpm build`, and without `TORI_E2E_DATABASE_URL` it starts a Postgres container in Docker. If that is too much for your machine, leave it to CI.
+- **Backend:** lần đầu chưa có dữ liệu nên chạy hết; hãy ghi tên một tệp test cho nhẹ. Đặt `TORI_TEST_DATABASE_URL` (một database dùng một lần, đã migrate) trước lần đầu: test bị bỏ qua vì thiếu biến này sẽ bị loại luôn ở các lần sau. Muốn làm lại từ đầu thì xoá `backend/.testmondata*`. Đổi tệp không phải Python (SQL, JSON) thì không được phát hiện.
+- **Unit test:** đổi `package.json` hoặc cấu hình Vite/Vitest thì chạy lại tất cả.
+- **Test trình duyệt:** chỉ đổi code ứng dụng thì không chọn được spec nào; hãy ghi tên spec, ví dụ `pnpm exec playwright test e2e/cart.spec.ts`. Lệnh này phục vụ thư mục `dist/` có sẵn nên cần `pnpm build` mới, và nếu không có `TORI_E2E_DATABASE_URL` thì nó mở một container Postgres trong Docker. Máy yếu thì để CI chạy.
 
 ## Cài lần đầu
 
