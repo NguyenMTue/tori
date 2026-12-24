@@ -6,8 +6,8 @@ const previewPort = Number(process.env.TORI_E2E_PREVIEW_PORT ?? 18765);
 const apiPort = Number(process.env.TORI_E2E_API_PORT ?? 18080);
 // Set in each worker process before it loads this file.
 const stack = Number(process.env.TEST_PARALLEL_INDEX ?? 0);
-// WebGL and motion tests missed their timeouts when four ran at once, so each size runs them one at a time.
-const heavy = /\/(bench|content-policy|home)\.spec\.ts$/;
+// 3D and motion tests missed their timeouts when four ran at once, so each size runs them one at a time.
+const heavy = /\/(bench|content-policy|film|home|shop)\.spec\.ts$/;
 const desktop = { viewport: { width: 1440, height: 900 } };
 const phone = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true };
 
