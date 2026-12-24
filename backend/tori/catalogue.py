@@ -27,6 +27,7 @@ from tori.rates import charge_minor, database_time, latest_rate, local_time
 
 router = APIRouter()
 Language = Literal["vi", "en"]
+CatalogueSort = Literal["default", "price_asc", "price_desc"]
 
 
 class RateView(BaseModel):
@@ -241,6 +242,7 @@ def list_catalogue(
     limit: Annotated[int, Query(ge=1, le=100)] = 24,
     offset: Annotated[int, Query(ge=0, le=2**31 - 1)] = 0,
     store: StoreCode | None = None,
+    sort: CatalogueSort = "default",
 ) -> list[BikeCard]:
     if (
         min_price_vnd is not None
@@ -264,6 +266,10 @@ def list_catalogue(
         .limit(1)
         .scalar_subquery()
     )
+    price = func.min(Variant.price_vnd)
+    ordering = (
+        price.asc().nulls_last() if sort == "price_asc" else price.desc().nulls_last()
+    )
     query = (
         select(
             Product,
@@ -271,7 +277,7 @@ def list_catalogue(
             ProductTranslation.name,
             label,
             poster,
-            func.min(Variant.price_vnd),
+            price,
             func.sum(on_shelf),
             func.array_agg(size_option.distinct()).filter(size_option != ""),
         )
@@ -286,7 +292,7 @@ def list_catalogue(
             visible_variants,
         )
         .group_by(Product.id, Bike.demo, ProductTranslation.name, label)
-        .order_by(Product.slug)
+        .order_by(*([ordering] if sort != "default" else []), Product.slug)
         .limit(limit)
         .offset(offset)
     )
@@ -353,6 +359,7 @@ def list_bikes(
     limit: Annotated[int, Query(ge=1, le=100)] = 24,
     offset: Annotated[int, Query(ge=0, le=2**31 - 1)] = 0,
     store: StoreCode | None = None,
+    sort: CatalogueSort = "default",
 ) -> list[BikeCard]:
     return list_catalogue(
         db,
@@ -366,6 +373,7 @@ def list_bikes(
         limit,
         offset,
         store,
+        sort=sort,
     )
 
 
