@@ -100,11 +100,12 @@ test("a guest books the free first-year service without typing a contact", async
   await page.goto(`/orders/${order_id}`);
   await page.getByRole("button", { name: "Đặt lịch bảo dưỡng" }).click();
   await page.getByRole("combobox", { name: "Cửa hàng", exact: true }).selectOption(String(store));
-  // The demo data opens the workshop on every day of the next four weeks.
-  await page.getByLabel("Ngày hẹn").fill(new Date(Date.now() + 3 * 86_400_000).toLocaleDateString("sv-SE", { timeZone: "Asia/Ho_Chi_Minh" }));
+  // Open in the demo data, and later than the workshop days other specs book.
+  await page.getByLabel("Ngày hẹn").fill(new Date(Date.now() + 10 * 86_400_000).toLocaleDateString("sv-SE", { timeZone: "Asia/Ho_Chi_Minh" }));
   await page.getByLabel("Giờ Việt Nam").selectOption({ index: 1 });
   await page.getByRole("button", { name: "Xác nhận giờ hẹn" }).click();
   await expect(page).toHaveURL(/\/workshop\/bookings\/[0-9a-f-]{36}$/);
+  await expect(page.getByText(/^Bảo dưỡng năm đầu miễn phí\. Nếu vắng mặt/)).toBeVisible();
   await expect(page.getByText(/Brompton C Line/)).toBeVisible();
 });
 
