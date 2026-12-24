@@ -1,9 +1,14 @@
+import os
+import subprocess
+import sys
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from itertools import count
+from pathlib import Path
 from threading import Barrier
 from uuid import UUID, uuid4
 
+import pytest
 import test_checkout
 import test_rewards
 from fastapi import HTTPException
@@ -802,3 +807,87 @@ def test_trade_in_request_photos_and_staff_quote(shop: Shop) -> None:
     with TestClient(app, base_url=origin) as stranger:
         start_guest(stranger)
         assert stranger.get(own).status_code == 401
+
+
+@pytest.mark.parametrize(
+    "found", ["repair-assessment", "trade-in", "test-ride", "first-year-service"]
+)
+def test_rollback_stops_when_the_older_release_would_misread_after_sale_data(
+    shop: Shop, found: str, tmp_path: Path
+) -> None:
+    _, _, sku, stores = shop
+    if found == "trade-in":
+        row_id = quoted_credit(sku, stores[0], 1_000_000)
+    else:
+        row_id = uuid4()
+        day = open_day(stores[0])
+        with Session(database_engine()) as db, db.begin():
+            now = database_time(db)
+            db.add(
+                Booking(
+                    id=row_id,
+                    service_code=found,
+                    service_revision=1,
+                    name=found,
+                    store_id=stores[0],
+                    day=date.fromisoformat(day),
+                    starts_at=now,
+                    ends_at=now + timedelta(minutes=30),
+                    state="confirmed",
+                    gross_minor=0,
+                    discount_minor=0,
+                    net_minor=0,
+                    policy={},
+                )
+            )
+
+    here = Path(__file__).parents[2]
+    marker = "backend/migrations/versions/f_after_sale.py"
+    assert (here / marker).exists()
+    for release in ("new", "old"):
+        saved = tmp_path / "state/releases" / release / marker
+        saved.parent.mkdir(parents=True)
+        if release == "new":
+            saved.touch()
+    active = tmp_path / "state/active"
+    active.write_text("new\nold\n")
+    (tmp_path / "settings").touch()
+    docker = tmp_path / "bin/docker"
+    docker.parent.mkdir()
+    # Stands in for Docker, but the question goes to the real database.
+    docker.write_text(
+        f"""#!{sys.executable}
+import os, sys
+from sqlalchemy import create_engine, text
+if "psql" in " ".join(sys.argv):
+    with create_engine(os.environ["DATABASE_URL"]).connect() as db:
+        # Other tests leave trade-ins and visits behind: only this test's row counts.
+        for table in ("trade_ins", "bookings"):
+            db.execute(text(
+                f"CREATE TEMP TABLE {{table}} AS SELECT * FROM public.{{table}} "
+                f"WHERE id = '{row_id}'"
+            ))
+        print("t" if db.scalar(text(sys.stdin.read())) else "f")
+"""
+    )
+    docker.chmod(0o755)
+    result = subprocess.run(
+        [here / "rollback.sh"],
+        check=False,
+        env={
+            **os.environ,
+            "PATH": f"{docker.parent}:{os.environ['PATH']}",
+            "TORI_DEPLOY_DIR": str(tmp_path / "state"),
+            "TORI_ENV_FILE": str(tmp_path / "settings"),
+        },
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    if found == "repair-assessment":
+        assert result.returncode == 0, result.stderr
+        assert active.read_text() == "old\nnew\n"
+    else:
+        assert result.returncode == 1
+        assert "cannot handle the trade-ins" in result.stderr
+        assert active.read_text() == "new\nold\n"
