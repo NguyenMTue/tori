@@ -46,6 +46,10 @@ for (const locale of locales) test(`the account list says which orders are cance
   const list = page.locator(".account-orders > li");
   await expect(list.first()).toContainText(locale === "vi" ? "Đã xác nhận · " : "Confirmed · ");
   await expect(list.last()).toContainText(locale === "vi" ? "Đã hủy · " : "Cancelled · ");
+  const card = list.getByRole("link", { name: locale === "vi" ? "Phiếu bàn giao" : "Handover Card" });
+  await expect(card).toHaveCount(1);
+  const [number, below] = [await list.first().getByRole("link").first().boundingBox(), await card.boundingBox()];
+  expect(below!.y).toBeGreaterThanOrEqual(number!.y + number!.height - 1);
 });
 
 for (const locale of locales) test(`the handover form waits until the customer has the bike in ${locale}`, async ({ page }) => {
