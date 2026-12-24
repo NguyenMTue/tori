@@ -44,6 +44,7 @@ test("books a free test ride for a bike a store has on the floor", async ({ page
   await page.getByRole("button", { name: "Confirm time" }).click();
   await expect(page).toHaveURL(/\/workshop\/bookings\/visit$/);
   await expect(page.getByText("Sirrus · L · Gloss")).toBeVisible();
+  await expect(page.getByText("Free.", { exact: true })).toBeVisible();
   expect(posted).toEqual([{ store_id: 2, starts_at: slot, service_revision: 1, variant_id: 8, contact: "0901234567" }]);
 });
 
@@ -96,9 +97,9 @@ test("asks for a trade-in quote with a photo and sees the quoted credit", async 
   await page.getByLabel("Condition").fill("Scratched");
   await page.getByLabel("Photos of the old bike").setInputFiles("e2e/sirrus.jpg");
   await page.getByRole("button", { name: "Ask for a quote" }).click();
-  await expect(page.getByText("Request sent.", { exact: false })).toBeVisible();
+  await expect(page.getByText("Request sent. The store's quote will show here.", { exact: true })).toBeVisible();
   await expect(page.getByText(/Old Trek · Quoted · ₫2,000,000/)).toBeVisible();
-  await expect(page.getByText("Bring the old bike when you come to collect the new one.", { exact: true })).toBeVisible();
+  await expect(page.getByText("If you collect the new bike at a store, bring the old bike.", { exact: true })).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("trade-in.png"), fullPage: true });
   expect(asked).toEqual([{ store_id: 1, bike: "Old Trek", condition: "Scratched", photo_ids: ["photo"] }]);
 });
@@ -120,3 +121,37 @@ test("store staff quote a trade-in credit", async ({ page, baseURL }, testInfo) 
   await expect(page.getByText("Saved.")).toBeVisible();
   expect(decided).toEqual([{ revision: 1, credit_vnd: 2_000_000, note: null }]);
 });
+
+const desk = {
+  vi: { panel: "Thu cũ đổi mới", credit: /^Old Trek 2019 · 2\.000\.000\s₫$/, store: "Cửa hàng báo giá: Tori Hà Nội", used: "Đã dùng cho đơn hàng", quoted: "Đã báo giá", collected: "Xác nhận đã nhận hàng" },
+  en: { panel: "Trade-in", credit: "Old Trek 2019 · ₫2,000,000", store: "Quoted by: Tori Hanoi", used: "Used on an order", quoted: "Quoted", collected: "Mark collected" },
+};
+for (const locale of ["vi", "en"] as const) {
+  test(`the desk order shows its trade-in and the used credit links to it (${locale})`, async ({ page, baseURL }, testInfo) => {
+    const text = desk[locale];
+    const row = { id: "t1", store_id: 1, bike: "Old Trek 2019", condition: "Scratched", status: "quoted", credit_vnd: 2_000_000, note: null, order_id: "order", order_open: true, requested_at: slot, revision: 2, photo_ids: [], usable: false, customer_email: "open@example.test" };
+    const order = { id: "order", state: "kept", payment_reviews: [], operator_store_id: 2, cash: null, shipments: [], transfers: [], returns: [], pickup: { store_id: 2, starts_at: slot, state: "booked" },
+      units: [{ id: "unit", last_event_id: 1, owned_bike: null, name: "Sirrus", sku: "SIR-M", size: "M", finish: "Gloss", disposition: "active" }], trade_in: { bike: "Old Trek 2019", amount_minor: 2_000_000, currency: "VND", store_id: 1 } };
+    await mock(page, baseURL, (path) => {
+      if (path === "/me") return { json: { role: "staff", email: "staff@example.test" } };
+      if (path === "/stores") return { json: stores };
+      if (path === "/admin/trade-ins") return { json: [row, { ...row, id: "t2", order_id: "hidden", order_open: false, customer_email: "closed@example.test" }] };
+      if (path === "/admin/orders/order") return { json: order };
+    });
+    await page.addInitScript((value) => { localStorage.setItem("tori-locale", value); }, locale);
+    await page.goto("/admin/trade-ins");
+    await page.getByRole("tab", { name: text.quoted }).click();
+    // An order outside this person's store is named but not linked.
+    await expect(page.getByRole("article").filter({ hasText: "closed@example.test" }).getByText(text.used)).toBeVisible();
+    await expect(page.getByRole("link", { name: text.used })).toHaveCount(1);
+    await page.screenshot({ path: testInfo.outputPath(`trade-in-used-${locale}.png`), fullPage: true });
+    await page.getByRole("link", { name: text.used }).click();
+    await expect(page).toHaveURL(/\/admin\/orders\/order$/);
+    const panel = page.locator("section").filter({ has: page.getByRole("heading", { name: text.panel, exact: true }) });
+    await expect(panel.getByText(text.credit)).toBeVisible();
+    await expect(panel.getByText(text.store, { exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: text.collected })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(await page.evaluate(() => innerWidth));
+    await page.screenshot({ path: testInfo.outputPath(`desk-order-${locale}.png`), fullPage: true });
+  });
+}

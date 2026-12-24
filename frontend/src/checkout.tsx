@@ -528,7 +528,7 @@ function CheckoutForm({ locale, cardReady, checkoutId }: { locale: Locale; cardR
               <NativeSelectOption value="">{text.tradeInNone}</NativeSelectOption>
               {credits.map((row) => <NativeSelectOption key={row.id} value={row.id}>{row.bike} · {formatPrice(row.credit_vnd ?? 0, locale, "VND")}</NativeSelectOption>)}
             </NativeSelect></label>{hint("tradeIn")}
-            <p>{text.tradeInOnly}</p><p>{handoverNote(locale)}</p>
+            <p>{text.tradeInOnly}</p><p>{handoverNote(locale, method === "pickup")}</p>
           </fieldset>}
           <div className="toolbar"><Button type="button" variant="outline" onClick={() => goTo(0)}>{text.back}</Button>
             <Button type="submit" disabled={problems.length > 0 || (!!cart.lines.length && method === "pickup" && (stores.length === 0 || (!!preview && !slots.length)))}>{text.review}</Button></div>

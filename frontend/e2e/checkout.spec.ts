@@ -926,6 +926,13 @@ test("a quoted trade-in credit goes with the quote and shows on the review", asy
   await page.getByRole("combobox", { name: "Cửa hàng", exact: true }).selectOption({ label: "Thành phố Hồ Chí Minh" });
   await page.getByRole("combobox", { name: "Khoản thu cũ" }).selectOption(credit.id);
   await expect(page.getByText(/^Mang xe cũ khi đến nhận xe mới\. /)).toBeVisible();
+  // A delivered order has no check of the old bike, so the note is for store pickup only.
+  const method = page.getByRole("combobox", { name: "Cách nhận hàng" });
+  await method.selectOption("delivery");
+  await expect(page.getByText("Khoản thu cũ chỉ trừ vào giá xe trên một đơn hàng, không đổi ra tiền mặt.", { exact: true })).toBeVisible();
+  await expect(page.getByText(/xe cũ khi đến|mang theo xe cũ/)).toHaveCount(0);
+  await method.selectOption("pickup");
+  await expect(page.getByText(/^Mang xe cũ khi đến nhận xe mới\. /)).toBeVisible();
   await expect(page.getByRole("button", { name: "Có mã giảm giá?" })).toBeDisabled();
   const review = page.getByRole("button", { name: "Kiểm tra đơn", exact: true });
   await review.click();

@@ -225,7 +225,7 @@ export function WorkshopBooking({ locale }: { locale: Locale }) {
     {booking && <article className="workshop-panel">
       <h2>{booking.service_code === "repair-assessment" ? text("Repair Assessment", "Kiểm tra trước khi sửa") : booking.name}</h2>
       {booking.visit && <p>{[booking.visit[`name_${locale}`] ?? booking.visit.name, booking.visit.size, booking.visit.finish].filter(Boolean).join(" · ")}</p>}
-      {booking.service_code === "test-ride" && <p>{text("Free. Bring photo ID; the store keeps the bike ready for your time.", "Miễn phí. Mang theo giấy tờ tùy thân; cửa hàng chuẩn bị sẵn xe đúng giờ hẹn.")}</p>}
+      {booking.service_code === "test-ride" && <p>{text("Free.", "Miễn phí.")}</p>}
       {booking.service_code === "first-year-service" && <p>{text("Free first-year service. A missed visit uses it unless the store corrects it.", "Bảo dưỡng năm đầu miễn phí. Nếu vắng mặt, lượt này được tính là đã dùng trừ khi cửa hàng điều chỉnh.")}</p>}
       <p>{booking[`store_name_${locale}`]}</p>
       <p>{when(locale, booking.starts_at, "medium")}–{when(locale, booking.ends_at)} · {text("Vietnam time", "Giờ Việt Nam")}</p>

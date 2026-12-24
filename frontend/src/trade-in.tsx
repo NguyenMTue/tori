@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Link } from "react-router";
 import { formatPrice, ShopApiError, shopRequest } from "./api";
 import type { Locale } from "./api";
 import { Button } from "./components/ui/button";
@@ -11,7 +12,7 @@ import { useStores } from "./use-stores";
 import { ViewTabs } from "./view-tabs";
 
 export type TradeIn = { id: string; store_id: number; bike: string; condition: string; status: "requested" | "quoted" | "declined"; credit_vnd: number | null; note: string | null;
-  order_id: string | null; requested_at: string; revision: number; photo_ids: string[]; usable: boolean; customer_email?: string };
+  order_id: string | null; requested_at: string; revision: number; photo_ids: string[]; usable: boolean; customer_email?: string; order_open?: boolean };
 
 const states: Record<TradeIn["status"], [string, string]> = { requested: ["Waiting for a quote", "Đang chờ báo giá"], quoted: ["Quoted", "Đã báo giá"], declined: ["Declined", "Đã từ chối"] };
 const failures: Record<string, [string, string]> = {
@@ -32,11 +33,16 @@ const failure = (cause: unknown, locale: Locale) => {
   if (cause instanceof ShopApiError && cause.status === 429) return text("You have uploaded too many photos. Try again in a minute.", "Bạn đã tải lên quá nhiều ảnh. Hãy thử lại sau một phút.");
   return text("Could not complete this request. Nothing was changed; try again.", "Không thể hoàn tất yêu cầu. Chưa có gì thay đổi, hãy thử lại.");
 };
-// Staff check the old bike when the customer collects the new one.
-const collectNote = (locale: Locale) => language(locale)("Bring the old bike when you come to collect the new one.", "Mang xe cũ khi đến nhận xe mới.");
-export const handoverNote = (locale: Locale) => `${collectNote(locale)} ${language(locale)(
-  "The store checks it matches the photos. The credit is for bikes on one order, never cash.",
-  "Cửa hàng kiểm tra xe khớp với ảnh. Khoản thu cũ chỉ trừ vào giá xe trên một đơn hàng, không đổi ra tiền mặt.")}`;
+// Staff check the old bike when the customer collects the new one; a delivered order has no such check.
+const collectNote = (locale: Locale, pickup?: boolean) => pickup
+  ? language(locale)("Bring the old bike when you come to collect the new one.", "Mang xe cũ khi đến nhận xe mới.")
+  : language(locale)("If you collect the new bike at a store, bring the old bike.", "Nếu nhận xe mới tại cửa hàng, hãy mang theo xe cũ.");
+/** Leave `pickup` out while the customer has not chosen between pickup and delivery. */
+export const handoverNote = (locale: Locale, pickup?: boolean) => {
+  const text = language(locale);
+  const check = pickup === false ? "" : `${collectNote(locale, pickup)} ${text("The store checks it matches the photos.", "Cửa hàng kiểm tra xe khớp với ảnh.")} `;
+  return check + text("The credit is for bikes on one order, never cash.", "Khoản thu cũ chỉ trừ vào giá xe trên một đơn hàng, không đổi ra tiền mặt.");
+};
 
 async function upload(file: File) {
   const response = await fetch("/api/trade-in-photos", { method: "POST", credentials: "same-origin", body: file, headers: { "Content-Type": "application/octet-stream" } });
@@ -46,8 +52,9 @@ async function upload(file: File) {
 
 function Details({ row, locale, photo }: { row: TradeIn; locale: Locale; photo: (id: string) => string }) {
   const text = language(locale);
+  const used = text("Used on an order", "Đã dùng cho đơn hàng");
   return <>
-    <p><strong>{row.bike}</strong> · {text(...states[row.status])}{row.credit_vnd !== null && <> · {formatPrice(row.credit_vnd, locale, "VND")}</>}{row.order_id && ` · ${text("Used on an order", "Đã dùng cho đơn hàng")}`}</p>
+    <p><strong>{row.bike}</strong> · {text(...states[row.status])}{row.credit_vnd !== null && <> · {formatPrice(row.credit_vnd, locale, "VND")}</>}{row.order_id && <> · {row.order_open ? <Link to={`/admin/orders/${row.order_id}`}>{used}</Link> : used}</>}</p>
     {row.status === "quoted" && !row.order_id && <p>{collectNote(locale)}</p>}
     <p>{row.condition}</p>
     {row.note && <p>{text("Store note", "Ghi chú của cửa hàng")}: {row.note}</p>}
@@ -84,7 +91,7 @@ export function TradeIns({ locale }: { locale: Locale }) {
         await shopRequest("/trade-ins", "POST", { store_id: Number(form.get("store")), bike: form.get("bike"), condition: form.get("condition"), photo_ids: photos.map((file) => uploads.current.get(file)) }, { "Idempotency-Key": key.current });
         key.current = crypto.randomUUID();
         target.reset(); setPhotos([]);
-        setNotice(text("Request sent. The store will quote within a few days.", "Đã gửi yêu cầu. Cửa hàng sẽ báo giá trong vài ngày."));
+        setNotice(text("Request sent. The store's quote will show here.", "Đã gửi yêu cầu. Báo giá của cửa hàng sẽ hiện ở đây."));
         await load();
       } catch (cause) { setNotice(failure(cause, locale)); } finally { setBusy(false); }
     }}>
