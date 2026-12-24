@@ -1,4 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
+import { randomUUID } from "node:crypto";
+import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 
 const slot = "2099-06-01T08:00:00+07:00";
 const stores = [{ id: 1, code: "hanoi", name_vi: "Tori Hà Nội", name_en: "Tori Hanoi" }, { id: 2, code: "hcmc", name_vi: "Tori TP. HCM", name_en: "Tori HCMC" }];
@@ -73,6 +74,38 @@ test("books the free first-year service from the order page", async ({ page, bas
   await expect(page).toHaveURL(/\/workshop\/bookings\/visit$/);
   await expect(page.getByText(/A missed visit uses it/)).toBeVisible();
   expect(posted).toEqual([{ store_id: 2, starts_at: slot, service_revision: 1, unit_id: "unit" }]);
+});
+
+// The real API, not a mock: only it knows whether a guest's request without a contact is enough.
+test("a guest books the free first-year service without typing a contact", async ({ page, browser, baseURL }) => {
+  const headers = { Origin: baseURL! };
+  const sent = async (request: APIRequestContext, method: "PUT" | "POST", path: string, data?: object) => {
+    const response = await request.fetch(`/api${path}`, { method, headers: { ...headers, "Idempotency-Key": randomUUID() }, data });
+    expect(response.ok(), `${path} ${await response.text()}`).toBe(true);
+    return response.json();
+  };
+  const store = (await (await page.request.get("/api/stores")).json() as { id: number; code: string }[]).find((item) => item.code === "hcmc")!.id;
+  // A bike needs a day of preparation: the last pickup time is always late enough.
+  const slots = await (await page.request.get(`/api/pickup-slots?store_id=${store}`)).json() as { id: number }[];
+  const empty = await (await page.request.get("/api/cart")).json();
+  const { checkout_id, revision } = await sent(page.request, "PUT", "/cart/lines/TORI-BROMPTON-C-LINE-4-SPEED-1", { checkout_id: empty.checkout_id, revision: empty.revision, quantity: 1 });
+  const { quote_id } = await sent(page.request, "POST", "/quotes", { checkout_id, revision, locale: "vi", pickup_store_id: store, pickup_slot_id: slots.at(-1)!.id });
+  const { order_id } = await sent(page.request, "POST", "/orders", { checkout_id, revision, quote_id, name: "Guest Rider", email: "guest-rider@example.test", phone: "0900000000" });
+  await sent(page.request, "POST", `/e2e/orders/${order_id}/capture`);
+  const staff = await browser.newContext({ baseURL });
+  await sent(staff.request, "POST", "/auth/login", { email: "aftercare-staff@example.test", password: "aftercare-fixture" });
+  await sent(staff.request, "POST", `/admin/orders/${order_id}/collect`);
+  await staff.close();
+
+  await page.goto(`/orders/${order_id}`);
+  await page.getByRole("button", { name: "Đặt lịch bảo dưỡng" }).click();
+  await page.getByRole("combobox", { name: "Cửa hàng", exact: true }).selectOption(String(store));
+  // The demo data opens the workshop on every day of the next four weeks.
+  await page.getByLabel("Ngày hẹn").fill(new Date(Date.now() + 3 * 86_400_000).toLocaleDateString("sv-SE", { timeZone: "Asia/Ho_Chi_Minh" }));
+  await page.getByLabel("Giờ Việt Nam").selectOption({ index: 1 });
+  await page.getByRole("button", { name: "Xác nhận giờ hẹn" }).click();
+  await expect(page).toHaveURL(/\/workshop\/bookings\/[0-9a-f-]{36}$/);
+  await expect(page.getByText(/Brompton C Line/)).toBeVisible();
 });
 
 test("asks for a trade-in quote with a photo and sees the quoted credit", async ({ page, baseURL }, testInfo) => {
