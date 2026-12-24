@@ -1,4 +1,4 @@
-import { StrictMode, useCallback, useEffect, useLayoutEffect, useState } from "react";
+import { startTransition, StrictMode, useCallback, useEffect, useLayoutEffect, useOptimistic, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Link, NavLink, Route, Routes, useLocation, useMatch, useNavigationType, useParams, useSearchParams } from "react-router";
@@ -134,7 +134,13 @@ function BikePage({ locale, currency }: Display) {
   const copy = messages[locale];
   const vi = locale === "vi";
   const result = useResource(useCallback((signal) => getBike(slug, locale, signal), [slug, locale]));
-  const [sku, setSku] = useState("");
+  const [address, setAddress] = useSearchParams();
+  const [sku, showSku] = useOptimistic(address.get("sku") ?? "");
+  // In the address like the filters of the list, so a reload, a link and the back button keep the colour and size.
+  const choose = (next: string) => startTransition(() => {
+    showSku(next);
+    setAddress({ sku: next }, { replace: true });
+  });
   if (result.status === "loading") return <ProductShape locale={locale} />;
   if (result.status === "error") return <p role="alert">{copy.error}</p>;
   const bike = result.data;
@@ -144,7 +150,7 @@ function BikePage({ locale, currency }: Display) {
     <article className="product">
       <PartViewer path={variant ? `/products/${encodeURIComponent(bike.slug)}/parts?sku=${encodeURIComponent(variant.sku)}` : null} media={media} name={bike.name} locale={locale} transitionName={transitionName(slug)}
         stage={(viewer) => <>
-          <ProductStage product={bike} variant={variant} choose={setSku} shown={shown} locale={locale} currency={currency} photos={viewer}
+          <ProductStage product={bike} variant={variant} choose={choose} shown={shown} locale={locale} currency={currency} photos={viewer}
             back={<Link className="back-link" to={`/bikes?category=${encodeURIComponent(bike.category)}`}>← {bike.category_name ?? bike.category}{bike.demo && ` · ${copy.demo}`}</Link>}
             extra={<Link className="link" to={`/compare?bike=${encodeURIComponent(bike.slug)}`}>{vi ? "So với xe khác" : "Compare with another"}</Link>} />
           <ProductFacts product={bike} locale={locale} />
@@ -259,8 +265,11 @@ function App() {
   const navigation = useNavigationType();
 
   // A link opens the next page at its top; Back and Forward keep the browser's own position.
+  const page = useRef("");
   useLayoutEffect(() => {
-    if (navigation !== "POP") window.scrollTo({ top: 0, behavior: "instant" });
+    // A colour or filter only replaces the address of the same page.
+    if (navigation !== "POP" && !(navigation === "REPLACE" && page.current === pathname)) window.scrollTo({ top: 0, behavior: "instant" });
+    page.current = pathname;
   }, [pathname, navigation]);
 
   useEffect(() => {

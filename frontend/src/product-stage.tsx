@@ -217,7 +217,7 @@ export function ProductStage({ product, variant, choose, gear = false, shown, ba
             : sizes.values.length > 1 || isRealSize(sizes.values[0]) ? `${choiceName("size", sizes.values, locale)} ${sizeName(size ?? sizes.values[0], locale)}.`
             : vi ? "Một cỡ." : "One size.")}
           {!!missing.length && !moved && ` ${vi ? `Màu ${finish} không có cỡ` : `${finish} is not made in`} ${missing.map((value) => sizeName(value, locale)).join(", ")}.`}
-          {!gear && sizes && sizes.values.length > 1 && <>{" "}<Link to="/fit">{vi ? "Tìm cỡ" : "Find my size"}</Link></>}
+          {fitCharts[product.slug] && sizes && sizes.values.length > 1 && <>{" "}<Link to={`/fit?${new URLSearchParams({ model: fitCharts[product.slug], ...(variant ? { sku: variant.sku } : {}) })}`}>{vi ? "Tìm cỡ" : "Find my size"}</Link></>}
         </p>
         {variant ? <>
           <div className="deal-row">
