@@ -262,7 +262,13 @@ def test_order_search_and_filters_stay_inside_store_rights(
             assert answer.status_code == 200, answer.text
             rows = {UUID(row["id"]): row for row in answer.json()}
             for row in rows.values():
-                assert set(row) == {"id", "state", "payment_reviews", "customer_name"}
+                assert set(row) == {
+                    "id",
+                    "state",
+                    "cancelled",
+                    "payment_reviews",
+                    "customer_name",
+                }
             for order_id, name in ((here, "Nguyễn Văn"), (there, "Trần Thị")):
                 if order_id in rows:
                     assert rows[order_id]["customer_name"] == f"{name} {mark}"
