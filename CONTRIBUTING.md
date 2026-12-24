@@ -41,6 +41,14 @@ Chạy `git fetch origin` trước, vì các lệnh frontend so với `origin/ma
 - **Unit test:** đổi `package.json` hoặc cấu hình Vite/Vitest thì chạy lại tất cả.
 - **Test trình duyệt:** chỉ đổi code ứng dụng thì không chọn được spec nào; hãy ghi tên spec, ví dụ `pnpm exec playwright test e2e/cart.spec.ts`. Lệnh này phục vụ thư mục `dist/` có sẵn nên cần `pnpm build` mới, và nếu không có `TORI_E2E_DATABASE_URL` thì nó mở một container Postgres trong Docker. Máy yếu thì để CI chạy.
 
+## Ảnh chụp so sánh giao diện
+
+`frontend/e2e/visual.spec.ts` chỉ chạy trên CI, ảnh gốc nằm ở `frontend/e2e/visual.spec.ts-snapshots/`. Khi cố ý đổi giao diện các trang đó:
+
+1. `gh workflow run ci.yml --ref <nhánh> -f update_snapshots=true`
+2. `gh run download <id> -p 'snapshots-*' -D <thư mục tạm>`
+3. Chép các tệp PNG vào thư mục ảnh gốc, xem từng ảnh rồi commit.
+
 ## Cài lần đầu
 
 Cần có Git, Node.js 24 trở lên, [uv](https://docs.astral.sh/uv/getting-started/installation/) và Docker Desktop (đang mở). Không cần cài Python, uv tự tải.

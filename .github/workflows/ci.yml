@@ -25,6 +25,10 @@ on:
         description: Run every e2e test this many times to measure flakiness (empty = once)
         type: string
         default: ""
+      update_snapshots:
+        description: Redraw the screenshot baselines and upload them as snapshots-* artifacts; ci-ok stays red
+        type: boolean
+        default: false
 
 # A new commit cancels the older run of its pull request.
 concurrency:
@@ -176,14 +180,22 @@ jobs:
           name: web-dist
           path: frontend/dist
       - run: npm exec --yes --package=pnpm@12.30.1 -- pnpm exec playwright install --with-deps chromium --only-shell
-      - run: npm exec --yes --package=pnpm@12.30.1 -- pnpm exec playwright test ${SHARD:+"--shard=$SHARD"} ${GREP:+"--grep=$GREP"} ${REPEAT:+"--repeat-each=$REPEAT"}
+      - run: npm exec --yes --package=pnpm@12.30.1 -- pnpm exec playwright test ${SHARD:+"--shard=$SHARD"} ${GREP:+"--grep=$GREP"} ${REPEAT:+"--repeat-each=$REPEAT"} ${UPDATE:+--update-snapshots}
         env:
+          UPDATE: ${{ inputs.update_snapshots && '1' || '' }}
           GREP: ${{ inputs.grep }}
           REPEAT: ${{ inputs.repeat_each }}
           SHARD: ${{ matrix.shard }}
           TORI_E2E_GROUP: ${{ matrix.group }}
           # Both groups shard from 1, so name each blob by its part to keep the merged report whole.
           PLAYWRIGHT_BLOB_OUTPUT_NAME: report-${{ matrix.part }}.zip
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ always() && inputs.update_snapshots }}
+        with:
+          name: snapshots-${{ matrix.part }}
+          path: frontend/e2e/*-snapshots/
+          overwrite: true
+          retention-days: 3
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: ${{ always() }}
         with:
@@ -239,7 +251,7 @@ jobs:
     permissions: {}
     steps:
       - name: Fail unless every job passed
-        if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped') || inputs.grep != '' }}
+        if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped') || inputs.grep != '' || inputs.update_snapshots }}
         run: exit 1
 
   # Not in ci-ok: a new API problem shows here without blocking the merge.
