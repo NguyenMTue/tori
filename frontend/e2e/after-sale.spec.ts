@@ -98,6 +98,7 @@ test("asks for a trade-in quote with a photo and sees the quoted credit", async 
   await page.getByRole("button", { name: "Ask for a quote" }).click();
   await expect(page.getByText("Request sent.", { exact: false })).toBeVisible();
   await expect(page.getByText(/Old Trek · Quoted · ₫2,000,000/)).toBeVisible();
+  await expect(page.getByText("Bring the old bike when you come to collect the new one.", { exact: true })).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("trade-in.png"), fullPage: true });
   expect(asked).toEqual([{ store_id: 1, bike: "Old Trek", condition: "Scratched", photo_ids: ["photo"] }]);
 });
@@ -117,5 +118,5 @@ test("store staff quote a trade-in credit", async ({ page, baseURL }, testInfo) 
   await page.screenshot({ path: testInfo.outputPath("trade-in-desk.png") });
   await page.getByRole("button", { name: "Send quote" }).click();
   await expect(page.getByText("Saved.")).toBeVisible();
-  expect(decided).toEqual([{ revision: 1, credit_vnd: 2_000_000, note: expect.stringContaining("Bring the old bike") }]);
+  expect(decided).toEqual([{ revision: 1, credit_vnd: 2_000_000, note: null }]);
 });

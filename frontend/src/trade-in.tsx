@@ -33,9 +33,10 @@ const failure = (cause: unknown, locale: Locale) => {
   return text("Could not complete this request. Nothing was changed; try again.", "Không thể hoàn tất yêu cầu. Chưa có gì thay đổi, hãy thử lại.");
 };
 // Staff check the old bike when the customer collects the new one.
-export const handoverNote = (locale: Locale) => language(locale)(
-  "Bring the old bike when you collect the new one; the store checks it matches the photos. The credit is for bikes on one order, never cash.",
-  "Mang xe cũ đến khi nhận xe mới; cửa hàng kiểm tra xe khớp với ảnh. Khoản thu cũ chỉ trừ vào giá xe trên một đơn hàng, không đổi ra tiền mặt.");
+const collectNote = (locale: Locale) => language(locale)("Bring the old bike when you come to collect the new one.", "Mang xe cũ khi đến nhận xe mới.");
+export const handoverNote = (locale: Locale) => `${collectNote(locale)} ${language(locale)(
+  "The store checks it matches the photos. The credit is for bikes on one order, never cash.",
+  "Cửa hàng kiểm tra xe khớp với ảnh. Khoản thu cũ chỉ trừ vào giá xe trên một đơn hàng, không đổi ra tiền mặt.")}`;
 
 async function upload(file: File) {
   const response = await fetch("/api/trade-in-photos", { method: "POST", credentials: "same-origin", body: file, headers: { "Content-Type": "application/octet-stream" } });
@@ -47,6 +48,7 @@ function Details({ row, locale, photo }: { row: TradeIn; locale: Locale; photo: 
   const text = language(locale);
   return <>
     <p><strong>{row.bike}</strong> · {text(...states[row.status])}{row.credit_vnd !== null && <> · {formatPrice(row.credit_vnd, locale, "VND")}</>}{row.order_id && ` · ${text("Used on an order", "Đã dùng cho đơn hàng")}`}</p>
+    {row.status === "quoted" && !row.order_id && <p>{collectNote(locale)}</p>}
     <p>{row.condition}</p>
     {row.note && <p>{text("Store note", "Ghi chú của cửa hàng")}: {row.note}</p>}
     <span className="flex flex-wrap gap-2">{row.photo_ids.map((id, index) => <a key={id} href={photo(id)} target="_blank" rel="noreferrer">
@@ -134,7 +136,7 @@ export function TradeInDesk({ locale }: { locale: Locale }) {
           } catch (cause) { setNotice(failure(cause, locale)); } finally { setBusy(false); await load(); }
         }}>
           <label>{text("Credit (VND)", "Số tiền thu cũ (VND)")}<Input name="credit" type="number" min={1} max={99_999_999} defaultValue={row.credit_vnd ?? ""} /></label>
-          <label>{text("Note to the customer (required to decline)", "Ghi chú cho khách (bắt buộc khi từ chối)")}<Input name="note" maxLength={1000} defaultValue={row.note ?? handoverNote(locale)} /></label>
+          <label>{text("Note to the customer (required to decline)", "Ghi chú cho khách (bắt buộc khi từ chối)")}<Input name="note" maxLength={1000} defaultValue={row.note ?? ""} /></label>
           <div className="staff-actions">
             <Button type="submit" value="quote" disabled={busy}>{row.status === "quoted" ? text("Change quote", "Sửa báo giá") : text("Send quote", "Gửi báo giá")}</Button>
             <Button type="submit" value="decline" variant="outline" disabled={busy}>{text("Decline", "Từ chối")}</Button>

@@ -917,6 +917,7 @@ test("a quoted trade-in credit goes with the quote and shows on the review", asy
   await enterContact(page);
   await page.getByRole("combobox", { name: "Cửa hàng", exact: true }).selectOption({ label: "Thành phố Hồ Chí Minh" });
   await page.getByRole("combobox", { name: "Khoản thu cũ" }).selectOption(credit.id);
+  await expect(page.getByText(/^Mang xe cũ khi đến nhận xe mới\. /)).toBeVisible();
   await expect(page.getByRole("button", { name: "Có mã giảm giá?" })).toBeDisabled();
   const review = page.getByRole("button", { name: "Kiểm tra đơn", exact: true });
   await review.click();
