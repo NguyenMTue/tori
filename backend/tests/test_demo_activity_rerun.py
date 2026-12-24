@@ -1,4 +1,5 @@
 from datetime import timedelta
+from uuid import UUID
 
 import demo_helpers
 import pytest
@@ -10,6 +11,7 @@ from sqlalchemy.orm import Session
 from tori.db import database_engine
 from tori.demo_activity import (
     Activity,
+    Plan,
     backdated,
     open_outcomes,
     plan_orders,
@@ -102,4 +104,66 @@ def test_demo_activity_rerun_counts_a_voided_waiting_pickup_as_done(
     assert status == 0, output
     assert "did not reach their planned state" not in output
     assert "Finished" not in output
+    assert activity_counts() == before
+
+
+def test_demo_activity_rerun_leaves_half_done_orders_the_server_voided(
+    empty_database: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TORI_CASH_ENABLED", "0")
+    status, output = run("alembic", "upgrade", "head")
+    assert status == 0, output
+    status, output = run("tori.demo")
+    assert status == 0, output
+    engine = database_engine()
+    plans, _ = plan_orders(engine, Activity(engine, app).stores)
+    # A finished plan, one that would stay open, and a pickup.
+    keys = {
+        next(plan.key for plan in plans if plan.outcome == outcome)
+        for outcome in ("cancel", "shipped", "collect")
+    }
+    act, backdate = Activity.act, Activity.backdate
+
+    def crash_act(
+        self: Activity, plan: Plan, buyer: TestClient, order_id: UUID, amount: int
+    ) -> None:
+        # As if the run stopped right after placing these orders.
+        if plan.key not in keys:
+            act(self, plan, buyer, order_id, amount)
+
+    def crash_backdate(
+        self: Activity, order_id: UUID, key: str, email: str, delta: timedelta
+    ) -> bool:
+        return key in keys or backdate(self, order_id, key, email, delta)
+
+    monkeypatch.setattr(Activity, "act", crash_act)
+    monkeypatch.setattr(Activity, "backdate", crash_backdate)
+    seed_activity(engine)
+    monkeypatch.setattr(Activity, "act", act)
+    monkeypatch.setattr(Activity, "backdate", backdate)
+    # Their deadlines pass before the rerun, so the server voids them.
+    with Session(engine) as db, db.begin():
+        half_done = db.scalars(
+            update(Order)
+            .where(Order.request_key.in_(keys))
+            .values(deadline=database_time(db) - timedelta(minutes=1))
+            .returning(Order.id)
+        ).all()
+        assert len(half_done) == 3
+    expire_cash_orders(engine)
+
+    status, output = run("tori.demo", "--activity")
+    assert status == 0, output
+    assert "did not reach their planned state" not in output
+    assert "Finished" not in output
+    assert "The server voided 3 half-done orders" in output
+    with Session(engine) as db:
+        for order_id in half_done:
+            assert db.get_one(Payment, order_id).state == "void"
+            assert db.get(OrderAction, (order_id, backdated)) is not None
+    before = activity_counts()
+
+    status, output = run("tori.demo", "--activity")
+    assert status == 0, output
+    assert "voided" not in output
     assert activity_counts() == before

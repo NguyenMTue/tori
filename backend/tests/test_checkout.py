@@ -177,6 +177,8 @@ def checkout_data(
             Inventory(store_id=store, variant_id=variant.id, on_hand=1)
             for store in stores
         )
+        # Most tests mail buyer@example.test: earlier tests must not use up its cap.
+        db.execute(delete(LoginLimit).where(LoginLimit.client.like("order_mail:%")))
         db.commit()
     with TestClient(app, base_url=origin, client=(sku, 5000)) as client:
         yield client, sku, stores
@@ -3205,9 +3207,9 @@ def test_guest_recovery_and_explicit_claim(
             db.flush()
             fault_id = fault.id
         with (
+            ThreadPoolExecutor(max_workers=1) as pool,
             Session(engine) as db,
             Session(engine) as watch,
-            ThreadPoolExecutor(max_workers=1) as pool,
         ):
             account = db.scalars(select(User.id).where(User.email == email)).one()
             lock_photo_limit(db, account)
