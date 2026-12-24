@@ -61,7 +61,7 @@ class Mailbox(BaseModel):
             dns_domain = ascii_domain(domain)
         except UnicodeError:
             raise ValueError("Enter a valid email address") from None
-        # The mapping can leave a "." last, as U+2024 does.
+        # An ignored character after a final ".", such as U+034F, hides it above.
         if dns_domain.endswith("."):
             raise ValueError("Enter a valid email address")
         return email

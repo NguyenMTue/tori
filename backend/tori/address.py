@@ -1,4 +1,8 @@
-"""The one spelling of an email address, shared by checks, lookups and keys."""
+"""How an email address is spelled in checks, lookups and keys.
+
+The Unicode and punycode forms of one domain share a mail cap (`ascii_domain`) but
+stay two accounts (`normalize_email`).
+"""
 
 import idna
 
@@ -6,11 +10,16 @@ import idna
 ideographic_stops = "\u3002\uff0e\uff61"
 
 
-def normalize_email(email: str) -> str:
-    """One spelling of an address: trimmed, lower case, "." between domain labels."""
-    local, separator, domain = email.strip().lower().partition("@")
+def with_dots(email: str) -> str:
+    """The address as typed, but trimmed and with "." between domain labels."""
+    local, separator, domain = email.strip().partition("@")
     stops = str.maketrans(ideographic_stops, "...")
     return local + separator + domain.translate(stops)
+
+
+def normalize_email(email: str) -> str:
+    """The account key: `with_dots` in lower case. Punycode is not decoded."""
+    return with_dots(email.lower())
 
 
 def ascii_domain(domain: str) -> str:
