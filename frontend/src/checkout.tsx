@@ -15,6 +15,7 @@ import { cardConfirmation as confirmation } from "./card-confirmation";
 import { PlacePicker } from "./place-picker";
 import { StepList } from "./step-list";
 import type { Province } from "./place-picker";
+import { day } from "./warranty";
 // In this file on purpose: a chunk of its own can be gone after a release, when only the page itself offers a reload.
 import places from "./provinces.json";
 
@@ -530,7 +531,7 @@ function CheckoutForm({ locale, cardReady, checkoutId }: { locale: Locale; cardR
         <p>{contact.name} · {contact.email} · {contact.phone}</p>
         {cart.lines.length > 0 && <p>{method === "pickup" ? `${text.pickup} · ${storeName(Number(store))}${slot ? ` · ${timestamp(slots.find((item) => item.id === Number(slot))!.starts_at, locale)}` : ""}` : `${text.delivery} · ${fullAddress}`}</p>}
         {quote.transfer_days && <p>{text.transfer(...quote.transfer_days)}</p>}
-        {quote.delivery_routes.map((route) => <p key={route.store_id}>{text.promised} · {storeName(route.store_id)} · <time dateTime={route.promised_on}>{route.promised_on}</time></p>)}
+        {quote.delivery_routes.map((route) => <p key={route.store_id}>{text.promised} · {storeName(route.store_id)} · <time dateTime={route.promised_on}>{day(route.promised_on, locale)}</time></p>)}
         <ul className="cart-lines">{quote.allocations.map((line) => {
           const item = cart.lines.find((candidate) => candidate.sku === line.sku);
           return <li key={`${line.sku}:${line.store_id}`}>{(locale === "vi" ? item?.name_vi : item?.name_en) ?? line.sku} · {line.quantity} × {money(line.unit_minor)}</li>;
