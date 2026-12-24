@@ -52,6 +52,7 @@ const Privacy = lazyPage(async () => (await import("./privacy")).Privacy);
 const Support = lazyPage(async () => (await import("./support")).Support);
 const Workshop = lazyPage(async () => (await import("./workshop")).Workshop);
 const WorkshopBooking = lazyPage(async () => (await import("./workshop")).WorkshopBooking);
+const TestRide = lazyPage(async () => (await import("./workshop")).TestRide);
 const CheckoutPage = lazyPage(async () => (await import("./checkout")).CheckoutPage);
 const CustomerOrder = lazyPage(async () => (await import("./customer-order")).CustomerOrder);
 const JournalList = lazyPage(async () => (await import("./journal-list")).JournalList);
@@ -155,7 +156,7 @@ function BikePage({ locale, currency }: Display) {
         stage={(viewer) => <>
           <ProductStage product={bike} variant={variant} choose={choose} shown={shown} locale={locale} currency={currency} photos={viewer}
             back={<Link className="back-link" to={`/bikes?category=${encodeURIComponent(bike.category)}`}>← {bike.category_name ?? bike.category}{bike.demo && ` · ${copy.demo}`}</Link>}
-            extra={<Link className="link" to={`/compare?bike=${encodeURIComponent(bike.slug)}`}>{vi ? "So với xe khác" : "Compare with another"}</Link>} />
+            extra={<div className="product-links"><Link className="link" to={`/compare?bike=${encodeURIComponent(bike.slug)}`}>{vi ? "So với xe khác" : "Compare with another"}</Link><Link className="link" to={`/test-ride?product=${encodeURIComponent(bike.slug)}`}>{vi ? "Đặt lịch thử xe" : "Book a test ride"}</Link></div>} />
           <ProductFacts product={bike} locale={locale} />
           <ProductWarranty slug={bike.slug} locale={locale} />
         </>} />
@@ -321,6 +322,7 @@ function App() {
           <Route path="/assistant" element={<Assistant key={locale} locale={locale} />} />
           <Route path="/support" element={<Support locale={locale} />} />
           <Route path="/workshop" element={<Workshop locale={locale} />} />
+          <Route path="/test-ride" element={<TestRide locale={locale} />} />
           <Route path="/workshop/bookings/:id" element={<WorkshopBooking locale={locale} />} />
           {gearEntries.map(([path, name]) => <Route key={path} path={path} element={<GearCatalogue key={path} section={path} title={name[locale]} locale={locale} currency={currency} />} />)}
           <Route path="/gear/:slug" element={<GearPage locale={locale} currency={currency} />} />
