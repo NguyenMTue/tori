@@ -70,6 +70,8 @@ const wrongContact = (contact: Draft["contact"]) => contactFields.filter((field)
 
 const messages = {
   vi: {
+    aboveMaximum: "Tổng thanh toán vượt quá mức tối đa của một lần thanh toán bằng thẻ", belowMinimum: "Tổng thanh toán thấp hơn mức tối thiểu của một lần thanh toán bằng thẻ", tooManyLines: "Số dòng sản phẩm, dịch vụ và phí trong đơn vượt quá mức tối đa của một lần thanh toán bằng thẻ",
+    workshopGoods: "Sản phẩm lắp tại xưởng phải có sẵn và nhận tại đúng cửa hàng đã đặt lịch. Hãy chọn cửa hàng đó hoặc xóa lịch xưởng khỏi giỏ hàng.", serviceGone: "Dịch vụ xưởng trong giỏ hàng không còn nhận đặt lịch. Hãy xóa dịch vụ đó khỏi giỏ hàng rồi thử lại.",
     linkedBikeUnavailable: "Xe đạp liên kết không còn khả dụng. Hãy xóa phụ tùng liên kết đó khỏi giỏ hàng rồi thử lại.",
     fullStreetAddress: "Số nhà, tên đường và phường, xã hoặc đặc khu",
     rewards: "Điểm thưởng", rewardPoints: "Điểm muốn dùng", rewardBalance: "Điểm đang có", rewardMost: "Đơn này dùng được tối đa", rewardFew: "Chưa đủ điểm hoặc tiền hàng để dùng điểm cho đơn này.", rewardOrCode: "Chỉ dùng được điểm hoặc mã giảm giá. Hãy để trống một trong hai.", rewardDiscount: "Giảm từ điểm thưởng", rewardEarn: "Điểm sẽ tích khi hoàn tất đơn", rewardError: "Không thể dùng số điểm này. Hãy xem số dư và điều kiện dùng điểm rồi thử lại.",
@@ -85,6 +87,8 @@ const messages = {
     discount: "Giảm giá", fee: "Phí giao hàng", total: "Tổng thanh toán", expiry: "Báo giá có hiệu lực đến", reserved: "Hàng và lịch được giữ trong 30 phút khi bắt đầu thanh toán. Nếu xác nhận đến muộn, đơn chỉ được giữ khi vẫn còn hàng và chỗ; nếu không, khoản thanh toán được hoàn lại toàn bộ.", pay: "Tiếp tục thanh toán bằng thẻ", free: "Đặt đơn không cần thanh toán", errors: "Hãy kiểm tra lại các thông tin đã nhập.", consent: "Tôi đã đọc và đồng ý với điều kiện trả hàng đối với phụ kiện đã lắp.", noShow: "Phí vắng hẹn", promised: "Dự kiến giao", workshopOnly: "Đơn này chỉ gồm dịch vụ xưởng.", kept: "Đơn hàng đã được xác nhận", pending: "Đơn hàng đang chờ xác nhận", reference: "Mã đơn hàng", unresolved: "Chưa xác nhận đã thanh toán. Không thanh toán lại cho cùng đơn hàng.",
   },
   en: {
+    aboveMaximum: "The total is above the most that one card payment allows", belowMinimum: "The total is below the least that one card payment allows", tooManyLines: "The order has more lines of items, services and fees than one card payment allows",
+    workshopGoods: "Items fitted in the workshop must be in stock at, and collected from, the store you booked. Choose that store, or remove the workshop booking from your cart.", serviceGone: "The workshop service in your cart can no longer be booked. Remove it from your cart and try again.",
     linkedBikeUnavailable: "The linked bike is no longer available. Remove the linked part from your cart and try again.",
     fullStreetAddress: "House number, street, and ward, commune or special zone",
     rewards: "Reward points", rewardPoints: "Points to use", rewardBalance: "Available points", rewardMost: "Most you can use on this order", rewardFew: "You do not have enough points, or enough goods in the cart, to use points on this order.", rewardOrCode: "Use either points or discount codes. Leave one of them empty.", rewardDiscount: "Points discount", rewardEarn: "Points you earn when the order is finished", rewardError: "These points cannot be used. Check your balance and the terms, then try again.",
@@ -101,7 +105,9 @@ const messages = {
   },
 };
 
-type ErrorCode = "error" | "changed" | "unavailable" | "linkedBikeUnavailable" | "rate" | "deliveryError" | "discountError" | "rewardError" | "cardUnavailable" | "errors";
+// The card processor's bounds: the server refuses the order and names the limit.
+const chargeErrors = { charge_above_maximum: "aboveMaximum", charge_below_minimum: "belowMinimum", charge_too_many_lines: "tooManyLines" } as const;
+type ErrorCode = "error" | "changed" | "unavailable" | "linkedBikeUnavailable" | "rate" | "deliveryError" | "discountError" | "rewardError" | "cardUnavailable" | "errors" | "workshopGoods" | "serviceGone" | (typeof chargeErrors)[keyof typeof chargeErrors];
 
 const serverWrong = (error: ShopApiError) => error.fields.flatMap((field) => serverFields[field as keyof typeof serverFields] ?? []);
 
@@ -193,7 +199,7 @@ function CheckoutForm({ locale, cardReady, checkoutId }: { locale: Locale; cardR
   const [consent, setConsent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
-  const [error, setFailure] = useState<{ code: ErrorCode; step: number; sku?: string }>();
+  const [error, setFailure] = useState<{ code: ErrorCode; step: number; sku?: string; limit?: ShopApiError["limit"] }>();
   const [wrong, setWrong] = useState<Field[]>([]);
   const pending = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -245,8 +251,8 @@ function CheckoutForm({ locale, cardReady, checkoutId }: { locale: Locale; cardR
     return () => { active = false; };
   }, []);
 
-  function setError(code?: ErrorCode, failedStep = step, sku?: string) {
-    setFailure(code && { code, step: failedStep, sku });
+  function setError(code?: ErrorCode, failedStep = step, sku?: string, limit?: ShopApiError["limit"]) {
+    setFailure(code && { code, step: failedStep, sku, limit });
   }
 
   function markWrong(fields: Field[], failedStep = step) {
@@ -317,13 +323,18 @@ function CheckoutForm({ locale, cardReady, checkoutId }: { locale: Locale; cardR
       goTo(1);
       void refresh();
       setError("changed", 1);
+    } else if (code in chargeErrors) {
+      clearOffer();
+      requestKey.current = undefined;
+      goTo(1);
+      setError(chargeErrors[code as keyof typeof chargeErrors], 1, undefined, caught.limit);
     } else if (caught.sku) {
       // The server refused this one item, so nothing was placed: name it and read the cart again.
       clearOffer();
       requestKey.current = undefined;
       goTo(1);
       void refresh();
-      setError(code.includes("weight") ? "deliveryError" : "unavailable", 1, caught.sku);
+      setError(code.includes("weight") ? "deliveryError" : code === "workshop_goods_unavailable" ? "workshopGoods" : "unavailable", 1, caught.sku);
     } else if (code === "payment_unavailable") {
       requestKey.current = undefined;
       setError("cardUnavailable");
@@ -335,6 +346,8 @@ function CheckoutForm({ locale, cardReady, checkoutId }: { locale: Locale; cardR
       setError("rewardError", 1);
       void shopRequest<Wallet>("/me/rewards").then(setWallet, () => setWallet(undefined));
     } else if (code === "bike_not_found" || code === "bike_unavailable") setError("linkedBikeUnavailable");
+    else if (code === "workshop_goods_unavailable") setError("workshopGoods");
+    else if (code === "service_unavailable" || code === "workshop_fit_unavailable") setError("serviceGone");
     else if (code.includes("rate")) setError("rate");
     else if (code.includes("shipping") || code.includes("delivery") || code.includes("weight")) setError("deliveryError");
     else if (code.includes("discount")) setError("discountError");
@@ -452,7 +465,7 @@ function CheckoutForm({ locale, cardReady, checkoutId }: { locale: Locale; cardR
     <StepList steps={text.steps} current={step} done={locale === "vi" ? "đã xong" : "done"} />
     <h2 tabIndex={-1} ref={heading}>{text.steps[step]}</h2>
     {problems.length ? <p role="alert">{problems.join(" ")} {text.fixCart}</p>
-      : error?.step === step && <p role="alert">{failedName && `${failedName}: `}{text[error.code]}</p>}
+      : error?.step === step && <p role="alert">{failedName && `${failedName}: `}{text[error.code]}{error.limit && `: ${error.limit.currency ? formatPrice(error.limit.value, locale, error.limit.currency) : error.limit.value}.`}</p>}
     {step < 2 && pickupOnly.length > 0 && <PickupOnly locale={locale} names={pickupOnly} />}
     {!cart ? <p role="status">{notice ? text.cartError : text.loading}</p> : !cart.lines.length && !cart.services.length ? <p>{text.empty}</p> : <>
       {step === 0 && <form className="checkout-fields" noValidate onSubmit={reviewContact}>
