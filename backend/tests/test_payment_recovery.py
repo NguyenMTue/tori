@@ -591,27 +591,49 @@ def test_refund_that_fails_after_success_is_held_until_staff_close_it(
         provider.disputed.add(intent)
         event("charge.dispute.created")
         expect("blocked", "dispute_open")
+        assert close_by_hand(refund_id) == 0
         provider.disputed.clear()
         event("charge.dispute.closed")
         pass_time(refund_id, timedelta(days=1))
         refund_tick(engine, provider)
         expect("needs_review", "refund_bounced")
 
-        close_by_hand(refund_id)
+        assert close_by_hand(refund_id) == 1
         expect("succeeded", None)
         event("refund.failed")
         expect("succeeded", None)
 
 
-def close_by_hand(refund_id: UUID) -> None:
-    """The step that the README gives to staff who repaid the customer."""
-    readme = (Path(__file__).parents[2] / "README.md").read_text()
-    [step] = [row for row in readme.splitlines() if row.startswith("UPDATE refunds ")]
+def close_by_hand(refund_id: UUID) -> int:
+    """Follow the README before staff pay the customer: how many refunds it closed."""
+    readme = (Path(__file__).parents[2] / "README.md").read_text().splitlines()
+    [listing] = [row for row in readme if row.startswith("SELECT refunds.id")]
+    [step] = [row for row in readme if row.startswith("UPDATE refunds ")]
     with Session(database_engine()) as db, db.begin():
-        closed = db.connection().exec_driver_sql(
-            step.replace("<refund-id>", str(refund_id))
-        )
-        assert closed.rowcount == 1
+        refund, run = db.get_one(Refund, refund_id), db.connection().exec_driver_sql
+        listed = run(listing.replace("<order-id>", str(refund.order_id))).all()
+        may_close = [(refund_id, refund.amount_minor, "VND", refund.review_reason)]
+        closed = run(step.replace("<refund-id>", str(refund_id))).rowcount
+    assert [tuple(row) for row in listed] == may_close * closed
+    return closed
+
+
+def test_refund_that_tori_may_still_send_cannot_be_closed_by_hand(
+    checkout_data: Data,
+) -> None:
+    provider, engine = RefundProvider(), database_engine()
+    intent, [refund_id] = refund_for(checkout_data, price)
+    provider.disputed.add(intent)
+    assert close_by_hand(refund_id) == 0
+    assert refund_state(refund_id) == ("due", None)
+    refund_tick(engine, provider)
+    assert close_by_hand(refund_id) == 0
+    assert refund_state(refund_id) == ("blocked", "dispute_open")
+    provider.disputed.clear()
+    pass_time(refund_id, timedelta(days=1))
+    refund_tick(engine, provider)
+    assert refund_state(refund_id) == ("succeeded", None)
+    assert len(provider.sent) == 1
 
 
 def test_refund_repaid_by_hand_after_three_refusals_stays_closed(
@@ -624,7 +646,9 @@ def test_refund_repaid_by_hand_after_three_refusals_stays_closed(
         refund_tick(engine, provider)
         pass_time(refund_id, timedelta(days=1))
     assert refund_state(refund_id) == ("needs_review", "refund_refused")
-    close_by_hand(refund_id)
+    assert close_by_hand(refund_id) == 1
+    # A second person who runs the same steps gets no permission to pay.
+    assert close_by_hand(refund_id) == 0
     for _ in range(3):
         with Session(engine) as db, db.begin():
             observe_charge(db, provider.check_charge(intent))

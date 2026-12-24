@@ -5,7 +5,7 @@ from uuid import UUID, uuid4
 import pytest
 import test_checkout
 from fastapi.testclient import TestClient
-from sqlalchemy import select, update
+from sqlalchemy import inspect, select, update
 from sqlalchemy.orm import Session
 from test_checkout import (
     create_paid_split_delivery,
@@ -17,9 +17,18 @@ from test_checkout import (
     staff_login,
 )
 
+from tori.aftercare import capture_for_refund, reserve_refund
 from tori.db import database_engine
 from tori.main import app
-from tori.models import Inventory, Order, OrderUnit, Shipment, Variant
+from tori.models import (
+    Booking,
+    Inventory,
+    Order,
+    OrderUnit,
+    Shipment,
+    Variant,
+    WorkshopDay,
+)
 from tori.orders import decide_capture, expire_due
 
 pytestmark = test_checkout.pytestmark
@@ -139,6 +148,44 @@ def test_a_store_sees_only_its_part_of_a_refund_for_two_stores(
             assert desk.get(f"/api/admin/orders/{order_id}").json()["refunds"] == [
                 {"amount_minor": amount, "status": "due", "includes_delivery_fee": fee}
             ]
+
+
+def test_a_store_sees_the_refund_of_its_own_visit_and_not_of_the_delivery_fee_alone(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    buyer, sku, stores = checkout_data
+    order_id = create_paid_split_delivery(buyer, sku, stores, workshop=True)
+    with Session(database_engine()) as db, db.begin():
+        order = db.get_one(Order, order_id)
+        visit = db.scalars(select(Booking).where(Booking.order_id == order_id)).one()
+        assert visit.store_id == stores[0]
+        day = db.get_one(WorkshopDay, (stores[0], visit.day))
+        db.add(WorkshopDay(store_id=stores[1], day=visit.day, intervals=day.intervals))
+        db.flush()
+        values = {
+            column.key: getattr(visit, column.key)
+            for column in inspect(Booking).column_attrs
+        }
+        other = Booking(**{**values, "id": uuid4(), "store_id": stores[1]})
+        db.add(other)
+        db.flush()
+        capture = capture_for_refund(db, order)
+        for amount, fee, visit_id in ((1, 0, visit.id), (2, 0, other.id), (0, 3, None)):
+            reserve_refund(
+                db,
+                order,
+                capture,
+                uuid4().hex,
+                [],
+                fee,
+                service_amount=amount,
+                booking_id=visit_id,
+            )
+    for store, amounts in ((None, [1, 2, 3]), (stores[0], [1]), (stores[1], [2])):
+        with TestClient(app, base_url=origin, client=(uuid4().hex, 5000)) as desk:
+            staff_login(desk, store)
+            refunds = desk.get(f"/api/admin/orders/{order_id}").json()["refunds"]
+            assert sorted(row["amount_minor"] for row in refunds) == amounts
 
 
 def test_a_store_sees_the_whole_refund_of_a_payment_that_was_not_kept(

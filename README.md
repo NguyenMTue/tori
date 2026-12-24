@@ -175,21 +175,27 @@ The worker creates and expires sessions, reconciles payment events and sends ref
 
 Stock is held for 30 minutes. At that deadline Tori releases it, even if Stripe has not given a final answer yet, and keeps the order closed to a second payment. A payment that arrives later keeps the order only if everything is still available; otherwise Tori refunds it in full. The exception is an order already flagged for review before its deadline: its stock stays held until the review ends.
 
-Tori flags a payment for review when a Stripe record cannot be read or does not match the order, when Stripe collected a different amount, or when there is no final answer after 23 hours. It never opens a second session or sends a second refund because of a review. When Stripe refuses a refund, the worker sends a new one, at the earliest 10 minutes after the first send and 1 hour after the second. After the third refusal it stops and flags the refund. A refund that Stripe first reports as succeeded and later as failed or canceled is flagged at once and not sent again; Tori learns this only from the `refund.updated` or `refund.failed` event. In both cases the money is back in the Stripe balance and staff have to repay the customer another way, then [close the refund](#close-a-refund-that-staff-repaid). Flagged orders come first in the staff order list with the reason. The worker keeps checking and clears the flag once the Stripe record is correct, for example after its metadata is corrected. A payment of a different amount stays flagged until Stripe reports the matching payment or you close the order as described below.
+Tori flags a payment for review when a Stripe record cannot be read or does not match the order, when Stripe collected a different amount, or when there is no final answer after 23 hours. It never opens a second session or sends a second refund because of a review. When Stripe refuses a refund, the worker sends a new one, at the earliest 10 minutes after the first send and 1 hour after the second. After the third refusal it stops and flags the refund. A refund that Stripe first reports as succeeded and later as failed or canceled is flagged at once and not sent again; Tori learns this only from the `refund.updated` or `refund.failed` event. In both cases the money is back in the Stripe balance and staff have to repay the customer another way: [close the refund first, then pay](#close-a-refund-that-staff-repay). Flagged orders come first in the staff order list with the reason. The worker keeps checking and clears the flag once the Stripe record is correct, for example after its metadata is corrected. A payment of a different amount stays flagged until Stripe reports the matching payment or you close the order as described below.
 
-### Close a refund that staff repaid
+### Close a refund that staff repay
 
-Tori has no button for this. Do it right after the customer has the money, before anything else and above all before a rollback: an older release sends a flagged refund again. Find the refund, then close it; the second command must answer `UPDATE 1`.
+Tori has no button for this. Do it before any rollback. Close the refund first and pay the customer right after. Tori never sends a closed refund, and only one person can close it, so at no moment can two sides both pay.
 
-```sql
-SELECT id, amount_minor, status, review_reason FROM refunds WHERE order_id = '<order-id>' AND status IN ('needs_review', 'blocked');
-```
+1. List the refunds of the order that may be closed. `amount_minor` is in the smallest unit of the currency: whole dong for VND, cents for USD. If the refund is not listed, do not repay it: the shop may still send it itself.
 
 ```sql
-UPDATE refunds SET status = 'succeeded', review_reason = NULL WHERE id = '<refund-id>';
+SELECT refunds.id, refunds.amount_minor, payments.currency, refunds.review_reason FROM refunds JOIN payments USING (order_id) WHERE order_id = '<order-id>' AND refunds.status = 'needs_review' AND refunds.review_reason IN ('refund_refused', 'refund_bounced');
 ```
 
-The flag disappears, the customer's page shows the refund as done, revenue counts it, and no release sends it again.
+2. Write down the amount, because a closed refund is no longer listed. Then close the refund at once:
+
+```sql
+UPDATE refunds SET status = 'succeeded', review_reason = NULL WHERE id = '<refund-id>' AND status = 'needs_review' AND review_reason IN ('refund_refused', 'refund_bounced');
+```
+
+3. Only after the answer `UPDATE 1`, and once it is committed, pay the customer that amount, right away. After `UPDATE 0`, do not repay: the shop may still send the refund itself, or a colleague has already closed it.
+
+From step 2 on, the flag is gone, the customer's page shows the refund as done, and revenue counts it. Tori does not remind you of the payment, so do not leave step 3 for later.
 
 ### Recover a record that stays missing or wrong
 

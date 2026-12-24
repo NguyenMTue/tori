@@ -5,7 +5,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel
-from sqlalchemy import Text, and_, cast, func, or_, select, union_all
+from sqlalchemy import Text, cast, func, or_, select, union_all
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -174,8 +174,8 @@ def store_refunds(
     )
     items = {refund.id: count for refund, count, _ in db.execute(query)}
     if store_id is not None:
-        # Without items or a visit it is for the whole order, like a late payment.
-        whole = and_(RefundUnit.unit_id.is_(None), Refund.booking_id.is_(None))
+        # A payment that was not kept goes back whole; a delivery fee alone is no store's.
+        whole = Refund.operation.startswith("reversal:")
         visits = select(Booking.id).where(Booking.store_id == store_id)
         query = query.where(
             or_(whole, unit_scope(store_id), Refund.booking_id.in_(visits))
