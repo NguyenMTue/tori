@@ -20,7 +20,7 @@ type Order = Summary & {
   operator_store_id: number | null;
   shipments: { id: string; store_id: number; status: string; promised_on: string; tracking: string | null }[];
   transfers: { id: string; source_store_id: number; destination_store_id: number; status: string }[];
-  units: { last_event_id: number; owned_bike: OwnedBike | null; id: string; name: string; sku: string; size: string | null; finish: string | null; disposition: string }[];
+  units: { last_event_id: number; owned_bike: OwnedBike | null; id: string; name: string; sku: string; size: string | null; finish: string | null; disposition: string; shipment_id: string | null }[];
   pickup: { store_id: number; starts_at: string; state: string; ready?: boolean; can_mark_ready?: boolean } | null;
   cash?: { state: string } | null;
   returns: { id: string; unit_id: string; status: string; reason: string; condition: string | null; verified_issue: string | null; inspection_reason: string | null; photos?: string[]; exchange?: { sku: string; options: Record<string, string>; reserved: boolean; expires_at: string | null } | null; exchange_lot?: string | null }[];
@@ -63,6 +63,13 @@ function reviewText(reasons: string[], locale: Locale) {
 
 export function statusLabel(state: string, locale: Locale) {
   return locale === "vi" ? states[state] ?? state : state.replaceAll("_", " ");
+}
+
+/** "active" says only that a unit was not cancelled or returned; the shipment or pickup says whether the customer has it. */
+function unitState(unit: Order["units"][number], order: Order) {
+  if (unit.disposition !== "active") return unit.disposition;
+  const handedOver = unit.shipment_id ? order.shipments.find((row) => row.id === unit.shipment_id)?.status : order.pickup?.state;
+  return handedOver === "delivered" || handedOver === "collected" ? handedOver : "active";
 }
 
 export function StaffOrders({ locale }: { locale: Locale }) {
@@ -136,7 +143,7 @@ export function StaffOrder({ locale, role }: { locale: Locale; role: string }) {
       {!!data.payment_reviews.length && <p role="alert">{reviewText(data.payment_reviews, locale)}</p>}
       <section className="admin-panel"><h2>{vi ? "Sản phẩm" : "Items"}</h2>
         {data.units.length ? <ul>{data.units.map((unit) => <li key={unit.id}>
-          <strong>{unit.name}</strong> · {unit.sku}{unit.size && ` · ${unit.size}`}{unit.finish && ` · ${unit.finish}`} · {statusLabel(unit.disposition, locale)}
+          <strong>{unit.name}</strong> · {unit.sku}{unit.size && ` · ${unit.size}`}{unit.finish && ` · ${unit.finish}`} · {statusLabel(unitState(unit, data), locale)}
         </li>)}</ul> : <p>{vi ? "Không có sản phẩm được phân công." : "No assigned items."}</p>}
       </section>
       {data.state === "kept" && data.units.some(u => u.size) && <Evidence units={data.units} locale={locale} busy={busy} error={problem} save={body => act("/handover", body)} />}
