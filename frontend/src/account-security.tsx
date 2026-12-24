@@ -5,7 +5,7 @@ import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
 import { ConfirmButton } from "./confirm-button";
 import { rewardNumber, type Wallet } from "./rewards";
-import { request, RequestError, useAdminData } from "./staff-request";
+import { request, RequestError, requestError, useAdminData } from "./staff-request";
 
 /** One action at a time, its result in words, and the sign-in page once the session has ended. */
 function useAction(locale: Locale) {
@@ -111,10 +111,7 @@ function SessionSection({ locale }: { locale: Locale }) {
 
 async function download() {
   const response = await fetch("/api/me/export", { method: "POST", cache: "no-store" });
-  if (!response.ok) {
-    const code = (await response.json().catch(() => null))?.detail?.code;
-    throw new RequestError(response.status, typeof code === "string" ? code : undefined);
-  }
+  if (!response.ok) throw await requestError(response);
   const link = document.createElement("a");
   link.href = URL.createObjectURL(await response.blob());
   link.download = "tori-data.json";

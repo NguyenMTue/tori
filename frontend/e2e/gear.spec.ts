@@ -75,6 +75,19 @@ test("shows the missing photo message for gear without verified photos", async (
   await expect(page.getByText("Chưa có ảnh sản phẩm")).toBeVisible();
 });
 
+test("lists a part from a newly added category", async ({ page }) => {
+  await page.goto("/parts-tools?kind=part");
+  await expect(page.getByRole("link", { name: /Schwalbe Tube SV19L/ })).toBeVisible();
+});
+
+test("adds a sized jersey to the cart", async ({ page }) => {
+  await page.goto("/gear/rapha-mens-core-lightweight-jersey");
+  await expect(page.getByRole("heading", { name: "Rapha Men's Core Lightweight Jersey", level: 1 })).toBeVisible();
+  await page.getByRole("group", { name: "Cỡ", exact: true }).getByRole("radio", { name: "M", exact: true }).check();
+  await page.getByRole("button", { name: /^Thêm vào giỏ/ }).click();
+  await expect(page.getByText("Đã thêm vào giỏ hàng.")).toBeVisible();
+});
+
 test("drops one filter or all of them, and marks converted prices", async ({ page }) => {
   await page.goto("/bikes?category=road&size=M&min_price_vnd=60000000");
   const status = page.getByRole("status");

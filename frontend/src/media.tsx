@@ -1,10 +1,10 @@
-import { createElement, useEffect, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from "react";
+import { createElement, useEffect, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode, useLayoutEffect } from "react";
 import type { BikeDetail, BikeMedia, Locale } from "./api";
 import { ZoomIn } from "lucide-react";
 import { cutoutFile, cutouts, finishCutout, sameFinish, type Cutout } from "./cutouts";
 import { bikeFieldOfView, claimStage, loadModelViewer, modelPath, models, savesData, useNear } from "./live-model";
 import { Button } from "./components/ui/button";
-import { Dialog, DialogClose, DialogContent, DialogTitle, DialogTrigger } from "./components/ui/dialog";
+import { Dialog, DialogClose, DialogContent, DialogTitle, DialogTrigger } from "./components/ui/photo-dialog";
 import { ToggleGroup, ToggleGroupItem } from "./components/ui/toggle-group";
 
 /** The smaller copies of a photo. The names come from product_photos.py and fetch_catalogue_photos.py. */
@@ -123,7 +123,8 @@ export function Viewer({ media, name, locale, initialAngle = 0, transitionName, 
     focused.current = false;
   }, [failed]);
 
-  useEffect(() => {
+  // A layout effect: a deferred one can run after the click that chose another photo, and turn that photo into 3D.
+  useLayoutEffect(() => {
     if (alive && near && photoDone) void open();
   }, [alive, near, photoDone]);
   // A model that is out of sight, or behind another one, gives its memory back.

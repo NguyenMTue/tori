@@ -78,9 +78,13 @@ main:has(.ride-bench) { max-width: none; padding-inline: 0; }
   z-index: 2;
   inset: 22% 0 3%;
   container-type: size;
-  --bell-x: 57.12%; --bell-y: 14.59cqh;
+  --handlebar-x: 55.76%; --handlebar-y: 13.71cqh;
   --lamp-x: 58.22%; --lamp-y: 16.95cqh;
   --bottle-x: 52.83%; --bottle-y: 55.34cqh;
+  --rack-x: 35.27%; --rack-y: 35.73cqh;
+  --kickstand-x: 41.7%; --kickstand-y: 69.74cqh;
+  --child_seat-x: 34.84%; --child_seat-y: 19.06cqh;
+  --fender-x: 62.87%; --fender-y: 38.69cqh;
 }
 .bench-canvas, .bench-still { position: absolute; inset: 0; width: 100%; height: 100%; }
 .bench-canvas { visibility: hidden; }
@@ -105,9 +109,13 @@ main:has(.ride-bench) { max-width: none; padding-inline: 0; }
   width: 0;
   height: 0;
 }
-.bench-point[data-mount="bell"] { --x: var(--bell-x); --y: var(--bell-y); --dx: 1.65rem; --label-offset: -.5rem; }
+.bench-point[data-mount="handlebar"] { --x: var(--handlebar-x); --y: var(--handlebar-y); --dx: 1.65rem; --label-offset: -.5rem; }
 .bench-point[data-mount="lamp"] { --x: var(--lamp-x); --y: var(--lamp-y); --dx: 2.25rem; --label-offset: 1.45rem; }
 .bench-point[data-mount="bottle"] { --x: var(--bottle-x); --y: var(--bottle-y); --dx: -1.65rem; --label-offset: .1rem; }
+.bench-point[data-mount="rack"] { --x: var(--rack-x); --y: var(--rack-y); --dx: -1.65rem; --label-offset: .1rem; }
+.bench-point[data-mount="kickstand"] { --x: var(--kickstand-x); --y: var(--kickstand-y); --dx: -1.65rem; --label-offset: .6rem; }
+.bench-point[data-mount="child_seat"] { --x: var(--child_seat-x); --y: var(--child_seat-y); --dx: -1.65rem; --label-offset: -.5rem; }
+.bench-point[data-mount="fender"] { --x: var(--fender-x); --y: var(--fender-y); --dx: 1.65rem; --label-offset: .1rem; }
 .bench-point button {
   position: absolute;
   left: var(--dx);
@@ -121,7 +129,7 @@ main:has(.ride-bench) { max-width: none; padding-inline: 0; }
   min-height: 2.3rem;
   padding: .38rem .65rem;
 }
-.bench-point[data-mount="bottle"] button { transform: translate(-100%, -50%); }
+.bench-point:is([data-mount="bottle"], [data-mount="rack"], [data-mount="kickstand"], [data-mount="child_seat"]) button { transform: translate(-100%, -50%); }
 .bench-leader::before {
   content: "";
   position: absolute;
@@ -168,6 +176,10 @@ main:has(.ride-bench) { max-width: none; padding-inline: 0; }
 .bench-stage-note button { pointer-events: auto; font-size: .8rem; }
 .bench-panel { padding-block: 1rem .5rem; }
 .bench-panel h2 { margin: 0 0 .55rem; font-size: 1.16rem; }
+.bench-bike { display: flex; align-items: center; gap: .75rem; margin-bottom: 1rem; }
+.bench-bike > span { width: min(100%, 22rem); }
+.bench-parts { margin-top: 1.2rem; }
+.bench-parts h3 { margin: .8rem 0 .4rem; font-size: .9rem; color: var(--muted); }
 .bench-items { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: .45rem; }
 .bench-items button {
   display: grid;
@@ -199,18 +211,6 @@ main:has(.ride-bench) { max-width: none; padding-inline: 0; }
 .bench-purchase small, .bench-purchase strong { display: block; }
 .bench-purchase strong { font-size: clamp(1.05rem, 2.4vw, 1.7rem); }
 .bench-purchase button { gap: .35rem; }
-.bench-backdrop { position: fixed; inset: 0; background: var(--bench-scrim); z-index: 10; }
-.bench-bag {
-  position: fixed;
-  z-index: 11;
-  inset: 50% auto auto 50%;
-  transform: translate(-50%, -50%);
-  width: min(26rem, calc(100% - 2rem));
-  padding: 1.5rem;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--panel);
-}
 .bench-below { display: grid; gap: clamp(3rem, 8vw, 8rem); margin-block: clamp(3rem, 6vw, 6rem) 2rem; }
 .bench-below h2 { font-size: clamp(1.95rem, 5vw, 4rem); margin-bottom: .6rem; }
 .bench-section-title { display: flex; align-items: baseline; flex-wrap: wrap; justify-content: space-between; gap: .45rem 1rem; }
@@ -265,10 +265,15 @@ main:has(.ride-bench) { max-width: none; padding-inline: 0; }
   .bench-inner { height: 22rem; }
   .bench-intro { inset-block-start: 1.4rem; }
   .bench-intro h1 { font-size: clamp(2.5rem, 10vw, 4.3rem); }
-  .bench-plane { inset: 25% 0 8%; --bell-x: 63.67%; --lamp-x: 65.77%; --bottle-x: 55.43%; }
-  .bench-point[data-mount="bell"] { --dx: .9rem; --label-offset: 0rem; }
+  .bench-plane { inset: 25% 0 8%; --handlebar-x: 61.06%; --lamp-x: 65.77%; --bottle-x: 55.43%;
+    --rack-x: 21.73%; --kickstand-x: 34.08%; --child_seat-x: 20.91%; --fender-x: 74.7%; }
+  .bench-point[data-mount="handlebar"] { --dx: .9rem; --label-offset: 0rem; }
   .bench-point[data-mount="lamp"] { --dx: 1.15rem; --label-offset: 2.75rem; }
   .bench-point[data-mount="bottle"] { --dx: -.9rem; --label-offset: 1.05rem; }
+  .bench-point:is([data-mount="rack"], [data-mount="child_seat"]) { --dx: .9rem; }
+  .bench-point:is([data-mount="rack"], [data-mount="child_seat"]) button { transform: translateY(-50%); }
+  .bench-point[data-mount="kickstand"] { --dx: -.9rem; }
+  .bench-point[data-mount="fender"] { --dx: .9rem; --label-offset: 3rem; }
   .bench-point button { min-height: 2.75rem; padding-inline: .45rem; font-size: .64rem; }
   .bench-shadow { inset: 65% 7% 10%; }
   .bench-items { grid-template-columns: repeat(2, minmax(0, 1fr)); }

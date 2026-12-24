@@ -223,6 +223,7 @@ def cancel_order(
     with db.begin():
         order = owner_order(db, order_id, request, allow_grant=True)
         digest = action_digest("cancel", data)
+        key = f"customer:{key}"
         prior = replay(db, order, key, digest)
         if prior is not None:
             return prior
@@ -482,6 +483,7 @@ def request_returns(
     with db.begin():
         order = owner_order(db, order_id, request, allow_grant=True)
         digest = action_digest("return", data)
+        key = f"customer:{key}"
         prior = replay(db, order, key, digest)
         if prior is not None:
             return prior
@@ -577,6 +579,7 @@ def withdraw_return(
     with db.begin():
         order = owner_order(db, order_id, request, allow_grant=True)
         digest = hashlib.sha256(f"withdraw:{claim_id}".encode()).hexdigest()
+        key = f"customer:{key}"
         prior = replay(db, order, key, digest)
         if prior is not None:
             return prior
@@ -694,6 +697,8 @@ def update_claim(
         ):
             raise conflict("voluntary_return_unavailable")
         elif data.action == "settle":
+            if unit.disposition != "active":
+                raise conflict("return_transition_unavailable")
             refund = reserve_refund(
                 db, order, capture, f"{order.id}:{operation}", [unit]
             )

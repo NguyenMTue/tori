@@ -1,27 +1,43 @@
-"use client"
+import * as React from "react"
+import { CheckboxInput } from "@astryxdesign/core/CheckboxInput"
 
-import { Checkbox as CheckboxPrimitive } from "@base-ui/react/checkbox"
-import { cn } from "cn"
-import { CheckIcon } from "lucide-react"
+type CheckboxProps = {
+  checked?: boolean
+  defaultChecked?: boolean
+  onCheckedChange?: (checked: boolean) => void
+  /** Without it the label around the box gives the name. */
+  "aria-label"?: string
+  "aria-labelledby"?: string
+  name?: string
+  value?: string
+  disabled?: boolean
+  disabledReason?: string
+  error?: string
+  className?: string
+}
 
-function Checkbox({ className, ...props }: CheckboxPrimitive.Root.Props) {
+function Checkbox({ checked, defaultChecked = false, onCheckedChange, "aria-label": name, "aria-labelledby": namedBy, name: field, value = "on", disabled, disabledReason, error, className }: CheckboxProps) {
+  const id = React.useId()
+  const [own, setOwn] = React.useState(defaultChecked)
+  const on = checked ?? own
   return (
-    <CheckboxPrimitive.Root
-      data-slot="checkbox"
-      className={cn(
-        "peer relative flex size-4 shrink-0 items-center justify-center rounded-[4px] border border-input transition-colors outline-none group-has-disabled/field:opacity-50 group-has-[:focus-visible]/field-label:ring-0 group-has-[:focus-visible]/field-label:not-data-checked:border-input after:absolute after:-inset-x-3 after:-inset-y-2 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 aria-invalid:aria-checked:border-primary dark:bg-input/30 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 data-checked:border-primary data-checked:bg-primary data-checked:text-primary-foreground group-has-[:focus-visible]/field-label:data-checked:border-primary dark:data-checked:bg-primary",
-        className
-      )}
-      {...props}
-    >
-      <CheckboxPrimitive.Indicator
-        data-slot="checkbox-indicator"
-        className="grid place-content-center text-current transition-none [&>svg]:size-3.5"
-      >
-        <CheckIcon
-        />
-      </CheckboxPrimitive.Indicator>
-    </CheckboxPrimitive.Root>
+    <>
+      <CheckboxInput
+        data-slot="checkbox"
+        className={className}
+        label=""
+        isLabelHidden
+        aria-labelledby={name ? id : namedBy}
+        value={on}
+        onChange={(next) => { setOwn(next); onCheckedChange?.(next) }}
+        isDisabled={disabled}
+        disabledMessage={disabledReason}
+        status={error ? { type: "error", message: error } : undefined}
+      />
+      {name && <span id={id} hidden>{name}</span>}
+      {/* Astryx always submits "on"; a group such as the delivery days needs the value of each box. */}
+      {field && on && !disabled && <input type="hidden" name={field} value={value} />}
+    </>
   )
 }
 

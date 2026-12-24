@@ -55,6 +55,8 @@ test("only the pressed button shows that it waits, and keeps its width", async (
   await expect(save).toBeDisabled();
   await expect(page.locator("[aria-busy=true]")).toHaveCount(1);
   await expect(save.locator("[data-slot=spinner]")).toBeVisible();
+  // The spinner takes the place of the words, not drawn over them.
+  await expect(save).toHaveCSS("color", "rgba(0, 0, 0, 0)");
   expect((await save.boundingBox())!.width).toBeCloseTo(before!.width, 0);
   wait.release();
   await expect(page.locator("[aria-busy=true]")).toHaveCount(0);
@@ -155,9 +157,11 @@ test("a staff save confirms on screen, and a failed one explains itself beside t
   expect(scrolled).toBeGreaterThan(0);
   await save.click();
   const toasts = page.getByRole("region", { name: "Thông báo" });
-  await expect(toasts).toHaveAttribute("aria-live", "polite");
+  // Astryx speaks a toast from a polite live region of its own; the card on screen is not live.
+  await expect(page.getByRole("status").filter({ hasText: "Đã lưu." })).toHaveAttribute("aria-live", "polite");
   await expect(toasts.getByText("Đã lưu.")).toBeInViewport();
-  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(toasts.locator("[data-toast-id]")).toHaveText(["Đã lưu."]);
+  await expect(page.getByRole("main").getByRole("alert")).toHaveCount(0);
   expect(await page.evaluate(() => scrollY)).toBeGreaterThan(scrolled - 200);
   await toasts.getByLabel("Đóng thông báo").click();
   await expect(toasts.getByText("Đã lưu.")).toHaveCount(0);
@@ -322,7 +326,8 @@ test("the store choice is a set of tabs that the arrow keys move through", async
 test("an icon button shows its name to a keyboard user", async ({ page }) => {
   await page.goto("/stores");
   const theme = page.getByRole("switch", { name: "Giao diện tối" });
-  const name = () => theme.evaluate((node) => getComputedStyle(node, "::after").content);
+  // Astryx keeps the switch input itself invisible; the field around it shows the name.
+  const name = () => theme.evaluate((node) => getComputedStyle(node.closest(".hint")!, "::after").content);
   expect(await name()).not.toContain("Giao diện tối");
   await page.keyboard.press("Tab");
   await theme.focus();

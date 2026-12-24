@@ -302,6 +302,9 @@ def change_role(
             raise HTTPException(422, detail={"code": "invalid_staff_store"})
         # Taking access away stays quick; handing it out needs the password just now.
         if data.role != "customer":
+            # A Google or Facebook sign-in never counts: a first password must come first.
+            if actor.password_hash is None:
+                raise conflict("password_not_set")
             require_recent_sign_in(request, db)
         db.add(
             DeskRoleChange(

@@ -29,6 +29,8 @@ mutation = [Depends(require_origin)]
 max_requests = 3
 password_tries = 10
 SignedIn = Annotated[User, Depends(current_user)]
+# What cannot be undone, or reads what others typed, needs more than an open session.
+recent_sign_in = timedelta(minutes=15)
 
 
 class PasswordState(BaseModel):
@@ -74,12 +76,7 @@ def current_hash(request: Request) -> bytes:
     return token_hash(request.cookies[session_cookie])
 
 
-# What cannot be undone, or hands over power or data, needs more than a session somebody left open.
-recent_sign_in = timedelta(minutes=15)
-
-
 def require_recent_sign_in(request: Request, db: Database) -> None:
-    """Only a password sign-in sets proved_at, so a provider-only account is always refused."""
     recent = select(LoginSession.id).where(
         LoginSession.token_hash == current_hash(request),
         LoginSession.proved_at > func.clock_timestamp() - recent_sign_in,

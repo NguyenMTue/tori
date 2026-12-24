@@ -1,11 +1,17 @@
 name: Android
 
 # Runs only for a pull request that touches the app and is ready for review. By hand: Actions, Android, Run workflow.
+# With `record` it only takes the screenshots again and uploads them; commit them to mobile/app/src/test/screenshots.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths: ["mobile/**", "!**.md"]
   workflow_dispatch:
+    inputs:
+      record:
+        description: Record the screenshots again instead of comparing them
+        type: boolean
+        default: false
 
 # A new commit cancels the older run of its pull request.
 concurrency:
@@ -33,8 +39,29 @@ jobs:
         with:
           # By default only the default branch writes the cache, and this never runs there.
           cache-read-only: false
-      - run: ./gradlew testDebugUnitTest lintDebug assembleDebug assembleBeta
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - if: ${{ inputs.record }}
+        run: ./gradlew recordRoborazziDebug
+      - if: ${{ inputs.record }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: screenshots
+          path: mobile/app/src/test/screenshots/*.png
+          retention-days: 7
+      # verifyRoborazziDebug runs testDebugUnitTest once, with the screenshots compared.
+      - if: ${{ !inputs.record }}
+        run: ./gradlew testDebugUnitTest verifyRoborazziDebug lintDebug assembleDebug assembleBeta
+      - if: ${{ failure() && !inputs.record }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: screenshot-diff
+          path: |
+            mobile/app/build/outputs/roborazzi
+            mobile/app/build/reports/roborazzi
+            mobile/app/build/test-results/roborazzi
+            mobile/app/build/reports/tests
+          retention-days: 7
+      - if: ${{ !inputs.record }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: tori-beta-apk
           path: mobile/app/build/outputs/apk/beta/app-beta.apk

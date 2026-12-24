@@ -1,13 +1,34 @@
 name: CI
 
-# The e2e suite runs as four shards; each shard repeats the install and build steps.
+# The e2e suite runs as four shards plus two 3D jobs (see playwright.config.ts) of the dist that the frontend job builds;
+# merge-reports joins their reports.
 # On main, the Deploy workflow runs these checks again on the merged commit before it deploys.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     # No paths-ignore: main requires these checks, so every pull request must produce them.
   workflow_call:
+    secrets:
+      CODECOV_TOKEN:
+        required: false
   workflow_dispatch:
+    inputs:
+      randomly_seed:
+        description: Shuffle backend tests with this pytest-randomly seed to expose order dependence
+        type: string
+        default: ""
+      grep:
+        description: "Playwright --grep filter for e2e (empty = all)"
+        type: string
+        default: ""
+      repeat_each:
+        description: Run every e2e test this many times to measure flakiness (empty = once)
+        type: string
+        default: ""
+      update_snapshots:
+        description: Redraw the screenshot baselines and upload them as snapshots-* artifacts; ci-ok stays red
+        type: boolean
+        default: false
 
 # A new commit cancels the older run of its pull request.
 concurrency:
@@ -21,6 +42,8 @@ jobs:
   backend:
     if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
+    # A hung test once held a deploy for 30 minutes; fail fast instead.
+    timeout-minutes: 20
     services:
       postgres:
         image: postgres:18.7@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
@@ -42,6 +65,9 @@ jobs:
         working-directory: backend
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # diff-cover needs the merge base with the pull request's base branch.
+          fetch-depth: 0
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.13"
@@ -54,7 +80,35 @@ jobs:
       - run: uv run --locked alembic check
       - run: uv run --locked alembic downgrade base
       - run: uv run --locked alembic upgrade head
-      - run: uv run --locked pytest
+      # Each xdist worker gets its own database clone (backend/tests/conftest.py).
+      - run: uv run --locked pytest -n 4 --dist worksteal --durations=30 --cov=tori --cov-report=xml --junitxml=junit.xml -o junit_family=legacy ${RANDOMLY_SEED:+-p randomly -p no:cacheprovider --randomly-seed=$RANDOMLY_SEED}
+        env:
+          RANDOMLY_SEED: ${{ inputs.randomly_seed }}
+      # Report only until then.
+      # TODO: enforce --fail-under=80 from 2027-01-03.
+      - name: Coverage of changed lines
+        if: ${{ github.event_name == 'pull_request' }}
+        run: |
+          uv run --locked diff-cover coverage.xml --compare-branch="origin/$BASE_REF" --format markdown:diff-cover.md
+          cat diff-cover.md >> "$GITHUB_STEP_SUMMARY"
+        env:
+          BASE_REF: ${{ github.base_ref }}
+      # Fork pull requests get no secrets, so they skip the uploads.
+      - uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
+        if: ${{ !cancelled() && github.event.pull_request.head.repo.fork != true }}
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: backend/coverage.xml
+          disable_search: true
+          fail_ci_if_error: false
+      - uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
+        if: ${{ !cancelled() && github.event.pull_request.head.repo.fork != true }}
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          report_type: test_results
+          files: backend/junit.xml
+          disable_search: true
+          fail_ci_if_error: false
   frontend:
     if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
@@ -69,8 +123,16 @@ jobs:
       - run: npm exec --yes --package=pnpm@12.30.1 -- pnpm install --frozen-lockfile
       - run: npm exec --yes --package=pnpm@12.30.1 -- pnpm build
       - run: npm exec --yes --package=pnpm@12.30.1 -- pnpm test
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: web-dist
+          path: frontend/dist
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
 
   e2e:
+    needs: frontend
     if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     # One job ran 553 tests in 29.3 minutes and hit the old 30-minute limit; a shard runs a quarter.
@@ -78,7 +140,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        # 1-4 are shards of all specs except the 3D, motion and zoom ones; 3d-1 and 3d-2 split those, one worker each.
+        include:
+          - { part: "1", group: rest, shard: "1/4" }
+          - { part: "2", group: rest, shard: "2/4" }
+          - { part: "3", group: rest, shard: "3/4" }
+          - { part: "4", group: rest, shard: "4/4" }
+          - { part: "3d-1", group: 3d, shard: "1/2" }
+          - { part: "3d-2", group: 3d, shard: "2/2" }
     services:
       postgres:
         image: postgres:18.7@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
@@ -106,14 +175,158 @@ jobs:
           version: "0.13.13"
       - run: uv python install 3.12
       - run: npm exec --yes --package=pnpm@12.30.1 -- pnpm install --frozen-lockfile
-      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          path: ~/.cache/ms-playwright
-          key: ${{ runner.os }}-playwright-${{ hashFiles('frontend/pnpm-lock.yaml') }}
-      - run: npm exec --yes --package=pnpm@12.30.1 -- pnpm test:e2e --shard=${{ matrix.shard }}/4
+          name: web-dist
+          path: frontend/dist
+      - run: npm exec --yes --package=pnpm@12.30.1 -- pnpm exec playwright install --with-deps chromium --only-shell
+      - run: npm exec --yes --package=pnpm@12.30.1 -- pnpm exec playwright test ${SHARD:+"--shard=$SHARD"} ${GREP:+"--grep=$GREP"} ${REPEAT:+"--repeat-each=$REPEAT"} ${UPDATE:+--update-snapshots}
+        env:
+          UPDATE: ${{ inputs.update_snapshots && '1' || '' }}
+          GREP: ${{ inputs.grep }}
+          REPEAT: ${{ inputs.repeat_each }}
+          SHARD: ${{ matrix.shard }}
+          TORI_E2E_GROUP: ${{ matrix.group }}
+          # Both groups shard from 1, so name each blob by its part to keep the merged report whole.
+          PLAYWRIGHT_BLOB_OUTPUT_NAME: report-${{ matrix.part }}.zip
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ always() && inputs.update_snapshots }}
+        with:
+          name: snapshots-${{ matrix.part }}
+          path: frontend/e2e/*-snapshots/
+          overwrite: true
+          retention-days: 3
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ always() }}
+        with:
+          name: blob-report-${{ matrix.part }}
+          path: frontend/blob-report
+          overwrite: true
+          retention-days: 3
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: ${{ always() && (failure() || cancelled()) }}
         with:
-          name: playwright-traces-${{ matrix.shard }}
+          name: playwright-traces-${{ matrix.part }}
           path: frontend/test-results/**/trace.zip
           retention-days: 3
+
+  # Not a required check: one HTML report and a summary of all shards.
+  merge-reports:
+    needs: e2e
+    if: ${{ always() && needs.e2e.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "24"
+      - run: npm exec --yes --package=pnpm@12.30.1 -- pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: blob-report-*
+          path: frontend/all-blob
+          merge-multiple: true
+      - run: npm exec --yes --package=pnpm@12.30.1 -- pnpm exec playwright merge-reports --reporter html,github,json ./all-blob
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_NAME: results.json
+      - name: Summary
+        run: |
+          echo "Shard reports merged: $(ls all-blob/*.zip | wc -l) of 6" | tee -a "$GITHUB_STEP_SUMMARY"
+          jq -r -f e2e/summary.jq results.json | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: playwright-report
+          path: frontend/playwright-report
+          overwrite: true
+          retention-days: 7
+
+  # The one check main requires, so a renamed or added job above does not need a ruleset change.
+  ci-ok:
+    needs: [backend, frontend, e2e]
+    if: ${{ always() && !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Fail unless every job passed
+        if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped') || inputs.grep != '' || inputs.update_snapshots }}
+        run: exit 1
+
+  # Not in ci-ok: a new API problem shows here without blocking the merge.
+  # Known schema drift lives in backend/tests/fuzz/baseline.json, so only new failures turn this red.
+  api-fuzz:
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18.7@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
+        env:
+          POSTGRES_DB: tori
+          POSTGRES_USER: tori
+          POSTGRES_PASSWORD: ci-placeholder
+        ports: [5432:5432]
+        options: >-
+          --health-cmd "pg_isready -U tori -d tori"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 15
+    env:
+      DATABASE_URL: postgresql+psycopg://tori:ci-placeholder@127.0.0.1:5432/tori
+      TORI_REFRESH_RATES: "0"
+      # Placement needs a configured key; st_app.py replaces every Stripe call and blocks non-loopback sockets.
+      STRIPE_SECRET_KEY: sk_test_browser_fixture
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.13"
+      - run: uv python install 3.12
+      # The same data as frontend/e2e/start-api.sh, so the fuzz users exist.
+      - run: uv run --locked alembic upgrade head
+      - run: uv run --locked python -m tori.demo
+      - run: |
+          uv run --locked python - <<'PY'
+          from pathlib import Path
+
+          from tori.db import database_engine
+
+          with database_engine().begin() as connection:
+              connection.exec_driver_sql(Path("../frontend/e2e/checkout-fixture.sql").read_text())
+              connection.exec_driver_sql(Path("../frontend/e2e/journal-fixture.sql").read_text())
+          PY
+      - name: Fuzz the API in-process
+        run: >-
+          uv run --locked schemathesis --config-file tests/fuzz/schemathesis.toml run /openapi.json
+          --app tests.fuzz.st_app:app
+          --header "Origin: http://localhost:5173"
+          --checks not_a_server_error,response_schema_conformance,object_level_authorization
+          --seed 42
+          --max-examples 20
+          --max-time 300
+          --baseline tests/fuzz/baseline.json
+          --exclude-name "POST /api/logout"
+          --exclude-name "DELETE /api/me/sessions"
+          --exclude-name "DELETE /api/me/sessions/{session_id}"
+          --exclude-name "POST /api/me/deletion"
+          --exclude-name "POST /api/me/password"
+          --exclude-name "POST /api/auth/email/reset"
+          --report junit
+          --report-dir fuzz-report
+      # Schemathesis masks Tori's cookies already (schemathesis.toml); this catches any it missed.
+      - if: ${{ always() }}
+        run: |
+          mkdir -p fuzz-report
+          cp tests/fuzz/baseline.json fuzz-report/ 2>/dev/null || true
+          find fuzz-report -type f -exec sed -i -E 's/(__Host-tori[a-z-]*=)[^;"'"'"'& ]+/\1[Filtered]/g' {} +
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ always() }}
+        with:
+          name: api-fuzz-report
+          path: backend/fuzz-report/
+          retention-days: 7

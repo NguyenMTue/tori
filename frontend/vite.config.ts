@@ -1,10 +1,20 @@
+import { generateThemeCSS } from "@astryxdesign/core/theme";
 // @ts-expect-error The project has no Node types.
 import { createHash } from "node:crypto";
 // @ts-expect-error
 import { readdirSync, readFileSync } from "node:fs";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
-import { defineConfig, loadEnv } from "vite";
+import { defineConfig, loadEnv, type Plugin } from "vite";
+
+import { theme } from "./src/theme";
+
+// Without it Astryx writes the same CSS in the browser, after the first paint.
+const themeCss: Plugin = {
+  name: "tori-theme-css",
+  resolveId: (id) => id === "virtual:theme.css" ? "\0theme.css" : undefined,
+  load: (id) => id === "\0theme.css" ? `@layer astryx-theme {\n${generateThemeCSS(theme).component}\n}` : undefined,
+};
 
 export default defineConfig(({ mode, isPreview }) => {
   // The production build passes the host Caddy serves; without it the tags stay relative.
@@ -15,7 +25,7 @@ export default defineConfig(({ mode, isPreview }) => {
   return {
     // Part of every address of a cut-out, see src/cutouts.ts.
     define: { "import.meta.env.VITE_CUTOUTS": JSON.stringify(cutouts.digest("hex").slice(0, 12)) },
-    plugins: [react(), tailwindcss(), {
+    plugins: [react(), tailwindcss(), themeCss, {
       name: "site-origin",
       transformIndexHtml: (html) => html.replaceAll("%SITE_ORIGIN%", siteOrigin),
     }],

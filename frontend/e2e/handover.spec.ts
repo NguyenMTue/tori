@@ -21,7 +21,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await page.route("**/api/orders/*/handover", r => r.fulfill({json:[card]}));
     await page.route("**/api/me/bikes/*/parts?*", r => r.fulfill({json:[{
       id:1, vi:"Van", en:"Valve", interface:"valve", position:null, dimension:null,
-      options:[{sku:"TORI-GIANT-CONTROL-MINI-ROAD-1", previews:[], available:true, result:"unknown"}], services:[],
+      options:[{sku:"TORI-GIANT-CONTROL-MINI-ROAD-1", previews:[], available:true, result:"unknown", reason:"inspection_required", specification:"fits_by_specification"}], services:[],
     }]}));
     const cart: Cart = {checkout_id:order,revision:3,usd_rate:null,lines:[],services:[]};
     await page.route("**/api/cart", r => r.fulfill({json:cart}));
@@ -44,6 +44,9 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(page.getByText(vi ? "Chưa có xác nhận lắp đặt." : "Installation unconfirmed.")).toBeVisible();
     await page.getByRole("button",{name:vi?"Van":"Valve",exact:true}).press("Enter");
     await expect(page.getByText(vi?/loại van/:/valve type/)).toBeVisible();
+    // Before inspection staff see only the specification line, no verdict and no store check.
+    await expect(page.getByText(vi ? "Theo thông số: hợp" : "By specification: fits", {exact:true})).toBeVisible();
+    await expect(page.getByText(vi ? /Cần kiểm tra|cần kiểm tra tại cửa hàng/ : /Check required|check at the store/)).toHaveCount(0);
     await page.getByRole("button",{name:vi?/Thêm vào giỏ/:/Add loose/}).first().press("Enter");
     await expect(page.getByText(vi?/Đã thêm sản phẩm/:/Item added/)).toBeVisible();
     await expect(page.locator(".cart-trigger")).toHaveAccessibleName(vi ? "Giỏ hàng (1)" : "Cart (1)");
@@ -74,7 +77,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await page.goto("/admin/orders/" + order);
     await page.getByLabel("Vị trí lắp").fill("pedal");
     await page.getByRole("button",{name:"Ghi nhận lắp đặt"}).press("Enter");
-    await expect(page.getByText("Đã lưu thay đổi.")).toBeVisible();
+    await expect(page.getByRole("region", { name: "Thông báo" }).getByText("Đã lưu thay đổi.")).toBeVisible();
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   });
 
@@ -93,7 +96,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await page.goto("/admin/orders/" + order);
     await page.getByLabel("Thực tế bàn giao").selectOption("loose");
     await page.getByRole("button",{name:"Ghi nhận bàn giao"}).press("Enter");
-    await expect(page.getByText("Đã lưu thay đổi.")).toBeVisible();
+    await expect(page.getByRole("region", { name: "Thông báo" }).getByText("Đã lưu thay đổi.")).toBeVisible();
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   });
 }

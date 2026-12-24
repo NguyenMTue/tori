@@ -21,14 +21,23 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select, text, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
-from test_account_data import Person, Shop, customer_life, visitor, warranty_life
-from test_account_security import mails
+from test_account_data import (
+    Person,
+    Shop,
+    customer_life,
+    signed_in_ago,
+    visitor,
+    warranty_life,
+)
+from test_account_security import FixedClock, mails
 from test_cash import sign_in
 from test_checkout import audit_mark, pay_request, pickup_slot
 from test_social_signup import FakeProvider
 
 from tori import account_deletion
+from tori.account import Mailbox
 from tori.account_deletion import blockers, erase, lock_history, page_size
+from tori.account_export import guest_visits, linked_orders
 from tori.account_mail import queue_proof
 from tori.auth import login_provider, passwords
 from tori.db import Base, database_engine
@@ -369,7 +378,10 @@ def test_a_guest_visit_booked_while_confirming_keeps_its_contact(
 
 
 @accessory
-def test_request_can_be_withdrawn_until_it_is_confirmed(shop: Shop) -> None:
+def test_request_can_be_withdrawn_until_it_is_confirmed(
+    shop: Shop, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("tori.account_security.datetime", FixedClock)
     person = customer_life(shop)
     client = person.client
     assert client.get(own_url).json() == {"requested_at": None}
@@ -397,15 +409,6 @@ def test_request_can_be_withdrawn_until_it_is_confirmed(shop: Shop) -> None:
     requested(client)
     client.delete(own_url)
     assert client.post(own_url).status_code == 429
-
-
-def signed_in_ago(email: str, minutes: int) -> None:
-    with Session(database_engine()) as db, db.begin():
-        db.execute(
-            update(LoginSession)
-            .where(LoginSession.user_id.in_(select(User.id).where(User.email == email)))
-            .values(proved_at=func.clock_timestamp() - timedelta(minutes=minutes))
-        )
 
 
 def test_requesting_needs_a_recent_sign_in(shop: Shop) -> None:
@@ -581,6 +584,32 @@ def test_guest_orders_under_the_proven_address_go_with_the_account(
     assert done.status_code == 204, done.text
     with Session(database_engine()) as db:
         assert db.get_one(Order, theirs).snapshot["contact"]["email"] == unverified
+
+
+@accessory
+def test_a_dotted_capital_i_is_not_a_plain_i(shop: Shop) -> None:
+    """Postgres' own lower() turns 'İ' into 'i', the mailbox normaliser does not."""
+    mark = f"pii-{uuid4().hex[:24]}"
+    # Stored the way signup stores it: through the mailbox normaliser.
+    typed = f"{mark}-İ@example.test"
+    dotted = sign_in(visitor(uuid4().hex), email=Mailbox(email=typed).email)
+    plain = sign_in(visitor(uuid4().hex), email=f"{mark}-i@example.test")
+    order_id = test_account_data.place(visitor(uuid4().hex), shop, f"{mark}-İ", None)
+    [day] = test_abuse_limits.open_days(shop.stores[0], 1)
+    booked = test_abuse_limits.book(
+        visitor(uuid4().hex),
+        shop.stores[0],
+        test_abuse_limits.at(day, 0),
+        typed,
+    )
+    assert booked.status_code == 201, booked.text
+    visit = UUID(booked.json()["id"])
+    with Session(database_engine()) as db:
+        for email, theirs in ((dotted, True), (plain, False)):
+            user = db.scalars(select(User).where(User.email == email)).one()
+            orders = db.scalars(linked_orders(user)).all()
+            visits = db.scalars(guest_visits(user)).all()
+            assert (order_id in orders, visit in visits) == (theirs, theirs)
 
 
 Change = Callable[[Session, Person], None]
@@ -860,22 +889,6 @@ def test_confirming_needs_a_recent_sign_in(shop: Shop) -> None:
     assert shop.admin.post(path).status_code == 204
 
 
-def test_downloading_data_needs_a_recent_sign_in(shop: Shop) -> None:
-    """A session left open does not hand the whole account over in one file."""
-    client = visitor(uuid4().hex)
-    email = sign_in(client)
-    signed_in_ago(email, 16)
-    late = client.post("/api/me/export")
-    assert late.status_code == 401
-    assert late.json()["detail"] == {"code": "recent_sign_in_required"}
-    assert "content-disposition" not in late.headers
-    assert client.get("/api/me").status_code == 200
-    signed_in_ago(email, 14)
-    # The refusal did not use up a download.
-    codes = [client.post("/api/me/export").status_code for _ in range(4)]
-    assert codes == [200, 200, 200, 429]
-
-
 def test_granting_a_desk_role_needs_a_recent_sign_in(shop: Shop) -> None:
     client = visitor(uuid4().hex)
     email = sign_in(client)
@@ -883,40 +896,58 @@ def test_granting_a_desk_role_needs_a_recent_sign_in(shop: Shop) -> None:
     with Session(database_engine()) as db:
         user_id = db.scalars(select(User.id).where(User.email == email)).one()
     path = f"/api/admin/users/{user_id}/role"
-    grants = (
-        {"role": "staff", "store_id": shop.stores[0]},
-        {"role": "admin", "store_id": None},
-    )
+    staff = {"role": "staff", "store_id": shop.stores[0]}
     before = {"previous_role": "customer", "previous_store_id": None}
+
+    def set_admin_password(password_hash: str | None) -> None:
+        with Session(database_engine()) as db, db.begin():
+            db.get_one(User, shop.admin_id).password_hash = password_hash
+
+    def refused(status: int, code: str) -> None:
+        for grant in (staff, {"role": "admin", "store_id": None}):
+            late = shop.admin.put(path, json={**grant, **before, "reason": "New hire"})
+            assert late.status_code == status
+            assert late.json()["detail"] == {"code": code}
+        with Session(database_engine()) as db:
+            assert db.get_one(User, user_id).role == "customer"
+            assert db.scalars(changes).all() == []
+        # A refused grant leaves the person signed in and the admin's list open.
+        assert client.get("/api/me").status_code == 200
+        assert shop.admin.get("/api/admin/users").status_code == 200
+
+    def take_away() -> None:
+        taken = shop.admin.put(
+            path,
+            json={
+                "role": "customer",
+                "store_id": None,
+                "previous_role": "staff",
+                "previous_store_id": shop.stores[0],
+                "reason": "Left the shop",
+            },
+        )
+        assert taken.status_code == 200, taken.text
+        assert taken.json()["role"] == "customer"
+
+    changes = select(DeskRoleChange.id).where(DeskRoleChange.user_id == user_id)
     signed_in_ago(admin_email, 16)
-    for grant in grants:
-        late = shop.admin.put(path, json={**grant, **before, "reason": "New hire"})
-        assert late.status_code == 401
-        assert late.json()["detail"] == {"code": "recent_sign_in_required"}
+    refused(401, "recent_sign_in_required")
     with Session(database_engine()) as db:
-        assert db.get_one(User, user_id).role == "customer"
-        changes = select(DeskRoleChange.id).where(DeskRoleChange.user_id == user_id)
-        assert db.scalars(changes).all() == []
-    # A refused grant leaves the person signed in and the admin's list open.
-    assert client.get("/api/me").status_code == 200
-    assert shop.admin.get("/api/admin/users").status_code == 200
+        password_hash = db.get_one(User, shop.admin_id).password_hash
+    # Signing in again cannot help an admin who has only Google or Facebook.
+    set_admin_password(None)
+    refused(409, "password_not_set")
+    set_admin_password(password_hash)
+    login = {"email": admin_email, "password": "local-test"}
+    assert shop.admin.post("/api/auth/login", json=login).status_code == 200
     signed_in_ago(admin_email, 14)
-    granted = shop.admin.put(path, json={**grants[0], **before, "reason": "New hire"})
+    granted = shop.admin.put(path, json={**staff, **before, "reason": "New hire"})
     assert granted.status_code == 200, granted.text
     assert granted.json()["role"] == "staff"
-    # Taking the role away again does not wait for a fresh sign-in.
+    # Taking the role away does not wait for a password, not even a first one.
     signed_in_ago(admin_email, 16)
-    taken = shop.admin.put(
-        path,
-        json={
-            "role": "customer",
-            "store_id": None,
-            "previous_role": "staff",
-            "previous_store_id": shop.stores[0],
-            "reason": "Left the shop",
-        },
-    )
-    assert taken.status_code == 200, taken.text
+    set_admin_password(None)
+    take_away()
     with Session(database_engine()) as db:
         assert db.get_one(User, user_id).role == "customer"
         assert len(db.scalars(changes).all()) == 2
@@ -925,7 +956,7 @@ def test_granting_a_desk_role_needs_a_recent_sign_in(shop: Shop) -> None:
 def test_a_reset_mail_cannot_bring_the_address_back(shop: Shop) -> None:
     client = visitor(uuid4().hex)
     email = sign_in(client)
-    with Session(database_engine()) as db, ThreadPoolExecutor(max_workers=1) as pool:
+    with ThreadPoolExecutor(max_workers=1) as pool, Session(database_engine()) as db:
         user = db.scalars(
             select(User).where(User.email == email).with_for_update()
         ).one()

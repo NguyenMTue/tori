@@ -27,7 +27,7 @@ def database_engine() -> Engine:
 
 @cache
 def engine_for(url: str) -> Engine:
-    return create_engine(url, pool_pre_ping=True)
+    return create_engine(url, pool_pre_ping=True, hide_parameters=True)
 
 
 def db_session() -> Iterator[Session]:

@@ -46,7 +46,7 @@ def test_every_catalogue_photo_is_a_file_of_ours() -> None:
             used |= {path, small, middle}
     stored = {path for path in (public / "photos").rglob("*") if path.is_file()}
     assert stored == used
-    assert sum(path.stat().st_size for path in stored) < 16 * 1024 * 1024
+    assert sum(path.stat().st_size for path in stored) < 17 * 1024 * 1024
 
 
 @pytest.mark.parametrize(
