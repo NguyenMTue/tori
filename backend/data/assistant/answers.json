@@ -226,9 +226,9 @@
   {
     "key": "warranty",
     "title_vi": "Bảo hành",
-    "body_vi": "Trang web Tori không công bố chính sách hay thời hạn bảo hành. Nếu món đã nhận bị lỗi, bạn gửi yêu cầu Hàng lỗi ở trang đơn hàng kèm ảnh, cửa hàng sẽ xem xét.",
+    "body_vi": "Bạn xem thời hạn và điều kiện ở mục Bảo hành trên trang của từng sản phẩm; món nào chưa ghi thì bạn hỏi cửa hàng. Với món đã nhận, bạn bấm Gửi yêu cầu bảo hành ở trang đơn hàng và mô tả lỗi, cửa hàng sẽ xem và trả lời tại đó. Gửi yêu cầu chưa có nghĩa là được chấp nhận.",
     "title_en": "Warranty",
-    "body_en": "The Tori website publishes no warranty policy or period. If something you received is faulty, send a \"Faulty goods\" request with photos on the order page and the shop will review it."
+    "body_en": "See the period and the conditions under \"Warranty\" on the page of each product; if nothing is recorded there, ask the store. For an item you have received, choose \"Request warranty service\" on the order page and describe the fault; the store reviews it and answers there. A request is not yet an accepted warranty."
   },
   {
     "key": "see_order",

@@ -122,8 +122,10 @@ TERMS = [
         "hoàn tiền món đó, không hoàn phí giao."
     ),
     (
-        "Bảo hành\nTrang web Tori không công bố chính sách hay thời hạn bảo hành. Nếu món đã "
-        "nhận bị lỗi, bạn gửi yêu cầu Hàng lỗi ở trang đơn hàng kèm ảnh, cửa hàng sẽ xem xét."
+        "Bảo hành\nBạn xem thời hạn và điều kiện ở mục Bảo hành trên trang của từng sản phẩm; "
+        "món nào chưa ghi thì bạn hỏi cửa hàng. Với món đã nhận, bạn bấm Gửi yêu cầu bảo hành ở "
+        "trang đơn hàng và mô tả lỗi, cửa hàng sẽ xem và trả lời tại đó. Gửi yêu cầu chưa có "
+        "nghĩa là được chấp nhận."
     ),
     "Liên hệ\nTori không công bố số điện thoại, Zalo hay Facebook. Bạn nhắn ở trang Hỗ trợ.",
     "Cửa hàng ở đâu\nTori có cửa hàng tại Hà Nội và Thành phố Hồ Chí Minh.",

@@ -33,6 +33,7 @@ const groups: { vi: string; en: string; items: Item[] }[] = [
   { vi: "Quản lý", en: "Management", items: [
     ["revenue", "Doanh thu", "Revenue", true],
     ["users", "Người dùng", "Users", true],
+    ["account-deletions", "Yêu cầu xóa tài khoản", "Account deletions", true],
     ["assistant", "Trợ lý AI", "AI assistant", true],
     ["knowledge", "Dạy trợ lý", "Teach the assistant", true],
     ["audit", "Nhật ký thay đổi", "Change log", true],

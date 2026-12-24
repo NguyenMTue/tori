@@ -95,6 +95,10 @@
 /* The footer ends above the bird, so nothing sits under it at the end of a page. */
 #root > .site-footer { padding-bottom: 5.5rem; }
 
+/* Above the button that stops the film of the home page. */
+@media (min-width: 721px) {
+  body:has(.film-switch) .chat-open { bottom: calc(clamp(1.75rem, 7svh, 4.5rem) + 4rem); }
+}
 @media (max-width: 720px) {
   .chat-panel { inset: 0; width: 100%; height: 100dvh; border: 0; border-radius: 0; }
   .chat-panel > .chat { padding-bottom: max(.7rem, env(safe-area-inset-bottom)); }

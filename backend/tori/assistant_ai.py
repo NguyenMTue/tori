@@ -40,7 +40,7 @@ from tori.assistant_memory import (
     remember,
     report,
 )
-from tori.assistant_privacy import model_text
+from tori.assistant_privacy import model_text, shows_contact
 from tori.assistant_rules import Kind, amounts_in, negated
 from tori.assistant_shop import (
     briefly,
@@ -307,7 +307,9 @@ def start_turn(
 
 def doubt(turn: Turn, sentence: str, *, first: bool = False) -> Kind | None:
     """What nothing bears out in a sentence. The turn's record counts it."""
-    kind = turn.facts.unbacked(sentence)
+    kind: Kind | None = (
+        "contact" if shows_contact(sentence) else turn.facts.unbacked(sentence)
+    )
     if kind is None and first and turn.facts.strange and not negated.search(sentence):
         kind = "product"  # Speaks of another model as if it were the one asked for.
     if kind is None and in_another_language(turn, sentence):
@@ -838,7 +840,16 @@ async def conversation(
             reason = (
                 "bot_paused" if error.detail == "bot_paused" else "session_required"
             )
-        except (anthropic.APIError, SQLAlchemyError, ValueError):
+        except anthropic.APIError as error:
+            mode, reason = "fallback", "unavailable"
+            # Class and status only: the message can quote the key or the prompt.
+            logger.warning(
+                "assistant provider error turn=%s type=%s status=%s",
+                turn.id,
+                type(error).__name__,
+                getattr(error, "status_code", None),
+            )
+        except (SQLAlchemyError, ValueError):
             mode, reason = "fallback", "unavailable"
         finally:
             actual = turn.spend + (MAX_ROUND_COST if turn.reserved_round else 0)

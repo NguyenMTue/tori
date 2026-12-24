@@ -105,6 +105,8 @@ An answer is made in four steps, so that the model only has to write:
    names no product is about the goods of the question, and a bare "yes" says what the
    question has asked. When an answer begins wrong the model writes it anew, once; a wrong
    sentence later on is left out.
+   Mobile and account numbers, email addresses and links to other sites never pass, even when
+   staff have written them down.
 
    The check is a net and no proof. It knows wordings, so a rule that is told wrongly in new
    words ("you can cancel after it was sent") can pass, and a true but unclear sentence can

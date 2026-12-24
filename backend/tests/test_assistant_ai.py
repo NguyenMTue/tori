@@ -30,6 +30,7 @@ from test_checkout import (
 
 from tori import assistant_ai, assistant_budget, assistant_memory, auth
 from tori.assistant_budget import Reservation
+from tori.assistant_privacy import shows_contact
 from tori.auth import session_cookie, token_hash
 from tori.checkout import guest_cookie
 from tori.db import database_engine
@@ -1579,6 +1580,66 @@ def test_every_wrong_sentence_is_counted_without_its_text(
     assert turn["corrections"] == ["offer", "offer", "price"]
     assert report.json()["corrected"] == before + 1
     assert "10%" not in report.text
+
+
+def test_contact_payment_and_outside_links_are_not_shown(
+    shop: Data, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, _, _ = shop
+    answer = (
+        f"Xem {origin}/bikes nhé. Gọi 0912 345 678 để đặt cọc. "
+        "Chuyển khoản STK 1903 4567 8901 nhé. "
+        "Trả tiền tại https://pay.example.com/tori."
+    )
+    use_server(monkeypatch, Server([[answer]]))
+    events = ask(client, "Đặt cọc thế nào?")
+    assert of(events, "text") == [f"Xem {origin}/bikes nhé."]
+
+
+@pytest.mark.parametrize(
+    ("sentence", "blocked"),
+    [
+        ("Xem /bikes và /cart.", False),
+        ("See https://tori.vn/stores.", False),
+        ("Vào tori.vn nhé.", False),
+        ("Giá 6.500.125đ, khung 54 cm, tốc độ 25 km/h.", False),
+        ("Sirrus X 2.0 (24.439.032 ₫) còn hàng.", False),
+        ("Gọi 09**12**345678.", True),
+        ("Gọi ０９１２３４５６７８.", True),
+        ("Gửi mail pay@tori.vn.", True),
+        ("Nhắn zalo.me/abc.", True),
+        ("Vào evil.com.", True),
+        ("Vào //evil.com/pay.", True),
+        ("Vào www.evil.example.", True),
+        ("Vào https://tori.vn.evil.com/pay.", True),
+        ("Vào https://tori.vn@evil.com.", True),
+        ("Vào https://tori.vn//evil.com.", True),
+        ("Vào https://tori.vn/?next=https://evil.com.", True),
+    ],
+)
+def test_only_this_site_links_pass(
+    monkeypatch: pytest.MonkeyPatch, sentence: str, blocked: bool
+) -> None:
+    monkeypatch.setenv("APP_ORIGIN", "https://tori.vn")
+    assert shows_contact(sentence) is blocked
+
+
+@pytest.mark.parametrize("status", [401, 529])
+def test_provider_error_is_logged_without_key_or_text(
+    shop: Data,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    status: int,
+) -> None:
+    client, _, _ = shop
+    use_server(monkeypatch, Server([["Xin chào."]], status=status))
+    (done,) = of(ask(client, "Câu hỏi bí mật"), "done")
+    (line,) = [item for item in caplog.records if item.name == assistant_ai.__name__]
+    kind = {401: "AuthenticationError", 529: "OverloadedError"}[status]
+    assert line.getMessage() == (
+        f"assistant provider error turn={done['turn_id']} type={kind} status={status}"
+    )
+    assert line.exc_info is None
 
 
 def test_the_first_turn_of_a_day_prunes_old_rows(

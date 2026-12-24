@@ -11,6 +11,7 @@ from functools import lru_cache
 from typing import Literal
 
 from tori.assistant_delivery import Place, destinations
+from tori.assistant_privacy import without_own_site
 
 # What an unbacked sentence was about. The turn record keeps this and never the text.
 Kind = Literal[
@@ -189,7 +190,7 @@ _not_offered = re.compile(
     r"|n['’]t\b",
     re.IGNORECASE,
 )
-# No record of the shop holds a warranty, so a stated length has nothing behind it.
+# The assistant does not read the recorded terms, so a stated length has nothing behind it.
 _warranty = re.compile(
     r"\b(?:bảo hành|warrant\w+|guarantee\w*|covered for)\b", re.IGNORECASE
 )
@@ -630,7 +631,7 @@ class Rules:
 
     def _contacts_hold(self, text: str) -> bool:
         """Whether an address, a number or an opening hour is written down."""
-        told = [match[0] for match in _reach.finditer(text)]
+        told = [match[0] for match in _reach.finditer(without_own_site(text))]
         for match in _street.finditer(text):
             name = match["ward"] or match["street"]
             if name.isdigit() or name[0].isupper():
