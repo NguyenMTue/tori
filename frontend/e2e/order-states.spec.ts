@@ -31,6 +31,16 @@ for (const locale of locales) test(`the desk reads what an inspection does to an
     .toContainText(locale === "vi" ? "chuyển thành trả hàng và hoàn tiền. Món mới không còn được giữ." : "It becomes a return with a refund, and the new item is no longer held.");
 });
 
+for (const locale of locales) test(`the account list says which orders are cancelled in ${locale}`, async ({ page }) => {
+  const row = { order_id: id, state: "kept", cancelled: false, currency: "VND", total_minor: 295000 };
+  await page.route("**/api/me", (route) => route.fulfill({ json: { email: "buyer@example.test", role: "customer" } }));
+  await page.route("**/api/me/orders", (route) => route.fulfill({ json: [row, { ...row, order_id: "gone", cancelled: true }] }));
+  await open(page, locale, "/account", {});
+  const list = page.locator(".account-orders > li");
+  await expect(list.first()).toContainText(locale === "vi" ? "Đã xác nhận · " : "Confirmed · ");
+  await expect(list.last()).toContainText(locale === "vi" ? "Đã hủy · " : "Cancelled · ");
+});
+
 for (const locale of locales) test(`an unpaid cash order says so to customer and desk in ${locale}`, async ({ page }) => {
   await open(page, locale, `/orders/${id}`, { ...customerOrder, shipments: [parcel], cash });
   await expect(page.getByText(locale === "vi" ? "Chưa thanh toán. Hãy trả 4.250.000 ₫ tiền mặt khi nhận hàng." : "Not paid yet. Pay ₫4,250,000 in cash when you receive the order.")).toBeVisible();
