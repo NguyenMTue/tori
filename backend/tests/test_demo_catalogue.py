@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 from uuid import UUID
 
+import demo_helpers
 import pytest
 from demo_helpers import backend, run, secrets
 from fastapi.testclient import TestClient
@@ -29,6 +30,9 @@ from tori.real_catalogue import (
     read_variant_weights,
     seed_real_catalogue,
 )
+
+# A module name, so pytest finds the fixture.
+empty_database = demo_helpers.empty_database
 
 
 def counts() -> dict[str, int]:

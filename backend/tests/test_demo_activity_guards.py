@@ -1,5 +1,6 @@
 from datetime import timedelta
 
+import demo_helpers
 import pytest
 from demo_helpers import run
 from sqlalchemy import select
@@ -22,6 +23,9 @@ from tori.models import (
     OrderAction,
 )
 from tori.rates import database_time
+
+# A module name, so pytest finds the fixture.
+empty_database = demo_helpers.empty_database
 
 
 def test_demo_activity_leaves_a_real_order_under_a_demo_key_alone(

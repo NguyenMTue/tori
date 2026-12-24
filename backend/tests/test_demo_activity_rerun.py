@@ -1,5 +1,6 @@
 from datetime import timedelta
 
+import demo_helpers
 import pytest
 from demo_helpers import activity_counts, run
 from fastapi.testclient import TestClient
@@ -25,6 +26,9 @@ from tori.models import (
     ReturnClaim,
 )
 from tori.rates import database_time
+
+# A module name, so pytest finds the fixture.
+empty_database = demo_helpers.empty_database
 
 
 def test_demo_activity_rerun_finishes_an_order_a_crash_left_half_done(

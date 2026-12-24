@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta
 
+import demo_helpers
 import pytest
 from demo_helpers import activity_counts, run
 from sqlalchemy import func, select, update
@@ -23,6 +24,9 @@ from tori.models import (
     WorkshopDay,
 )
 from tori.rates import database_time, local_time
+
+# A module name, so pytest finds the fixture.
+empty_database = demo_helpers.empty_database
 
 
 class NoMail:
