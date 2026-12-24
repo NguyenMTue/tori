@@ -92,7 +92,7 @@ test("books the free first-year service from the order page", async ({ page, bas
     if (path === "/bookings/visit") return { json: visit("first-year-service", { name: "First-Year Service", visit: { name: "Sirrus", size: "M" } }) };
   });
   await page.goto("/orders/order");
-  await expect(page.getByText(/Sirrus · Size M · Free until/)).toBeVisible();
+  await expect(page.getByText(/Sirrus · Size M · Free until Jan 1, 2100/)).toBeVisible();
   await expect(page.locator('dt:text-is("Trade-in credit") + dd')).toHaveText("₫2,000,000");
   await page.getByRole("button", { name: "Book free service" }).click();
   await page.getByRole("combobox", { name: "Store", exact: true }).selectOption("2");
