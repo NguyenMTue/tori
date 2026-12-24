@@ -15,7 +15,7 @@ from sqlalchemy import (
     update,
 )
 
-from tori.account_export import guest_visits, linked_orders
+from tori.account_export import guest_visits, linked_orders, visit_for
 from tori.account_mail import queue_proof
 from tori.account_security import limit_account, mutation, require_recent_sign_in
 from tori.admin_audit import audit_change
@@ -51,6 +51,7 @@ from tori.models import (
     SocialSignupProof,
     SupportMessage,
     SupportThread,
+    TradeIn,
     User,
     WarrantyRequest,
 )
@@ -130,6 +131,7 @@ def own_bookings(user: User, orders: Select[UUID] | list[UUID]) -> Select[UUID]:
         .where(
             or_(
                 Booking.order_id.in_(orders),
+                visit_for(orders),
                 Assessment.principal == user.id,
             )
         )
@@ -463,6 +465,28 @@ def erase(db: Database, user: User, owned: list[UUID], visits: list[UUID]) -> No
             OrderHistory.details.has_key("reason"),
         )
         .values(details=OrderHistory.details.op("||")({"reason": removed}))
+    )
+
+    # Nobody waits for the answer to an open request: it leaves the store's queue.
+    db.execute(
+        update(TradeIn)
+        .where(TradeIn.user_id == user.id, TradeIn.status == "requested")
+        .values(
+            status="declined",
+            note=removed,
+            updated_at=func.now(),
+            revision=TradeIn.revision + 1,
+        )
+    )
+    # A trade-in keeps its credit for the order that used it; the words go.
+    db.execute(
+        update(TradeIn)
+        .where(TradeIn.user_id == user.id)
+        .values(
+            bike=removed,
+            condition=removed,
+            note=case((TradeIn.note.is_(None), None), else_=removed),
+        )
     )
 
     # Workshop visits: the time and the work stay, the contact and the words go.
