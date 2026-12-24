@@ -85,7 +85,9 @@ async function allCards<Card>(path: string, locale: Locale, signal: AbortSignal,
   const cards: Card[] = [];
   let page: Card[];
   do {
-    page = await request<Card[]>(path, locale, signal, { ...filters, limit: "100", offset: String(cards.length) });
+    const params = { ...filters, limit: "100", offset: String(cards.length) };
+    if (cards.length === 0) delete (params as Record<string, string>).offset;
+    page = await request<Card[]>(path, locale, signal, params);
     cards.push(...page);
   } while (page.length === 100);
   return cards;
