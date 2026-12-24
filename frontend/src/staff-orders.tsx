@@ -89,6 +89,16 @@ function missedDelivery({ status, cash_delivery_attempts }: Order["shipments"][n
   if (status === "shipped" && cash_delivery_attempts) return vi ? "Lần giao đầu không gặp khách. Còn giao thêm một lần nữa. Nếu vẫn không gặp, đơn hàng bị hủy và khách không phải trả tiền." : "The customer was missed on the first visit. One more visit is left. If they are missed again, the order is cancelled and they have nothing to pay.";
 }
 
+const held = ({ status }: { status: string }) => status === "blocked" || status === "needs_review";
+
+/** Only the person who can close a held refund may repay the customer, so nobody pays twice. */
+function HeldRefund({ locale, role }: { locale: Locale; role: string }) {
+  const vi = locale === "vi";
+  if (role !== "admin") return <p role="note">{vi ? "Hãy báo cho quản trị viên. Đừng tự trả tiền cho khách." : "Tell an admin. Do not repay the customer yourself."}</p>;
+  return <p role="note">{vi ? "Trước khi trả tiền cho khách bằng cách khác, hãy làm theo mục " : "Before you repay the customer another way, follow the section "}
+    <a href="https://github.com/dinh144/tori#close-a-refund-that-staff-repay" target="_blank" rel="noreferrer">“Close a refund that staff repay”</a>{vi ? " trong README." : " in the README."}</p>;
+}
+
 export function StaffOrders({ locale }: { locale: Locale }) {
   const vi = locale === "vi";
   const [offset, setOffset] = useState(0);
@@ -200,7 +210,8 @@ export function StaffOrder({ locale, role }: { locale: Locale; role: string }) {
         </div>}
       </section>}
       {!!data.refunds?.length && <section className="admin-panel"><h2>{vi ? "Hoàn tiền" : "Refunds"}</h2>
-        <ul>{data.refunds.map((refund, index) => <li key={index}>{formatPrice(refund.amount_minor, locale, data.currency)} · {refundStatus(refund.status, locale)}{refund.includes_delivery_fee && ` · ${vi ? "Bao gồm phí giao hàng" : "Includes delivery fee"}`}</li>)}</ul>
+        <ul>{data.refunds.map((refund, index) => <li key={index}>{formatPrice(refund.amount_minor, locale, data.currency)} · {held(refund) ? vi ? "Chưa hoàn tiền được" : "Not refunded yet" : refundStatus(refund.status, locale)}{refund.includes_delivery_fee && ` · ${vi ? "Bao gồm phí giao hàng" : "Includes delivery fee"}`}</li>)}</ul>
+        {data.refunds.some(held) && <HeldRefund locale={locale} role={role} />}
       </section>}
       <StaffWarranty path={path} order={data} locale={locale} />
       {data.returns.map((claim) => <section key={claim.id} className="admin-panel">

@@ -15,9 +15,9 @@ const deskOrder = {
 };
 const locales = ["vi", "en"] as const;
 
-async function open(page: Page, locale: (typeof locales)[number], path: string, json: object) {
+async function open(page: Page, locale: (typeof locales)[number], path: string, json: object, role = "staff") {
   await page.addInitScript((value) => localStorage.setItem("tori-locale", value), locale);
-  if (path.startsWith("/admin")) await page.route("**/api/me", (route) => route.fulfill({ json: { email: "staff@example.test", role: "staff" } }));
+  if (path.startsWith("/admin")) await page.route("**/api/me", (route) => route.fulfill({ json: { email: "staff@example.test", role } }));
   await page.route("**/api/**/warranty", (route) => route.fulfill({ json: [] }));
   await page.route(`**/api${path}`, (route) => route.fulfill({ json }));
   await page.goto(path);
@@ -52,6 +52,17 @@ for (const locale of locales) test(`the handover form waits until the customer h
   await expect(page.getByText(locale === "vi" ? "vì xe đã hủy, đã trả hoặc đang có yêu cầu trả, đổi hàng" : "the bike was cancelled or returned, or has an open return")).toBeVisible();
   await open(page, locale, `/admin/orders/${id}`, { ...deskOrder, units: [{ ...bike, can_hand_over: true }], pickup: { ...pickup, state: "collected" } });
   await expect(save).toBeVisible();
+});
+
+for (const locale of locales) test(`a held refund tells staff and admins the next step in ${locale}`, async ({ page }) => {
+  const refunds = [{ amount_minor: 550000, status: "needs_review", includes_delivery_fee: false }];
+  await open(page, locale, `/admin/orders/${id}`, { ...deskOrder, currency: "VND", refunds });
+  await expect(page.getByRole("note")).toHaveText(locale === "vi" ? "Hãy báo cho quản trị viên. Đừng tự trả tiền cho khách." : "Tell an admin. Do not repay the customer yourself.");
+  await open(page, locale, `/admin/orders/${id}`, { ...deskOrder, currency: "VND", refunds }, "admin");
+  await expect(page.getByRole("note").getByRole("link", { name: "Close a refund that staff repay" })).toHaveAttribute("href", /#close-a-refund-that-staff-repay$/);
+  await expect(page.getByText(locale === "vi" ? "cửa hàng đang kiểm tra" : "the store is checking it")).toHaveCount(0);
+  await open(page, locale, `/orders/${id}`, { ...customerOrder, refunds });
+  await expect(page.getByText(locale === "vi" ? "Chưa xác nhận đã hoàn tiền — cửa hàng đang kiểm tra" : "Refund not confirmed — the store is checking it")).toBeVisible();
 });
 
 for (const locale of locales) test(`an unpaid cash order says so to customer and desk in ${locale}`, async ({ page }) => {
