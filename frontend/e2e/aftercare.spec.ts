@@ -327,9 +327,9 @@ test("swaps a delivered helmet for its other colour without moving money", async
     await desk.getByRole("combobox", { name: "Condition" }).selectOption("saleable");
     await desk.getByRole("combobox", { name: "Verified issue" }).selectOption("unused");
     await desk.getByRole("button", { name: "Receive return" }).click();
-    // Two colours share a name: the desk needs the code of the old item and the lot of the new one.
+    // Two colours share a name: the desk needs the code of the old item. The demo stock has no verified lot to show.
     await expect(desk.getByRole("heading", { name: /^Exchange · .+ · TORI-GIANT-PATH-MIPS-1$/ })).toBeVisible();
-    await expect(desk.getByText(/New item: TORI-GIANT-PATH-MIPS-2.* · lot \S+ · held/)).toBeVisible();
+    await expect(desk.getByText(/New item: TORI-GIANT-PATH-MIPS-2.*Phantom Green · held$/)).toBeVisible();
     await desk.getByRole("textbox", { name: "Reason" }).fill("Given to the customer");
     await expect(desk.getByRole("button", { name: "Return instead of exchange" })).toHaveCount(0);
     await desk.getByRole("button", { name: "New item handed over" }).click();
