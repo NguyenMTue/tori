@@ -12,6 +12,7 @@ import { rewardNumber } from "./rewards";
 import { OrderWarranty } from "./warranty";
 import { NativeSelect, NativeSelectOption } from "./components/ui/native-select";
 import { Loading, WaitButton } from "./states";
+import { GuestDone } from "./guest-done";
 
 interface Order {
   id: string;
@@ -171,5 +172,6 @@ function OrderView({ locale, orderId, result }: { locale: Locale; orderId: strin
       </>}
     </>}
     <Button type="button" onClick={() => setVersion((current) => current + 1)}>{text.refresh}</Button>
+    {order && !result && <GuestDone locale={locale} />}
   </section>;
 }
