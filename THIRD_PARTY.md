@@ -95,7 +95,16 @@ free to use and change, no credit required; the people and brands in a clip do n
 The files in `frontend/public/models` were made for this project after the makers' product photos.
 The products, names and marks on them belong to the brands. Sides that no photo shows are plain or estimated.
 
-- Modelled in Blender for this project: `specialized-sirrus-x-2-0`, `giant-recon-hl-900`, `giant-illuminator-light-combo`.
+- Modelled in Blender for this project: `specialized-sirrus-x-2-0`, `giant-recon-hl-900`,
+  `giant-illuminator-light-combo`, `bontrager-handlebar-water-bottle-cage-clamp`, `brompton-c-line-4-speed`,
+  `brompton-g-line-8-speed`, `camelbak-podium-620`, `canyon-neuron-5`, `canyon-precede-on-comfort-5`,
+  `fizik-kudo-mips`, `fizik-tempo-argo-r3`, `fizik-tempo-bondcush`, `giant-control-mini-road`,
+  `giant-control-tower-1`, `giant-escape-disc-2`, `giant-escape-fender-set`, `giant-flex-key-coil-10`,
+  `giant-gateway-sidecar`, `giant-race-day-socks`, `giant-recon-tl-100`, `giant-surelock-flex-combo-8`,
+  `giant-talon-20-lite`, `giant-tire-lever-set`, `giant-tubeless-tire-installation-tool`,
+  `giant-ultra-light-pedals`, `maxxis-ikon-29x2-20`, `maxxis-pursuer-700x28c`, `sahoo-12-in-1-multi-tool`,
+  `specialized-chisel-comp`, `specialized-p-4`, `sram-xx-sl-eagle-transmission-chain`, `topeak-cagemount`,
+  `trek-fx-2-gen-4`, `trek-precaliber-20-7-speed`, `wahoo-elemnt-bolt-3`, `wahoo-rpm-cadence-sensor`.
 - Built from the outline and surface of the maker's photo: `liv-zorya-long-finger-gloves`, `giant-podium-gel-gloves`.
 - Shape started from an image-to-3D model, then rebuilt and textured from the maker's photo:
   `giant-path-mips`, `sahoo-le-saddle-bag`, `giant-transfer-long-sleeve-jersey`. Tools used, none of them shipped here:
