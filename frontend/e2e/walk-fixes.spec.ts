@@ -26,13 +26,13 @@ test("the size finder opens at the bike's own chart and keeps the chosen colour"
 });
 
 /** The shop's own prices at a fixed rate of 25,000 dong; the test database holds no rate. */
-async function dollars(page: Page) {
+async function dollars(page: Page, rate: { vnd_per_usd?: string } = { vnd_per_usd: "25000" }) {
   await page.addInitScript(() => localStorage.setItem("tori-locale", "en"));
   await page.route(/\/api\/(bikes|products)\?/, async (route) => {
     const response = await route.fetch();
     const cards = await response.json() as { from_price_vnd: number | null }[];
     await route.fulfill({ response, json: cards.map((card) => ({
-      ...card, from_price_usd_minor: card.from_price_vnd && Math.round(card.from_price_vnd / 250), usd_rate: { source: "Test", effective_on: "2026-12-25" },
+      ...card, from_price_usd_minor: card.from_price_vnd && Math.round(card.from_price_vnd / 250), usd_rate: { source: "Test", effective_on: "2026-12-25", ...rate },
     })) });
   });
 }
@@ -54,13 +54,24 @@ test("the price filter takes dollars on an English page", async ({ page, isMobil
   for (const price of prices) expect(Number(price.replace(/[^\d.]/g, ""))).toBeLessThanOrEqual(1000);
 });
 
-test("the bench and the home workshop show dollars on an English page", async ({ page }) => {
+test("the bench shows dollars on an English page, and the home workshop the dong it charges", async ({ page }) => {
   await dollars(page);
   await page.goto("/bench");
   await expect.soft(page.getByTestId("bench-total")).toHaveText(/^\$[\d,]+\.\d\d$/);
   await page.goto("/");
-  await expect(page.locator(".jobs b").filter({ hasText: "$" }).first()).toBeAttached();
-  await expect(page.locator(".jobs b").filter({ hasText: "₫" })).toHaveCount(0);
+  await expect(page.locator(".jobs b").filter({ hasText: "₫" }).first()).toBeAttached();
+  await expect(page.locator(".jobs b").filter({ hasText: "$" })).toHaveCount(0);
+});
+
+test("without the rate from an older server the filter and the bench stay in dong", async ({ page, isMobile }) => {
+  await dollars(page, {});
+  await page.goto("/bench");
+  await expect(page.getByTestId("bench-total")).toHaveText(/^₫[\d,]{6,}$/);
+  await page.goto("/bikes?max_price_vnd=25000124");
+  await expect(page.locator(".shop-tile").first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "Remove filter: Up to ₫25,000,124" })).toBeVisible();
+  if (isMobile) await page.getByRole("button", { name: /^Filters/ }).click();
+  await expect(page.getByRole("textbox", { name: "Maximum price (VND)" })).toHaveValue("25000124");
 });
 
 test("each page names its tab, and clothes have a plain cart button", async ({ page }) => {

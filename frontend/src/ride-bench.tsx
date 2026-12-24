@@ -6,7 +6,7 @@ import { addable, points, reasonText, specText, verdicts, zones } from "./bench-
 import type { BenchItem, Mount } from "./bench-data";
 import type { BenchScene } from "./bench-scene";
 import { AddToCart } from "./cart";
-import { centsPerDong, RateCredit } from "./rate-credit";
+import { RateCredit, usdCents } from "./rate-credit";
 import { NativeSelect, NativeSelectOption } from "./components/ui/native-select";
 
 // The bike the bench opens with: its specs state rack and kickstand mounts.
@@ -19,10 +19,10 @@ type SceneStatus = "still" | "loading" | "live" | "error";
 export function RideBench({ locale, currency }: Display) {
   const vi = locale === "vi";
   const [bikes, setBikes] = useState<ProductCard[]>();
-  const cents = currency === "USD" ? centsPerDong(bikes) : undefined;
+  const rate = currency === "USD" ? bikes?.[0]?.usd_rate?.vnd_per_usd : undefined;
   // Each price is rounded by itself, as in the cart.
-  const amount = (vnd: number) => cents ? Math.round(vnd * cents) : vnd;
-  const price = (value: number) => formatPrice(value, locale, cents ? "USD" : "VND");
+  const amount = (vnd: number) => rate ? usdCents(vnd, rate) : vnd;
+  const price = (value: number) => formatPrice(value, locale, rate ? "USD" : "VND");
   const [bikeSlug, setBikeSlug] = useState(firstBike);
   const [bench, setBench] = useState<{ bike: string; items?: BenchItem[] }>();
   const [choice, setChoice] = useState<string>();
@@ -267,7 +267,7 @@ export function RideBench({ locale, currency }: Display) {
             {selected.fit.attachment_spec && <p><small>{vi ? "Phụ kiện" : "Item"}: {specText(selected.fit.attachment_spec, locale)}</small></p>}
           </div>}
           <div className="bench-purchase">
-            <div><small>{vi ? "Tổng bộ xe" : "Build total"}</small><strong data-testid="bench-total">{price(total)}</strong>{cents && <RateCredit locale={locale} rate={bikes?.[0]?.usd_rate} />}</div>
+            <div><small>{vi ? "Tổng bộ xe" : "Build total"}</small><strong data-testid="bench-total">{price(total)}</strong>{rate && <RateCredit locale={locale} rate={bikes?.[0]?.usd_rate} />}</div>
             <div>
               <AddToCart sku={picked.flatMap((item) => item.sku ?? [])} locale={locale} loose label={vi ? "Vào giỏ" : "Add to cart"} />
               <p><small>{vi ? "Giỏ nhận phụ kiện đã chọn, chưa gồm xe. " : "The cart takes the chosen items, not the bike. "}

@@ -1,16 +1,24 @@
-import type { Locale, ProductCard, UsdRate } from "./api";
+import type { Locale, UsdRate } from "./api";
 
-/** US cents for one dong, read from the prices the page already shows; undefined without a USD rate.
- * shortcut: a derived rate can differ from the server by a cent; use the rate itself when the API sends it. */
-export function centsPerDong(cards: Pick<ProductCard, "from_price_vnd" | "from_price_usd_minor" | "usd_rate">[] = []) {
-  // The dearest price carries the smallest rounding error.
-  const [dearest] = cards.filter((card) => card.usd_rate && card.from_price_vnd && card.from_price_usd_minor).sort((a, b) => b.from_price_vnd! - a.from_price_vnd!);
-  return dearest && dearest.from_price_usd_minor! / dearest.from_price_vnd!;
+/** The exact rate as a fraction; a JavaScript number would round some prices to another cent. */
+function fraction(rate: string) {
+  const [whole, part = ""] = rate.split(".");
+  return [BigInt(whole + part), 10n ** BigInt(part.length)] as const;
 }
 
-/** A typed dollar bound in dong; half a cent of room keeps a price that shows exactly this amount. */
-export const dongBound = (dollars: number, cents: number, side: "from" | "to") =>
-  Math.max(0, side === "from" ? Math.floor((dollars * 100 - .5) / cents) : Math.ceil((dollars * 100 + .5) / cents));
+/** US cents for a price in dong, rounded as the server does (charge_minor in rates.py): half up, at least one cent. */
+export function usdCents(vnd: number, rate: string) {
+  const [dong, dollar] = fraction(rate);
+  const cents = Number((BigInt(vnd) * 200n * dollar + dong) / (2n * dong));
+  return vnd > 0 ? Math.max(1, cents) : cents;
+}
+
+/** A typed dollar bound in dong: the lowest or the highest price that shows exactly this amount. */
+export function dongBound(dollars: number, rate: string, side: "from" | "to") {
+  const [dong, dollar] = fraction(rate);
+  const below = (halfCents: number) => Number((BigInt(halfCents) * dong - 1n) / (200n * dollar));
+  return side === "from" ? Math.max(0, below(dollars * 200 - 1) + 1) : below(dollars * 200 + 1);
+}
 
 export function RateCredit({ locale, rate }: { locale: Locale; rate?: UsdRate | null }) {
   if (!rate) return null;

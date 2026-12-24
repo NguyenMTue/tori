@@ -9,7 +9,7 @@ import { Sheet, SheetClose, SheetContent, SheetFooter, SheetHeader, SheetTitle, 
 import { BrandLogo } from "./brand-logo";
 import { bikeCutout, cutouts } from "./cutouts";
 import { ProductPhoto } from "./media";
-import { centsPerDong, dongBound, RateCredit } from "./rate-credit";
+import { dongBound, RateCredit, usdCents } from "./rate-credit";
 import { useReflow } from "./reflow";
 import { CardShapes, Nothing } from "./states";
 import { storeName, useStores } from "./use-stores";
@@ -109,13 +109,13 @@ export function ProductList<Card extends ProductCard>({ title, groupBy, groups, 
   const list = useRef<HTMLUListElement>(null);
   useReflow(list, listed, true);
   // The address keeps dong, so a link means the same in both languages; the fields show the currency of the page.
-  const cents = currency === "USD" ? centsPerDong(all ?? result?.items ?? undefined) : undefined;
-  const unit = cents ? "USD" : "VND";
-  const dollars = (value: string) => Math.round(Number(value) * cents! / 100);
-  const price = (value: string) => cents ? formatPrice(dollars(value) * 100, locale, "USD") : formatPrice(Number(value), locale, "VND");
+  const rate = currency === "USD" ? (all ?? result?.items)?.[0]?.usd_rate?.vnd_per_usd : undefined;
+  const unit = rate ? "USD" : "VND";
+  const dollars = (value: string) => Math.round(usdCents(Number(value), rate!) / 100);
+  const price = (value: string) => rate ? formatPrice(dollars(value) * 100, locale, "USD") : formatPrice(Number(value), locale, "VND");
   const typed = (value: string, side: "from" | "to") => {
     const digits = value.replace(/\D/g, "");
-    return digits && cents ? String(dongBound(Number(digits), cents, side)) : digits;
+    return digits && rate ? String(dongBound(Number(digits), rate, side)) : digits;
   };
   const active: [string, string][] = [
     ...(group ? [[groupBy, groups.find((item) => item.key === group)!.name] as [string, string]] : []),
@@ -139,7 +139,7 @@ export function ProductList<Card extends ProductCard>({ title, groupBy, groups, 
     <fieldset className="filter-price">
       <legend>{`${copy.price} (${unit})`}</legend>
       {([["min_price_vnd", copy.above, copy.from, min, "from"], ["max_price_vnd", copy.below, copy.to, max, "to"]] as const).map(([name, short, label, value, side]) =>
-        <label key={name}><span aria-hidden="true">{short}</span> <Input value={value && cents ? dollars(value) : value} aria-label={`${label} (${unit})`} aria-invalid={swapped || undefined} aria-describedby={swapped ? `${where}-swapped` : undefined} inputMode="numeric" maxLength={cents ? 9 : 15} onChange={(event) => set({ [name]: typed(event.target.value, side) })} /></label>)}
+        <label key={name}><span aria-hidden="true">{short}</span> <Input value={value && rate ? dollars(value) : value} aria-label={`${label} (${unit})`} aria-invalid={swapped || undefined} aria-describedby={swapped ? `${where}-swapped` : undefined} inputMode="numeric" maxLength={rate ? 9 : 15} onChange={(event) => set({ [name]: typed(event.target.value, side) })} /></label>)}
       {swapped && <p id={`${where}-swapped`} role="alert">{copy.swapped}</p>}
     </fieldset>
     <label><input type="checkbox" checked={inStock} onChange={(event) => set({ in_stock: event.target.checked ? "true" : "" })} /> {stockLabel}</label>
