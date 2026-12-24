@@ -76,6 +76,10 @@ class DeskOrderSummary(BaseModel):
     payment_reviews: list[str]
 
 
+class DeskOrderRow(DeskOrderSummary):
+    customer_name: str | None
+
+
 class DeskUnit(BaseModel):
     last_event_id: int
     owned_bike: DeskBike | None
@@ -199,13 +203,13 @@ def orders(
     q: Annotated[str, Query(max_length=320)] = "",
     state: Literal["pending", "checking", "kept", "closed"] | None = None,
     store_id: Annotated[int | None, Query(gt=0, le=2_147_483_647)] = None,
-) -> list[DeskOrderSummary]:
+) -> list[DeskOrderRow]:
     response.headers["Cache-Control"] = "no-store"
     with db.begin():
         actor = staff_user(request, db)
         if store_id is not None:
             require_store(actor, store_id)
-        query = select(Order.id, Order.state)
+        query = select(Order.id, Order.state, Order.snapshot["contact"]["name"].astext)
         if actor.store_id is not None:
             query = query.where(order_scope(actor.store_id))
         elif store_id is not None:
@@ -223,12 +227,15 @@ def orders(
             .offset(offset)
             .limit(limit)
         ).all()
-        reasons = review_reasons(db, [order_id for order_id, _ in rows])
+        reasons = review_reasons(db, [order_id for order_id, _, _ in rows])
         return [
-            DeskOrderSummary(
-                id=order_id, state=state, payment_reviews=reasons[order_id]
+            DeskOrderRow(
+                id=order_id,
+                state=state,
+                payment_reviews=reasons[order_id],
+                customer_name=name,
             )
-            for order_id, state in rows
+            for order_id, state, name in rows
         ]
 
 

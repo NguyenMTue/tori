@@ -70,11 +70,13 @@ test("searches and filters the order list on the server", async ({ page }) => {
     const query = new URL(route.request().url()).searchParams;
     asked.push(query.toString());
     const rows = query.get("q") ? [orderId] : Array.from({ length: 25 }, (_, index) => orderId.slice(0, -2) + String(index + 10));
-    return route.fulfill({ json: query.get("q") === "nobody" ? [] : rows.map((id) => ({ id, state: "kept", payment_reviews: [] })) });
+    return route.fulfill({ json: query.get("q") === "nobody" ? [] : rows.map((id, index) => ({ id, state: "kept", payment_reviews: [], customer_name: index ? "Trần Thị Bình" : null })) });
   });
   await page.goto("/admin/orders");
   const rows = page.getByRole("main").getByRole("listitem");
   await expect(rows).toHaveCount(25);
+  await expect(rows.nth(0)).toContainText("Khách chưa có tên");
+  await expect(rows.nth(1)).toContainText("Trần Thị Bình");
   await page.getByRole("button", { name: "Trang sau" }).click();
   await expect.poll(() => asked.at(-1)).toBe("offset=25");
   const search = page.getByRole("searchbox", { name: "Tìm theo mã đơn, tên, điện thoại hoặc email" });
@@ -150,7 +152,7 @@ test("staff announce a pickup order and its customer sees that it is ready", asy
     expect(signedIn.status(), await signedIn.text()).toBe(200);
     await desk.goto("/admin/orders");
     const row = desk.getByRole("link", { name: new RegExp(order) });
-    await expect(row).toBeVisible();
+    await expect(row).toContainText("Nguyễn Thị Ngọc Ánh");
     await desk.screenshot({ path: info.outputPath("list.png") });
     await row.click();
     const ready = desk.getByRole("button", { name: "Báo sẵn sàng" });
