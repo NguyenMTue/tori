@@ -16,7 +16,9 @@ test("offers only available pickup times at or after the arrived order's cutoff"
     { id: 12, available: 1, starts_at: "2027-01-12T02:00:00Z" },
     { id: 13, available: 0, starts_at: "2027-01-12T03:00:00Z" },
   ] }));
+  await page.route("**/api/stores", (route) => route.fulfill({ json: [{ id: 7, code: "HCMC", name_vi: "Thành phố Hồ Chí Minh", name_en: "Ho Chi Minh City" }] }));
   await page.goto(path);
+  await expect(page.getByText("Nhận tại cửa hàng: TP. Hồ Chí Minh")).toBeVisible();
   const times = page.getByRole("combobox", { name: "Chọn giờ nhận hàng" });
   await expect(times.locator('option[value="12"]')).toHaveCount(1);
   await expect(times.locator('option:not([value=""])')).toHaveCount(1);

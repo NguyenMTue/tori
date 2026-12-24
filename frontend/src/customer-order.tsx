@@ -11,6 +11,7 @@ import { thumbnail } from "./media";
 import { rewardNumber } from "./rewards";
 import { OrderWarranty } from "./warranty";
 import { NativeSelect, NativeSelectOption } from "./components/ui/native-select";
+import { storeName, useStores } from "./use-stores";
 import { Loading, WaitButton } from "./states";
 
 interface Order {
@@ -70,6 +71,7 @@ function OrderView({ locale, orderId, result }: { locale: Locale; orderId: strin
   const [slot, setSlot] = useState("");
   const [booking, setBooking] = useState(false);
   const [bookFailed, setBookFailed] = useState(false);
+  const pickupStore = useStores()?.find((store) => store.id === order?.pickup_store_id);
   const storeId = order?.can_book && !result ? order.pickup_store_id : null;
 
   useEffect(() => { heading.current?.focus(); }, []);
@@ -133,6 +135,7 @@ function OrderView({ locale, orderId, result }: { locale: Locale; orderId: strin
     {order && <>
       {!result && <p role="status">{status(order.state)}</p>}
       <p>{text.reference}: <strong>{order.id}</strong></p>
+      {pickupStore && <p>{text.pickup}: <strong>{storeName(pickupStore, locale)}</strong></p>}
       {order.state === "pending" && <p>{text.pendingPayment}</p>}
       {order.state === "checking" && <p>{text.payment}</p>}
       {order.state === "pending" && order.total_minor > 0 && <p><Link to={`/checkout?payment=${encodeURIComponent(order.id)}`}>{text.resume}</Link></p>}
