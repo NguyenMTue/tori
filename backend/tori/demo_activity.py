@@ -3,13 +3,16 @@
 Everything goes through the shop's own API in this process, so stock, payments,
 history and audit rows follow the same rules as real use. Demo customers live at
 `demo_activity_domain`, whose mail the mail worker closes unsent. Each item has a
-fixed key, so a second run adds nothing.
+fixed key, so a second run adds nothing. Finished orders and stock receipts are
+then moved back over the past two months; open orders and bookings keep the seed
+time, and so do the append-only ledgers (audit, handover, rewards).
 """
 
 import os
+import re
 import secrets
 from dataclasses import dataclass
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -26,9 +29,18 @@ from tori.models import (
     DeskStockMovement,
     Inventory,
     Order,
+    OrderClaim,
+    OrderHistory,
+    OutboxJob,
+    Payment,
     PickupSlot,
     Product,
+    Quote,
+    Refund,
+    RefundAttempt,
+    ReturnClaim,
     Service,
+    Shipment,
     Store,
     User,
     Variant,
@@ -46,6 +58,42 @@ pickup_mix = {"collect": 30, "refuse": 5, "wait": 10, "refund": 5}
 bike_mix = {"wait": 8}
 delivery_mix = {"deliver": 20, "cancel": 5, "shipped": 7, "returned": 4}
 booking_count = 30
+# Still waiting on the shop or the customer: their deadlines must stay ahead.
+open_outcomes = ("wait", "shipped")
+# Demo people join first, stock arrives next, orders follow over the weeks after.
+joined_ago = timedelta(days=60)
+received_ago = timedelta(days=59)
+iso_time = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}\S*")
+iso_day = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+def placed_ago(index: int) -> timedelta:
+    """A fixed spread of 2 to 58 days back, at varied hours."""
+    return timedelta(days=2 + index * 23 % 57, hours=index * 7 % 10)
+
+
+def back(value: Any, delta: timedelta) -> Any:
+    """The value moved back by delta, ISO strings inside JSON included."""
+    if isinstance(value, datetime):
+        return value - delta
+    if isinstance(value, date):
+        return value - timedelta(days=delta.days)
+    if isinstance(value, dict):
+        return {key: back(item, delta) for key, item in value.items()}
+    if isinstance(value, list):
+        return [back(item, delta) for item in value]
+    if isinstance(value, str) and iso_time.fullmatch(value):
+        moved = back(datetime.fromisoformat(value), delta).isoformat()
+        return moved.replace("+00:00", "Z") if value.endswith("Z") else moved
+    if isinstance(value, str) and iso_day.fullmatch(value):
+        return back(date.fromisoformat(value), delta).isoformat()
+    return value
+
+
+def move_back(rows: Any, delta: timedelta, *names: str) -> None:
+    for row in rows:
+        for name in names:
+            setattr(row, name, back(getattr(row, name), delta))
 
 
 @dataclass
@@ -105,17 +153,20 @@ class Activity:
                 .values(
                     email=email,
                     password_hash=passwords.hash(password),
-                    email_verified_at=func.clock_timestamp(),
+                    created_at=func.clock_timestamp() - joined_ago,
+                    email_verified_at=func.clock_timestamp() - joined_ago,
                     role=role,
                     store_id=self.stores[store] if store else None,
                 )
                 .on_conflict_do_update(
-                    index_elements=[User.email],
+                    index_elements=[func.lower(User.email)],
                     set_={"password_hash": passwords.hash(password)},
                 )
             )
         # Its own address, so the order and login limits count each demo person apart.
-        client = TestClient(self.app, base_url=self.origin, client=(email, 50000))
+        # In-process https, so the browser-only Secure session cookie is kept.
+        base = "https://" + self.origin.split("://", 1)[-1]
+        client = TestClient(self.app, base_url=base, client=(email, 50000))
         login = client.post(
             "/api/auth/login",
             headers=self.headers,
@@ -174,6 +225,14 @@ class Activity:
             },
         )
         assert done.status_code == 200, done.text
+        with Session(self.engine) as db, db.begin():
+            move_back(
+                db.scalars(
+                    select(DeskStockMovement).where(DeskStockMovement.reason == reason)
+                ),
+                received_ago,
+                "recorded_at",
+            )
         return True
 
     # Orders ---------------------------------------------------------------
@@ -252,6 +311,15 @@ class Activity:
             if db.scalar(select(Order.id).where(Order.request_key == plan.key)):
                 return False
         buyer, order_id, placed = self.place(plan, index)
+        self.act(plan, buyer, order_id, placed)
+        # shortcut: a crash between the two steps leaves that order at seed time.
+        if plan.outcome not in open_outcomes:
+            self.backdate(order_id, placed_ago(index))
+        return True
+
+    def act(
+        self, plan: Plan, buyer: TestClient, order_id: UUID, placed: dict[str, Any]
+    ) -> None:
         amount = placed["cash"]["amount_minor"]
         desk = f"/api/admin/orders/{order_id}"
         staff = self.staff(plan.store)
@@ -276,7 +344,7 @@ class Activity:
                 )
             if plan.outcome == "refund":
                 self.refund(buyer, order_id, key)
-            return True
+            return
         detail = buyer.get(f"/api/orders/{order_id}").json()
         shipment = detail["shipments"][0]["id"]
         path = f"{desk}/shipments/{shipment}"
@@ -287,7 +355,7 @@ class Activity:
                 key,
                 {"revision": detail["revision"]},
             )
-            return True
+            return
         self.post(staff, f"{path}/dispatch", key, {"tracking": f"DEMO-{key}"})
         if plan.outcome == "deliver":
             self.post(
@@ -313,7 +381,34 @@ class Activity:
                     "reason": "Dữ liệu demo: hàng về kho",
                 },
             )
-        return True
+
+    def backdate(self, order_id: UUID, delta: timedelta) -> None:
+        """Every timestamp of one finished demo order, moved back by delta."""
+        mine: dict[Any, tuple[str, ...]] = {
+            OrderHistory: ("recorded_at", "details"),
+            OrderClaim: ("claimed_at",),
+            OutboxJob: ("next_run_at", "lease_until"),
+            Payment: ("first_sent_at", "last_checked_at", "refund_lease_until"),
+            Shipment: ("promised_on", "shipped_at", "delivered_at"),
+            ReturnClaim: ("requested_at", "cutoff_at", "exchange_expires_at"),
+            Refund: ("next_attempt_at",),
+        }
+        with Session(self.engine) as db, db.begin():
+            order = db.get(Order, order_id, with_for_update=True)
+            assert order is not None
+            move_back([order], delta, "deadline", "snapshot")
+            move_back([db.get(Quote, order.quote_id)], delta, "expires_at", "snapshot")
+            for model, names in mine.items():
+                rows = db.scalars(select(model).where(model.order_id == order_id))
+                move_back(rows, delta, *names)
+            attempts = select(RefundAttempt).join(
+                Refund, Refund.id == RefundAttempt.refund_id
+            )
+            move_back(
+                db.scalars(attempts.where(Refund.order_id == order_id)),
+                delta,
+                "first_sent_at",
+            )
 
     def refund(self, buyer: TestClient, order_id: UUID, key: str) -> None:
         detail = buyer.get(f"/api/orders/{order_id}").json()
@@ -398,7 +493,9 @@ def plan_orders(
         ).all()
     # COD is only for one accessory under a million dong, fee included.
     cheap = [
-        sku for sku, kind, price in rows if kind == "accessory" and price < 900_000
+        sku
+        for sku, kind, price in rows
+        if kind == "accessory" and (price or 0) < 900_000
     ]
     other = [sku for sku, kind, _ in rows if kind not in ("bike", "accessory")]
     bikes = [sku for sku, kind, _ in rows if kind == "bike"]
