@@ -74,3 +74,12 @@ for (const locale of locales) test(`a collected order does not show its booked s
   await open(page, locale, `/admin/orders/${id}`, { ...deskOrder, pickup });
   await expect(page.getByText(locale === "vi" ? "Đã nhận hàng" : "collected", { exact: true })).toBeVisible();
 });
+
+for (const locale of locales) test(`delivery dates are in the page's format in ${locale}`, async ({ page }) => {
+  const date = locale === "vi" ? "26 thg 12, 2026" : "Dec 26, 2026";
+  const aftercare = { ...customerOrder.aftercare, cancel_shipment_ids: ["parcel"] };
+  await open(page, locale, `/orders/${id}`, { ...customerOrder, aftercare, shipments: [{ ...parcel, status: "preparing" }] });
+  await expect(page.getByText(date)).toHaveCount(2);
+  await open(page, locale, `/admin/orders/${id}`, { ...deskOrder, shipments: [parcel] });
+  await expect(page.getByText(date)).toBeVisible();
+});

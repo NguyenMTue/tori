@@ -9,7 +9,7 @@ import { optionText } from "./variant-choices";
 import { Button } from "./components/ui/button";
 import { thumbnail } from "./media";
 import { rewardNumber } from "./rewards";
-import { OrderWarranty } from "./warranty";
+import { day, OrderWarranty } from "./warranty";
 import { NativeSelect, NativeSelectOption } from "./components/ui/native-select";
 import { Loading, WaitButton } from "./states";
 
@@ -160,7 +160,7 @@ function OrderView({ locale, orderId, result }: { locale: Locale; orderId: strin
         })}</ul></>}
         <OrderWarranty path={path} version={version} reload={() => setVersion((current) => current + 1)} locale={locale} />
         {order.state === "kept" && !order.shipments.length && order.units?.length > 0 && order.appointment?.state !== "collected" && order.units.every((unit) => unit.disposition === "restored" || unit.disposition === "awaiting_receipt") && <p>{locale === "vi" ? "Đã hủy hàng nhận tại cửa hàng" : "Pickup goods cancelled"}</p>}
-        {order.shipments.length > 0 && <><h2>{text.shipments}</h2><ul>{order.shipments.map((shipment) => <li key={shipment.id}>{status(shipment.status)} · {text.promise}: {shipment.promised_on}{shipment.tracking && <> · {text.tracking}: {shipment.tracking}</>}{deliveryNote(shipment) && <p>{deliveryNote(shipment)}</p>}</li>)}</ul></>}
+        {order.shipments.length > 0 && <><h2>{text.shipments}</h2><ul>{order.shipments.map((shipment) => <li key={shipment.id}>{status(shipment.status)} · {text.promise}: {day(shipment.promised_on, locale)}{shipment.tracking && <> · {text.tracking}: {shipment.tracking}</>}{deliveryNote(shipment) && <p>{deliveryNote(shipment)}</p>}</li>)}</ul></>}
         {order.transfers.length > 0 && <><h2>{text.transfers}</h2><ul>{order.transfers.map((transfer) => <li key={transfer.id}>{status(transfer.status)}</li>)}</ul></>}
         {(order.appointment || order.can_book) && <><h2>{text.pickup}</h2>
           {order.appointment && <p>{status(order.appointment.state)}{order.appointment.starts_at && order.appointment.state !== "collected" && ` · ${time(order.appointment.starts_at)}`}</p>}

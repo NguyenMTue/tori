@@ -8,6 +8,7 @@ import { NativeSelect, NativeSelectOption } from "./components/ui/native-select"
 import { Textarea } from "./components/ui/textarea";
 import { WaitButton } from "./states";
 import { optionText } from "./variant-choices";
+import { day } from "./warranty";
 
 export type Aftercare = {
   cancel_pickup: boolean;
@@ -210,7 +211,7 @@ export function CustomerAftercare({ locale, path, order, money, time, refreshVer
               startSelection();
               setShipmentIds(event.target.checked ? [...selectedShipments, shipment.id] : selectedShipments.filter((id) => id !== shipment.id));
               setConfirmed(false);
-            }} /> {text.shipment} {order.shipments.indexOf(shipment) + 1} · {shipment.promised_on} · {order.units.filter((unit) => unit.shipment_id === shipment.id).map((unit) => unitLabel(unit.id)).join(", ")}
+            }} /> {text.shipment} {order.shipments.indexOf(shipment) + 1} · {day(shipment.promised_on, locale)} · {order.units.filter((unit) => unit.shipment_id === shipment.id).map((unit) => unitLabel(unit.id)).join(", ")}
           </label>)}
           <label><input type="checkbox" checked={currentSelection && confirmed} onChange={(event) => { startSelection(); setConfirmed(event.target.checked); }} required /> {text.confirm}</label>
         </fieldset>
