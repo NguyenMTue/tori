@@ -21,7 +21,6 @@ from tori.demo_activity import (
 )
 from tori.main import app, expire_cash_orders
 from tori.models import (
-    Appointment,
     Order,
     OrderAction,
     Payment,
@@ -108,7 +107,7 @@ def test_demo_activity_rerun_counts_a_voided_waiting_pickup_as_done(
     assert activity_counts() == before
 
 
-def test_demo_activity_rerun_leaves_a_half_done_order_the_server_voided(
+def test_demo_activity_rerun_leaves_half_done_orders_the_server_voided(
     empty_database: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("TORI_CASH_ENABLED", "0")
@@ -116,46 +115,52 @@ def test_demo_activity_rerun_leaves_a_half_done_order_the_server_voided(
     assert status == 0, output
     status, output = run("tori.demo")
     assert status == 0, output
-    act = Activity.act
+    engine = database_engine()
+    plans, _ = plan_orders(engine, Activity(engine, app).stores)
+    # A finished plan, one that would stay open, and a pickup.
+    keys = {
+        next(plan.key for plan in plans if plan.outcome == outcome)
+        for outcome in ("cancel", "shipped", "collect")
+    }
+    act, backdate = Activity.act, Activity.backdate
 
-    def crash(
+    def crash_act(
         self: Activity, plan: Plan, buyer: TestClient, order_id: UUID, amount: int
     ) -> None:
-        if plan.outcome == "collect":
-            raise RuntimeError("stopped before the pickup was collected")
-        act(self, plan, buyer, order_id, amount)
+        # As if the run stopped right after placing these orders.
+        if plan.key not in keys:
+            act(self, plan, buyer, order_id, amount)
 
-    engine = database_engine()
-    monkeypatch.setattr(Activity, "act", crash)
-    with pytest.raises(RuntimeError):
-        seed_activity(engine)
+    def crash_backdate(
+        self: Activity, order_id: UUID, key: str, email: str, delta: timedelta
+    ) -> bool:
+        return key in keys or backdate(self, order_id, key, email, delta)
+
+    monkeypatch.setattr(Activity, "act", crash_act)
+    monkeypatch.setattr(Activity, "backdate", crash_backdate)
+    seed_activity(engine)
     monkeypatch.setattr(Activity, "act", act)
-    # The pickup deadline passes before the rerun, so the server voids the order.
+    monkeypatch.setattr(Activity, "backdate", backdate)
+    # Their deadlines pass before the rerun, so the server voids them.
     with Session(engine) as db, db.begin():
         half_done = db.scalars(
             update(Order)
-            .where(
-                Order.id.in_(
-                    select(Payment.order_id).where(
-                        Payment.method == "cash_pickup", Payment.state == "cash_due"
-                    )
-                )
-            )
+            .where(Order.request_key.in_(keys))
             .values(deadline=database_time(db) - timedelta(minutes=1))
             .returning(Order.id)
         ).all()
-        assert len(half_done) == 1
+        assert len(half_done) == 3
     expire_cash_orders(engine)
 
     status, output = run("tori.demo", "--activity")
     assert status == 0, output
     assert "did not reach their planned state" not in output
-    assert "The server voided 1 half-done orders" in output
+    assert "Finished" not in output
+    assert "The server voided 3 half-done orders" in output
     with Session(engine) as db:
-        assert reached(db, half_done[0]) == "void"
-        appointment = db.get_one(Appointment, half_done[0])
-        assert appointment.state == "released"
-        assert db.get(OrderAction, (half_done[0], backdated)) is not None
+        for order_id in half_done:
+            assert db.get_one(Payment, order_id).state == "void"
+            assert db.get(OrderAction, (order_id, backdated)) is not None
     before = activity_counts()
 
     status, output = run("tori.demo", "--activity")

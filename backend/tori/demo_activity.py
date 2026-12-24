@@ -380,15 +380,11 @@ class Activity:
             if order is not None:
                 order_id = order.id
                 payment = db.get(Payment, order_id)
-                # A waiting pickup is done once placed, also after the server voided it.
-                done = (
-                    plan.outcome == "wait"
-                    or reached(db, order_id) == planned[plan.outcome]
-                )
                 # A crash left it half done and the server then voided it at its
-                # deadline, stock given back: it ends there, so it is not stuck.
+                # deadline, stock given back: it ends there, whatever was planned.
+                # A waiting pickup is never half done, so its voiding is no news.
                 expired = (
-                    not done
+                    plan.outcome != "wait"
                     and db.scalar(
                         select(OrderHistory.order_id).where(
                             OrderHistory.order_id == order_id,
@@ -397,13 +393,19 @@ class Activity:
                     )
                     is not None
                 )
+                # A waiting pickup is done once placed, also after the server voided it.
+                done = (
+                    expired
+                    or plan.outcome == "wait"
+                    or reached(db, order_id) == planned[plan.outcome]
+                )
                 dated = db.get(OrderAction, (order_id, backdated)) is not None
         result: str | None = None
         if order is None:
             buyer, order_id, amount = self.place(plan, index)
             self.act(plan, buyer, order_id, amount)
             result, dated = "added", False
-        elif not done and not expired:
+        elif not done:
             # Taken steps replay under their keys; a dispatch is skipped once made.
             try:
                 assert payment is not None
@@ -414,7 +416,8 @@ class Activity:
             except AssertionError:
                 return "stuck"
             result = "resumed"
-        if plan.outcome not in open_outcomes and not dated:
+        # A voided order is finished, also when its plan would have left it open.
+        if (plan.outcome not in open_outcomes or expired) and not dated:
             if not self.backdate(order_id, plan.key, email, placed_ago(index)):
                 return "taken"
             result = result or ("expired" if expired else "resumed")

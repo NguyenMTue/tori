@@ -8,7 +8,7 @@ from uuid import UUID, uuid4
 import pytest
 import test_checkout
 from fastapi.testclient import TestClient
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, update
 from sqlalchemy.orm import Session
 from test_checkout import (
     headers,
@@ -208,7 +208,7 @@ def test_overtaken_ready_mail_is_not_sent(
     assert purposes(order_id) == ["confirm_order"]
 
 
-def test_order_confirmation_keeps_to_the_inbox_cap(
+def test_a_card_capture_confirms_past_the_inbox_cap(
     checkout_data: tuple[TestClient, str, list[int]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     client, sku, stores = checkout_data
@@ -216,9 +216,6 @@ def test_order_confirmation_keeps_to_the_inbox_cap(
     window = half_hour()
     monkeypatch.setattr("tori.account_mail.half_hour", lambda: window)
     email = f"{sku}@example.test"
-    with Session(database_engine()) as db, db.begin():
-        for _ in range(mails_per_recipient):
-            assert recipient_allowed(db, email.upper(), "order_mail")
     body = {
         **pay_request(
             client,
@@ -235,18 +232,11 @@ def test_order_confirmation_keeps_to_the_inbox_cap(
     assert placed.status_code == 201, placed.text
     order_id = UUID(placed.json()["order_id"])
     with Session(database_engine()) as db, db.begin():
-        order = db.get(Order, order_id)
-        assert order is not None
+        order = db.get_one(Order, order_id)
+        for _ in range(mails_per_recipient):
+            assert recipient_allowed(db, email, f"order_mail:{order.principal}")
         total = order.total_minor
-        assert decide_capture(db, order_id, f"capped-{sku}", total, "VND") == "sale"
     with Session(database_engine()) as db, db.begin():
-        assert (
-            db.scalar(
-                select(OutboxJob.kind).where(
-                    OutboxJob.order_id == order_id, OutboxJob.kind == "confirm_order"
-                )
-            )
-            is None
-        )
-        # Its own count: the cap on order mail leaves sign-in mail to this inbox.
-        assert recipient_allowed(db, email)
+        assert decide_capture(db, order_id, f"capped-{sku}", total, "VND") == "sale"
+    # A paid order always confirms: the cap is for orders that cost nothing to place.
+    assert purposes(order_id) == ["confirm_order"]

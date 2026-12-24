@@ -313,12 +313,20 @@ def queue(
 
 
 def queue_confirmation(db: Session, order: Order) -> None:
-    """The confirmation mail, under the per-inbox cap every other mail has."""
+    """A cash or free order's confirmation, under a per-account, per-inbox cap.
+
+    Placing one costs nothing, so without it anyone could flood an inbox.
+    """
     contact = order.snapshot.get("contact")
     email = contact.get("email") if isinstance(contact, dict) else None
-    # Its own kind: order mail must not use up sign-in and order-access links.
-    if not isinstance(email, str) or recipient_allowed(db, email, "order_mail"):
+    # Keyed per account too: one account cannot use up another's mail to that inbox.
+    kind = f"order_mail:{order.principal}"
+    if not isinstance(email, str) or recipient_allowed(db, email, kind):
         queue(db, order, "confirm_order")
+    else:
+        logging.getLogger(__name__).warning(
+            "Order confirmation dropped by the inbox cap: order=%s", order.id
+        )
 
 
 def slot_window(slot: PickupSlot) -> list[str]:
@@ -1253,7 +1261,7 @@ def decide_capture(
             if payment is not None:
                 payment.state = "captured"
             accept_fulfilment(order, locked.shipments, locked.transfers)
-            queue_confirmation(db, order)
+            queue(db, order, "confirm_order")
         else:
             release(db, order, locked)
             order.state = "closed"
