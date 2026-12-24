@@ -1,4 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
+import { expectDrawn } from "./model-drawn";
+
+// The film, the smooth scroll and the bike that turns by itself all need motion.
+test.use({ reducedMotion: "no-preference" });
 
 const film = (page: Page) => page.getByRole("region", { name: "Phim mở đầu" });
 const video = (page: Page) => film(page).locator("video");
@@ -62,7 +66,7 @@ test("a browser that saves data gets the poster and no 3D", async ({ page }) => 
   await page.locator(".turntable").scrollIntoViewIfNeeded();
   await page.waitForTimeout(1000);
   await expect(page.locator(".turntable .cutout")).toBeVisible();
-  await expect(page.locator("video, model-viewer")).toHaveCount(0);
+  await expect(page.locator("video, .turntable-model")).toHaveCount(0);
   expect(asked).toEqual([]);
 });
 
@@ -86,7 +90,7 @@ test("the keyboard moves the film out of its way to the first bike", async ({ pa
   await shop.click({ trial: true });
 });
 
-test("the bike in 3D loads near its place, is the only scene, and leaves with it", async ({ page }) => {
+test("the bike in 3D loads near its place, is the only scene, and leaves with it @3d", async ({ page }) => {
   test.slow();
   const models: string[] = [];
   page.on("request", (request) => { if (/\.glb/.test(request.url())) models.push(new URL(request.url()).pathname); });
@@ -96,34 +100,58 @@ test("the bike in 3D loads near its place, is the only scene, and leaves with it
   expect(models).toEqual([]);
   await page.locator(".turntable").evaluate((element) => scrollTo(0, element.getBoundingClientRect().top + scrollY));
   await expect(page.locator(".turntable-bike[data-live]")).toBeVisible({ timeout: 30_000 });
-  await expect(page.locator("model-viewer")).toHaveCount(1);
-  const orbit = () => page.locator("model-viewer").evaluate((element) => (element as HTMLElement & { cameraOrbit: string }).cameraOrbit);
+  await expect(page.locator("canvas")).toHaveCount(1);
+  await expectDrawn(page.locator(".turntable-model"));
+  const orbit = () => page.locator(".turntable-model").getAttribute("data-orbit");
   const before = await orbit();
   await page.evaluate(() => scrollBy(0, innerHeight * .8));
   await expect.poll(orbit).not.toBe(before);
   await scrolled(page, 0);
-  await expect(page.locator("model-viewer")).toHaveCount(0);
+  await expect(page.locator("canvas")).toHaveCount(0);
   await expect(page.locator(".turntable .cutout")).toBeAttached();
   expect(models).toEqual(["/models/specialized-sirrus-x-2-0.glb"]);
 });
 
-test("a bike page keeps its photo when the 3D model does not load", async ({ page }) => {
+test("a bike page keeps its photo when the 3D model does not load @3d", async ({ page }) => {
   await page.route("**/*.glb", (route) => route.abort());
   await page.goto("/bikes/specialized-sirrus-x-2-0");
   await expect(page.getByText("Không tải được mô hình 3D. Bạn vẫn có thể xem ảnh xe.")).toBeVisible();
   await expect(page.locator(".product-still .cutout")).toBeVisible();
 });
 
-test("a bike turns from photo to 3D by itself and back by a button", async ({ page }) => {
+test("a bike turns from photo to 3D by itself and back by a button @3d", async ({ page }) => {
   test.slow();
   await page.goto("/bikes/specialized-sirrus-x-2-0");
-  await expect(page.locator("model-viewer.loaded")).toBeVisible({ timeout: 30_000 });
+  const model = page.locator(".model.loaded");
+  await expect(model).toBeVisible({ timeout: 30_000 });
+  await expectDrawn(model);
+  // This browser has no AR, so nothing offers it.
+  await expect(page.getByRole("button", { name: /AR/ })).toHaveCount(0);
   await page.getByRole("button", { name: "Quay lại ảnh xe" }).click();
-  await expect(page.locator("model-viewer")).toHaveCount(0);
+  await expect(page.locator(".model")).toHaveCount(0);
   await expect(page.locator(".product-still .cutout")).toBeVisible();
   // The visitor's choice holds.
   await page.waitForTimeout(800);
-  await expect(page.locator("model-viewer")).toHaveCount(0);
+  await expect(page.locator(".model")).toHaveCount(0);
+});
+
+test("a browser with AR gets its button, and keeps the 3D model when AR does not open @3d", async ({ page }) => {
+  test.slow();
+  await page.addInitScript(() => Object.defineProperty(navigator, "xr", { value: Object.assign(new EventTarget(), {
+    isSessionSupported: async (mode: string) => mode === "immersive-ar",
+    requestSession: async () => { throw new DOMException("refused", "NotAllowedError"); },
+  }) }));
+  await page.goto("/bikes/specialized-sirrus-x-2-0");
+  await page.getByRole("button", { name: "Xem bằng AR (chưa thử trên máy thật)" }).click({ timeout: 30_000 });
+  await expect(page.getByText("Không mở được AR. Bạn vẫn có thể xem mô hình 3D tại đây.")).toBeVisible();
+  await expectDrawn(page.locator(".model.loaded"));
+});
+
+test("a bike page keeps its photo when the browser has no WebGL @3d", async ({ page }) => {
+  await page.addInitScript(() => { HTMLCanvasElement.prototype.getContext = () => null; });
+  await page.goto("/bikes/specialized-sirrus-x-2-0");
+  await expect(page.getByText("Không tải được mô hình 3D. Bạn vẫn có thể xem ảnh xe.")).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator(".product-still .cutout")).toBeVisible();
 });
 
 test("reduced motion shows the bike's photo and offers 3D", async ({ page }) => {
@@ -131,6 +159,6 @@ test("reduced motion shows the bike's photo and offers 3D", async ({ page }) => 
   await page.goto("/bikes/specialized-sirrus-x-2-0");
   await expect(page.locator(".product-still .cutout")).toBeVisible();
   await page.waitForLoadState("networkidle");
-  await expect(page.locator("model-viewer")).toHaveCount(0);
+  await expect(page.locator(".model")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Mở mô hình 3D" })).toBeVisible();
 });

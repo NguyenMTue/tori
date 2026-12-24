@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import type { RefObject } from "react";
 
 /** How far each bike's camera stands, so that a viewer 1.6 times the photo shows the bike as large as the photo does. */
-export const bikeFieldOfView = "24deg";
+export const bikeFieldOfView = 24;
 
 /**
  * The products with a 3D model, by the cut-out photo that shows the same colour, with the camera
@@ -69,14 +69,13 @@ export function useNear(element: RefObject<Element | null>) {
   return near;
 }
 
-/** Loads the 3D viewer. A model that leaves the page also leaves the memory. */
-export async function loadModelViewer() {
-  // The models are Draco-compressed; the decoder is served from this host because the CSP blocks the default CDN.
-  // Each new <model-viewer> resets the decoder path from this global, so the static setter alone does not hold.
-  const config = self as typeof self & { ModelViewerElement?: { dracoDecoderLocation?: string } };
-  config.ModelViewerElement = { ...config.ModelViewerElement, dracoDecoderLocation: "/draco/" };
-  const { ModelViewerElement } = await import("@google/model-viewer");
-  ModelViewerElement.modelCacheSize = 0;
+/** Loads the 3D viewer, and its AR part only where the browser can show AR. */
+export async function loadModelScene() {
+  const [{ ModelScene }, ar] = await Promise.all([
+    import("./model-scene"),
+    navigator.xr?.isSessionSupported("immersive-ar").then((can) => can ? import("./ar") : undefined).catch(() => undefined),
+  ]);
+  return { ModelScene, ar };
 }
 
 let closeLast: (() => void) | undefined;

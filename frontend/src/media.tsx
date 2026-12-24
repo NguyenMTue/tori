@@ -1,8 +1,8 @@
-import { createElement, useEffect, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from "react";
 import type { BikeDetail, BikeMedia, Locale } from "./api";
 import { ZoomIn } from "lucide-react";
 import { cutoutFile, cutouts, finishCutout, sameFinish, type Cutout } from "./cutouts";
-import { bikeFieldOfView, claimStage, loadModelViewer, modelPath, models, savesData, useNear } from "./live-model";
+import { bikeFieldOfView, claimStage, loadModelScene, modelPath, models, savesData, useNear } from "./live-model";
 import { Button } from "./components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogTitle, DialogTrigger } from "./components/ui/photo-dialog";
 import { ToggleGroup, ToggleGroupItem } from "./components/ui/toggle-group";
@@ -92,7 +92,9 @@ export function Viewer({ media, name, locale, initialAngle = 0, transitionName, 
   const swipe = useRef<[x: number, y: number] | null>(null);
   const [large, setLarge] = useState(false);
   const [mode, setMode] = useState<"poster" | "loading" | "model" | "error">("poster");
+  const [viewer, setViewer] = useState<Awaited<ReturnType<typeof loadModelScene>>>();
   const [loaded, setLoaded] = useState(false);
+  const [arFailed, setArFailed] = useState(false);
   const [rotation, setRotation] = useState(0);
   const vi = locale === "vi";
   const views = media ? [media.poster_path, ...media.angle_paths] : [];
@@ -137,8 +139,9 @@ export function Viewer({ media, name, locale, initialAngle = 0, transitionName, 
   async function open() {
     setMode("loading");
     setRotation(0);
+    setArFailed(false);
     try {
-      await loadModelViewer();
+      setViewer(await loadModelScene());
       setMode((current) => current === "loading" ? "model" : current);
     } catch {
       setMode((current) => current === "loading" ? "error" : current);
@@ -154,18 +157,16 @@ export function Viewer({ media, name, locale, initialAngle = 0, transitionName, 
   }
 
   const [theta, phi, distance] = media?.orbit?.split(" ") ?? [];
-  const model = mode === "model" && media?.glb_path && createElement("model-viewer", {
-    src: media.glb_path, alt: name, "camera-controls": true, "disable-zoom": true,
-    "touch-action": "pan-y", "interaction-prompt": "none", "shadow-intensity": fit ? "0" : "1",
+  const model = mode === "model" && viewer && media?.glb_path && <viewer.ModelScene src={media.glb_path}
+    label={vi ? `${name}, mô hình 3D. Kéo hoặc dùng phím mũi tên để xoay.` : `${name}, 3D model. Drag or use the arrow keys to turn it.`}
+    shadow={!fit} fov={fit && bikeFieldOfView}
     // Once it stands where the photo stood, a bike turns a little to show that it can.
-    "camera-orbit": theta ? `${parseFloat(theta) + rotation + (fit && loaded ? 24 : 0)}deg ${fit && loaded ? "82deg" : phi} ${distance}`
-      : `${(angle === 0 ? 72 : 90) + rotation}deg ${angle === 0 ? 78 : 90}deg auto`,
-    ...(fit && { "field-of-view": bikeFieldOfView, "max-camera-orbit": "auto auto 20m" }),
-    "interpolation-decay": matchMedia("(prefers-reduced-motion: reduce)").matches ? "0" : fit ? "200" : "50",
-    onload: () => setLoaded(true),
-    onerror: () => { setLoaded(false); setMode("error"); },
-    className: loaded ? "model loaded" : "model",
-  }, children);
+    orbit={theta ? `${parseFloat(theta) + rotation + (fit && loaded ? 24 : 0)}deg ${fit && loaded ? "82deg" : phi} ${distance}`
+      : `${(angle === 0 ? 72 : 90) + rotation}deg ${angle === 0 ? 78 : 90}deg auto`}
+    decay={matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : fit ? 200 : 50}
+    ar={viewer.ar && { Ar: viewer.ar.Ar, leave: vi ? "Thoát AR" : "Leave AR" }}
+    onLoad={() => setLoaded(true)} onError={() => { setLoaded(false); setMode("error"); }}
+    className={loaded ? "model loaded" : "model"}>{children}</viewer.ModelScene>;
   return <section ref={section} className="viewer" data-free={!!stand || undefined} aria-label={gear ? (vi ? "Hình ảnh sản phẩm" : "Product media") : (vi ? "Hình ảnh xe" : "Bike media")}>
     <div className="stage product-stage">
       <div className="product-still" data-hidden={loaded || undefined} data-fit={!!fit || undefined} style={{ viewTransitionName: transitionName }}
@@ -210,9 +211,12 @@ export function Viewer({ media, name, locale, initialAngle = 0, transitionName, 
         {everyView ? "−" : `+${angles.length - viewLimit}`}
       </Button>}
       {loaded && <Button variant="outline" onClick={() => setRotation(rotation + 45)}>{vi ? "Xoay 45°" : "Rotate 45°"}</Button>}
+      {loaded && viewer?.ar && <Button variant="outline" onClick={() => { setArFailed(false); viewer.ar!.enterAr().catch(() => setArFailed(true)); }}>
+        {vi ? "Xem bằng AR (chưa thử trên máy thật)" : "View in AR (not tested on a real device)"}</Button>}
       {media.reference_size && <small>{vi ? "Cỡ mô hình" : "Model size"} {media.reference_size}</small>}
     </div>}
     {viewingModel && !loaded && !alive && <p role="status">{vi ? "Đang tải mô hình…" : "Loading 3D model…"}</p>}
+    {arFailed && loaded && <p role="status">{vi ? "Không mở được AR. Bạn vẫn có thể xem mô hình 3D tại đây." : "AR could not open. You can still view the 3D model here."}</p>}
     {mode === "error" && <p role="status">{vi ? (gear ? "Không tải được mô hình 3D. Bạn vẫn có thể xem ảnh sản phẩm." : "Không tải được mô hình 3D. Bạn vẫn có thể xem ảnh xe.") : "The 3D model could not load. You can still browse the photos."}</p>}
   </section>;
 }

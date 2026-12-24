@@ -1,8 +1,7 @@
 import { defineConfig } from "@playwright/test";
 
-// 3D, motion and zoom specs miss their timeouts next to other workers, so CI runs them in a job of their own:
-// TORI_E2E_GROUP=3d runs only those with one worker, TORI_E2E_GROUP=rest runs all others, unset runs everything.
-const heavy = /\/(bench|content-policy|film|home|photo|shop)\.spec\.ts$/;
+// Tests with "@3d" in their title draw 3D scenes and miss their timeouts next to other workers, so CI runs them in a job
+// of their own: TORI_E2E_GROUP=3d runs only those with one worker, TORI_E2E_GROUP=rest runs all others, unset runs everything.
 const group = process.env.TORI_E2E_GROUP;
 // e2e/start-stacks.sh starts one API, database and preview per worker; a larger --workers has no stack.
 const workers = group === "3d" ? 1 : 4;
@@ -11,9 +10,13 @@ const apiPort = Number(process.env.TORI_E2E_API_PORT ?? 18080);
 // Set in each worker process before it loads this file.
 const stack = Number(process.env.TEST_PARALLEL_INDEX ?? 0);
 
+const screens = [
+  { name: "desktop", use: { viewport: { width: 1440, height: 900 } } },
+  { name: "phone", use: { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } },
+];
+
 export default defineConfig({
   testDir: "./e2e",
-  ...(group === "3d" ? { testMatch: heavy } : group === "rest" ? { testIgnore: heavy } : {}),
   fullyParallel: true,
   workers,
   forbidOnly: !!process.env.CI,
@@ -23,10 +26,14 @@ export default defineConfig({
     baseURL: `http://127.0.0.1:${previewPort + stack}`,
     browserName: "chromium",
     trace: "retain-on-failure",
+    // CI has no graphics card: draw in software on purpose, not as a fallback that Chromium may refuse.
+    launchOptions: { args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] },
   },
   projects: [
-    { name: "desktop", use: { viewport: { width: 1440, height: 900 } } },
-    { name: "phone", use: { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } },
+    // Tests that need motion ask for it with test.use.
+    ...(group === "3d" ? [] : screens.map(({ name, use }) => ({ name, grepInvert: /@3d/, use: { ...use, reducedMotion: "reduce" as const } }))),
+    // Software drawing on a shared machine can stall once; a real fault fails twice.
+    ...(group === "rest" ? [] : screens.map(({ name, use }) => ({ name: `${name}-3d`, grep: /@3d/, retries: 1, use }))),
   ],
   webServer: {
     command: "bash e2e/start-stacks.sh",

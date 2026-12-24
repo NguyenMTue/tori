@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { expectDrawn } from "./model-drawn";
 
 test.beforeEach(async ({ page, baseURL }) => {
   await page.route("**/*", (route) =>
@@ -200,7 +201,7 @@ test.describe("reviewed Sirrus media", () => {
     await expect(still).toBeVisible();
   });
 
-  test("returns from a reviewed single-poster 3D model to its still by keyboard", async ({ page }) => {
+  test("returns from a reviewed single-poster 3D model to its still by keyboard @3d", async ({ page }) => {
     let releaseModel: () => void = () => {};
     const modelReady = new Promise<void>((resolve) => { releaseModel = resolve; });
     await page.route("**/sirrus.glb", async (route) => {
@@ -222,10 +223,11 @@ test.describe("reviewed Sirrus media", () => {
       releaseModel();
     }
     await expect(page.getByRole("button", { name: "Xoay 45°" })).toBeVisible({ timeout: 12_000 });
+    await expectDrawn(page.locator(".model"));
     await expect(back).toBeFocused();
     await page.keyboard.press("Space");
     await expect(open).toBeFocused();
-    await expect(page.locator("model-viewer")).toHaveCount(0);
+    await expect(page.locator(".model")).toHaveCount(0);
     await expect(still).toBeVisible();
   });
 });

@@ -1,0 +1,172 @@
+import { Component, useEffect, useImperativeHandle, useMemo, useRef, useState, type ComponentType, type KeyboardEvent, type PointerEvent, type ReactNode, type Ref } from "react";
+import { Canvas, invalidate, useFrame, type RootState } from "@react-three/fiber";
+import { Mesh, NeutralToneMapping, Object3D, PMREMGenerator, Vector3, type PerspectiveCamera } from "three";
+import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+import { frame, parseOrbit, settle, type Framing, type Orbit } from "./model-camera";
+
+export type ModelSceneHandle = { turn: (orbit: string) => void };
+
+/** Reads one glTF file. The decoder is served from this host because the CSP blocks the default CDN. */
+async function readModel(src: string) {
+  const draco = new DRACOLoader().setDecoderPath("/draco/");
+  try {
+    const { scene } = await new GLTFLoader().setDRACOLoader(draco).loadAsync(src);
+    scene.traverse((part) => { part.castShadow = part instanceof Mesh; });
+    return scene;
+  } finally {
+    draco.dispose();
+  }
+}
+
+/** React Three Fiber throws in render when the browser gives it no WebGL. */
+class Guard extends Component<{ onError: () => void; children: ReactNode }> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  componentDidCatch() {
+    this.props.onError();
+  }
+  render() {
+    return this.state.failed ? null : this.props.children;
+  }
+}
+
+const point = new Vector3();
+
+/** Moves the camera towards its goal, and the hotspots with it. */
+function Rig({ goal, now, framing, fov, decay, hotspots }: {
+  goal: { current: Orbit }; now: { current: Orbit }; framing: Framing; fov: number; decay: number; hotspots: { current: HTMLElement | null };
+}) {
+  const speed = useRef({ theta: 0, phi: 0 });
+  const moving = useRef(false);
+  // The parts of a bike arrive on their own time and need a frame to find their place.
+  useEffect(() => invalidate());
+  useFrame(({ camera, gl, size }, delta) => {
+    if (gl.xr.isPresenting) return;
+    const lens = camera as PerspectiveCamera;
+    // After a rest the clock counts the whole rest as one step.
+    const step = moving.current ? Math.min(delta, .1) : 1 / 60;
+    moving.current = false;
+    for (const angle of ["theta", "phi"] as const) {
+      [now.current[angle], speed.current[angle]] = settle(now.current[angle], goal.current[angle], speed.current[angle], step, decay);
+      moving.current ||= now.current[angle] !== goal.current[angle];
+    }
+    const distance = now.current.distance ?? framing.distance;
+    lens.position.setFromSphericalCoords(distance, now.current.phi, now.current.theta).add(framing.centre);
+    lens.lookAt(framing.centre);
+    // A stage narrower than the model needs a wider look.
+    lens.fov = 2 * Math.atan(Math.tan(fov * Math.PI / 360) * Math.max(1, framing.aspect * size.height / size.width)) * 180 / Math.PI;
+    lens.near = distance / 100;
+    lens.far = distance * 10;
+    lens.updateProjectionMatrix();
+    lens.updateMatrixWorld();
+    for (const spot of hotspots.current?.querySelectorAll<HTMLElement>("[data-position]") ?? []) {
+      const [x, y, z] = spot.dataset.position!.split(" ").map(Number);
+      point.set(x, y, z).project(lens);
+      spot.style.transform = `translate(-50%, -50%) translate(${(point.x + 1) / 2 * size.width}px, ${(1 - point.y) / 2 * size.height}px)`;
+    }
+    if (moving.current) invalidate();
+  });
+  return null;
+}
+
+/**
+ * One product in 3D. `orbit` is where the camera stands: two angles and a distance in metres or "auto", see `models`.
+ * With `label` the visitor can turn it, by drag or arrow keys; without it, it is decoration.
+ * Children with data-position="x y z", in metres, stay at that point of the model.
+ */
+export function ModelScene({ src, label, orbit, fov = 30, decay, shadow, className, ar, onLoad, onError, ref, children }: {
+  src: string; label?: string; orbit: string; fov?: number; /** Milliseconds; 0 jumps. */ decay: number; shadow?: boolean; className: string;
+  /** The part that shows the model on the visitor's floor, and the words of its way out. */
+  ar?: { Ar: ComponentType<{ foot: Vector3; leave: string; children: ReactNode }>; leave: string };
+  onLoad: () => void; onError: () => void; ref?: Ref<ModelSceneHandle>; children?: ReactNode;
+}) {
+  const host = useRef<HTMLDivElement>(null);
+  const hotspots = useRef<HTMLDivElement>(null);
+  const goal = useRef<Orbit>(null!);
+  goal.current ??= parseOrbit(orbit);
+  const now = useRef<Orbit>(null!);
+  now.current ??= parseOrbit(orbit);
+  const [model, setModel] = useState<Object3D>();
+  const framing = useMemo(() => model && frame(model, fov), [model, fov]);
+  const [ground] = useState(() => new Object3D());
+  const drag = useRef<[x: number, y: number] | null>(null);
+
+  function turn(next: string) {
+    goal.current = parseOrbit(next);
+    if (host.current) host.current.dataset.orbit = next;
+    invalidate();
+  }
+  useImperativeHandle(ref, () => ({ turn }), []);
+  useEffect(() => turn(orbit), [orbit]);
+
+  useEffect(() => {
+    let current = true;
+    readModel(src).then((scene) => { if (current) setModel(scene); }, () => { if (current) onError(); });
+    return () => { current = false; };
+  }, [src]);
+
+  function push(theta: number, phi: number) {
+    goal.current.theta += theta;
+    goal.current.phi = Math.min(Math.PI * 7 / 8, Math.max(.01, goal.current.phi + phi));
+    invalidate();
+  }
+  function onKeyDown(event: KeyboardEvent) {
+    const [theta, phi] = { ArrowLeft: [1, 0], ArrowRight: [-1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[event.key] ?? [];
+    if (theta === undefined || phi === undefined) return;
+    event.preventDefault();
+    push(theta * Math.PI / 8, phi * Math.PI / 8);
+  }
+  function onPointerDown(event: PointerEvent) {
+    if (!event.isPrimary || event.button) return;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    drag.current = [event.clientX, event.clientY];
+  }
+  function onPointerMove(event: PointerEvent) {
+    if (!drag.current || !event.isPrimary) return;
+    const scale = 2 * Math.PI / event.currentTarget.clientHeight;
+    push((drag.current[0] - event.clientX) * scale, (drag.current[1] - event.clientY) * scale);
+    drag.current = [event.clientX, event.clientY];
+  }
+  const drop = () => { drag.current = null; };
+
+  function onCreated({ gl, scene }: RootState) {
+    const light = new PMREMGenerator(gl);
+    scene.environment = light.fromScene(new RoomEnvironment(), .04).texture;
+    light.dispose();
+    // Leaving the page also loses the context, after the element is gone.
+    gl.domElement.addEventListener("webglcontextlost", () => { if (host.current) onError(); });
+    scene.onAfterRender = () => {
+      scene.onAfterRender = () => {};
+      if (!host.current) return;
+      host.current.dataset.triangles = String(gl.info.render.triangles);
+      onLoad();
+    };
+  }
+
+  const space = model && framing && <>
+    <primitive object={model} />
+    {shadow && <>
+      <primitive object={ground} position={framing.foot} />
+      {/* It adds no light, only the shadow under the product. */}
+      <directionalLight castShadow intensity={0} position={[framing.centre.x, framing.top + framing.reach, framing.centre.z]} target={ground}
+        shadow-mapSize={[1024, 1024]} shadow-radius={8} shadow-camera-left={-framing.reach} shadow-camera-right={framing.reach} shadow-camera-top={framing.reach} shadow-camera-bottom={-framing.reach}
+        shadow-camera-near={framing.reach / 10} shadow-camera-far={framing.reach * 4} />
+      <mesh receiveShadow rotation-x={-Math.PI / 2} position={framing.foot} scale={framing.reach * 3}><planeGeometry /><shadowMaterial opacity={.3} /></mesh>
+    </>}
+  </>;
+  return <div ref={host} className={className} data-orbit={orbit} aria-hidden={!label || undefined}>
+    <div className="model-canvas" {...label && { role: "application", "aria-label": label, tabIndex: 0, onKeyDown, onPointerDown, onPointerMove, onPointerUp: drop, onPointerCancel: drop }}>
+      {space && <Guard onError={onError}>
+        <Canvas frameloop="demand" dpr={[1, 2]} shadows={shadow && "percentage"} resize={{ scroll: false }} gl={{ toneMapping: NeutralToneMapping }} onCreated={onCreated}>
+          {ar ? <ar.Ar foot={framing.foot} leave={ar.leave}>{space}</ar.Ar> : space}
+          <Rig goal={goal} now={now} framing={framing} fov={fov} decay={decay} hotspots={hotspots} />
+        </Canvas>
+      </Guard>}
+    </div>
+    {children && <div ref={hotspots} className="model-hotspots">{children}</div>}
+  </div>;
+}

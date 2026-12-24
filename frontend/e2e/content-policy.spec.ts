@@ -1,4 +1,5 @@
 import { expect, test as base, type Page } from "@playwright/test";
+import { expectDrawn } from "./model-drawn";
 
 // vite preview sends the policy of the Caddyfile, see vite.config.ts.
 const test = base.extend<{ refused: string[] }>({
@@ -19,7 +20,7 @@ async function visit(page: Page, path: string) {
   await page.waitForLoadState("networkidle");
 }
 
-test("the shop runs under the content policy", async ({ page }) => {
+test("the shop runs under the content policy @3d", async ({ page }) => {
   for (const path of ["/", "/bikes", "/gear/fizik-kudo-mips", "/fit", "/stores", "/journal", "/workshop"]) await visit(page, path);
 
   await page.route("**/sirrus.jpg", (route) => route.fulfill({ path: "e2e/sirrus.jpg" }));
@@ -33,6 +34,7 @@ test("the shop runs under the content policy", async ({ page }) => {
   await visit(page, "/bikes/specialized-sirrus-x-2-0");
   await page.getByRole("button", { name: "Mở mô hình 3D" }).click();
   await expect(page.getByRole("button", { name: "Xoay 45°" })).toBeVisible({ timeout: 12_000 });
+  await expectDrawn(page.locator(".model"));
 
   await visit(page, "/bench");
   await page.getByRole("button", { name: "Mở 3D" }).click();
