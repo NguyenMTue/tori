@@ -21,6 +21,10 @@ on:
         description: "Playwright --grep filter for e2e (empty = all)"
         type: string
         default: ""
+      repeat_each:
+        description: Run every e2e test this many times to measure flakiness (empty = once)
+        type: string
+        default: ""
       update_snapshots:
         description: Redraw the screenshot baselines and upload them as snapshots-* artifacts; ci-ok stays red
         type: boolean
@@ -176,10 +180,11 @@ jobs:
           name: web-dist
           path: frontend/dist
       - run: npm exec --yes --package=pnpm@12.30.1 -- pnpm exec playwright install --with-deps chromium --only-shell
-      - run: npm exec --yes --package=pnpm@12.30.1 -- pnpm exec playwright test ${SHARD:+"--shard=$SHARD"} ${GREP:+"--grep=$GREP"} ${UPDATE:+--update-snapshots}
+      - run: npm exec --yes --package=pnpm@12.30.1 -- pnpm exec playwright test ${SHARD:+"--shard=$SHARD"} ${GREP:+"--grep=$GREP"} ${REPEAT:+"--repeat-each=$REPEAT"} ${UPDATE:+--update-snapshots}
         env:
           UPDATE: ${{ inputs.update_snapshots && '1' || '' }}
           GREP: ${{ inputs.grep }}
+          REPEAT: ${{ inputs.repeat_each }}
           SHARD: ${{ matrix.shard }}
           TORI_E2E_GROUP: ${{ matrix.group }}
           # Both groups shard from 1, so name each blob by its part to keep the merged report whole.
