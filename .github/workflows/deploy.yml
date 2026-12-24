@@ -18,8 +18,9 @@ jobs:
 
   deploy:
     needs: ci
-    # ci skips api-fuzz here; the explicit result keeps that skipped job from skipping the deploy as well.
-    if: ${{ !cancelled() && needs.ci.result == 'success' && github.ref == 'refs/heads/main' }}
+    # ci skips api-fuzz here, and an implicit success() could count that skipped job and skip the deploy as well.
+    # So name what must hold: nothing cancelled, no failed job before this one, and ci itself a success.
+    if: ${{ !cancelled() && !failure() && needs.ci.result == 'success' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     environment:
       name: production
