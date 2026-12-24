@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { existsSync, openSync, readSync, statSync } from "node:fs";
-import test from "node:test";
+import { test } from "vitest";
 import { modelPath, models } from "./live-model.ts";
 
 test("every model in the map is a glTF binary file under 2.5 MB", () => {
