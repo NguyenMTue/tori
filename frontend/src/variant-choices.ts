@@ -4,7 +4,7 @@ export type Choosable = { sku: string; options: Record<string, string>; purchasa
 export type Choice = { key: string; values: string[] };
 
 export const sizeLetters = ["XXS", "2XS", "XS", "S", "S/M", "M", "ML", "M/L", "L", "XL", "XXL", "2XL", "XXXL", "3XL"];
-// Makers write one size in two ways; a filter button stands for both.
+// Makers write one size in two ways; the shop shows one name for both.
 const sameSize: Record<string, string> = { XXS: "2XS", ML: "M/L", XXL: "2XL", XXXL: "3XL" };
 
 /** Smallest first; sizes without a known order keep the shop's. */
@@ -45,7 +45,7 @@ const sizeNames: Record<string, [string, string]> = {
 
 /** A size as the shop writes it. Brompton sizes are handlebar heights. */
 export function sizeName(size: string, locale: Locale) {
-  return sizeNames[size.replace(/ handlebar$/, "")]?.[locale === "vi" ? 0 : 1] ?? size;
+  return sameSize[size] ?? sizeNames[size.replace(/ handlebar$/, "")]?.[locale === "vi" ? 0 : 1] ?? size;
 }
 
 /** False for what makers write when a product has one size: "OSFM", "Unisize", a colour name. */
@@ -71,7 +71,7 @@ export function filterSizes(sizes: string[], locale: Locale) {
   const found = new Map<string, string[]>();
   for (const value of new Set(sizes)) {
     if (!sizeLetters.includes(value) && !/^\d+$/.test(value) && !(value.replace(/ handlebar$/, "") in sizeNames)) continue;
-    const label = sameSize[value] ?? sizeName(value, locale);
+    const label = sizeName(value, locale);
     found.set(label, [...found.get(label) ?? [], value]);
   }
   const rank = (label: string) => sizeLetters.includes(label) ? sizeLetters.indexOf(label) : Number(label) || 1000 + ["Low", "Thấp", "Mid", "Vừa", "High", "Cao"].indexOf(label);
