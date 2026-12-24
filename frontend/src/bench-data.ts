@@ -1,36 +1,76 @@
 import type { Locale } from "./api";
 
-export type Mount = "bell" | "lamp" | "bottle";
-export type FitState = "fits" | "conflict" | "unknown";
 type Localized = Record<Locale, string>;
+export type FitResult = "fits" | "fits_by_specification" | "does_not_fit" | "unknown";
 
+/** One catalogue item on the chosen catalogue bike, from GET /api/bench/{bike}. */
 export interface BenchItem {
-  id: string;
-  mount: Mount;
-  name: Localized;
-  price: number;
-  fit: { state: FitState; reason: Localized };
+  slug: string;
+  sku: string | null;
+  name: string;
+  price_vnd: number | null;
+  poster_path: string | null;
+  place: string;
+  /** Drawn on the bike at a mount point; otherwise a part listed by zone. */
+  visible: boolean;
+  fit: { result: FitResult; reason: string; host_spec: string | null; attachment_spec: string | null };
 }
 
-interface BenchOffer {
-  demo: boolean;
-  bikePrice: number;
-  items: readonly BenchItem[];
-}
+/** Mount points drawn on the bike, in the order of the 3D anchors in bench-scene.js. */
+export const points = [
+  { mount: "handlebar", vi: "Ghi đông", en: "Handlebar" },
+  { mount: "lamp", vi: "Đầu xe", en: "Front end" },
+  { mount: "bottle", vi: "Khung xe", en: "Frame" },
+  { mount: "rack", vi: "Baga sau", en: "Rear rack" },
+  { mount: "kickstand", vi: "Chân chống", en: "Kickstand" },
+  { mount: "child_seat", vi: "Ghế trẻ em", en: "Child seat" },
+  { mount: "fender", vi: "Chắn bùn", en: "Mudguards" },
+] as const;
+export type Mount = (typeof points)[number]["mount"];
 
-export const demoBench: BenchOffer = {
-  demo: true,
-  bikePrice: 6_500_000,
-  items: [
-    { id: "bell", mount: "bell", name: { vi: "Chuông đồng", en: "Brass bell" }, price: 240_000,
-      fit: { state: "fits", reason: { vi: "Kẹp chuông vừa đoạn ghi đông 22,2 mm.", en: "The bell fits the 22.2 mm handlebar clamp zone." } } },
-    { id: "lamp", mount: "lamp", name: { vi: "Đèn trước", en: "Front light" }, price: 490_000,
-      fit: { state: "fits", reason: { vi: "Ngàm đèn vừa đoạn ghi đông 25,4 mm.", en: "The light bracket fits the 25.4 mm handlebar section." } } },
-    { id: "bottle", mount: "bottle", name: { vi: "Bình và gọng", en: "Bottle and cage" }, price: 350_000,
-      fit: { state: "fits", reason: { vi: "Mô hình đặt gọng trên hai điểm cách nhau 64 mm. Cần đo xe thật để xác nhận.", en: "The model places the cage on two bosses 64 mm apart. Measure the actual bike to confirm." } } },
-    { id: "wide-bell", mount: "bell", name: { vi: "Chuông kẹp 31,8 mm", en: "31.8 mm bell" }, price: 260_000,
-      fit: { state: "conflict", reason: { vi: "Kẹp rộng 31,8 mm, vị trí lắp chỉ 22,2 mm.", en: "The clamp is 31.8 mm and the mount is 22.2 mm." } } },
-    { id: "quick-light", mount: "lamp", name: { vi: "Đèn ngàm nhanh", en: "Quick-mount light" }, price: 520_000,
-      fit: { state: "unknown", reason: { vi: "Chưa có số đo của ngàm đèn.", en: "The light bracket measurement is missing." } } },
-  ],
+export const zones: Record<string, Localized> = {
+  wheels: { vi: "Bánh xe", en: "Wheels" },
+  brakes: { vi: "Phanh", en: "Brakes" },
+  drivetrain: { vi: "Truyền động", en: "Drivetrain" },
 };
+
+export const verdicts: Record<FitResult, Localized> = {
+  fits: { vi: "Vừa", en: "Fits" },
+  fits_by_specification: { vi: "Hợp theo thông số, cần kiểm tra tại cửa hàng", en: "Matches the specifications, check at the store" },
+  does_not_fit: { vi: "Không vừa", en: "Does not fit" },
+  unknown: { vi: "Chưa rõ", en: "Unknown" },
+};
+
+export const addable = (item: BenchItem) =>
+  (item.fit.result === "fits" || item.fit.result === "fits_by_specification") && !!item.sku && item.price_vnd !== null;
+
+const reasons: Record<string, Localized> = {
+  specifications_match: { vi: "Thông số của xe và phụ kiện khớp nhau. Cửa hàng kiểm tra lại khi lắp.", en: "The bike and item specifications match. The store checks again when fitting it." },
+  interface_and_installation_verified: { vi: "Cửa hàng đã đo và lắp thử cặp này.", en: "The store measured and fitted this pair." },
+  attachment_specification_missing: { vi: "Thông số của phụ kiện chưa đủ để so.", en: "The item's specifications are not enough to compare." },
+  host_specification_missing: { vi: "Thông số của xe chưa nêu chỗ lắp này.", en: "The bike's specifications do not state this mount." },
+  handlebar_diameter_out_of_range: { vi: "Cỡ kẹp không hợp đường kính ghi đông.", en: "The clamp does not match the handlebar diameter." },
+  size_depends_on_frame: { vi: "Cỡ bánh thay đổi theo cỡ khung.", en: "The wheel size depends on the frame size." },
+  wheel_size_mismatch: { vi: "Cỡ bánh xe không hợp.", en: "The wheel size does not match." },
+  wider_than_frame_clearance: { vi: "Lốp rộng hơn khoảng trống của khung.", en: "The tyre is wider than the frame clearance." },
+  frame_clearance_unknown: { vi: "Chưa rõ khoảng trống lốp của khung.", en: "The frame's tyre clearance is not stated." },
+  tyre_width_out_of_range: { vi: "Bề rộng lốp của xe nằm ngoài dải của ruột.", en: "The bike's tyre width is outside the tube's range." },
+  valve_unknown: { vi: "Chưa rõ loại van.", en: "The valve type is not stated." },
+  valve_differs: { vi: "Loại van khác van của vành xe. Cửa hàng kiểm tra lỗ van.", en: "The valve differs from the rim's valve. The store checks the valve hole." },
+  brake_system_mismatch: { vi: "Loại phanh của xe khác loại phanh của má phanh.", en: "The bike's brakes are a different kind." },
+  pad_type_unspecified: { vi: "Má phanh chỉ ghi \"phanh vành\", chưa rõ hợp loại ngàm nào.", en: "The pads only say \"rim\"; the caliper type is not stated." },
+  caliper_not_listed: { vi: "Ngàm phanh của xe không có trong danh sách của má phanh.", en: "The bike's calipers are not on the pad's list." },
+  hydraulic_brakes: { vi: "Xe dùng phanh dầu, không dùng dây phanh.", en: "The bike has hydraulic brakes, which use no brake cable." },
+  electronic_shifting: { vi: "Xe sang số điện, không dùng dây đề.", en: "The bike shifts electronically, with no gear cable." },
+  drivetrain_unverified: { vi: "Chưa xác nhận bộ truyền động của xe.", en: "The bike's drivetrain is not confirmed." },
+  speed_mismatch: { vi: "Số tốc độ không khớp.", en: "The number of speeds does not match." },
+  rack_mounts_unknown: { vi: "Thông số khung chưa nêu chỗ bắt baga.", en: "The frame specifications do not state rack mounts." },
+  kickstand_plate_unknown: { vi: "Chưa rõ khung có chỗ bắt chân chống 40 mm hai ốc.", en: "A 40 mm two-bolt kickstand plate is not stated." },
+  clamp_on_carbon_frame: { vi: "Khung carbon: chưa rõ có kẹp chân chống được.", en: "Carbon frame: clamping a kickstand is not confirmed." },
+  rack_load_unverified: { vi: "Chưa rõ tải trọng baga của xe.", en: "The rack's load rating is not stated." },
+  carbon_frame: { vi: "Phụ kiện không dùng cho khung carbon.", en: "The item is not for carbon frames." },
+  outside_listed_bike_range: { vi: "Xe này không thuộc dòng xe phụ kiện ghi.", en: "This bike is outside the item's listed range." },
+};
+
+export const reasonText = (reason: string, locale: Locale) =>
+  reasons[reason]?.[locale] ?? (locale === "vi" ? "Cửa hàng cần kiểm tra cặp này." : "The store needs to check this pair.");

@@ -135,19 +135,24 @@ export function PickupOnly({ locale, names }: { locale: Locale; names?: string[]
 
 export const pickupOnlyNames = (cart: Cart, locale: Locale) => cart.lines.filter((line) => line.weight_grams === null).map((line) => lineName(line, locale));
 
-export function AddToCart({ sku, locale, loose = false }: { sku: string; locale: Locale; loose?: boolean }) {
+/** Adds one unit of each SKU, in order, as loose goods. */
+export function AddToCart({ sku, locale, loose = false, label }: { sku: string | readonly string[]; locale: Locale; loose?: boolean; label?: string }) {
   const { busy, run, notice } = useCart();
   const [result, setResult] = useState<"added" | "failed">();
   const text = messages[locale];
+  const skus = typeof sku === "string" ? [sku] : sku;
 
   async function add() {
     setResult(undefined);
-    const added = await run((cart) => changeCartLine(cart.checkout_id, cart.revision, sku, (cart.lines.find((line) => line.sku === sku)?.quantity ?? 0) + 1));
+    const added = await run(async (cart) => {
+      for (const one of skus) cart = await changeCartLine(cart.checkout_id, cart.revision, one, (cart.lines.find((line) => line.sku === one)?.quantity ?? 0) + 1);
+      return cart;
+    });
     setResult(added ? "added" : "failed");
   }
 
   return <div className="purchase">
-    <WaitButton className="w-full" busy={busy} onClick={() => void add()}>{loose ? text.addLoose : text.add}</WaitButton>
+    <WaitButton className="w-full" busy={busy} disabled={!skus.length} onClick={() => void add()}>{label ?? (loose ? text.addLoose : text.add)}</WaitButton>
     {result === "added" && <p role="status" className="notice" data-tone="success">{text.added}</p>}
     {result === "failed" && notice && <p role="alert">{text[notice]}</p>}
   </div>;
