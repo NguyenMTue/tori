@@ -299,7 +299,11 @@ jobs:
               connection.exec_driver_sql(Path("../frontend/e2e/checkout-fixture.sql").read_text())
               connection.exec_driver_sql(Path("../frontend/e2e/journal-fixture.sql").read_text())
           PY
+      # Photo uploads answer 503 without a storage folder outside the checkout.
+      - run: mkdir -p "$RUNNER_TEMP/product-photos"
       - name: Fuzz the API in-process as ${{ matrix.role }}
+        env:
+          TORI_PRODUCT_PHOTO_DIR: ${{ runner.temp }}/product-photos
         run: >-
           uv run --locked schemathesis --config-file tests/fuzz/schemathesis.toml run /openapi.json
           --app tests.fuzz.st_app:app

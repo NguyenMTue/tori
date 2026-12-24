@@ -22,8 +22,9 @@ guards = {admin.operator, admin.administrator, journal.administrator}
 inline_guard = re.compile(
     r"staff_user\(|admin_setting\(|not person\.operator|person\.role != \"admin\""
 )
-# Refused before the endpoint runs (Pydantic, body size), so nothing about the data leaks.
-refusals = {401, 403, 413, 422}
+# Refused before any data is read: no role (401, 403), or a request the route cannot
+# take at all (unparsable body 400, wrong method 405, body size 413, media type 415, 422).
+refusals = {400, 401, 403, 405, 413, 415, 422}
 
 
 def routes(items: list[Any], prefix: str = "") -> Iterator[tuple[str, APIRoute]]:

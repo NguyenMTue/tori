@@ -24,3 +24,14 @@ class Unprocessable(BaseModel):
 
 
 unprocessable: dict[int | str, dict[str, Any]] = {422: {"model": Unprocessable}}
+# FastAPI files a model under the route's own media type; an event stream still refuses in JSON.
+unprocessable_json: dict[int | str, dict[str, Any]] = {
+    422: {
+        "description": "Validation Error",
+        "content": {
+            "application/json": {
+                "schema": {"$ref": "#/components/schemas/Unprocessable"}
+            }
+        },
+    }
+}

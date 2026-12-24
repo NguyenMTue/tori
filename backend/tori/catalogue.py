@@ -9,7 +9,6 @@ from sqlalchemy.orm import InstrumentedAttribute
 
 from tori.availability import sellable_quantity
 from tori.db import Database
-from tori.errors import unprocessable
 from tori.models import (
     Bike,
     ExchangeRate,
@@ -342,7 +341,7 @@ def list_catalogue(
     ]
 
 
-@router.get("/bikes", responses=unprocessable)
+@router.get("/bikes")
 def list_bikes(
     db: Database,
     locale: Language = "vi",
@@ -370,9 +369,7 @@ def list_bikes(
     )
 
 
-router.add_api_route(
-    "/products", list_catalogue, methods=["GET"], responses=unprocessable
-)
+router.add_api_route("/products", list_catalogue, methods=["GET"])
 
 
 def product_detail(

@@ -10,7 +10,6 @@ from tori.auth import require_origin
 from tori.checkout import conflict
 from tori.db import Database
 from tori.discounts import normalize_code
-from tori.errors import unprocessable
 from tori.fulfilment import staff_user
 from tori.models import DiscountCode, DiscountPolicy
 
@@ -89,7 +88,7 @@ def list_codes(request: Request, response: Response, db: Database) -> list[CodeV
         return [code_view(row) for row in rows]
 
 
-@router.put("/discount-codes/{code}", dependencies=write, responses=unprocessable)
+@router.put("/discount-codes/{code}", dependencies=write)
 def update_code(
     code: str, data: CodeUpdate, request: Request, response: Response, db: Database
 ) -> CodeView:
