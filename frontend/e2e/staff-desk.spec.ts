@@ -113,3 +113,73 @@ test("admin can open role and currency revenue screens", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "VND" })).toBeVisible();
   await expect(page.getByText("Doanh thu ròng")).toBeVisible();
 });
+
+test("staff announce a pickup order and its customer sees that it is ready", async ({ page, browser, baseURL }, info) => {
+  const headers = { origin: baseURL! };
+  const email = `reviewer-${info.project.name}@example.test`;
+  const login = await page.request.post("/api/auth/login", { headers, data: { email, password: "aftercare-fixture" } });
+  expect(login.status(), await login.text()).toBe(200);
+  const stores = await (await page.request.get("/api/stores")).json() as { id: number; code: string }[];
+  const store = stores.find((item) => item.code === "hcmc")!.id;
+  const slots = await (await page.request.get(`/api/pickup-slots?store_id=${store}`)).json() as { id: number; available: number }[];
+  const cart = await (await page.request.get("/api/cart")).json();
+  const added = await page.request.put("/api/cart/lines/TORI-WAHOO-RPM-CADENCE-SENSOR-1", {
+    headers, data: { checkout_id: cart.checkout_id, revision: cart.revision, quantity: 1 },
+  });
+  expect(added.status(), await added.text()).toBe(200);
+  const { checkout_id, revision } = await added.json();
+  const quote = await page.request.post("/api/quotes", {
+    headers, data: { checkout_id, revision, locale: "vi", pickup_store_id: store, pickup_slot_id: slots.find((slot) => slot.available > 0)!.id, discount_codes: ["E2E-FREE"] },
+  });
+  expect(quote.status(), await quote.text()).toBe(201);
+  const placed = await page.request.post("/api/orders", {
+    headers: { ...headers, "Idempotency-Key": `ready-${info.testId}-${info.retry}-${info.repeatEachIndex}` },
+    data: { checkout_id, revision, quote_id: (await quote.json()).quote_id, email, name: "Nguyễn Thị Ngọc Ánh", phone: "0900000000" },
+  });
+  expect(placed.status(), await placed.text()).toBe(201);
+  const order = (await placed.json()).order_id as string;
+  const pickup = page.getByRole("main").locator("p").filter({ hasText: /^(Đã đặt lịch|Sẵn sàng để nhận|Ready to collect) · / });
+  await page.goto(`/orders/${order}`);
+  await expect(pickup).toContainText("Đã đặt lịch");
+
+  const { viewport, isMobile, hasTouch } = info.project.use;
+  const context = await browser.newContext({ baseURL, viewport, isMobile, hasTouch });
+  try {
+    const desk = await context.newPage();
+    const signedIn = await desk.request.post("/api/auth/login", { headers, data: { email: "aftercare-staff@example.test", password: "aftercare-fixture" } });
+    expect(signedIn.status(), await signedIn.text()).toBe(200);
+    await desk.goto("/admin/orders");
+    const row = desk.getByRole("link", { name: new RegExp(order) });
+    await expect(row).toBeVisible();
+    await desk.screenshot({ path: info.outputPath("list.png") });
+    await row.click();
+    const ready = desk.getByRole("button", { name: "Báo sẵn sàng" });
+    await ready.scrollIntoViewIfNeeded();
+    await desk.screenshot({ path: info.outputPath("button.png") });
+    // A refusal shows beside the button, which then works again.
+    await desk.route("**/ready", async (route) => {
+      await expect(ready).toBeDisabled();
+      await expect(ready).toHaveAttribute("aria-busy", "true");
+      await route.fulfill({ status: 409, json: { detail: { code: "pickup_not_ready" } } });
+    }, { times: 1 });
+    await ready.press("Enter");
+    await expect(desk.getByRole("alert")).toHaveText("Không thể xác nhận thay đổi. Hãy tải lại đơn.");
+    await ready.press("Enter");
+    await expect(desk.getByText(/^Sẵn sàng để nhận · /)).toBeVisible();
+    await expect(ready).toHaveCount(0);
+    await expect(desk.getByRole("main").getByRole("alert")).toHaveCount(0);
+    await expect(desk.getByRole("button", { name: "Xác nhận đã nhận hàng" })).toBeEnabled();
+    expect(await desk.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(desk.viewportSize()!.width);
+    await desk.screenshot({ path: info.outputPath("ready.png") });
+  } finally {
+    await context.close();
+  }
+
+  await page.reload();
+  await expect(pickup).toContainText("Sẵn sàng để nhận");
+  await pickup.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: info.outputPath("customer.png") });
+  await page.evaluate(() => localStorage.setItem("tori-locale", "en"));
+  await page.reload();
+  await expect(pickup).toContainText("Ready to collect");
+});
