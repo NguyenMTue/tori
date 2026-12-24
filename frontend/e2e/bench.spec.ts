@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+test.use({ launchOptions: { args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] } });
 
 for (const colorScheme of ["light", "dark"] as const) {
   test.describe(colorScheme, () => {

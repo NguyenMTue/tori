@@ -132,15 +132,44 @@ test("a bike turns from photo to 3D by itself and back by a button", async ({ pa
   await expect(page.locator(".model")).toHaveCount(0);
 });
 
+test("the button of a part stands on that part of the drawn bike, also after the view is turned", async ({ page }) => {
+  test.slow();
+  // Without motion the view jumps to where the visitor turns it.
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  // The foremost point of the front tyre, in metres, read from the measures in the model's file.
+  await page.route("**/api/products/specialized-sirrus-x-2-0/parts?*", (route) => route.fulfill({ json: [
+    { id: 1, vi: "Lốp trước", en: "Front tyre", dimension: null, interface: "tyre", position: [1.429, .353, 0], options: [], services: [] },
+  ] }));
+  await page.goto("/bikes/specialized-sirrus-x-2-0");
+  await page.getByRole("button", { name: "Mở mô hình 3D" }).click();
+  const model = page.locator(".model.loaded");
+  await expect(model).toBeVisible({ timeout: 30_000 });
+  const standsAt = (end: "left" | "right") => expect(async () => {
+    const tyre = (await expectDrawn(model))[end];
+    const button = (await page.locator(".model-hotspots button").boundingBox())!;
+    expect(Math.hypot(button.x + button.width / 2 - tyre.x, button.y + button.height / 2 - tyre.y)).toBeLessThan(12);
+  }).toPass();
+  await standsAt("right");
+  // From the other side the front wheel is on the left.
+  for (let turn = 0; turn < 3; turn++) await page.getByRole("button", { name: "Xoay 45°" }).click();
+  await standsAt("left");
+});
+
 test("a browser with AR gets its button, and keeps the 3D model when AR does not open", async ({ page }) => {
   test.slow();
   await page.addInitScript(() => Object.defineProperty(navigator, "xr", { value: Object.assign(new EventTarget(), {
     isSessionSupported: async (mode: string) => mode === "immersive-ar",
     requestSession: async () => { throw new DOMException("refused", "NotAllowedError"); },
   }) }));
+  const scripts: string[] = [];
+  page.on("request", (request) => { if (/\.js$/.test(request.url())) scripts.push(request.url()); });
   await page.goto("/bikes/specialized-sirrus-x-2-0");
   await page.getByRole("button", { name: "Xem bằng AR (chưa thử trên máy thật)" }).click({ timeout: 30_000 });
   await expect(page.getByText("Không mở được AR. Bạn vẫn có thể xem mô hình 3D tại đây.")).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  expect(scripts.some((script) => /\/ar-/.test(script))).toBe(true);
+  // The AR library brings a headset emulator with whole rooms.
+  expect(scripts.filter((script) => /emulate|iwer|_room|office_/.test(script))).toEqual([]);
   await expectDrawn(page.locator(".model.loaded"));
 });
 

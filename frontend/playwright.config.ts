@@ -23,9 +23,6 @@ export default defineConfig({
     baseURL: `http://127.0.0.1:${previewPort + stack}`,
     browserName: "chromium",
     trace: "retain-on-failure",
-    // CI has no graphics card: draw 3D in software on purpose, not as a fallback that Chromium may refuse.
-    // The flags also slow and change ordinary pages, so the group without 3D goes without them.
-    ...(group !== "rest" && { launchOptions: { args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] } }),
   },
   projects: [
     { name: "desktop", use: { viewport: { width: 1440, height: 900 } } },

@@ -1,10 +1,13 @@
 import { Component, useEffect, useImperativeHandle, useMemo, useRef, useState, type ComponentType, type KeyboardEvent, type PointerEvent, type ReactNode, type Ref } from "react";
-import { Canvas, invalidate, useFrame, type RootState } from "@react-three/fiber";
-import { DoubleSide, Mesh, NeutralToneMapping, Object3D, PMREMGenerator, Vector3, type PerspectiveCamera, type Texture } from "three";
+import { Canvas, extend, invalidate, useFrame, type RootState } from "@react-three/fiber";
+import { BoxGeometry, DirectionalLight, DoubleSide, Group, Mesh, MeshBasicMaterial, NeutralToneMapping, Object3D, PlaneGeometry, PMREMGenerator, ShadowMaterial, Vector3, type PerspectiveCamera, type Texture } from "three";
 import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { frame, parseOrbit, settle, type Framing, type Orbit } from "./model-camera";
+
+// The elements of this file, src/ar.tsx and the AR library: the production build has no others, see vite.config.ts.
+extend({ BoxGeometry, DirectionalLight, Group, Mesh, MeshBasicMaterial, PlaneGeometry, ShadowMaterial });
 
 export type ModelSceneHandle = { turn: (orbit: string) => void };
 
@@ -54,8 +57,8 @@ function Rig({ goal, now, framing, fov, decay, hotspots }: {
   useFrame(({ camera, gl, size }, delta) => {
     if (gl.xr.isPresenting) return;
     const lens = camera as PerspectiveCamera;
-    // After a rest the clock counts the whole rest as one step.
-    const step = moving.current ? Math.min(delta, .1) : 1 / 60;
+    // After a rest the clock counts the whole rest as one step. A long step is real: a slow device needs fewer frames, not more time.
+    const step = moving.current ? delta : 1 / 60;
     moving.current = false;
     for (const angle of ["theta", "phi"] as const) {
       [now.current[angle], speed.current[angle]] = settle(now.current[angle], goal.current[angle], speed.current[angle], step, decay);
@@ -142,7 +145,8 @@ export function ModelScene({ src, label, orbit, fov = 30, decay, shadow, classNa
 
   function onCreated({ gl, scene }: RootState) {
     const light = new PMREMGenerator(gl);
-    scene.environment = light.fromScene(new RoomEnvironment(), .04).texture;
+    // At the default size of 256 a computer without a graphics card stands still for seconds; the products look the same.
+    scene.environment = light.fromScene(new RoomEnvironment(), .04, .1, 100, { size: 128 }).texture;
     light.dispose();
     // Leaving the page also loses the context, after the element is gone.
     gl.domElement.addEventListener("webglcontextlost", () => { if (host.current) onError(); });
