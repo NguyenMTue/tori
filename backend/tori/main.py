@@ -34,6 +34,7 @@ from tori.fulfilment import router as fulfilment_router
 from tori.handover import router as handover_router
 from tori.hardware_fit import router as hardware_fit_router
 from tori.journal import router as journal_router
+from tori.launch import router as launch_router
 from tori.order_access import router as order_access_router
 from tori.orders import expire_due
 from tori.orders import router as orders_router
@@ -125,6 +126,7 @@ app.include_router(support_router, prefix="/api")
 app.include_router(reviews_router, prefix="/api")
 app.include_router(handover_router, prefix="/api")
 app.include_router(journal_router, prefix="/api")
+app.include_router(launch_router, prefix="/api")
 app.include_router(rewards_router, prefix="/api")
 app.include_router(warranty_router, prefix="/api")
 

@@ -20,6 +20,8 @@ from tori.models import (
     Checkout,
     FrameSerial,
     Identity,
+    LaunchItem,
+    LaunchVote,
     Order,
     OrderClaim,
     OrderLine,
@@ -378,6 +380,13 @@ def account_data(db: Database, user: User, now: datetime) -> Record:
             ),
         },
         "setups": setups,
+        "votes": records(
+            db,
+            select(LaunchItem.name_vi.label("name"), LaunchVote.created_at)
+            .join(LaunchVote)
+            .where(LaunchVote.user_id == user.id)
+            .order_by(LaunchVote.created_at, LaunchItem.id),
+        ),
     }
 
 
