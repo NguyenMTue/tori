@@ -161,7 +161,8 @@ export function StaffOrder({ locale, role }: { locale: Locale; role: string }) {
         {row.status === "in_transit" && (role === "admin" || data.operator_store_id === row.destination_store_id) && <WaitButton busy={busy} error={problem} onClick={() => void act(`/transfers/${row.id}/receive`)}>{vi ? "Nhận hàng chuyển kho" : "Receive transfer"}</WaitButton>}
       </section>)}
       {data.pickup && <section className="admin-panel"><h2>{vi ? "Nhận tại cửa hàng" : "Pickup"}</h2>
-        <p>{statusLabel(data.pickup.state, locale)} · {new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Ho_Chi_Minh" }).format(new Date(data.pickup.starts_at))}</p>
+        {/* starts_at is the booked slot, not the time of the collection. */}
+        <p>{statusLabel(data.pickup.state, locale)}{data.pickup.state !== "collected" && ` · ${new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Ho_Chi_Minh" }).format(new Date(data.pickup.starts_at))}`}</p>
         {data.pickup.state === "booked" && data.cash?.state !== "cash_due" && <WaitButton busy={busy} error={problem} onClick={() => void act("/collect")}>{vi ? "Xác nhận đã nhận hàng" : "Mark collected"}</WaitButton>}
       </section>}
       <StaffWarranty path={path} order={data} locale={locale} />

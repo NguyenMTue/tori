@@ -66,3 +66,11 @@ for (const locale of locales) test(`workshop services are named in the page's la
   await open(page, locale, "/admin/workshop-calendar", {});
   await expect(name).toBeVisible();
 });
+
+for (const locale of locales) test(`a collected order does not show its booked slot as the collection time in ${locale}`, async ({ page }) => {
+  const pickup = { store_id: 1, starts_at: "2026-12-26T02:00:00Z", state: "collected" };
+  await open(page, locale, `/orders/${id}`, { ...customerOrder, appointment: pickup });
+  await expect(page.getByText(locale === "vi" ? "Đã nhận hàng" : "Collected", { exact: true })).toBeVisible();
+  await open(page, locale, `/admin/orders/${id}`, { ...deskOrder, pickup });
+  await expect(page.getByText(locale === "vi" ? "Đã nhận hàng" : "collected", { exact: true })).toBeVisible();
+});

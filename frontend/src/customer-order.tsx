@@ -163,7 +163,7 @@ function OrderView({ locale, orderId, result }: { locale: Locale; orderId: strin
         {order.shipments.length > 0 && <><h2>{text.shipments}</h2><ul>{order.shipments.map((shipment) => <li key={shipment.id}>{status(shipment.status)} · {text.promise}: {shipment.promised_on}{shipment.tracking && <> · {text.tracking}: {shipment.tracking}</>}{deliveryNote(shipment) && <p>{deliveryNote(shipment)}</p>}</li>)}</ul></>}
         {order.transfers.length > 0 && <><h2>{text.transfers}</h2><ul>{order.transfers.map((transfer) => <li key={transfer.id}>{status(transfer.status)}</li>)}</ul></>}
         {(order.appointment || order.can_book) && <><h2>{text.pickup}</h2>
-          {order.appointment && <p>{status(order.appointment.state)}{order.appointment.starts_at && ` · ${time(order.appointment.starts_at)}`}</p>}
+          {order.appointment && <p>{status(order.appointment.state)}{order.appointment.starts_at && order.appointment.state !== "collected" && ` · ${time(order.appointment.starts_at)}`}</p>}
           {order.can_book && (slots?.length ? <form className="checkout-fields" onSubmit={(event) => { event.preventDefault(); void bookPickup(); }}>
             <label>{text.choose}<NativeSelect value={slot} onChange={(event) => setSlot(event.target.value)} disabled={booking} required>
               <NativeSelectOption value="">{text.choose}</NativeSelectOption>
