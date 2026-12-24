@@ -158,6 +158,8 @@ cd /srv/tori && git pull --ff-only && ./deploy.sh origin/main
 
 Lệnh này build, sao lưu, cập nhật cơ sở dữ liệu rồi mới đổi phiên bản. Nếu bản mới không khởi động được, bản cũ tự chạy lại. Máy chỉ giữ bản đang chạy và bản ngay trước.
 
+Mỗi lần `main` thay đổi, workflow **Deploy** trên GitHub Actions chạy lại toàn bộ CI trên commit đó. Xanh hết thì nó SSH vào máy bằng một khóa chỉ dùng để deploy, lấy đúng commit đó từ GitHub rồi chạy `./deploy.sh origin/main`. Khóa này chỉ chạy được `/usr/local/bin/tori-deploy-entry` (bản trong kho là `deploy-entry.sh`): nó nhận một mã commit và từ chối mọi commit không phải đỉnh hiện tại của `main`. Sửa `deploy-entry.sh` thì cài lại trên máy: `sudo install -m 755 deploy-entry.sh /usr/local/bin/tori-deploy-entry`.
+
 ```sh
 ./rollback.sh
 ```
