@@ -530,7 +530,10 @@ def record(
 
 
 def cancelled_orders(db: Session, order_ids: list[UUID]) -> set[UUID]:
-    """The orders of which every item and visit was cancelled, none handed over."""
+    """The orders of which every item and visit was cancelled, none handed over.
+
+    Goods that could not be delivered are coming back, so their order is cancelled too.
+    """
     items = select(OrderUnit.id).join(OrderLine).where(OrderLine.order_id == Order.id)
     return set(
         db.scalars(
@@ -539,7 +542,8 @@ def cancelled_orders(db: Session, order_ids: list[UUID]) -> set[UUID]:
                 items.exists(),
                 ~items.where(OrderUnit.disposition == "active").exists(),
                 ~exists().where(
-                    Shipment.order_id == Order.id, Shipment.status != "cancelled"
+                    Shipment.order_id == Order.id,
+                    Shipment.status.not_in(("cancelled", "returning", "returned")),
                 ),
                 ~exists().where(
                     Appointment.order_id == Order.id, Appointment.state == "collected"
