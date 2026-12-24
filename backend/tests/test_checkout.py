@@ -716,9 +716,10 @@ def test_pickup_quote_rate_outage_and_immutable_rounding(
     assert detail["usd_rate"] == {
         "source": source,
         "effective_on": (today - timedelta(days=1)).isoformat(),
+        "vnd_per_usd": "25000",
     }
 
-    adapter.current = RateObservation(source, today, Decimal(26000))
+    adapter.current = RateObservation(source, today, Decimal("26000.0000004"))
     assert refresh_rate(engine, adapter)
     newer = client.post("/api/quotes", headers=headers, json=request).json()
     assert newer["rate_id"] != frozen["rate_id"]
@@ -734,6 +735,9 @@ def test_pickup_quote_rate_outage_and_immutable_rounding(
     cards = client.get("/api/bikes?locale=en&limit=100").json()
     card = next(item for item in cards if item["slug"] == sku)
     assert card["from_price_usd_minor"] == 25_000
+    assert card["usd_rate"]["vnd_per_usd"] == "26000.0000004"
+    cart = client.get("/api/cart", headers=headers).json()
+    assert cart["usd_rate"] == card["usd_rate"]
     local = client.post(
         "/api/quotes", headers=headers, json={**request, "locale": "vi"}
     ).json()
