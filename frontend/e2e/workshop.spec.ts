@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { painted } from "./painted";
 
 for (const dark of [false, true]) {
   test(`free assessment and exact-version repair consent (${dark ? "dark" : "light"})`, async ({ page, baseURL }, testInfo) => {
@@ -34,6 +35,7 @@ for (const dark of [false, true]) {
     await page.goto("/workshop");
     await expect(page.getByRole("heading", { name: "Workshop", exact: true })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(await page.evaluate(() => innerWidth));
+    await painted(page);
     await page.screenshot({ path: testInfo.outputPath("workshop.png") });
     const choose = page.getByRole("button", { name: "Choose Repair Assessment" });
     await choose.focus();

@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { painted } from "./painted";
 
 for (const locale of ["vi", "en"] as const) {
   for (const theme of ["light", "dark"] as const) {
@@ -21,6 +22,7 @@ for (const locale of ["vi", "en"] as const) {
       await expect(page.getByText(vi ? "Giỏ hàng đang trống." : "Your cart is empty.")).toBeVisible();
       await page.keyboard.press("Escape");
       await expect(page.locator(".cart-trigger")).toHaveAccessibleName(vi ? "Giỏ hàng (0)" : "Cart (0)");
+      await painted(page);
       await page.screenshot({ path: info.outputPath("review.png"), fullPage: true });
       await confirm.press("Enter");
       await expect(page.getByRole("status")).toHaveText(vi ? "Đã thêm vào giỏ" : "Added to cart");
@@ -126,6 +128,7 @@ for (const locale of ["vi", "en"] as const) {
     await expect(summary).not.toBeChecked();
     const preview = await panel.locator("blockquote p").allTextContents();
     await summary.press("Space");
+    await painted(page);
     await page.screenshot({ path: info.outputPath("product-chat.png"), fullPage: true });
     await panel.getByRole("link", { name: vi ? /Trò chuyện với nhân viên/ : /Talk to staff/ }).press("Enter");
     const handoff = await page.evaluate(() => history.state.usr.shoppingChat);
@@ -157,6 +160,7 @@ test("bike pages suggest questions that the record answers", async ({ page }, in
   await panel.getByRole("button", { name: "What brakes does this bike have?" }).press("Enter");
   await expect.poll(() => sent).toMatchObject({ message: "What brakes does this bike have?", product_ids: ["canyon-grizl-6"] });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await painted(page);
   await page.screenshot({ path: info.outputPath("bike-chat.png"), fullPage: true });
 });
 
@@ -270,6 +274,7 @@ for (const locale of ["vi", "en"] as const) {
     await page.getByRole("switch").press("Enter");
     await expect(page.getByRole("switch")).toHaveAttribute("aria-checked", "false");
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await painted(page);
     await page.screenshot({ path: info.outputPath("admin-assistant.png"), fullPage: true });
   });
 }

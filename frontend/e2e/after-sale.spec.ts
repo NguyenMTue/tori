@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { painted } from "./painted";
 
 const slot = "2099-06-01T08:00:00+07:00";
 const stores = [{ id: 1, code: "hanoi", name_vi: "Tori Hà Nội", name_en: "Tori Hanoi" }, { id: 2, code: "hcmc", name_vi: "Tori TP. HCM", name_en: "Tori HCMC" }];
@@ -17,11 +18,6 @@ async function mock(page: Page, baseURL: string | undefined, answer: (path: stri
     const found = answer(path, request.method(), body, request.headers());
     return found ? route.fulfill(found) : route.fulfill({ status: 404, json: { detail: { code: "not_found" } } });
   });
-}
-
-// Chromium refuses a screenshot before the page's first frame, and text checks and fill() pass without one (microsoft/playwright#44327).
-async function painted(page: Page) {
-  await expect.poll(() => page.evaluate(() => performance.getEntriesByType("paint").length)).toBeGreaterThan(0);
 }
 
 test("books a free test ride for a bike a store has on the floor", async ({ page, baseURL }, testInfo) => {

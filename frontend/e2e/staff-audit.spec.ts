@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { join } from "node:path";
+import { painted } from "./painted";
 
 for (const [locale, known] of [["vi", "Sửa sản phẩm"], ["en", "Edit product"]] as const) test(`change log shows the raw name of an unknown action (${locale})`, async ({ page }) => {
   await page.route("**/api/stores", (route) => route.fulfill({ json: [{ id: 2, code: "HN", name_vi: "Hà Nội", name_en: "Hanoi" }] }));
@@ -53,6 +54,7 @@ test("change log filters and pages with the keyboard", async ({ page }, info) =>
     await expect(page.locator(".admin-shell")).toHaveAttribute("data-admin-theme", theme);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(await page.evaluate(() => innerWidth));
     const file = `audit-${info.project.name}-${theme}.png`;
+    await painted(page);
     await page.screenshot({ path: directory ? join(directory, file) : info.outputPath(file), fullPage: true });
   }
 });
@@ -84,5 +86,6 @@ for (const [locale, lines] of [
     await expect(rows.nth(row).getByText(amounts)).toBeVisible();
   }
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(await page.evaluate(() => innerWidth));
+  await painted(page);
   await page.screenshot({ path: info.outputPath(`audit-trade-in-${locale}.png`), fullPage: true });
 });

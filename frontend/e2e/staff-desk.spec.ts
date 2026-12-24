@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { painted } from "./painted";
 
 const orderId = "fc9aa5b0-6da9-4daf-8a83-56dace17bf45";
 
@@ -191,6 +192,7 @@ test("staff announce a pickup order and its customer sees that it is ready", asy
     await desk.goto("/admin/orders");
     const row = desk.getByRole("link", { name: new RegExp(order) });
     await expect(row).toContainText("Nguyễn Thị Ngọc Ánh");
+    await painted(desk);
     await desk.screenshot({ path: info.outputPath("list.png") });
     await row.click();
     const ready = desk.getByRole("button", { name: "Báo sẵn sàng" });

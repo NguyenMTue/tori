@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { painted } from "./painted";
 
 for (const locale of ["vi", "en"]) {
   for (const colorScheme of ["light", "dark"] as const) {
@@ -45,6 +46,7 @@ for (const locale of ["vi", "en"]) {
         await expect(page.locator("html")).toHaveAttribute("data-theme", colorScheme);
         await expect(section).toBeVisible();
         await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+        await painted(page);
         await section.screenshot({ path: info.outputPath(name + ".png") });
       };
       await page.goto("/bikes/giant-escape-disc-2");

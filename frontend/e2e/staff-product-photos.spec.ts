@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { join } from "node:path";
+import { painted } from "./painted";
 
 test("product photos upload, reorder, edit alt text, and retire by keyboard", async ({ page }, info) => {
   await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });
@@ -62,6 +63,7 @@ test("product photos upload, reorder, edit alt text, and retire by keyboard", as
     await expect(page.locator(".admin-shell")).toHaveAttribute("data-admin-theme", theme);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(await page.evaluate(() => innerWidth));
     const file = `photos-${info.project.name}-${theme}.png`;
+    await painted(page);
     await page.screenshot({ path: directory ? join(directory, file) : info.outputPath(file), fullPage: true });
   }
 });
@@ -121,6 +123,7 @@ test("several photos go one after another, wait for a busy server and keep a fai
       await expect(page.locator(".admin-shell")).toHaveAttribute("data-admin-theme", theme);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(await page.evaluate(() => innerWidth));
       const file = `${name}-${info.project.name}-${theme}.png`;
+      await painted(page);
       await page.screenshot({ path: directory ? join(directory, file) : info.outputPath(file), fullPage: true });
     }
     await page.getByRole("button", { name: "Giao diện tối" }).click();

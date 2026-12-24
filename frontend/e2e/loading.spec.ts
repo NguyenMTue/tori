@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { painted } from "./painted";
 
 const product = "/bikes/giant-defy-advanced-2";
 
@@ -74,5 +75,6 @@ test("the first screen of a product shows its price and the buy button", async (
     expect(box.y).toBeGreaterThanOrEqual(0);
     expect(box.y + box.height).toBeLessThanOrEqual(height);
   }
+  await painted(page);
   await page.screenshot({ path: testInfo.outputPath("product-first-screen.png"), animations: "disabled" });
 });

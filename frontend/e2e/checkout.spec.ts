@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { createServer } from "vite";
+import { painted } from "./painted";
 
 const paymentTest = test.extend({
   baseURL: async ({ baseURL }, use, info) => {
@@ -799,6 +800,7 @@ test("names a sold-out item in the cart and in checkout, and does not offer chec
   await page.goto("/cart");
   await expect(page.getByText(/Wahoo RPM.* đã hết hàng\./)).toBeVisible();
   await expect(page.getByRole("link", { name: "Tiếp tục thanh toán" })).toHaveCount(0);
+  await painted(page);
   await page.screenshot({ path: testInfo.outputPath("cart-sold-out.png"), fullPage: true, animations: "disabled" });
   await page.goto("/checkout");
   await expect(page.getByRole("alert")).toHaveText(/Wahoo RPM.* đã hết hàng\. Hãy sửa giỏ hàng rồi tiếp tục\./);
@@ -820,6 +822,7 @@ test("says that a bike without an official weight is pickup only before the deli
   await page.goto("/bikes/giant-escape-disc-2");
   const note = page.getByText("Chưa có cân nặng chính thức để tính phí giao hàng.");
   await expect(note).toBeVisible();
+  await painted(page);
   await page.screenshot({ path: testInfo.outputPath("pickup-only-product.png"), animations: "disabled" });
   await page.getByRole("button", { name: "Thêm vào giỏ", exact: true }).click();
   await expect(page.getByText("Đã thêm vào giỏ hàng.")).toBeVisible();
