@@ -219,7 +219,16 @@ def test_order_confirmation_keeps_to_the_inbox_cap(
     with Session(database_engine()) as db, db.begin():
         for _ in range(mails_per_recipient):
             assert recipient_allowed(db, email.upper(), "order_mail")
-    body = {**pay_request(client, sku, 1, pickup_store_id=stores[0]), "email": email}
+    body = {
+        **pay_request(
+            client,
+            sku,
+            1,
+            pickup_store_id=stores[0],
+            pickup_slot_id=pickup_slot(stores[0]),
+        ),
+        "email": email,
+    }
     placed = client.post(
         "/api/orders", headers={**headers, "Idempotency-Key": "capped"}, json=body
     )
