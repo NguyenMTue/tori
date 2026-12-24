@@ -15,7 +15,7 @@ from sqlalchemy import (
     update,
 )
 
-from tori.account_export import guest_visits, linked_orders, visit_for
+from tori.account_export import guest_visits, linked_orders, under_address, visit_for
 from tori.account_mail import queue_proof
 from tori.account_security import limit_account, mutation, require_recent_sign_in
 from tori.admin_audit import audit_change
@@ -522,7 +522,14 @@ def erase(db: Database, user: User, owned: list[UUID], visits: list[UUID]) -> No
         delete(MailProof).where(
             or_(
                 MailProof.user_id == user.id,
-                func.lower(MailProof.email) == user.email.lower(),
+                # Not the proofs of an account the dots migration left in its own spelling.
+                under_address(MailProof.email, user)
+                & ~select(User.id)
+                .where(
+                    User.id != user.id,
+                    func.lower(User.email) == func.lower(MailProof.email),
+                )
+                .exists(),
                 MailProof.order_id.in_(owned),
                 MailProof.id.in_(linked),
             )

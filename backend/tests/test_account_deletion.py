@@ -54,6 +54,7 @@ from tori.models import (
     FrameSerial,
     HardwareFitEvidence,
     Identity,
+    MailProof,
     Order,
     OrderClaim,
     OrderHistory,
@@ -1351,3 +1352,56 @@ def test_an_ideographic_stop_in_a_guest_contact_is_a_dot(shop: Shop) -> None:
     with Session(database_engine()) as db:
         user = db.scalars(select(User).where(User.email == owner)).one()
         assert UUID(booked.json()["id"]) in db.scalars(guest_visits(user)).all()
+
+
+@accessory
+def test_a_proof_in_the_older_spelling_opens_its_order_and_goes_with_the_account(
+    shop: Shop,
+) -> None:
+    mark = f"pii-{uuid4().hex[:24]}"
+    client, guest = visitor(uuid4().hex), visitor(uuid4().hex)
+    email = sign_in(client, email=f"{mark}@example.test")
+    old = f"{mark}@example\u3002test"
+    order_id = test_account_data.place(guest, shop, mark, None)
+
+    def queue_old(purpose: str, order_id: UUID | None = None) -> None:
+        with Session(database_engine()) as db, db.begin():
+            proof_id = queue_proof(db, purpose, email, order_id=order_id)
+            db.flush()
+            db.get_one(MailProof, proof_id).email = old
+
+    queue_old("access", order_id)
+    [link] = [message.link for message in mails(old)]
+    token = link.partition("#token=")[2]
+    opened = guest.post("/api/order-access/redeem", json={"token": token})
+    assert opened.status_code == 200, opened.text
+    with Session(database_engine()) as db, db.begin():
+        close_without_capture(db, order_id)
+
+    queue_old("verify")
+    requested(client)
+    [row] = [row for row in desk_pages(shop.admin) if row["email"] == email]
+    done = shop.admin.post(f"{desk_url}/{row['id']}/confirm")
+    assert done.status_code == 204, done.text
+    assert traces(mark) == set()
+
+
+@pytest.mark.parametrize("stops", [(".", "\u3002"), ("\u3002", ".")])
+def test_deletion_leaves_the_proofs_of_an_account_in_another_spelling(
+    shop: Shop, stops: tuple[str, str]
+) -> None:
+    """The dots migration keeps both accounts when two spellings were taken."""
+    mark = f"pii-{uuid4().hex[:24]}"
+    leaving, staying = (f"{mark}@example{stop}test" for stop in stops)
+    with Session(database_engine()) as db:
+        users = [User(email=email) for email in (leaving, staying)]
+        db.add_all(users)
+        db.flush()
+        for user in users:
+            proof_id = queue_proof(db, "reset", user.email, user_id=user.id)
+            db.flush()
+            db.get_one(MailProof, proof_id).email = user.email
+        erase(db, users[0], *lock_history(db, users[0]))
+        db.flush()
+        left = select(MailProof.email).where(MailProof.email.contains(mark))
+        assert db.scalars(left).all() == [staying]

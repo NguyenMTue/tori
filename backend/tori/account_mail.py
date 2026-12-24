@@ -317,7 +317,7 @@ def queue_proof(
         MailProof(
             id=proof_id,
             purpose=purpose,
-            email=email,
+            email=normalize_email(email),
             user_id=user_id,
             order_id=order_id,
             expires_at=func.clock_timestamp()
@@ -492,7 +492,11 @@ def prepare_message(db: Session, job: OutboxJob) -> MailMessage | None:
     purpose = proof.purpose
     if (
         purpose == "social_signup"
-        and db.scalar(select(User.id).where(func.lower(User.email) == proof.email))
+        and db.scalar(
+            select(User.id).where(
+                func.lower(User.email) == normalize_email(proof.email)
+            )
+        )
         is not None
     ):
         purpose = "social_existing"

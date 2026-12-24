@@ -124,7 +124,9 @@ def confirm_social_signup(
         token_hash(browser_token), pending.browser_token_hash
     ):
         raise HTTPException(409, detail={"code": "other_browser"})
-    user = register_oauth_identity(db, pending.provider, pending.subject, proof.email)
+    user = register_oauth_identity(
+        db, pending.provider, pending.subject, normalize_email(proof.email)
+    )
     if user is None:
         # Same answer as an old link: the address may belong to an account by now.
         raise invalid_proof()
@@ -155,7 +157,7 @@ def verify(data: PasswordProof, request: Request, db: Database) -> Response:
         user_id = db.scalar(
             insert(User)
             .values(
-                email=proof.email,
+                email=normalize_email(proof.email),
                 email_verified_at=func.clock_timestamp(),
                 password_hash=passwords.hash(data.password.get_secret_value()),
             )
@@ -209,13 +211,14 @@ def reset(data: PasswordProof, request: Request, db: Database) -> Response:
         raise invalid_proof()
     user = db.get(User, candidate.user_id, with_for_update=True)
     proof = lock_proof(db, data, "reset")
-    if user is None or not user.active or user.email.lower() != proof.email:
+    email = normalize_email(proof.email)
+    if user is None or not user.active or normalize_email(user.email) != email:
         raise invalid_proof()
     set_password(db, user, data)
     user.email_verified_at = user.email_verified_at or func.clock_timestamp()
     db.execute(delete(LoginSession).where(LoginSession.user_id == user.id))
     # The owner proved the mailbox: guesses no longer lock them out.
-    db.execute(delete(LoginLimit).where(LoginLimit.client == failure_key(proof.email)))
+    db.execute(delete(LoginLimit).where(LoginLimit.client == failure_key(email)))
     # Signed in at once, so guesses that go on cannot lock them out again first.
     response = Response(status_code=204)
     issue_session(db, request, response, user, proved=True)

@@ -634,4 +634,6 @@ def test_a_guest_order_stored_with_an_ideographic_stop_is_found() -> None:
         GuestSession() if model is GuestSession else None
     )
     assert guest_order(db, order, "buyer@mail.example.test") is order
+    # As in a proof the older release wrote.
+    assert guest_order(db, order, "buyer@mail.example\uff0etest") is order
     assert guest_order(db, order, "other@mail.example.test") is None
