@@ -35,6 +35,8 @@ test("reset and guest recovery work without exposing tokens during navigation", 
   await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
   await page.route("**/api/auth/email/forgot", (route) => route.fulfill({ status: 202 }));
   await page.route("**/api/auth/email/reset", (route) => route.fulfill({ status: 204 }));
+  await page.route("**/api/me", (route) => route.fulfill({ json: { email: "test@example.test", role: "customer" } }));
+  await page.route("**/api/me/orders", (route) => route.fulfill({ json: [] }));
   await page.route("**/api/order-access", (route) => route.fulfill({ status: 202 }));
   await page.route("**/api/order-access/redeem", async (route) => {
     expect(route.request().postDataJSON()).toEqual({ token });
@@ -47,7 +49,8 @@ test("reset and guest recovery work without exposing tokens during navigation", 
   await page.goto(`/account/reset#token=${token}`);
   await page.getByLabel("Mật khẩu mới", { exact: true }).fill("a fresh test password");
   await page.getByRole("button", { name: "Tiếp tục" }).click();
-  await expect(page.getByRole("status")).toContainText("Đã lưu mật khẩu");
+  await expect(page).toHaveURL(/\/account$/);
+  await expect(page.getByText("Bạn chưa có đơn hàng nào.")).toBeVisible();
   await page.goto("/account/order-access");
   await page.getByLabel("Địa chỉ email").fill("test@example.test");
   await page.getByLabel("Mã đơn hàng").fill(order);

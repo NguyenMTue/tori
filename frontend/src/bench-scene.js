@@ -1,5 +1,5 @@
 import {
-  AmbientLight, Box3, CapsuleGeometry, CylinderGeometry, DirectionalLight, Group, Mesh,
+  AmbientLight, Box3, BoxGeometry, CapsuleGeometry, CylinderGeometry, DirectionalLight, Group, Mesh,
   MeshStandardMaterial, PerspectiveCamera, Scene, TorusGeometry, Vector3, WebGLRenderer,
 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
@@ -33,9 +33,9 @@ export async function openScene(host, options) {
   rim.position.set(-2, 1.6, -3);
   scene.add(root, ambient, key, rim);
   const loader = new GLTFLoader();
-  let bike, bell, lamp;
+  let bike, lamp;
   try {
-    [bike, bell, lamp] = await Promise.all(["city", "bell", "lamp"].map(async (id) =>
+    [bike, lamp] = await Promise.all(["city", "lamp"].map(async (id) =>
       (await loader.loadAsync("/bench/" + id + ".glb")).scene));
   } catch (error) {
     renderer.dispose();
@@ -71,8 +71,8 @@ export async function openScene(host, options) {
   const frameCorners = sections.filter((section) => !section.isEmpty()).flatMap(({ min, max }) =>
     [min.x, max.x].flatMap((x) => [min.y, max.y].flatMap((y) =>
       [min.z, max.z].map((z) => new Vector3(x, y, z)))));
-  // The bike, bell and lamp are all authored in metres.
-  for (const item of [bell, lamp]) item.scale.setScalar(bike.scale.x);
+  // The bike and lamp are both authored in metres.
+  lamp.scale.setScalar(bike.scale.x);
   const mesh = (geometry, color, metalness = .35) =>
     new Mesh(geometry, new MeshStandardMaterial({ color, metalness, roughness: .36 }));
 
@@ -108,10 +108,59 @@ export async function openScene(host, options) {
   bottle.quaternion.setFromUnitVectors(up, axis);
   bottle.scale.setScalar(scale);
 
+  // Generic shapes for the catalogue mounts, in the City's authored metres around each mount point.
+  // Rear axle at (0, .35), front axle at (1.099, .35), wheel radius .35, ground at y 0.
+  const part = (...pieces) => {
+    const group = new Group();
+    group.add(...pieces);
+    group.scale.setScalar(scale);
+    return group;
+  };
+  const rod = (from, to, radius = .006, color = 0x2b3235) => {
+    const start = new Vector3(...from), end = new Vector3(...to);
+    const piece = mesh(new CylinderGeometry(radius, radius, start.distanceTo(end), 8), color);
+    piece.position.copy(start).lerp(end, .5);
+    piece.quaternion.setFromUnitVectors(up, end.sub(start).normalize());
+    return piece;
+  };
+  const block = (width, height, depth, [x, y, z], color = 0x2b3235) => {
+    const piece = mesh(new BoxGeometry(width, height, depth), color, .1);
+    piece.position.set(x, y, z);
+    return piece;
+  };
+  const sides = (build) => [-1, 1].map(build);
+  const rack = part(
+    ...sides((side) => rod([-.22, 0, .065 * side], [.2, 0, .065 * side])),
+    ...[-.22, 0, .2].map((x) => rod([x, 0, -.065], [x, 0, .065])),
+    ...sides((side) => rod([-.2, 0, .065 * side], [.05, -.43, .07 * side])),
+    ...sides((side) => rod([.2, 0, .065 * side], [.3, -.08, .03 * side])),
+  );
+  const kickstand = part(
+    block(.05, .03, .05, [0, 0, .03]),
+    rod([0, 0, .04], [.06, -.32, .1], .009),
+    block(.05, .01, .03, [.06, -.325, .1]),
+  );
+  const seat = part(
+    block(.24, .04, .24, [0, 0, 0], 0x46525a),
+    block(.04, .3, .24, [-.12, .15, 0], 0x46525a),
+    ...sides((side) => block(.04, .14, .02, [0, .07, .12 * side], 0x46525a)),
+    ...sides((side) => rod([.1, -.03, .05 * side], [.36, -.1, .02 * side], .008)),
+  );
+  const arc = mesh(new TorusGeometry(.385, .012, 6, 28, Math.PI * .7), 0x2b3235, .2);
+  arc.position.y = -.385;
+  arc.rotation.z = Math.PI * .15;
+  const fender = part(arc);
+  const holder = part(block(.075, .012, .14, [0, 0, 0], 0x1f2629), rod([0, -.02, 0], [0, -.05, .05], .007));
+  holder.rotation.z = -.35;
+
   const mounts = [
-    ["bell", bell, at(.809, 1.04, .165), new Vector3(.72, .21, .65)],
+    ["handlebar", holder, at(.81, 1.07, -.11), new Vector3(.72, .21, -.65)],
     ["lamp", lamp, at(.879, 1.018, .055), new Vector3(.85, .24, .25)],
     ["bottle", bottle, bottleMount, new Vector3(-.28, .32, .95)],
+    ["rack", rack, at(-.05, .78, 0), new Vector3(-.6, .3, .6)],
+    ["kickstand", kickstand, at(.2, .33, 0), new Vector3(0, -.3, .8)],
+    ["child_seat", seat, at(-.06, .99, 0), new Vector3(-.5, .6, .4)],
+    ["fender", fender, at(1.099, .735, 0), new Vector3(.4, .4, .6)],
   ];
   root.add(frame, ...mounts.map(([, model]) => model));
 

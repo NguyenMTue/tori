@@ -8,6 +8,7 @@ from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy import Engine
+from sqlalchemy.exc import DataError
 from starlette.middleware.base import RequestResponseEndpoint
 
 from tori.account import router as account_router
@@ -22,6 +23,7 @@ from tori.assistant_ai import router as assistant_ai_router
 from tori.assistant_budget import router as assistant_budget_router
 from tori.assistant_questions import router as assistant_questions_router
 from tori.auth import router as auth_router
+from tori.bench import router as bench_router
 from tori.booking_api import router as booking_router
 from tori.cash import router as cash_router
 from tori.catalogue import router as catalogue_router
@@ -104,6 +106,7 @@ app.include_router(catalogue_router, prefix="/api")
 app.include_router(public_stock_router, prefix="/api")
 app.include_router(fit_router, prefix="/api")
 app.include_router(hardware_fit_router, prefix="/api")
+app.include_router(bench_router, prefix="/api")
 app.include_router(fit_withdrawal_router, prefix="/api")
 app.include_router(checkout_router, prefix="/api")
 app.include_router(setups_router, prefix="/api")
@@ -168,6 +171,22 @@ async def validation_error(request: Request, error: RequestValidationError) -> R
             "detail": [
                 {key: issue[key] for key in ("type", "loc", "msg")}
                 for issue in error.errors()
+            ]
+        },
+    )
+
+
+@app.exception_handler(DataError)
+async def nul_text(request: Request, error: DataError) -> Response:
+    # psycopg refuses NUL in text parameters before the query is sent; the session
+    # rolls back, so this is bad input, not a server fault. Other data errors stay 500.
+    if "cannot contain NUL" not in str(error.orig):
+        raise error
+    return JSONResponse(
+        status_code=422,
+        content={
+            "detail": [
+                {"type": "nul_character", "loc": [], "msg": "Text cannot contain NUL"}
             ]
         },
     )

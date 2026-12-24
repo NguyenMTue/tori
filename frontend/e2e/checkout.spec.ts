@@ -3,9 +3,11 @@ import { expect, test, type Page } from "@playwright/test";
 import { createServer } from "vite";
 
 const paymentTest = test.extend({
-  baseURL: async ({ baseURL }, use) => {
+  baseURL: async ({ baseURL }, use, info) => {
     if (!baseURL || new URL(baseURL).hostname !== "127.0.0.1") throw new Error("Expected the loopback Playwright preview URL");
     const server = await createServer({
+      // Parallel workers would otherwise rewrite one shared dependency cache under each other.
+      cacheDir: `node_modules/.vite-e2e-${info.parallelIndex}`,
       resolve: { alias: { "./card-confirmation": resolve("e2e/payment-confirmation.fixture.tsx") } },
       server: { host: "127.0.0.1", port: 0, proxy: { "/api": { target: baseURL, headers: { origin: baseURL } } } },
     });
@@ -19,9 +21,11 @@ const paymentTest = test.extend({
 });
 
 const stripeTest = test.extend({
-  baseURL: async ({ baseURL }, use) => {
+  baseURL: async ({ baseURL }, use, info) => {
     if (!baseURL || new URL(baseURL).hostname !== "127.0.0.1") throw new Error("Expected the loopback Playwright preview URL");
     const server = await createServer({
+      // Parallel workers would otherwise rewrite one shared dependency cache under each other.
+      cacheDir: `node_modules/.vite-e2e-${info.parallelIndex}`,
       define: { "import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY": JSON.stringify("pk_test_browser_fixture") },
       server: { host: "127.0.0.1", port: 0, proxy: { "/api": { target: baseURL, headers: { origin: baseURL } } } },
     });
