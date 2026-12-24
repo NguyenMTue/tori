@@ -201,7 +201,7 @@ test.describe("reviewed Sirrus media", () => {
     await expect(still).toBeVisible();
   });
 
-  test("returns from a reviewed single-poster 3D model to its still by keyboard @3d", async ({ page }) => {
+  test("returns from a reviewed single-poster 3D model to its still by keyboard", async ({ page }) => {
     let releaseModel: () => void = () => {};
     const modelReady = new Promise<void>((resolve) => { releaseModel = resolve; });
     await page.route("**/sirrus.glb", async (route) => {

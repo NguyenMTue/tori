@@ -10,7 +10,7 @@ export function parseOrbit(orbit: string): Orbit {
 }
 
 /** `aspect` is the narrowest stage, width by height, that shows the whole model from every side. */
-export type Framing = { centre: Vector3; foot: Vector3; top: number; reach: number; distance: number; aspect: number };
+export type Framing = { centre: Vector3; foot: Vector3; reach: number; distance: number; aspect: number };
 
 /** Measures a model for a camera that looks at its middle with this vertical angle in degrees. */
 export function frame(model: Object3D, fov: number): Framing {
@@ -32,7 +32,7 @@ export function frame(model: Object3D, fov: number): Framing {
   const distance = 1.05 * reach / Math.sin(half);
   let wide = 0;
   each(() => { wide = Math.max(wide, Math.hypot(vertex.x, vertex.z) / (distance - Math.abs(vertex.y))); });
-  return { centre, foot: new Vector3(centre.x, box.min.y, centre.z), top: box.max.y, reach, distance, aspect: wide / Math.tan(half) };
+  return { centre, foot: new Vector3(centre.x, box.min.y, centre.z), reach, distance, aspect: wide / Math.tan(half) };
 }
 
 /** One step of a critically damped move from `value` to `goal`: the new value and speed. `decay` is in milliseconds; 0 jumps. */

@@ -20,7 +20,7 @@ async function visit(page: Page, path: string) {
   await page.waitForLoadState("networkidle");
 }
 
-test("the shop runs under the content policy @3d", async ({ page }) => {
+test("the shop runs under the content policy", async ({ page }) => {
   for (const path of ["/", "/bikes", "/gear/fizik-kudo-mips", "/fit", "/stores", "/journal", "/workshop"]) await visit(page, path);
 
   await page.route("**/sirrus.jpg", (route) => route.fulfill({ path: "e2e/sirrus.jpg" }));

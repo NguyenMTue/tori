@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from "react";
 import type { BikeDetail, BikeMedia, Locale } from "./api";
 import { ZoomIn } from "lucide-react";
 import { cutoutFile, cutouts, finishCutout, sameFinish, type Cutout } from "./cutouts";
@@ -125,7 +125,8 @@ export function Viewer({ media, name, locale, initialAngle = 0, transitionName, 
     focused.current = false;
   }, [failed]);
 
-  useEffect(() => {
+  // A layout effect: a deferred one can run after the click that chose another photo, and turn that photo into 3D.
+  useLayoutEffect(() => {
     if (alive && near && photoDone) void open();
   }, [alive, near, photoDone]);
   // A model that is out of sight, or behind another one, gives its memory back.

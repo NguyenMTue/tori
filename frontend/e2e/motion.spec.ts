@@ -1,7 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
 
-test.use({ reducedMotion: "no-preference" });
-
 function errors(page: Page) {
   const found: string[] = [];
   page.on("console", (message) => {

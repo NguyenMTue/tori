@@ -100,7 +100,7 @@ for (const colorScheme of ["light", "dark"] as const) {
       });
     }
 
-    test("keeps the headline clear during live accessory reveals @3d", async ({ page }) => {
+    test("keeps the headline clear during live accessory reveals", async ({ page }) => {
       const models: string[] = [];
       page.on("request", (request) => {
         if (/\/bench\/[^/]+\.glb$/.test(request.url())) models.push(request.url());
@@ -188,7 +188,7 @@ for (const colorScheme of ["light", "dark"] as const) {
   });
 }
 
-test.describe("manual WebGL opening @3d", () => {
+test.describe("manual WebGL opening", () => {
   test.use({ deviceScaleFactor: 2, reducedMotion: "reduce" });
 
   for (const scenario of ["accepted hardware identity", "genuine software", "refused probe"] as const) {
@@ -254,7 +254,7 @@ test.describe("manual WebGL opening @3d", () => {
   }
 });
 
-test("unlocks the mount buttons when the opening misses its next frame @3d", async ({ page, isMobile }) => {
+test("unlocks the mount buttons when the opening misses its next frame", async ({ page, isMobile }) => {
   test.skip(isMobile, "Phones start on the still without the opening animation");
   test.setTimeout(60_000);
   await page.addInitScript(() => {
@@ -295,7 +295,7 @@ test("unlocks the mount buttons when the opening misses its next frame @3d", asy
   await expect(rack).toHaveAttribute("aria-pressed", "true");
 });
 
-test("keeps the light opening headline at 3:1 in rendered frames @3d", async ({ page, isMobile }, testInfo) => {
+test("keeps the light opening headline at 3:1 in rendered frames", async ({ page, isMobile }, testInfo) => {
   test.skip(isMobile, "Phones start on the still without the opening animation");
   test.setTimeout(90_000);
   await page.emulateMedia({ colorScheme: "light" });

@@ -1,6 +1,6 @@
 import { Component, useEffect, useImperativeHandle, useMemo, useRef, useState, type ComponentType, type KeyboardEvent, type PointerEvent, type ReactNode, type Ref } from "react";
 import { Canvas, invalidate, useFrame, type RootState } from "@react-three/fiber";
-import { Mesh, NeutralToneMapping, Object3D, PMREMGenerator, Vector3, type PerspectiveCamera } from "three";
+import { DoubleSide, Mesh, NeutralToneMapping, Object3D, PMREMGenerator, Vector3, type PerspectiveCamera, type Texture } from "three";
 import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
@@ -12,8 +12,15 @@ export type ModelSceneHandle = { turn: (orbit: string) => void };
 async function readModel(src: string) {
   const draco = new DRACOLoader().setDecoderPath("/draco/");
   try {
-    const { scene } = await new GLTFLoader().setDRACOLoader(draco).loadAsync(src);
-    scene.traverse((part) => { part.castShadow = part instanceof Mesh; });
+    const { scene, parser } = await new GLTFLoader().setDRACOLoader(draco).loadAsync(src);
+    // Words on a tyre or a tube are seen at a flat angle.
+    for (const texture of await parser.getDependencies("texture") as Texture[]) texture.anisotropy = 8;
+    scene.traverse((part) => {
+      if (!(part instanceof Mesh)) return;
+      part.castShadow = true;
+      // The shadow light stands inside the product and sees some parts from their back.
+      part.material.shadowSide = DoubleSide;
+    });
     return scene;
   } finally {
     draco.dispose();
@@ -151,17 +158,17 @@ export function ModelScene({ src, label, orbit, fov = 30, decay, shadow, classNa
     <primitive object={model} />
     {shadow && <>
       <primitive object={ground} position={framing.foot} />
-      {/* It adds no light, only the shadow under the product. */}
-      <directionalLight castShadow intensity={0} position={[framing.centre.x, framing.top + framing.reach, framing.centre.z]} target={ground}
-        shadow-mapSize={[1024, 1024]} shadow-radius={8} shadow-camera-left={-framing.reach} shadow-camera-right={framing.reach} shadow-camera-top={framing.reach} shadow-camera-bottom={-framing.reach}
-        shadow-camera-near={framing.reach / 10} shadow-camera-far={framing.reach * 4} />
+      {/* It adds no light, only a soft shadow of the lower half of the product: what is higher is too far from the ground. */}
+      <directionalLight castShadow intensity={0} position={framing.centre} target={ground}
+        shadow-mapSize={[256, 256]} shadow-radius={10} shadow-blurSamples={16} shadow-bias={-.002} shadow-camera-left={-framing.reach * 1.5} shadow-camera-right={framing.reach * 1.5} shadow-camera-top={framing.reach * 1.5} shadow-camera-bottom={-framing.reach * 1.5}
+        shadow-camera-near={0} shadow-camera-far={framing.reach * 2} />
       <mesh receiveShadow rotation-x={-Math.PI / 2} position={framing.foot} scale={framing.reach * 3}><planeGeometry /><shadowMaterial opacity={.3} /></mesh>
     </>}
   </>;
   return <div ref={host} className={className} data-orbit={orbit} aria-hidden={!label || undefined}>
     <div className="model-canvas" {...label && { role: "application", "aria-label": label, tabIndex: 0, onKeyDown, onPointerDown, onPointerMove, onPointerUp: drop, onPointerCancel: drop }}>
       {space && <Guard onError={onError}>
-        <Canvas frameloop="demand" dpr={[1, 2]} shadows={shadow && "percentage"} resize={{ scroll: false }} gl={{ toneMapping: NeutralToneMapping }} onCreated={onCreated}>
+        <Canvas frameloop="demand" dpr={[1, 2]} shadows={shadow && "variance"} resize={{ scroll: false }} gl={{ toneMapping: NeutralToneMapping }} onCreated={onCreated}>
           {ar ? <ar.Ar foot={framing.foot} leave={ar.leave}>{space}</ar.Ar> : space}
           <Rig goal={goal} now={now} framing={framing} fov={fov} decay={decay} hotspots={hotspots} />
         </Canvas>

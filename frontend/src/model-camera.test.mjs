@@ -15,8 +15,8 @@ test("every camera position in the map can be read", () => {
 test("a model is measured where it stands, and the camera sees all of it", () => {
   const bike = new Mesh(new BoxGeometry(2, 1, 0));
   bike.position.set(3, .5, 0);
-  const { centre, foot, top, reach, distance, aspect } = frame(bike, 24);
-  assert.deepEqual([centre.toArray(), foot.toArray(), top], [[3, .5, 0], [3, 0, 0], 1]);
+  const { centre, foot, reach, distance, aspect } = frame(bike, 24);
+  assert.deepEqual([centre.toArray(), foot.toArray()], [[3, .5, 0], [3, 0, 0]]);
   assert.ok(Math.abs(reach - Math.hypot(1, .5)) < 1e-6);
   assert.ok(distance * Math.sin(12 * Math.PI / 180) >= reach);
   // At that distance the ends of the bike are inside a stage of this shape.
