@@ -300,6 +300,10 @@ def login(data: Credentials, req: Request, res: Response, db: Database) -> Profi
     email = data.email.strip().lower()
     # Counted for every address, known or not, so the cap reveals no account.
     failures, window = f"login-fail:{token_hash(email).hex()}", half_hour()
+    user = db.scalar(
+        select(User).where(func.lower(User.email) == email).with_for_update()
+    )
+    # Read under the row lock, so guesses waiting on it see each other's count.
     counted = db.scalar(
         select(LoginLimit.attempts).where(
             LoginLimit.client == failures, LoginLimit.window_start == window
@@ -310,9 +314,6 @@ def login(data: Credentials, req: Request, res: Response, db: Database) -> Profi
         raise HTTPException(
             429, "Too many sign-in attempts", {"Retry-After": str(wait)}
         )
-    user = db.scalar(
-        select(User).where(func.lower(User.email) == email).with_for_update()
-    )
     stored_hash = user.password_hash if user else None
     valid, updated = passwords.verify_and_update(
         data.password, stored_hash or dummy_hash

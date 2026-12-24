@@ -280,9 +280,13 @@ class FakeMailtrap:
 mails_per_recipient = 3
 
 
-def recipient_allowed(db: Session, email: str) -> bool:
-    """Counts one mail to email; callers still answer as if it was sent."""
-    key = f"mail:{token_hash(email.strip().lower()).hex()}"
+def recipient_allowed(db: Session, email: str, kind: str = "mail") -> bool:
+    """Counts one mail to email; callers still answer as if it was sent.
+
+    Reset links pass kind="reset": other mails then cannot use up the owner's
+    way back into an account that guesses have locked.
+    """
+    key = f"{kind}:{token_hash(email.strip().lower()).hex()}"
     return count_attempt(db, key, half_hour()) <= mails_per_recipient
 
 

@@ -1,5 +1,7 @@
 import os
+import time
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta, tzinfo
 from typing import Self
 from uuid import uuid4
@@ -7,12 +9,18 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 from httpx2 import Response
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from tori.account_mail import mail_kind
-from tori.auth import account_failures, address_attempts, login_provider, passwords
+from tori.auth import (
+    account_failures,
+    address_attempts,
+    login_provider,
+    passwords,
+    token_hash,
+)
 from tori.db import database_engine
 from tori.login_providers import ProviderError, VerifiedIdentity
 from tori.main import app
@@ -158,6 +166,52 @@ def test_guesses_from_many_addresses_lock_the_account_for_half_an_hour(
         assert sign_in(fresh, email, "test-password").status_code == 200
     with Session(database_engine()) as db, db.begin():
         db.execute(delete(LoginLimit).where(LoginLimit.client.like("login-fail:%")))
+
+
+def test_guesses_waiting_on_the_account_cannot_pass_its_cap(
+    account: tuple[str, TestClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("tori.auth.datetime", FixedClock)
+    email, _ = account
+    unique = email.partition("@")[0]
+    failures = f"login-fail:{token_hash(email).hex()}"
+    engine = database_engine()
+    with Session(engine) as db, db.begin():
+        db.add(
+            LoginLimit(
+                client=failures,
+                window_start=datetime(2026, 1, 1, tzinfo=UTC),
+                attempts=account_failures - 1,
+            )
+        )
+
+    def guess(host: int) -> int:
+        with TestClient(app, base_url=origin, client=(f"{unique}-{host}", 5000)) as ip:
+            return sign_in(ip, email, "wrong").status_code
+
+    guesses = 3
+    try:
+        with Session(engine) as holder, ThreadPoolExecutor(guesses) as pool:
+            holder.execute(select(User).where(User.email == email).with_for_update())
+            answers = [pool.submit(guess, host) for host in range(guesses)]
+            waiting, deadline = 0, time.monotonic() + 30
+            while waiting < guesses and time.monotonic() < deadline:
+                time.sleep(0.05)
+                with engine.connect() as probe:
+                    waiting = probe.scalar(
+                        text("select count(*) from pg_locks where not granted")
+                    )
+            assert waiting == guesses
+            holder.rollback()
+            assert sorted(answer.result() for answer in answers) == [401, 429, 429]
+        with Session(engine) as db:
+            counted = db.scalar(
+                select(LoginLimit.attempts).where(LoginLimit.client == failures)
+            )
+            assert counted == account_failures
+    finally:
+        with Session(engine) as db, db.begin():
+            db.execute(delete(LoginLimit).where(LoginLimit.client == failures))
 
 
 def test_database_errors_do_not_show_bound_parameters(

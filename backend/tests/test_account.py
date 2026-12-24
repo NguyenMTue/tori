@@ -1,5 +1,6 @@
 import os
-from datetime import timedelta
+from datetime import datetime, timedelta, tzinfo
+from typing import Self
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
@@ -8,7 +9,12 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from tori.account_mail import FakeMailtrap, deliver_mail, mails_per_recipient
+from tori.account_mail import (
+    FakeMailtrap,
+    deliver_mail,
+    mails_per_recipient,
+    recipient_allowed,
+)
 from tori.auth import passwords, session_cookie, token_hash
 from tori.db import database_engine
 from tori.main import app
@@ -21,9 +27,17 @@ pytestmark = pytest.mark.skipif(
 )
 
 
+class FixedClock(datetime):
+    @classmethod
+    def now(cls, tz: tzinfo | None = None) -> Self:
+        return cls(2026, 1, 1, 0, 10, tzinfo=tz)
+
+
 def test_one_inbox_gets_a_few_mails_however_many_addresses_ask(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    # One half-hour window for the whole test, whenever it runs.
+    monkeypatch.setattr("tori.auth.datetime", FixedClock)
     origin = "https://tori.test"
     monkeypatch.setenv("APP_ORIGIN", origin)
     monkeypatch.setenv("DATABASE_URL", os.environ["TORI_TEST_DATABASE_URL"])
@@ -44,6 +58,29 @@ def test_one_inbox_gets_a_few_mails_however_many_addresses_ask(
         with Session(database_engine()) as db:
             sent = db.scalars(select(MailProof.id).where(MailProof.email == email))
             assert len(sent.all()) == mails_per_recipient
+
+
+def test_other_mails_to_an_inbox_leave_its_reset_link(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("tori.auth.datetime", FixedClock)
+    origin = "https://tori.test"
+    monkeypatch.setenv("APP_ORIGIN", origin)
+    monkeypatch.setenv("DATABASE_URL", os.environ["TORI_TEST_DATABASE_URL"])
+    member = f"{uuid4().hex}@example.test"
+    with Session(database_engine()) as db, db.begin():
+        db.add(User(email=member, password_hash=passwords.hash("test-password")))
+        for _ in range(mails_per_recipient):
+            assert recipient_allowed(db, member)
+        assert not recipient_allowed(db, member)
+    with TestClient(app, base_url=origin, client=(member, 5000)) as client:
+        answer = client.post(
+            "/api/auth/email/forgot", json={"email": member}, headers={"Origin": origin}
+        )
+    assert answer.status_code == 202
+    with Session(database_engine()) as db:
+        sent = db.scalars(select(MailProof.purpose).where(MailProof.email == member))
+        assert sent.all() == ["reset"]
 
 
 def test_signup_requires_mailbox_proof(monkeypatch: pytest.MonkeyPatch) -> None:

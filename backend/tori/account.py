@@ -162,7 +162,7 @@ def forgot(data: Mailbox, request: Request, db: Database) -> Response:
             # A deletion under way empties this row: wait, then look again.
             .with_for_update()
         )
-        if user_id is not None and recipient_allowed(db, data.email):
+        if user_id is not None and recipient_allowed(db, data.email, "reset"):
             queue_proof(db, "reset", data.email, user_id=user_id)
     return Response(status_code=202, headers={"Cache-Control": "no-store"})
 
