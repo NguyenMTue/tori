@@ -138,7 +138,9 @@ for (const locale of locales) test(`a parcel lists what the customer still has, 
   await expect(page.getByRole("listitem").filter({ hasText: /^(Kiện hàng|Shipment) \d/ }).locator("p")).toHaveText(["1 × Path Mips Green", "1 × Purist Bottle", "1 × Purist Bottle"]);
 });
 
-for (const locale of locales) test(`a cancelled pickup has no time at the desk in ${locale}`, async ({ page }) => {
+for (const locale of locales) test(`a cancelled pickup has no time in ${locale}`, async ({ page }) => {
+  await open(page, locale, `/orders/${id}`, { ...customerOrder, cancelled: true, appointment: { starts_at: "2026-12-26T02:00:00Z", state: "released" } });
+  await expect(page.getByText(locale === "vi" ? "Đã hủy giữ chỗ" : "Released", { exact: true })).toBeVisible();
   await open(page, locale, `/admin/orders/${id}`, { ...deskOrder, cancelled: true, pickup: { store_id: 1, starts_at: "2026-12-26T02:00:00Z", state: "released" } });
   await expect(page.locator(".admin-panel p").getByText(/^(Đã hủy giữ chỗ|released)$/)).toBeVisible();
 });
