@@ -30,7 +30,7 @@ test("selects only eligible shipment and received unit, reviewing the order afte
   const order = {
     id: "aftercare-browser-fixture", state: "kept", revision: 4, currency: "VND", total_minor: 29_630_000, fee_minor: 50_000, discount_minor: 0,
     appointment: null, pickup_store_id: null, can_book: false,
-    lines: [{ id: "bike", name: "Giant Escape Disc 2", quantity: 2, size: "M", finish: "Asphalt Green" }],
+    lines: [{ id: "bike", name: "Giant Escape Disc 2", quantity: 2, options: { size: "M", finish: "Asphalt Green" } }],
     units: [
       { id: "bike-one", line_id: "bike", shipment_id: "received", disposition: "active", net_minor: 14_790_000 },
       { id: "bike-two", line_id: "bike", shipment_id: "unsent", disposition: "active", net_minor: 14_790_000 },
@@ -71,6 +71,7 @@ test("selects only eligible shipment and received unit, reviewing the order afte
     return route.fulfill({ status: 201, json: { claim_ids: ["claim"] } });
   });
   await page.goto(path);
+  await expect(page.getByText("2 × Giant Escape Disc 2 · Cỡ M, Asphalt Green")).toBeVisible();
   const shipment = page.getByRole("checkbox", { name: /Kiện hàng 2.*Món 2/ });
   const confirm = page.getByRole("checkbox", { name: "Tôi muốn hủy các món hàng này" });
   const cancel = page.getByRole("button", { name: "Hủy các kiện hàng đã chọn" });
@@ -87,7 +88,7 @@ test("selects only eligible shipment and received unit, reviewing the order afte
   expect(cancelKeys[0]).not.toEqual(cancelKeys[1]);
   await page.getByRole("combobox", { name: "Loại yêu cầu trả hàng" }).selectOption("change_of_mind");
   await expect(page.getByRole("checkbox", { name: /Giant Escape Disc 2.*Món 2/ })).toHaveCount(0);
-  await page.getByRole("checkbox", { name: /Giant Escape Disc 2.*Món 1.*Hạn đổi ý/ }).check();
+  await page.getByRole("checkbox", { name: /Giant Escape Disc 2 · Cỡ M, Asphalt Green · Món 1.*Hạn đổi ý/ }).check();
   const send = page.getByRole("button", { name: "Gửi yêu cầu trả hàng" });
   await expect(send).toBeDisabled();
   await page.getByRole("textbox", { name: "Lý do trả hàng" }).fill("Wrong size ordered");
