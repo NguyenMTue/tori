@@ -136,6 +136,11 @@ for (const locale of locales) test(`a parcel lists what the customer still has, 
   await expect(page.getByRole("listitem").filter({ hasText: /^(Kiện hàng|Shipment) \d/ }).locator("p")).toHaveText(["1 × Path Mips Green", "1 × Purist Bottle", "1 × Purist Bottle"]);
 });
 
+for (const locale of locales) test(`a cancelled pickup has no time at the desk in ${locale}`, async ({ page }) => {
+  await open(page, locale, `/admin/orders/${id}`, { ...deskOrder, cancelled: true, pickup: { store_id: 1, starts_at: "2026-12-26T02:00:00Z", state: "released" } });
+  await expect(page.locator(".admin-panel p").getByText(/^(Đã hủy giữ chỗ|released)$/)).toBeVisible();
+});
+
 for (const locale of locales) test(`the desk names the stores of parcels and transfers in ${locale}`, async ({ page }) => {
   await page.route("**/api/stores", (route) => route.fulfill({ json: [{ id: 1, code: "HCM", name_vi: "Thành phố Hồ Chí Minh", name_en: "Ho Chi Minh City" }, { id: 2, code: "HN", name_vi: "Hà Nội", name_en: "Hanoi" }] }));
   const transfer = { id: "move", source_store_id: 2, destination_store_id: 1, status: "in_transit" };
