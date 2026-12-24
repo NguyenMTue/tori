@@ -9,6 +9,8 @@ export default defineConfig({
   testDir: "./e2e",
   workers: 1,
   forbidOnly: !!process.env.CI,
+  // CI merges the blob reports of the shards, see the merge-reports job.
+  reporter: process.env.CI ? [["blob"], ["dot"]] : "list",
   use: {
     baseURL,
     browserName: "chromium",
