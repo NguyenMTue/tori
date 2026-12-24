@@ -5,30 +5,36 @@ for (const colorScheme of ["light", "dark"] as const) {
   test.describe(colorScheme, () => {
     test.use({ colorScheme });
 
-    test("mounts from a point and the item bar with immediate fit and totals", async ({ page, isMobile }) => {
+    test("checks catalogue items against the chosen bike and adds them to the cart", async ({ page, isMobile }) => {
       await page.goto("/bench");
       await expect(page.getByRole("heading", { name: "Lắp theo ý bạn." })).toBeVisible();
       if (isMobile) {
         expect((await page.locator(".site-header").boundingBox())?.height).toBeLessThanOrEqual(60);
         await expect(page.locator(".bench-canvas canvas")).toHaveCount(0);
       }
-      const bell = page.getByRole("button", { name: "Ghi đông", exact: true });
-      await expect(bell).toBeVisible();
-      await bell.focus();
-      await page.keyboard.press("Enter");
-      await expect(bell).toHaveAttribute("aria-pressed", "true");
-      await expect(page.getByTestId("bench-verdict")).toContainText("Vừa");
+      await page.getByLabel("Xe của bạn").selectOption({ label: "Giant Escape Disc 2" });
+      await expect(page.locator(".bench-intro .eyebrow")).toContainText("Giant Escape Disc 2");
+      const verdict = page.getByTestId("bench-verdict");
       const total = await page.getByTestId("bench-total").innerText();
-      await page.getByRole("button", { name: /^Bình và gọng.*₫$/ }).click();
+      const fender = page.getByRole("button", { name: "Chắn bùn", exact: true });
+      await fender.focus();
+      await page.keyboard.press("Enter");
+      await expect(fender).toHaveAttribute("aria-pressed", "true");
+      await expect(verdict).toContainText("Hợp theo thông số, cần kiểm tra tại cửa hàng · Giant Escape Fender Set");
       await expect(page.getByTestId("bench-total")).not.toHaveText(total);
-      await page.getByRole("button", { name: /^Chuông kẹp 31,8 mm.*₫$/ }).click();
-      await expect(page.getByTestId("bench-verdict")).toContainText("Không vừa");
-      await expect(page.getByTestId("bench-verdict")).toContainText("22,2 mm");
-      await page.getByRole("button", { name: /^Đèn ngàm nhanh.*₫$/ }).click();
-      await expect(page.getByTestId("bench-verdict")).toContainText("Chưa rõ");
+      await page.getByRole("button", { name: "Chân chống", exact: true }).click();
+      await expect(verdict).toContainText("Hợp theo thông số, cần kiểm tra tại cửa hàng · Jett Alloy Rear Kickstand");
+      const pads = page.locator(".bench-parts").getByRole("button", { name: /^Jett Triple Compound 72 mm Rim Brake Pads/ });
+      await pads.click();
+      await expect(pads).not.toHaveAttribute("aria-pressed");
+      await expect(verdict).toContainText("Không vừa");
       await page.getByRole("button", { name: "Vào giỏ" }).click();
-      await expect(page.getByRole("dialog")).toContainText("Bình và gọng");
-      await expect(page.getByRole("dialog")).toContainText("Chuông đồng");
+      await expect(page.getByRole("status").filter({ hasText: "Đã thêm vào giỏ hàng." })).toBeVisible();
+      await page.goto("/cart");
+      const lines = page.getByRole("listitem");
+      await expect(lines.filter({ hasText: "Giant Escape Fender Set" })).toBeVisible();
+      await expect(lines.filter({ hasText: /Jett Alloy Rear Kickstand/ })).toBeVisible();
+      await expect(lines.filter({ hasText: "Rim Brake Pads" })).toHaveCount(0);
     });
 
     for (const language of ["vi", "en"]) {
@@ -134,13 +140,13 @@ for (const colorScheme of ["light", "dark"] as const) {
         } as typeof getContext;
       });
       await page.goto("/bench");
-      await expect(page.getByRole("img", { name: "Xe Tori City" })).toBeVisible();
+      await expect(page.getByRole("img", { name: "Hình minh họa xe đạp" })).toBeVisible();
       await expect(page.locator(".bench-canvas canvas")).toHaveCount(0);
       await page.getByRole("button", { name: "Mở 3D" }).click();
       await expect(page.getByText("3D không khả dụng.")).toBeVisible();
-      await page.getByRole("button", { name: "Đầu xe", exact: true }).click();
-      await expect(page.getByTestId("bench-verdict")).toContainText("Vừa");
-      await expect(page.getByRole("img", { name: "Xe Tori City" })).toBeVisible();
+      await page.getByRole("button", { name: "Baga sau", exact: true }).click();
+      await expect(page.getByTestId("bench-verdict")).toContainText("Hợp theo thông số");
+      await expect(page.getByRole("img", { name: "Hình minh họa xe đạp" })).toBeVisible();
       for (const language of ["vi", "en"]) {
         await page.locator(".site-header select").selectOption(language);
         await expect(page.locator("#bench-heading")).toHaveCSS("opacity", "1");
@@ -255,12 +261,12 @@ test("unlocks the mount buttons when the opening misses its next frame", async (
   await expect(page.getByRole("button", { name: "Xoay xe 30°" })).toBeVisible({ timeout: 12_000 });
   // The buttons stay hidden until the opening ends. A slow software renderer needs more than the default 5 s for that.
   await expect(page.locator(".bench-canvas")).toHaveAttribute("data-opening", "false", { timeout: 20_000 });
-  const handlebar = page.getByRole("button", { name: "Ghi đông", exact: true });
-  await expect(handlebar).toBeVisible();
+  const rack = page.getByRole("button", { name: "Baga sau", exact: true });
+  await expect(rack).toBeVisible();
   expect(await page.evaluate(() => Reflect.get(window, "benchTestOpeningFrameHeld"))).toBe(true);
-  await handlebar.focus();
+  await rack.focus();
   await page.keyboard.press("Enter");
-  await expect(handlebar).toHaveAttribute("aria-pressed", "true");
+  await expect(rack).toHaveAttribute("aria-pressed", "true");
 });
 
 test("keeps the light opening headline at 3:1 in rendered frames", async ({ page, isMobile }, testInfo) => {
