@@ -121,9 +121,11 @@ for (const locale of locales) test(`two parcels have a number and their goods in
   const row = page.getByRole("listitem").filter({ hasText: locale === "vi" ? "Kiện hàng 2 · Đang chuẩn bị" : "Shipment 2 · Preparing" });
   await expect(row).toContainText("2 × Purist Bottle, 1 × Zee Cage");
   for (const box of await page.getByRole("checkbox").all()) {
-    const [tick, label] = [await box.boundingBox(), await box.locator("..").boundingBox()];
-    // Beside its text, the box stands in the middle of the row, not on a line of its own.
-    expect(Math.abs(tick!.y + tick!.height / 2 - label!.y - label!.height / 2)).toBeLessThan(2);
+    // Beside its text, the box stands in the middle of the row, not on a line of its own. Both are measured at once: the page can still move.
+    expect(await box.evaluate((tick) => {
+      const [inner, outer] = [tick, tick.parentElement!].map((element) => element.getBoundingClientRect());
+      return Math.abs(inner.y + inner.height / 2 - outer.y - outer.height / 2);
+    })).toBeLessThan(2);
   }
 });
 
