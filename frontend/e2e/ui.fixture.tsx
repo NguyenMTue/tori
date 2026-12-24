@@ -65,4 +65,4 @@ function Page() {
   </main>;
 }
 
-createRoot(document.getElementById("root")!).render(<Look locale="vi" dark={false}><Toaster><Page /></Toaster></Look>);
+createRoot(document.getElementById("root")!).render(<Look locale="vi" dark={false}><Toaster /><Page /></Look>);
