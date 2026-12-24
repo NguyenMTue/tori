@@ -101,6 +101,21 @@ for (const locale of locales) test(`a cancelled parcel has no expected date in $
   await expect(page.locator(".admin-panel p").getByText(/^(Đã hủy|cancelled)$/)).toBeVisible();
 });
 
+for (const locale of locales) test(`two parcels have a number and their goods in ${locale}`, async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const shipments = ["one", "two"].map((name) => ({ ...parcel, id: name, status: "preparing", tracking: null }));
+  const lines = [{ id: "bottle", name: "Purist Bottle", options: {}, quantity: 3 }, { id: "cage", name: "Zee Cage", options: {}, quantity: 1 }];
+  const units = [["bottle", "one"], ["bottle", "two"], ["bottle", "two"], ["cage", "two"]].map(([line_id, shipment_id], index) => ({ id: `unit-${index}`, line_id, shipment_id, net_minor: 200000, disposition: "active" }));
+  await open(page, locale, `/orders/${id}`, { ...customerOrder, lines, units, shipments, aftercare: { ...customerOrder.aftercare, cancel_shipment_ids: ["one", "two"] } });
+  const row = page.getByRole("listitem").filter({ hasText: locale === "vi" ? "Kiện hàng 2 · Đang chuẩn bị" : "Shipment 2 · Preparing" });
+  await expect(row).toContainText("2 × Purist Bottle, 1 × Zee Cage");
+  for (const box of await page.getByRole("checkbox").all()) {
+    const [tick, label] = [await box.boundingBox(), await box.locator("..").boundingBox()];
+    // Beside its text, the box stands in the middle of the row, not on a line of its own.
+    expect(Math.abs(tick!.y + tick!.height / 2 - label!.y - label!.height / 2)).toBeLessThan(2);
+  }
+});
+
 for (const locale of locales) test(`a missed cash delivery says what comes next in ${locale}`, async ({ page }) => {
   await open(page, locale, `/orders/${id}`, { ...customerOrder, cash, shipments: [{ ...parcel, cash_delivery_attempts: 1 }] });
   await expect(page.getByText(locale === "vi" ? "Lần giao đầu không gặp bạn. Chúng tôi sẽ giao thêm một lần nữa." : "We missed you on the first visit. We will try once more.")).toBeVisible();
