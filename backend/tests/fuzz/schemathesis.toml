@@ -1,0 +1,11 @@
+# Used by the api-fuzz job in .github/workflows/ci.yml; the users come from frontend/e2e/checkout-fixture.sql.
+[auth.wfc]
+path = "tests/fuzz/auth.json"
+user = "alice"
+peers = ["alice", "bob"]
+# Sign in once per user; fuzzing the login route can spend the per-address login limit.
+refresh_interval = 3600
+
+# Tori's own cookies are not on Schemathesis' default list; the defaults are repeated because a list replaces them.
+[output.sanitization]
+sensitive-markers = ["__host-tori", "token", "key", "secret", "password", "auth", "session", "passwd", "credential"]

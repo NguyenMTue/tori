@@ -1,0 +1,99 @@
+name: Live check
+
+# Read-only smoke check of the live site: GET and HEAD only, never signs in, never orders.
+on:
+  schedule:
+    - cron: "17 */2 * * *"
+  workflow_dispatch:
+  # Safe here: nothing is checked out or downloaded, and no value from the triggering run is used in a script.
+  workflow_run: # zizmor: ignore[dangerous-triggers]
+    workflows: [Deploy]
+    types: [completed]
+    branches: [main]
+
+permissions: {}
+
+# One run at a time, so two runs never open two issues.
+concurrency:
+  group: live-check
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    timeout-minutes: 10
+    outputs:
+      failure: ${{ steps.smoke.outputs.failure }}
+    steps:
+      - id: smoke
+        env:
+          HOST: 18-142-200-120.sslip.io
+          # A bike that has a 3D model in frontend/src/live-model.ts; change it if the shop drops this bike.
+          SLUG: brompton-c-line-4-speed
+        run: |
+          fail() {
+            echo "failure=$1" >> "$GITHUB_OUTPUT"
+            echo "::error::$1"
+            exit 1
+          }
+          # fetch PATH [curl options]: the body goes to ./body, "status content-type" to $meta.
+          fetch() {
+            local path=$1
+            shift
+            meta=$(curl --fail --silent --show-error --retry 3 --retry-delay 10 --retry-all-errors \
+              --connect-timeout 10 --max-time 30 --output body --write-out '%{http_code} %{content_type}' \
+              "$@" "https://$HOST$path") && [[ $meta == "200 "* ]] || fail "GET $path: HTTP ${meta%% *}"
+          }
+
+          fetch /api/health
+          jq -e '.status == "ok"' body || fail "GET /api/health: status is not ok"
+          for path in / /bikes; do
+            fetch "$path"
+            grep -q 'id="root"' body || fail "GET $path: HTTP 200 without the app root"
+          done
+          fetch /api/products
+          jq -e 'length > 0' body || fail "GET /api/products: HTTP 200 with an empty list"
+          fetch "/api/products/$SLUG"
+          jq -e 'any(.variants[]; .price_vnd > 0)' body || fail "GET /api/products/$SLUG: HTTP 200 without a price"
+          # A missing file answers 200 with the app page, so the content type is the real check.
+          model=$(jq -r --arg fallback "/models/$SLUG.glb" '.media.glb_path // $fallback' body)
+          fetch "$model" --head
+          [[ $meta == "200 model/"* ]] || fail "HEAD $model: content type ${meta#* }, not a 3D model"
+          echo | timeout 30 openssl s_client -connect "$HOST:443" -servername "$HOST" 2>/dev/null \
+            | openssl x509 -noout -checkend $((14 * 86400)) \
+            || fail "TLS certificate: expires within 14 days or cannot be read"
+
+  report:
+    needs: check
+    if: ${{ !cancelled() && needs.check.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    timeout-minutes: 5
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RESULT: ${{ needs.check.result }}
+          FAILURE: ${{ needs.check.outputs.failure }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Web thật đang lỗi"
+          number=$(gh issue list --state open --label live-check --limit 100 --json number,title \
+            --jq "map(select(.title == \"$title\"))[0].number // empty")
+          now=$(date -u '+%Y-%m-%d %H:%M UTC')
+          if [[ $RESULT == success ]]; then
+            if [[ -n $number ]]; then
+              gh issue close "$number" --comment "Web thật đã chạy lại lúc $now. $RUN_URL"
+            fi
+            exit 0
+          fi
+          body="Kiểm tra lỗi lúc $now: ${FAILURE:-the check job did not finish ($RESULT)}. $RUN_URL"
+          if [[ -n $number ]]; then
+            gh issue comment "$number" --body "$body"
+          else
+            gh label create live-check --color d73a4a --description "Live site check" --force
+            gh issue create --title "$title" --label live-check --body "$body"
+          fi
