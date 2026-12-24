@@ -22,6 +22,24 @@ test("offers only available pickup times at or after the arrived order's cutoff"
   await expect(times.locator('option:not([value=""])')).toHaveCount(1);
 });
 
+for (const { locale, held } of [
+  { locale: "vi", held: "Chưa xác nhận đã hoàn tiền — cửa hàng đang kiểm tra" },
+  { locale: "en", held: "Refund not confirmed — the store is checking it" },
+]) {
+  test(`tells the customer that the store checks a held refund in ${locale}`, async ({ page }) => {
+    const path = "/orders/held-refund";
+    await page.addInitScript((value) => localStorage.setItem("tori-locale", value), locale);
+    await page.route(`**/api${path}`, (route) => route.fulfill({ json: {
+      id: "held-refund", state: "kept", cancelled: false, revision: 3, currency: "VND", total_minor: 250_000, fee_minor: 0, discount_minor: 0,
+      appointment: null, pickup_store_id: null, can_book: false, lines: [], units: [], shipments: [], workshop: [], transfers: [],
+      refunds: ["needs_review", "blocked"].map((status) => ({ amount_minor: 100_000, status, includes_delivery_fee: false })),
+      aftercare: { cancel_pickup: false, cancel_shipment_ids: [], return_units: [], return_claims: [] },
+    } }));
+    await page.goto(path);
+    await expect(page.getByText(held)).toHaveCount(2);
+  });
+}
+
 test("selects only eligible shipment and received unit, reviewing the order after a stale edit", async ({ page }) => {
   const path = "/orders/aftercare-browser-fixture";
   const returnedUnit = { unit_id: "bike-one", cutoff_at: "2027-01-20T17:00:00Z", change_of_mind: true };
@@ -176,6 +194,7 @@ test("cancels an unsent shipment from a persisted order", async ({ page, baseURL
   await page.getByRole("button", { name: "Hủy các kiện hàng đã chọn" }).click();
   await expect(page.getByRole("status").getByText(/Đã ghi nhận hủy hàng/)).toBeVisible();
   await page.reload();
+  await expect(page.getByRole("status").getByText("Đã hủy", { exact: true })).toBeVisible();
   await expect(page.getByText(/Chờ hoàn tiền — chưa hoàn/)).toBeVisible();
   await expect(page.getByRole("checkbox", { name: /Kiện hàng 1/ })).toHaveCount(0);
   expect(await (await page.request.get(`/api${path}`)).json()).toMatchObject({

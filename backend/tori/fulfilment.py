@@ -4,8 +4,9 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
-from sqlalchemy import String, cast, func, or_, select
+from sqlalchemy import String, cast, exists, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.orm import Session
 from starlette.routing import NoMatchFound
 
 from tori.admin_audit import audit_change
@@ -173,6 +174,7 @@ class AftercareView(BaseModel):
 class OrderDetail(BaseModel):
     id: UUID
     state: str
+    cancelled: bool
     revision: int
     server_time: datetime
     deadline: datetime
@@ -452,6 +454,32 @@ def record(
     sync_rewards(db, order)
 
 
+def cancelled_orders(db: Session, order_ids: list[UUID]) -> set[UUID]:
+    """The orders of which every item and visit was cancelled, none handed over."""
+    items = select(OrderUnit.id).join(OrderLine).where(OrderLine.order_id == Order.id)
+    return set(
+        db.scalars(
+            select(Order.id).where(
+                Order.id.in_(order_ids),
+                items.exists(),
+                ~items.where(OrderUnit.disposition == "active").exists(),
+                ~exists().where(
+                    Shipment.order_id == Order.id, Shipment.status != "cancelled"
+                ),
+                ~exists().where(
+                    Appointment.order_id == Order.id, Appointment.state == "collected"
+                ),
+                ~exists().where(
+                    Booking.order_id == Order.id,
+                    Booking.state.not_in(
+                        ("cancelled_by_customer", "cancelled_by_shop")
+                    ),
+                ),
+            )
+        )
+    )
+
+
 @router.get("/orders/{order_id}")
 def get_order(
     order_id: UUID, request: Request, response: Response, db: Database
@@ -498,6 +526,7 @@ def get_order(
         return OrderDetail(
             id=order.id,
             state=view(order, now).state,
+            cancelled=order.id in cancelled_orders(db, [order.id]),
             revision=order.revision,
             server_time=now,
             deadline=order.deadline,
