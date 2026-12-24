@@ -3850,6 +3850,9 @@ def test_repair_quote_requires_fresh_exact_consent_and_releases_future_work(
         calendar = staff.get(calendar_path)
         assert calendar.status_code == 200, calendar.text
         assessment, repair = calendar.json()["bookings"]
+        assert assessment["name_vi"] == "Đánh giá sửa chữa"
+        assert (repair["name_en"], repair["name_vi"]) == ("Repair", "Sửa xe")
+        assert buyer.get(public).json()["name_vi"] == "Đánh giá sửa chữa"
         assert assessment["id"] == booking_id
         assert assessment["order_id"] is None
         assert repair["order_id"] is None and repair["name"] == "Repair"

@@ -53,3 +53,16 @@ for (const locale of locales) test(`a missed cash delivery says what comes next 
     await expect(page.getByText(desk)).toBeVisible();
   }
 });
+
+for (const locale of locales) test(`workshop services are named in the page's language in ${locale}`, async ({ page }) => {
+  const booking = { id: "visit", order_id: null, name: "Repair Assessment", name_en: "Repair Assessment", name_vi: "Đánh giá sửa chữa", service_code: "quick-check", store_id: 1,
+    store_name_en: "Tori Hanoi", store_name_vi: "Tori Hà Nội", revision: 1, state: "booked", starts_at: "2099-06-01T03:00:00Z", ends_at: "2099-06-01T03:30:00Z" };
+  const name = page.getByRole("heading", { name: locale === "vi" ? "Đánh giá sửa chữa" : "Repair Assessment" });
+  await page.route("**/api/bookings/visit", (route) => route.fulfill({ json: booking }));
+  await page.route("**/api/admin/desk-stores", (route) => route.fulfill({ json: [{ id: 1, name_vi: "Hà Nội", name_en: "Hanoi" }] }));
+  await page.route("**/api/admin/workshop-calendar/1/*", (route) => route.fulfill({ json: { revision: 1, intervals: [], bookings: [booking] } }));
+  await open(page, locale, "/workshop/bookings/visit", booking);
+  await expect(name).toBeVisible();
+  await open(page, locale, "/admin/workshop-calendar", {});
+  await expect(name).toBeVisible();
+});
