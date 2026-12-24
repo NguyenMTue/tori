@@ -136,6 +136,7 @@ class AuditEntry(BaseModel):
     action: str
     subject_id: str | None
     store_id: int | None
+    details: dict[str, int | None] | None
 
 
 class AuditPage(BaseModel):
