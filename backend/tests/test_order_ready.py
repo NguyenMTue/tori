@@ -1,11 +1,15 @@
 """Staff tell the customer that the goods of a pickup order wait at the store."""
 
+import time
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from uuid import UUID, uuid4
 
 import pytest
 import test_checkout
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
 from test_cash import history, pickup_order, sign_in, together
@@ -13,6 +17,7 @@ from test_checkout import (
     audit_actions,
     audit_mark,
     headers,
+    measured_fit,
     order_mails,
     origin,
     pay_mixed_workshop,
@@ -24,8 +29,8 @@ from test_checkout import (
 
 from tori.db import database_engine
 from tori.main import app
-from tori.models import Order, Refund
-from tori.orders import decide_capture
+from tori.models import Order, Refund, User
+from tori.orders import decide_capture, locked_order
 from tori.rates import database_time
 
 pytestmark = test_checkout.pytestmark
@@ -100,7 +105,7 @@ def test_ready_mails_once_and_shows_to_staff_and_customer(checkout_data: Data) -
         assert client.get(path).json()["appointment"]["ready"] is True
         [mail] = order_mails(order_id)
         assert mail.purpose == "invite_pickup"
-        assert mail.body is not None and "đã sẵn sàng tại cửa hàng" in mail.body
+        assert mail.body is not None and "đã có tại cửa hàng" in mail.body
         # Another press after the mail left sends no second one.
         assert staff.post(ready_path(order_id), headers=headers).status_code == 200
         assert purposes(order_id) == []
@@ -242,3 +247,163 @@ def test_order_without_an_address_is_ready_but_sends_no_mail(
         assert staff.post(ready_path(order_id), headers=headers).status_code == 200
         assert desk_flags(staff, order_id) == (True, False)
     assert purposes(order_id) == []
+
+
+def test_second_capture_that_is_sent_back_does_not_block_ready(
+    checkout_data: Data,
+) -> None:
+    order_id = paid_pickup(checkout_data)
+    with Session(database_engine()) as db, db.begin():
+        again = decide_capture(db, order_id, uuid4().hex, 6_500_125, "VND")
+        assert again == "reversal"
+    with new_client() as staff:
+        staff_login(staff, checkout_data[2][0])
+        assert desk_flags(staff, order_id) == (False, True)
+        answer = staff.post(ready_path(order_id), headers=headers)
+        assert answer.status_code == 200, answer.text
+
+
+def assert_no_longer_ready(
+    client: TestClient, staff: TestClient, order_id: UUID
+) -> None:
+    order = client.get(f"/api/orders/{order_id}").json()
+    assert (order["state"], order["appointment"]["state"]) == ("kept", "booked")
+    assert order["appointment"]["ready"] is False
+    assert desk_flags(staff, order_id) == (False, False)
+    assert "invite_pickup" not in purposes(order_id)
+
+
+def test_withdrawn_fit_takes_ready_back_and_stops_its_mail(
+    checkout_data: Data,
+) -> None:
+    client, sku, stores = checkout_data
+    pin, host_sku = measured_fit(sku, stores[0])
+    order_id, _, amount = pay_mixed_workshop(checkout_data, pin=pin, host_sku=host_sku)
+    with Session(database_engine()) as db, db.begin():
+        assert decide_capture(db, order_id, uuid4().hex, amount, "VND") == "sale"
+    path = f"/api/orders/{order_id}"
+    booking = client.get(path).json()["workshop"][0]
+    view = client.get(f"/api/bookings/{booking['id']}").json()
+    with new_client() as admin:
+        staff_login(admin, None)
+        for step, body in (
+            ("check-in", {}),
+            ("complete", {"fitted_unit_ids": view["unit_ids"]}),
+        ):
+            answer = admin.post(
+                f"/api/admin/bookings/{booking['id']}/{step}",
+                headers=headers,
+                json={"revision": view["revision"], **body},
+            )
+            assert answer.status_code == 200, answer.text
+            view = {**view, "revision": answer.json()["revision"]}
+        assert admin.post(ready_path(order_id), headers=headers).status_code == 200
+        assert client.get(path).json()["appointment"]["ready"] is True
+        withdrawn = admin.post(
+            f"/api/admin/fit-rules/{pin}/withdraw",
+            headers=headers,
+            json={"reason": "Measured again"},
+        )
+        assert withdrawn.status_code == 200, withdrawn.text
+        assert_no_longer_ready(client, admin, order_id)
+
+
+def test_passed_cash_deadline_takes_ready_back_and_stops_its_mail(
+    checkout_data: Data, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TORI_CASH_ENABLED", "1")
+    _, sku, stores = checkout_data
+    with new_client() as buyer, new_client() as staff:
+        sign_in(buyer)
+        order_id, _ = pickup_order(buyer, sku, stores[0])
+        staff_login(staff, stores[0])
+        assert staff.post(ready_path(order_id), headers=headers).status_code == 200
+        assert desk_flags(staff, order_id) == (True, False)
+        with Session(database_engine()) as db, db.begin():
+            db.get_one(Order, order_id).deadline = database_time(db)
+        assert_no_longer_ready(buyer, staff, order_id)
+
+
+def in_turn(order_id: UUID, *calls: Callable[[], int]) -> list[int]:
+    """Let the calls wait for the order's lock at once, in this order."""
+    engine = database_engine()
+    with ThreadPoolExecutor(max_workers=len(calls)) as pool:
+        with Session(engine) as holder, holder.begin():
+            locked_order(holder, order_id)
+            answers = []
+            for waiting, call in enumerate(calls, 1):
+                answers.append(pool.submit(call))
+                until = time.monotonic() + 10
+                while blocked_sessions() < waiting:
+                    assert time.monotonic() < until, "the call never met the lock"
+                    time.sleep(0.02)
+        return [answer.result(timeout=15) for answer in answers]
+
+
+def blocked_sessions() -> int:
+    with Session(database_engine()) as db:
+        blocked = db.scalar(
+            text(
+                "SELECT count(*) FROM pg_stat_activity WHERE datname ="
+                " current_database() AND cardinality(pg_blocking_pids(pid)) > 0"
+            )
+        )
+    assert isinstance(blocked, int)
+    return blocked
+
+
+@pytest.mark.parametrize("ready_first", [True, False])
+@pytest.mark.parametrize("other", ["cancel", "collect"])
+def test_ready_racing_the_end_of_the_order(
+    checkout_data: Data, other: str, ready_first: bool
+) -> None:
+    client, _, stores = checkout_data
+    order_id = paid_pickup(checkout_data)
+    path = f"/api/orders/{order_id}"
+    revision = client.get(path).json()["revision"]
+    with new_client() as one, new_client() as two:
+        staff_login(one, stores[0])
+        staff_login(two, stores[0])
+
+        def ready() -> int:
+            return one.post(ready_path(order_id), headers=headers).status_code
+
+        def end() -> int:
+            if other == "collect":
+                return two.post(
+                    f"/api/admin/orders/{order_id}/collect", headers=headers
+                ).status_code
+            return client.post(
+                f"{path}/cancel",
+                headers={**headers, "Idempotency-Key": "race"},
+                json={"revision": revision},
+            ).status_code
+
+        if ready_first:
+            # The customer has not seen "ready" yet, so the cancellation asks again.
+            expected = [200, 409 if other == "cancel" else 200]
+            assert in_turn(order_id, ready, end) == expected
+        else:
+            assert in_turn(order_id, end, ready) == [200, 409]
+        still_waits = ready_first and other == "cancel"
+        assert desk_flags(one, order_id) == (still_waits, False)
+    assert client.get(path).json()["appointment"]["ready"] is still_waits
+    assert len(history(order_id, "ready")) == int(ready_first)
+    assert ("invite_pickup" in purposes(order_id)) is still_waits
+
+
+def test_staff_demoted_while_signed_in_cannot_announce(checkout_data: Data) -> None:
+    order_id = paid_pickup(checkout_data)
+    with new_client() as staff:
+        actor = staff_login(staff, checkout_data[2][0])
+        assert desk_flags(staff, order_id) == (False, True)
+        with Session(database_engine()) as db, db.begin():
+            user = db.get_one(User, actor)
+            user.role, user.store_id = "customer", None
+        answer = staff.post(ready_path(order_id), headers=headers)
+        assert (answer.status_code, answer.json()["detail"]["code"]) == (
+            401,
+            "session_required",
+        )
+    assert history(order_id, "ready") == []
+    assert purposes(order_id) == ["confirm_order"]

@@ -164,10 +164,11 @@ def order_scope(store_id: int) -> ColumnElement[bool]:
 
 
 def can_mark_ready(db: Session, order: Order, appointment: Appointment) -> bool:
-    if pickup_announced(db, order, appointment):
+    now = database_time(db)
+    if pickup_announced(db, order, appointment, now):
         return False
     try:
-        require_announceable(db, order, appointment, database_time(db))
+        require_announceable(db, order, appointment, now)
     except HTTPException:
         return False
     return True
@@ -330,7 +331,9 @@ def order_detail(
                     day=appointment[1].starts_at.astimezone(local_time).date(),
                     starts_at=appointment[1].starts_at,
                     state=appointment[0].state,
-                    ready=pickup_announced(db, order, appointment[0]),
+                    ready=pickup_announced(
+                        db, order, appointment[0], database_time(db)
+                    ),
                     can_mark_ready=can_mark_ready(db, order, appointment[0]),
                 )
                 if appointment

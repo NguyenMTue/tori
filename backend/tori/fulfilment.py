@@ -399,7 +399,35 @@ def pickup_units_active(db: Database, order: Order) -> bool:
     )
 
 
-def pickup_announced(db: Database, order: Order, appointment: Appointment) -> bool:
+def order_unit_ids(db: Database, order: Order) -> set[UUID]:
+    return set(
+        db.scalars(
+            select(OrderUnit.id)
+            .join(OrderLine, OrderLine.id == OrderUnit.line_id)
+            .where(OrderLine.order_id == order.id)
+        )
+    )
+
+
+def require_open_pickup(db: Database, order: Order, now: datetime) -> None:
+    """Refuse what can stop a pickup after the goods were announced."""
+    cash = cash_view(db.get(Payment, order.id))
+    if cash is not None and cash.state == "cash_due" and now >= order.deadline:
+        raise conflict("cash_deadline_passed")
+    require_fit_cleared(db, order_unit_ids(db, order))
+
+
+def pickup_open(db: Database, order: Order, now: datetime) -> bool:
+    try:
+        require_open_pickup(db, order, now)
+    except HTTPException:
+        return False
+    return True
+
+
+def pickup_announced(
+    db: Database, order: Order, appointment: Appointment, now: datetime
+) -> bool:
     return (
         appointment.state == "booked"
         and db.scalar(
@@ -408,6 +436,7 @@ def pickup_announced(db: Database, order: Order, appointment: Appointment) -> bo
             )
         )
         is not None
+        and pickup_open(db, order, now)
     )
 
 
@@ -424,25 +453,20 @@ def require_announceable(
         or order_transfers(db, order)
     ):
         raise conflict("pickup_not_ready")
-    # A refund with a booking is for a cancelled workshop service: the goods still wait.
+    # The goods still wait after a refund with a booking (a cancelled workshop service)
+    # and after a reversal (a second capture, never the one that paid the order).
     if db.scalar(
         select(Refund.id)
-        .where(Refund.order_id == order.id, Refund.booking_id.is_(None))
+        .where(
+            Refund.order_id == order.id,
+            Refund.booking_id.is_(None),
+            ~Refund.operation.startswith("reversal:"),
+        )
         .limit(1)
     ):
         raise conflict("order_refunded")
-    cash = cash_view(db.get(Payment, order.id))
-    if cash is not None and cash.state == "cash_due" and now >= order.deadline:
-        raise conflict("cash_deadline_passed")
-    unit_ids = set(
-        db.scalars(
-            select(OrderUnit.id)
-            .join(OrderLine, OrderLine.id == OrderUnit.line_id)
-            .where(OrderLine.order_id == order.id)
-        )
-    )
-    require_fit_cleared(db, unit_ids)
-    if has_dependent_work(db, unit_ids):
+    require_open_pickup(db, order, now)
+    if has_dependent_work(db, order_unit_ids(db, order)):
         raise conflict("goods_needed_by_booking")
 
 
@@ -570,7 +594,7 @@ def get_order(
                 slot_id=appointment.slot_id,
                 state=appointment.state,
                 starts_at=slot.starts_at if slot else None,
-                ready=pickup_announced(db, order, appointment),
+                ready=pickup_announced(db, order, appointment, now),
             )
             if appointment
             else None,
@@ -1183,7 +1207,7 @@ def announce_ready(
         now = database_time(db)
         require_announceable(db, order, appointment, now)
         assert appointment is not None
-        if not pickup_announced(db, order, appointment):
+        if not pickup_announced(db, order, appointment, now):
             audit_change(db, actor.id, "order.ready", subject_id=order.id)
             record(db, order, "ready", actor.id, now)
             queue(db, order, "invite_pickup")
