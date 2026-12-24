@@ -1102,13 +1102,13 @@ if "psql" in " ".join(args):
 @accessory
 def test_an_ideographic_stop_in_a_guest_contact_is_a_dot(shop: Shop) -> None:
     mark = f"pii-{uuid4().hex[:24]}"
-    owner = sign_in(visitor(uuid4().hex), email=f"{mark}@example.test")
+    owner = sign_in(visitor(uuid4().hex), email=f"{mark}@mail.example.test")
     [day] = test_abuse_limits.open_days(shop.stores[0], 1)
     booked = test_abuse_limits.book(
         visitor(uuid4().hex),
         shop.stores[0],
         test_abuse_limits.at(day, 0),
-        f"{mark}@example\u3002test",
+        f"{mark}@mail.example\u3002test",
     )
     assert booked.status_code == 201, booked.text
     with Session(database_engine()) as db:
