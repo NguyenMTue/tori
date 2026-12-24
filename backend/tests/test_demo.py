@@ -10,7 +10,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, make_url, text
+from sqlalchemy import create_engine, make_url, select, text
 from sqlalchemy.orm import Session
 from test_checkout import headers, origin, pay_request
 
@@ -23,8 +23,13 @@ from tori.demo import (
     weights_path,
 )
 from tori.main import app
+from tori.models import Product
 from tori.orders import decide_capture
-from tori.real_catalogue import VariantWeightSource, read_variant_weights
+from tori.real_catalogue import (
+    VariantWeightSource,
+    read_variant_weights,
+    seed_real_catalogue,
+)
 
 backend = Path(__file__).resolve().parents[1]
 secrets = {variable: f"{variable.lower()}-{uuid4().hex}" for *_, variable in accounts}
@@ -163,6 +168,44 @@ def test_one_command_makes_an_empty_database_sellable(empty_database: None) -> N
     status, output = run("tori.demo", "--allow-orders", **secrets)
     assert status == 0, output
     assert counts() == before == seeded
+
+
+def test_a_shop_seeded_from_an_older_snapshot_gets_the_new_products(
+    empty_database: None, tmp_path: Path
+) -> None:
+    assert run("alembic", "upgrade", "head")[0] == 0
+    records = json.loads(catalogue_path.read_bytes())
+    tyre = "maxxis-pursuer-700x28c"
+    # The older snapshot gave the tyre a bike's spec table and lacked half the items.
+    old = [
+        {**record, "specs": {"Lốp xe/Tires": "Giant S-R4, 700×25"}}
+        if record["id"] == tyre
+        else record
+        for index, record in enumerate(records)
+        if index % 2 or record["id"] == tyre
+    ]
+    prefixes = {f"TORI-{record['id'].upper()}-" for record in old}
+    with weights_path.open(newline="") as source:
+        rows = list(csv.DictReader(source))
+    old_weights = tmp_path / "weights.csv"
+    with old_weights.open("w", newline="") as target:
+        writer = csv.DictWriter(target, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(
+            row for row in rows if row["sku"][: row["sku"].rindex("-") + 1] in prefixes
+        )
+    old_snapshot = tmp_path / "catalogue.json"
+    old_snapshot.write_text(json.dumps(old))
+    with Session(database_engine()) as db, db.begin():
+        assert seed_real_catalogue(db, old_snapshot, old_weights) == len(old)
+
+    status, output = run("tori.demo")
+    assert status == 0, output
+    assert counts()["products"] == len(records)
+    with Session(database_engine()) as db:
+        product = db.scalar(select(Product).where(Product.slug == tyre))
+        assert product is not None
+        assert product.specs == {} and product.provenance["specs"] is None
 
 
 def test_every_weighed_bike_fits_the_seeded_delivery_bands() -> None:

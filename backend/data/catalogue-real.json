@@ -7336,13 +7336,7 @@
     ],
     "sizes": null,
     "weight": null,
-    "specs": {
-      "Phuộc/Fork": "Advanced SL-Grade Composite, full-composite OverDrive 2 steerer, disc",
-      "Phuộc sau/Shock Absorber": "N/A",
-      "Cốt yên/Seatpost": "Giant D-Fuse Alloy",
-      "Lốp xe/Tires": "Giant S-R4, Front and Rear Specific, 700×25",
-      "Giò dĩa/Crankset": "Shimano Sora 50/34"
-    },
+    "specs": null,
     "geometry": null,
     "mounting": {
       "tyre_size": "700 × 28C"
@@ -7395,10 +7389,6 @@
         "url": "https://giant.vn/shop/vo-xe-dap-700x28c-road-maxxis-pursuer-bicycle-tire/",
         "accessed_on": "2026-12-15"
       },
-      "specs": {
-        "url": "https://giant.vn/shop/vo-xe-dap-700x28c-road-maxxis-pursuer-bicycle-tire/",
-        "accessed_on": "2026-12-15"
-      },
       "mounting": {
         "url": "https://giant.vn/shop/vo-xe-dap-700x28c-road-maxxis-pursuer-bicycle-tire/",
         "accessed_on": "2026-12-15"
@@ -7416,6 +7406,7 @@
       "model_year",
       "sizes",
       "weight",
+      "specs",
       "geometry"
     ]
   },

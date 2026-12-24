@@ -6,15 +6,17 @@ export class RequestError extends Error {
   }
 }
 
+export async function requestError(response: Response) {
+  const code = (await response.json().catch(() => null))?.detail?.code;
+  return new RequestError(response.status, typeof code === "string" ? code : undefined);
+}
+
 export async function request<T>(path: string, options?: RequestInit): Promise<T> {
   const headers = new Headers(options?.headers);
   headers.set("Accept", "application/json");
   if (options?.body) headers.set("Content-Type", "application/json");
   const response = await fetch(`/api${path}`, { ...options, headers });
-  if (!response.ok) {
-    const code = (await response.json().catch(() => null))?.detail?.code;
-    throw new RequestError(response.status, typeof code === "string" ? code : undefined);
-  }
+  if (!response.ok) throw await requestError(response);
   return response.status === 204 ? undefined as T : response.json() as Promise<T>;
 }
 
