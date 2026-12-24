@@ -27,6 +27,8 @@ from tori.models import (
     Inventory,
     Order,
     OrderUnit,
+    Payment,
+    Refund,
     Shipment,
     Variant,
     WorkshopDay,
@@ -53,6 +55,23 @@ def place(sku: str, store: int, state: str, **contact: str) -> UUID:
     with Session(database_engine()) as db, db.begin():
         db.get_one(Order, order_id).state = state
     return order_id
+
+
+def hold_refunds(order_id: UUID) -> None:
+    """Every refund and the payment wait for a check, a refund under its amount."""
+    with Session(database_engine()) as db, db.begin():
+        db.get_one(Payment, order_id).review_reason = "payment"
+        for refund in db.scalars(select(Refund).where(Refund.order_id == order_id)):
+            refund.status = "needs_review"
+            refund.review_reason = str(refund.amount_minor)
+
+
+def shown_reasons(client: TestClient, order_id: UUID) -> list[str]:
+    [row] = client.get("/api/admin/orders", params={"q": str(order_id)}).json()
+    reasons: list[str] = row["payment_reviews"]
+    page = client.get(f"/api/admin/orders/{order_id}").json()
+    assert page["payment_reviews"] == reasons
+    return reasons
 
 
 def test_desk_shows_each_store_its_refunds_and_when_all_is_cancelled(
@@ -115,6 +134,10 @@ def test_desk_shows_each_store_its_refunds_and_when_all_is_cancelled(
             assert cancelled() == {done == 1}
         assert shown(one) == refunds[:1]
         assert shown(two) == refunds[1:]
+        hold_refunds(order_id)
+        assert shown_reasons(admin, order_id) == ["6500125", "6650125", "payment"]
+        assert shown_reasons(one, order_id) == ["6500125", "payment"]
+        assert shown_reasons(two, order_id) == ["6650125", "payment"]
 
 
 def test_a_store_sees_only_its_part_of_a_refund_for_two_stores(
@@ -187,11 +210,13 @@ def test_a_store_sees_the_refund_of_its_own_visit_and_not_of_the_delivery_fee_al
                 service_amount=amount,
                 booking_id=visit_id,
             )
+    hold_refunds(order_id)
     for store, amounts in ((None, [1, 2, 3]), (stores[0], [1]), (stores[1], [2])):
         with TestClient(app, base_url=origin, client=(uuid4().hex, 5000)) as desk:
             staff_login(desk, store)
             refunds = desk.get(f"/api/admin/orders/{order_id}").json()["refunds"]
             assert sorted(row["amount_minor"] for row in refunds) == amounts
+            assert shown_reasons(desk, order_id) == [*map(str, amounts), "payment"]
 
 
 def test_a_store_sees_the_whole_refund_of_a_payment_that_was_not_kept(
