@@ -51,6 +51,9 @@ jobs:
         working-directory: backend
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # diff-cover needs the merge base with the pull request's base branch.
+          fetch-depth: 0
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.13"
@@ -64,9 +67,34 @@ jobs:
       - run: uv run --locked alembic downgrade base
       - run: uv run --locked alembic upgrade head
       # Each xdist worker gets its own database clone (backend/tests/conftest.py).
-      - run: uv run --locked pytest -n 4 --dist loadfile ${RANDOMLY_SEED:+-p randomly -p no:cacheprovider --randomly-seed=$RANDOMLY_SEED}
+      - run: uv run --locked pytest -n 4 --dist loadfile --cov=tori --cov-report=xml --junitxml=junit.xml -o junit_family=legacy ${RANDOMLY_SEED:+-p randomly -p no:cacheprovider --randomly-seed=$RANDOMLY_SEED}
         env:
           RANDOMLY_SEED: ${{ inputs.randomly_seed }}
+      # Report only until then.
+      # TODO: enforce --fail-under=80 from 2027-01-03.
+      - name: Coverage of changed lines
+        if: ${{ github.event_name == 'pull_request' }}
+        run: |
+          uv run --locked diff-cover coverage.xml --compare-branch="origin/$BASE_REF" --format markdown:diff-cover.md
+          cat diff-cover.md >> "$GITHUB_STEP_SUMMARY"
+        env:
+          BASE_REF: ${{ github.base_ref }}
+      # Fork pull requests get no secrets, so they skip the uploads.
+      - uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
+        if: ${{ !cancelled() && github.event.pull_request.head.repo.fork != true }}
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: backend/coverage.xml
+          disable_search: true
+          fail_ci_if_error: false
+      - uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
+        if: ${{ !cancelled() && github.event.pull_request.head.repo.fork != true }}
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          report_type: test_results
+          files: backend/junit.xml
+          disable_search: true
+          fail_ci_if_error: false
   frontend:
     if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest

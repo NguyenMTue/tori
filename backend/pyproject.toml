@@ -34,5 +34,10 @@ dev = [
 pythonpath = ["."]
 addopts = "-p no:randomly"
 
+[tool.coverage.run]
+source = ["tori"]
+branch = true
+omit = ["migrations/*"]
+
 [tool.mypy]
 strict = true
