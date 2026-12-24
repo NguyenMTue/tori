@@ -284,7 +284,7 @@ export function AssessmentDesk({ locale }: { locale: Locale }) {
         views={[["active", text("To do", "Cần làm")], ["completed", text("Inspected", "Đã kiểm tra")], ["closed", text("Cancelled or missed", "Đã hủy hoặc vắng")]]}>
       {!bookings ? error == null && <Loading locale={locale} /> : !bookings.length && <Nothing next={text("Choose another list above.", "Chọn danh sách khác ở trên.")}>{text("Nothing here.", "Không có lịch nào.")}</Nothing>}
       {bookings?.map((booking) => <Button key={booking.id} variant="outline" aria-pressed={booking.id === selected?.id} onClick={() => setSelected(booking)}>
-        {when(locale, booking.starts_at, "medium")} · {booking.name} · {bookingStates[booking.state] ? text(...bookingStates[booking.state]) : text("Pending", "Đang chờ")} · {booking.id.slice(0, 8)}
+        {when(locale, booking.starts_at, "medium")} · {booking[`name_${locale}`] || booking.name} · {bookingStates[booking.state] ? text(...bookingStates[booking.state]) : text("Pending", "Đang chờ")} · {booking.id.slice(0, 8)}
       </Button>)}
       <PageButtons locale={locale} offset={offset} go={setOffset} size={50} more={bookings?.length === 50} />
       </ViewTabs>
@@ -310,7 +310,7 @@ function AssessmentEditor({ locale, initial, onChange }: { locale: Locale; initi
   };
   const editable = repair && booking.state === "completed" && quote !== undefined;
   return <article className="workshop-panel">
-    <h2>{repair ? text("Assessment", "Kiểm tra xe") : initial.name} {booking.id.slice(0, 8)}</h2>
+    <h2>{repair ? text("Assessment", "Kiểm tra xe") : initial[`name_${locale}`] || initial.name} {booking.id.slice(0, 8)}</h2>
     {initial.visit && <p>{[initial.visit[`name_${locale}`] ?? initial.visit.name, options(initial.visit, locale), initial.visit.sku].filter(Boolean).join(" · ")}</p>}
     <Link to={`/workshop/bookings/${booking.id}`}>{text("Customer booking link", "Liên kết lịch hẹn cho khách")}</Link>
     <p>{text("Contact", "Liên hệ")}: {initial.contact ?? text("Not recorded", "Chưa có")}</p>
