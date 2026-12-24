@@ -451,6 +451,17 @@ def erase(db: Database, user: User, owned: list[UUID], visits: list[UUID]) -> No
         .values(details={"note": removed})
     )
 
+    # Nobody waits for the answer to an open request: it leaves the store's queue.
+    db.execute(
+        update(TradeIn)
+        .where(TradeIn.user_id == user.id, TradeIn.status == "requested")
+        .values(
+            status="declined",
+            note=removed,
+            updated_at=func.now(),
+            revision=TradeIn.revision + 1,
+        )
+    )
     # A trade-in keeps its credit for the order that used it; the words go.
     db.execute(
         update(TradeIn)

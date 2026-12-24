@@ -32,6 +32,7 @@ from tori.models import (
     Refund,
     ReturnClaim,
     Shipment,
+    TradeIn,
     Transfer,
     WorkshopDay,
 )
@@ -106,6 +107,16 @@ class DeskReturn(BaseModel):
     exchange_lot: str | None
 
 
+class DeskTradeIn(BaseModel):
+    """The credit this order holds, so staff know which old bike to ask for."""
+
+    bike: str
+    amount_minor: int
+    currency: str
+    # The store that quoted it from the photos.
+    store_id: int
+
+
 class DeskOrder(DeskOrderSummary):
     operator_store_id: int | None
     cash: CashPaymentView | None
@@ -115,6 +126,7 @@ class DeskOrder(DeskOrderSummary):
     transfers: list[TransferView]
     units: list[DeskUnit]
     pickup: DeskPickup | None
+    trade_in: DeskTradeIn | None
     returns: list[DeskReturn]
 
 
@@ -248,13 +260,29 @@ def order_detail(
             .join(OrderUnit, ReturnClaim.unit_id == OrderUnit.id)
             .where(ReturnClaim.order_id == order_id)
         )
+        trade_in = select(TradeIn).where(TradeIn.order_id == order_id)
         if store_id is not None:
             shipments = shipments.where(shipment_scope(store_id))
             transfers = transfers.where(transfer_scope(store_id))
             units = units.where(unit_scope(store_id))
             pickup = pickup.where(PickupSlot.store_id == store_id)
             claims = claims.where(claim_scope(store_id))
+            # The store that quoted the credit, or one that hands over a bike.
+            trade_in = trade_in.where(
+                or_(
+                    TradeIn.store_id == store_id,
+                    select(OrderUnit.id)
+                    .join(OrderLine)
+                    .where(
+                        OrderLine.order_id == order_id,
+                        OrderUnit.discount_minor > 0,
+                        claim_scope(store_id),
+                    )
+                    .exists(),
+                )
+            )
         appointment = db.execute(pickup).one_or_none()
+        credit = db.scalar(trade_in)
         cash = cash_view(db.get(Payment, order.id))
         photos = claim_photos(db, order.id)
         exchanges = exchange_views(db, order.id)
@@ -310,6 +338,16 @@ def order_detail(
                     state=appointment[0].state,
                 )
                 if appointment
+                else None
+            ),
+            trade_in=(
+                DeskTradeIn(
+                    bike=credit.bike,
+                    amount_minor=order.snapshot["quote"]["trade_in_minor"],
+                    currency=order.currency,
+                    store_id=credit.store_id,
+                )
+                if credit is not None
                 else None
             ),
             returns=[

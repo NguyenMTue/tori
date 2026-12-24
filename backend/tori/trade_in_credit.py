@@ -3,7 +3,7 @@
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from tori.models import Order, OrderLine, OrderUnit, ReturnClaim, TradeIn
@@ -33,7 +33,7 @@ def usable_trade_in(
 
 
 def sync_trade_in(db: Session, order: Order) -> None:
-    """Give the credit back when the order never went through or all of it came back.
+    """Give the credit back once the buyer keeps no bike it paid for.
 
     Repeating it changes nothing. The caller holds the order lock.
     """
@@ -44,20 +44,26 @@ def sync_trade_in(db: Session, order: Order) -> None:
         return
     if order.state == "kept":
         db.flush()
-        # Credit and other discounts never combine: a discounted unit holds credit.
-        credited = (
+        claims = select(ReturnClaim.id).where(ReturnClaim.unit_id == OrderUnit.id)
+        kept = (
             select(OrderUnit.id)
             .join(OrderLine)
-            .where(OrderLine.order_id == order.id, OrderUnit.discount_minor > 0)
-        )
-        refunded = select(ReturnClaim.unit_id).where(
-            ReturnClaim.order_id == order.id, ReturnClaim.status == "completed"
-        )
-        if db.scalar(
-            select(func.count()).select_from(
-                credited.where(OrderUnit.id.not_in(refunded)).subquery()
+            .where(
+                OrderLine.order_id == order.id,
+                # Credit and other discounts never combine: a discount is credit.
+                OrderUnit.discount_minor > 0,
+                # After an exchange the new item carries the credit.
+                ~claims.where(
+                    ReturnClaim.status.in_(("completed", "exchanged"))
+                ).exists(),
+                # A refused return is quarantined, but the buyer still paid for it.
+                or_(
+                    OrderUnit.disposition == "active",
+                    claims.where(ReturnClaim.status == "rejected").exists(),
+                ),
             )
-        ):
+        )
+        if db.scalar(select(kept.exists())):
             return
     row.order_id = None
     row.updated_at = database_time(db)

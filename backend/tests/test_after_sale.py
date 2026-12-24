@@ -32,22 +32,27 @@ from test_rewards import (
     quote,
     return_unit,
 )
+from test_size_exchange import act, add_size, asked, done, passed
 
+from tori.account_deletion import erase
 from tori.db import database_engine
 from tori.main import app
 from tori.models import (
+    AdminAuditEvent,
     Booking,
     Inventory,
+    Order,
     OrderHistory,
     OrderLine,
     OrderUnit,
     TradeIn,
+    User,
     Variant,
     WorkshopDay,
 )
 from tori.orders import close_without_capture
 from tori.rates import database_time, local_time
-from tori.trade_in_credit import usable_trade_in
+from tori.trade_in_credit import sync_trade_in, usable_trade_in
 
 pytestmark = test_checkout.pytestmark
 checkout_data = test_checkout.checkout_data
@@ -335,11 +340,13 @@ def credit_order(trade_in_id: UUID) -> UUID | None:
         return db.scalar(select(TradeIn.order_id).where(TradeIn.id == trade_in_id))
 
 
-def credit_purchase(buyer: TestClient, sku: str, store: int, credit: UUID) -> UUID:
+def credit_purchase(
+    buyer: TestClient, sku: str, store: int, credit: UUID, quantity: int = 1
+) -> UUID:
     body = pay_request(
         buyer,
         sku,
-        1,
+        quantity,
         pickup_store_id=store,
         pickup_slot_id=pickup_slot(store),
         trade_in_id=str(credit),
@@ -431,6 +438,217 @@ def test_trade_in_credit_pays_once_and_comes_back_only_unused(shop: Shop) -> Non
     assert return_unit(buyer, admin, order_id, 0) == 4_500_125
     assert credit_order(credit) is None
     assert {row["id"] for row in buyer.get("/api/me/trade-ins").json()} >= {str(credit)}
+
+
+def cancel(buyer: TestClient, order_id: UUID) -> int:
+    revision = buyer.get(f"/api/orders/{order_id}").json()["revision"]
+    cancelled = buyer.post(
+        f"/api/orders/{order_id}/cancel",
+        headers=cash_headers(uuid4().hex),
+        json={"revision": revision},
+    )
+    assert cancelled.status_code == 200, cancelled.text
+    return int(cancelled.json()["refund_minor"])
+
+
+def exchange(buyer: TestClient, admin: TestClient, order_id: UUID, target: str) -> None:
+    claim = asked(buyer, order_id, target)
+    done(act(admin, order_id, claim, "approve"))
+    done(act(admin, order_id, claim, "receive", **passed))
+    done(act(admin, order_id, claim, "exchange"))
+
+
+def test_cancelling_a_paid_order_gives_the_credit_back_once(shop: Shop) -> None:
+    buyer, _, sku, stores = shop
+    credit = quoted_credit(sku, stores[0], 2_000_000)
+    first = credit_purchase(buyer, sku, stores[0], credit)
+    capture(first)
+    assert credit_order(credit) == first
+    assert cancel(buyer, first) == 4_500_125
+    assert credit_order(credit) is None
+
+    second = credit_purchase(buyer, sku, stores[0], credit)
+    capture(second)
+    # Whatever still happens to the first order leaves the credit with the second.
+    with Session(database_engine()) as db, db.begin():
+        sync_trade_in(db, db.get_one(Order, first))
+        sync_trade_in(db, db.get_one(Order, second))
+    assert credit_order(credit) == second
+
+
+def test_a_credit_that_covers_the_whole_bike_comes_back(shop: Shop) -> None:
+    buyer, admin, sku, stores = shop
+    credit = quoted_credit(sku, stores[0], 9_000_000)
+    order_id = credit_purchase(buyer, sku, stores[0], credit)
+    assert unit_amounts(order_id) == [(6_500_125, 0)]
+    assert credit_order(credit) == order_id
+    assert cancel(buyer, order_id) == 0
+    assert credit_order(credit) is None
+
+    order_id = credit_purchase(buyer, sku, stores[0], credit)
+    collect(admin, order_id)
+    assert credit_order(credit) == order_id
+    assert return_unit(buyer, admin, order_id, 0) == 0
+    assert credit_order(credit) is None
+
+
+def test_the_credit_follows_a_size_exchange_until_the_bike_comes_back(
+    shop: Shop,
+) -> None:
+    buyer, admin, sku, stores = shop
+    large = add_size(sku, "L", stores)
+    credit = quoted_credit(sku, stores[0], 2_000_000)
+    order_id = credit_purchase(buyer, sku, stores[0], credit)
+    capture(order_id)
+    collect(admin, order_id)
+    exchange(buyer, admin, order_id, large)
+    # The customer has the other size at the lower price.
+    assert credit_order(credit) == order_id
+    [unit] = first_service(buyer, order_id)
+    units = buyer.get(f"/api/orders/{order_id}").json()["units"]
+    place = [row["id"] for row in units].index(unit["unit_id"])
+    assert return_unit(buyer, admin, order_id, place) == 4_500_125
+    assert credit_order(credit) is None
+
+
+def test_the_credit_stays_while_a_bike_bought_with_it_is_kept(shop: Shop) -> None:
+    buyer, admin, sku, stores = shop
+    credit = quoted_credit(sku, stores[0], 4_000_000)
+    order_id = credit_purchase(buyer, sku, stores[0], credit, 2)
+    capture(order_id)
+    collect(admin, order_id)
+    # The shop refused this one after inspection: the buyer still paid for it.
+    assert return_unit(buyer, admin, order_id, 0, "ineligible") == 0
+    assert credit_order(credit) == order_id
+    assert return_unit(buyer, admin, order_id, 1) == 4_500_125
+    assert credit_order(credit) == order_id
+
+    credit = quoted_credit(sku, stores[0], 4_000_000)
+    order_id = credit_purchase(buyer, sku, stores[0], credit, 2)
+    capture(order_id)
+    collect(admin, order_id)
+    assert return_unit(buyer, admin, order_id, 0) == 4_500_125
+    assert credit_order(credit) == order_id
+    assert return_unit(buyer, admin, order_id, 1) == 4_500_125
+    assert credit_order(credit) is None
+
+
+def test_a_size_exchange_gives_no_second_first_year_service(shop: Shop) -> None:
+    buyer, admin, sku, stores = shop
+    sizes = [add_size(sku, size, stores) for size in ("L", "XL")]
+    order_id = card_order(buyer, sku, stores[0])
+    capture(order_id)
+    collect(admin, order_id)
+    [old] = first_service(buyer, order_id)
+    day = soon_day(stores[0])
+    first, second, *_ = starts(buyer, stores[0], day, "first-year-service")
+    status, booking = book_service(
+        buyer, order_id, old["unit_id"], stores[0], first, "old"
+    )
+    assert status == 201, booking
+    for size in sizes:
+        exchange(buyer, admin, order_id, size)
+        [new] = first_service(buyer, order_id)
+        assert new["unit_id"] != old["unit_id"]
+        assert (new["booking_id"], new["can_book"]) == (booking["id"], False)
+    assert book_service(
+        buyer, order_id, new["unit_id"], stores[0], second, "second"
+    ) == (409, {"code": "first_service_unavailable"})
+    # Cancelling the visit gives the one free service back.
+    cancelled = buyer.post(
+        f"/api/bookings/{booking['id']}/cancel",
+        headers=headers,
+        json={"revision": booking["revision"]},
+    )
+    assert cancelled.status_code == 200, cancelled.text
+    assert first_service(buyer, order_id)[0]["can_book"] is True
+
+
+def test_the_desk_order_shows_the_trade_in_it_was_paid_with(shop: Shop) -> None:
+    buyer, admin, sku, stores = shop
+    credit = quoted_credit(sku, stores[1], 9_000_000)
+    order_id = credit_purchase(buyer, sku, stores[0], credit)
+    page = f"/api/admin/orders/{order_id}"
+    shown = {
+        "bike": "Old city bike",
+        "amount_minor": 6_500_125,
+        "currency": "VND",
+        "store_id": stores[1],
+    }
+    assert admin.get(page).json()["trade_in"] == shown
+
+    def quoted(desk: TestClient) -> list[dict[str, object]]:
+        listed = desk.get("/api/admin/trade-ins?view=quoted")
+        assert listed.status_code == 200, listed.text
+        return [row for row in listed.json() if row["id"] == str(credit)]
+
+    [row] = quoted(admin)
+    assert (row["order_id"], row["order_open"]) == (str(order_id), True)
+    # The store that hands over the new bike sees what to ask for.
+    with TestClient(app, base_url=origin, client=(f"desk-{sku}", 5000)) as desk:
+        staff_login(desk, stores[0])
+        assert desk.get(page).json()["trade_in"] == shown
+        assert quoted(desk) == []
+    # The store that quoted has no part in the order: no link that would fail.
+    with TestClient(app, base_url=origin, client=(f"far-{sku}", 5000)) as far:
+        staff_login(far, stores[1])
+        assert far.get(page).status_code == 404
+        [row] = quoted(far)
+        assert (row["order_id"], row["order_open"]) == (str(order_id), False)
+    cancel(buyer, order_id)
+    assert admin.get(page).json()["trade_in"] is None
+
+
+def test_the_audit_log_keeps_old_and_new_trade_in_amounts(shop: Shop) -> None:
+    _, admin, sku, stores = shop
+    credit = quoted_credit(sku, stores[0], 2_000_000)
+    path = f"/api/admin/trade-ins/{credit}"
+    mark = audit_mark()
+    for revision, action, data in (
+        (1, "quote", {"credit_vnd": 3_000_000}),
+        (2, "decline", {"note": "Cracked frame"}),
+    ):
+        changed = admin.post(
+            f"{path}/{action}", headers=headers, json={"revision": revision, **data}
+        )
+        assert changed.status_code == 200, changed.text
+    amounts = [
+        {"old_vnd": 3_000_000, "new_vnd": None},
+        {"old_vnd": 2_000_000, "new_vnd": 3_000_000},
+    ]
+    with Session(database_engine()) as db:
+        assert (
+            list(
+                db.scalars(
+                    select(AdminAuditEvent.details)
+                    .where(AdminAuditEvent.id > mark)
+                    .order_by(AdminAuditEvent.id.desc())
+                )
+            )
+            == amounts
+        )
+    entries = admin.get("/api/admin/audit?limit=2").json()["entries"]
+    assert [entry["details"] for entry in entries] == amounts
+
+
+def test_deleting_the_account_declines_an_open_trade_in(shop: Shop) -> None:
+    _, admin, sku, stores = shop
+    quoted = quoted_credit(sku, stores[0], 2_000_000)
+    asked_for = quoted_credit(sku, stores[0], 2_000_000)
+    with Session(database_engine()) as db, db.begin():
+        db.execute(
+            update(TradeIn)
+            .where(TradeIn.id == asked_for)
+            .values(status="requested", credit_vnd=None)
+        )
+    with Session(database_engine()) as db, db.begin():
+        erase(db, db.get_one(User, buyer_id(sku)), [], [])
+    with Session(database_engine()) as db:
+        row = db.get_one(TradeIn, asked_for)
+        assert (row.status, row.note, row.revision) == ("declined", "[deleted]", 2)
+        assert db.get_one(TradeIn, quoted).status == "quoted"
+    waiting = admin.get("/api/admin/trade-ins").json()
+    assert str(asked_for) not in {item["id"] for item in waiting}
 
 
 def test_two_orders_cannot_spend_one_credit(shop: Shop) -> None:

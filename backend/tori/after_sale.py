@@ -25,6 +25,7 @@ from tori.models import (
     OrderUnit,
     Product,
     ProductTranslation,
+    ReturnClaim,
     ReturnPhoto,
     Store,
     TradeIn,
@@ -35,6 +36,7 @@ from tori.orders import IdempotencyKey
 from tori.product_photos import read_body
 from tori.rates import database_time
 from tori.return_photos import count_upload, finish_upload, photo_response
+from tori.staff_desk import order_scope
 
 router = APIRouter()
 
@@ -164,12 +166,18 @@ def first_service(
 ) -> FirstService:
     exchange = swap(db, order, unit)
     start = exchange.recorded_at if exchange else received(db, order, unit)
+    # One free service per bike bought: a visit for the size given back counts too.
+    owned = [str(unit.id)]
+    while exchange is not None:
+        claim = db.get_one(ReturnClaim, UUID(exchange.operation.rsplit(":", 1)[1]))
+        owned.append(str(claim.unit_id))
+        exchange = swap(db, order, db.get_one(OrderUnit, claim.unit_id))
     until = start + timedelta(days=first_service_days) if start else None
     booking = db.scalar(
         select(Booking)
         .where(
             Booking.service_code == "first-year-service",
-            Booking.policy["visit"]["unit_id"].astext == str(unit.id),
+            Booking.policy["visit"]["unit_id"].astext.in_(owned),
             Booking.state.in_(used_states),
         )
         .order_by(Booking.starts_at.desc())
@@ -324,6 +332,8 @@ class TradeInView(BaseModel):
 
 class StaffTradeIn(TradeInView):
     customer_email: str
+    # Whether this person may open the order that holds the credit.
+    order_open: bool
 
 
 def trade_in_view(db: Session, row: TradeIn) -> TradeInView:
@@ -339,8 +349,15 @@ def trade_in_view(db: Session, row: TradeIn) -> TradeInView:
     return view
 
 
-def staff_view(db: Session, row: TradeIn, email: str) -> StaffTradeIn:
-    return StaffTradeIn(**trade_in_view(db, row).model_dump(), customer_email=email)
+def staff_view(db: Session, actor: User, row: TradeIn, email: str) -> StaffTradeIn:
+    seen = select(Order.id).where(Order.id == row.order_id)
+    if actor.store_id is not None:
+        seen = seen.where(order_scope(actor.store_id))
+    return StaffTradeIn(
+        **trade_in_view(db, row).model_dump(),
+        customer_email=email,
+        order_open=db.scalar(seen) is not None,
+    )
 
 
 @router.post("/trade-ins", status_code=201, dependencies=mutation)
@@ -476,7 +493,7 @@ def staff_trade_ins(
         )
         if actor.role != "admin":
             query = query.where(TradeIn.store_id == actor.store_id)
-        return [staff_view(db, row, email) for row, email in db.execute(query)]
+        return [staff_view(db, actor, row, email) for row, email in db.execute(query)]
 
 
 def staff_trade_in(
@@ -528,6 +545,7 @@ def decide_trade_in(
         # A credit an order holds is spent: it can no longer change.
         if row.status == "declined" or row.order_id is not None:
             raise conflict("trade_in_closed", revision=row.revision)
+        old = row.credit_vnd
         if action == "quote":
             if data.credit_vnd is None:
                 raise HTTPException(422, detail={"code": "trade_in_credit_required"})
@@ -548,5 +566,6 @@ def decide_trade_in(
             "trade_in.quote" if action == "quote" else "trade_in.decline",
             subject_id=row.id,
             store_id=row.store_id,
+            details={"old_vnd": old, "new_vnd": row.credit_vnd},
         )
-        return staff_view(db, row, db.get_one(User, row.user_id).email)
+        return staff_view(db, actor, row, db.get_one(User, row.user_id).email)

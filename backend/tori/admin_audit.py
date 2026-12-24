@@ -65,6 +65,7 @@ def audit_change(
     *,
     subject_id: UUID | int | str | None = None,
     store_id: int | None = None,
+    details: dict[str, int | None] | None = None,
 ) -> None:
     db.add(
         AdminAuditEvent(
@@ -72,5 +73,6 @@ def audit_change(
             action=action,
             subject_id=str(subject_id) if subject_id is not None else None,
             store_id=store_id,
+            details=details,
         )
     )

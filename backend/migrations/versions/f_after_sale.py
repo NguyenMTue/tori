@@ -2,6 +2,7 @@
 
 import sqlalchemy as sa
 from alembic import op
+from sqlalchemy.dialects import postgresql
 
 revision = "f_after_sale"
 down_revision = "f_session_proof"
@@ -96,6 +97,8 @@ def upgrade() -> None:
         "(claim_id IS NULL OR order_id IS NOT NULL) AND "
         "(order_id IS NULL OR trade_in_id IS NULL)",
     )
+    # What an amount was before and after a trade-in decision.
+    op.add_column("admin_audit_events", sa.Column("details", postgresql.JSONB()))
 
 
 def downgrade() -> None:
@@ -110,6 +113,7 @@ def downgrade() -> None:
             END IF;
         END $$
     """)
+    op.drop_column("admin_audit_events", "details")
     op.drop_constraint(op.f("ck_return_photos_subject"), "return_photos", type_="check")
     op.drop_constraint(op.f("ck_return_photos_sent"), "return_photos", type_="check")
     op.create_check_constraint(
