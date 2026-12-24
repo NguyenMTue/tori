@@ -28,6 +28,7 @@ type Order = Summary & {
 const states: Record<string, string> = {
   pending: "Đang chờ", checking: "Đang kiểm tra", kept: "Đã xác nhận", closed: "Đã đóng",
   reserved: "Đã giữ chỗ", preparing: "Đang chuẩn bị", shipped: "Đã gửi", delivered: "Đã giao", cancelled: "Đã hủy",
+  returning: "Đang chuyển về cửa hàng", returned: "Đã về cửa hàng",
   allocated: "Đã phân bổ", in_transit: "Đang chuyển", arrived: "Đã đến",
   active: "Đang xử lý", awaiting_receipt: "Chờ nhận", quarantined: "Đã cách ly", restored: "Đã nhập lại kho",
   held: "Đã giữ chỗ", booked: "Đã đặt lịch", collected: "Đã nhận hàng", released: "Đã hủy giữ chỗ",
@@ -61,6 +62,8 @@ function reviewText(reasons: string[], locale: Locale) {
 }
 
 export function statusLabel(state: string, locale: Locale) {
+  if (locale === "en" && state === "returning") return "going back to the store";
+  if (locale === "en" && state === "returned") return "back at the store";
   return locale === "vi" ? states[state] ?? state : state.replaceAll("_", " ");
 }
 

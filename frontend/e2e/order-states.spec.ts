@@ -39,3 +39,17 @@ for (const locale of locales) test(`an unpaid cash order says so to customer and
   await expect(page.getByText(locale === "vi" ? "Trang này không ghi nhận được tiền mặt" : "This page cannot record cash")).toBeVisible();
   await expect(page.getByRole("button", { name: locale === "vi" ? "Xác nhận đã giao" : "Mark delivered" })).toHaveCount(0);
 });
+
+for (const locale of locales) test(`a missed cash delivery says what comes next in ${locale}`, async ({ page }) => {
+  await open(page, locale, `/orders/${id}`, { ...customerOrder, cash, shipments: [{ ...parcel, cash_delivery_attempts: 1 }] });
+  await expect(page.getByText(locale === "vi" ? "Lần giao đầu không gặp bạn. Chúng tôi sẽ giao thêm một lần nữa." : "We missed you on the first visit. We will try once more.")).toBeVisible();
+  for (const [status, customer, desk] of locale === "vi"
+    ? [["returning", "Đang chuyển về cửa hàng", "Đang chuyển về cửa hàng"], ["returned", "Đã về cửa hàng", "Đã về cửa hàng"]]
+    : [["returning", "Going back to the store", "going back to the store"], ["returned", "Back at the store", "back at the store"]]) {
+    const shipments = [{ ...parcel, status, cash_delivery_attempts: 2 }];
+    await open(page, locale, `/orders/${id}`, { ...customerOrder, cash: { ...cash, state: "void" }, shipments });
+    await expect(page.getByRole("listitem").filter({ hasText: customer })).toContainText(locale === "vi" ? "Bạn không phải trả tiền." : "You have nothing to pay.");
+    await open(page, locale, `/admin/orders/${id}`, { ...deskOrder, cash: { ...cash, state: "void" }, shipments });
+    await expect(page.getByText(desk)).toBeVisible();
+  }
+});
