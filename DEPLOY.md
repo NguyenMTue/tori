@@ -92,6 +92,20 @@ Máy đã có đơn hàng thì chỉ thêm các bài nhật ký còn thiếu (kh
 docker compose -p tori-prod --env-file .env.prod -f compose.prod.yaml exec api python -m tori.demo --journal-only
 ```
 
+Muốn trang trình diễn trông như đã bán được một thời gian (danh sách đơn, lịch xưởng, sổ kho có dữ liệu), chạy thêm lệnh sau, sau lệnh nạp ở trên. Chỉ dùng cho trang trình diễn, không bao giờ cho cửa hàng thật:
+
+```sh
+./backup.sh
+docker compose -p tori-prod --env-file .env.prod -f compose.prod.yaml exec api python -m tori.demo --activity
+```
+
+- Lệnh tạo khoảng 94 đơn trả tiền mặt (nhận tại cửa hàng và giao hàng thu tiền), mỗi đơn đi tới một kết quả: đã nhận, đã giao, đang chờ, khách hủy, khách không nhận, trả hàng và hoàn tiền. Thêm 30 lịch kiểm tra xe miễn phí ở xưởng và 40 lần nhập kho (mỗi lần 3 chiếc), nên không sản phẩm nào hết hàng vì các đơn này.
+- Khách và nhân viên đều là người giả, email `@demo-activity.test`. Mật khẩu được tạo ngẫu nhiên mỗi lần chạy và không được in ra, nên không ai đăng nhập bằng các tài khoản này. Không có đánh giá, số sao hay lượt bán nào được thêm.
+- Không gửi thư nào: thư tới `@demo-activity.test` được đánh dấu xong mà không gửi. Không gọi Stripe hay cổng thanh toán nào.
+- Đơn được tạo bằng tiền mặt ngay cả khi máy chủ đặt `TORI_CASH_ENABLED=0`; lệnh chỉ bật tiền mặt bên trong chính nó, khách vẫn không thấy lựa chọn tiền mặt.
+- Các đơn đã xong và các lần nhập kho được lùi ngày, rải trong khoảng 60 ngày qua. Đơn còn đang chờ và lịch xưởng giữ ngày chạy lệnh (lịch xưởng luôn ở tương lai). Nhật ký quản trị và nhật ký giao xe không sửa được, nên vẫn mang ngày chạy lệnh.
+- Chạy lại lệnh không thêm gì. Dữ liệu này không xóa gọn được (sổ kho, nhật ký chỉ ghi thêm), nên hãy sao lưu trước như dòng `./backup.sh` ở trên.
+
 Cửa hàng đã nạp từ bản cũ (ảnh còn trỏ tới trang của hãng) thì chạy lại lệnh trên một lần sau khi cập nhật: chỉ phần ảnh đổi sang ảnh của Tori, không thêm hàng. Nếu cửa hàng đã có đơn, thêm `--allow-orders` vào cuối lệnh.
 
 Không bao giờ nạp các tệp `frontend/e2e/*.sql`: chúng tạo tài khoản có mật khẩu ai cũng đọc được trong kho code.
