@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Link, useParams } from "react-router";
 import { Button } from "./components/ui/button";
 import type { Locale } from "./api";
@@ -107,6 +107,7 @@ export function StaffOrder({ locale, role }: { locale: Locale; role: string }) {
   const { data, setData, error } = useAdminData<Order>(path);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
+  const pickupStatus = useRef<HTMLParagraphElement>(null);
 
   async function act(action: string, body?: object, key?: string) {
     setBusy(true);
@@ -117,6 +118,7 @@ export function StaffOrder({ locale, role }: { locale: Locale; role: string }) {
         headers: key ? { "Idempotency-Key": key } : undefined,
       });
       setData(await request<Order>(path));
+      if (action === "/ready") pickupStatus.current?.focus();
       saved(vi ? "Đã lưu thay đổi." : "Change saved.");
     } catch (error) {
       setProblem((error instanceof RequestError && error.code && exchangeProblems[error.code]?.[locale]) || (vi ? "Không thể xác nhận thay đổi. Hãy tải lại đơn." : "Could not confirm the change. Reload the order."));
@@ -155,10 +157,11 @@ export function StaffOrder({ locale, role }: { locale: Locale; role: string }) {
         {row.status === "in_transit" && (role === "admin" || data.operator_store_id === row.destination_store_id) && <WaitButton busy={busy} error={problem} onClick={() => void act(`/transfers/${row.id}/receive`)}>{vi ? "Nhận hàng chuyển kho" : "Receive transfer"}</WaitButton>}
       </section>)}
       {data.pickup && <section className="admin-panel"><h2>{vi ? "Nhận tại cửa hàng" : "Pickup"}</h2>
-        <p>{statusLabel(data.pickup.ready ? "ready_to_collect" : data.pickup.state, locale)} · {new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Ho_Chi_Minh" }).format(new Date(data.pickup.starts_at))}</p>
+        <p ref={pickupStatus} tabIndex={-1}>{statusLabel(data.pickup.ready ? "ready_to_collect" : data.pickup.state, locale)} · {new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Ho_Chi_Minh" }).format(new Date(data.pickup.starts_at))}</p>
         {data.pickup.state === "booked" && <div className="staff-actions">
-          {data.pickup.can_mark_ready && <WaitButton busy={busy} error={problem} onClick={() => void act("/ready")}>{vi ? "Báo sẵn sàng" : "Mark ready"}</WaitButton>}
+          {/* "Ready" stays last: it goes away once pressed, and a late second click must not mark the order collected. */}
           {data.cash?.state !== "cash_due" && <WaitButton busy={busy} error={problem} onClick={() => void act("/collect")}>{vi ? "Xác nhận đã nhận hàng" : "Mark collected"}</WaitButton>}
+          {data.pickup.can_mark_ready && <WaitButton busy={busy} error={problem} onClick={() => void act("/ready")}>{vi ? "Báo sẵn sàng" : "Mark ready"}</WaitButton>}
         </div>}
       </section>}
       <StaffWarranty path={path} order={data} locale={locale} />

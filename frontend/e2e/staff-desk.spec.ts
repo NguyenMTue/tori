@@ -166,11 +166,19 @@ test("staff announce a pickup order and its customer sees that it is ready", asy
     }, { times: 1 });
     await ready.press("Enter");
     await expect(desk.getByRole("alert")).toHaveText("Không thể xác nhận thay đổi. Hãy tải lại đơn.");
-    await ready.press("Enter");
-    await expect(desk.getByText(/^Sẵn sàng để nhận · /)).toBeVisible();
+    const collect = desk.getByRole("button", { name: "Xác nhận đã nhận hàng" });
+    const sent: string[] = [];
+    desk.on("request", (request) => { if (request.method() === "POST") sent.push(new URL(request.url()).pathname); });
+    await ready.click();
+    await expect(desk.getByText(/^Sẵn sàng để nhận · /)).toBeFocused();
     await expect(ready).toHaveCount(0);
+    // A late second click or Enter must not mark the order collected.
+    await desk.mouse.down();
+    await desk.mouse.up();
+    await desk.keyboard.press("Enter");
+    await expect(collect).toBeEnabled();
+    expect(sent).toEqual([`/api/admin/orders/${order}/ready`]);
     await expect(desk.getByRole("main").getByRole("alert")).toHaveCount(0);
-    await expect(desk.getByRole("button", { name: "Xác nhận đã nhận hàng" })).toBeEnabled();
     expect(await desk.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(desk.viewportSize()!.width);
     await desk.screenshot({ path: info.outputPath("ready.png") });
   } finally {
