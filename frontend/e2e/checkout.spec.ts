@@ -901,6 +901,8 @@ test("a wrong field that is not on the page does not take the focus when it show
 
 test("a quoted trade-in credit goes with the quote and shows on the review", async ({ page }, testInfo) => {
   const credit = { id: "00000000-0000-4000-8000-000000000001", store_id: 1, bike: "Trek cũ", condition: "Trầy", status: "quoted", credit_vnd: 50000, note: null, order_id: null, requested_at: "2099-01-01T00:00:00Z", updated_at: "2099-01-01T00:00:00Z", revision: 2, photo_ids: [], usable: true };
+  // Trade-in credit is for members: the checkout asks for it once the points wallet answers.
+  await page.route("**/api/me/rewards", (route) => route.fulfill({ json: { balance: 0, terms: null, waiting: [], next_expiry: null, entries: [] } }));
   await page.route("**/api/me/trade-ins", (route) => route.fulfill({ json: [credit] }));
   const sent: unknown[] = [];
   // The fixture cart holds no bike, so the real API would refuse the credit: it answers without it and the credit is added back.

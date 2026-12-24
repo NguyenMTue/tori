@@ -227,10 +227,11 @@ function CheckoutForm({ locale, cardReady, checkoutId }: { locale: Locale; cardR
   });
   useEffect(() => {
     let active = true;
+    // A guest gets 401 here; only members can have trade-in credit, so ask for it after.
     void shopRequest<Wallet>("/me/rewards").then((result) => {
       if (active) setWallet(result);
-    }, () => undefined);
-    void shopRequest<TradeIn[]>("/me/trade-ins").then((rows) => { if (active) setCredits(rows.filter((row) => row.usable)); }, () => undefined);
+      return shopRequest<TradeIn[]>("/me/trade-ins").then((rows) => { if (active) setCredits(rows.filter((row) => row.usable)); });
+    }).catch(() => undefined);
     return () => { active = false; };
   }, []);
   useEffect(() => {
