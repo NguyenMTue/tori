@@ -47,17 +47,20 @@ def test_normalising_twice_changes_nothing_and_keeps_the_cap_key(raw: str) -> No
     assert cap_key(email) == cap_key(raw)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=ValueError,
-    reason="Mailbox lower-cases after max_length: U+0130 becomes two characters, so "
-    "an accepted address can normalise to more than 254 and be refused afterwards",
-)
 @deterministic
 @given(st.integers(1, 242))
+@example(121)
+@example(122)
 @example(242)
 def test_an_accepted_address_stays_accepted(length: int) -> None:
-    email = Mailbox(email="\u0130" * length + "@example.com").email
+    # U+0130 lower-cases to two characters, so a long one passes max_length raw.
+    raw = "\u0130" * length + "@example.com"
+    try:
+        email = Mailbox(email=raw).email
+    except ValueError:
+        assert len(raw.lower()) > 254
+        return
+    assert len(email) <= 254
     assert Mailbox(email=email).email == email
 
 

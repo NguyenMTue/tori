@@ -15,6 +15,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from tori.account import Mailbox
+from tori.account_mail import recipient_allowed
 from tori.auth import rate_limit, require_origin
 from tori.catalogue import photo_url, variant_media_id
 from tori.checkout import (
@@ -309,6 +310,23 @@ def queue(
             payload=payload,
         )
     )
+
+
+def queue_confirmation(db: Session, order: Order) -> None:
+    """A cash or free order's confirmation, under a per-account, per-inbox cap.
+
+    Placing one costs nothing, so without it anyone could flood an inbox.
+    """
+    contact = order.snapshot.get("contact")
+    email = contact.get("email") if isinstance(contact, dict) else None
+    # Keyed per account too: one account cannot use up another's mail to that inbox.
+    kind = f"order_mail:{order.principal}"
+    if not isinstance(email, str) or recipient_allowed(db, email, kind):
+        queue(db, order, "confirm_order")
+    else:
+        logging.getLogger(__name__).warning(
+            "Order confirmation dropped by the inbox cap: order=%s", order.id
+        )
 
 
 def slot_window(slot: PickupSlot) -> list[str]:
@@ -719,7 +737,7 @@ def start_order(
             db.scalars(select(Transfer).where(Transfer.order_id == order.id))
         )
         accept_fulfilment(order, shipments, transfers)
-        queue(db, order, "confirm_order")
+        queue_confirmation(db, order)
     else:
         db.add(
             OutboxJob(
