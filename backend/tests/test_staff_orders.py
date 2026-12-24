@@ -8,6 +8,7 @@ import test_checkout
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 from test_checkout import (
+    create_paid_split_delivery,
     headers,
     origin,
     pay_request,
@@ -39,6 +40,64 @@ def place(sku: str, store: int, state: str, **contact: str) -> UUID:
     with Session(database_engine()) as db, db.begin():
         db.get_one(Order, order_id).state = state
     return order_id
+
+
+def test_desk_shows_each_store_its_refunds_and_when_all_is_cancelled(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    buyer, sku, stores = checkout_data
+    order_id = create_paid_split_delivery(buyer, sku, stores)
+    path, desk = f"/api/orders/{order_id}", f"/api/admin/orders/{order_id}"
+    refunds = [
+        {"amount_minor": 6_500_125, "status": "due", "includes_delivery_fee": False},
+        {"amount_minor": 6_650_125, "status": "due", "includes_delivery_fee": True},
+    ]
+    with (
+        TestClient(app, base_url=origin, client=(uuid4().hex, 5000)) as admin,
+        TestClient(app, base_url=origin, client=(uuid4().hex, 5000)) as one,
+        TestClient(app, base_url=origin, client=(uuid4().hex, 5000)) as two,
+    ):
+        staff_login(admin, None)
+        staff_login(one, stores[0])
+        staff_login(two, stores[1])
+
+        def shown(client: TestClient) -> list[dict[str, object]]:
+            data = client.get(desk).json()
+            assert data["currency"] == "VND"
+            return sorted(data["refunds"], key=lambda row: row["amount_minor"])
+
+        def cancelled() -> set[bool]:
+            """What the customer's page, the desk pages and the desk lists say."""
+            lists = [
+                client.get("/api/admin/orders", params={"q": str(order_id)}).json()[0]
+                for client in (admin, one, two)
+            ]
+            pages = [client.get(desk).json() for client in (admin, one, two)]
+            return {
+                row["cancelled"] for row in (buyer.get(path).json(), *lists, *pages)
+            }
+
+        assert shown(admin) == shown(one) == shown(two) == []
+        assert cancelled() == {False}
+        for done, store in enumerate(stores[:2]):
+            order = buyer.get(path).json()
+            shipments = {
+                row["store_id"]: row["id"]
+                for row in admin.get(desk).json()["shipments"]
+            }
+            response = buyer.post(
+                f"{path}/cancel",
+                headers={**headers, "Idempotency-Key": uuid4().hex},
+                json={
+                    "revision": order["revision"],
+                    "shipment_ids": [shipments[store]],
+                },
+            )
+            assert response.status_code == 200, response.text
+            assert shown(admin) == refunds[: done + 1]
+            assert cancelled() == {done == 1}
+        assert shown(one) == refunds[:1]
+        assert shown(two) == refunds[1:]
 
 
 @pytest.mark.parametrize("checkout_data", ["accessory"], indirect=True)

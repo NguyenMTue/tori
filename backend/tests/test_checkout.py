@@ -4340,6 +4340,12 @@ def test_split_cancellation_refunds_delivery_once_and_checks_first_and_retried_s
     submit_refund(engine, fake, refund_id)
     fake.dispute = False
     fake.fail = False
+    with Session(engine) as db, db.begin():
+        db.execute(
+            update(RefundAttempt)
+            .where(RefundAttempt.refund_id == refund_id)
+            .values(first_sent_at=RefundAttempt.first_sent_at - timedelta(minutes=10))
+        )
     submit_refund(engine, fake, refund_id)
     assert fake.calls == [
         "check",
@@ -6082,7 +6088,9 @@ def test_booking_move_cancel_and_dependent_pickup(
     assert cancelled.status_code == 200, cancelled.text
     assert cancelled.json()["state"] == "cancelled_by_customer"
     assert cancelled.json()["refund_minor"] == 190000
+    assert not client.get(f"/api/orders/{order_id}").json()["cancelled"]
     assert cancel_goods("after-booking").status_code == 200
+    assert client.get(f"/api/orders/{order_id}").json()["cancelled"]
 
 
 def test_no_show_correction_reserves_only_delta_during_refund_send(

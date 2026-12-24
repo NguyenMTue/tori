@@ -196,6 +196,148 @@ def refund_state(refund_id: UUID) -> tuple[str, str | None]:
         return refund.status, refund.review_reason
 
 
+def pass_time(refund_id: UUID, passed: timedelta) -> None:
+    """Move the refund's clock marks back, as if this much time had passed."""
+    with Session(database_engine()) as db, db.begin():
+        db.execute(
+            update(Refund)
+            .where(Refund.id == refund_id)
+            .values(next_attempt_at=Refund.next_attempt_at - passed)
+        )
+        db.execute(
+            update(RefundAttempt)
+            .where(RefundAttempt.refund_id == refund_id)
+            .values(first_sent_at=RefundAttempt.first_sent_at - passed)
+        )
+
+
+def test_refused_refund_waits_longer_each_time_and_is_then_held(
+    checkout_data: Data,
+) -> None:
+    client, _, _ = checkout_data
+    provider, engine = RefundProvider(), database_engine()
+    provider.status = "failed"
+    intent, [refund_id] = refund_for(checkout_data, price)
+
+    def later(**passed: int) -> int:
+        """How many refunds were sent in total after this much more time."""
+        pass_time(refund_id, timedelta(**passed))
+        refund_tick(engine, provider)
+        refund_tick(engine, provider)
+        return len(provider.sent)
+
+    assert later() == 1
+    assert refund_state(refund_id) == ("due", None)
+    assert later(minutes=9) == 1
+    assert later(minutes=1) == 2
+    assert later(minutes=10) == 2
+    assert refund_state(refund_id) == ("due", None)
+    assert later(minutes=50) == 3
+    assert refund_state(refund_id) == ("needs_review", "refund_refused")
+    assert later(days=40) == 3
+
+    # A late event changes nothing, not even one with an older, better status.
+    for status in ("failed", "succeeded"):
+        for key, refund in provider.refunds.items():
+            provider.refunds[key] = replace(refund, status=status)
+        with Session(engine) as db, db.begin():
+            observe_charge(db, provider.check_charge(intent))
+        assert refund_state(refund_id) == ("needs_review", "refund_refused")
+        assert later(days=1) == 3
+        assert refund_state(refund_id) == ("needs_review", "refund_refused")
+
+    staff_login(client, None)
+    with Session(engine) as db:
+        order_id = db.get_one(Refund, refund_id).order_id
+    detail = client.get(f"/api/admin/orders/{order_id}").json()
+    assert detail["payment_reviews"] == ["refund_refused"]
+    assert detail["refunds"] == [
+        {
+            "amount_minor": price,
+            "status": "needs_review",
+            "includes_delivery_fee": False,
+        }
+    ]
+
+
+def test_refund_that_succeeds_after_one_refusal_pays_once(checkout_data: Data) -> None:
+    provider, engine = RefundProvider(), database_engine()
+    provider.status = "failed"
+    _, [refund_id] = refund_for(checkout_data, price)
+    refund_tick(engine, provider)
+    provider.status = "succeeded"
+    for _ in range(3):
+        pass_time(refund_id, timedelta(hours=1))
+        refund_tick(engine, provider)
+        assert refund_state(refund_id) == ("succeeded", None)
+    assert [row.status for row in provider.refunds.values()] == ["failed", "succeeded"]
+    assert len(provider.sent) == 2
+
+
+def test_refund_refused_many_times_before_the_limit_is_held_without_another_send(
+    checkout_data: Data,
+) -> None:
+    provider, engine = RefundProvider(), database_engine()
+    _, [refund_id] = refund_for(checkout_data, price)
+    with Session(engine) as db, db.begin():
+        db.add_all(
+            RefundAttempt(
+                key=f"tori-refund:{refund_id}:{generation}",
+                refund_id=refund_id,
+                generation=generation,
+                first_sent_at=database_time(db),
+                provider_refund_id=f"re_{uuid4().hex}",
+                status="failed",
+            )
+            for generation in range(1, 41)
+        )
+    refund_tick(engine, provider)
+    assert refund_state(refund_id) == ("needs_review", "refund_refused")
+    assert not provider.sent
+
+
+@pytest.mark.parametrize("status", ["succeeded", "failed"])
+def test_crash_or_second_worker_at_the_last_attempt_sends_it_once(
+    checkout_data: Data, status: RefundStatus
+) -> None:
+    class Crash(BaseException):
+        pass
+
+    provider, engine = RefundProvider(), database_engine()
+    provider.status = "failed"
+    _, [refund_id] = refund_for(checkout_data, price)
+    for _ in range(2):
+        submit_refund(engine, provider, refund_id)
+        pass_time(refund_id, timedelta(hours=1))
+    assert len(provider.sent) == 2
+    provider.status = status
+    both = Barrier(2)
+
+    def crash() -> None:
+        raise Crash
+
+    def worker() -> None:
+        both.wait(timeout=5)
+        submit_refund(engine, provider, refund_id)
+
+    provider.after_submit = crash
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        runs = [pool.submit(worker) for _ in range(2)]
+        # The loser finds the lease taken, or later finds the refund at Stripe.
+        crashes = [run.exception(timeout=10) for run in runs]
+    assert sum(isinstance(error, Crash) for error in crashes) == 1
+    provider.after_submit = lambda: None
+    for _ in range(3):
+        submit_refund(engine, provider, refund_id)
+        pass_time(refund_id, timedelta(days=1))
+    assert refund_state(refund_id) == (
+        ("succeeded", None)
+        if status == "succeeded"
+        else ("needs_review", "refund_refused")
+    )
+    assert len(provider.sent) == len(provider.refunds) == 3
+
+
 def test_blocked_refunds_do_not_starve_later_ones(checkout_data: Data) -> None:
     provider, engine = RefundProvider(), database_engine()
     disputed, stuck = refund_for(checkout_data, *[1] * 10, prefix="00000000")
@@ -309,6 +451,7 @@ def test_manual_replacement_of_a_failed_and_lost_refund_counts_once(
     provider.status = "failed"
     intent, [refund_id] = refund_for(checkout_data, 100)
     submit_refund(engine, provider, refund_id)
+    pass_time(refund_id, timedelta(minutes=10))
     submit_refund(engine, provider, refund_id)
     first, second = provider.sent
     failed = provider.refunds[first]
