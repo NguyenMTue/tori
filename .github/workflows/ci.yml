@@ -258,6 +258,12 @@ jobs:
               --auth-wfc-user admin
               --checks not_a_server_error,response_schema_conformance
               --exclude-name "PUT /api/admin/users/{user_id}/role"
+          # A store clerk reaches the staff branches an admin and a customer never do.
+          - role: staff
+            flags: >-
+              --auth-wfc-user staff
+              --checks not_a_server_error,response_schema_conformance
+              --exclude-name "PUT /api/admin/users/{user_id}/role"
     services:
       postgres:
         image: postgres:18.7@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
