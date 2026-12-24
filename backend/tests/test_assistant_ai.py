@@ -573,11 +573,19 @@ def test_what_a_budget_buys_is_picked_by_the_shop(
     shop: Data, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     client, sku, _ = shop
+    # Other tests leave bikes at the usual price, and only the eight dearest are told.
+    product = select(Product.id).where(Product.slug == sku).scalar_subquery()
+    with Session(database_engine()) as db, db.begin():
+        db.execute(
+            update(Variant)
+            .where(Variant.product_id == product)
+            .values(price_vnd=6_999_000)
+        )
     wrong, right = "Shop không có xe nào dưới 7 triệu.", f"Có Tori {sku} dưới 7 triệu."
     use_server(monkeypatch, server := Server([[wrong], [right]]))
     events = ask(client, "có xe nào dưới 7 triệu không")
     sent = json.loads(server.requests[0]["messages"][-1]["content"])
-    assert f"Tori {sku} 6.500.125 VND" in sent["for_this_budget"]["bikes_up_to_it"]
+    assert f"Tori {sku} 6.999.000 VND" in sent["for_this_budget"]["bikes_up_to_it"]
     assert of(events, "text") == [right]
 
 
