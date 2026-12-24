@@ -2,7 +2,7 @@ import json
 from datetime import date
 from decimal import Decimal
 from hashlib import sha256
-from typing import Annotated, Literal
+from typing import Annotated, Literal, get_args
 
 from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
@@ -16,8 +16,27 @@ router = APIRouter()
 Reference = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)
 ]
-Interface = Literal["handlebar_clamp", "seatpost_clamp", "pedal_thread", "valve"]
-Result = Literal["fits", "does_not_fit", "unknown"]
+Interface = Literal[
+    "handlebar_clamp",
+    "seatpost_clamp",
+    "pedal_thread",
+    "valve",
+    "bottle_cage_mount",
+    "rack_mount",
+    "kickstand_mount",
+    "child_seat_mount",
+    "fender_mount",
+    "brake_pad",
+    "brake_cable",
+    "gear_cable",
+    "chain",
+    "tyre",
+    "inner_tube",
+]
+# Interfaces that have no single dimension: staff record a tried pair as inspected.
+inspected_interfaces = set(get_args(Interface)[4:])
+# fits_by_specification compares published catalogue specs only (tori.spec_fit).
+Result = Literal["fits", "fits_by_specification", "does_not_fit", "unknown"]
 
 
 class Source(BaseModel):
@@ -50,10 +69,14 @@ class Standard(BaseModel):
     attachment_standard: Literal["9/16-20", "1/2-20", "presta", "schrader", "dunlop"]
 
 
+class Inspected(BaseModel):
+    kind: Literal["inspected"]
+
+
 class Evidence(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    dimensions: Annotated[Clamp | Standard, Field(discriminator="kind")]
+    dimensions: Annotated[Clamp | Standard | Inspected, Field(discriminator="kind")]
     host_source: Source
     attachment_source: Source
     # Evidence that covers clearance, adapters and other conditions of this exact pair.
@@ -74,6 +97,9 @@ class Decision(BaseModel):
     reason: str
     evidence_id: int | None = None
     sources: list[Source] = Field(default_factory=list)
+    # Quoted catalogue spec text behind a specification verdict.
+    host_spec: str | None = None
+    attachment_spec: str | None = None
 
 
 class FitPair(BaseModel):
@@ -280,6 +306,8 @@ def evaluate(record: HardwareFitEvidence) -> Decision:
         if {dimensions.host_standard, dimensions.attachment_standard} - standards:
             return decision("unknown", "evidence_for_different_interface")
         matches = dimensions.host_standard == dimensions.attachment_standard
+    elif isinstance(dimensions, Inspected) and record.interface in inspected_interfaces:
+        matches = True
     else:
         return decision("unknown", "evidence_for_different_interface")
     if evidence.curated_conflict and evidence.installation_source:
