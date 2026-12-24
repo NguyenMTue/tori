@@ -36,6 +36,7 @@ test("books a free test ride for a bike a store has on the floor", async ({ page
   });
   await page.goto("/test-ride?product=sirrus&store=hcmc");
   await expect(page.getByRole("heading", { name: "Book a test ride" })).toBeVisible();
+  await expect(page).toHaveTitle("Book a test ride | Tori");
   await expect(page.getByRole("combobox", { name: "Store", exact: true })).toHaveValue("2");
   await expect(page.getByLabel("Bike and size")).toHaveValue("8");
   await page.getByLabel("Date", { exact: true }).fill("2099-06-01");
