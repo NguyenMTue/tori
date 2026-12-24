@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
+import { ShopApiError, shopRequest } from "./api";
 import type { Locale } from "./api";
 import { useCart } from "./cart";
 import { clearDraft } from "./checkout-draft";
@@ -16,9 +17,9 @@ export function GuestDone({ locale }: { locale: Locale }) {
 
   useEffect(() => {
     let active = true;
-    void fetch("/api/me", { cache: "no-store" }).then((response) => {
-      if (active) setGuest(response.status === 401);
-    }, () => {});
+    void shopRequest("/me").catch((error: unknown) => {
+      if (active) setGuest(error instanceof ShopApiError && error.status === 401);
+    });
     return () => { active = false; };
   }, []);
 
