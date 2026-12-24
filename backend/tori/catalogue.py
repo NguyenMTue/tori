@@ -31,11 +31,15 @@ Language = Literal["vi", "en"]
 
 
 class RateView(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
+    # Every answer has all fields, so the API's schema lists them as required.
+    model_config = ConfigDict(
+        from_attributes=True, json_schema_serialization_defaults_required=True
+    )
 
     source: str
     effective_on: date
-    vnd_per_usd: Decimal
+    # None only when read from the saved cart of an older order or quote.
+    vnd_per_usd: Decimal | None = None
 
 
 Kind = Literal["bike", "accessory", "helmet", "part", "tool", "wear", "electronics"]
