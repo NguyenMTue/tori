@@ -1147,8 +1147,21 @@ def test_granting_a_desk_role_needs_a_recent_sign_in(shop: Shop) -> None:
     granted = shop.admin.put(path, json={**staff, **before, "reason": "New hire"})
     assert granted.status_code == 200, granted.text
     assert granted.json()["role"] == "staff"
-    # Taking the role away does not wait for a password, not even a first one.
+    # So does moving someone who already works here, or making them an admin.
     signed_in_ago(admin_email, 16)
+    store = {"previous_role": "staff", "previous_store_id": shop.stores[0]}
+    for grant in (
+        {"role": "staff", "store_id": shop.stores[1]},
+        {"role": "admin", "store_id": None},
+    ):
+        late = shop.admin.put(path, json={**grant, **store, "reason": "New post"})
+        assert late.status_code == 401
+        assert late.json()["detail"] == {"code": "recent_sign_in_required"}
+        with Session(database_engine()) as db:
+            kept = db.get_one(User, user_id)
+            assert (kept.role, kept.store_id) == ("staff", shop.stores[0])
+            assert len(db.scalars(changes).all()) == 1
+    # Taking the role away does not wait for a password, not even a first one.
     set_admin_password(None)
     take_away()
     with Session(database_engine()) as db:
