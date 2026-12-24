@@ -32,8 +32,9 @@ for ((index = 0; index < workers; index++)); do
   # Without a database URL, start-api.sh starts its own Postgres container.
   TORI_E2E_DATABASE_URL="${databases[index]:-}" APP_ORIGIN="http://127.0.0.1:$preview_port" \
     TORI_E2E_API_PORT=$api_port bash e2e/start-api.sh &
+  # Vite allows one preview per project unless the lock is bypassed.
   TORI_API_ORIGIN="http://127.0.0.1:$api_port" \
-    pnpm exec vite preview --host 127.0.0.1 --port "$preview_port" --strictPort &
+    pnpm exec vite preview --host 127.0.0.1 --port "$preview_port" --strictPort --bypass-lock &
 done
 
 for ((index = 0; index < workers; index++)); do
