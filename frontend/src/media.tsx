@@ -136,6 +136,13 @@ export function Viewer({ media, name, locale, initialAngle = 0, transitionName, 
     if (focused.current && !row.current?.contains(document.activeElement)) row.current?.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus();
     focused.current = false;
   }, [failed]);
+  // A layout effect, so it listens before the first small photo can load.
+  useLayoutEffect(() => {
+    const viewer = section.current;
+    const check = ({ target }: Event) => { if (target instanceof HTMLImageElement && target.closest(".view-thumb")) markDark(target); };
+    viewer?.addEventListener("load", check, true);
+    return () => viewer?.removeEventListener("load", check, true);
+  }, []);
 
   // A layout effect: a deferred one can run after the click that chose another photo, and turn that photo into 3D.
   useLayoutEffect(() => {
@@ -181,7 +188,7 @@ export function Viewer({ media, name, locale, initialAngle = 0, transitionName, 
     onerror: () => { setLoaded(false); setMode("error"); },
     className: loaded ? "model loaded" : "model",
   }, children);
-  return <section ref={section} onLoadCapture={({ target }) => { if (target instanceof HTMLImageElement && target.closest(".view-thumb")) markDark(target); }} className="viewer" data-free={!!stand || undefined} aria-label={gear ? (vi ? "Hình ảnh sản phẩm" : "Product media") : (vi ? "Hình ảnh xe" : "Bike media")}>
+  return <section ref={section} className="viewer" data-free={!!stand || undefined} aria-label={gear ? (vi ? "Hình ảnh sản phẩm" : "Product media") : (vi ? "Hình ảnh xe" : "Bike media")}>
     <div className="stage product-stage">
       <div className="product-still" data-hidden={loaded || undefined} data-fit={!!fit || undefined} style={{ viewTransitionName: transitionName }}
         onPointerDown={(event) => { swipe.current = event.pointerType === "touch" && event.isPrimary ? [event.clientX, event.clientY] : null; }}
