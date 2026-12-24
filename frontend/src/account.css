@@ -28,3 +28,4 @@
 .privacy-page { width: min(100%, 46rem); }
 .privacy-page ul { display: grid; gap: .5rem; margin: 0; padding-inline-start: 1.25rem; }
 .privacy-page nav { padding-top: 1rem; border-top: 1px solid var(--line); }
+.privacy-page nav a { display: inline-flex; align-items: center; min-height: 2.75rem; }

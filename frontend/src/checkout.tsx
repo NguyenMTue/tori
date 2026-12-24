@@ -13,6 +13,7 @@ import { NativeSelect, NativeSelectOption } from "./components/ui/native-select"
 import { PaymentConfirmation, testMode } from "./payment-confirmation";
 import { cardConfirmation as confirmation } from "./card-confirmation";
 import { PlacePicker } from "./place-picker";
+import { checkoutPolicyLead, policyLinks, policyNavLabel } from "./policy-links";
 import { StepList } from "./step-list";
 import type { Province } from "./place-picker";
 // In this file on purpose: a chunk of its own can be gone after a release, when only the page itself offers a reload.
@@ -534,5 +535,9 @@ function CheckoutForm({ locale, cardReady, checkoutId }: { locale: Locale; cardR
       </form>}
     </>}
     {busy && <p role="status">{text.loading}</p>}
+    <nav className="checkout-policies" aria-label={policyNavLabel[locale]}>
+      <span>{checkoutPolicyLead[locale]}</span>
+      {policyLinks.map(([path, name]) => <Link key={path} to={`/${path}`}>{name[locale]}</Link>)}
+    </nav>
   </section>;
 }

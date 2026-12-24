@@ -4,6 +4,7 @@ import { expect, test } from "@playwright/test";
 const pages = [
   "/", "/bikes", "/bikes/giant-defy-advanced-2", "/riding-gear", "/gear/fizik-kudo-mips", "/compare", "/fit", "/bench",
   "/cart", "/checkout", "/account/login", "/stores", "/workshop", "/journal", "/assistant", "/support",
+  "/terms", "/shipping", "/returns", "/privacy",
 ];
 
 for (const path of pages) {
