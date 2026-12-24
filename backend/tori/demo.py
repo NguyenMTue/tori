@@ -225,7 +225,7 @@ def main() -> None:
     if args.activity:
         from tori.demo_activity import seed_activity
 
-        added, stuck = seed_activity(database_engine())
+        added, stuck, taken = seed_activity(database_engine())
         print("Demonstration data only: demo customers, orders and bookings.")
         print(
             f"Added {added['orders']} orders, {added['bookings']} workshop bookings, "
@@ -239,6 +239,13 @@ def main() -> None:
                 + ", ".join(stuck),
                 file=sys.stderr,
             )
+        if taken:
+            print(
+                "Warning: rows the seed did not make already use these keys, "
+                "so they were skipped: " + ", ".join(taken),
+                file=sys.stderr,
+            )
+        if stuck or taken:
             raise SystemExit(1)
         return
     if args.journal_only:

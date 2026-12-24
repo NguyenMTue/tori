@@ -18,10 +18,10 @@ from typing import Any
 from uuid import UUID
 
 from fastapi.testclient import TestClient
-from sqlalchemy import func, select
+from sqlalchemy import ColumnElement, Select, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.engine import Engine
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Mapped, Session
 
 from tori.account_mail import demo_activity_domain
 from tori.auth import passwords
@@ -143,6 +143,20 @@ def customer_email(number: int) -> str:
     return f"khach-demo-{number:02}@{demo_activity_domain}"
 
 
+def by(principal: Mapped[UUID], email: str) -> ColumnElement[bool]:
+    """The row's principal is the demo person with this address."""
+    return principal.in_(select(User.id).where(func.lower(User.email) == email))
+
+
+def demo_order(key: str, email: str) -> Select[Order]:
+    """The order under this key only if the seed's demo customer placed it."""
+    return select(Order).where(
+        Order.request_key == key,
+        by(Order.principal, email),
+        Order.snapshot["contact"]["email"].astext == email,
+    )
+
+
 staff_emails = {
     "admin": f"quan-tri-demo@{demo_activity_domain}",
     "hcmc": f"nhan-vien-demo-hcmc@{demo_activity_domain}",
@@ -195,7 +209,11 @@ class Activity:
             headers=self.headers,
             json={"email": email, "password": password},
         )
-        assert login.status_code == 200, login.text
+        if login.status_code != 200:
+            raise SystemExit(
+                f"Could not sign in as {email} (HTTP {login.status_code}). "
+                "If the demo accounts were locked, unlock them, rerun, then lock them again."
+            )
         self.clients[email] = client
         return client
 
@@ -217,15 +235,43 @@ class Activity:
     # Stock receipts -------------------------------------------------------
 
     def receive(self, store: str, sku: str) -> bool:
+        """Whether a receipt was added; a seed receipt still at its real time is moved."""
         reason = f"Dữ liệu demo: nhập hàng mẫu (demo-activity-{store}-{sku})"
         store_id = self.stores[store]
+        mine = (
+            select(DeskStockMovement)
+            .join(Variant, Variant.id == DeskStockMovement.variant_id)
+            .where(
+                DeskStockMovement.store_id == store_id,
+                Variant.sku == sku,
+                DeskStockMovement.action == "receive",
+                DeskStockMovement.reason == reason,
+                by(DeskStockMovement.actor_id, staff_emails[store]),
+            )
+        )
         with Session(self.engine) as db:
-            if db.scalar(
-                select(DeskStockMovement.revision).where(
-                    DeskStockMovement.reason == reason
-                )
-            ):
-                return False
+            found = db.scalar(mine.limit(1)) is not None
+        if not found:
+            self.add_receipt(store, sku, reason)
+        with Session(self.engine) as db, db.begin():
+            # Moved rows are at least received_ago old, so only a crash leaves one newer.
+            # shortcut: a rerun over 58 days after a crash leaves that receipt at its
+            # real time; add a marker column if reruns can come that late.
+            fresh = received_ago - timedelta(days=1)
+            move_back(
+                db.scalars(
+                    mine.where(
+                        DeskStockMovement.recorded_at > database_time(db) - fresh
+                    ).with_for_update(of=DeskStockMovement)
+                ),
+                received_ago,
+                "recorded_at",
+            )
+        return not found
+
+    def add_receipt(self, store: str, sku: str, reason: str) -> None:
+        store_id = self.stores[store]
+        with Session(self.engine) as db:
             row = db.scalar(
                 select(Inventory)
                 .join(Variant, Variant.id == Inventory.variant_id)
@@ -248,15 +294,6 @@ class Activity:
             },
         )
         assert done.status_code == 200, done.text
-        with Session(self.engine) as db, db.begin():
-            move_back(
-                db.scalars(
-                    select(DeskStockMovement).where(DeskStockMovement.reason == reason)
-                ),
-                received_ago,
-                "recorded_at",
-            )
-        return True
 
     # Orders ---------------------------------------------------------------
 
@@ -330,9 +367,14 @@ class Activity:
         return buyer, UUID(placed["order_id"]), placed["cash"]["amount_minor"]
 
     def run_order(self, plan: Plan, index: int) -> str | None:
-        """What this run did to the order: added, resumed, stuck or nothing."""
+        """What this run did to the order: added, resumed, stuck, taken or nothing."""
+        email = customer_email(plan.customer)
         with Session(self.engine) as db:
-            order = db.scalar(select(Order).where(Order.request_key == plan.key))
+            order = db.scalar(demo_order(plan.key, email))
+            if order is None and db.scalar(
+                select(Order.id).where(Order.request_key == plan.key).limit(1)
+            ):
+                return "taken"
             if order is not None:
                 order_id = order.id
                 payment = db.get(Payment, order_id)
@@ -355,7 +397,8 @@ class Activity:
                 return "stuck"
             result = "resumed"
         if plan.outcome not in open_outcomes and not dated:
-            self.backdate(order_id, placed_ago(index))
+            if not self.backdate(order_id, plan.key, email, placed_ago(index)):
+                return "taken"
             result = result or "resumed"
         return result
 
@@ -423,8 +466,11 @@ class Activity:
                 },
             )
 
-    def backdate(self, order_id: UUID, delta: timedelta) -> None:
-        """Every timestamp of one finished demo order, moved back by delta."""
+    def backdate(self, order_id: UUID, key: str, email: str, delta: timedelta) -> bool:
+        """Every timestamp of one finished demo order, moved back by delta.
+
+        False, with nothing changed, if the seed's demo customer did not place it.
+        """
         mine: dict[Any, tuple[str, ...]] = {
             OrderHistory: ("recorded_at", "details"),
             OrderClaim: ("claimed_at",),
@@ -435,8 +481,11 @@ class Activity:
             Refund: ("next_attempt_at",),
         }
         with Session(self.engine) as db, db.begin():
-            order = db.get(Order, order_id, with_for_update=True)
-            assert order is not None
+            order = db.scalar(
+                demo_order(key, email).where(Order.id == order_id).with_for_update()
+            )
+            if order is None:
+                return False
             move_back([order], delta, "deadline", "snapshot")
             move_back([db.get(Quote, order.quote_id)], delta, "expires_at", "snapshot")
             for model, names in mine.items():
@@ -453,6 +502,7 @@ class Activity:
             db.add(
                 OrderAction(order_id=order_id, key=backdated, digest="", response={})
             )
+        return True
 
     def refund(self, buyer: TestClient, order_id: UUID, key: str) -> None:
         detail = buyer.get(f"/api/orders/{order_id}").json()
@@ -492,18 +542,27 @@ class Activity:
 
     # Workshop -------------------------------------------------------------
 
-    def run_booking(self, number: int) -> bool:
+    def run_booking(self, number: int) -> str | None:
+        """What this run did to the booking: added, taken or nothing."""
         key = f"demo-activity-booking-{number:02}"
+        # Two per customer at most: the shop allows two open assessments each.
+        customer = number % customer_count + 1
+        email = customer_email(customer)
         with Session(self.engine) as db:
+            keyed = select(Assessment.booking_id).where(Assessment.request_key == key)
             if db.scalar(
-                select(Assessment.booking_id).where(Assessment.request_key == key)
+                keyed.where(
+                    by(Assessment.principal, email),
+                    Assessment.request_data["contact"].astext == email,
+                )
             ):
-                return False
+                return None
+            if db.scalar(keyed.limit(1)):
+                return "taken"
             service = db.get(Service, "repair-assessment")
             assert service is not None
             today = database_time(db).astimezone(local_time).date()
-        # Two per customer at most: the shop allows two open assessments each.
-        buyer = self.customer(number % customer_count + 1)
+        buyer = self.customer(customer)
         store = store_codes[number % 2]
         day = today + timedelta(days=2 + number % 14)
         starts = datetime.combine(day, time(9 + number // 14 * 2), local_time)
@@ -517,7 +576,7 @@ class Activity:
                 "service_revision": service.revision,
             },
         )
-        return True
+        return "added"
 
 
 def plan_orders(
@@ -564,8 +623,9 @@ def plan_orders(
     return plans, pairs
 
 
-def seed_activity(engine: Engine) -> tuple[dict[str, int], list[str]]:
-    """Counts of what was added or finished, and the orders left half done."""
+def seed_activity(engine: Engine) -> tuple[dict[str, int], list[str], list[str]]:
+    """Counts of what was added or finished, the orders left half done, and the
+    keys skipped because a row the seed did not make already uses them."""
     from tori.main import app
 
     # Cash is the only payment that needs no provider; this process only.
@@ -574,6 +634,7 @@ def seed_activity(engine: Engine) -> tuple[dict[str, int], list[str]]:
     plans, pairs = plan_orders(engine, activity.stores)
     added = {"stock_moves": 0, "orders": 0, "resumed": 0, "bookings": 0}
     stuck: list[str] = []
+    taken: list[str] = []
     for store, sku in pairs:
         added["stock_moves"] += activity.receive(store, sku)
     for index, plan in enumerate(plans):
@@ -584,6 +645,12 @@ def seed_activity(engine: Engine) -> tuple[dict[str, int], list[str]]:
             added["resumed"] += 1
         elif result == "stuck":
             stuck.append(plan.key)
+        elif result == "taken":
+            taken.append(plan.key)
     for number in range(1, booking_count + 1):
-        added["bookings"] += activity.run_booking(number)
-    return added, stuck
+        booked = activity.run_booking(number)
+        if booked == "added":
+            added["bookings"] += 1
+        elif booked == "taken":
+            taken.append(f"demo-activity-booking-{number:02}")
+    return added, stuck, taken
