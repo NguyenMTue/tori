@@ -51,7 +51,7 @@ for (const locale of ["vi", "en"] as const) {
     // A preview alone writes nothing.
     expect((await exported())[3]).toBe(count);
     await apply.press("Enter");
-    await expect(page.getByText(vi ? "Đã lưu 1 thay đổi." : "Saved 1 changes.")).toBeVisible();
+    await expect(page.getByRole("region", { name: vi ? "Thông báo" : "Notifications" }).getByText(vi ? "Đã lưu 1 thay đổi." : "Saved 1 changes.")).toBeVisible();
     expect((await exported())[3]).toBe(next);
 
     await preview.press("Enter");

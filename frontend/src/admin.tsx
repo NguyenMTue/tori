@@ -358,6 +358,6 @@ export function Admin({ locale, dark, setDark }: { locale: Locale; dark: boolean
       {error && <p role="alert">{vi ? "Không thể hoàn tất yêu cầu." : "Could not complete the request."}</p>}
     </main>
     <SiteFooter admin locale={locale} />
-    <Toaster label={vi ? "Thông báo" : "Notifications"} closeLabel={vi ? "Đóng thông báo" : "Close notification"} />
+    <Toaster />
   </div></NavCount>;
 }

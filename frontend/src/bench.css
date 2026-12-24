@@ -199,18 +199,6 @@ main:has(.ride-bench) { max-width: none; padding-inline: 0; }
 .bench-purchase small, .bench-purchase strong { display: block; }
 .bench-purchase strong { font-size: clamp(1.05rem, 2.4vw, 1.7rem); }
 .bench-purchase button { gap: .35rem; }
-.bench-backdrop { position: fixed; inset: 0; background: var(--bench-scrim); z-index: 10; }
-.bench-bag {
-  position: fixed;
-  z-index: 11;
-  inset: 50% auto auto 50%;
-  transform: translate(-50%, -50%);
-  width: min(26rem, calc(100% - 2rem));
-  padding: 1.5rem;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--panel);
-}
 .bench-below { display: grid; gap: clamp(3rem, 8vw, 8rem); margin-block: clamp(3rem, 6vw, 6rem) 2rem; }
 .bench-below h2 { font-size: clamp(1.95rem, 5vw, 4rem); margin-bottom: .6rem; }
 .bench-section-title { display: flex; align-items: baseline; flex-wrap: wrap; justify-content: space-between; gap: .45rem 1rem; }
