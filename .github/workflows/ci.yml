@@ -128,3 +128,80 @@ jobs:
       - name: Fail unless every job passed
         if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped') }}
         run: exit 1
+
+  # Not in ci-ok: a new API problem shows here without blocking the merge.
+  # Known schema drift lives in backend/tests/fuzz/baseline.json, so only new failures turn this red.
+  api-fuzz:
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18.7@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
+        env:
+          POSTGRES_DB: tori
+          POSTGRES_USER: tori
+          POSTGRES_PASSWORD: ci-placeholder
+        ports: [5432:5432]
+        options: >-
+          --health-cmd "pg_isready -U tori -d tori"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 15
+    env:
+      DATABASE_URL: postgresql+psycopg://tori:ci-placeholder@127.0.0.1:5432/tori
+      TORI_REFRESH_RATES: "0"
+      # Placement needs a configured key; st_app.py replaces every Stripe call and blocks non-loopback sockets.
+      STRIPE_SECRET_KEY: sk_test_browser_fixture
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.13"
+      - run: uv python install 3.12
+      # The same data as frontend/e2e/start-api.sh, so the fuzz users exist.
+      - run: uv run --locked alembic upgrade head
+      - run: uv run --locked python -m tori.demo
+      - run: |
+          uv run --locked python - <<'PY'
+          from pathlib import Path
+
+          from tori.db import database_engine
+
+          with database_engine().begin() as connection:
+              connection.exec_driver_sql(Path("../frontend/e2e/checkout-fixture.sql").read_text())
+              connection.exec_driver_sql(Path("../frontend/e2e/journal-fixture.sql").read_text())
+          PY
+      - name: Fuzz the API in-process
+        run: >-
+          uv run --locked schemathesis --config-file tests/fuzz/schemathesis.toml run /openapi.json
+          --app tests.fuzz.st_app:app
+          --header "Origin: http://localhost:5173"
+          --checks not_a_server_error,response_schema_conformance,object_level_authorization
+          --seed 42
+          --max-examples 20
+          --max-time 300
+          --baseline tests/fuzz/baseline.json
+          --exclude-name "POST /api/logout"
+          --exclude-name "DELETE /api/me/sessions"
+          --exclude-name "DELETE /api/me/sessions/{session_id}"
+          --exclude-name "POST /api/me/deletion"
+          --exclude-name "POST /api/me/password"
+          --exclude-name "POST /api/auth/email/reset"
+          --report junit
+          --report-dir fuzz-report
+      # Schemathesis masks Tori's cookies already (schemathesis.toml); this catches any it missed.
+      - if: ${{ always() }}
+        run: |
+          mkdir -p fuzz-report
+          cp tests/fuzz/baseline.json fuzz-report/ 2>/dev/null || true
+          find fuzz-report -type f -exec sed -i -E 's/(__Host-tori[a-z-]*=)[^;"'"'"'& ]+/\1[Filtered]/g' {} +
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ always() }}
+        with:
+          name: api-fuzz-report
+          path: backend/fuzz-report/
+          retention-days: 7
