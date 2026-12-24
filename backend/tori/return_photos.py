@@ -9,11 +9,12 @@ from sqlalchemy import Engine, delete, func, select
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
+from tori.account_export import linked_orders
 from tori.aftercare import lock_fulfilments, received_units
-from tori.checkout import conflict
+from tori.checkout import conflict, lock_login_user
 from tori.db import Database
 from tori.fulfilment import mutation, owner_order, staff_user
-from tori.models import OrderClaim, OrderUnit, ReturnClaim, ReturnPhoto
+from tori.models import Order, OrderClaim, OrderUnit, ReturnClaim, ReturnPhoto
 from tori.order_access import lock_photo_limit
 from tori.orders import lock_units
 from tori.product_photos import read_body, reencode
@@ -104,11 +105,18 @@ def customer_photo(
     order_id: UUID, photo_id: UUID, request: Request, db: Database
 ) -> Response:
     with db.begin():
-        order = owner_order(db, order_id, request, allow_grant=True)
+        user = lock_login_user(request, db)
+        # Reading also follows the rule of export and deletion: a proven address.
+        if not (
+            user is not None
+            and user.role == "customer"
+            and db.scalar(linked_orders(user).where(Order.id == order_id))
+        ):
+            owner_order(db, order_id, request, allow_grant=True)
         return photo_response(
             db.scalar(
                 select(ReturnPhoto.content).where(
-                    ReturnPhoto.id == photo_id, ReturnPhoto.order_id == order.id
+                    ReturnPhoto.id == photo_id, ReturnPhoto.order_id == order_id
                 )
             )
         )

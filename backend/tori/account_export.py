@@ -285,7 +285,7 @@ def support_records(db: Database, user: User) -> list[Record]:
             .where(
                 or_(
                     SupportThread.customer_id == user.id,
-                    SupportThread.order_id.in_(owned_orders(user)),
+                    SupportThread.order_id.in_(linked_orders(user)),
                 )
             )
             .order_by(SupportThread.created_at, SupportThread.id)

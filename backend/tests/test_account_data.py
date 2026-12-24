@@ -32,6 +32,8 @@ from tori.models import (
     RewardEntry,
     Setup,
     SetupItem,
+    SupportMessage,
+    SupportThread,
     User,
     Variant,
     WarrantyRequest,
@@ -434,13 +436,36 @@ def test_export_holds_what_a_guest_did_under_the_proven_address(shop: Shop) -> N
     email = sign_in(client, email=f"{mine}@EXAMPLE.test")
     sign_in(member)
     order = place(visitor(uuid4().hex), shop, mine, None)
-    place(visitor(uuid4().hex), shop, other, None)
+    theirs_order = place(visitor(uuid4().hex), shop, other, None)
     # Typed with the same address, but added to another account: theirs now.
     claimed = place(visitor(uuid4().hex), shop, mine, None)
     with Session(database_engine()) as db, db.begin():
         close_without_capture(db, claimed)
         owner = db.scalars(select(User.id).where(User.role == "admin").limit(1)).one()
         db.add(OrderClaim(order_id=claimed, user_id=owner))
+    photos = {}
+    with Session(database_engine()) as db, db.begin():
+        for order_id, mark in ((order, mine), (theirs_order, other), (claimed, other)):
+            thread = SupportThread(order_id=order_id, first_id=uuid4(), closed=True)
+            photo = ReturnPhoto(
+                order_id=order_id,
+                owner_id=uuid4(),
+                created_at=database_time(db),
+                content=b"photo",
+            )
+            db.add_all([thread, photo])
+            db.flush()
+            db.add(
+                SupportMessage(
+                    thread_id=thread.id,
+                    seq=1,
+                    sender_id=uuid4(),
+                    staff=False,
+                    client_id=uuid4(),
+                    body=f"About the order {mark}",
+                )
+            )
+            photos[order_id] = f"/api/orders/{order_id}/return-photos/{photo.id}"
     visits = []
     days = test_abuse_limits.open_days(shop.stores[0], 3)
     for day, buyer, contact in zip(
@@ -466,6 +491,12 @@ def test_export_holds_what_a_guest_did_under_the_proven_address(shop: Shop) -> N
     [theirs] = member.post(export_url).json()["bookings"]
     assert theirs["id"] == visits[2] and set(theirs) == set(visit)
     assert other not in response.text
+    [thread] = data["support"]
+    assert [row["body"] for row in thread["messages"]] == [f"About the order {mine}"]
+    assert client.get(photos[order]).content == b"photo"
+    for foreign in (photos[theirs_order], photos[claimed]):
+        assert client.get(foreign).status_code == 404
+    assert member.get(photos[order]).status_code == 404
 
 
 @accessory
@@ -473,7 +504,18 @@ def test_export_links_nothing_to_an_unproven_address(shop: Shop) -> None:
     mark = f"pii-{uuid4().hex[:24]}"
     client = visitor(uuid4().hex)
     email = sign_in(client, email=f"{mark}@example.test", verified=False)
-    place(visitor(uuid4().hex), shop, mark, None)
+    order = place(visitor(uuid4().hex), shop, mark, None)
+    with Session(database_engine()) as db, db.begin():
+        photo = ReturnPhoto(
+            order_id=order,
+            owner_id=uuid4(),
+            created_at=database_time(db),
+            content=b"photo",
+        )
+        db.add(photo)
+        db.flush()
+        link = f"/api/orders/{order}/return-photos/{photo.id}"
+    assert client.get(link).status_code == 404
     [day] = test_abuse_limits.open_days(shop.stores[0], 1)
     booked = test_abuse_limits.book(
         visitor(uuid4().hex), shop.stores[0], test_abuse_limits.at(day, 0), email
