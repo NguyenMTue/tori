@@ -332,6 +332,91 @@
     ]
   },
   {
+    "model_year": null,
+    "sku": [
+      "1048727"
+    ],
+    "colors": [
+      "Black"
+    ],
+    "sizes": null,
+    "weight": null,
+    "specs": {
+      "capacity_l": 17,
+      "dimensions_cm": "30 × 15 × 31",
+      "rain_cover": true
+    },
+    "geometry": null,
+    "mounting": {
+      "position": "rear rack"
+    },
+    "price": {
+      "vnd": 2300000,
+      "original_amount": 2300000,
+      "original_currency": "VND",
+      "converted": false,
+      "rate_vnd_per_unit": null,
+      "rate_date": null,
+      "rate_source": null,
+      "rate_type": null,
+      "source": {
+        "url": "https://rideplus.vn/products/tui-baga-bontrager-town-double-pannier",
+        "accessed_on": "2026-12-24"
+      }
+    },
+    "official_logo": null,
+    "id": "bontrager-town-double-pannier",
+    "brand": "Bontrager",
+    "name": "Town Double Pannier",
+    "department": "accessories",
+    "category": "pannier",
+    "description": {
+      "en": "A 17 L double pannier for most rear racks, with a rain cover and reflective details.",
+      "vi": "Túi baga đôi 17 L cho hầu hết các baga sau, có tấm che mưa và chi tiết phản quang."
+    },
+    "photos": [
+      {
+        "url": "/photos/bontrager-town-double-pannier/1b31e58df634264d.webp",
+        "angle": null,
+        "accessed_on": "2026-12-24",
+        "source_url": "https://product.hstatic.net/1000092436/product/bontrager-town-double-pannier_a98e8adf34654febb0fcd1b53ad76db9.jpg"
+      }
+    ],
+    "sources": {
+      "identity": {
+        "url": "https://rideplus.vn/products/tui-baga-bontrager-town-double-pannier",
+        "accessed_on": "2026-12-24"
+      },
+      "sku": {
+        "url": "https://rideplus.vn/products/tui-baga-bontrager-town-double-pannier",
+        "accessed_on": "2026-12-24"
+      },
+      "colors": {
+        "url": "https://rideplus.vn/products/tui-baga-bontrager-town-double-pannier",
+        "accessed_on": "2026-12-24"
+      },
+      "specs": {
+        "url": "https://rideplus.vn/products/tui-baga-bontrager-town-double-pannier",
+        "accessed_on": "2026-12-24"
+      },
+      "mounting": {
+        "url": "https://rideplus.vn/products/tui-baga-bontrager-town-double-pannier",
+        "accessed_on": "2026-12-24"
+      },
+      "photos": {
+        "url": "https://rideplus.vn/products/tui-baga-bontrager-town-double-pannier",
+        "accessed_on": "2026-12-24"
+      }
+    },
+    "missing": [
+      "model_year",
+      "sizes",
+      "weight",
+      "geometry",
+      "official_logo"
+    ]
+  },
+  {
     "model_year": 2027,
     "sku": [
       "S4L0BBB00C000000C0080120BBBB00UK",
@@ -2950,6 +3035,107 @@
   },
   {
     "model_year": null,
+    "sku": [
+      "8050949844526",
+      "8050949844496",
+      "8050949838181",
+      "8050949844489",
+      "8050949844502",
+      "8050949844519",
+      "8050949869239",
+      "8050949869208",
+      "8050949861059",
+      "8050949869192",
+      "8050949869215",
+      "8050949869222"
+    ],
+    "colors": [
+      "Black",
+      "Belgian Blue"
+    ],
+    "sizes": [
+      "S",
+      "M",
+      "L",
+      "XL",
+      "XXL",
+      "3XL"
+    ],
+    "weight": null,
+    "specs": {
+      "material": "80% polyamide, 20% elastane",
+      "pad": "KISS Air2"
+    },
+    "geometry": null,
+    "mounting": null,
+    "price": {
+      "vnd": 2990000,
+      "original_amount": 2990000,
+      "original_currency": "VND",
+      "converted": false,
+      "rate_vnd_per_unit": null,
+      "rate_date": null,
+      "rate_source": null,
+      "rate_type": null,
+      "source": {
+        "url": "https://rideplus.vn/products/entrata-2-bibshort",
+        "accessed_on": "2026-12-24"
+      }
+    },
+    "official_logo": null,
+    "id": "castelli-entrata-2-bibshort",
+    "brand": "Castelli",
+    "name": "Entrata 2 Bibshort",
+    "department": "wear",
+    "category": "bib-shorts",
+    "description": {
+      "en": "Bib shorts in Pro Dry Matte Lycra with a KISS Air2 pad and mesh straps.",
+      "vi": "Quần yếm đạp xe vải Pro Dry Matte Lycra, đệm KISS Air2, dây yếm lưới."
+    },
+    "photos": [
+      {
+        "url": "/photos/castelli-entrata-2-bibshort/9cad1b7eface000c.webp",
+        "angle": null,
+        "accessed_on": "2026-12-24",
+        "source_url": "https://cdn.hstatic.net/products/1000092436/01_4523003_010_c34ba3826d774d3bb8c501b2dc8d2628.jpg"
+      }
+    ],
+    "sources": {
+      "identity": {
+        "url": "https://rideplus.vn/products/entrata-2-bibshort",
+        "accessed_on": "2026-12-24"
+      },
+      "sku": {
+        "url": "https://rideplus.vn/products/entrata-2-bibshort",
+        "accessed_on": "2026-12-24"
+      },
+      "colors": {
+        "url": "https://rideplus.vn/products/entrata-2-bibshort",
+        "accessed_on": "2026-12-24"
+      },
+      "sizes": {
+        "url": "https://rideplus.vn/products/entrata-2-bibshort",
+        "accessed_on": "2026-12-24"
+      },
+      "specs": {
+        "url": "https://rideplus.vn/products/entrata-2-bibshort",
+        "accessed_on": "2026-12-24"
+      },
+      "photos": {
+        "url": "https://rideplus.vn/products/entrata-2-bibshort",
+        "accessed_on": "2026-12-24"
+      }
+    },
+    "missing": [
+      "model_year",
+      "weight",
+      "geometry",
+      "mounting",
+      "official_logo"
+    ]
+  },
+  {
+    "model_year": null,
     "sku": null,
     "colors": [
       "Bronze",
@@ -3402,6 +3588,134 @@
       "specs",
       "geometry",
       "mounting"
+    ]
+  },
+  {
+    "model_year": null,
+    "sku": [
+      "TPR5PSPU22010360",
+      "TPR5PSPU22010370",
+      "TPR5PSPU22010380",
+      "TPR5PSPU22010390",
+      "TPR5PSPU22010400",
+      "TPR5PSPU22010410",
+      "TPR5PSPU22010420",
+      "TPR5PSPU22010430",
+      "TPR5PSPU22010440",
+      "TPR5PSPU22010450",
+      "TPR5PSPU2341036",
+      "TPR5PSPU2101040",
+      "TPR5PSPU2101041",
+      "TPR5PSPU2101042",
+      "TPR5PSPU2101043",
+      "TPR5PSPU21010405",
+      "TPR5PSPU21010415",
+      "TPR5PSPU21010425",
+      "TPR5PSPU21010435",
+      "TPR5PSPU2101044",
+      "TPR5PSPU2421040",
+      "TPR5PSPU2421042",
+      "TPR5PSPU2421043",
+      "TPR5PSPU24210415",
+      "TPR5PSPU24210425",
+      "TPR5PSPU2421044"
+    ],
+    "colors": [
+      "White",
+      "Pink",
+      "Black",
+      "Blue"
+    ],
+    "sizes": [
+      "36",
+      "37",
+      "38",
+      "39",
+      "40",
+      "40.5",
+      "41",
+      "41.5",
+      "42",
+      "42.5",
+      "43",
+      "43.5",
+      "44",
+      "45"
+    ],
+    "weight": null,
+    "specs": {
+      "material": "PU upper",
+      "sole": "Nylon composite",
+      "sole_stiffness": "6/10",
+      "cleats": "3-bolt road",
+      "closure": "Powerstrap"
+    },
+    "geometry": null,
+    "mounting": null,
+    "price": {
+      "vnd": 2999000,
+      "original_amount": 2999000,
+      "original_currency": "VND",
+      "converted": false,
+      "rate_vnd_per_unit": null,
+      "rate_date": null,
+      "rate_source": null,
+      "rate_type": null,
+      "source": {
+        "url": "https://rideplus.vn/products/giay-ca-xe-dap-dua-fizik-tempo-powerstrap-r5",
+        "accessed_on": "2026-12-24"
+      }
+    },
+    "official_logo": null,
+    "id": "fizik-tempo-powerstrap-r5",
+    "brand": "Fizik",
+    "name": "Tempo Powerstrap R5",
+    "department": "wear",
+    "category": "shoes",
+    "description": {
+      "en": "Road cycling shoes with a wrap-around Powerstrap closure, a nylon composite sole and 3-bolt cleats.",
+      "vi": "Giày đạp xe đường trường khóa dán Powerstrap quấn bàn chân, đế nylon composite, cleat 3 chấu."
+    },
+    "photos": [
+      {
+        "url": "/photos/fizik-tempo-powerstrap-r5/d8c3736f379314e7.webp",
+        "angle": null,
+        "accessed_on": "2026-12-24",
+        "source_url": "https://cdn.hstatic.net/products/1000092436/tpr5pspu22010_a7b1b0db-5e59-45c6-b567-956784472520_ae128b3c6bd14060902a054b306d7dc1.jpeg"
+      }
+    ],
+    "sources": {
+      "identity": {
+        "url": "https://rideplus.vn/products/giay-ca-xe-dap-dua-fizik-tempo-powerstrap-r5",
+        "accessed_on": "2026-12-24"
+      },
+      "sku": {
+        "url": "https://rideplus.vn/products/giay-ca-xe-dap-dua-fizik-tempo-powerstrap-r5",
+        "accessed_on": "2026-12-24"
+      },
+      "colors": {
+        "url": "https://rideplus.vn/products/giay-ca-xe-dap-dua-fizik-tempo-powerstrap-r5",
+        "accessed_on": "2026-12-24"
+      },
+      "sizes": {
+        "url": "https://rideplus.vn/products/giay-ca-xe-dap-dua-fizik-tempo-powerstrap-r5",
+        "accessed_on": "2026-12-24"
+      },
+      "specs": {
+        "url": "https://rideplus.vn/products/giay-ca-xe-dap-dua-fizik-tempo-powerstrap-r5",
+        "accessed_on": "2026-12-24"
+      },
+      "photos": {
+        "url": "https://rideplus.vn/products/giay-ca-xe-dap-dua-fizik-tempo-powerstrap-r5",
+        "accessed_on": "2026-12-24"
+      }
+    },
+    "missing": [
+      "model_year",
+      "weight",
+      "geometry",
+      "mounting",
+      "official_logo"
     ]
   },
   {
@@ -5896,6 +6210,586 @@
     ]
   },
   {
+    "model_year": null,
+    "sku": [
+      "29002BLK"
+    ],
+    "colors": [
+      "Black"
+    ],
+    "sizes": null,
+    "weight": null,
+    "specs": {
+      "material": "Alloy"
+    },
+    "geometry": null,
+    "mounting": {
+      "position": "chainstay clamp",
+      "wheel_diameter_mm": "608–712"
+    },
+    "price": {
+      "vnd": 299000,
+      "original_amount": 299000,
+      "original_currency": "VND",
+      "converted": false,
+      "rate_vnd_per_unit": null,
+      "rate_date": null,
+      "rate_source": null,
+      "rate_type": null,
+      "source": {
+        "url": "https://rideplus.vn/products/alloy-rear-kickstand-for-24-29",
+        "accessed_on": "2026-12-24"
+      }
+    },
+    "official_logo": null,
+    "id": "jett-alloy-rear-kickstand",
+    "brand": "Jett",
+    "name": "Alloy Rear Kickstand 24\"–29\"",
+    "department": "accessories",
+    "category": "kickstand",
+    "description": {
+      "en": "An alloy kickstand that clamps to the chainstay, for wheels from 608 to 712 mm.",
+      "vi": "Chân chống hợp kim kẹp vào ống sên, cho bánh xe từ 608 đến 712 mm."
+    },
+    "photos": [
+      {
+        "url": "/photos/jett-alloy-rear-kickstand/7ad5022b872f6e8a.webp",
+        "angle": null,
+        "accessed_on": "2026-12-24",
+        "source_url": "https://cdn.hstatic.net/products/1000092436/prd08497_0ff7e503bf38434caa76f85a49baa50d.jpg"
+      }
+    ],
+    "sources": {
+      "identity": {
+        "url": "https://rideplus.vn/products/alloy-rear-kickstand-for-24-29",
+        "accessed_on": "2026-12-24"
+      },
+      "sku": {
+        "url": "https://rideplus.vn/products/alloy-rear-kickstand-for-24-29",
+        "accessed_on": "2026-12-24"
+      },
+      "colors": {
+        "url": "https://rideplus.vn/products/alloy-rear-kickstand-for-24-29",
+        "accessed_on": "2026-12-24"
+      },
+      "specs": {
+        "url": "https://rideplus.vn/products/alloy-rear-kickstand-for-24-29",
+        "accessed_on": "2026-12-24"
+      },
+      "mounting": {
+        "url": "https://rideplus.vn/products/alloy-rear-kickstand-for-24-29",
+        "accessed_on": "2026-12-24"
+      },
+      "photos": {
+        "url": "https://rideplus.vn/products/alloy-rear-kickstand-for-24-29",
+        "accessed_on": "2026-12-24"
+      }
+    },
+    "missing": [
+      "model_year",
+      "sizes",
+      "weight",
+      "geometry",
+      "official_logo"
+    ]
+  },
+  {
+    "model_year": null,
+    "sku": [
+      "32010",
+      "32011"
+    ],
+    "colors": [
+      "Black",
+      "Silver"
+    ],
+    "sizes": null,
+    "weight": {
+      "g": 680
+    },
+    "specs": {
+      "material": "Aluminium alloy",
+      "tube_diameter_mm": 10.2
+    },
+    "geometry": null,
+    "mounting": {
+      "wheel_size": "24\"–29\"",
+      "position": "rear"
+    },
+    "price": {
+      "vnd": 499000,
+      "original_amount": 499000,
+      "original_currency": "VND",
+      "converted": false,
+      "rate_vnd_per_unit": null,
+      "rate_date": null,
+      "rate_source": null,
+      "rate_type": null,
+      "source": {
+        "url": "https://rideplus.vn/products/jett-alloy-rear-carrier",
+        "accessed_on": "2026-12-24"
+      }
+    },
+    "official_logo": null,
+    "id": "jett-alloy-rear-rack",
+    "brand": "Jett",
+    "name": "Alloy Rear Rack",
+    "department": "accessories",
+    "category": "rear-rack",
+    "description": {
+      "en": "An aluminium rear rack with adjustable legs for 24\" to 29\" wheels.",
+      "vi": "Baga sau hợp kim nhôm, chân chỉnh được, cho bánh 24\" đến 29\"."
+    },
+    "photos": [
+      {
+        "url": "/photos/jett-alloy-rear-rack/dd2ba90a7af633e4.webp",
+        "angle": null,
+        "accessed_on": "2026-12-24",
+        "source_url": "https://cdn.hstatic.net/products/1000092436/jett-alloy-rear-carrier-black-2_8a557e66c7a643bb8c2b0e6e644cf587.jpg"
+      },
+      {
+        "url": "/photos/jett-alloy-rear-rack/5632cdc0926ce2f4.webp",
+        "angle": null,
+        "accessed_on": "2026-12-24",
+        "source_url": "https://cdn.hstatic.net/products/1000092436/jett-alloy-rear-carrier-grey-2_3a88951eb8354b8cb57fc8ac6ebd5300.jpg"
+      }
+    ],
+    "sources": {
+      "identity": {
+        "url": "https://rideplus.vn/products/jett-alloy-rear-carrier",
+        "accessed_on": "2026-12-24"
+      },
+      "sku": {
+        "url": "https://rideplus.vn/products/jett-alloy-rear-carrier",
+        "accessed_on": "2026-12-24"
+      },
+      "colors": {
+        "url": "https://rideplus.vn/products/jett-alloy-rear-carrier",
+        "accessed_on": "2026-12-24"
+      },
+      "weight": {
+        "url": "https://rideplus.vn/products/jett-alloy-rear-carrier",
+        "accessed_on": "2026-12-24"
+      },
+      "specs": {
+        "url": "https://rideplus.vn/products/jett-alloy-rear-carrier",
+        "accessed_on": "2026-12-24"
+      },
+      "mounting": {
+        "url": "https://rideplus.vn/products/jett-alloy-rear-carrier",
+        "accessed_on": "2026-12-24"
+      },
+      "photos": {
+        "url": "https://rideplus.vn/products/jett-alloy-rear-carrier",
+        "accessed_on": "2026-12-24"
+      }
+    },
+    "missing": [
+      "model_year",
+      "sizes",
+      "geometry",
+      "official_logo"
+    ]
+  },
+  {
+    "model_year": null,
+    "sku": [
+      "23021PC"
+    ],
+    "colors": null,
+    "sizes": null,
+    "weight": null,
+    "specs": {
+      "material": "Stainless steel"
+    },
+    "geometry": null,
+    "mounting": null,
+    "price": {
+      "vnd": 29000,
+      "original_amount": 29000,
+      "original_currency": "VND",
+      "converted": false,
+      "rate_vnd_per_unit": null,
+      "rate_date": null,
+      "rate_source": null,
+      "rate_type": null,
+      "source": {
+        "url": "https://rideplus.vn/products/day-cap-vo-cap-soi-le",
+        "accessed_on": "2026-12-24"
+      }
+    },
+    "official_logo": null,
+    "id": "jett-gear-cable",
+    "brand": "Jett",
+    "name": "Gear Inner Cable",
+    "department": "parts",
+    "category": "cable",
+    "description": {
+      "en": "A stainless steel inner gear cable for multi-speed derailleurs.",
+      "vi": "Dây cáp đề thép không gỉ cho bộ đề nhiều tầng."
+    },
+    "photos": [
+      {
+        "url": "/photos/jett-gear-cable/c97a6765c1dee1f0.webp",
+        "angle": null,
+        "accessed_on": "2026-12-24",
+        "source_url": "https://product.hstatic.net/1000092436/product/5958bf85456016dafdd8f7509fad076d_102eb562551b42e59c435957e6b2875e.jpg"
+      }
+    ],
+    "sources": {
+      "identity": {
+        "url": "https://rideplus.vn/products/day-cap-vo-cap-soi-le",
+        "accessed_on": "2026-12-24"
+      },
+      "sku": {
+        "url": "https://rideplus.vn/products/day-cap-vo-cap-soi-le",
+        "accessed_on": "2026-12-24"
+      },
+      "specs": {
+        "url": "https://rideplus.vn/products/day-cap-vo-cap-soi-le",
+        "accessed_on": "2026-12-24"
+      },
+      "photos": {
+        "url": "https://rideplus.vn/products/day-cap-vo-cap-soi-le",
+        "accessed_on": "2026-12-24"
+      }
+    },
+    "missing": [
+      "model_year",
+      "colors",
+      "sizes",
+      "weight",
+      "geometry",
+      "mounting",
+      "official_logo"
+    ]
+  },
+  {
+    "model_year": null,
+    "sku": [
+      "51002"
+    ],
+    "colors": [
+      "Black"
+    ],
+    "sizes": null,
+    "weight": null,
+    "specs": {
+      "material": "Aluminium",
+      "phone_width_mm": "55–95"
+    },
+    "geometry": null,
+    "mounting": {
+      "position": "handlebar",
+      "handlebar_diameter_mm": "22.2–31.8"
+    },
+    "price": {
+      "vnd": 299000,
+      "original_amount": 299000,
+      "original_currency": "VND",
+      "converted": false,
+      "rate_vnd_per_unit": null,
+      "rate_date": null,
+      "rate_source": null,
+      "rate_type": null,
+      "source": {
+        "url": "https://rideplus.vn/products/gia-do-dien-thoai-xe-dap-jett",
+        "accessed_on": "2026-12-24"
+      }
+    },
+    "official_logo": null,
+    "id": "jett-handlebar-phone-holder",
+    "brand": "Jett",
+    "name": "Handlebar Phone Holder",
+    "department": "accessories",
+    "category": "phone-mount",
+    "description": {
+      "en": "An aluminium phone holder for phones 55 to 95 mm wide, on handlebars of 22.2 to 31.8 mm.",
+      "vi": "Giá đỡ điện thoại bằng nhôm cho điện thoại rộng 55 đến 95 mm, gắn tay lái 22,2 đến 31,8 mm."
+    },
+    "photos": [
+      {
+        "url": "/photos/jett-handlebar-phone-holder/01165857ddccdcd9.webp",
+        "angle": null,
+        "accessed_on": "2026-12-24",
+        "source_url": "https://product.hstatic.net/1000092436/product/holder1_4c67acdb4ffc4a0083af9d890107485c.jpg"
+      }
+    ],
+    "sources": {
+      "identity": {
+        "url": "https://rideplus.vn/products/gia-do-dien-thoai-xe-dap-jett",
+        "accessed_on": "2026-12-24"
+      },
+      "sku": {
+        "url": "https://rideplus.vn/products/gia-do-dien-thoai-xe-dap-jett",
+        "accessed_on": "2026-12-24"
+      },
+      "colors": {
+        "url": "https://rideplus.vn/products/gia-do-dien-thoai-xe-dap-jett",
+        "accessed_on": "2026-12-24"
+      },
+      "specs": {
+        "url": "https://rideplus.vn/products/gia-do-dien-thoai-xe-dap-jett",
+        "accessed_on": "2026-12-24"
+      },
+      "mounting": {
+        "url": "https://rideplus.vn/products/gia-do-dien-thoai-xe-dap-jett",
+        "accessed_on": "2026-12-24"
+      },
+      "photos": {
+        "url": "https://rideplus.vn/products/gia-do-dien-thoai-xe-dap-jett",
+        "accessed_on": "2026-12-24"
+      }
+    },
+    "missing": [
+      "model_year",
+      "sizes",
+      "weight",
+      "geometry",
+      "official_logo"
+    ]
+  },
+  {
+    "model_year": null,
+    "sku": [
+      "29011"
+    ],
+    "colors": [
+      "Black"
+    ],
+    "sizes": null,
+    "weight": null,
+    "specs": {
+      "material": "Alloy"
+    },
+    "geometry": null,
+    "mounting": {
+      "position": "40 mm 2-bolt mount"
+    },
+    "price": {
+      "vnd": 299000,
+      "original_amount": 299000,
+      "original_currency": "VND",
+      "converted": false,
+      "rate_vnd_per_unit": null,
+      "rate_date": null,
+      "rate_source": null,
+      "rate_type": null,
+      "source": {
+        "url": "https://rideplus.vn/products/chan-chong-jett-rear-40mm-2-bolt-direct-mount",
+        "accessed_on": "2026-12-24"
+      }
+    },
+    "official_logo": null,
+    "id": "jett-rear-40mm-2-bolt-kickstand",
+    "brand": "Jett",
+    "name": "Rear 40 mm 2-Bolt Direct Mount Kickstand",
+    "department": "accessories",
+    "category": "kickstand",
+    "description": {
+      "en": "An alloy kickstand with adjustable length that bolts to a 40 mm two-bolt mount.",
+      "vi": "Chân chống hợp kim chỉnh được chiều dài, bắt vào ngàm hai bu lông 40 mm."
+    },
+    "photos": [
+      {
+        "url": "/photos/jett-rear-40mm-2-bolt-kickstand/2ea99f008c9eb723.webp",
+        "angle": null,
+        "accessed_on": "2026-12-24",
+        "source_url": "https://cdn.hstatic.net/products/1000092436/prd04457_bfc7c4dd75f244d18251a201ca9e8d8e.jpg"
+      }
+    ],
+    "sources": {
+      "identity": {
+        "url": "https://rideplus.vn/products/chan-chong-jett-rear-40mm-2-bolt-direct-mount",
+        "accessed_on": "2026-12-24"
+      },
+      "sku": {
+        "url": "https://rideplus.vn/products/chan-chong-jett-rear-40mm-2-bolt-direct-mount",
+        "accessed_on": "2026-12-24"
+      },
+      "colors": {
+        "url": "https://rideplus.vn/products/chan-chong-jett-rear-40mm-2-bolt-direct-mount",
+        "accessed_on": "2026-12-24"
+      },
+      "specs": {
+        "url": "https://rideplus.vn/products/chan-chong-jett-rear-40mm-2-bolt-direct-mount",
+        "accessed_on": "2026-12-24"
+      },
+      "mounting": {
+        "url": "https://rideplus.vn/products/chan-chong-jett-rear-40mm-2-bolt-direct-mount",
+        "accessed_on": "2026-12-24"
+      },
+      "photos": {
+        "url": "https://rideplus.vn/products/chan-chong-jett-rear-40mm-2-bolt-direct-mount",
+        "accessed_on": "2026-12-24"
+      }
+    },
+    "missing": [
+      "model_year",
+      "sizes",
+      "weight",
+      "geometry",
+      "official_logo"
+    ]
+  },
+  {
+    "model_year": null,
+    "sku": [
+      "23007SLVPC"
+    ],
+    "colors": null,
+    "sizes": null,
+    "weight": null,
+    "specs": {
+      "material": "Stainless steel"
+    },
+    "geometry": null,
+    "mounting": {
+      "brake": "road"
+    },
+    "price": {
+      "vnd": 29000,
+      "original_amount": 29000,
+      "original_currency": "VND",
+      "converted": false,
+      "rate_vnd_per_unit": null,
+      "rate_date": null,
+      "rate_source": null,
+      "rate_type": null,
+      "source": {
+        "url": "https://rideplus.vn/products/day-cap-vo-cap-soi-le",
+        "accessed_on": "2026-12-24"
+      }
+    },
+    "official_logo": null,
+    "id": "jett-road-brake-cable",
+    "brand": "Jett",
+    "name": "Road Brake Inner Cable",
+    "department": "parts",
+    "category": "cable",
+    "description": {
+      "en": "A stainless steel inner brake cable with a road brake head.",
+      "vi": "Dây cáp phanh thép không gỉ, đầu cáp cho phanh xe đường trường."
+    },
+    "photos": [
+      {
+        "url": "/photos/jett-road-brake-cable/b1ca1240a9c2c0cc.webp",
+        "angle": null,
+        "accessed_on": "2026-12-24",
+        "source_url": "https://product.hstatic.net/1000092436/product/day-phanh-xe-dap-lam-bang-gi-1-1_79840d42ac4849efb74c1291fcc27860.jpg"
+      }
+    ],
+    "sources": {
+      "identity": {
+        "url": "https://rideplus.vn/products/day-cap-vo-cap-soi-le",
+        "accessed_on": "2026-12-24"
+      },
+      "sku": {
+        "url": "https://rideplus.vn/products/day-cap-vo-cap-soi-le",
+        "accessed_on": "2026-12-24"
+      },
+      "specs": {
+        "url": "https://rideplus.vn/products/day-cap-vo-cap-soi-le",
+        "accessed_on": "2026-12-24"
+      },
+      "mounting": {
+        "url": "https://rideplus.vn/products/day-cap-vo-cap-soi-le",
+        "accessed_on": "2026-12-24"
+      },
+      "photos": {
+        "url": "https://rideplus.vn/products/day-cap-vo-cap-soi-le",
+        "accessed_on": "2026-12-24"
+      }
+    },
+    "missing": [
+      "model_year",
+      "colors",
+      "sizes",
+      "weight",
+      "geometry",
+      "official_logo"
+    ]
+  },
+  {
+    "model_year": null,
+    "sku": [
+      "22080BLK"
+    ],
+    "colors": null,
+    "sizes": null,
+    "weight": null,
+    "specs": {
+      "length_mm": 72,
+      "compound": "Triple compound"
+    },
+    "geometry": null,
+    "mounting": {
+      "brake": "rim"
+    },
+    "price": {
+      "vnd": 75000,
+      "original_amount": 75000,
+      "original_currency": "VND",
+      "converted": false,
+      "rate_vnd_per_unit": null,
+      "rate_date": null,
+      "rate_source": null,
+      "rate_type": null,
+      "source": {
+        "url": "https://rideplus.vn/products/gom-thang-jett-tripple-compound-72mm",
+        "accessed_on": "2026-12-24"
+      }
+    },
+    "official_logo": null,
+    "id": "jett-triple-compound-72mm-brake-pads",
+    "brand": "Jett",
+    "name": "Triple Compound 72 mm Rim Brake Pads",
+    "department": "parts",
+    "category": "brake-pads",
+    "description": {
+      "en": "72 mm rim brake pads in three compounds, shaped to shed water and mud.",
+      "vi": "Gôm phanh vành dài 72 mm, ba lớp hợp chất, bề mặt hạn chế đọng nước và bùn."
+    },
+    "photos": [
+      {
+        "url": "/photos/jett-triple-compound-72mm-brake-pads/5cb2850196eb1799.webp",
+        "angle": null,
+        "accessed_on": "2026-12-24",
+        "source_url": "https://product.hstatic.net/1000092436/product/22-080-blk.jpg"
+      }
+    ],
+    "sources": {
+      "identity": {
+        "url": "https://rideplus.vn/products/gom-thang-jett-tripple-compound-72mm",
+        "accessed_on": "2026-12-24"
+      },
+      "sku": {
+        "url": "https://rideplus.vn/products/gom-thang-jett-tripple-compound-72mm",
+        "accessed_on": "2026-12-24"
+      },
+      "specs": {
+        "url": "https://rideplus.vn/products/gom-thang-jett-tripple-compound-72mm",
+        "accessed_on": "2026-12-24"
+      },
+      "mounting": {
+        "url": "https://rideplus.vn/products/gom-thang-jett-tripple-compound-72mm",
+        "accessed_on": "2026-12-24"
+      },
+      "photos": {
+        "url": "https://rideplus.vn/products/gom-thang-jett-tripple-compound-72mm",
+        "accessed_on": "2026-12-24"
+      }
+    },
+    "missing": [
+      "model_year",
+      "colors",
+      "sizes",
+      "weight",
+      "geometry",
+      "official_logo"
+    ]
+  },
+  {
     "model_year": 2026,
     "sku": [
       "1032016193",
@@ -6527,6 +7421,345 @@
   },
   {
     "model_year": null,
+    "sku": [
+      "295CT"
+    ],
+    "colors": null,
+    "sizes": null,
+    "weight": null,
+    "specs": {
+      "capacity_ml": 500
+    },
+    "geometry": null,
+    "mounting": null,
+    "price": {
+      "vnd": 599000,
+      "original_amount": 599000,
+      "original_currency": "VND",
+      "converted": false,
+      "rate_vnd_per_unit": null,
+      "rate_date": null,
+      "rate_source": null,
+      "rate_type": null,
+      "source": {
+        "url": "https://rideplus.vn/products/muc-off-bio-drivetrain-cleaner",
+        "accessed_on": "2026-12-24"
+      }
+    },
+    "official_logo": null,
+    "id": "muc-off-bio-drivetrain-cleaner-500ml",
+    "brand": "Muc-Off",
+    "name": "Bio Drivetrain Cleaner 500 ml",
+    "department": "tools",
+    "category": "cleaner",
+    "description": {
+      "en": "A biodegradable spray that cleans grease from the chain, chainrings and derailleurs, in a 500 ml bottle.",
+      "vi": "Dung dịch xịt phân hủy sinh học làm sạch dầu mỡ trên xích, đĩa và bộ đề, chai 500 ml."
+    },
+    "photos": [
+      {
+        "url": "/photos/muc-off-bio-drivetrain-cleaner-500ml/3dd19d304e9c5bfc.webp",
+        "angle": null,
+        "accessed_on": "2026-12-24",
+        "source_url": "https://product.hstatic.net/1000092436/product/ner_2021_1700x1700_crop_center_f81cbcb0248649d89b97bae57908db61_master_2041ad177c504612a78cdf828011f2a1.jpeg"
+      }
+    ],
+    "sources": {
+      "identity": {
+        "url": "https://rideplus.vn/products/muc-off-bio-drivetrain-cleaner",
+        "accessed_on": "2026-12-24"
+      },
+      "sku": {
+        "url": "https://rideplus.vn/products/muc-off-bio-drivetrain-cleaner",
+        "accessed_on": "2026-12-24"
+      },
+      "specs": {
+        "url": "https://rideplus.vn/products/muc-off-bio-drivetrain-cleaner",
+        "accessed_on": "2026-12-24"
+      },
+      "photos": {
+        "url": "https://rideplus.vn/products/muc-off-bio-drivetrain-cleaner",
+        "accessed_on": "2026-12-24"
+      }
+    },
+    "missing": [
+      "model_year",
+      "colors",
+      "sizes",
+      "weight",
+      "geometry",
+      "mounting",
+      "official_logo"
+    ]
+  },
+  {
+    "model_year": null,
+    "sku": [
+      "8671M"
+    ],
+    "colors": null,
+    "sizes": null,
+    "weight": null,
+    "specs": {
+      "capacity_ml": 50
+    },
+    "geometry": null,
+    "mounting": null,
+    "price": {
+      "vnd": 219000,
+      "original_amount": 219000,
+      "original_currency": "VND",
+      "converted": false,
+      "rate_vnd_per_unit": null,
+      "rate_date": null,
+      "rate_source": null,
+      "rate_type": null,
+      "source": {
+        "url": "https://rideplus.vn/products/nhot-uot-xe-dap-muc-off",
+        "accessed_on": "2026-12-24"
+      }
+    },
+    "official_logo": null,
+    "id": "muc-off-wet-weather-lube-50ml",
+    "brand": "Muc-Off",
+    "name": "Wet Weather Lube 50 ml",
+    "department": "tools",
+    "category": "lube",
+    "description": {
+      "en": "A biodegradable chain lube for wet and muddy rides, in a 50 ml bottle.",
+      "vi": "Dầu tra xích phân hủy sinh học cho đường ướt và bùn lầy, chai 50 ml."
+    },
+    "photos": [
+      {
+        "url": "/photos/muc-off-wet-weather-lube-50ml/a8198dbb2b9c5d2f.webp",
+        "angle": null,
+        "accessed_on": "2026-12-24",
+        "source_url": "https://product.hstatic.net/1000092436/product/wetweatherlube50ml_2000x2000_9c8d99d6e91f41b698efe903d5498b0c.jpeg"
+      }
+    ],
+    "sources": {
+      "identity": {
+        "url": "https://rideplus.vn/products/nhot-uot-xe-dap-muc-off",
+        "accessed_on": "2026-12-24"
+      },
+      "sku": {
+        "url": "https://rideplus.vn/products/nhot-uot-xe-dap-muc-off",
+        "accessed_on": "2026-12-24"
+      },
+      "specs": {
+        "url": "https://rideplus.vn/products/nhot-uot-xe-dap-muc-off",
+        "accessed_on": "2026-12-24"
+      },
+      "photos": {
+        "url": "https://rideplus.vn/products/nhot-uot-xe-dap-muc-off",
+        "accessed_on": "2026-12-24"
+      }
+    },
+    "missing": [
+      "model_year",
+      "colors",
+      "sizes",
+      "weight",
+      "geometry",
+      "mounting",
+      "official_logo"
+    ]
+  },
+  {
+    "model_year": null,
+    "sku": [
+      "CJL01SSMBWXSM",
+      "CJL01SSMBWSML",
+      "CJL01SSBLKMED",
+      "CJL01SSBLKSML",
+      "BND01XXALDMED",
+      "BND01XXALDLRG",
+      "BND01XXALDXLG",
+      "BND01XXCILMED",
+      "BND01XXCILLRG",
+      "BND01XXCILXLG",
+      "BND01XXMUWMED",
+      "BND01XXMUWLRG"
+    ],
+    "colors": [
+      "Dark Blue",
+      "Black",
+      "Blue",
+      "Green",
+      "Purple"
+    ],
+    "sizes": [
+      "XS",
+      "S",
+      "M",
+      "L",
+      "XL"
+    ],
+    "weight": null,
+    "specs": {
+      "material": "56% recycled polyester, 44% polyester",
+      "upf": 30
+    },
+    "geometry": null,
+    "mounting": null,
+    "price": {
+      "vnd": 1750000,
+      "original_amount": 1750000,
+      "original_currency": "VND",
+      "converted": false,
+      "rate_vnd_per_unit": null,
+      "rate_date": null,
+      "rate_source": null,
+      "rate_type": null,
+      "source": {
+        "url": "https://rideplus.vn/products/ao-dap-xe-rapha-men-core-lightweight-jersey",
+        "accessed_on": "2026-12-24"
+      }
+    },
+    "official_logo": null,
+    "id": "rapha-mens-core-lightweight-jersey",
+    "brand": "Rapha",
+    "name": "Men's Core Lightweight Jersey",
+    "department": "wear",
+    "category": "jersey",
+    "description": {
+      "en": "A light short-sleeve jersey for hot, humid rides, with a mesh front and three rear pockets.",
+      "vi": "Áo đạp xe tay ngắn nhẹ cho trời nóng ẩm, mặt trước vải lưới, ba túi sau."
+    },
+    "photos": [
+      {
+        "url": "/photos/rapha-mens-core-lightweight-jersey/1d8ba8a6feffdf2b.webp",
+        "angle": null,
+        "accessed_on": "2026-12-24",
+        "source_url": "https://cdn.hstatic.net/products/1000092436/men_core_lightweight-blk_aaaa00a74c0c41509c596bb02392579a.jpg"
+      }
+    ],
+    "sources": {
+      "identity": {
+        "url": "https://rideplus.vn/products/ao-dap-xe-rapha-men-core-lightweight-jersey",
+        "accessed_on": "2026-12-24"
+      },
+      "sku": {
+        "url": "https://rideplus.vn/products/ao-dap-xe-rapha-men-core-lightweight-jersey",
+        "accessed_on": "2026-12-24"
+      },
+      "colors": {
+        "url": "https://rideplus.vn/products/ao-dap-xe-rapha-men-core-lightweight-jersey",
+        "accessed_on": "2026-12-24"
+      },
+      "sizes": {
+        "url": "https://rideplus.vn/products/ao-dap-xe-rapha-men-core-lightweight-jersey",
+        "accessed_on": "2026-12-24"
+      },
+      "specs": {
+        "url": "https://rideplus.vn/products/ao-dap-xe-rapha-men-core-lightweight-jersey",
+        "accessed_on": "2026-12-24"
+      },
+      "photos": {
+        "url": "https://rideplus.vn/products/ao-dap-xe-rapha-men-core-lightweight-jersey",
+        "accessed_on": "2026-12-24"
+      }
+    },
+    "missing": [
+      "model_year",
+      "weight",
+      "geometry",
+      "mounting",
+      "official_logo"
+    ]
+  },
+  {
+    "model_year": null,
+    "sku": [
+      "WAB02XXBLWXSM",
+      "WAB02XXBLWSML",
+      "WAB02XXBLWMED",
+      "WAB02XXDNWSML",
+      "WAB02XXDNWMED"
+    ],
+    "colors": [
+      "Black",
+      "Blue"
+    ],
+    "sizes": [
+      "XS",
+      "S",
+      "M"
+    ],
+    "weight": null,
+    "specs": {
+      "material": "80% nylon, 20% elastane"
+    },
+    "geometry": null,
+    "mounting": null,
+    "price": {
+      "vnd": 2960000,
+      "original_amount": 2960000,
+      "original_currency": "VND",
+      "converted": false,
+      "rate_vnd_per_unit": null,
+      "rate_date": null,
+      "rate_source": null,
+      "rate_type": null,
+      "source": {
+        "url": "https://rideplus.vn/products/quan-yem-dap-xe-rapha-women-core-bib-shorts",
+        "accessed_on": "2026-12-24"
+      }
+    },
+    "official_logo": null,
+    "id": "rapha-womens-core-bib-shorts",
+    "brand": "Rapha",
+    "name": "Women's Core Bib Shorts",
+    "department": "wear",
+    "category": "bib-shorts",
+    "description": {
+      "en": "Women's bib shorts with a chamois pad, laser-cut leg grippers and cut-out straps.",
+      "vi": "Quần yếm đạp xe nữ có đệm, bo chân cắt laser và dây yếm thoáng khí."
+    },
+    "photos": [
+      {
+        "url": "/photos/rapha-womens-core-bib-shorts/a14878d02eb3500e.webp",
+        "angle": null,
+        "accessed_on": "2026-12-24",
+        "source_url": "https://cdn.hstatic.net/products/1000092436/wab02xx_blw_womens-core-bib-shorts_h124_mannequin_22_a6f6d980ca134504a184642f9df2da58.jpeg"
+      }
+    ],
+    "sources": {
+      "identity": {
+        "url": "https://rideplus.vn/products/quan-yem-dap-xe-rapha-women-core-bib-shorts",
+        "accessed_on": "2026-12-24"
+      },
+      "sku": {
+        "url": "https://rideplus.vn/products/quan-yem-dap-xe-rapha-women-core-bib-shorts",
+        "accessed_on": "2026-12-24"
+      },
+      "colors": {
+        "url": "https://rideplus.vn/products/quan-yem-dap-xe-rapha-women-core-bib-shorts",
+        "accessed_on": "2026-12-24"
+      },
+      "sizes": {
+        "url": "https://rideplus.vn/products/quan-yem-dap-xe-rapha-women-core-bib-shorts",
+        "accessed_on": "2026-12-24"
+      },
+      "specs": {
+        "url": "https://rideplus.vn/products/quan-yem-dap-xe-rapha-women-core-bib-shorts",
+        "accessed_on": "2026-12-24"
+      },
+      "photos": {
+        "url": "https://rideplus.vn/products/quan-yem-dap-xe-rapha-women-core-bib-shorts",
+        "accessed_on": "2026-12-24"
+      }
+    },
+    "missing": [
+      "model_year",
+      "weight",
+      "geometry",
+      "mounting",
+      "official_logo"
+    ]
+  },
+  {
+    "model_year": null,
     "sku": null,
     "colors": [
       "Black"
@@ -6708,6 +7941,94 @@
       "weight",
       "geometry",
       "mounting",
+      "official_logo"
+    ]
+  },
+  {
+    "model_year": null,
+    "sku": [
+      "10465863"
+    ],
+    "colors": null,
+    "sizes": null,
+    "weight": {
+      "g": 275
+    },
+    "specs": {
+      "material": "Butyl",
+      "valve": "SV (Presta)",
+      "valve_length_mm": 40
+    },
+    "geometry": null,
+    "mounting": {
+      "etrto": [
+        "65-584 to 75-584",
+        "54-622 to 75-622"
+      ]
+    },
+    "price": {
+      "vnd": 175000,
+      "original_amount": 175000,
+      "original_currency": "VND",
+      "converted": false,
+      "rate_vnd_per_unit": null,
+      "rate_date": null,
+      "rate_source": null,
+      "rate_type": null,
+      "source": {
+        "url": "https://rideplus.vn/products/ruot-xe-dap-schwalbe-tube-19l-27-5-28-29",
+        "accessed_on": "2026-12-24"
+      }
+    },
+    "official_logo": null,
+    "id": "schwalbe-tube-19l",
+    "brand": "Schwalbe",
+    "name": "Tube SV19L 27.5\"/28\"/29\"",
+    "department": "parts",
+    "category": "inner-tube",
+    "description": {
+      "en": "A butyl inner tube for 27.5\", 28\" and 29\" wheels with a 40 mm Presta valve.",
+      "vi": "Ruột xe cao su butyl cho bánh 27.5\", 28\" và 29\", van Presta (SV) dài 40 mm."
+    },
+    "photos": [
+      {
+        "url": "/photos/schwalbe-tube-19l/a07b389e7d47af5d.webp",
+        "angle": null,
+        "accessed_on": "2026-12-24",
+        "source_url": "https://cdn.hstatic.net/products/1000092436/schwalbe_tube_sv19l_40mm_packed_new_10465863-a5ad_f8q_583x750_11zon_a74199289a19441d97a23c76f9f6520c.png"
+      }
+    ],
+    "sources": {
+      "identity": {
+        "url": "https://rideplus.vn/products/ruot-xe-dap-schwalbe-tube-19l-27-5-28-29",
+        "accessed_on": "2026-12-24"
+      },
+      "sku": {
+        "url": "https://rideplus.vn/products/ruot-xe-dap-schwalbe-tube-19l-27-5-28-29",
+        "accessed_on": "2026-12-24"
+      },
+      "weight": {
+        "url": "https://rideplus.vn/products/ruot-xe-dap-schwalbe-tube-19l-27-5-28-29",
+        "accessed_on": "2026-12-24"
+      },
+      "specs": {
+        "url": "https://rideplus.vn/products/ruot-xe-dap-schwalbe-tube-19l-27-5-28-29",
+        "accessed_on": "2026-12-24"
+      },
+      "mounting": {
+        "url": "https://rideplus.vn/products/ruot-xe-dap-schwalbe-tube-19l-27-5-28-29",
+        "accessed_on": "2026-12-24"
+      },
+      "photos": {
+        "url": "https://rideplus.vn/products/ruot-xe-dap-schwalbe-tube-19l-27-5-28-29",
+        "accessed_on": "2026-12-24"
+      }
+    },
+    "missing": [
+      "model_year",
+      "colors",
+      "sizes",
+      "geometry",
       "official_logo"
     ]
   },
@@ -8103,6 +9424,85 @@
   },
   {
     "model_year": null,
+    "sku": [
+      "005318010003"
+    ],
+    "colors": null,
+    "sizes": null,
+    "weight": null,
+    "specs": {
+      "compound": "Organic",
+      "backing_plate": "Aluminium"
+    },
+    "geometry": null,
+    "mounting": {
+      "caliper": "SRAM monoblock: RED, Force, S-900 Aero, Level TLM, Level Ultimate"
+    },
+    "price": {
+      "vnd": 850000,
+      "original_amount": 850000,
+      "original_currency": "VND",
+      "converted": false,
+      "rate_vnd_per_unit": null,
+      "rate_date": null,
+      "rate_source": null,
+      "rate_type": null,
+      "source": {
+        "url": "https://rideplus.vn/products/pad-thang-dia",
+        "accessed_on": "2026-12-24"
+      }
+    },
+    "official_logo": null,
+    "id": "sram-hrd-disc-brake-pads",
+    "brand": "SRAM",
+    "name": "Organic/Aluminium Disc Brake Pads (Monoblock)",
+    "department": "parts",
+    "category": "brake-pads",
+    "description": {
+      "en": "Quiet, light organic disc brake pads on an aluminium backing plate, for SRAM monoblock road calipers.",
+      "vi": "Má phanh đĩa hữu cơ, đế nhôm, êm và nhẹ, cho heo phanh monoblock của SRAM."
+    },
+    "photos": [
+      {
+        "url": "/photos/sram-hrd-disc-brake-pads/cecf8039d22d5fd5.webp",
+        "angle": null,
+        "accessed_on": "2026-12-24",
+        "source_url": "https://product.hstatic.net/1000092436/product/orgalds-00.5318.010.003_07f2b622a2e04c34aa294df47bd69238.jpg"
+      }
+    ],
+    "sources": {
+      "identity": {
+        "url": "https://rideplus.vn/products/pad-thang-dia",
+        "accessed_on": "2026-12-24"
+      },
+      "sku": {
+        "url": "https://rideplus.vn/products/pad-thang-dia",
+        "accessed_on": "2026-12-24"
+      },
+      "specs": {
+        "url": "https://rideplus.vn/products/pad-thang-dia",
+        "accessed_on": "2026-12-24"
+      },
+      "mounting": {
+        "url": "https://rideplus.vn/products/pad-thang-dia",
+        "accessed_on": "2026-12-24"
+      },
+      "photos": {
+        "url": "https://rideplus.vn/products/pad-thang-dia",
+        "accessed_on": "2026-12-24"
+      }
+    },
+    "missing": [
+      "model_year",
+      "colors",
+      "sizes",
+      "weight",
+      "geometry",
+      "official_logo"
+    ]
+  },
+  {
+    "model_year": null,
     "sku": null,
     "colors": null,
     "sizes": [
@@ -8209,6 +9609,189 @@
       "weight",
       "specs",
       "geometry"
+    ]
+  },
+  {
+    "model_year": null,
+    "sku": [
+      "12021301"
+    ],
+    "colors": null,
+    "sizes": null,
+    "weight": {
+      "kg": 5
+    },
+    "specs": {
+      "max_child_weight_kg": 22,
+      "max_child_height_cm": 110,
+      "age": "9 months to 6 years",
+      "harness": "5-point"
+    },
+    "geometry": null,
+    "mounting": {
+      "position": "seat tube",
+      "round_tube_mm": "28–40",
+      "oval_tube_mm": "up to 40 × 55",
+      "carbon_frames": false
+    },
+    "price": {
+      "vnd": 5600000,
+      "original_amount": 5600000,
+      "original_currency": "VND",
+      "converted": false,
+      "rate_vnd_per_unit": null,
+      "rate_date": null,
+      "rate_source": null,
+      "rate_type": null,
+      "source": {
+        "url": "https://www.tlvietnam.vn/ghe-ngoi-xe-dap-tre-em-an-toan-thule-yepp-2-maxi-frame-mount",
+        "accessed_on": "2026-12-24"
+      }
+    },
+    "official_logo": null,
+    "id": "thule-yepp-2-maxi-frame-mount",
+    "brand": "Thule",
+    "name": "Yepp 2 Maxi Frame Mount",
+    "department": "accessories",
+    "category": "child-seat",
+    "description": {
+      "en": "A rear child bike seat that clamps to the frame, for bikes without a rack; from 9 months to 6 years and up to 22 kg.",
+      "vi": "Ghế trẻ em gắn khung, cho xe không có baga; cho bé từ 9 tháng đến 6 tuổi, tối đa 22 kg."
+    },
+    "photos": [
+      {
+        "url": "/photos/thule-yepp-2-maxi-frame-mount/8553d32ed59a303f.webp",
+        "angle": null,
+        "accessed_on": "2026-12-24",
+        "source_url": "https://bizweb.dktcdn.net/100/336/308/products/7c918035-f611-4539-8467-4e509baf8f9e.png?v=1781166778033"
+      }
+    ],
+    "sources": {
+      "identity": {
+        "url": "https://www.tlvietnam.vn/ghe-ngoi-xe-dap-tre-em-an-toan-thule-yepp-2-maxi-frame-mount",
+        "accessed_on": "2026-12-24"
+      },
+      "sku": {
+        "url": "https://www.tlvietnam.vn/ghe-ngoi-xe-dap-tre-em-an-toan-thule-yepp-2-maxi-frame-mount",
+        "accessed_on": "2026-12-24"
+      },
+      "weight": {
+        "url": "https://www.tlvietnam.vn/ghe-ngoi-xe-dap-tre-em-an-toan-thule-yepp-2-maxi-frame-mount",
+        "accessed_on": "2026-12-24"
+      },
+      "specs": {
+        "url": "https://www.tlvietnam.vn/ghe-ngoi-xe-dap-tre-em-an-toan-thule-yepp-2-maxi-frame-mount",
+        "accessed_on": "2026-12-24"
+      },
+      "mounting": {
+        "url": "https://www.tlvietnam.vn/ghe-ngoi-xe-dap-tre-em-an-toan-thule-yepp-2-maxi-frame-mount",
+        "accessed_on": "2026-12-24"
+      },
+      "photos": {
+        "url": "https://www.tlvietnam.vn/ghe-ngoi-xe-dap-tre-em-an-toan-thule-yepp-2-maxi-frame-mount",
+        "accessed_on": "2026-12-24"
+      }
+    },
+    "missing": [
+      "model_year",
+      "colors",
+      "sizes",
+      "geometry",
+      "official_logo"
+    ]
+  },
+  {
+    "model_year": null,
+    "sku": [
+      "12021201"
+    ],
+    "colors": null,
+    "sizes": null,
+    "weight": {
+      "kg": 3.5
+    },
+    "specs": {
+      "max_child_weight_kg": 22,
+      "max_child_height_cm": 110,
+      "age": "9 months to 6 years",
+      "harness": "5-point"
+    },
+    "geometry": null,
+    "mounting": {
+      "position": "rear rack",
+      "rack_standard": "EN ISO 11243:2016",
+      "rack_min_load_kg": 27
+    },
+    "price": {
+      "vnd": 5600000,
+      "original_amount": 5600000,
+      "original_currency": "VND",
+      "converted": false,
+      "rate_vnd_per_unit": null,
+      "rate_date": null,
+      "rate_source": null,
+      "rate_type": null,
+      "source": {
+        "url": "https://www.tlvietnam.vn/ghe-ngoi-xe-dap-tre-em-an-toan-thule-yepp-2-maxi-rack-mount",
+        "accessed_on": "2026-12-24"
+      }
+    },
+    "official_logo": null,
+    "id": "thule-yepp-2-maxi-rack-mount",
+    "brand": "Thule",
+    "name": "Yepp 2 Maxi Rack Mount",
+    "department": "accessories",
+    "category": "child-seat",
+    "description": {
+      "en": "A rear child bike seat for a rear rack, for children from 9 months to 6 years and up to 22 kg.",
+      "vi": "Ghế trẻ em gắn baga sau, cho bé từ 9 tháng đến 6 tuổi, tối đa 22 kg."
+    },
+    "photos": [
+      {
+        "url": "/photos/thule-yepp-2-maxi-rack-mount/ae935ce69251b358.webp",
+        "angle": null,
+        "accessed_on": "2026-12-24",
+        "source_url": "https://bizweb.dktcdn.net/100/336/308/products/yepp2maxirack.png?v=1794292039517"
+      },
+      {
+        "url": "/photos/thule-yepp-2-maxi-rack-mount/e0f13e949adf74c7.webp",
+        "angle": null,
+        "accessed_on": "2026-12-24",
+        "source_url": "https://bizweb.dktcdn.net/100/336/308/products/yepp2maxirack2.png?v=1794292039517"
+      }
+    ],
+    "sources": {
+      "identity": {
+        "url": "https://www.tlvietnam.vn/ghe-ngoi-xe-dap-tre-em-an-toan-thule-yepp-2-maxi-rack-mount",
+        "accessed_on": "2026-12-24"
+      },
+      "sku": {
+        "url": "https://www.tlvietnam.vn/ghe-ngoi-xe-dap-tre-em-an-toan-thule-yepp-2-maxi-rack-mount",
+        "accessed_on": "2026-12-24"
+      },
+      "weight": {
+        "url": "https://www.tlvietnam.vn/ghe-ngoi-xe-dap-tre-em-an-toan-thule-yepp-2-maxi-rack-mount",
+        "accessed_on": "2026-12-24"
+      },
+      "specs": {
+        "url": "https://www.tlvietnam.vn/ghe-ngoi-xe-dap-tre-em-an-toan-thule-yepp-2-maxi-rack-mount",
+        "accessed_on": "2026-12-24"
+      },
+      "mounting": {
+        "url": "https://www.tlvietnam.vn/ghe-ngoi-xe-dap-tre-em-an-toan-thule-yepp-2-maxi-rack-mount",
+        "accessed_on": "2026-12-24"
+      },
+      "photos": {
+        "url": "https://www.tlvietnam.vn/ghe-ngoi-xe-dap-tre-em-an-toan-thule-yepp-2-maxi-rack-mount",
+        "accessed_on": "2026-12-24"
+      }
+    },
+    "missing": [
+      "model_year",
+      "colors",
+      "sizes",
+      "geometry",
+      "official_logo"
     ]
   },
   {
@@ -9353,6 +10936,110 @@
   },
   {
     "model_year": null,
+    "sku": [
+      "09120077577265",
+      "09120077577272",
+      "09120077577296",
+      "09120077577302"
+    ],
+    "colors": [
+      "Orange",
+      "Black"
+    ],
+    "sizes": [
+      "SV 60 mm",
+      "SV 80 mm"
+    ],
+    "weight": null,
+    "specs": {
+      "material": "TPU",
+      "valve": "SV (Presta)"
+    },
+    "geometry": null,
+    "mounting": {
+      "tyre_size": "700C × 23–35 mm",
+      "brakes": [
+        "disc",
+        "rim"
+      ]
+    },
+    "price": {
+      "vnd": 690000,
+      "original_amount": 690000,
+      "original_currency": "VND",
+      "converted": false,
+      "rate_vnd_per_unit": null,
+      "rate_date": null,
+      "rate_source": null,
+      "rate_type": null,
+      "source": {
+        "url": "https://rideplus.vn/products/ruot-xe-dap-tpu-tubolito-tubo-road-700c",
+        "accessed_on": "2026-12-24"
+      }
+    },
+    "official_logo": null,
+    "id": "tubolito-tubo-road-700c",
+    "brand": "Tubolito",
+    "name": "Tubo Road 700C",
+    "department": "parts",
+    "category": "inner-tube",
+    "description": {
+      "en": "A light TPU inner tube for 700C road tyres 23 to 35 mm wide, for disc and rim brakes.",
+      "vi": "Ruột xe TPU nhẹ cho lốp đường trường 700C rộng 23 đến 35 mm, dùng được với phanh đĩa và phanh vành."
+    },
+    "photos": [
+      {
+        "url": "/photos/tubolito-tubo-road-700c/1223e7ba940f19ab.webp",
+        "angle": null,
+        "accessed_on": "2026-12-24",
+        "source_url": "https://cdn.hstatic.net/products/1000092436/tubolito-schlauch-28-tubo-road-700c-sv-60-mm-black_5_2445af67346140018882ee67782dd9d8.jpg"
+      },
+      {
+        "url": "/photos/tubolito-tubo-road-700c/e1f3b4aa4cb88f6e.webp",
+        "angle": null,
+        "accessed_on": "2026-12-24",
+        "source_url": "https://cdn.hstatic.net/products/1000092436/1000_x_1000__32__e13ed3d8cd1f400498146619e4cdf884.png"
+      }
+    ],
+    "sources": {
+      "identity": {
+        "url": "https://rideplus.vn/products/ruot-xe-dap-tpu-tubolito-tubo-road-700c",
+        "accessed_on": "2026-12-24"
+      },
+      "sku": {
+        "url": "https://rideplus.vn/products/ruot-xe-dap-tpu-tubolito-tubo-road-700c",
+        "accessed_on": "2026-12-24"
+      },
+      "colors": {
+        "url": "https://rideplus.vn/products/ruot-xe-dap-tpu-tubolito-tubo-road-700c",
+        "accessed_on": "2026-12-24"
+      },
+      "sizes": {
+        "url": "https://rideplus.vn/products/ruot-xe-dap-tpu-tubolito-tubo-road-700c",
+        "accessed_on": "2026-12-24"
+      },
+      "specs": {
+        "url": "https://rideplus.vn/products/ruot-xe-dap-tpu-tubolito-tubo-road-700c",
+        "accessed_on": "2026-12-24"
+      },
+      "mounting": {
+        "url": "https://rideplus.vn/products/ruot-xe-dap-tpu-tubolito-tubo-road-700c",
+        "accessed_on": "2026-12-24"
+      },
+      "photos": {
+        "url": "https://rideplus.vn/products/ruot-xe-dap-tpu-tubolito-tubo-road-700c",
+        "accessed_on": "2026-12-24"
+      }
+    },
+    "missing": [
+      "model_year",
+      "weight",
+      "geometry",
+      "official_logo"
+    ]
+  },
+  {
+    "model_year": null,
     "sku": null,
     "colors": null,
     "sizes": null,
@@ -9446,6 +11133,202 @@
       "weight",
       "geometry",
       "mounting",
+      "official_logo"
+    ]
+  },
+  {
+    "model_year": null,
+    "sku": [
+      "WFBKTR12511S1128"
+    ],
+    "colors": [
+      "Black"
+    ],
+    "sizes": null,
+    "weight": {
+      "kg": 18
+    },
+    "specs": {
+      "max_power_w": 1800,
+      "simulated_grade": "-10% to 16%",
+      "cassette": "11-speed 11-28T",
+      "connectivity": [
+        "Wi-Fi",
+        "Bluetooth",
+        "ANT+",
+        "ANT+ FE-C"
+      ],
+      "max_load_kg": 113
+    },
+    "geometry": null,
+    "mounting": {
+      "axle": [
+        "130/135 mm QR",
+        "12 × 142/148 mm thru axle"
+      ]
+    },
+    "price": {
+      "vnd": 17500000,
+      "original_amount": 17500000,
+      "original_currency": "VND",
+      "converted": false,
+      "rate_vnd_per_unit": null,
+      "rate_date": null,
+      "rate_source": null,
+      "rate_type": null,
+      "source": {
+        "url": "https://rideplus.vn/products/wahoo-kickr-core-2-smart-trainer",
+        "accessed_on": "2026-12-24"
+      }
+    },
+    "official_logo": null,
+    "id": "wahoo-kickr-core-2",
+    "brand": "Wahoo",
+    "name": "KICKR CORE 2 Smart Trainer",
+    "department": "electronics",
+    "category": "indoor-trainer",
+    "description": {
+      "en": "A direct-drive smart trainer with Wi-Fi, up to 1800 W, sold with an 11-speed 11-28T cassette.",
+      "vi": "Máy tập đạp xe thông minh truyền động trực tiếp, có Wi-Fi, tối đa 1800 W, kèm líp 11 tốc độ 11-28T."
+    },
+    "photos": [
+      {
+        "url": "/photos/wahoo-kickr-core-2/5de26e5b4f0ed49c.webp",
+        "angle": null,
+        "accessed_on": "2026-12-24",
+        "source_url": "https://cdn.hstatic.net/products/1000092436/kickr_core_2_6a282f51d45d42ec872bd1acb3f865a8.jpg"
+      }
+    ],
+    "sources": {
+      "identity": {
+        "url": "https://rideplus.vn/products/wahoo-kickr-core-2-smart-trainer",
+        "accessed_on": "2026-12-24"
+      },
+      "sku": {
+        "url": "https://rideplus.vn/products/wahoo-kickr-core-2-smart-trainer",
+        "accessed_on": "2026-12-24"
+      },
+      "colors": {
+        "url": "https://rideplus.vn/products/wahoo-kickr-core-2-smart-trainer",
+        "accessed_on": "2026-12-24"
+      },
+      "weight": {
+        "url": "https://rideplus.vn/products/wahoo-kickr-core-2-smart-trainer",
+        "accessed_on": "2026-12-24"
+      },
+      "specs": {
+        "url": "https://rideplus.vn/products/wahoo-kickr-core-2-smart-trainer",
+        "accessed_on": "2026-12-24"
+      },
+      "mounting": {
+        "url": "https://rideplus.vn/products/wahoo-kickr-core-2-smart-trainer",
+        "accessed_on": "2026-12-24"
+      },
+      "photos": {
+        "url": "https://rideplus.vn/products/wahoo-kickr-core-2-smart-trainer",
+        "accessed_on": "2026-12-24"
+      }
+    },
+    "missing": [
+      "model_year",
+      "sizes",
+      "geometry",
+      "official_logo"
+    ]
+  },
+  {
+    "model_year": null,
+    "sku": [
+      "WFBKTR9B"
+    ],
+    "colors": [
+      "Black"
+    ],
+    "sizes": null,
+    "weight": {
+      "kg": 22.7
+    },
+    "specs": {
+      "max_power_w": 1500,
+      "simulated_grade": "10%",
+      "connectivity": [
+        "ANT+",
+        "ANT+ FE-C",
+        "Bluetooth"
+      ],
+      "dimensions_cm": "137 × 81 × 15"
+    },
+    "geometry": null,
+    "mounting": {
+      "wheel_size": "24\"–29\"",
+      "max_tyre_width": "2.1\" (53 mm)"
+    },
+    "price": {
+      "vnd": 18900000,
+      "original_amount": 18900000,
+      "original_currency": "VND",
+      "converted": false,
+      "rate_vnd_per_unit": null,
+      "rate_date": null,
+      "rate_source": null,
+      "rate_type": null,
+      "source": {
+        "url": "https://rideplus.vn/products/wahoo-kickr-rollr-smart-trainer",
+        "accessed_on": "2026-12-24"
+      }
+    },
+    "official_logo": null,
+    "id": "wahoo-kickr-rollr",
+    "brand": "Wahoo",
+    "name": "KICKR ROLLR Smart Trainer",
+    "department": "electronics",
+    "category": "indoor-trainer",
+    "description": {
+      "en": "A smart roller trainer that holds the front wheel, up to 1500 W and 10 % grade, for 24\" to 29\" wheels.",
+      "vi": "Máy tập con lăn thông minh giữ bánh trước, tối đa 1500 W và độ dốc 10 %, cho bánh 24\" đến 29\"."
+    },
+    "photos": [
+      {
+        "url": "/photos/wahoo-kickr-rollr/6c9e98477468172d.webp",
+        "angle": null,
+        "accessed_on": "2026-12-24",
+        "source_url": "https://product.hstatic.net/1000092436/product/wahoo-kickr_rollr_3_583fd3f1f00248d3b5e68b855de67b39.jpeg"
+      }
+    ],
+    "sources": {
+      "identity": {
+        "url": "https://rideplus.vn/products/wahoo-kickr-rollr-smart-trainer",
+        "accessed_on": "2026-12-24"
+      },
+      "sku": {
+        "url": "https://rideplus.vn/products/wahoo-kickr-rollr-smart-trainer",
+        "accessed_on": "2026-12-24"
+      },
+      "colors": {
+        "url": "https://rideplus.vn/products/wahoo-kickr-rollr-smart-trainer",
+        "accessed_on": "2026-12-24"
+      },
+      "weight": {
+        "url": "https://rideplus.vn/products/wahoo-kickr-rollr-smart-trainer",
+        "accessed_on": "2026-12-24"
+      },
+      "specs": {
+        "url": "https://rideplus.vn/products/wahoo-kickr-rollr-smart-trainer",
+        "accessed_on": "2026-12-24"
+      },
+      "mounting": {
+        "url": "https://rideplus.vn/products/wahoo-kickr-rollr-smart-trainer",
+        "accessed_on": "2026-12-24"
+      },
+      "photos": {
+        "url": "https://rideplus.vn/products/wahoo-kickr-rollr-smart-trainer",
+        "accessed_on": "2026-12-24"
+      }
+    },
+    "missing": [
+      "model_year",
+      "sizes",
+      "geometry",
       "official_logo"
     ]
   },

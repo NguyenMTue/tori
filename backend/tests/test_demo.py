@@ -121,7 +121,7 @@ def test_one_command_makes_an_empty_database_sellable(empty_database: None) -> N
     seeded = counts()
     assert seeded == {
         **seeded,
-        "products": 63,
+        "products": 84,
         "delivery_localities": 34,
         "delivery_coverage": 68,
         "shipping_weight_bands": 102,
