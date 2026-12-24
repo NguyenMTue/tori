@@ -93,6 +93,14 @@ for (const locale of locales) test(`an unpaid cash order says so to customer and
   await expect(page.getByRole("button", { name: locale === "vi" ? "Xác nhận đã giao" : "Mark delivered" })).toHaveCount(0);
 });
 
+for (const locale of locales) test(`a cancelled parcel has no expected date in ${locale}`, async ({ page }) => {
+  const shipments = [{ ...parcel, status: "cancelled", tracking: null }];
+  await open(page, locale, `/orders/${id}`, { ...customerOrder, cancelled: true, shipments });
+  await expect(page.getByRole("listitem").filter({ hasText: /^(Đã hủy|Cancelled)$/ })).toBeVisible();
+  await open(page, locale, `/admin/orders/${id}`, { ...deskOrder, cancelled: true, shipments });
+  await expect(page.locator(".admin-panel p").getByText(/^(Đã hủy|cancelled)$/)).toBeVisible();
+});
+
 for (const locale of locales) test(`a missed cash delivery says what comes next in ${locale}`, async ({ page }) => {
   await open(page, locale, `/orders/${id}`, { ...customerOrder, cash, shipments: [{ ...parcel, cash_delivery_attempts: 1 }] });
   await expect(page.getByText(locale === "vi" ? "Lần giao đầu không gặp bạn. Chúng tôi sẽ giao thêm một lần nữa." : "We missed you on the first visit. We will try once more.")).toBeVisible();

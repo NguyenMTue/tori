@@ -187,7 +187,7 @@ export function StaffOrder({ locale, role }: { locale: Locale; role: string }) {
       {data.units.map(unit => unit.owned_bike && <OwnedBikeEvidence key={unit.id} unit={unit} bike={unit.owned_bike}
         locale={locale} busy={busy} error={problem} save={body => act("/handover", body)} />)}
       {data.shipments.map((row) => <section key={row.id} className="admin-panel">
-        <h2>{vi ? "Giao hàng" : "Shipment"} · {row.store_id}</h2><p>{statusLabel(row.status, locale)}{!["returning", "returned"].includes(row.status) && ` · ${day(row.promised_on, locale)}`}{row.tracking && ` · ${row.tracking}`}</p>
+        <h2>{vi ? "Giao hàng" : "Shipment"} · {row.store_id}</h2><p>{statusLabel(row.status, locale)}{!["returning", "returned", "cancelled"].includes(row.status) && ` · ${day(row.promised_on, locale)}`}{row.tracking && ` · ${row.tracking}`}</p>
         {missedDelivery(row, locale) && <p>{missedDelivery(row, locale)}</p>}
         {data.state === "kept" && row.status === "preparing" && <form className="staff-actions" onSubmit={(event) => {
           event.preventDefault();
