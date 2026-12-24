@@ -28,7 +28,9 @@ from test_checkout import audit_mark, pay_request, pickup_slot
 from test_social_signup import FakeProvider
 
 from tori import account_deletion
+from tori.account import Mailbox
 from tori.account_deletion import blockers, erase, lock_history, page_size
+from tori.account_export import guest_visits, linked_orders
 from tori.account_mail import queue_proof
 from tori.auth import login_provider, passwords
 from tori.db import Base, database_engine
@@ -580,6 +582,32 @@ def test_guest_orders_under_the_proven_address_go_with_the_account(
     assert done.status_code == 204, done.text
     with Session(database_engine()) as db:
         assert db.get_one(Order, theirs).snapshot["contact"]["email"] == unverified
+
+
+@accessory
+def test_a_dotted_capital_i_is_not_a_plain_i(shop: Shop) -> None:
+    """Postgres' own lower() turns 'İ' into 'i', the mailbox normaliser does not."""
+    mark = f"pii-{uuid4().hex[:24]}"
+    # Stored the way signup stores it: through the mailbox normaliser.
+    typed = f"{mark}-İ@example.test"
+    dotted = sign_in(visitor(uuid4().hex), email=Mailbox(email=typed).email)
+    plain = sign_in(visitor(uuid4().hex), email=f"{mark}-i@example.test")
+    order_id = test_account_data.place(visitor(uuid4().hex), shop, f"{mark}-İ", None)
+    [day] = test_abuse_limits.open_days(shop.stores[0], 1)
+    booked = test_abuse_limits.book(
+        visitor(uuid4().hex),
+        shop.stores[0],
+        test_abuse_limits.at(day, 0),
+        typed,
+    )
+    assert booked.status_code == 201, booked.text
+    visit = UUID(booked.json()["id"])
+    with Session(database_engine()) as db:
+        for email, theirs in ((dotted, True), (plain, False)):
+            user = db.scalars(select(User).where(User.email == email)).one()
+            orders = db.scalars(linked_orders(user)).all()
+            visits = db.scalars(guest_visits(user)).all()
+            assert (order_id in orders, visit in visits) == (theirs, theirs)
 
 
 Change = Callable[[Session, Person], None]

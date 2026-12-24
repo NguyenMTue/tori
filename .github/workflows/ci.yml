@@ -1,12 +1,12 @@
 name: CI
 
 # The e2e suite runs as four shards; each shard repeats the install and build steps.
-# Main is not run again after a merge: start it by hand (Actions, CI, Run workflow) before
-# a deployment.
+# On main, the Deploy workflow runs these checks again on the merged commit before it deploys.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-    paths-ignore: ["**.md", "mobile/**"]
+    # No paths-ignore: main requires these checks, so every pull request must produce them.
+  workflow_call:
   workflow_dispatch:
 
 # A new commit cancels the older run of its pull request.

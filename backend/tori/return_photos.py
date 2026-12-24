@@ -11,6 +11,7 @@ from starlette.concurrency import run_in_threadpool
 
 from tori.account_export import linked_orders
 from tori.aftercare import lock_fulfilments, received_units
+from tori.auth import count_attempt
 from tori.checkout import conflict, lock_login_user
 from tori.db import Database
 from tori.fulfilment import mutation, owner_order, staff_user
@@ -24,6 +25,8 @@ from tori.staff_desk import claim_scope
 router = APIRouter()
 # Per person in `kept_for`, files that could not be read included.
 max_uploads = 20
+# There is one decoder: nobody may keep it busy with a loop. A request takes 3 photos.
+uploads_per_minute = 6
 # A photo that no return request uses is removed after this time.
 kept_for = timedelta(hours=24)
 
@@ -58,6 +61,9 @@ def start_upload(db: Session, order_id: UUID, request: Request) -> UUID:
             raise HTTPException(
                 429, {"code": "photo_limit"}, {"Retry-After": str(24 * 60 * 60)}
             )
+        minute = now.replace(second=0, microsecond=0)
+        if count_attempt(db, f"photo:{owner_id}", minute) > uploads_per_minute:
+            raise HTTPException(429, {"code": "photo_rate"}, {"Retry-After": "60"})
         photo = ReturnPhoto(order_id=order.id, owner_id=owner_id, created_at=now)
         db.add(photo)
         db.flush()

@@ -7,7 +7,7 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, Request, Response
-from sqlalchemy import Select, Text, false, func, or_, select
+from sqlalchemy import ColumnElement, Select, Text, false, func, or_, select
 from sqlalchemy.dialects.postgresql import array
 
 from tori.account_security import limit_account, mutation
@@ -60,6 +60,12 @@ def owned_orders(user: User) -> Select[UUID]:
     )
 
 
+def under_address(contact: ColumnElement[str], user: User) -> ColumnElement[bool]:
+    """A guest's typed contact is the account's address, as `Mailbox` would store it."""
+    # The database's own lower() turns 'İ' into 'i'; ICU lowercases like Python.
+    return func.lower(func.btrim(contact).collate("und-x-icu")) == user.email.lower()
+
+
 def linked_orders(user: User) -> Select[UUID]:
     """Own orders, and unclaimed guest orders under the address the person proved."""
     if user.email_verified_at is None:
@@ -68,7 +74,7 @@ def linked_orders(user: User) -> Select[UUID]:
     guest = (
         Order.principal.not_in(select(User.id))
         & ~select(OrderClaim.order_id).where(OrderClaim.order_id == Order.id).exists()
-        & (func.lower(func.btrim(contact)) == user.email.lower())
+        & under_address(contact, user)
     )
     return select(Order.id).where(or_(Order.id.in_(owned_orders(user)), guest))
 
@@ -79,8 +85,7 @@ def guest_visits(user: User) -> Select[UUID]:
     return select(Assessment.booking_id).where(
         false()
         if user.email_verified_at is None
-        else Assessment.principal.not_in(select(User.id))
-        & (func.lower(func.btrim(contact)) == user.email.lower())
+        else Assessment.principal.not_in(select(User.id)) & under_address(contact, user)
     )
 
 

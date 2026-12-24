@@ -25,7 +25,7 @@ from tori.assistant import Input, Preferences, recommendations
 from tori.assistant_budget import Reservation, record, reserve, settle
 from tori.assistant_grounding import Grounding, Kind
 from tori.assistant_memory import Exchange, Owner, recall, remember
-from tori.assistant_privacy import model_text
+from tori.assistant_privacy import model_text, shows_contact
 from tori.assistant_tools import (
     TOOLS,
     Card,
@@ -121,6 +121,10 @@ NOTES: dict[Kind, tuple[str, str]] = {
         "Hãy xem thông tin trên thẻ sản phẩm hoặc hỏi nhân viên.",
         "Check the details on the product card or ask staff.",
     ),
+    "contact": (
+        "Mình không gửi số điện thoại, số tài khoản hay liên kết ngoài trong khung chat.",
+        "I do not give phone numbers, account numbers or outside links in chat.",
+    ),
 }
 
 
@@ -202,7 +206,9 @@ def start_turn(
 
 def checked(turn: Turn, sentence: str) -> str:
     """The sentence, or a note in place of what no record backs, once per kind."""
-    kind = turn.facts.unbacked(sentence)
+    kind: Kind | None = (
+        "contact" if shows_contact(sentence) else turn.facts.unbacked(sentence)
+    )
     if kind is None:
         return sentence
     turn.corrections.append(kind)
@@ -534,7 +540,16 @@ async def conversation(
             reason = (
                 "bot_paused" if error.detail == "bot_paused" else "session_required"
             )
-        except (anthropic.APIError, SQLAlchemyError, ValueError):
+        except anthropic.APIError as error:
+            mode, reason = "fallback", "unavailable"
+            # Class and status only: the message can quote the key or the prompt.
+            logger.warning(
+                "assistant provider error turn=%s type=%s status=%s",
+                turn.id,
+                type(error).__name__,
+                getattr(error, "status_code", None),
+            )
+        except (SQLAlchemyError, ValueError):
             mode, reason = "fallback", "unavailable"
         finally:
             actual = turn.spend + (MAX_ROUND_COST if turn.reserved_round else 0)

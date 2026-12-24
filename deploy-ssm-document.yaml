@@ -1,0 +1,21 @@
+# AWS Systems Manager command document "ToriDeploy", sent by .github/workflows/deploy.yml.
+# It runs as root on the server, so it does one thing: hand a commit id to the deploy entry
+# script as the ubuntu user. Systems Manager refuses any value that is not 40 hex characters
+# before the command reaches the server. Update it after a change (DEPLOY.md, section 7).
+schemaVersion: '2.2'
+description: Deploy one commit of Tori; it must be the present tip of main on GitHub.
+parameters:
+  sha:
+    type: String
+    description: The 40-character commit id to deploy.
+    allowedPattern: '^[0-9a-f]{40}$'
+    interpolationType: ENV_VAR
+mainSteps:
+  - action: aws:runShellScript
+    name: deploy
+    precondition:
+      StringEquals: [platformType, Linux]
+    inputs:
+      timeoutSeconds: '1800'
+      runCommand:
+        - exec runuser -u ubuntu -- /usr/local/bin/tori-deploy-entry "$SSM_sha"
