@@ -9,8 +9,10 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "test": "node --test src/*.test.mjs",
-    "test:e2e": "playwright install chromium && pnpm build && playwright test"
+    "test": "vitest run",
+    "test:changed": "vitest run --changed origin/main",
+    "test:e2e": "playwright install chromium && pnpm build && playwright test",
+    "e2e:changed": "playwright test --only-changed=origin/main --reporter=line"
   },
   "dependencies": {
     "@astryxdesign/core": "0.7.31",
@@ -43,14 +45,17 @@
   "devDependencies": {
     "@astryxdesign/cli": "0.7.31",
     "@axe-core/playwright": "4.14.1",
+    "@fast-check/vitest": "0.6.2",
     "@playwright/test": "1.66.0",
     "@tailwindcss/vite": "4.3.5",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.2.3",
     "@vitejs/plugin-react": "6.3.1",
     "class-variance-authority": "0.7.1",
+    "fast-check": "5.0.1",
     "tailwindcss": "4.3.5",
     "typescript": "7.1.2",
-    "vite": "8.4.5"
+    "vite": "8.4.5",
+    "vitest": "5.1.2"
   }
 }

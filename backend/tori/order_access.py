@@ -8,7 +8,7 @@ from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from tori.account import Mailbox, TokenBody, invalid_proof, lock_proof, proof_query
-from tori.account_mail import queue_proof
+from tori.account_mail import queue_proof, recipient_allowed
 from tori.auth import rate_limit, require_origin, token_hash
 from tori.checkout import lock_login_user
 from tori.db import Database
@@ -73,7 +73,7 @@ def request_access(data: OrderMailbox, request: Request, db: Database) -> Respon
     rate_limit(db, request, account=data.email)
     with db.begin():
         order = guest_order(db, db.get(Order, data.order_id), data.email)
-        if order is not None:
+        if order is not None and recipient_allowed(db, data.email):
             queue_proof(db, "access", data.email, order_id=order.id)
     return Response(status_code=202)
 
@@ -156,7 +156,11 @@ def request_claim(data: OrderMailbox, request: Request, db: Database) -> Respons
     with db.begin():
         user = customer(request, db)
         order = guest_order(db, db.get(Order, data.order_id), data.email)
-        if order is not None and order.state == "kept":
+        if (
+            order is not None
+            and order.state == "kept"
+            and recipient_allowed(db, data.email)
+        ):
             queue_proof(db, "claim", data.email, order_id=order.id, user_id=user.id)
     return Response(status_code=202)
 

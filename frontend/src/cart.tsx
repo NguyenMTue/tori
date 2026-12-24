@@ -22,14 +22,14 @@ const messages = {
     busy: "Đang cập nhật giỏ hàng…", error: "Không thể xác nhận giỏ hàng. Hãy tải lại trước khi chỉnh sửa.", retry: "Tải lại giỏ hàng", changed: "Giỏ hàng đã thay đổi. Hãy xem lại rồi thử lại.",
     stockChanged: "Tồn kho đã thay đổi. Hãy xem lại số lượng.", priceUnknown: "Giá chưa xác minh.", perUnit: "mỗi sản phẩm", noHold: "Thêm vào giỏ không giữ hàng.",
     remove: "Xóa", decrease: "Giảm số lượng", increase: "Tăng số lượng", quantity: "Số lượng", stock: (count: number) => `Còn ${count} sản phẩm`,
-    added: "Đã thêm vào giỏ hàng.", services: "Dịch vụ xưởng", noStock: "Không đủ hàng cho số lượng đã chọn.", full: "Giỏ đã đủ 10 món khác nhau. Hãy đặt đơn này trước.",
+    added: "Đã thêm vào giỏ hàng.", partial: (count: number, total: number) => `${count}/${total} món đã có trong giỏ; các món còn lại chưa thêm được.`, services: "Dịch vụ xưởng", noStock: "Không đủ hàng cho số lượng đã chọn.", full: "Giỏ đã đủ 10 món khác nhau. Hãy đặt đơn này trước.",
   },
   en: {
     title: "Cart", page: "View cart", close: "Close", empty: "Your cart is empty.", add: "Add to cart", addLoose: "Add to cart (unfitted)",
     busy: "Updating cart…", error: "Could not confirm your cart. Refresh it before editing.", retry: "Refresh cart", changed: "Your cart changed. Review it and try again.",
     stockChanged: "Stock changed. Review your quantity.", priceUnknown: "Price unverified.", perUnit: "per item", noHold: "Adding items to your cart does not reserve them.",
     remove: "Remove", decrease: "Decrease quantity", increase: "Increase quantity", quantity: "Quantity", stock: (count: number) => `${count} in stock`,
-    added: "Added to your cart.", services: "Workshop services", noStock: "Not enough stock for the selected quantity.", full: "Your cart already holds 10 different items. Order these first.",
+    added: "Added to your cart.", partial: (count: number, total: number) => `${count} of ${total} items are in your cart; the rest could not be added.`, services: "Workshop services", noStock: "Not enough stock for the selected quantity.", full: "Your cart already holds 10 different items. Order these first.",
   },
 };
 
@@ -135,21 +135,34 @@ export function PickupOnly({ locale, names }: { locale: Locale; names?: string[]
 
 export const pickupOnlyNames = (cart: Cart, locale: Locale) => cart.lines.filter((line) => line.weight_grams === null).map((line) => lineName(line, locale));
 
-export function AddToCart({ sku, locale, loose = false }: { sku: string; locale: Locale; loose?: boolean }) {
+/** Adds one more unit of a SKU; a list of SKUs adds each one not yet in the cart, so a retry after a partial add does not double any. */
+export function AddToCart({ sku, locale, loose = false, label }: { sku: string | readonly string[]; locale: Locale; loose?: boolean; label?: string }) {
   const { busy, run, notice } = useCart();
-  const [result, setResult] = useState<"added" | "failed">();
+  // A number: that many of the SKUs are in the cart, the others failed.
+  const [result, setResult] = useState<"added" | "failed" | number>();
   const text = messages[locale];
+  const skus = typeof sku === "string" ? [sku] : sku;
 
   async function add() {
     setResult(undefined);
-    const added = await run((cart) => changeCartLine(cart.checkout_id, cart.revision, sku, (cart.lines.find((line) => line.sku === sku)?.quantity ?? 0) + 1));
-    setResult(added ? "added" : "failed");
+    let present = 0;
+    const added = await run(async (cart) => {
+      present = 0;
+      for (const one of skus) {
+        const quantity = cart.lines.find((line) => line.sku === one)?.quantity ?? 0;
+        if (typeof sku === "string" || !quantity) cart = await changeCartLine(cart.checkout_id, cart.revision, one, quantity + 1);
+        present++;
+      }
+      return cart;
+    });
+    setResult(added ? "added" : present || "failed");
   }
 
   return <div className="purchase">
-    <WaitButton className="w-full" busy={busy} onClick={() => void add()}>{loose ? text.addLoose : text.add}</WaitButton>
+    <WaitButton className="w-full" busy={busy} disabled={!skus.length} onClick={() => void add()}>{label ?? (loose ? text.addLoose : text.add)}</WaitButton>
     {result === "added" && <p role="status" className="notice" data-tone="success">{text.added}</p>}
     {result === "failed" && notice && <p role="alert">{text[notice]}</p>}
+    {typeof result === "number" && <p role="alert">{text.partial(result, skus.length)} {notice && text[notice]}</p>}
   </div>;
 }
 

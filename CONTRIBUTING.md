@@ -15,7 +15,7 @@ Khóa tính năng ngày 04/01. Sau đó chỉ sửa lỗi, tài liệu và tập
 
 ## Tiết kiệm lượt CI
 
-Cả nhóm dùng chung 2.000 phút CI miễn phí mỗi tháng, đếm lại vào ngày 1. Mỗi lần đẩy code lên một PR đang mở tốn khoảng 13 phút. Hết phút thì không PR nào chạy được CI.
+Repo công khai nên phút chạy trên máy chủ tiêu chuẩn của GitHub là miễn phí, không giới hạn. Vẫn nên đẩy ít lần để đỡ phải chờ CI.
 
 1. Chưa xong thì để PR ở dạng **nháp** (Draft). PR nháp không chạy CI, nên đẩy bao nhiêu lần cũng được.
 2. Trước khi bấm **Ready for review**, chạy trên máy mình:
@@ -23,7 +23,31 @@ Cả nhóm dùng chung 2.000 phút CI miễn phí mỗi tháng, đếm lại và
    - Có sửa `backend`: `uv run --locked ruff check .`, `uv run --locked ruff format --check .`, `uv run --locked mypy tori tests migrations`.
 3. PR đang chờ duyệt mà cần sửa: gom hết góp ý, sửa xong rồi đẩy **một lần**.
 4. CI đỏ: đọc lỗi trước, đừng bấm chạy lại ngay. Lỗi không liên quan đến phần mình thì ghi vào PR và nhắn trưởng nhóm.
-5. PR chỉ sửa tệp `.md` không chạy CI, trưởng nhóm đọc rồi gộp.
+5. PR chỉ sửa tệp `.md` vẫn chạy CI như mọi PR khác (`main` bắt buộc có kết quả `ci-ok`).
+
+## Chạy test nhanh trên máy
+
+Chỉ chạy phần test mà thay đổi của mình đụng tới. Bộ test đầy đủ, test trình duyệt (e2e) và bản build để CI chạy.
+
+Chạy `git fetch origin` trước, vì các lệnh frontend so với `origin/main`.
+
+| Ở đâu | Lệnh | Chạy những gì |
+| --- | --- | --- |
+| `backend/` | `uv run --locked pytest --testmon` | Test dùng code Python đã đổi từ lần chạy trước |
+| `frontend/` | `pnpm test:changed` | Unit test có import tệp đã đổi so với `origin/main` |
+| `frontend/` | `pnpm e2e:changed` | Spec trình duyệt đã đổi so với `origin/main`, hoặc có import tệp đã đổi |
+
+- **Backend:** lần đầu chưa có dữ liệu nên chạy hết; hãy ghi tên một tệp test cho nhẹ. Đặt `TORI_TEST_DATABASE_URL` (một database dùng một lần, đã migrate) trước lần đầu: test bị bỏ qua vì thiếu biến này sẽ bị loại luôn ở các lần sau. Muốn làm lại từ đầu thì xoá `backend/.testmondata*`. Đổi tệp không phải Python (SQL, JSON) thì không được phát hiện.
+- **Unit test:** đổi `package.json` hoặc cấu hình Vite/Vitest thì chạy lại tất cả.
+- **Test trình duyệt:** chỉ đổi code ứng dụng thì không chọn được spec nào; hãy ghi tên spec, ví dụ `pnpm exec playwright test e2e/cart.spec.ts`. Lệnh này phục vụ thư mục `dist/` có sẵn nên cần `pnpm build` mới, và nếu không có `TORI_E2E_DATABASE_URL` thì nó mở một container Postgres trong Docker. Máy yếu thì để CI chạy.
+
+## Ảnh chụp so sánh giao diện
+
+`frontend/e2e/visual.spec.ts` chỉ chạy trên CI, ảnh gốc nằm ở `frontend/e2e/visual.spec.ts-snapshots/`. Khi cố ý đổi giao diện các trang đó:
+
+1. `gh workflow run ci.yml --ref <nhánh> -f update_snapshots=true`
+2. `gh run download <id> -p 'snapshots-*' -D <thư mục tạm>`
+3. Chép các tệp PNG vào thư mục ảnh gốc, xem từng ảnh rồi commit.
 
 ## Cài lần đầu
 

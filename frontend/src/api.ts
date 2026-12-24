@@ -1,3 +1,4 @@
+import type { BenchItem } from "./bench-data";
 export type Locale = "vi" | "en";
 export type Currency = "VND" | "USD";
 export type Display = { locale: Locale; currency: Currency };
@@ -82,6 +83,9 @@ async function request<T>(path: string, locale: Locale, signal: AbortSignal, fil
 
 export const getBikes = (locale: Locale, signal: AbortSignal, filters?: Record<string, string>) =>
   request<ProductCard[]>("/bikes", locale, signal, { limit: "100", ...filters });
+
+export const getBench = (bike: string, locale: Locale, signal: AbortSignal) =>
+  request<BenchItem[]>("/bench/" + encodeURIComponent(bike), locale, signal);
 
 export const getBikeCategories = (locale: Locale, signal: AbortSignal) =>
   request<{ code: string; name: string }[]>("/catalogue/categories", locale, signal, { kind: "bike" });

@@ -115,7 +115,7 @@ def test_a_budget_brings_what_it_can_buy(shop: tuple[Session, list[Goods]]) -> N
         few = told(words, 500_000)
         assert few["bikes_up_to_it"] == []
         assert few["next_bikes_above_it"][0].startswith("Trek Precaliber 20")
-        assert few["other_goods_up_to_it"][0].startswith("Giant SureLock Flex")
+        assert few["other_goods_up_to_it"][0].startswith("Jett Alloy Rear Rack")
     assert "other_goods_up_to_it" not in some.keys() | helmets.keys()
 
 

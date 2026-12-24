@@ -2,6 +2,7 @@
 
 import argparse
 import os
+import sys
 from collections.abc import Mapping
 from datetime import datetime, time, timedelta
 from pathlib import Path
@@ -221,7 +222,49 @@ def main() -> None:
         action="store_true",
         help="load only the answers of the assistant, safe on a database with orders",
     )
+    parser.add_argument(
+        "--activity",
+        action="store_true",
+        help="add labelled demo orders, workshop bookings and stock receipts once",
+    )
     args = parser.parse_args()
+    if args.activity:
+        from tori.demo_activity import seed_activity
+
+        added, stuck, taken, full = seed_activity(database_engine())
+        print("Demonstration data only: demo customers, orders and bookings.")
+        print(
+            f"Added {added['orders']} orders, {added['bookings']} workshop bookings, "
+            f"{added['stock_moves']} stock receipts."
+        )
+        if added["resumed"]:
+            print(f"Finished {added['resumed']} half-done orders.")
+        if added["expired"]:
+            print(
+                f"The server voided {added['expired']} half-done orders at their "
+                "deadline and gave their stock back; they stay void."
+            )
+        if stuck:
+            print(
+                "Warning: these demo orders did not reach their planned state: "
+                + ", ".join(stuck),
+                file=sys.stderr,
+            )
+        if taken:
+            print(
+                "Warning: rows the seed did not make already use these keys, "
+                "so they were skipped: " + ", ".join(taken),
+                file=sys.stderr,
+            )
+        if full:
+            print(
+                "Warning: the workshop time of these bookings is full or closed, "
+                "so they were skipped: " + ", ".join(full),
+                file=sys.stderr,
+            )
+        if stuck or taken or full:
+            raise SystemExit(1)
+        return
     if args.journal_only:
         with Session(database_engine()) as db, db.begin():
             articles = seed_journal(db)
