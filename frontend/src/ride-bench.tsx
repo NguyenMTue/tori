@@ -32,7 +32,7 @@ export function RideBench({ locale }: { locale: Locale }) {
   const stage = useRef<HTMLDivElement>(null);
   const headline = useRef<HTMLHeadingElement>(null);
   const scene = useRef<BenchScene>(null);
-  const sceneState = useRef({ mounted, focus, reduced: matchMedia(motionPreference).matches });
+  const sceneState = useRef<{ mounted: ReadonlySet<Mount>; focus?: Mount; reduced: boolean }>({ mounted: new Set(), reduced: matchMedia(motionPreference).matches });
   const rotateButton = useRef<HTMLButtonElement>(null);
   const requested = useRef(false);
 
@@ -86,7 +86,6 @@ export function RideBench({ locale }: { locale: Locale }) {
     sceneState.current = { ...sceneState.current, mounted, focus };
     scene.current?.update();
     // mountedKey stands for the derived set, which is new on every render.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mountedKey, focus]);
 
   useEffect(() => {

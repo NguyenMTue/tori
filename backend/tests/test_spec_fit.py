@@ -46,6 +46,19 @@ def product(slug: str) -> Product:
             "unknown",
             "kickstand_plate_unknown",
         ),
+        # Narrower than the stock 700x35: rim width is not compared.
+        (
+            "trek-fx-2-gen-4",
+            "maxxis-pursuer-700x28c",
+            "unknown",
+            "rim_width_not_checked",
+        ),
+        (
+            "giant-defy-advanced-2",
+            "maxxis-ikon-29x2-20",
+            "does_not_fit",
+            "wider_than_frame_clearance",
+        ),
         # Presta tube in a Schrader rim: the rim drilling is not stated.
         ("trek-fx-2-gen-4", "tubolito-tubo-road-700c", "unknown", "valve_differs"),
         (
@@ -160,3 +173,13 @@ def test_missing_specs_are_never_a_conflict() -> None:
         if placed is not None:
             assert specification_fit(placed[1], bare, item).result == "unknown", slug
     assert placement(product("trek-fx-2-gen-4")) is None
+
+
+def test_tyre_of_the_stock_size_fits() -> None:
+    bike = Product(slug="bike", category="road", specs={"Tyres": "Some tyre 700x28c"})
+    tyre = product("maxxis-pursuer-700x28c")
+    decision = specification_fit("tyre", bike, tyre)
+    assert (decision.result, decision.reason) == (
+        "fits_by_specification",
+        "specifications_match",
+    )

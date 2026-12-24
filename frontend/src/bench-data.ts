@@ -53,7 +53,7 @@ const reasons: Record<string, Localized> = {
   size_depends_on_frame: { vi: "Cỡ bánh thay đổi theo cỡ khung.", en: "The wheel size depends on the frame size." },
   wheel_size_mismatch: { vi: "Cỡ bánh xe không hợp.", en: "The wheel size does not match." },
   wider_than_frame_clearance: { vi: "Lốp rộng hơn khoảng trống của khung.", en: "The tyre is wider than the frame clearance." },
-  frame_clearance_unknown: { vi: "Chưa rõ khoảng trống lốp của khung.", en: "The frame's tyre clearance is not stated." },
+  rim_width_not_checked: { vi: "Lốp khác cỡ lốp gốc, chưa đối chiếu bề rộng vành.", en: "The tyre differs from the stock size; rim width is not checked." },
   tyre_width_out_of_range: { vi: "Bề rộng lốp của xe nằm ngoài dải của ruột.", en: "The bike's tyre width is outside the tube's range." },
   valve_unknown: { vi: "Chưa rõ loại van.", en: "The valve type is not stated." },
   valve_differs: { vi: "Loại van khác van của vành xe. Cửa hàng kiểm tra lỗ van.", en: "The valve differs from the rim's valve. The store checks the valve hole." },

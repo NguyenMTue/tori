@@ -274,13 +274,16 @@ def specification_fit(interface: str, bike: Product, item: Product) -> Decision:
             if new_bsd != bsd:
                 return conflict("wheel_size_mismatch", quote, key)
             clearance, limit = host.clearance()
-            if clearance is not None:
-                if new_width > clearance:
-                    return conflict("wider_than_frame_clearance", limit, key)
-                return fits(limit, key)
-            if width is not None and new_width <= width:
+            if clearance is not None and new_width > clearance:
+                return conflict("wider_than_frame_clearance", limit, key)
+            if width is None:
+                return unknown("host_specification_missing", quote, key)
+            # Under 1 mm apart: inch and ETRTO names of one size (2.20" = 56 mm).
+            if abs(new_width - width) < 1:
                 return fits(quote, key)
-            return unknown("frame_clearance_unknown", quote, key)
+            # shortcut: rim width is not compared, so another width than stock stays
+            # unknown; add a rim width rule when bike specs state it.
+            return unknown("rim_width_not_checked", quote, key)
         ranges = []
         for text in mount.get("etrto", []):
             pairs = re.findall(r"(\d{2})-(\d{3})", str(text))
