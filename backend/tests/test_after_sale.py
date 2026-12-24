@@ -533,6 +533,44 @@ def test_the_credit_stays_while_a_bike_bought_with_it_is_kept(shop: Shop) -> Non
     assert credit_order(credit) is None
 
 
+def revision_of(trade_in_id: UUID) -> int:
+    with Session(database_engine()) as db:
+        return db.get_one(TradeIn, trade_in_id).revision
+
+
+def return_after_refusal(shop: Shop, size: str | None) -> None:
+    """A refused request, maybe for another size, then that exchange and a return."""
+    buyer, admin, sku, stores = shop
+    large = add_size(sku, size, stores) if size else None
+    credit = quoted_credit(sku, stores[0], 2_000_000)
+    order_id = credit_purchase(buyer, sku, stores[0], credit)
+    capture(order_id)
+    collect(admin, order_id)
+    done(act(admin, order_id, asked(buyer, order_id, large), "reject"))
+    if large:
+        exchange(buyer, admin, order_id, large)
+    assert credit_order(credit) == order_id
+    revision = revision_of(credit)
+    claim = asked(buyer, order_id, None)
+    done(act(admin, order_id, claim, "approve"))
+    done(act(admin, order_id, claim, "receive", **passed))
+    assert done(act(admin, order_id, claim, "settle"))["refund_minor"] == 4_500_125
+    assert credit_order(credit) is None
+    assert revision_of(credit) == revision + 1
+
+
+def test_the_credit_comes_back_once_when_a_refused_return_is_later_completed(
+    shop: Shop,
+) -> None:
+    return_after_refusal(shop, None)
+
+
+def test_the_credit_comes_back_once_after_a_refusal_and_a_size_exchange(
+    shop: Shop,
+) -> None:
+    return_after_refusal(shop, "L")
+
+
 def test_a_size_exchange_gives_no_second_first_year_service(shop: Shop) -> None:
     buyer, admin, sku, stores = shop
     sizes = [add_size(sku, size, stores) for size in ("L", "XL")]

@@ -40,7 +40,7 @@ const collectNote = (locale: Locale, pickup?: boolean) => pickup
 /** Leave `pickup` out while the customer has not chosen between pickup and delivery. */
 export const handoverNote = (locale: Locale, pickup?: boolean) => {
   const text = language(locale);
-  const check = pickup === false ? "" : `${collectNote(locale, pickup)} ${text("The store checks it matches the photos.", "Cửa hàng kiểm tra xe khớp với ảnh.")} `;
+  const check = pickup === false ? "" : `${collectNote(locale, pickup)} `;
   return check + text("The credit is for bikes on one order, never cash.", "Khoản thu cũ chỉ trừ vào giá xe trên một đơn hàng, không đổi ra tiền mặt.");
 };
 
