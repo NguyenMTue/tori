@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link, useParams } from "react-router";
 import { Button } from "./components/ui/button";
-import type { Locale } from "./api";
+import { formatPrice, type Locale } from "./api";
 import { request, RequestError, useAdminData } from "./staff-request";
 import { actions } from "./handover";
 import { OpenWarrantyRequests, StaffWarranty } from "./staff-warranty";
@@ -21,7 +21,7 @@ type Order = Summary & {
   transfers: { id: string; source_store_id: number; destination_store_id: number; status: string }[];
   units: { last_event_id: number; owned_bike: OwnedBike | null; id: string; name: string; sku: string; size: string | null; finish: string | null; disposition: string }[];
   pickup: { store_id: number; starts_at: string; state: string } | null;
-  cash?: { state: string } | null;
+  cash?: { state: string; amount_minor: number } | null;
   returns: { id: string; unit_id: string; status: string; reason: string; condition: string | null; verified_issue: string | null; inspection_reason: string | null; photos?: string[]; exchange?: { sku: string; options: Record<string, string>; reserved: boolean; expires_at: string | null } | null; exchange_lot?: string | null }[];
 };
 
@@ -131,6 +131,10 @@ export function StaffOrder({ locale, role }: { locale: Locale; role: string }) {
       : !data ? <Loading locale={locale} /> : <div className="staff-panels">
       <p className="staff-id">{data.id} · {statusLabel(data.state, locale)}</p>
       {!!data.payment_reviews.length && <p role="alert">{reviewText(data.payment_reviews, locale)}</p>}
+      {data.cash?.state === "cash_due" && <div className="notice">
+        <p><strong>{vi ? "Chưa thanh toán" : "Unpaid"}</strong> · {vi ? "Cần thu" : "Collect"} {formatPrice(data.cash.amount_minor, locale, "VND")}</p>
+        <p>{vi ? "Phải thu tiền mặt trước khi giao hàng. Trang này không ghi nhận được tiền mặt nên chưa thể xác nhận khách đã nhận hàng." : "Take the cash before handing over the items. This page cannot record cash, so it cannot confirm that the customer has the items."}</p>
+      </div>}
       <section className="admin-panel"><h2>{vi ? "Sản phẩm" : "Items"}</h2>
         {data.units.length ? <ul>{data.units.map((unit) => <li key={unit.id}>
           <strong>{unit.name}</strong> · {unit.sku}{unit.size && ` · ${unit.size}`}{unit.finish && ` · ${unit.finish}`} · {statusLabel(unit.disposition, locale)}
@@ -146,7 +150,7 @@ export function StaffOrder({ locale, role }: { locale: Locale; role: string }) {
           void act(`/shipments/${row.id}/dispatch`, { tracking: new FormData(event.currentTarget).get("tracking") });
         }}><label>{vi ? "Mã vận đơn" : "Tracking number"}<input name="tracking" required maxLength={200} /></label>
           <WaitButton type="submit" busy={busy} error={problem}>{vi ? "Xác nhận gửi" : "Dispatch"}</WaitButton></form>}
-        {data.state === "kept" && row.status === "shipped" && <WaitButton busy={busy} error={problem} onClick={() => void act(`/shipments/${row.id}/deliver`)}>{vi ? "Xác nhận đã giao" : "Mark delivered"}</WaitButton>}
+        {data.state === "kept" && row.status === "shipped" && data.cash?.state !== "cash_due" && <WaitButton busy={busy} error={problem} onClick={() => void act(`/shipments/${row.id}/deliver`)}>{vi ? "Xác nhận đã giao" : "Mark delivered"}</WaitButton>}
       </section>)}
       {data.transfers.map((row) => <section key={row.id} className="admin-panel">
         <h2>{vi ? "Chuyển kho" : "Transfer"} · {row.source_store_id} → {row.destination_store_id}</h2><p>{statusLabel(row.status, locale)}</p>

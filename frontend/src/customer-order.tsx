@@ -23,6 +23,7 @@ interface Order {
   discount_minor: number;
   reward_points?: number;
   reward_minor?: number;
+  cash?: { state: string; amount_minor: number } | null;
   appointment: { state: string; starts_at: string | null } | null;
   pickup_store_id: number | null;
   pickup_earliest_at: string | null;
@@ -135,6 +136,9 @@ function OrderView({ locale, orderId, result }: { locale: Locale; orderId: strin
       <p>{text.reference}: <strong>{order.id}</strong></p>
       {order.state === "pending" && <p>{text.pendingPayment}</p>}
       {order.state === "checking" && <p>{text.payment}</p>}
+      {order.cash?.state === "cash_due" && <p className="notice" data-tone="info">{locale === "vi"
+        ? `Chưa thanh toán. Hãy trả ${money(order.cash.amount_minor)} tiền mặt khi nhận hàng.`
+        : `Not paid yet. Pay ${money(order.cash.amount_minor)} in cash when you receive the order.`}</p>}
       {order.state === "pending" && order.total_minor > 0 && <p><Link to={`/checkout?payment=${encodeURIComponent(order.id)}`}>{text.resume}</Link></p>}
       <dl className="checkout-totals">
         {!result && <><dt>{text.fee}</dt><dd>{money(order.fee_minor)}</dd><dt>{text.discount}</dt><dd>{money(order.discount_minor)}</dd>{!!order.reward_minor && <><dt>{text.rewards} ({rewardNumber(order.reward_points ?? 0, locale)})</dt><dd>{money(order.reward_minor)}</dd></>}</>}

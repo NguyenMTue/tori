@@ -30,3 +30,12 @@ for (const locale of locales) test(`the desk reads what an inspection does to an
   await expect(page.getByRole("listitem").filter({ hasText: locale === "vi" ? "Không vừa" : "wrong fit" }))
     .toContainText(locale === "vi" ? "chuyển thành trả hàng và hoàn tiền. Món mới không còn được giữ." : "It becomes a return with a refund, and the new item is no longer held.");
 });
+
+for (const locale of locales) test(`an unpaid cash order says so to customer and desk in ${locale}`, async ({ page }) => {
+  await open(page, locale, `/orders/${id}`, { ...customerOrder, shipments: [parcel], cash });
+  await expect(page.getByText(locale === "vi" ? "Chưa thanh toán. Hãy trả 4.250.000 ₫ tiền mặt khi nhận hàng." : "Not paid yet. Pay ₫4,250,000 in cash when you receive the order.")).toBeVisible();
+  await open(page, locale, `/admin/orders/${id}`, { ...deskOrder, shipments: [parcel], cash });
+  await expect(page.getByText(locale === "vi" ? "Chưa thanh toán · Cần thu 4.250.000 ₫" : "Unpaid · Collect ₫4,250,000")).toBeVisible();
+  await expect(page.getByText(locale === "vi" ? "Trang này không ghi nhận được tiền mặt" : "This page cannot record cash")).toBeVisible();
+  await expect(page.getByRole("button", { name: locale === "vi" ? "Xác nhận đã giao" : "Mark delivered" })).toHaveCount(0);
+});
