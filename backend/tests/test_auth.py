@@ -191,7 +191,8 @@ def test_guesses_waiting_on_the_account_cannot_pass_its_cap(
 
     guesses = 3
     try:
-        with Session(engine) as holder, ThreadPoolExecutor(guesses) as pool:
+        # The holder closes first: a failed assert must free its lock before the pool joins.
+        with ThreadPoolExecutor(guesses) as pool, Session(engine) as holder:
             holder.execute(select(User).where(User.email == email).with_for_update())
             answers = [pool.submit(guess, host) for host in range(guesses)]
             waiting, deadline = 0, time.monotonic() + 30
@@ -199,7 +200,10 @@ def test_guesses_waiting_on_the_account_cannot_pass_its_cap(
                 time.sleep(0.05)
                 with engine.connect() as probe:
                     waiting = probe.scalar(
-                        text("select count(*) from pg_locks where not granted")
+                        text(
+                            "select count(*) from pg_stat_activity where datname ="
+                            " current_database() and wait_event_type = 'Lock'"
+                        )
                     )
             assert waiting == guesses
             holder.rollback()
@@ -238,7 +242,8 @@ def test_parallel_guesses_at_a_missing_account_stop_at_its_cap(
 
     guesses = 3
     try:
-        with Session(engine) as holder, ThreadPoolExecutor(guesses) as pool:
+        # The holder closes first: a failed assert must free its lock before the pool joins.
+        with ThreadPoolExecutor(guesses) as pool, Session(engine) as holder:
             # No account row to wait on: the guesses must queue on this lock.
             holder.execute(
                 text("select pg_advisory_xact_lock(15025, hashtext(:key))"),
@@ -250,7 +255,10 @@ def test_parallel_guesses_at_a_missing_account_stop_at_its_cap(
                 time.sleep(0.05)
                 with engine.connect() as probe:
                     waiting = probe.scalar(
-                        text("select count(*) from pg_locks where not granted")
+                        text(
+                            "select count(*) from pg_stat_activity where datname ="
+                            " current_database() and wait_event_type = 'Lock'"
+                        )
                     )
             holder.rollback()
             assert waiting == guesses

@@ -891,7 +891,7 @@ def test_confirming_needs_a_recent_sign_in(shop: Shop) -> None:
 def test_a_reset_mail_cannot_bring_the_address_back(shop: Shop) -> None:
     client = visitor(uuid4().hex)
     email = sign_in(client)
-    with Session(database_engine()) as db, ThreadPoolExecutor(max_workers=1) as pool:
+    with ThreadPoolExecutor(max_workers=1) as pool, Session(database_engine()) as db:
         user = db.scalars(
             select(User).where(User.email == email).with_for_update()
         ).one()
