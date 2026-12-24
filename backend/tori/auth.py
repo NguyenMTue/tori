@@ -367,12 +367,13 @@ def me(user: Annotated[User, Depends(current_user)]) -> Profile:
 
 @router.post("/logout", status_code=204, dependencies=[Depends(require_origin)])
 def logout(request: Request, db: Database) -> Response:
-    end_guest_conversation(db, request)
+    # The session goes before the guest, as in a cart request; else the two can deadlock.
     token = request.cookies.get(session_cookie)
     if token:
         db.execute(
             delete(LoginSession).where(LoginSession.token_hash == token_hash(token))
         )
+    end_guest_conversation(db, request)
     # The next person on this browser gets no guest orders or bookings. The guest
     # row stays under a token nobody holds, so its mailed order links still work.
     guest = request.cookies.get("__Host-tori-guest")
