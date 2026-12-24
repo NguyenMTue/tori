@@ -21,7 +21,7 @@ type OwnedBike = { id: string; sku: string; last_event_id: number };
 type TradeInCredit = { bike: string; amount_minor: number; currency: Currency; store_id: number };
 type Order = Summary & {
   operator_store_id: number | null;
-  shipments: { id: string; store_id: number; status: string; promised_on: string; tracking: string | null }[];
+  shipments: { id: string; store_id: number; status: string; promised_on: string; tracking: string | null; cash_delivery_attempts?: number }[];
   transfers: { id: string; source_store_id: number; destination_store_id: number; status: string }[];
   units: { last_event_id: number; owned_bike: OwnedBike | null; id: string; name: string; sku: string; size: string | null; finish: string | null; disposition: string; shipment_id: string | null }[];
   pickup: { store_id: number; starts_at: string; state: string; ready?: boolean; can_mark_ready?: boolean } | null;
@@ -80,6 +80,13 @@ function unitState(unit: Order["units"][number], order: Order) {
   if (unit.disposition !== "active") return unit.disposition;
   const handedOver = unit.shipment_id ? order.shipments.find((row) => row.id === unit.shipment_id)?.status : order.pickup?.state;
   return handedOver === "delivered" || handedOver === "collected" ? handedOver : "active";
+}
+
+function missedDelivery({ status, cash_delivery_attempts }: Order["shipments"][number], locale: Locale) {
+  const vi = locale === "vi";
+  if (status === "returned") return vi ? "Không giao được hàng nên sẽ không giao lại. Khách không phải trả tiền." : "The parcel could not be delivered and will not be sent again. The customer has nothing to pay.";
+  if (status === "returning") return vi ? "Không giao được hàng nên sẽ không giao lại. Khách không phải trả tiền. Khi hàng về cửa hàng, hãy kiểm tra hàng. Trang này chưa ghi nhận được việc nhận lại hàng." : "The parcel could not be delivered and will not be sent again. The customer has nothing to pay. Inspect the items when they are back at the store. This page cannot record their return yet.";
+  if (status === "shipped" && cash_delivery_attempts) return vi ? "Lần giao đầu không gặp khách. Còn giao thêm một lần nữa. Nếu vẫn không gặp, đơn hàng bị hủy và khách không phải trả tiền." : "The customer was missed on the first visit. One more visit is left. If they are missed again, the order is cancelled and they have nothing to pay.";
 }
 
 export function StaffOrders({ locale }: { locale: Locale }) {
@@ -165,7 +172,8 @@ export function StaffOrder({ locale, role }: { locale: Locale; role: string }) {
       {data.units.map(unit => unit.owned_bike && <OwnedBikeEvidence key={unit.id} unit={unit} bike={unit.owned_bike}
         locale={locale} busy={busy} error={problem} save={body => act("/handover", body)} />)}
       {data.shipments.map((row) => <section key={row.id} className="admin-panel">
-        <h2>{vi ? "Giao hàng" : "Shipment"} · {row.store_id}</h2><p>{statusLabel(row.status, locale)} · {day(row.promised_on, locale)}{row.tracking && ` · ${row.tracking}`}</p>
+        <h2>{vi ? "Giao hàng" : "Shipment"} · {row.store_id}</h2><p>{statusLabel(row.status, locale)}{!["returning", "returned"].includes(row.status) && ` · ${day(row.promised_on, locale)}`}{row.tracking && ` · ${row.tracking}`}</p>
+        {missedDelivery(row, locale) && <p>{missedDelivery(row, locale)}</p>}
         {data.state === "kept" && row.status === "preparing" && <form className="staff-actions" onSubmit={(event) => {
           event.preventDefault();
           void act(`/shipments/${row.id}/dispatch`, { tracking: new FormData(event.currentTarget).get("tracking") });
