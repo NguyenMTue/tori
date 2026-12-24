@@ -61,7 +61,7 @@ test("shows handlebar heights in Vietnamese in the test ride list", async ({ pag
 });
 
 test("shows handlebar heights in Vietnamese on the visit and at the staff desk", async ({ page, baseURL }) => {
-  const booking = visit("test-ride", { name: "Test Ride", visit: { name_en: "C Line", name_vi: "C Line", size: "High handlebar", finish: "standard", sku: "CL-H" } });
+  const booking = visit("test-ride", { name: "Test Ride", name_en: "Test Ride", name_vi: "Đạp thử xe", visit: { name_en: "C Line", name_vi: "C Line", size: "High handlebar", finish: "standard", sku: "CL-H" } });
   await mock(page, baseURL, (path) => {
     if (path === "/bookings/visit") return { json: booking };
     if (path === "/me") return { json: { id: "admin", role: "admin", email: "admin@example.test", store_id: null } };
@@ -72,7 +72,8 @@ test("shows handlebar heights in Vietnamese on the visit and at the staff desk",
   await page.goto("/workshop/bookings/visit");
   await expect(page.getByText("C Line · Tay lái Cao", { exact: true })).toBeVisible();
   await page.goto("/admin/workshop/assessments");
-  await page.getByRole("button", { name: /Test Ride/ }).click();
+  await page.getByRole("button", { name: /Đạp thử xe/ }).click();
+  await expect(page.getByRole("heading", { name: /^Đạp thử xe/ })).toBeVisible();
   await expect(page.getByText("C Line · Tay lái Cao · CL-H", { exact: true })).toBeVisible();
 });
 
