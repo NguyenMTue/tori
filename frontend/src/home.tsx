@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { CSSProperties, RefObject } from "react";
 import { Link } from "react-router";
-import { centsPerDong, formatPrice, getBike, getProducts, priceText, shopRequest } from "./api";
+import { formatPrice, getBike, getProducts, priceText, shopRequest } from "./api";
 import type { BikeDetail, Currency, Locale, ProductCard } from "./api";
 import { CountUp } from "./count-up";
 import { bikeCutout, cutouts } from "./cutouts";
@@ -9,7 +9,7 @@ import { Film } from "./film";
 import type { HomeMotion } from "./home-motion";
 import { ProductPhoto } from "./media";
 import { NameLoop } from "./name-loop";
-import { RateCredit } from "./rate-credit";
+import { centsPerDong, RateCredit } from "./rate-credit";
 import { Turntable, type TurntableHandle } from "./turntable";
 import { Tyre, type TyreHandle } from "./tyre";
 import { storeName, useStores } from "./use-stores";

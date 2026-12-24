@@ -1,7 +1,8 @@
 import { fc, test } from "@fast-check/vitest";
 import { expect } from "vitest";
 
-import { centsPerDong, dongBound, formatPrice } from "./api";
+import { formatPrice } from "./api";
+import { centsPerDong, dongBound } from "./rate-credit";
 
 test.prop([fc.nat(10_000_000_000), fc.constantFrom("vi" as const, "en" as const)], { seed: 1224 })(
   "a formatted price keeps every digit of the amount",

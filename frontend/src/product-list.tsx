@@ -1,7 +1,7 @@
 import { startTransition, useEffect, useOptimistic, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Link, useSearchParams } from "react-router";
-import { centsPerDong, dongBound, formatPrice, priceText } from "./api";
+import { formatPrice, priceText } from "./api";
 import type { Display, Locale, ProductCard } from "./api";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
@@ -9,7 +9,7 @@ import { Sheet, SheetClose, SheetContent, SheetFooter, SheetHeader, SheetTitle, 
 import { BrandLogo } from "./brand-logo";
 import { bikeCutout, cutouts } from "./cutouts";
 import { ProductPhoto } from "./media";
-import { RateCredit } from "./rate-credit";
+import { centsPerDong, dongBound, RateCredit } from "./rate-credit";
 import { useReflow } from "./reflow";
 import { CardShapes, Nothing } from "./states";
 import { storeName, useStores } from "./use-stores";

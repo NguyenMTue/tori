@@ -12,17 +12,17 @@ test("the size finder opens at the bike's own chart and keeps the chosen colour"
   await expect(chosen).toBeChecked();
   const size = await page.locator(".rim-sizes input:checked").getAttribute("value");
   await page.getByRole("link", { name: "Tìm cỡ", exact: true }).click();
-  await expect(page.getByLabel("Mẫu tham khảo")).toHaveValue("road");
+  await expect.soft(page.getByLabel("Mẫu tham khảo")).toHaveValue("road");
   await page.goBack();
-  await expect(chosen).toBeChecked();
-  await expect(page.locator(".rim-sizes input:checked")).toHaveValue(size!);
+  await expect.soft(chosen).toBeChecked();
+  await expect.soft(page.locator(".rim-sizes input:checked")).toHaveValue(size!);
 
   await page.goto("/bikes/giant-talon-1");
   await page.getByRole("link", { name: "Tìm cỡ", exact: true }).click();
-  await expect(page.getByLabel("Mẫu tham khảo")).toHaveValue("mountain");
+  await expect.soft(page.getByLabel("Mẫu tham khảo")).toHaveValue("mountain");
   await page.goto("/bikes/trek-fx-2-gen-4");
   await expect(page.locator(".size-hint")).toBeVisible();
-  await expect(page.getByRole("link", { name: "Tìm cỡ", exact: true })).toHaveCount(0);
+  await expect.soft(page.getByRole("link", { name: "Tìm cỡ", exact: true })).toHaveCount(0);
 });
 
 /** The shop's own prices at a fixed rate of 25,000 dong; the test database holds no rate. */
@@ -57,7 +57,7 @@ test("the price filter takes dollars on an English page", async ({ page, isMobil
 test("the bench and the home workshop show dollars on an English page", async ({ page }) => {
   await dollars(page);
   await page.goto("/bench");
-  await expect(page.getByTestId("bench-total")).toHaveText(/^\$[\d,]+\.\d\d$/);
+  await expect.soft(page.getByTestId("bench-total")).toHaveText(/^\$[\d,]+\.\d\d$/);
   await page.goto("/");
   await expect(page.locator(".jobs b").filter({ hasText: "$" }).first()).toBeAttached();
   await expect(page.locator(".jobs b").filter({ hasText: "₫" })).toHaveCount(0);
@@ -65,16 +65,16 @@ test("the bench and the home workshop show dollars on an English page", async ({
 
 test("each page names its tab, and clothes have a plain cart button", async ({ page }) => {
   await page.goto("/");
-  await expect(page).toHaveTitle("Tori");
+  await expect.soft(page).toHaveTitle("Tori");
   await page.goto("/stores");
-  await expect(page).toHaveTitle("Cửa hàng | Tori");
+  await expect.soft(page).toHaveTitle("Cửa hàng | Tori");
   await page.goto("/bikes/giant-talon-1");
-  await expect(page).toHaveTitle(/Talon 1.* \| Tori$/);
+  await expect.soft(page).toHaveTitle(/Talon 1.* \| Tori$/);
   await page.locator(".back-link").click();
-  await expect(page).toHaveTitle("Xe đạp | Tori");
+  await expect.soft(page).toHaveTitle("Xe đạp | Tori");
   await page.goto("/gear/giant-podium-gel-gloves");
-  await expect(page).toHaveTitle(/Gloves.* \| Tori$/);
-  await expect(page.locator(".product-buy").getByRole("button", { name: "Thêm vào giỏ", exact: true })).toBeVisible();
+  await expect.soft(page).toHaveTitle(/Gloves.* \| Tori$/);
+  await expect.soft(page.locator(".product-buy").getByRole("button", { name: "Thêm vào giỏ", exact: true })).toBeVisible();
 });
 
 test("an unknown bike leads back to the list", async ({ page }) => {
@@ -87,11 +87,11 @@ test("an unknown bike leads back to the list", async ({ page }) => {
 test("the size text covers the rim line, the rate line keeps the margin and black photos are lit", async ({ page }) => {
   await dollars(page);
   await page.goto("/bikes/trek-fx-2-gen-4");
-  await expect(page.locator(".size-hint")).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
-  await expect(page.locator(".view-thumb img").nth(1)).toHaveAttribute("data-dark", "");
-  await expect(page.locator(".view-thumb img").first()).not.toHaveAttribute("data-dark", "");
+  await expect.soft(page.locator(".size-hint")).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await expect.soft(page.locator(".view-thumb img").nth(1)).toHaveAttribute("data-dark", "");
+  await expect.soft(page.locator(".view-thumb img").first()).not.toHaveAttribute("data-dark", "");
   await page.goto("/bikes");
   const credit = page.locator("main small").filter({ hasText: "USD prices are estimates." });
   await expect(credit).toBeVisible();
-  expect(await credit.evaluate((node) => parseFloat(getComputedStyle(node).paddingLeft))).toBeGreaterThanOrEqual(16);
+  expect.soft((await credit.boundingBox())!.x).toBeGreaterThanOrEqual(16);
 });

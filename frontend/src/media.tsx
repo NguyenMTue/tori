@@ -181,7 +181,7 @@ export function Viewer({ media, name, locale, initialAngle = 0, transitionName, 
     onerror: () => { setLoaded(false); setMode("error"); },
     className: loaded ? "model loaded" : "model",
   }, children);
-  return <section ref={section} className="viewer" data-free={!!stand || undefined} aria-label={gear ? (vi ? "Hình ảnh sản phẩm" : "Product media") : (vi ? "Hình ảnh xe" : "Bike media")}>
+  return <section ref={section} onLoadCapture={({ target }) => { if (target instanceof HTMLImageElement && target.closest(".view-thumb")) markDark(target); }} className="viewer" data-free={!!stand || undefined} aria-label={gear ? (vi ? "Hình ảnh sản phẩm" : "Product media") : (vi ? "Hình ảnh xe" : "Bike media")}>
     <div className="stage product-stage">
       <div className="product-still" data-hidden={loaded || undefined} data-fit={!!fit || undefined} style={{ viewTransitionName: transitionName }}
         onPointerDown={(event) => { swipe.current = event.pointerType === "touch" && event.isPrimary ? [event.clientX, event.clientY] : null; }}
@@ -216,7 +216,7 @@ export function Viewer({ media, name, locale, initialAngle = 0, transitionName, 
           const source = failed.includes(small) ? path : small;
           return <ToggleGroupItem key={path} value={path} className="view-thumb"
             aria-label={index === 0 ? (vi ? "Góc chính" : "Main view") : index === 1 && media.id != null ? (vi ? "Góc ngang" : "Side view") : `${vi ? "Góc" : "View"} ${index + 1}`}>
-            <img src={source} alt="" width="56" height="56" loading="lazy" referrerPolicy="no-referrer" onLoad={(event) => markDark(event.currentTarget)} onError={fail(source)} />
+            <img src={source} alt="" width="56" height="56" loading="lazy" referrerPolicy="no-referrer" onError={fail(source)} />
           </ToggleGroupItem>;
         })}
       </ToggleGroup>}

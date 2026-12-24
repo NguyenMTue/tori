@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
-import { centsPerDong, formatPrice, getBench, getBikes } from "./api";
+import { formatPrice, getBench, getBikes } from "./api";
 import type { Display, ProductCard, Locale } from "./api";
 import { addable, points, reasonText, specText, verdicts, zones } from "./bench-data";
 import type { BenchItem, Mount } from "./bench-data";
 import type { BenchScene } from "./bench-scene";
 import { AddToCart } from "./cart";
-import { RateCredit } from "./rate-credit";
+import { centsPerDong, RateCredit } from "./rate-credit";
 import { NativeSelect, NativeSelectOption } from "./components/ui/native-select";
 
 // The bike the bench opens with: its specs state rack and kickstand mounts.
