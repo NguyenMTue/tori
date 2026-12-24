@@ -81,6 +81,9 @@ for (const path of ["/account", "/account/security", "/me/bikes", "/cart", "/che
     if (path === "/cart" || path === "/checkout") await addToCart(page);
     const id = path === "/orders/:id" ? await placeOrder(page, baseURL!, `axe-${info.testId}-${info.retry}-${info.repeatEachIndex}`) : "";
     await check(page, path.replace(":id", id));
+    // Not the sign-in page that a lost session would have led to.
+    await expect(page).toHaveURL(path.replace(":id", id));
+    expect((await page.request.get("/api/me")).status()).toBe(200);
   });
 }
 
@@ -101,6 +104,8 @@ for (const path of [
     }
     await signIn(page, baseURL!, "delivery-admin@example.test");
     await check(page, path.replace(":id", id));
+    // The desk itself, not its sign-in form.
+    await expect(page.getByText("delivery-admin@example.test").first()).toBeVisible();
   });
 }
 
@@ -109,4 +114,5 @@ test("axe finds no WCAG A or AA fault on the staff sign-in and a staff member's 
   await check(page, "/admin");
   await signIn(page, baseURL!, "aftercare-staff@example.test");
   await check(page, "/admin/orders");
+  await expect(page.getByText("aftercare-staff@example.test").first()).toBeVisible();
 });
