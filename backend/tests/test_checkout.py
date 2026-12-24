@@ -4362,6 +4362,17 @@ def test_return_one_unit_uses_original_net_without_shipping(
     with Session(database_engine()) as db:
         refund = db.scalar(select(Refund).where(Refund.order_id == order_id))
         assert refund is not None and not refund.includes_delivery_fee
+    rest = client.post(
+        f"{path}/cancel",
+        headers={**headers, "Idempotency-Key": "rest"},
+        json={
+            "revision": client.get(path).json()["revision"],
+            "shipment_ids": [detail["shipments"][1]["id"]],
+        },
+    )
+    assert rest.status_code == 200, rest.text
+    # Nothing is left with the customer, but one parcel was delivered.
+    assert not client.get(path).json()["cancelled"]
 
 
 def test_cancelled_transfer_credits_destination_only_after_receipt(

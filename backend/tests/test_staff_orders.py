@@ -5,10 +5,12 @@ from uuid import UUID, uuid4
 import pytest
 import test_checkout
 from fastapi.testclient import TestClient
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 from test_checkout import (
     create_paid_split_delivery,
     headers,
+    make_overdue,
     origin,
     pay_request,
     pickup_slot,
@@ -17,7 +19,8 @@ from test_checkout import (
 
 from tori.db import database_engine
 from tori.main import app
-from tori.models import Order
+from tori.models import Inventory, Order, OrderUnit, Shipment, Variant
+from tori.orders import decide_capture, expire_due
 
 pytestmark = test_checkout.pytestmark
 checkout_data = test_checkout.checkout_data
@@ -97,6 +100,84 @@ def test_desk_shows_each_store_its_refunds_and_when_all_is_cancelled(
             assert cancelled() == {done == 1}
         assert shown(one) == refunds[:1]
         assert shown(two) == refunds[1:]
+
+
+def test_a_store_sees_only_its_part_of_a_refund_for_two_stores(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    buyer, sku, stores = checkout_data
+    order_id = create_paid_split_delivery(buyer, sku, stores)
+    path = f"/api/orders/{order_id}"
+    order = buyer.get(path).json()
+    with Session(database_engine()) as db, db.begin():
+        # Different prices, so that the part of one store is not that of the other.
+        first, second = db.scalars(
+            select(OrderUnit)
+            .join(Shipment, OrderUnit.shipment_id == Shipment.id)
+            .where(Shipment.order_id == order_id)
+            .order_by(Shipment.store_id)
+        )
+        for unit, more in ((first, 1_000), (second, -1_000)):
+            unit.gross_minor += more
+            unit.net_minor += more
+    response = buyer.post(
+        f"{path}/cancel",
+        headers={**headers, "Idempotency-Key": uuid4().hex},
+        json={
+            "revision": order["revision"],
+            "shipment_ids": [row["id"] for row in order["shipments"]],
+        },
+    )
+    assert response.status_code == 200, response.text
+    for store, amount, fee in (
+        (None, 13_150_250, True),
+        (stores[0], 6_501_125, False),
+        (stores[1], 6_499_125, False),
+    ):
+        with TestClient(app, base_url=origin, client=(uuid4().hex, 5000)) as desk:
+            staff_login(desk, store)
+            assert desk.get(f"/api/admin/orders/{order_id}").json()["refunds"] == [
+                {"amount_minor": amount, "status": "due", "includes_delivery_fee": fee}
+            ]
+
+
+def test_a_store_sees_the_whole_refund_of_a_payment_that_was_not_kept(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    buyer, sku, stores = checkout_data
+    twice = create_paid_split_delivery(buyer, sku, stores)
+
+    def set_stock(count: int) -> None:
+        with Session(database_engine()) as db, db.begin():
+            variant = select(Variant.id).where(Variant.sku == sku)
+            db.execute(
+                update(Inventory)
+                .where(Inventory.variant_id.in_(variant))
+                .values(on_hand=count)
+            )
+
+    set_stock(1)
+    late = place(sku, stores[0], "pending")
+    make_overdue(late)
+    expire_due(database_engine())
+    set_stock(0)
+    for order_id, amount, seen_by in (
+        (twice, 13_150_250, stores[:2]),
+        (late, 6_500_125, stores[:1]),
+    ):
+        with Session(database_engine()) as db, db.begin():
+            assert decide_capture(db, order_id, uuid4().hex, amount, "VND") == (
+                "reversal"
+            )
+        for store in (None, *stores[:2]):
+            with TestClient(app, base_url=origin, client=(uuid4().hex, 5000)) as desk:
+                staff_login(desk, store)
+                page = desk.get(f"/api/admin/orders/{order_id}")
+                if store is not None and store not in seen_by:
+                    assert page.status_code == 404
+                    continue
+                refunds = page.json()["refunds"]
+                assert [row["amount_minor"] for row in refunds] == [amount]
 
 
 @pytest.mark.parametrize("checkout_data", ["accessory"], indirect=True)

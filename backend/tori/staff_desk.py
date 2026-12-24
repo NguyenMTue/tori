@@ -5,7 +5,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel
-from sqlalchemy import Text, cast, func, or_, select, union_all
+from sqlalchemy import Text, and_, cast, func, or_, select, union_all
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -160,13 +160,34 @@ def order_scope(store_id: int) -> ColumnElement[bool]:
     )
 
 
-def refund_scope(store_id: int) -> ColumnElement[bool]:
-    return or_(
-        Refund.id.in_(
-            select(RefundUnit.refund_id).join(OrderUnit).where(unit_scope(store_id))
-        ),
-        Refund.booking_id.in_(select(Booking.id).where(Booking.store_id == store_id)),
+def store_refunds(
+    db: Session, order_id: UUID, store_id: int | None
+) -> list[RefundView]:
+    """Every refund, or for a store its own part of those with items of more stores."""
+    query = (
+        select(Refund, func.count(RefundUnit.unit_id), func.sum(OrderUnit.net_minor))
+        .outerjoin(RefundUnit, RefundUnit.refund_id == Refund.id)
+        .outerjoin(OrderUnit, OrderUnit.id == RefundUnit.unit_id)
+        .where(Refund.order_id == order_id)
+        .group_by(Refund.id)
+        .order_by(Refund.id)
     )
+    items = {refund.id: count for refund, count, _ in db.execute(query)}
+    if store_id is not None:
+        # Without items or a visit it is for the whole order, like a late payment.
+        whole = and_(RefundUnit.unit_id.is_(None), Refund.booking_id.is_(None))
+        visits = select(Booking.id).where(Booking.store_id == store_id)
+        query = query.where(
+            or_(whole, unit_scope(store_id), Refund.booking_id.in_(visits))
+        )
+    return [
+        RefundView.model_validate(refund)
+        if count == items[refund.id]
+        else RefundView(
+            amount_minor=own, status=refund.status, includes_delivery_fee=False
+        )
+        for refund, count, own in db.execute(query)
+    ]
 
 
 def order_match(term: str) -> ColumnElement[bool]:
@@ -267,9 +288,7 @@ def order_detail(
             .join(OrderUnit, ReturnClaim.unit_id == OrderUnit.id)
             .where(ReturnClaim.order_id == order_id)
         )
-        refunds = select(Refund).where(Refund.order_id == order_id)
         if store_id is not None:
-            refunds = refunds.where(refund_scope(store_id))
             shipments = shipments.where(shipment_scope(store_id))
             transfers = transfers.where(transfer_scope(store_id))
             units = units.where(unit_scope(store_id))
@@ -298,10 +317,7 @@ def order_detail(
             if cash is not None and actor.role == "admin"
             else [],
             currency=order.currency,
-            refunds=[
-                RefundView.model_validate(refund)
-                for refund in db.scalars(refunds.order_by(Refund.id))
-            ],
+            refunds=store_refunds(db, order.id, store_id),
             shipments=[
                 ShipmentView.model_validate(row)
                 for row in db.scalars(shipments.order_by(Shipment.id))
