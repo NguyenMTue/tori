@@ -1062,6 +1062,36 @@ def test_confirming_needs_a_recent_sign_in(shop: Shop) -> None:
     assert shop.admin.post(path).status_code == 204
 
 
+def test_an_admin_with_only_a_provider_sign_in_sets_a_password_and_confirms(
+    shop: Shop,
+) -> None:
+    """The way out that the desk names in its refusal."""
+    client = visitor(uuid4().hex)
+    email = sign_in(client)
+    requested(client)
+    [row] = [row for row in desk_pages(shop.admin) if row["email"] == email]
+    path = f"{desk_url}/{row['id']}/confirm"
+    with Session(database_engine()) as db, db.begin():
+        admin = db.get_one(User, shop.admin_id)
+        admin_email, admin.password_hash = admin.email, None
+        db.execute(
+            update(LoginSession)
+            .where(LoginSession.user_id == admin.id)
+            .values(proved_at=None)
+        )
+    assert shop.admin.post(path).status_code == 401
+    assert shop.admin.post("/api/me/password/link").status_code == 204
+    [message] = mails(admin_email)
+    token = message.link.partition("#token=")[2]
+    login = {"email": admin_email, "password": "a new password"}
+    saved = shop.admin.post(
+        "/api/auth/email/reset", json={"token": token, "password": login["password"]}
+    )
+    assert saved.status_code == 204, saved.text
+    assert shop.admin.post("/api/auth/login", json=login).status_code == 200
+    assert shop.admin.post(path).status_code == 204
+
+
 def test_granting_a_desk_role_needs_a_recent_sign_in(shop: Shop) -> None:
     client = visitor(uuid4().hex)
     email = sign_in(client)

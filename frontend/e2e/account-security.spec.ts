@@ -244,7 +244,7 @@ test("the desk sees why a deletion must wait and confirms the rest", async ({ pa
     }
   }
   const ready = page.getByRole("region", { name: "ready@example.test" });
-  for (const answer of ["Sign out, sign in again, then confirm.", "Not deleted: something is still open.", "The account's personal data was deleted."]) {
+  for (const answer of ["Sign out, sign in again with your password, then confirm. If you only sign in with Google or Facebook, first set a password: in the shop, open Account, then Security and data.", "Not deleted: something is still open.", "The account's personal data was deleted."]) {
     await ready.getByRole("button", { name: "Confirm deletion" }).click();
     await expect(page.getByRole("alertdialog")).toContainText("ready@example.test will lose the account.");
     await page.getByRole("alertdialog").getByRole("button", { name: "Confirm deletion" }).click();

@@ -37,7 +37,7 @@ export function StaffDeletions({ locale }: { locale: Locale }) {
       const status = failure instanceof RequestError ? failure.status : 0;
       setNotice(status === 409 ? (vi ? "Chưa xóa được: có việc còn dở. Xem lý do bên dưới." : "Not deleted: something is still open. See the reason below.")
         : status === 404 ? (vi ? "Khách đã rút yêu cầu, hoặc yêu cầu đã được xác nhận." : "The customer withdrew the request, or it is already confirmed.")
-        : status === 401 ? (vi ? "Chưa xóa: bước này cần lần đăng nhập trong 15 phút gần đây. Hãy đăng xuất, đăng nhập lại rồi xác nhận." : "Not deleted: this step needs a sign-in from the last 15 minutes. Sign out, sign in again, then confirm.")
+        : status === 401 ? (vi ? "Chưa xóa: bước này cần đăng nhập bằng mật khẩu trong 15 phút gần đây. Hãy đăng xuất, đăng nhập lại bằng mật khẩu rồi xác nhận. Nếu bạn chỉ đăng nhập bằng Google hoặc Facebook, trước hết hãy vào cửa hàng, mở Tài khoản, chọn Bảo mật và dữ liệu để đặt mật khẩu." : "Not deleted: this step needs a password sign-in from the last 15 minutes. Sign out, sign in again with your password, then confirm. If you only sign in with Google or Facebook, first set a password: in the shop, open Account, then Security and data.")
         : (vi ? "Không xác nhận được. Danh sách đang được tải lại." : "Could not confirm. Reloading the list."));
     } finally {
       setVersion((value) => value + 1);
