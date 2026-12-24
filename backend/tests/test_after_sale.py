@@ -44,6 +44,7 @@ from tori.db import database_engine
 from tori.main import app
 from tori.models import (
     AdminAuditEvent,
+    Assessment,
     Booking,
     Inventory,
     Order,
@@ -153,6 +154,10 @@ def test_a_test_ride_needs_the_bike_in_stock_at_that_store(
     assert ride(client, sku, stores[1], late, "none") == (
         409,
         {"code": "test_ride_unavailable"},
+    )
+    assert ride(client, sku, stores[0], first, "ride-0", contact=None) == (
+        422,
+        {"code": "contact_required"},
     )
     status, booking = ride(client, sku, stores[0], first, "ride-1")
     assert status == 201, booking
@@ -297,6 +302,46 @@ def test_first_year_service_is_one_free_visit_for_a_received_bike(
     with TestClient(app, base_url=origin) as stranger:
         start_guest(stranger)
         assert stranger.get(f"/api/orders/{order_id}/first-service").status_code == 404
+
+
+def test_a_guest_books_the_first_year_service_with_the_contact_on_the_order(
+    shop: Shop,
+) -> None:
+    _, admin, sku, stores = shop
+    day = soon_day(stores[0])
+    with (
+        TestClient(app, base_url=origin, client=(f"guest-{sku}", 5000)) as guest,
+        TestClient(app, base_url=origin, client=(f"other-{sku}", 5000)) as stranger,
+    ):
+        first, second, *_ = starts(guest, stores[0], day, "first-year-service")
+        order_id = card_order(guest, sku, stores[0])
+        capture(order_id)
+        collect(admin, order_id)
+        unit = first_service(guest, order_id)[0]["unit_id"]
+
+        # Somebody else's order lends nobody its contact.
+        start_guest(stranger)
+        assert book_service(stranger, order_id, unit, stores[0], first, "one") == (
+            404,
+            {"code": "order_not_found"},
+        )
+        status, booking = book_service(guest, order_id, unit, stores[0], first, "one")
+        assert status == 201, booking
+        assert "contact" not in booking
+        again = book_service(guest, order_id, unit, stores[0], first, "one")
+        assert again == (201, booking)
+        assert book_service(guest, order_id, unit, stores[0], second, "two") == (
+            409,
+            {"code": "first_service_unavailable"},
+        )
+        # The visit belongs to the guest who booked it.
+        path = f"/api/bookings/{booking['id']}"
+        assert guest.get(path).status_code == 200
+        assert stranger.get(path).status_code == 404
+    with Session(database_engine()) as db:
+        visit = db.get_one(Assessment, UUID(str(booking["id"])))
+        assert visit.principal == db.get_one(Order, order_id).principal
+        assert visit.request_data["contact"] == "buyer@example.test"
 
 
 def test_first_year_service_ends_a_year_after_the_bike_arrived(shop: Shop) -> None:

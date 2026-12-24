@@ -266,7 +266,9 @@ def book_first_service(
             "until": found.until.isoformat(),
         }
 
-    return create_visit(data, key, request, response, db, "first-year-service", check)
+    return create_visit(
+        data, key, request, response, db, "first-year-service", check, order_id
+    )
 
 
 # Trade-in

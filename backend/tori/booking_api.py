@@ -437,6 +437,7 @@ def create_visit(
     db: Database,
     code: str,
     check: VisitCheck | None = None,
+    order_id: UUID | None = None,
 ) -> BookingDetail:
     """A free visit outside checkout: a repair assessment, test ride or free service."""
     response.headers["Cache-Control"] = "no-store"
@@ -445,9 +446,14 @@ def create_visit(
         principals = assessment_principals(db, request)
         if data.contact is None:
             user = db.get(User, principals[0])
-            if user is None:
+            if user is not None:
+                data.contact = user.email
+            elif order_id is not None:
+                # Whoever may open the order; the answer never shows them the contact.
+                order = owner_order(db, order_id, request, allow_grant=True)
+                data.contact = (order.snapshot.get("contact") or {}).get("email")
+            if data.contact is None:
                 raise HTTPException(422, detail={"code": "contact_required"})
-            data.contact = user.email
         payload = data.model_copy(
             update={"starts_at": data.starts_at.astimezone(UTC)}
         ).model_dump(mode="json")
