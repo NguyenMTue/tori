@@ -120,6 +120,14 @@ for (const locale of locales) test(`two parcels have a number and their goods in
   }
 });
 
+for (const locale of locales) test(`the desk names the stores of parcels and transfers in ${locale}`, async ({ page }) => {
+  await page.route("**/api/stores", (route) => route.fulfill({ json: [{ id: 1, code: "HCM", name_vi: "Thành phố Hồ Chí Minh", name_en: "Ho Chi Minh City" }, { id: 2, code: "HN", name_vi: "Hà Nội", name_en: "Hanoi" }] }));
+  const transfer = { id: "move", source_store_id: 2, destination_store_id: 1, status: "in_transit" };
+  await open(page, locale, `/admin/orders/${id}`, { ...deskOrder, shipments: [parcel], transfers: [transfer] });
+  await expect(page.getByRole("heading", { level: 2 }).filter({ hasText: /Giao hàng|Shipment|Chuyển kho|Transfer/ })).toHaveText(locale === "vi"
+    ? ["Giao hàng · TP. Hồ Chí Minh", "Chuyển kho · Hà Nội → TP. Hồ Chí Minh"] : ["Shipment · Ho Chi Minh City", "Transfer · Hanoi → Ho Chi Minh City"]);
+});
+
 for (const locale of locales) test(`a missed cash delivery says what comes next in ${locale}`, async ({ page }) => {
   await open(page, locale, `/orders/${id}`, { ...customerOrder, cash, shipments: [{ ...parcel, cash_delivery_attempts: 1 }] });
   await expect(page.getByText(locale === "vi" ? "Lần giao đầu không gặp bạn. Chúng tôi sẽ giao thêm một lần nữa." : "We missed you on the first visit. We will try once more.")).toBeVisible();

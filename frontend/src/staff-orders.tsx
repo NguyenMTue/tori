@@ -142,6 +142,11 @@ export function StaffOrder({ locale, role }: { locale: Locale; role: string }) {
   const { data, setData, error } = useAdminData<Order>(path);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
+  const stores = useStores();
+  const storeOf = (id: number) => {
+    const store = stores?.find((item) => item.id === id);
+    return store ? storeName(store, locale) : id;
+  };
   const pickupStatus = useRef<HTMLParagraphElement>(null);
 
   async function act(action: string, body?: object, key?: string) {
@@ -178,7 +183,7 @@ export function StaffOrder({ locale, role }: { locale: Locale; role: string }) {
           <strong>{unit.name}</strong> · {unit.sku}{unit.size && ` · ${unit.size}`}{unit.finish && ` · ${unit.finish}`} · {statusLabel(unitState(unit, data), locale)}
         </li>)}</ul> : <p>{vi ? "Không có sản phẩm được phân công." : "No assigned items."}</p>}
       </section>
-      {data.trade_in && <TradeInPanel credit={data.trade_in} locale={locale} />}
+      {data.trade_in && <TradeInPanel credit={data.trade_in} store={storeOf(data.trade_in.store_id)} locale={locale} />}
       {data.state === "kept" && data.units.some(u => u.size) && (data.units.some(u => u.size && u.can_hand_over)
         ? <Evidence units={data.units.filter(u => u.can_hand_over)} locale={locale} busy={busy} error={problem} save={body => act("/handover", body)} />
         : <section className="admin-panel"><h2>{vi ? "Phiếu bàn giao" : "Handover Card"}</h2><p>{data.units.some(u => u.size && unitState(u, data) === "active")
@@ -187,7 +192,7 @@ export function StaffOrder({ locale, role }: { locale: Locale; role: string }) {
       {data.units.map(unit => unit.owned_bike && <OwnedBikeEvidence key={unit.id} unit={unit} bike={unit.owned_bike}
         locale={locale} busy={busy} error={problem} save={body => act("/handover", body)} />)}
       {data.shipments.map((row) => <section key={row.id} className="admin-panel">
-        <h2>{vi ? "Giao hàng" : "Shipment"} · {row.store_id}</h2><p>{statusLabel(row.status, locale)}{!["returning", "returned", "cancelled"].includes(row.status) && ` · ${day(row.promised_on, locale)}`}{row.tracking && ` · ${row.tracking}`}</p>
+        <h2>{vi ? "Giao hàng" : "Shipment"} · {storeOf(row.store_id)}</h2><p>{statusLabel(row.status, locale)}{!["returning", "returned", "cancelled"].includes(row.status) && ` · ${day(row.promised_on, locale)}`}{row.tracking && ` · ${row.tracking}`}</p>
         {missedDelivery(row, locale) && <p>{missedDelivery(row, locale)}</p>}
         {data.state === "kept" && row.status === "preparing" && <form className="staff-actions" onSubmit={(event) => {
           event.preventDefault();
@@ -197,7 +202,7 @@ export function StaffOrder({ locale, role }: { locale: Locale; role: string }) {
         {data.state === "kept" && row.status === "shipped" && data.cash?.state !== "cash_due" && <WaitButton busy={busy} error={problem} onClick={() => void act(`/shipments/${row.id}/deliver`)}>{vi ? "Xác nhận đã giao" : "Mark delivered"}</WaitButton>}
       </section>)}
       {data.transfers.map((row) => <section key={row.id} className="admin-panel">
-        <h2>{vi ? "Chuyển kho" : "Transfer"} · {row.source_store_id} → {row.destination_store_id}</h2><p>{statusLabel(row.status, locale)}</p>
+        <h2>{vi ? "Chuyển kho" : "Transfer"} · {storeOf(row.source_store_id)} → {storeOf(row.destination_store_id)}</h2><p>{statusLabel(row.status, locale)}</p>
         {row.status === "allocated" && (role === "admin" || data.operator_store_id === row.source_store_id) && <WaitButton busy={busy} error={problem} onClick={() => void act(`/transfers/${row.id}/dispatch`)}>{vi ? "Gửi hàng chuyển kho" : "Dispatch transfer"}</WaitButton>}
         {row.status === "in_transit" && (role === "admin" || data.operator_store_id === row.destination_store_id) && <WaitButton busy={busy} error={problem} onClick={() => void act(`/transfers/${row.id}/receive`)}>{vi ? "Nhận hàng chuyển kho" : "Receive transfer"}</WaitButton>}
       </section>)}
@@ -262,12 +267,11 @@ export function StaffOrder({ locale, role }: { locale: Locale; role: string }) {
   </>;
 }
 
-function TradeInPanel({ credit, locale }: { credit: TradeInCredit; locale: Locale }) {
+function TradeInPanel({ credit, store, locale }: { credit: TradeInCredit; store: string | number; locale: Locale }) {
   const vi = locale === "vi";
-  const store = useStores()?.find((item) => item.id === credit.store_id);
   return <section className="admin-panel"><h2>{vi ? "Thu cũ đổi mới" : "Trade-in"}</h2>
     <p><strong>{credit.bike}</strong> · {formatPrice(credit.amount_minor, locale, credit.currency)}</p>
-    <p>{vi ? "Cửa hàng báo giá" : "Quoted by"}: {store ? storeName(store, locale) : credit.store_id}</p>
+    <p>{vi ? "Cửa hàng báo giá" : "Quoted by"}: {store}</p>
   </section>;
 }
 
