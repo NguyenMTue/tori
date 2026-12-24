@@ -10,7 +10,9 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "test": "vitest run",
-    "test:e2e": "playwright install chromium && pnpm build && playwright test"
+    "test:changed": "vitest run --changed origin/main",
+    "test:e2e": "playwright install chromium && pnpm build && playwright test",
+    "e2e:changed": "playwright test --only-changed=origin/main --reporter=line"
   },
   "dependencies": {
     "@astryxdesign/core": "0.7.31",
