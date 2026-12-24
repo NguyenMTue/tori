@@ -165,8 +165,8 @@ jobs:
           PLAYWRIGHT_JSON_OUTPUT_NAME: results.json
       - name: Summary
         run: |
-          echo "Shard reports merged: $(ls all-blob/*.zip | wc -l) of 4" >> "$GITHUB_STEP_SUMMARY"
-          jq -r -f e2e/summary.jq results.json >> "$GITHUB_STEP_SUMMARY"
+          echo "Shard reports merged: $(ls all-blob/*.zip | wc -l) of 4" | tee -a "$GITHUB_STEP_SUMMARY"
+          jq -r -f e2e/summary.jq results.json | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: playwright-report
