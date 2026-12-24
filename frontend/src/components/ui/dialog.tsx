@@ -1,7 +1,7 @@
 import * as React from "react"
 import { cn } from "cn"
 
-import { AstryxDialog, BottomSheet, inBody, OverlayClose, OverlayRoot, OverlayTitle, OverlayTrigger, useMounted, useOverlay, type OverlayProps } from "@/components/ui/overlay"
+import { AstryxDialog, BottomSheet, inBody, OverlayClose, OverlayDescription, OverlayRoot, OverlayTitle, OverlayTrigger, useMounted, useOverlay, type OverlayProps } from "@/components/ui/overlay"
 import { useIsMobile } from "@/hooks/use-mobile"
 
 const Dialog = (props: OverlayProps) => <OverlayRoot {...props} />
@@ -10,10 +10,10 @@ const DialogClose = OverlayClose
 
 /** A window in the middle of the screen; on a phone it comes up from the bottom. */
 function DialogContent({ className, children }: { className?: string; children?: React.ReactNode }) {
-  const { open, setOpen, name } = useOverlay()
+  const { open, setOpen, name, describedBy } = useOverlay()
   const phone = useIsMobile()
   const mounted = useMounted(open)
-  const shared = { "data-slot": "dialog-content", className, isOpen: open, onOpenChange: setOpen, padding: 6 } as const
+  const shared = { "data-slot": "dialog-content", className, isOpen: open, onOpenChange: setOpen, padding: 6, "aria-describedby": describedBy } as const
   if (!mounted) return null
   return inBody(phone
     ? <BottomSheet {...shared} label={name} height="hug">{children}</BottomSheet>
@@ -33,7 +33,7 @@ function DialogTitle(props: React.ComponentProps<"h2">) {
 }
 
 function DialogDescription({ className, ...props }: React.ComponentProps<"p">) {
-  return <p data-slot="dialog-description" className={cn("text-muted-foreground", className)} {...props} />
+  return <OverlayDescription data-slot="dialog-description" className={cn("text-muted-foreground", className)} {...props} />
 }
 
 export { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger }

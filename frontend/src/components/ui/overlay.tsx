@@ -4,7 +4,7 @@ import { createPortal } from "react-dom"
 import { Button } from "@/components/ui/button"
 
 /** The parts that Dialog and Sheet share: who opens and closes the window, and its name. */
-type Overlay = { open: boolean; setOpen: (open: boolean) => void; name: string; setName: (name: string) => void }
+type Overlay = { open: boolean; setOpen: (open: boolean) => void; name: string; setName: (name: string) => void; describedBy?: string; setDescribed: (described: boolean) => void }
 const OverlayContext = React.createContext<Overlay | null>(null)
 
 export function useOverlay() {
@@ -18,8 +18,10 @@ export type OverlayProps = { open?: boolean; onOpenChange?: (open: boolean) => v
 export function OverlayRoot({ open, onOpenChange, children }: OverlayProps) {
   const [own, setOwn] = React.useState(false)
   const [name, setName] = React.useState("")
+  const [described, setDescribed] = React.useState(false)
+  const description = React.useId()
   const setOpen = (next: boolean) => { setOwn(next); onOpenChange?.(next) }
-  return <OverlayContext value={{ open: open ?? own, setOpen, name, setName }}>{children}</OverlayContext>
+  return <OverlayContext value={{ open: open ?? own, setOpen, name, setName, describedBy: described ? description : undefined, setDescribed }}>{children}</OverlayContext>
 }
 
 /** True while the window is open and for the moment it takes to slide away; Astryx itself keeps closed content in the page. */
@@ -70,4 +72,11 @@ export function OverlayTitle(props: React.ComponentProps<"h2">) {
   const { setName } = useOverlay()
   // Astryx's Drawer and BottomSheet take their name as text.
   return <h2 {...props} ref={(title) => { if (title) setName(title.textContent ?? "") }} />
+}
+
+/** The window's description; the window points to it with aria-describedby only while it is there. */
+export function OverlayDescription(props: React.ComponentProps<"p">) {
+  const { describedBy, setDescribed } = useOverlay()
+  React.useEffect(() => { setDescribed(true); return () => setDescribed(false) }, [setDescribed])
+  return <p {...props} id={describedBy} />
 }
