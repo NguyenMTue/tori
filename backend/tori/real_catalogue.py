@@ -158,14 +158,15 @@ def seed_real_catalogue(
         # Serialize the importer on the product identity, including items without Bike rows.
         existing = db.scalar(select(Product).where(Product.slug == item.id))
         if existing is not None:
-            if existing.provenance.get("photos") != record.get("photos"):
-                # Photos belong to the snapshot: shops seeded earlier still name
-                # the makers' sites.
-                existing.provenance = {
-                    **existing.provenance,
-                    "photos": record.get("photos"),
-                    "missing": record.get("missing"),
-                }
+            # The record and its specs belong to the snapshot: shops seeded earlier
+            # keep old photos and fixed mistakes, and the weight check needs them fresh.
+            sources = existing.provenance.get("variant_weight_sources")
+            existing.provenance = (
+                record
+                if sources is None
+                else {**record, "variant_weight_sources": sources}
+            )
+            existing.specs = item.specs or {}
             if (
                 grams is not None
                 and existing.kind == kind
