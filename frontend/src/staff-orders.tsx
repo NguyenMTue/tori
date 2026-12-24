@@ -52,6 +52,7 @@ const reviewReasons: Record<string, { vi: string; en: string }> = {
   session_not_found: { vi: "Không tìm thấy phiên thanh toán trên Stripe", en: "No payment session was found at Stripe" },
   refund_outcome_unknown: { vi: "Chưa rõ Stripe đã hoàn tiền hay chưa", en: "Stripe did not confirm whether the refund went through" },
   refund_refused: { vi: "Khoản hoàn tiền bị từ chối nhiều lần", en: "The refund was refused several times" },
+  refund_bounced: { vi: "Stripe báo đã hoàn tiền, sau đó báo không thành công", en: "Stripe reported the refund as done, then as failed" },
   provider_refund_missing: { vi: "Không tìm thấy khoản hoàn tiền trên Stripe", en: "The refund was not found at Stripe" },
   dispute_open: { vi: "Khách đang khiếu nại khoản thanh toán", en: "The payment is disputed" },
   unknown_refund: { vi: "Stripe có khoản hoàn tiền không do Tori tạo", en: "Stripe shows a refund Tori did not create" },
@@ -227,13 +228,13 @@ export function StaffOrder({ locale, role }: { locale: Locale; role: string }) {
         {claim.status === "approved" && claim.exchange?.reserved && <>
           <p>{vi ? "Kết quả kiểm tra quyết định việc đổi hàng:" : "The inspection decides what happens to the exchange:"}</p>
           <ul>{(vi ? [
-            "“Có thể bán” và “Chưa sử dụng”: vẫn đổi hàng, món mới tiếp tục được giữ.",
-            "“Hư hỏng”, “Có lỗi”, “Sai sản phẩm” hoặc “Không vừa”: không đổi nữa, chuyển thành trả hàng và hoàn tiền. Món mới không còn được giữ.",
-            "“Không đủ điều kiện”: không đổi và không hoàn tiền. Món mới không còn được giữ.",
+            "“Có thể bán” và “Chưa sử dụng”: vẫn đổi hàng, món mới tiếp tục được giữ nếu tiếp nhận trước khi hết hạn giữ.",
+            "“Hư hỏng”, “Có lỗi”, “Sai sản phẩm” hoặc “Không vừa”, trừ khi chọn “Không đủ điều kiện”: không đổi nữa, chuyển thành trả hàng và hoàn tiền. Món mới không còn được giữ.",
+            "“Không đủ điều kiện”, dù tình trạng nào: không đổi và không hoàn tiền. Món mới không còn được giữ.",
           ] : [
-            "“saleable” and “unused”: the exchange goes on and the new item stays held.",
-            "“damaged”, “faulty”, “wrong” or “wrong fit”: no exchange. It becomes a return with a refund, and the new item is no longer held.",
-            "“ineligible”: no exchange and no refund. The new item is no longer held.",
+            "“saleable” and “unused”: the exchange goes on and the new item stays held if you receive the item before the hold ends.",
+            "“damaged”, “faulty”, “wrong” or “wrong fit”, unless “ineligible” is chosen: no exchange. It becomes a return with a refund, and the new item is no longer held.",
+            "“ineligible”, in either condition: no exchange and no refund. The new item is no longer held.",
           ]).map((line) => <li key={line}>{line}</li>)}</ul>
         </>}
         {(claim.status === "approved" || claim.status === "received" && claim.exchange?.reserved || role === "admin" && ["requested", "received"].includes(claim.status)) && <form className="staff-actions" onSubmit={(event) => {

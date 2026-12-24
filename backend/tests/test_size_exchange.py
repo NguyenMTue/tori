@@ -497,6 +497,8 @@ def test_every_other_ending_frees_the_new_item(
         )
         assert done(act(admin, order_id, claim, "settle"))["refund_minor"] == 6_500_125
     assert refunds(order_id) == [6_500_125]
+    # Collected and brought back is not cancelled.
+    assert not buyer.get(f"/api/orders/{order_id}").json()["cancelled"]
 
 
 def test_a_delivered_item_is_swapped_from_the_store_that_sent_it(
