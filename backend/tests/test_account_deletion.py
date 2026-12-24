@@ -21,7 +21,14 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select, text, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
-from test_account_data import Person, Shop, customer_life, visitor, warranty_life
+from test_account_data import (
+    Person,
+    Shop,
+    customer_life,
+    signed_in_ago,
+    visitor,
+    warranty_life,
+)
 from test_account_security import mails
 from test_cash import sign_in
 from test_checkout import audit_mark, pay_request, pickup_slot
@@ -30,6 +37,7 @@ from test_social_signup import FakeProvider
 from tori import account_deletion
 from tori.account import Mailbox
 from tori.account_deletion import blockers, erase, lock_history, page_size
+from tori.account_export import guest_visits, linked_orders
 from tori.account_mail import queue_proof
 from tori.auth import login_provider, passwords
 from tori.db import Base, database_engine
@@ -399,15 +407,6 @@ def test_request_can_be_withdrawn_until_it_is_confirmed(shop: Shop) -> None:
     assert client.post(own_url).status_code == 429
 
 
-def signed_in_ago(email: str, minutes: int) -> None:
-    with Session(database_engine()) as db, db.begin():
-        db.execute(
-            update(LoginSession)
-            .where(LoginSession.user_id.in_(select(User.id).where(User.email == email)))
-            .values(proved_at=func.clock_timestamp() - timedelta(minutes=minutes))
-        )
-
-
 def test_requesting_needs_a_recent_sign_in(shop: Shop) -> None:
     """Someone at a session left open cannot ask for what cannot be undone."""
     client = visitor(uuid4().hex)
@@ -604,8 +603,8 @@ def test_a_dotted_capital_i_is_not_a_plain_i(shop: Shop) -> None:
     with Session(database_engine()) as db:
         for email, theirs in ((dotted, True), (plain, False)):
             user = db.scalars(select(User).where(User.email == email)).one()
-            orders = db.scalars(account_deletion.linked_orders(user)).all()
-            visits = db.scalars(account_deletion.guest_visits(user)).all()
+            orders = db.scalars(linked_orders(user)).all()
+            visits = db.scalars(guest_visits(user)).all()
             assert (order_id in orders, visit in visits) == (theirs, theirs)
 
 

@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -29,6 +29,8 @@ mutation = [Depends(require_origin)]
 max_requests = 3
 password_tries = 10
 SignedIn = Annotated[User, Depends(current_user)]
+# What cannot be undone, or reads what others typed, needs more than an open session.
+recent_sign_in = timedelta(minutes=15)
 
 
 class PasswordState(BaseModel):
@@ -72,6 +74,15 @@ def limit_account(
 
 def current_hash(request: Request) -> bytes:
     return token_hash(request.cookies[session_cookie])
+
+
+def require_recent_sign_in(request: Request, db: Database) -> None:
+    recent = select(LoginSession.id).where(
+        LoginSession.token_hash == current_hash(request),
+        LoginSession.proved_at > func.clock_timestamp() - recent_sign_in,
+    )
+    if db.scalar(recent) is None:
+        raise HTTPException(401, detail={"code": "recent_sign_in_required"})
 
 
 def other_sessions(request: Request, user: User) -> ColumnElement[bool]:
