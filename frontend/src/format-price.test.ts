@@ -28,6 +28,8 @@ test.each([
   [6_502_500, "25500", 25_500],
   [124, "25000", 1],
   [0, "25000", 0],
+  // Exactly half a cent; floating point gives 62.
+  [54, "86.4", 63],
   // One dong below, on and above half a cent.
   [250_000_124, "25000", 1_000_000],
   [250_000_125, "25000", 1_000_001],

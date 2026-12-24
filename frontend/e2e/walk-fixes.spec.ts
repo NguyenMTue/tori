@@ -1,6 +1,9 @@
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
 
+// The page may still load a list when its test ends; without this wait route.fetch fails on the closed page.
+test.afterEach(({ page }) => page.unrouteAll({ behavior: "wait" }));
+
 test("the size finder opens at the bike's own chart and keeps the chosen colour", async ({ page }) => {
   await page.goto("/bikes/giant-defy-advanced-2");
   const colours = page.locator(".finishes input");
