@@ -6,8 +6,8 @@ const previewPort = Number(process.env.TORI_E2E_PREVIEW_PORT ?? 18765);
 const apiPort = Number(process.env.TORI_E2E_API_PORT ?? 18080);
 // Set in each worker process before it loads this file.
 const stack = Number(process.env.TEST_PARALLEL_INDEX ?? 0);
-// 3D and motion tests missed their timeouts when four ran at once, so each size runs them one at a time.
-const heavy = /\/(bench|content-policy|film|home|shop)\.spec\.ts$/;
+// 3D, motion and zoom tests missed their timeouts when four ran at once, so each size runs them one at a time.
+const heavy = /\/(bench|content-policy|film|home|photo|shop)\.spec\.ts$/;
 const desktop = { viewport: { width: 1440, height: 900 } };
 const phone = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true };
 
@@ -23,11 +23,12 @@ export default defineConfig({
     browserName: "chromium",
     trace: "retain-on-failure",
   },
+  // Shards split this order in halves, so each shard gets one of the one-worker projects.
   projects: [
-    { name: "desktop", testIgnore: heavy, use: desktop },
-    { name: "phone", testIgnore: heavy, use: phone },
     { name: "desktop-3d", testMatch: heavy, workers: 1, use: desktop },
+    { name: "desktop", testIgnore: heavy, use: desktop },
     { name: "phone-3d", testMatch: heavy, workers: 1, use: phone },
+    { name: "phone", testIgnore: heavy, use: phone },
   ],
   webServer: {
     command: "bash e2e/start-stacks.sh",
