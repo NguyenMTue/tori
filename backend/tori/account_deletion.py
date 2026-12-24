@@ -522,12 +522,16 @@ def erase(db: Database, user: User, owned: list[UUID], visits: list[UUID]) -> No
         delete(MailProof).where(
             or_(
                 MailProof.user_id == user.id,
-                # Not the proofs of an account the dots migration left in its own spelling.
+                # Not the proofs of an account the dots migration left in another spelling.
                 under_address(MailProof.email, user)
                 & ~select(User.id)
                 .where(
                     User.id != user.id,
-                    func.lower(User.email) == func.lower(MailProof.email),
+                    under_address(User.email, user),
+                    or_(
+                        User.id == MailProof.user_id,
+                        func.lower(User.email) == func.lower(MailProof.email),
+                    ),
                 )
                 .exists(),
                 MailProof.order_id.in_(owned),

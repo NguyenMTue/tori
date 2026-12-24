@@ -1429,9 +1429,10 @@ def test_a_proof_in_the_older_spelling_opens_its_order_and_goes_with_the_account
     assert traces(mark) == set()
 
 
+@pytest.mark.parametrize("stored", ["now", "before the dots"])
 @pytest.mark.parametrize("stops", [(".", "\u3002"), ("\u3002", ".")])
 def test_deletion_leaves_the_proofs_of_an_account_in_another_spelling(
-    shop: Shop, stops: tuple[str, str]
+    shop: Shop, stops: tuple[str, str], stored: str
 ) -> None:
     """The dots migration keeps both accounts when two spellings were taken."""
     mark = f"pii-{uuid4().hex[:24]}"
@@ -1440,11 +1441,23 @@ def test_deletion_leaves_the_proofs_of_an_account_in_another_spelling(
         users = [User(email=email) for email in (leaving, staying)]
         db.add_all(users)
         db.flush()
+        kept = users[1].id
         for user in users:
-            proof_id = queue_proof(db, "reset", user.email, user_id=user.id)
-            db.flush()
-            db.get_one(MailProof, proof_id).email = user.email
+            # A sign-in with a provider asks for the address and names no account.
+            for purpose, owner in (("reset", user.id), ("social_existing", None)):
+                proof_id = queue_proof(db, purpose, user.email, user_id=owner)
+                db.flush()
+                if stored == "before the dots":
+                    db.get_one(MailProof, proof_id).email = user.email
         erase(db, users[0], *lock_history(db, users[0]))
         db.flush()
-        left = select(MailProof.email).where(MailProof.email.contains(mark))
-        assert db.scalars(left).all() == [staying]
+        left = select(MailProof.user_id, MailProof.email).where(
+            MailProof.email.contains(mark)
+        )
+        dots = f"{mark}@example.test"
+        # Without an account a proof goes with the spelling it is stored in.
+        assert {tuple(row) for row in db.execute(left)} == (
+            {(kept, staying), (None, staying)}
+            if stored == "before the dots" or staying == dots
+            else {(kept, dots)}
+        )
