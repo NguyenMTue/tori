@@ -1,6 +1,6 @@
 name: CI
 
-# The e2e suite runs as four shards of the dist that the frontend job builds; merge-reports joins their reports.
+# The e2e suite runs as two shards of the dist that the frontend job builds; merge-reports joins their reports.
 # On main, the Deploy workflow runs these checks again on the merged commit before it deploys.
 on:
   pull_request:
@@ -86,12 +86,12 @@ jobs:
     needs: frontend
     if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
-    # One job ran 553 tests in 29.3 minutes and hit the old 30-minute limit; a shard runs a quarter.
+    # One job ran 553 tests in 29.3 minutes and hit the old 30-minute limit; a shard runs half with 4 workers.
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2]
     services:
       postgres:
         image: postgres:18.7@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
@@ -124,7 +124,7 @@ jobs:
           name: web-dist
           path: frontend/dist
       - run: npm exec --yes --package=pnpm@12.30.1 -- pnpm exec playwright install --with-deps chromium --only-shell
-      - run: npm exec --yes --package=pnpm@12.30.1 -- pnpm exec playwright test --shard=${{ matrix.shard }}/4 ${GREP:+"--grep=$GREP"}
+      - run: npm exec --yes --package=pnpm@12.30.1 -- pnpm exec playwright test --shard=${{ matrix.shard }}/2 ${GREP:+"--grep=$GREP"}
         env:
           GREP: ${{ inputs.grep }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -165,7 +165,7 @@ jobs:
           PLAYWRIGHT_JSON_OUTPUT_NAME: results.json
       - name: Summary
         run: |
-          echo "Shard reports merged: $(ls all-blob/*.zip | wc -l) of 4" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "Shard reports merged: $(ls all-blob/*.zip | wc -l) of 2" | tee -a "$GITHUB_STEP_SUMMARY"
           jq -r -f e2e/summary.jq results.json | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
