@@ -71,10 +71,12 @@ export function useNear(element: RefObject<Element | null>) {
 
 /** Loads the 3D viewer. A model that leaves the page also leaves the memory. */
 export async function loadModelViewer() {
+  // The models are Draco-compressed; the decoder is served from this host because the CSP blocks the default CDN.
+  // Each new <model-viewer> resets the decoder path from this global, so the static setter alone does not hold.
+  const config = self as typeof self & { ModelViewerElement?: { dracoDecoderLocation?: string } };
+  config.ModelViewerElement = { ...config.ModelViewerElement, dracoDecoderLocation: "/draco/" };
   const { ModelViewerElement } = await import("@google/model-viewer");
   ModelViewerElement.modelCacheSize = 0;
-  // The models are Draco-compressed; the decoder is served from this host because the CSP blocks the default CDN.
-  ModelViewerElement.dracoDecoderLocation = "/draco/";
 }
 
 let closeLast: (() => void) | undefined;
