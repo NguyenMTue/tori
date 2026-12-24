@@ -1,4 +1,5 @@
 import os
+import re
 from datetime import UTC, date, datetime, time, timedelta
 from itertools import pairwise
 from typing import Annotated, Literal
@@ -91,6 +92,7 @@ class ServiceView(BaseModel):
     minutes: int
     price_vnd: int
     assessment: bool
+    active: bool
     revision: int
 
 
@@ -130,7 +132,12 @@ def list_services(db: Database) -> ServiceCatalogue:
     return ServiceCatalogue(
         services=[
             ServiceView.model_validate(service)
-            for service in db.scalars(select(Service).order_by(Service.code))
+            for service in db.scalars(
+                select(Service)
+                .order_by(Service.code)
+                .where(Service.active.is_(True))
+                .order_by(Service.code)
+            )
         ],
         stores=[
             WorkshopStore.model_validate(store)
@@ -181,7 +188,7 @@ def workshop_availability(
     if db.get(Store, store_id) is None:
         raise HTTPException(404, detail={"code": "unknown_store"})
     option = db.get(Service, service)
-    if option is None:
+    if option is None or not option.active:
         raise HTTPException(404, detail={"code": "service_unavailable"})
     calendar = db.get(WorkshopDay, (store_id, day))
     now = database_time(db)
@@ -257,6 +264,102 @@ def edit_workshop_day(
         calendar.revision += 1
         audit_change(db, actor.id, "workshop.day", store_id=store_id)
         return WorkshopDayEdit(revision=calendar.revision, intervals=intervals)
+
+
+SERVICE_CODE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+
+
+def normalize_service_code(raw: str) -> str:
+    code = raw.strip().lower()
+    if not code or len(code) > 64 or not SERVICE_CODE.fullmatch(code):
+        raise HTTPException(422, detail={"code": "invalid_service_code"})
+    return code
+
+
+class ServiceUpdate(BaseModel):
+    name_en: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)
+    ]
+    name_vi: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)
+    ]
+    minutes: int = Field(ge=15, le=240)
+    price_vnd: int = Field(ge=0, le=1_000_000_000)
+    active: bool = True
+    assessment: bool = False
+    revision: int = Field(ge=0)
+
+
+@router.get("/admin/services")
+def list_admin_services(
+    request: Request, response: Response, db: Database
+) -> list[ServiceView]:
+    response.headers["Cache-Control"] = "no-store"
+    staff_user(request, db, admin_only=True)
+    return [
+        ServiceView.model_validate(service)
+        for service in db.scalars(select(Service).order_by(Service.code))
+    ]
+
+
+@router.put("/admin/services/{code}", dependencies=mutation)
+def update_service(
+    code: str,
+    data: ServiceUpdate,
+    request: Request,
+    response: Response,
+    db: Database,
+) -> ServiceView:
+    response.headers["Cache-Control"] = "no-store"
+    code = normalize_service_code(code)
+    if data.minutes % 15 != 0:
+        raise HTTPException(422, detail={"code": "invalid_service_minutes"})
+    if code == "repair-assessment" and not data.assessment:
+        raise HTTPException(422, detail={"code": "assessment_required"})
+    if data.assessment and (data.price_vnd != 0 or data.minutes > 120):
+        raise HTTPException(422, detail={"code": "invalid_assessment_service"})
+    with db.begin():
+        actor = staff_user(request, db, admin_only=True)
+        if data.revision == 0:
+            created = db.scalar(
+                insert(Service)
+                .values(
+                    code=code,
+                    name_en=data.name_en,
+                    name_vi=data.name_vi,
+                    minutes=data.minutes,
+                    price_vnd=data.price_vnd,
+                    assessment=data.assessment,
+                    active=data.active,
+                )
+                .on_conflict_do_nothing()
+                .returning(Service.revision)
+            )
+            if created is not None:
+                audit_change(db, actor.id, "service.edit", subject_id=code)
+                return ServiceView(
+                    code=code,
+                    name_en=data.name_en,
+                    name_vi=data.name_vi,
+                    minutes=data.minutes,
+                    price_vnd=data.price_vnd,
+                    assessment=data.assessment,
+                    active=data.active,
+                    revision=created,
+                )
+        row = db.get(Service, code, with_for_update=True)
+        revision = row.revision if row is not None else 0
+        if row is None or revision != data.revision:
+            raise conflict("service_changed", revision=revision)
+        row.name_en = data.name_en
+        row.name_vi = data.name_vi
+        row.minutes = data.minutes
+        row.price_vnd = data.price_vnd
+        row.assessment = data.assessment
+        row.active = data.active
+        row.revision += 1
+        audit_change(db, actor.id, "service.edit", subject_id=code)
+        return ServiceView.model_validate(row)
 
 
 class BookingAction(CartRevision):
@@ -434,7 +537,12 @@ def create_assessment(
             keep_guest_access(db, request, response, booking, previous.principal)
             return BookingDetail.model_validate(previous.response_data)
         service = db.get(Service, "repair-assessment", with_for_update={"read": True})
-        if service is None or not service.assessment or service.price_vnd != 0:
+        if (
+            service is None
+            or not service.assessment
+            or service.price_vnd != 0
+            or not service.active
+        ):
             raise conflict("service_unavailable")
         if service.revision != data.service_revision:
             raise conflict("service_changed", revision=service.revision)
