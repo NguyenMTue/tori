@@ -2,8 +2,9 @@ import { expect, test, type Page } from "@playwright/test";
 import { expectDrawn } from "./model-drawn";
 
 const film = (page: Page) => page.getByRole("region", { name: "Phim mở đầu" });
-declare let answer: (granted: boolean) => void;
+declare let answer: (granted: boolean, leaves?: boolean) => void;
 declare let ended: number;
+declare let inAr: number[];
 
 const video = (page: Page) => film(page).locator("video");
 const poster = (page: Page) => film(page).locator("img");
@@ -203,16 +204,37 @@ test("arrow keys and a drag turn the bike, and the side in view is told", async 
   await expect(told).toHaveText("Nhìn từ bên phải");
 });
 
+test("a turn of gear names no side: its first photo can show any side", async ({ page }) => {
+  test.slow();
+  await page.goto("/gear/fizik-kudo-mips");
+  await page.getByRole("button", { name: "Mở mô hình 3D" }).click();
+  await expect(page.locator(".model.loaded")).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator(".model [aria-live]")).toHaveCount(0);
+});
+
 test("a browser with AR gets its button, and keeps the 3D model when AR does not open", async ({ page }) => {
   test.slow();
-  await page.addInitScript(() => Object.assign(window, { answer: undefined, ended: 0 }));
+  await page.addInitScript(() => Object.assign(window, { answer: undefined, ended: 0, inAr: undefined,
+    XRWebGLBinding: undefined, XRWebGLLayer: class { framebufferWidth = 1080; framebufferHeight = 2200; } }));
+  await page.addInitScript(() => { WebGL2RenderingContext.prototype.makeXRCompatible = async () => {}; });
   await page.addInitScript(() => Object.defineProperty(navigator, "xr", { value: Object.assign(new EventTarget(), {
     isSessionSupported: async (mode: string) => mode === "immersive-ar",
-    requestSession: () => new Promise((resolve, reject) => { answer = (granted) => {
+    requestSession: () => new Promise((resolve, reject) => { answer = (granted, leaves) => {
       if (!granted) return reject(new DOMException("refused", "NotAllowedError"));
       // It cannot do anything a real session does, so its setup fails.
       const session = new EventTarget();
       resolve(Object.assign(session, { end: async () => { ended++; session.dispatchEvent(new Event("end")); } }));
+      // This one can, but the visitor leaves while three.js waits for the floor.
+      if (leaves) Object.assign(session, {
+        updateRenderState() {},
+        requestReferenceSpace: async () => {
+          const canvas = document.querySelector<HTMLCanvasElement>(".model-canvas canvas")!;
+          Object.assign(window, { inAr: [canvas.width, canvas.height] });
+          session.dispatchEvent(new Event("end"));
+          throw new DOMException("ended", "InvalidStateError");
+        },
+        end: async () => { throw new DOMException("ended", "InvalidStateError"); },
+      });
     }; }),
   }) }));
   const scripts: string[] = [];
@@ -236,7 +258,17 @@ test("a browser with AR gets its button, and keeps the 3D model when AR does not
   // The AR library brings a headset emulator with whole rooms.
   expect(scripts.filter((script) => /emulate|iwer|_room|office_/.test(script))).toEqual([]);
   await expectDrawn(page.locator(".model.loaded"));
-  // Nor when the visitor went back to the photo before the browser said yes.
+  // Three.js gives the canvas the size of the AR picture; the page gets its own size back.
+  const size = () => page.locator(".model-canvas canvas").evaluate((canvas: HTMLCanvasElement) => [canvas.width, canvas.height]);
+  const before = await size();
+  await open.click();
+  await expect(refused).toHaveCount(0);
+  await page.evaluate(() => answer(true, true));
+  await expect(refused).toBeVisible();
+  expect(await page.evaluate(() => inAr)).toEqual([1080, 2200]);
+  expect(await size()).toEqual(before);
+  await expectDrawn(page.locator(".model.loaded"));
+  // The camera does not stay on when the visitor went back to the photo before the browser said yes.
   await open.click();
   await expect(open).toBeDisabled();
   await page.getByRole("button", { name: "Quay lại ảnh xe" }).click();

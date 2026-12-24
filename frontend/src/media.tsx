@@ -144,7 +144,7 @@ export function Viewer({ media, name, locale, initialAngle = 0, transitionName, 
     setRotation(0);
     setArFailed(false);
     try {
-      setViewer(await loadModelScene(!unsized));
+      setViewer(await loadModelScene(!!media?.orbit && !unsized));
       setMode((current) => current === "loading" ? "model" : current);
     } catch {
       setMode((current) => current === "loading" ? "error" : current);
@@ -161,7 +161,8 @@ export function Viewer({ media, name, locale, initialAngle = 0, transitionName, 
 
   const model = mode === "model" && viewer && media?.glb_path && <viewer.ModelScene src={media.glb_path}
     label={vi ? `${name}, mô hình 3D. Kéo hoặc dùng phím mũi tên để xoay.` : `${name}, 3D model. Drag or use the arrow keys to turn it.`}
-    nameSide={(theta, phi) => sideInView(theta, phi, vi, !gear && !!media.orbit)}
+    // The first photo of gear can show any side of it.
+    nameSide={gear ? undefined : (theta, phi) => sideInView(theta, phi, vi, !!media.orbit)}
     shadow={!fit} fov={fit && bikeFieldOfView}
     // Once it stands where the photo stood, a bike turns a little to show that it can.
     orbit={theta ? `${parseFloat(theta) + rotation + (fit && loaded ? 24 : 0)}deg ${fit && loaded ? "82deg" : phi} ${distance}`

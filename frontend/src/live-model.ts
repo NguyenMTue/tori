@@ -70,7 +70,7 @@ export function useNear(element: RefObject<Element | null>) {
   return near;
 }
 
-/** The words for the side the camera looks from, its angles in radians. Our bikes face the right of their photo, other models face the camera. */
+/** The words for the side the camera looks from, its angles in radians. Our bikes face the right of their photo, other bikes face the camera. */
 export function sideInView(theta: number, phi: number, vi: boolean, ownBike: boolean) {
   const quarter = Math.round(theta / (Math.PI / 2));
   const side = (vi ? ["phía trước", "bên phải", "phía sau", "bên trái"] : ["front", "right", "back", "left"]).at((ownBike ? 1 - quarter : quarter) % 4);

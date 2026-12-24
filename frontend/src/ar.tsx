@@ -31,13 +31,12 @@ export async function enterAr() {
     await gl.xr.setSession(session);
     present();
   } catch (error) {
-    // three may leave the canvas without a size, and nothing else draws the page again.
-    session.addEventListener("end", () => {
-      gl.setPixelRatio(ratio);
-      gl.setSize(size.x, size.y, false);
-      invalidate();
-    });
+    // The visitor may have ended it already.
     await session.end().catch(() => {});
+    // three may leave the canvas at the size of AR, and nothing else draws the page again.
+    gl.setPixelRatio(ratio);
+    gl.setSize(size.x, size.y, false);
+    invalidate();
     throw error;
   }
 }
