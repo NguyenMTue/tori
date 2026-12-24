@@ -38,6 +38,7 @@ for (const colorScheme of ["light", "dark"] as const) {
       { ...unit, unit_id: "two", ordinal: 2, received_at: null, terms: [{ ...frame, ends_on: null }] },
     ] }));
     await page.goto(`/orders/${order}`);
+    await expect(page.getByRole("heading", { name: vi ? "Giant Escape Disc 2 · Cỡ M" : "Giant Escape Disc 2 · Size M" })).toBeVisible();
     await expect(page.getByText(vi ? "Khung xe: đến 20 thg 12, 2031" : "Frame: until Dec 20, 2031")).toBeVisible();
     await expect(page.getByText(vi ? /Phuộc: chưa xác định ngày hết hạn/ : /Fork: end date unknown/)).toBeVisible();
     await expect(page.getByText(vi ? "Chưa ghi nhận ngày bàn giao" : "No handover date recorded")).toBeVisible();
