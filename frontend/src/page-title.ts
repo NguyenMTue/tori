@@ -17,6 +17,7 @@ const names: Record<string, Record<Locale, string>> = {
   orders: { vi: "Đơn hàng", en: "Order" },
   privacy: { vi: "Quyền riêng tư", en: "Privacy" },
   support: { vi: "Hỗ trợ", en: "Support" },
+  "test-ride": { vi: "Đặt lịch thử xe", en: "Book a test ride" },
 };
 
 /** The name of the page an address opens, from its first part; the home page and unknown ones have none. */
