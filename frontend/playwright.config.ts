@@ -7,7 +7,9 @@ const apiOrigin = `http://127.0.0.1:${apiPort}`;
 
 export default defineConfig({
   testDir: "./e2e",
-  workers: 1,
+  // Every worker shares the one API and database below, so tests must not depend on data another test changes.
+  fullyParallel: true,
+  workers: 4,
   forbidOnly: !!process.env.CI,
   // CI merges the blob reports of the shards, see the merge-reports job.
   reporter: process.env.CI ? [["blob"], ["dot"]] : "list",
