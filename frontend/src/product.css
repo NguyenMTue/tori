@@ -112,10 +112,14 @@ main:has(> .product) > .reviews { width: calc(100% - 2 * var(--edge)); max-width
 .promises { display: flex; flex-wrap: wrap; justify-content: center; gap: .5rem 2.2rem; max-width: 64rem; margin: 0; padding: 0; list-style: none; color: var(--on-wheel-soft); font-size: var(--small); }
 .promises li { max-width: 19rem; }
 .promises b { display: block; color: var(--on-wheel); font-weight: 600; }
+/* One box for both links; a long name pushes it onto the dark wheel, where dark text needs the sky behind it. */
+.product-links { position: relative; display: grid; justify-items: start; gap: .25rem; }
+.product-links .link { padding-block: .7rem; background-position: 0 calc(100% - .45rem); }
+:root:not([data-theme="dark"]) .product-links::before { content: ""; position: absolute; inset: -.5rem; z-index: -1; border-radius: .6rem; background: var(--sky); }
 @media (max-width: 1100px) {
   .product-head { position: static; grid-template-columns: minmax(0, 1fr) auto; width: auto; padding: 0 var(--edge) .6rem; gap: .35rem .6rem; }
-  .product-head > :not(.back-link, .link) { grid-column: 1 / -1; }
-  .product-head > .link { grid-area: 1 / 2; align-self: center; }
+  .product-head > :not(.back-link, .product-links) { grid-column: 1 / -1; }
+  .product-head > .product-links { grid-area: 1 / 2; align-self: center; justify-items: end; }
   .product-head h1 { font-size: clamp(1.9rem, 7vw, 2.8rem); }
   .finishes:not([data-many]) { flex-wrap: nowrap; margin: -.3rem calc(-1 * var(--edge)); padding: .3rem var(--edge); overflow-x: auto; scrollbar-width: none; }
   .finishes:not([data-many]) label { flex: none; }

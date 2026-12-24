@@ -10,6 +10,7 @@ import { Bars, Loading, Nothing, useNavCount, WaitButton } from "./states";
 import { ViewTabs } from "./view-tabs";
 import { saved } from "./staff-saved";
 import "./workshop.css";
+import { optionText } from "./variant-choices";
 
 type Text = (english: string, vietnamese: string) => string;
 type Store = { id: number; name_en: string; name_vi: string };
@@ -426,7 +427,7 @@ export function TestRide({ locale }: { locale: Locale }) {
           {stores.filter((item) => bikes.some((row) => row.store_id === item.id)).map((item) => <NativeSelectOption key={item.id} value={item.id}>{item[`name_${locale}`]}</NativeSelectOption>)}
         </NativeSelect></label>
         <label>{text("Bike and size", "Xe và cỡ")}<NativeSelect value={bike?.variant_id ?? 0} onChange={(event) => setVariant(Number(event.target.value))}>
-          {here.map((item) => <NativeSelectOption key={item.variant_id} value={item.variant_id}>{[item[`name_${locale}`], item.size, item.finish].filter(Boolean).join(" · ")}</NativeSelectOption>)}
+          {here.map((item) => <NativeSelectOption key={item.variant_id} value={item.variant_id}>{[item[`name_${locale}`], optionText({ size: item.size ?? "", finish: item.finish ?? "" }, locale)].filter(Boolean).join(" · ")}</NativeSelectOption>)}
         </NativeSelect></label>
       </div>
       {bike && <SlotPicker key={chosen} locale={locale} service="test-ride" stores={[]} storeId={chosen} askContact busy={busy} onPick={async (store_id, starts_at, service_revision, contact) => {

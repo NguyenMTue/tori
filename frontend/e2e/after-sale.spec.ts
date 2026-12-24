@@ -49,6 +49,16 @@ test("books a free test ride for a bike a store has on the floor", async ({ page
   expect(posted).toEqual([{ store_id: 2, starts_at: slot, service_revision: 1, variant_id: 8, contact: "0901234567" }]);
 });
 
+test("shows handlebar heights in Vietnamese in the test ride list", async ({ page, baseURL }) => {
+  await mock(page, baseURL, (path) => {
+    if (path === "/stores") return { json: stores };
+    if (path === "/test-rides/bikes") return { json: [{ variant_id: 7, product: "c-line", name_en: "C Line", name_vi: "C Line", size: "High handlebar", finish: "standard", store_id: 1 }] };
+  });
+  await page.addInitScript(() => { localStorage.setItem("tori-locale", "vi"); });
+  await page.goto("/test-ride");
+  await expect(page.getByLabel("Xe và cỡ").locator("option")).toHaveText("C Line · Tay lái Cao");
+});
+
 test("books the free first-year service from the order page", async ({ page, baseURL }, testInfo) => {
   const order = { id: "order", state: "kept", revision: 1, currency: "VND", total_minor: 0, fee_minor: 0, discount_minor: 0, trade_in_minor: 2_000_000, appointment: null, pickup_store_id: null, pickup_earliest_at: null, can_book: false,
     lines: [], units: [], shipments: [], transfers: [], refunds: [], workshop: [], aftercare: null, workshop_management: false };
@@ -75,6 +85,19 @@ test("books the free first-year service from the order page", async ({ page, bas
   await expect(page.getByText(/A missed visit uses it/)).toBeVisible();
   expect(posted).toEqual([{ store_id: 2, starts_at: slot, service_revision: 1, unit_id: "unit" }]);
 });
+
+for (const [locale, compare, ride] of [["vi", "So với xe khác", "Đặt lịch thử xe"], ["en", "Compare with another", "Book a test ride"]]) {
+  test(`the bike page's compare and test ride links do not overlap (${locale})`, async ({ page }) => {
+    await page.addInitScript((value) => { localStorage.setItem("tori-locale", value); }, locale);
+    await page.goto("/bikes/brompton-c-line-4-speed");
+    const links = [compare, ride].map((name) => page.locator(".product-head").getByRole("link", { name }));
+    for (const width of [page.viewportSize()!.width, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      const [a, b] = await Promise.all(links.map(async (link) => (await link.boundingBox())!));
+      expect(a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y, `${width} px`).toBe(true);
+    }
+  });
+}
 
 // The real API, not a mock: only it knows whether a guest's request without a contact is enough.
 test("a guest books the free first-year service without typing a contact", async ({ page, browser, baseURL }) => {
