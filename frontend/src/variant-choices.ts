@@ -3,7 +3,9 @@ import type { Locale } from "./api";
 export type Choosable = { sku: string; options: Record<string, string>; purchasable: boolean; available: number };
 export type Choice = { key: string; values: string[] };
 
-export const sizeLetters = ["XXS", "2XS", "XS", "S", "S/M", "M", "ML", "M/L", "L", "XL", "XXL", "2XL"];
+export const sizeLetters = ["XXS", "2XS", "XS", "S", "S/M", "M", "ML", "M/L", "L", "XL", "XXL", "2XL", "XXXL", "3XL"];
+// Makers write one size in two ways; a filter button stands for both.
+const sameSize: Record<string, string> = { XXS: "2XS", ML: "M/L", XXL: "2XL", XXXL: "3XL" };
 
 /** Smallest first; sizes without a known order keep the shop's. */
 export function sortSizes(sizes: string[]) {
@@ -47,7 +49,7 @@ export function sizeName(size: string, locale: Locale) {
 }
 
 /** False for what makers write when a product has one size: "OSFM", "Unisize", a colour name. */
-export const isRealSize = (size: string) => size.replace(/ handlebar$/, "") in sizeNames || /^[^(]*\d[^(]*$|^(X{0,2}[SL]|M|M\/?L)$/.test(size);
+export const isRealSize = (size: string) => size.replace(/ handlebar$/, "") in sizeNames || /^[^(]*\d[^(]*$|^(X{0,3}[SL]|M|M\/?L)$/.test(size);
 const isHandlebar = (size: string) => /^(Low|Mid|High)( handlebar)?$/.test(size);
 const isWidth = (value: string) => /^\d+\s*mm$/.test(value);
 
@@ -69,7 +71,7 @@ export function filterSizes(sizes: string[], locale: Locale) {
   const found = new Map<string, string[]>();
   for (const value of new Set(sizes)) {
     if (!sizeLetters.includes(value) && !/^\d+$/.test(value) && !(value.replace(/ handlebar$/, "") in sizeNames)) continue;
-    const label = sizeName(value, locale);
+    const label = sameSize[value] ?? sizeName(value, locale);
     found.set(label, [...found.get(label) ?? [], value]);
   }
   const rank = (label: string) => sizeLetters.includes(label) ? sizeLetters.indexOf(label) : Number(label) || 1000 + ["Low", "Thấp", "Mid", "Vừa", "High", "Cao"].indexOf(label);
