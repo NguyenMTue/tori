@@ -1,6 +1,7 @@
 name: CI
 
-# The e2e suite runs as two shards of the dist that the frontend job builds; merge-reports joins their reports.
+# The e2e suite runs as four shards plus one 3D job (see playwright.config.ts) of the dist that the frontend job builds;
+# merge-reports joins their reports.
 # On main, the Deploy workflow runs these checks again on the merged commit before it deploys.
 on:
   pull_request:
@@ -86,12 +87,13 @@ jobs:
     needs: frontend
     if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
-    # One job ran 553 tests in 29.3 minutes and hit the old 30-minute limit; a shard runs half with 4 workers.
+    # One job ran 553 tests in 29.3 minutes and hit the old 30-minute limit; a shard runs a quarter.
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        # 1-4 are shards of all specs except the 3D, motion and zoom ones; 3d runs those alone with one worker.
+        part: ["1", "2", "3", "4", "3d"]
     services:
       postgres:
         image: postgres:18.7@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
@@ -124,20 +126,22 @@ jobs:
           name: web-dist
           path: frontend/dist
       - run: npm exec --yes --package=pnpm@12.30.1 -- pnpm exec playwright install --with-deps chromium --only-shell
-      - run: npm exec --yes --package=pnpm@12.30.1 -- pnpm exec playwright test --shard=${{ matrix.shard }}/2 ${GREP:+"--grep=$GREP"}
+      - run: npm exec --yes --package=pnpm@12.30.1 -- pnpm exec playwright test ${SHARD:+"--shard=$SHARD"} ${GREP:+"--grep=$GREP"}
         env:
           GREP: ${{ inputs.grep }}
+          SHARD: ${{ matrix.part != '3d' && format('{0}/4', matrix.part) || '' }}
+          TORI_E2E_GROUP: ${{ matrix.part == '3d' && '3d' || 'rest' }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: ${{ always() }}
         with:
-          name: blob-report-${{ matrix.shard }}
+          name: blob-report-${{ matrix.part }}
           path: frontend/blob-report
           overwrite: true
           retention-days: 3
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: ${{ always() && (failure() || cancelled()) }}
         with:
-          name: playwright-traces-${{ matrix.shard }}
+          name: playwright-traces-${{ matrix.part }}
           path: frontend/test-results/**/trace.zip
           retention-days: 3
 
@@ -165,7 +169,7 @@ jobs:
           PLAYWRIGHT_JSON_OUTPUT_NAME: results.json
       - name: Summary
         run: |
-          echo "Shard reports merged: $(ls all-blob/*.zip | wc -l) of 2" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "Shard reports merged: $(ls all-blob/*.zip | wc -l) of 5" | tee -a "$GITHUB_STEP_SUMMARY"
           jq -r -f e2e/summary.jq results.json | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
