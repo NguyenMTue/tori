@@ -22,9 +22,10 @@ from tori.checkout import (
 )
 from tori.db import Database
 from tori.discounts import load_discounts
-from tori.hardware_fit import Check, Decision, Interface, check_variant_pair
+from tori.hardware_fit import Check, Decision, Interface
 from tori.models import Inventory, Product, Setup, SetupItem, Store, User, Variant
 from tori.rates import database_time
+from tori.spec_fit import fit_with_specification, placement
 
 router = APIRouter()
 max_setups = 50
@@ -175,14 +176,16 @@ def pair_fit(
     attachment = variants.get(item.sku)
     if not host or not attachment or not active(*host) or not active(*attachment):
         return Decision(result="unknown", reason="distinct_active_variants_required")
-    if item.interface is None:
+    place = placement(attachment[1])
+    interface = item.interface or (place[1] if place else None)
+    if interface is None:
         return Decision(result="unknown", reason="mount_interface_unverified")
-    return check_variant_pair(
+    return fit_with_specification(
         db,
         Check(
             host_sku=bike.sku,
             attachment_sku=item.sku,
-            interface=item.interface,
+            interface=interface,
             host_lot=bike.lot,
             attachment_lot=item.lot,
         ),

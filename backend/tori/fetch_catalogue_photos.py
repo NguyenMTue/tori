@@ -17,6 +17,7 @@ repository = Path(__file__).resolve().parents[2]
 public = repository / "frontend" / "public"
 catalogue = repository / "backend" / "data" / "catalogue-real.json"
 allowed_hosts = {
+    "bizweb.dktcdn.net",
     "cdn.hstatic.net",
     "cdn11.bigcommerce.com",
     "dassets.shimano.com",

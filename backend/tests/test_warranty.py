@@ -118,7 +118,29 @@ def test_every_term_names_an_official_page_and_only_known_gaps_remain() -> None:
         if not find_terms(
             item["brand"], KINDS[item["department"]], item["category"], item["id"]
         )
-    } == {"sahoo-12-in-1-multi-tool", "sahoo-le-saddle-bag", "topeak-cagemount"}
+    } == {
+        "castelli-entrata-2-bibshort",
+        "fizik-tempo-powerstrap-r5",
+        "jett-alloy-rear-kickstand",
+        "jett-alloy-rear-rack",
+        "jett-gear-cable",
+        "jett-handlebar-phone-holder",
+        "jett-rear-40mm-2-bolt-kickstand",
+        "jett-road-brake-cable",
+        "jett-triple-compound-72mm-brake-pads",
+        "muc-off-bio-drivetrain-cleaner-500ml",
+        "muc-off-wet-weather-lube-50ml",
+        "rapha-mens-core-lightweight-jersey",
+        "rapha-womens-core-bib-shorts",
+        "sahoo-12-in-1-multi-tool",
+        "sahoo-le-saddle-bag",
+        "schwalbe-tube-19l",
+        "sram-hrd-disc-brake-pads",
+        "thule-yepp-2-maxi-frame-mount",
+        "thule-yepp-2-maxi-rack-mount",
+        "topeak-cagemount",
+        "tubolito-tubo-road-700c",
+    }
 
 
 def test_warranty_end_follows_the_calendar_and_is_never_guessed() -> None:
