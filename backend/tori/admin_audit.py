@@ -50,6 +50,8 @@ AuditAction = Literal[
     "support.close",
     "support.hours",
     "support.reply",
+    "trade_in.decline",
+    "trade_in.quote",
     "transfer.update",
     "warranty.update",
     "workshop.day",

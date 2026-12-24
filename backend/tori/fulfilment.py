@@ -47,6 +47,7 @@ from tori.orders import (
 )
 from tori.rates import database_time
 from tori.rewards import sync_rewards
+from tori.trade_in_credit import sync_trade_in
 from tori.workshop import earliest_pickup, has_dependent_work, occupied, slot_available
 
 router = APIRouter()
@@ -450,6 +451,7 @@ def record(
         )
     )
     sync_rewards(db, order)
+    sync_trade_in(db, order)
 
 
 @router.get("/orders/{order_id}")
