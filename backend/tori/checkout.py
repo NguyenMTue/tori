@@ -947,8 +947,10 @@ def shipping_bands(db: Database, locality: str | None) -> list[ShippingWeightBan
 def quote_rate(db: Database, locale: str, now: datetime) -> ExchangeRate | None:
     if locale == "vi":
         return None
-    rate = latest_rate(db, now.astimezone(local_time).date())
-    if rate is None:
+    today = now.astimezone(local_time).date()
+    rate = latest_rate(db, today)
+    # Refreshed daily (rates.refresh_daily): refuse after 3 missed days, not charge.
+    if rate is None or rate.effective_on < today - timedelta(days=3):
         raise HTTPException(
             503,
             detail={"code": "exchange_rate_unavailable"},

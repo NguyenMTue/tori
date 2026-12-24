@@ -89,6 +89,10 @@ function AccountForm({ locale, mode }: { locale: Locale; mode: AccountMode }) {
         await api("/auth/login", body);
         invalidate();
         navigate(location.state?.next === "/account/security" ? "/account/security" : "/account", { replace: true });
+      } else if (mode === "reset") {
+        await api("/auth/email/reset", body);
+        invalidate();
+        navigate("/account", { replace: true });
       } else if ((mode === "claim" || mode === "order-access") && token) {
         const result = await api<OrderReference>(mode === "claim" ? "/order-claims" : "/order-access/redeem", body);
         navigate(`/orders/${result.order_id}`, { replace: true });

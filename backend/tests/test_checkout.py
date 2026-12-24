@@ -26,7 +26,7 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from httpx2 import Client
 from httpx2 import Response as HTTPResponse
-from sqlalchemy import delete, func, select, text
+from sqlalchemy import delete, func, select, text, update
 from sqlalchemy import event as sqlalchemy_event
 from sqlalchemy.exc import DBAPIError, IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -753,6 +753,65 @@ def test_pickup_quote_rate_outage_and_immutable_rounding(
     assert unchanged.status_code == 201, unchanged.text
     detail = client.get(f"/api/orders/{unchanged.json()['order_id']}").json()
     assert detail["currency"] == "VND" and detail["total_minor"] == 13_000_250
+
+
+def age_rates(days: int) -> None:
+    with Session(database_engine()) as db, db.begin():
+        db.execute(
+            update(ExchangeRate).values(
+                effective_on=ExchangeRate.effective_on - timedelta(days=days)
+            )
+        )
+
+
+def test_card_checkout_refuses_a_usd_rate_past_its_age_limit(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    client, sku, stores = checkout_data
+    engine = database_engine()
+    with Session(engine) as db, db.begin():
+        today = database_time(db).astimezone(local_time).date()
+        db.add(
+            ExchangeRate(
+                source=f"fake-{sku}", effective_on=today, vnd_per_usd=Decimal(25000)
+            )
+        )
+    store = stores[0]
+    slot = pickup_slot(store)
+    # Every stored rate moves, so the newest one is the one being aged.
+    age_rates(3)
+    try:
+        body = pay_request(
+            client, sku, 1, pickup_store_id=store, pickup_slot_id=slot, locale="en"
+        )
+        request = {
+            "checkout_id": body["checkout_id"],
+            "revision": body["revision"],
+            "locale": "en",
+            "pickup_store_id": store,
+            "pickup_slot_id": slot,
+        }
+        age_rates(1)
+        quote = client.post("/api/quotes", headers=headers, json=request)
+        assert quote.status_code == 503, quote.text
+        assert quote.json()["detail"]["code"] == "exchange_rate_unavailable"
+        with Session(engine) as db:
+            orders = db.scalar(select(func.count()).select_from(Order))
+        placed = client.post(
+            "/api/orders",
+            headers={**headers, "Idempotency-Key": "stale-usd"},
+            json=body,
+        )
+        assert placed.status_code == 503, placed.text
+        assert placed.json()["detail"]["code"] == "exchange_rate_unavailable"
+        with Session(engine) as db:
+            assert db.scalar(select(func.count()).select_from(Order)) == orders
+        local = client.post(
+            "/api/quotes", headers=headers, json={**request, "locale": "vi"}
+        )
+        assert local.status_code == 201, local.text
+    finally:
+        age_rates(-4)
 
 
 def pickup_slot(store: int) -> int:
