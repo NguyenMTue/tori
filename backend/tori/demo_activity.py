@@ -3,7 +3,8 @@
 Everything goes through the shop's own API in this process, so stock, payments,
 history and audit rows follow the same rules as real use. Demo customers live at
 `demo_activity_domain`, whose mail the mail worker closes unsent. Each item has a
-fixed key, so a second run adds nothing. Finished orders and stock receipts are
+fixed key, so a second run adds nothing; an order a crashed run left half done is
+taken on to its planned outcome, each step replayed under its key. Finished orders and stock receipts are
 then moved back over the past two months; open orders and bookings keep the seed
 time, and so do the append-only ledgers (audit, handover, rewards).
 """
@@ -29,6 +30,7 @@ from tori.models import (
     DeskStockMovement,
     Inventory,
     Order,
+    OrderAction,
     OrderClaim,
     OrderHistory,
     OutboxJob,
@@ -60,6 +62,19 @@ delivery_mix = {"deliver": 20, "cancel": 5, "shipped": 7, "returned": 4}
 booking_count = 30
 # Still waiting on the shop or the customer: their deadlines must stay ahead.
 open_outcomes = ("wait", "shipped")
+# Where each outcome ends: the refund, else the shipment, else the payment state.
+planned = {
+    "collect": "cash_received",
+    "refuse": "void",
+    "wait": "cash_due",
+    "refund": "succeeded",
+    "deliver": "delivered",
+    "cancel": "cancelled",
+    "shipped": "shipped",
+    "returned": "returned",
+}
+# Written in the backdating transaction, so a rerun knows not to move it twice.
+backdated = "demo-activity:backdated"
 # Demo people join first, stock arrives next, orders follow over the weeks after.
 joined_ago = timedelta(days=60)
 received_ago = timedelta(days=59)
@@ -94,6 +109,14 @@ def move_back(rows: Any, delta: timedelta, *names: str) -> None:
     for row in rows:
         for name in names:
             setattr(row, name, back(getattr(row, name), delta))
+
+
+def reached(db: Session, order_id: UUID) -> str | None:
+    return (
+        db.scalar(select(Refund.status).where(Refund.order_id == order_id))
+        or db.scalar(select(Shipment.status).where(Shipment.order_id == order_id))
+        or db.scalar(select(Payment.state).where(Payment.order_id == order_id))
+    )
 
 
 @dataclass
@@ -193,8 +216,8 @@ class Activity:
 
     # Stock receipts -------------------------------------------------------
 
-    def receive(self, number: int, store: str, sku: str) -> bool:
-        reason = f"Dữ liệu demo: nhập hàng mẫu (demo-activity-{number:02})"
+    def receive(self, store: str, sku: str) -> bool:
+        reason = f"Dữ liệu demo: nhập hàng mẫu (demo-activity-{store}-{sku})"
         store_id = self.stores[store]
         with Session(self.engine) as db:
             if db.scalar(
@@ -254,7 +277,7 @@ class Activity:
         assert slots, f"no pickup times at {store}: run python -m tori.demo first"
         return slots[index % len(slots)]
 
-    def place(self, plan: Plan, index: int) -> tuple[TestClient, UUID, dict[str, Any]]:
+    def place(self, plan: Plan, index: int) -> tuple[TestClient, UUID, int]:
         buyer = self.customer(plan.customer)
         cart = buyer.get("/api/cart").json()
         cart = buyer.put(
@@ -300,27 +323,43 @@ class Activity:
                 "payment_method": plan.method,
                 "email": customer_email(plan.customer),
                 "name": f"Khách demo {plan.customer:02}",
-                "phone": f"09000000{plan.customer:02}",
+                # No Vietnamese number starts 00, so it can't reach a real person.
+                "phone": f"00000000{plan.customer:02}",
             },
         )
-        order_id = UUID(placed["order_id"])
-        return buyer, order_id, placed
+        return buyer, UUID(placed["order_id"]), placed["cash"]["amount_minor"]
 
-    def run_order(self, plan: Plan, index: int) -> bool:
+    def run_order(self, plan: Plan, index: int) -> str | None:
+        """What this run did to the order: added, resumed, stuck or nothing."""
         with Session(self.engine) as db:
-            if db.scalar(select(Order.id).where(Order.request_key == plan.key)):
-                return False
-        buyer, order_id, placed = self.place(plan, index)
-        self.act(plan, buyer, order_id, placed)
-        # shortcut: a crash between the two steps leaves that order at seed time.
-        if plan.outcome not in open_outcomes:
+            order = db.scalar(select(Order).where(Order.request_key == plan.key))
+            if order is not None:
+                order_id = order.id
+                payment = db.get(Payment, order_id)
+                done = reached(db, order_id) == planned[plan.outcome]
+                dated = db.get(OrderAction, (order_id, backdated)) is not None
+        result: str | None = None
+        if order is None:
+            buyer, order_id, amount = self.place(plan, index)
+            self.act(plan, buyer, order_id, amount)
+            result, dated = "added", False
+        elif not done:
+            # Taken steps replay under their keys; a dispatch is skipped once made.
+            try:
+                assert payment is not None
+                buyer = self.customer(plan.customer)
+                self.act(plan, buyer, order_id, payment.expected_minor)
+                with Session(self.engine) as db:
+                    assert reached(db, order_id) == planned[plan.outcome]
+            except AssertionError:
+                return "stuck"
+            result = "resumed"
+        if plan.outcome not in open_outcomes and not dated:
             self.backdate(order_id, placed_ago(index))
-        return True
+            result = result or "resumed"
+        return result
 
-    def act(
-        self, plan: Plan, buyer: TestClient, order_id: UUID, placed: dict[str, Any]
-    ) -> None:
-        amount = placed["cash"]["amount_minor"]
+    def act(self, plan: Plan, buyer: TestClient, order_id: UUID, amount: int) -> None:
         desk = f"/api/admin/orders/{order_id}"
         staff = self.staff(plan.store)
         key = plan.key
@@ -348,6 +387,7 @@ class Activity:
         detail = buyer.get(f"/api/orders/{order_id}").json()
         shipment = detail["shipments"][0]["id"]
         path = f"{desk}/shipments/{shipment}"
+        preparing = detail["shipments"][0]["status"] == "preparing"
         if plan.outcome == "cancel":
             self.post(
                 buyer,
@@ -356,7 +396,8 @@ class Activity:
                 {"revision": detail["revision"]},
             )
             return
-        self.post(staff, f"{path}/dispatch", key, {"tracking": f"DEMO-{key}"})
+        if preparing:
+            self.post(staff, f"{path}/dispatch", key, {"tracking": f"DEMO-{key}"})
         if plan.outcome == "deliver":
             self.post(
                 staff,
@@ -409,9 +450,13 @@ class Activity:
                 delta,
                 "first_sent_at",
             )
+            db.add(
+                OrderAction(order_id=order_id, key=backdated, digest="", response={})
+            )
 
     def refund(self, buyer: TestClient, order_id: UUID, key: str) -> None:
         detail = buyer.get(f"/api/orders/{order_id}").json()
+        # No revision: the request must stay the same for a rerun to replay it.
         claim = self.post(
             buyer,
             f"/api/orders/{order_id}/returns",
@@ -419,7 +464,6 @@ class Activity:
             {
                 "unit_ids": [detail["units"][0]["id"]],
                 "reason": "Dữ liệu demo: đổi ý, hàng chưa dùng",
-                "revision": detail["revision"],
             },
         )["claim_ids"][0]
         admin = self.staff(None)
@@ -520,18 +564,26 @@ def plan_orders(
     return plans, pairs
 
 
-def seed_activity(engine: Engine) -> dict[str, int]:
+def seed_activity(engine: Engine) -> tuple[dict[str, int], list[str]]:
+    """Counts of what was added or finished, and the orders left half done."""
     from tori.main import app
 
     # Cash is the only payment that needs no provider; this process only.
     os.environ["TORI_CASH_ENABLED"] = "1"
     activity = Activity(engine, app)
     plans, pairs = plan_orders(engine, activity.stores)
-    added = {"stock_moves": 0, "orders": 0, "bookings": 0}
-    for number, (store, sku) in enumerate(pairs, start=1):
-        added["stock_moves"] += activity.receive(number, store, sku)
+    added = {"stock_moves": 0, "orders": 0, "resumed": 0, "bookings": 0}
+    stuck: list[str] = []
+    for store, sku in pairs:
+        added["stock_moves"] += activity.receive(store, sku)
     for index, plan in enumerate(plans):
-        added["orders"] += activity.run_order(plan, index)
+        result = activity.run_order(plan, index)
+        if result == "added":
+            added["orders"] += 1
+        elif result == "resumed":
+            added["resumed"] += 1
+        elif result == "stuck":
+            stuck.append(plan.key)
     for number in range(1, booking_count + 1):
         added["bookings"] += activity.run_booking(number)
-    return added
+    return added, stuck

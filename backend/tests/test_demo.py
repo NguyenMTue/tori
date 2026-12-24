@@ -24,15 +24,27 @@ from tori.demo import (
     weight_bands,
     weights_path,
 )
+from tori.demo_activity import (
+    Activity,
+    backdated,
+    open_outcomes,
+    plan_orders,
+    planned,
+    reached,
+    seed_activity,
+)
 from tori.main import app
 from tori.models import (
     DeskStockMovement,
     Inventory,
     Order,
+    OrderAction,
     OrderHistory,
     OutboxJob,
     Payment,
     Product,
+    Refund,
+    ReturnClaim,
     Shipment,
 )
 from tori.orders import decide_capture
@@ -422,3 +434,42 @@ def test_demo_activity_is_opt_in_quiet_and_added_once(
         assert all(
             at > now for at in db.scalars(still_due.where(Payment.state == "cash_due"))
         )
+
+
+def test_demo_activity_rerun_finishes_an_order_a_crash_left_half_done(
+    empty_database: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TORI_CASH_ENABLED", "0")
+    status, output = run("alembic", "upgrade", "head")
+    assert status == 0, output
+    status, output = run("tori.demo")
+    assert status == 0, output
+    post = Activity.post
+
+    def crash(
+        self: Activity, client: TestClient, path: str, key: str, body: object
+    ) -> object:
+        done = post(self, client, path, key, body)
+        if key.endswith("-approve"):
+            raise RuntimeError("stopped after the first refund approval")
+        return done
+
+    engine = database_engine()
+    monkeypatch.setattr(Activity, "post", crash)
+    with pytest.raises(RuntimeError):
+        seed_activity(engine)
+    monkeypatch.setattr(Activity, "post", post)
+
+    status, output = run("tori.demo", "--activity")
+    assert status == 0, output
+    assert "Finished 1 half-done orders." in output
+    plans, _ = plan_orders(engine, Activity(engine, app).stores)
+    with Session(engine) as db:
+        assert list(db.scalars(select(Refund.status))) == ["succeeded"] * 5
+        assert set(db.scalars(select(ReturnClaim.status))) == {"completed"}
+        for plan in plans:
+            order_id = db.scalar(select(Order.id).where(Order.request_key == plan.key))
+            assert order_id is not None, plan.key
+            assert reached(db, order_id) == planned[plan.outcome], plan.key
+            marker = db.get(OrderAction, (order_id, backdated))
+            assert (marker is None) == (plan.outcome in open_outcomes), plan.key
