@@ -13,7 +13,7 @@ from sqlalchemy import delete, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from tori.account_mail import mail_kind
+from tori.account_mail import mail_kind, mails_per_recipient
 from tori.auth import (
     account_failures,
     address_attempts,
@@ -212,6 +212,90 @@ def test_guesses_waiting_on_the_account_cannot_pass_its_cap(
     finally:
         with Session(engine) as db, db.begin():
             db.execute(delete(LoginLimit).where(LoginLimit.client == failures))
+
+
+def test_parallel_guesses_at_a_missing_account_stop_at_its_cap(
+    account: tuple[str, TestClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("tori.auth.datetime", FixedClock)
+    email, _ = account
+    unique = email.partition("@")[0]
+    missing = f"missing-{email}"
+    failures = f"login-fail:{token_hash(missing).hex()}"
+    engine = database_engine()
+    with Session(engine) as db, db.begin():
+        db.add(
+            LoginLimit(
+                client=failures,
+                window_start=datetime(2026, 1, 1, tzinfo=UTC),
+                attempts=account_failures - 1,
+            )
+        )
+
+    def guess(host: int) -> int:
+        with TestClient(app, base_url=origin, client=(f"{unique}-{host}", 5000)) as ip:
+            return sign_in(ip, missing, "wrong").status_code
+
+    guesses = 3
+    try:
+        with Session(engine) as holder, ThreadPoolExecutor(guesses) as pool:
+            # No account row to wait on: the guesses must queue on this lock.
+            holder.execute(
+                text("select pg_advisory_xact_lock(15025, hashtext(:key))"),
+                {"key": failures},
+            )
+            answers = [pool.submit(guess, host) for host in range(guesses)]
+            waiting, deadline = 0, time.monotonic() + 10
+            while waiting < guesses and time.monotonic() < deadline:
+                time.sleep(0.05)
+                with engine.connect() as probe:
+                    waiting = probe.scalar(
+                        text("select count(*) from pg_locks where not granted")
+                    )
+            holder.rollback()
+            assert waiting == guesses
+            assert sorted(answer.result() for answer in answers) == [401, 429, 429]
+    finally:
+        with Session(engine) as db, db.begin():
+            db.execute(delete(LoginLimit).where(LoginLimit.client == failures))
+
+
+def test_social_mails_share_the_inbox_cap(account: tuple[str, TestClient]) -> None:
+    email, client = account
+
+    class FakeProvider:
+        state = ""
+
+        def authorization_url(self, state: str, verifier: str) -> str:
+            self.state = state
+            return f"https://provider.example.test/?state={state}"
+
+        def exchange(self, code: str, verifier: str) -> VerifiedIdentity:
+            address = email if code == "existing" else f"new-{email}"
+            return VerifiedIdentity(f"subject-{code}", address, False)
+
+    adapter = FakeProvider()
+    app.dependency_overrides[login_provider] = lambda: adapter
+    for code in ("existing", "new"):
+        for _ in range(mails_per_recipient + 1):
+            client.get("/api/auth/facebook/start", follow_redirects=False)
+            answer = client.get(
+                "/api/auth/facebook/callback",
+                params={"state": adapter.state, "code": code},
+                follow_redirects=False,
+            )
+            assert answer.headers["location"] == "/account/social-check"
+    with Session(database_engine()) as db:
+        sent = db.scalars(
+            select(MailProof.purpose).where(
+                MailProof.email.in_([email, f"new-{email}"])
+            )
+        ).all()
+    assert (
+        sorted(sent)
+        == ["social_existing"] * mails_per_recipient
+        + ["social_signup"] * mails_per_recipient
+    )
 
 
 def test_database_errors_do_not_show_bound_parameters(

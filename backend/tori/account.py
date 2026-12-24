@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from tori.account_mail import queue_proof, recipient_allowed
 from tori.auth import (
+    failure_key,
     issue_session,
     oauth_headers,
     passwords,
@@ -19,7 +20,13 @@ from tori.auth import (
     token_hash,
 )
 from tori.db import Database
-from tori.models import MailProof, MailProofToken, SocialSignupProof, User
+from tori.models import (
+    LoginLimit,
+    MailProof,
+    MailProofToken,
+    SocialSignupProof,
+    User,
+)
 from tori.models import Session as LoginSession
 
 router = APIRouter(dependencies=[Depends(require_origin)])
@@ -195,4 +202,8 @@ def reset(data: PasswordProof, request: Request, db: Database) -> Response:
         set_password(db, user, data)
         user.email_verified_at = user.email_verified_at or func.clock_timestamp()
         db.execute(delete(LoginSession).where(LoginSession.user_id == user.id))
+        # The owner proved the mailbox: guesses no longer lock them out.
+        db.execute(
+            delete(LoginLimit).where(LoginLimit.client == failure_key(proof.email))
+        )
     return Response(status_code=204, headers={"Cache-Control": "no-store"})

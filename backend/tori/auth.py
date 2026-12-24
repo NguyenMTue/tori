@@ -135,6 +135,11 @@ def half_hour() -> datetime:
     return now.replace(minute=now.minute // 30 * 30, second=0, microsecond=0)
 
 
+def failure_key(email: str) -> str:
+    """The failed password sign-ins to one stripped, lowercase email."""
+    return f"login-fail:{token_hash(email).hex()}"
+
+
 def client_address(request: Request) -> str:
     """The address limits count by. One IPv6 visitor holds a whole /64 of them."""
     host = request.client.host if request.client else "unknown"
@@ -299,11 +304,13 @@ def login(data: Credentials, req: Request, res: Response, db: Database) -> Profi
     rate_limit(db, req, account=data.email)
     email = data.email.strip().lower()
     # Counted for every address, known or not, so the cap reveals no account.
-    failures, window = f"login-fail:{token_hash(email).hex()}", half_hour()
+    failures, window = failure_key(email), half_hour()
     user = db.scalar(
         select(User).where(func.lower(User.email) == email).with_for_update()
     )
-    # Read under the row lock, so guesses waiting on it see each other's count.
+    # Taken for a missing account too, which has no row to lock: parallel
+    # guesses then see each other's count either way.
+    db.execute(select(func.pg_advisory_xact_lock(15025, func.hashtext(failures))))
     counted = db.scalar(
         select(LoginLimit.attempts).where(
             LoginLimit.client == failures, LoginLimit.window_start == window
@@ -476,7 +483,7 @@ def oauth_callback(
     error: str | None = None,
 ) -> RedirectResponse:
     from tori.account import Mailbox
-    from tori.account_mail import queue_proof
+    from tori.account_mail import queue_proof, recipient_allowed
 
     cookie_name = f"__Host-tori-{provider}"
     expected, _, verifier = request.cookies.get(cookie_name, "").partition(".")
@@ -537,8 +544,9 @@ def oauth_callback(
             browser_token = keep_signup_browser(request, response)
             existing = db.scalar(select(User.id).where(func.lower(User.email) == email))
             if existing is not None:
-                queue_proof(db, "social_existing", email)
-            else:
+                if recipient_allowed(db, email):
+                    queue_proof(db, "social_existing", email)
+            elif recipient_allowed(db, email):
                 proof_id = queue_proof(db, "social_signup", email)
                 db.flush()
                 db.add(

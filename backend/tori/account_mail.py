@@ -286,7 +286,9 @@ def recipient_allowed(db: Session, email: str, kind: str = "mail") -> bool:
     Reset links pass kind="reset": other mails then cannot use up the owner's
     way back into an account that guesses have locked.
     """
-    key = f"{kind}:{token_hash(email.strip().lower()).hex()}"
+    local, _, domain = email.strip().lower().rpartition("@")
+    # One inbox for every +tag: the mail still goes to the address as given.
+    key = f"{kind}:{token_hash(local.partition('+')[0] + '@' + domain).hex()}"
     return count_attempt(db, key, half_hour()) <= mails_per_recipient
 
 
