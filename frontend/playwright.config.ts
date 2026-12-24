@@ -6,6 +6,10 @@ const previewPort = Number(process.env.TORI_E2E_PREVIEW_PORT ?? 18765);
 const apiPort = Number(process.env.TORI_E2E_API_PORT ?? 18080);
 // Set in each worker process before it loads this file.
 const stack = Number(process.env.TEST_PARALLEL_INDEX ?? 0);
+// WebGL and motion tests missed their timeouts when four ran at once, so each size runs them one at a time.
+const heavy = /\/(bench|content-policy|home)\.spec\.ts$/;
+const desktop = { viewport: { width: 1440, height: 900 } };
+const phone = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true };
 
 export default defineConfig({
   testDir: "./e2e",
@@ -20,8 +24,10 @@ export default defineConfig({
     trace: "retain-on-failure",
   },
   projects: [
-    { name: "desktop", use: { viewport: { width: 1440, height: 900 } } },
-    { name: "phone", use: { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } },
+    { name: "desktop", testIgnore: heavy, use: desktop },
+    { name: "phone", testIgnore: heavy, use: phone },
+    { name: "desktop-3d", testMatch: heavy, workers: 1, use: desktop },
+    { name: "phone-3d", testMatch: heavy, workers: 1, use: phone },
   ],
   webServer: {
     command: "bash e2e/start-stacks.sh",
