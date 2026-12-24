@@ -330,7 +330,14 @@
           "type": "string"
         },
         "vnd_per_usd": {
-          "type": "string"
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
