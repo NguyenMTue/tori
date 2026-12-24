@@ -48,7 +48,11 @@ from tori.models import (
     LoginLimit,
     Product,
     ProductTranslation,
+    User,
     Variant,
+)
+from tori.models import (
+    Session as LoginSession,
 )
 from tori.rates import database_time, local_time
 
@@ -565,6 +569,51 @@ def test_two_answers_at_once_still_keep_only_six_turns(shop: Data) -> None:
             job.result(timeout=5)
     with Session(database_engine()) as db:
         assert len(db.scalars(rows).all()) == assistant_memory.TURNS
+
+
+def test_an_answer_does_not_wait_for_a_sign_in_that_deletes_an_ended_chat(
+    shop: Data,
+) -> None:
+    """The sign-in takes the guest next, which the answer holds: waiting is a deadlock."""
+    ended = uuid4().bytes
+    with Session(database_engine()) as db, db.begin():
+        user = User(email=f"{uuid4().hex}@example.test")
+        guest = GuestSession(
+            token_hash=uuid4().bytes, expires_at=datetime(2040, 1, 1, tzinfo=UTC)
+        )
+        db.add_all([user, guest])
+        db.flush()
+        user_id = user.id
+        owner = assistant_ai.guest_owner(guest)
+        db.add(
+            LoginSession(
+                token_hash=ended,
+                user_id=user_id,
+                role="customer",
+                expires_at=datetime(2020, 1, 1, tzinfo=UTC),
+            )
+        )
+        db.flush()
+        db.add(
+            AssistantExchange(
+                session_hash=ended, question="Cũ", answer="Chào.", product_ids=[]
+            )
+        )
+    rows = select(AssistantExchange.question).where(
+        (AssistantExchange.session_hash == ended) | owner.rows()
+    )
+    with Session(database_engine()) as sign_in, sign_in.begin():
+        sign_in.execute(delete(LoginSession).where(LoginSession.token_hash == ended))
+        assistant_memory.remember(owner, "Mới", "Chào.", [])
+        assert sign_in.scalar(
+            select(GuestSession.id)
+            .where(GuestSession.id == owner.guest_id)
+            .with_for_update(nowait=True)
+        )
+    with Session(database_engine()) as db, db.begin():
+        assert db.scalars(rows).all() == ["Mới"]
+        db.execute(delete(User).where(User.id == user_id))
+        db.execute(delete(GuestSession).where(GuestSession.id == owner.guest_id))
 
 
 def test_failed_settlement_is_logged_with_ids_only(
