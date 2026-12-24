@@ -215,7 +215,22 @@ def main() -> None:
         action="store_true",
         help="add only the missing journal articles, safe on a database with orders",
     )
+    parser.add_argument(
+        "--activity",
+        action="store_true",
+        help="add labelled demo orders, workshop bookings and stock receipts once",
+    )
     args = parser.parse_args()
+    if args.activity:
+        from tori.demo_activity import seed_activity
+
+        added = seed_activity(database_engine())
+        print("Demonstration data only: demo customers, orders and bookings.")
+        print(
+            f"Added {added['orders']} orders, {added['bookings']} workshop bookings, "
+            f"{added['stock_moves']} stock receipts."
+        )
+        return
     if args.journal_only:
         with Session(database_engine()) as db, db.begin():
             articles = seed_journal(db)
