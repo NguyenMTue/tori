@@ -29,7 +29,7 @@ export const models: Record<string, string> = {
   "trek-fx-2-gen-4": "0deg 90deg 3.75m",
   "trek-domane-al-2-gen-4": "0deg 90deg 3.76m",
   "giant-defy-advanced-2": "0deg 90deg 3.94m",
-  "brompton-electric-c-line-4-speed": "0deg 90deg 3.62m",
+  "brompton-electric-c-line-4-speed": "0deg 90deg 4.02m",
   "brompton-p-line-4-speed": "0deg 90deg 4.05m",
   "brompton-t-line-explore-12-speed": "0deg 90deg 3.93m",
   "giant-talon-1": "0deg 90deg 3.82m",
