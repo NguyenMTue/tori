@@ -126,12 +126,20 @@ class WorkshopAvailability(BaseModel):
     starts_at: list[datetime]
 
 
+# Booked from a bike or an order, never from the service list.
+visit_only = ("test-ride", "first-year-service")
+
+
 @router.get("/services")
 def list_services(db: Database) -> ServiceCatalogue:
     return ServiceCatalogue(
         services=[
             ServiceView.model_validate(service)
-            for service in db.scalars(select(Service).order_by(Service.code))
+            for service in db.scalars(
+                select(Service)
+                .where(Service.code.not_in(visit_only))
+                .order_by(Service.code)
+            )
         ],
         stores=[
             WorkshopStore.model_validate(store)

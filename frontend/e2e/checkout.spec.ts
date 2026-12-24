@@ -898,3 +898,30 @@ test("a wrong field that is not on the page does not take the focus when it show
   await expect(page.locator('input[aria-invalid="true"]')).toBeVisible();
   await expect(store).toBeFocused();
 });
+
+test("a quoted trade-in credit goes with the quote and shows on the review", async ({ page }, testInfo) => {
+  const credit = { id: "00000000-0000-4000-8000-000000000001", store_id: 1, bike: "Trek cũ", condition: "Trầy", status: "quoted", credit_vnd: 50000, note: null, order_id: null, requested_at: "2099-01-01T00:00:00Z", updated_at: "2099-01-01T00:00:00Z", revision: 2, photo_ids: [], usable: true };
+  await page.route("**/api/me/trade-ins", (route) => route.fulfill({ json: [credit] }));
+  const sent: unknown[] = [];
+  // The fixture cart holds no bike, so the real API would refuse the credit: it answers without it and the credit is added back.
+  for (const path of ["**/api/quotes/preview", "**/api/quotes"]) await page.route(path, async (route) => {
+    const { trade_in_id, ...body } = route.request().postDataJSON();
+    sent.push(trade_in_id);
+    const response = await route.fetch({ postData: JSON.stringify(body) });
+    const offer = await response.json();
+    await route.fulfill({ response, json: response.ok() ? { ...offer, trade_in_minor: 50000, total_minor: offer.total_minor - 50000 } : offer });
+  });
+  await addPickupItem(page);
+  await enterContact(page);
+  await page.getByRole("combobox", { name: "Cửa hàng", exact: true }).selectOption({ label: "Thành phố Hồ Chí Minh" });
+  await page.getByRole("combobox", { name: "Khoản thu cũ" }).selectOption(credit.id);
+  await expect(page.getByRole("button", { name: "Có mã giảm giá?" })).toBeDisabled();
+  const review = page.getByRole("button", { name: "Kiểm tra đơn", exact: true });
+  await review.click();
+  await page.getByRole("combobox", { name: "Giờ nhận hàng" }).selectOption({ index: 1 });
+  await review.click();
+  await expect(page.getByRole("heading", { name: "Kiểm tra đơn" })).toBeFocused();
+  await expect(page.getByText("Trừ khoản thu cũ")).toBeVisible();
+  expect(sent).toEqual([credit.id, credit.id]);
+  await page.screenshot({ path: testInfo.outputPath("trade-in-checkout.png"), fullPage: true });
+});

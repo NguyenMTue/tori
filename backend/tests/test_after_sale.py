@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
+from itertools import count
 from threading import Barrier
 from uuid import UUID, uuid4
 
@@ -35,6 +36,7 @@ from test_rewards import (
 from tori.db import database_engine
 from tori.main import app
 from tori.models import (
+    Booking,
     Inventory,
     OrderHistory,
     OrderLine,
@@ -59,6 +61,22 @@ def open_day(store: int, days: int = 3) -> str:
         today = database_time(db).astimezone(local_time).date()
         latest = db.scalar(select(func.max(WorkshopDay.day))) or today
         day = max(today, latest) + timedelta(days=days)
+        db.add(WorkshopDay(store_id=store, day=day, intervals=[[480, 720]]))
+        return day.isoformat()
+
+
+def soon_day(store: int) -> str:
+    """A free morning a few days out, inside the year a first-year service allows."""
+    with Session(database_engine()) as db, db.begin():
+        today = database_time(db).astimezone(local_time).date()
+        taken = set(
+            db.scalars(select(WorkshopDay.day).where(WorkshopDay.store_id == store))
+        ) | set(db.scalars(select(Booking.day).where(Booking.store_id == store)))
+        day = next(
+            today + timedelta(days=n)
+            for n in count(3)
+            if today + timedelta(days=n) not in taken
+        )
         db.add(WorkshopDay(store_id=store, day=day, intervals=[[480, 720]]))
         return day.isoformat()
 
@@ -212,7 +230,7 @@ def test_first_year_service_is_one_free_visit_for_a_received_bike(
     shop: Shop,
 ) -> None:
     buyer, admin, sku, stores = shop
-    day = open_day(stores[0])
+    day = soon_day(stores[0])
     first, second, *_ = starts(buyer, stores[0], day, "first-year-service")
     order_id = card_order(buyer, sku, stores[0])
     capture(order_id)
