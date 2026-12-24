@@ -109,11 +109,17 @@ class RefundLease:
     currency: str
 
 
-negative = {"failed", "canceled"}
+# "bounced" is Tori's own mark: it succeeded, then failed or was canceled.
+negative = {"failed", "canceled", "bounced"}
 
 
-def refused_for_good(attempt: RefundAttempt) -> bool:
-    return attempt.status in negative and attempt.generation > len(retry_waits)
+def final_refusal(attempt: RefundAttempt) -> str | None:
+    """Why staff must repay the customer another way, if no new send may follow."""
+    if attempt.status == "bounced":
+        return "refund_bounced"
+    if attempt.status in negative and attempt.generation > len(retry_waits):
+        return "refund_refused"
+    return None
 
 
 def hold_refund(
@@ -159,8 +165,8 @@ def lease_refund(engine: Engine, refund_id: UUID) -> RefundLease | None:
                 .order_by(RefundAttempt.generation.desc())
                 .limit(1)
             )
-            if latest is not None and refused_for_good(latest):
-                hold_refund(refund, "needs_review", "refund_refused")
+            if latest is not None and (reason := final_refusal(latest)):
+                hold_refund(refund, "needs_review", reason)
                 return None
         payment.refund_generation += 1
         payment.refund_lease_until = now + timedelta(minutes=2)
@@ -198,17 +204,25 @@ def apply_remote(
     # Without an id this is a new refund, for example the manual replacement.
     known = attempt.provider_refund_id is not None
     attempt.provider_refund_id = remote.id
+    if attempt.status == "succeeded" and remote.status in negative:
+        # The money is back at Stripe and a new refund would likely fail as well.
+        attempt.status = "bounced"
+        if newest:
+            hold_refund(refund, "needs_review", "refund_bounced")
+        return
     # Stripe can fail a succeeded refund but not the reverse, so that read is stale.
     if attempt.status == "succeeded" or (
-        known and attempt.status in negative and remote.status not in negative
+        known
+        and attempt.status in negative
+        and (attempt.status == "bounced" or remote.status not in negative)
     ):
         return
     attempt.status = remote.status
     if remote.status == "succeeded":
         refund.status = "succeeded"
         refund.review_reason = None
-    elif newest and refund.status != "succeeded" and refused_for_good(attempt):
-        hold_refund(refund, "needs_review", "refund_refused")
+    elif newest and refund.status != "succeeded" and (reason := final_refusal(attempt)):
+        hold_refund(refund, "needs_review", reason)
     elif newest and refund.status != "succeeded":
         refund.status = "due" if remote.status in negative else "checking"
         refund.review_reason = None
@@ -326,8 +340,8 @@ def prepare_submission(
             hold_refund(refund, "needs_review", "provider_refund_missing")
             return None
         if latest is not None:
-            if refused_for_good(latest):
-                hold_refund(refund, "needs_review", "refund_refused")
+            if reason := final_refusal(latest):
+                hold_refund(refund, "needs_review", reason)
                 return None
             retry_at = latest.first_sent_at + retry_waits[latest.generation - 1]
             if now < retry_at:

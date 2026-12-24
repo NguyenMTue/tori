@@ -165,7 +165,7 @@ stripe listen --forward-to http://127.0.0.1:8000/api/webhooks/stripe \
   --events checkout.session.completed,checkout.session.expired,payment_intent.succeeded,payment_intent.payment_failed,refund.created,refund.updated,refund.failed,charge.refunded,charge.dispute.created,charge.dispute.updated,charge.dispute.closed
 ```
 
-Set the listener's `whsec_…` signing secret as `STRIPE_WEBHOOK_SECRET` for the API and restart it. For a remote sandbox endpoint, use that endpoint's signing secret instead of the CLI secret. Run the payment worker alongside the API, with the same database and Stripe test key:
+Set the listener's `whsec_…` signing secret as `STRIPE_WEBHOOK_SECRET` for the API and restart it. For a remote sandbox endpoint, send it the same events and use its signing secret instead of the CLI secret. Run the payment worker alongside the API, with the same database and Stripe test key:
 
 ```sh
 (cd backend && uv run --locked python -m tori.worker)
@@ -175,7 +175,21 @@ The worker creates and expires sessions, reconciles payment events and sends ref
 
 Stock is held for 30 minutes. At that deadline Tori releases it, even if Stripe has not given a final answer yet, and keeps the order closed to a second payment. A payment that arrives later keeps the order only if everything is still available; otherwise Tori refunds it in full. The exception is an order already flagged for review before its deadline: its stock stays held until the review ends.
 
-Tori flags a payment for review when a Stripe record cannot be read or does not match the order, when Stripe collected a different amount, or when there is no final answer after 23 hours. It never opens a second session or sends a second refund because of a review. When Stripe refuses a refund, the worker tries again after 10 minutes and after 1 hour. After the third refusal it stops and flags the refund; staff then have to repay the customer another way, and Tori has no button to record that. Flagged orders come first in the staff order list with the reason. The worker keeps checking and clears the flag once the Stripe record is correct, for example after its metadata is corrected. A payment of a different amount stays flagged until Stripe reports the matching payment or you close the order as described below.
+Tori flags a payment for review when a Stripe record cannot be read or does not match the order, when Stripe collected a different amount, or when there is no final answer after 23 hours. It never opens a second session or sends a second refund because of a review. When Stripe refuses a refund, the worker sends a new one, at the earliest 10 minutes after the first send and 1 hour after the second. After the third refusal it stops and flags the refund. A refund that Stripe first reports as succeeded and later as failed or canceled is flagged at once and not sent again; Tori learns this only from the `refund.updated` or `refund.failed` event. In both cases the money is back in the Stripe balance and staff have to repay the customer another way, then [close the refund](#close-a-refund-that-staff-repaid). Flagged orders come first in the staff order list with the reason. The worker keeps checking and clears the flag once the Stripe record is correct, for example after its metadata is corrected. A payment of a different amount stays flagged until Stripe reports the matching payment or you close the order as described below.
+
+### Close a refund that staff repaid
+
+Tori has no button for this. Do it right after the customer has the money, before anything else and above all before a rollback: an older release sends a flagged refund again. Find the refund, then close it; the second command must answer `UPDATE 1`.
+
+```sql
+SELECT id, amount_minor, status, review_reason FROM refunds WHERE order_id = '<order-id>' AND status IN ('needs_review', 'blocked');
+```
+
+```sql
+UPDATE refunds SET status = 'succeeded', review_reason = NULL WHERE id = '<refund-id>';
+```
+
+The flag disappears, the customer's page shows the refund as done, revenue counts it, and no release sends it again.
 
 ### Recover a record that stays missing or wrong
 
