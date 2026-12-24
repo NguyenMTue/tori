@@ -142,7 +142,8 @@ def checkout_data(
     monkeypatch.setenv("APP_ORIGIN", origin)
     monkeypatch.setenv("STRIPE_SECRET_KEY", "sk_test_fixture")
     monkeypatch.delenv("STRIPE_LOG", raising=False)
-    sku = uuid4().hex
+    # A letter first: digits at the start can read as a telephone number in the chat.
+    sku = f"b{uuid4().hex[1:]}"
     with Session(database_engine()) as db:
         kind = getattr(request, "param", "bike")
         bike_id = None

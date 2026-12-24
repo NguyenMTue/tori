@@ -204,7 +204,7 @@ clauses = re.compile(r"[;:(]|,(?!\d)|\b(?:nhưng|but)\b", re.IGNORECASE)
 negated = re.compile(r"\b(?:không|chưa|chẳng|not|no)\b|n['’]t\b", re.IGNORECASE)
 # How to reach the shop. People ask for it, and a model that finds nothing makes it up.
 _reach = re.compile(
-    r"(?<![\d.,])(?:\+?84|0)(?:[ .-]?\d){8,10}(?!\d)|\b1[89]00[ .-]?\d{4}\b|\b24 ?/ ?(?:7|24)\b"
+    r"(?<![\da-f.,])(?:\+?84|0)(?:[ .-]?\d){8,10}(?!\d)|\b1[89]00[ .-]?\d{4}\b|\b24 ?/ ?(?:7|24)\b"
     r"|[\w.+-]+@[\w-]+(?:\.\w+)+|\b(?:https?://|www\.)\S+|\b[\w-]+\.(?:vn|com|net|org)\b",
     re.IGNORECASE,
 )

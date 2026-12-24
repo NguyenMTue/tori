@@ -39,6 +39,9 @@ WRITTEN = [
         ("Cửa hàng ở Quận 1 nhé.", "contact"),
         ("Bạn gọi 0909 123 456 nhé.", "contact"),
         ("Hotline của shop là 1900 1234.", "contact"),
+        ("Bạn gọi0909123456 nhé.", "contact"),
+        # A code with digits in it is no telephone number.
+        ("Tori e290f026831543d5bfa78fdc1e48cb67 còn hàng.", None),
         ("Bạn viết tới tori@tori.vn nhé.", "contact"),
         ("Bạn xem thêm ở www.tori-bikes.com nhé.", "contact"),
         ("Shop chưa công bố giờ mở cửa và địa chỉ.", None),
