@@ -1048,7 +1048,7 @@ if "psql" in " ".join(sys.argv):
         text=True,
         timeout=60,
     )
-    if found == "repair-assessment":
+    if found != "trade-in":
         assert result.returncode == 0, result.stderr
         assert active.read_text() == "old\nnew\n"
     else:

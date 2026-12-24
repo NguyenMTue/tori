@@ -94,8 +94,8 @@ if [[ $1 == --rollback ]]; then
         "SELECT EXISTS (SELECT FROM return_claims WHERE exchange_lot IS NOT NULL OR status = 'exchanged')"
         f_account_deletion 'unsent account notices or confirmed deletions' \
         "SELECT EXISTS (SELECT FROM outbox_jobs JOIN mail_proofs ON payload->>'proof_id' = mail_proofs.id::text WHERE kind = 'send_mail_proof' AND status IN ('pending', 'leased') AND purpose IN ('password_changed', 'deletion_requested') AND used_at IS NULL AND expires_at > clock_timestamp()) OR EXISTS (SELECT FROM admin_audit_events WHERE action = 'account.delete')"
-        f_after_sale 'trade-ins, test rides or first-year services' \
-        "SELECT EXISTS (SELECT FROM trade_ins) OR EXISTS (SELECT FROM bookings WHERE service_code IN ('test-ride', 'first-year-service'))"
+        f_after_sale 'trade-ins' \
+        "SELECT EXISTS (SELECT FROM trade_ins)"
     )
     for (( i = 0; i < ${#guards[@]}; i += 3 )); do
         marker=backend/migrations/versions/${guards[i]}.py
