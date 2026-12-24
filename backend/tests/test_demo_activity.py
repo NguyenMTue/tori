@@ -10,6 +10,7 @@ from tori.account_mail import MailMessage, deliver_mail, is_demo_activity
 from tori.db import database_engine
 from tori.demo_activity import (
     Activity,
+    seed_activity,
 )
 from tori.main import app
 from tori.models import (
@@ -144,3 +145,7 @@ def test_demo_activity_skips_a_booking_whose_workshop_day_is_closed(
     assert activity.run_booking(16) == "added"
     with Session(engine) as db:
         assert db.scalar(select(func.count()).select_from(Assessment)) == 2
+    # Booking 29 falls there too; a full day is not reported as a taken key.
+    _, stuck, taken, full = seed_activity(engine)
+    assert stuck == [] and taken == []
+    assert full == [f"demo-activity-booking-{number:02}" for number in (1, 15, 29)]
