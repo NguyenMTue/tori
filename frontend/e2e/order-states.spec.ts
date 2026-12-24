@@ -2,9 +2,9 @@ import { expect, test, type Page } from "@playwright/test";
 
 const id = "e0af9251-d199-4575-b2ca-59a20ae39ab2";
 const parcel = { id: "parcel", store_id: 1, status: "shipped", promised_on: "2026-12-26", tracking: "VN1", cash_delivery_attempts: 0 };
-const cash = { method: "cash_delivery", state: "cash_due", amount_minor: 4250000, currency: "VND" };
+const cash = { method: "cash_delivery", state: "cash_due", amount_minor: 850000, currency: "VND" };
 const customerOrder = {
-  id, state: "kept", revision: 1, currency: "VND", total_minor: 4250000, fee_minor: 0, discount_minor: 0,
+  id, state: "kept", revision: 1, currency: "VND", total_minor: 850000, fee_minor: 0, discount_minor: 0,
   appointment: null, pickup_store_id: null, pickup_earliest_at: null, can_book: false, workshop_management: false,
   lines: [], units: [], shipments: [], transfers: [], refunds: [], workshop: [],
   aftercare: { cancel_pickup: false, cancel_shipment_ids: [], return_units: [], return_claims: [] },
@@ -27,15 +27,22 @@ for (const locale of locales) test(`the desk reads what an inspection does to an
   const claim = { id: "claim", unit_id: "unit", status: "approved", reason: "Small", condition: null, verified_issue: null, inspection_reason: null,
     exchange: { sku: "HELMET-L", options: {}, reserved: true, expires_at: "2099-01-01T00:00:00Z" } };
   await open(page, locale, `/admin/orders/${id}`, { ...deskOrder, returns: [claim] });
-  await expect(page.getByRole("listitem").filter({ hasText: locale === "vi" ? "Không vừa" : "wrong fit" }))
-    .toContainText(locale === "vi" ? "chuyển thành trả hàng và hoàn tiền. Món mới không còn được giữ." : "It becomes a return with a refund, and the new item is no longer held.");
+  await expect(page.locator(".admin-panel ul > li")).toHaveText(locale === "vi" ? [
+    "“Có thể bán” và “Chưa sử dụng”: vẫn đổi hàng, món mới tiếp tục được giữ nếu tiếp nhận trước khi hết hạn giữ.",
+    "“Hư hỏng”, “Có lỗi”, “Sai sản phẩm” hoặc “Không vừa”, trừ khi chọn “Không đủ điều kiện”: không đổi nữa, chuyển thành trả hàng và hoàn tiền. Món mới không còn được giữ.",
+    "“Không đủ điều kiện”, dù tình trạng nào: không đổi và không hoàn tiền. Món mới không còn được giữ.",
+  ] : [
+    "“saleable” and “unused”: the exchange goes on and the new item stays held if you receive the item before the hold ends.",
+    "“damaged”, “faulty”, “wrong” or “wrong fit”, unless “ineligible” is chosen: no exchange. It becomes a return with a refund, and the new item is no longer held.",
+    "“ineligible”, in either condition: no exchange and no refund. The new item is no longer held.",
+  ]);
 });
 
 for (const locale of locales) test(`an unpaid cash order says so to customer and desk in ${locale}`, async ({ page }) => {
   await open(page, locale, `/orders/${id}`, { ...customerOrder, shipments: [parcel], cash });
-  await expect(page.getByText(locale === "vi" ? "Chưa thanh toán. Hãy trả 4.250.000 ₫ tiền mặt khi nhận hàng." : "Not paid yet. Pay ₫4,250,000 in cash when you receive the order.")).toBeVisible();
+  await expect(page.getByText(locale === "vi" ? "Chưa thanh toán. Hãy trả 850.000 ₫ tiền mặt khi nhận hàng." : "Not paid yet. Pay ₫850,000 in cash when you receive the order.")).toBeVisible();
   await open(page, locale, `/admin/orders/${id}`, { ...deskOrder, shipments: [parcel], cash });
-  await expect(page.getByText(locale === "vi" ? "Chưa thanh toán · Cần thu 4.250.000 ₫" : "Unpaid · Collect ₫4,250,000")).toBeVisible();
+  await expect(page.getByText(locale === "vi" ? "Chưa thanh toán · Cần thu 850.000 ₫" : "Unpaid · Collect ₫850,000")).toBeVisible();
   await expect(page.getByText(locale === "vi" ? "Trang này không ghi nhận được tiền mặt" : "This page cannot record cash")).toBeVisible();
   await expect(page.getByRole("button", { name: locale === "vi" ? "Xác nhận đã giao" : "Mark delivered" })).toHaveCount(0);
 });
