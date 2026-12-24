@@ -18,7 +18,9 @@ from pydantic import JsonValue
 from tori.assistant_privacy import clear_amounts
 
 # What an unbacked sentence was about. The turn record keeps this and never the text.
-Kind = Literal["price", "stock", "size", "offer", "warranty", "product", "length"]
+Kind = Literal[
+    "price", "stock", "size", "offer", "warranty", "product", "length", "contact"
+]
 
 _number = r"\d+(?:[.,]\d+|[\u00a0\u202f ]\d{3}(?!\d))*"
 _currencies = r"triệu|million|nghìn|ngàn|thousand|củ|tr\b|k\b|₫|đ\b|đồng|vnd\b|usd\b|dollars?\b|\$|€|£"

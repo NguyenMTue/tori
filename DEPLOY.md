@@ -158,6 +158,25 @@ cd /srv/tori && git pull --ff-only && ./deploy.sh origin/main
 
 Lệnh này build, sao lưu, cập nhật cơ sở dữ liệu rồi mới đổi phiên bản. Nếu bản mới không khởi động được, bản cũ tự chạy lại. Máy chỉ giữ bản đang chạy và bản ngay trước.
 
+Mỗi lần `main` thay đổi, workflow **Deploy** trên GitHub Actions chạy lại toàn bộ CI trên commit đó. Xanh hết thì nó nhận một vai trò AWS ngắn hạn qua GitHub OIDC (không lưu khóa AWS hay khóa SSH nào trên GitHub) và gửi tài liệu **ToriDeploy** của AWS Systems Manager tới máy, kèm mã commit. Máy không cần mở thêm cổng nào: SSM Agent trên máy tự kết nối ra AWS. Tài liệu này (bản trong kho là `deploy-ssm-document.yaml`) chỉ nhận đúng 40 ký tự hex và chỉ chạy `/usr/local/bin/tori-deploy-entry` dưới quyền `ubuntu` (bản trong kho là `deploy-entry.sh`). Lệnh đó lấy `main` từ GitHub, từ chối mọi commit không phải đỉnh hiện tại rồi chạy `./deploy.sh origin/main`. Vai trò AWS chỉ gửi được tài liệu này tới đúng máy này, và chỉ job trong environment `production` (nhánh `main`) mới nhận được vai trò đó.
+
+Khi sửa một trong hai tệp trên, cập nhật lại trên máy hoặc trên AWS:
+
+```sh
+sudo install -o root -g root -m 755 deploy-entry.sh /usr/local/bin/tori-deploy-entry
+aws ssm update-document --region ap-southeast-1 --name ToriDeploy --document-format YAML \
+  --content file://deploy-ssm-document.yaml --document-version '$LATEST'
+aws ssm update-document-default-version --region ap-southeast-1 --name ToriDeploy --document-version <số-phiên-bản-vừa-in>
+```
+
+Dựng lại máy mới: tạo một hybrid activation trong Systems Manager (giới hạn 1 máy, hết hạn sau 1 giờ, dùng vai trò `ToriSSMHybridNode`), đăng ký SSM Agent (bản snap có sẵn trên Ubuntu của Lightsail), xóa activation, rồi đặt biến `TORI_SSM_NODE_ID` của environment `production` thành mã `mi-...` mới và sửa mã máy trong chính sách của vai trò deploy.
+
+```sh
+sudo snap stop amazon-ssm-agent
+sudo /snap/amazon-ssm-agent/current/amazon-ssm-agent -register -y -id "$ID" -code "$CODE" -region ap-southeast-1
+sudo snap start amazon-ssm-agent
+```
+
 ```sh
 ./rollback.sh
 ```
