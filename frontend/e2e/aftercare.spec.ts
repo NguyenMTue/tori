@@ -30,7 +30,7 @@ test("selects only eligible shipment and received unit, reviewing the order afte
   const order = {
     id: "aftercare-browser-fixture", state: "kept", revision: 4, currency: "VND", total_minor: 29_630_000, fee_minor: 50_000, discount_minor: 0,
     appointment: null, pickup_store_id: null, can_book: false,
-    lines: [{ id: "bike", name: "Giant Escape Disc 2", quantity: 2, options: { size: "M", finish: "Asphalt Green" } }],
+    lines: [{ id: "bike", name: "Giant Escape Disc 2", quantity: 2, size: "M", finish: "Asphalt Green", options: { size: "M", finish: "Asphalt Green" } }],
     units: [
       { id: "bike-one", line_id: "bike", shipment_id: "received", disposition: "active", net_minor: 14_790_000 },
       { id: "bike-two", line_id: "bike", shipment_id: "unsent", disposition: "active", net_minor: 14_790_000 },
