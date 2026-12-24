@@ -95,6 +95,16 @@ def test_plus_tags_share_one_inbox_cap(monkeypatch: pytest.MonkeyPatch) -> None:
     assert allowed == [True] * mails_per_recipient + [False]
 
 
+def test_domain_spellings_share_one_inbox_cap(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("tori.auth.datetime", FixedClock)
+    monkeypatch.setenv("DATABASE_URL", os.environ["TORI_TEST_DATABASE_URL"])
+    local = uuid4().hex
+    spellings = ["bücher.test", "xn--bcher-kva.test", "ｂücher.test", "bücher.test"]
+    with Session(database_engine()) as db:
+        allowed = [recipient_allowed(db, f"{local}@{domain}") for domain in spellings]
+    assert allowed == [True] * mails_per_recipient + [False]
+
+
 def test_reset_lifts_the_lock_that_guesses_put_on_password_login(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -133,6 +143,8 @@ def test_reset_lifts_the_lock_that_guesses_put_on_password_login(
                 ).status_code
                 == 204
             )
+            # Signed in by the reset itself, before more guesses could lock them out.
+            assert client.get("/api/me").json() == {"email": member, "role": "customer"}
             assert (
                 client.post("/api/auth/login", json=login, headers=headers).status_code
                 == 200
@@ -246,6 +258,7 @@ def test_signup_requires_mailbox_proof(monkeypatch: pytest.MonkeyPatch) -> None:
             ).status_code
             == 204
         )
+        assert client.get("/api/me").json() == {"email": email, "role": "customer"}
         assert (
             client.get(
                 "/api/me", headers={"Cookie": f"{session_cookie}={old_cookie}"}

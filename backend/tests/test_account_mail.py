@@ -11,10 +11,12 @@ from typing import Any, Literal
 from uuid import uuid4
 
 import pytest
+from pydantic import ValidationError
 from sqlalchemy import Engine, delete, func, select, update
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
+from tori.account import Mailbox
 from tori.account_mail import (
     MailMessage,
     MailtrapSandbox,
@@ -547,3 +549,23 @@ def test_mailtrap_gets_the_order_subject_and_text(
     assert data["subject"] == "Đơn hàng Tori của bạn đã sẵn sàng để nhận"
     assert data["text"].endswith(f"/orders/{order_id}")
     assert "giờ nhận" in data["text"]
+
+
+@pytest.mark.parametrize(
+    "email",
+    [
+        '"someone"@example.test',
+        '"some one"@example.test',
+        "someone@example.test.",
+        "someone@example..test",
+        "someone@.example.test",
+        f"someone@{'a' * 64}.test",
+    ],
+)
+def test_mailbox_refuses_addresses_the_inbox_cap_cannot_key(email: str) -> None:
+    with pytest.raises(ValidationError):
+        Mailbox(email=email)
+
+
+def test_mailbox_keeps_an_international_domain_as_typed() -> None:
+    assert Mailbox(email=" Someone@Bücher.Test ").email == "someone@bücher.test"
