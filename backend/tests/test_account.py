@@ -143,8 +143,6 @@ def test_reset_lifts_the_lock_that_guesses_put_on_password_login(
                 ).status_code
                 == 204
             )
-            # Signed in by the reset itself, before more guesses could lock them out.
-            assert client.get("/api/me").json() == {"email": member, "role": "customer"}
             assert (
                 client.post("/api/auth/login", json=login, headers=headers).status_code
                 == 200
@@ -258,6 +256,7 @@ def test_signup_requires_mailbox_proof(monkeypatch: pytest.MonkeyPatch) -> None:
             ).status_code
             == 204
         )
+        # Signed in by the reset itself, before more guesses could lock them out.
         assert client.get("/api/me").json() == {"email": email, "role": "customer"}
         assert (
             client.get(
