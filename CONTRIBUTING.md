@@ -15,7 +15,7 @@ Khóa tính năng ngày 04/01. Sau đó chỉ sửa lỗi, tài liệu và tập
 
 ## Tiết kiệm lượt CI
 
-Cả nhóm dùng chung 2.000 phút CI miễn phí mỗi tháng, đếm lại vào ngày 1. Mỗi lần đẩy code lên một PR đang mở tốn khoảng 13 phút. Hết phút thì không PR nào chạy được CI.
+Repo công khai nên phút chạy trên máy chủ tiêu chuẩn của GitHub là miễn phí, không giới hạn. Vẫn nên đẩy ít lần để đỡ phải chờ CI.
 
 1. Chưa xong thì để PR ở dạng **nháp** (Draft). PR nháp không chạy CI, nên đẩy bao nhiêu lần cũng được.
 2. Trước khi bấm **Ready for review**, chạy trên máy mình:
@@ -24,6 +24,22 @@ Cả nhóm dùng chung 2.000 phút CI miễn phí mỗi tháng, đếm lại và
 3. PR đang chờ duyệt mà cần sửa: gom hết góp ý, sửa xong rồi đẩy **một lần**.
 4. CI đỏ: đọc lỗi trước, đừng bấm chạy lại ngay. Lỗi không liên quan đến phần mình thì ghi vào PR và nhắn trưởng nhóm.
 5. PR chỉ sửa tệp `.md` không chạy CI, trưởng nhóm đọc rồi gộp.
+
+## Quick local loop
+
+Run only what your change touches. The full test suite, the browser (e2e) suite and the builds run on CI.
+
+Run `git fetch origin` first: the frontend commands compare with `origin/main`.
+
+| Where | Command | What it runs |
+| --- | --- | --- |
+| `backend/` | `uv run --locked pytest --testmon` | Tests that use Python code changed since the last run |
+| `frontend/` | `pnpm test:changed` | Unit tests that import a file changed since `origin/main` |
+| `frontend/` | `pnpm e2e:changed` | Browser specs changed since `origin/main`, or importing a changed file |
+
+- **Backend:** the first run has no record yet, so it runs everything; name a test file to keep it small. Set `TORI_TEST_DATABASE_URL` (a disposable, migrated database) before that first run: tests skipped without it stay deselected afterwards. To start over, delete `backend/.testmondata*`. Changes to non-Python files (SQL, JSON) are not detected.
+- **Unit tests:** a change to `package.json` or a Vite/Vitest config reruns all of them.
+- **Browser tests:** a change to application code alone selects no spec; name the spec instead, for example `pnpm exec playwright test e2e/cart.spec.ts`. The run serves the existing `dist/`, so it needs a current `pnpm build`, and without `TORI_E2E_DATABASE_URL` it starts a Postgres container in Docker. If that is too much for your machine, leave it to CI.
 
 ## Cài lần đầu
 
