@@ -11,14 +11,17 @@ from typing import Any, Literal
 from uuid import uuid4
 
 import pytest
+from pydantic import ValidationError
 from sqlalchemy import Engine, delete, func, select, update
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
+from tori.account import Mailbox
 from tori.account_mail import (
     MailMessage,
     MailtrapSandbox,
     deliver_mail,
+    is_demo_activity,
     main,
     max_mail_attempts,
     parse_retry_after,
@@ -28,6 +31,7 @@ from tori.account_mail import (
 )
 from tori.db import engine_for
 from tori.models import Checkout, GuestSession, MailProof, Order, OutboxJob, Quote
+from tori.orders import PayRequest
 
 type SandboxReply = (
     int
@@ -547,3 +551,49 @@ def test_mailtrap_gets_the_order_subject_and_text(
     assert data["subject"] == "Đơn hàng Tori của bạn đã sẵn sàng để nhận"
     assert data["text"].endswith(f"/orders/{order_id}")
     assert "giờ nhận" in data["text"]
+
+
+def test_only_the_demo_activity_domain_is_kept_quiet() -> None:
+    assert is_demo_activity("Khach-Demo-01@Demo-Activity.test")
+    assert not is_demo_activity("someone@example.test")
+    assert not is_demo_activity("someone@not-demo-activity.test")
+
+
+@pytest.mark.parametrize(
+    "email",
+    [
+        '"someone"@example.test',
+        '"some one"@example.test',
+        "someone@example.test.",
+        "someone@example.test\u3002",
+        "someone@example.test\uff0e",
+        "someone@example.test\uff61",
+        "someone@example..test",
+        "someone@.example.test",
+        f"someone@{'a' * 64}.test",
+    ],
+)
+def test_mailbox_refuses_addresses_the_inbox_cap_cannot_key(email: str) -> None:
+    with pytest.raises(ValidationError):
+        Mailbox(email=email)
+
+
+def test_mailbox_keeps_an_international_domain_as_typed() -> None:
+    assert Mailbox(email=" Someone@Bücher.Test ").email == "someone@bücher.test"
+
+
+@pytest.mark.parametrize(
+    "email", ['"someone"@example.test', "someone@example.test.", "a@example.test\u3002"]
+)
+def test_checkout_refuses_addresses_order_access_cannot_take(email: str) -> None:
+    order = {
+        "checkout_id": str(uuid4()),
+        "quote_id": str(uuid4()),
+        "revision": 1,
+        "name": "Buyer",
+        "phone": "000123",
+    }
+    typed = PayRequest.model_validate({**order, "email": "Buyer@Example.test"})
+    assert typed.email == "Buyer@Example.test"
+    with pytest.raises(ValidationError):
+        PayRequest.model_validate({**order, "email": email})

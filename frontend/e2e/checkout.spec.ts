@@ -3,9 +3,11 @@ import { expect, test, type Page } from "@playwright/test";
 import { createServer } from "vite";
 
 const paymentTest = test.extend({
-  baseURL: async ({ baseURL }, use) => {
+  baseURL: async ({ baseURL }, use, info) => {
     if (!baseURL || new URL(baseURL).hostname !== "127.0.0.1") throw new Error("Expected the loopback Playwright preview URL");
     const server = await createServer({
+      // Parallel workers would otherwise rewrite one shared dependency cache under each other.
+      cacheDir: `node_modules/.vite-e2e-${info.parallelIndex}`,
       resolve: { alias: { "./card-confirmation": resolve("e2e/payment-confirmation.fixture.tsx") } },
       server: { host: "127.0.0.1", port: 0, proxy: { "/api": { target: baseURL, headers: { origin: baseURL } } } },
     });
@@ -19,9 +21,11 @@ const paymentTest = test.extend({
 });
 
 const stripeTest = test.extend({
-  baseURL: async ({ baseURL }, use) => {
+  baseURL: async ({ baseURL }, use, info) => {
     if (!baseURL || new URL(baseURL).hostname !== "127.0.0.1") throw new Error("Expected the loopback Playwright preview URL");
     const server = await createServer({
+      // Parallel workers would otherwise rewrite one shared dependency cache under each other.
+      cacheDir: `node_modules/.vite-e2e-${info.parallelIndex}`,
       define: { "import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY": JSON.stringify("pk_test_browser_fixture") },
       server: { host: "127.0.0.1", port: 0, proxy: { "/api": { target: baseURL, headers: { origin: baseURL } } } },
     });
@@ -811,6 +815,8 @@ test("names a sold-out item in the cart and in checkout, and does not offer chec
 });
 
 test("says that a bike without an official weight is pickup only before the delivery step", async ({ page }, testInfo) => {
+  // The bike stays a photo: drawing its 3D model in software blocks the page past the wait for the cart.
+  await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/bikes/giant-escape-disc-2");
   const note = page.getByText("Chưa có cân nặng chính thức để tính phí giao hàng.");
   await expect(note).toBeVisible();
@@ -827,6 +833,8 @@ test("says that a bike without an official weight is pickup only before the deli
 });
 
 test("delivers a bike on the maker's weight for the model", async ({ page }) => {
+  // The bike stays a photo: drawing its 3D model in software blocks the page past the wait for the cart.
+  await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/bikes/giant-talon-1");
   await page.getByRole("button", { name: "Thêm vào giỏ", exact: true }).click();
   await expect(page.getByText("Đã thêm vào giỏ hàng.")).toBeVisible();

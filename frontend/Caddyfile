@@ -13,13 +13,14 @@
 (tori) {
 	log
 	encode zstd gzip {
-		# Caddy's default list for what this site serves, plus 3D models.
+		# Caddy's default list for what this site serves, plus 3D models and their decoder.
 		match {
 			header Content-Type text/*
 			header Content-Type application/javascript*
 			header Content-Type application/json*
 			header Content-Type image/svg+xml*
 			header Content-Type model/gltf*
+			header Content-Type application/wasm
 		}
 	}
 	header {

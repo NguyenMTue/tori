@@ -21,14 +21,23 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select, text, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
-from test_account_data import Person, Shop, customer_life, visitor, warranty_life
-from test_account_security import mails
+from test_account_data import (
+    Person,
+    Shop,
+    customer_life,
+    signed_in_ago,
+    visitor,
+    warranty_life,
+)
+from test_account_security import FixedClock, mails
 from test_cash import sign_in
 from test_checkout import audit_mark, pay_request, pickup_slot
 from test_social_signup import FakeProvider
 
 from tori import account_deletion
+from tori.account import Mailbox
 from tori.account_deletion import blockers, erase, lock_history, page_size
+from tori.account_export import guest_visits, linked_orders
 from tori.account_mail import queue_proof
 from tori.auth import login_provider, passwords
 from tori.db import Base, database_engine
@@ -368,7 +377,10 @@ def test_a_guest_visit_booked_while_confirming_keeps_its_contact(
 
 
 @accessory
-def test_request_can_be_withdrawn_until_it_is_confirmed(shop: Shop) -> None:
+def test_request_can_be_withdrawn_until_it_is_confirmed(
+    shop: Shop, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("tori.account_security.datetime", FixedClock)
     person = customer_life(shop)
     client = person.client
     assert client.get(own_url).json() == {"requested_at": None}
@@ -396,15 +408,6 @@ def test_request_can_be_withdrawn_until_it_is_confirmed(shop: Shop) -> None:
     requested(client)
     client.delete(own_url)
     assert client.post(own_url).status_code == 429
-
-
-def signed_in_ago(email: str, minutes: int) -> None:
-    with Session(database_engine()) as db, db.begin():
-        db.execute(
-            update(LoginSession)
-            .where(LoginSession.user_id.in_(select(User.id).where(User.email == email)))
-            .values(proved_at=func.clock_timestamp() - timedelta(minutes=minutes))
-        )
 
 
 def test_requesting_needs_a_recent_sign_in(shop: Shop) -> None:
@@ -580,6 +583,32 @@ def test_guest_orders_under_the_proven_address_go_with_the_account(
     assert done.status_code == 204, done.text
     with Session(database_engine()) as db:
         assert db.get_one(Order, theirs).snapshot["contact"]["email"] == unverified
+
+
+@accessory
+def test_a_dotted_capital_i_is_not_a_plain_i(shop: Shop) -> None:
+    """Postgres' own lower() turns 'İ' into 'i', the mailbox normaliser does not."""
+    mark = f"pii-{uuid4().hex[:24]}"
+    # Stored the way signup stores it: through the mailbox normaliser.
+    typed = f"{mark}-İ@example.test"
+    dotted = sign_in(visitor(uuid4().hex), email=Mailbox(email=typed).email)
+    plain = sign_in(visitor(uuid4().hex), email=f"{mark}-i@example.test")
+    order_id = test_account_data.place(visitor(uuid4().hex), shop, f"{mark}-İ", None)
+    [day] = test_abuse_limits.open_days(shop.stores[0], 1)
+    booked = test_abuse_limits.book(
+        visitor(uuid4().hex),
+        shop.stores[0],
+        test_abuse_limits.at(day, 0),
+        typed,
+    )
+    assert booked.status_code == 201, booked.text
+    visit = UUID(booked.json()["id"])
+    with Session(database_engine()) as db:
+        for email, theirs in ((dotted, True), (plain, False)):
+            user = db.scalars(select(User).where(User.email == email)).one()
+            orders = db.scalars(linked_orders(user)).all()
+            visits = db.scalars(guest_visits(user)).all()
+            assert (order_id in orders, visit in visits) == (theirs, theirs)
 
 
 Change = Callable[[Session, Person], None]
@@ -862,7 +891,7 @@ def test_confirming_needs_a_recent_sign_in(shop: Shop) -> None:
 def test_a_reset_mail_cannot_bring_the_address_back(shop: Shop) -> None:
     client = visitor(uuid4().hex)
     email = sign_in(client)
-    with Session(database_engine()) as db, ThreadPoolExecutor(max_workers=1) as pool:
+    with ThreadPoolExecutor(max_workers=1) as pool, Session(database_engine()) as db:
         user = db.scalars(
             select(User).where(User.email == email).with_for_update()
         ).one()
