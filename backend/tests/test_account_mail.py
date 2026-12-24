@@ -31,6 +31,7 @@ from tori.account_mail import (
 )
 from tori.db import engine_for
 from tori.models import Checkout, GuestSession, MailProof, Order, OutboxJob, Quote
+from tori.orders import PayRequest
 
 type SandboxReply = (
     int
@@ -564,6 +565,9 @@ def test_only_the_demo_activity_domain_is_kept_quiet() -> None:
         '"someone"@example.test',
         '"some one"@example.test',
         "someone@example.test.",
+        "someone@example.test\u3002",
+        "someone@example.test\uff0e",
+        "someone@example.test\uff61",
         "someone@example..test",
         "someone@.example.test",
         f"someone@{'a' * 64}.test",
@@ -576,3 +580,20 @@ def test_mailbox_refuses_addresses_the_inbox_cap_cannot_key(email: str) -> None:
 
 def test_mailbox_keeps_an_international_domain_as_typed() -> None:
     assert Mailbox(email=" Someone@Bücher.Test ").email == "someone@bücher.test"
+
+
+@pytest.mark.parametrize(
+    "email", ['"someone"@example.test', "someone@example.test.", "a@example.test\u3002"]
+)
+def test_checkout_refuses_addresses_order_access_cannot_take(email: str) -> None:
+    order = {
+        "checkout_id": str(uuid4()),
+        "quote_id": str(uuid4()),
+        "revision": 1,
+        "name": "Buyer",
+        "phone": "000123",
+    }
+    typed = PayRequest.model_validate({**order, "email": "Buyer@Example.test"})
+    assert typed.email == "Buyer@Example.test"
+    with pytest.raises(ValidationError):
+        PayRequest.model_validate({**order, "email": email})

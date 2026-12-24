@@ -291,7 +291,11 @@ def recipient_allowed(db: Session, email: str, kind: str = "mail") -> bool:
     local, _, domain = email.strip().lower().rpartition("@")
     # One inbox for every +tag and domain spelling: the mail still goes to the
     # address as given.
-    inbox = f"{local.partition('+')[0]}@{domain.encode('idna').decode()}"
+    local, domain = local.partition("+")[0], domain.encode("idna").decode()
+    if domain in ("gmail.com", "googlemail.com"):
+        # Gmail ignores dots and has two names; only the key changes.
+        local, domain = local.replace(".", ""), "gmail.com"
+    inbox = f"{local}@{domain}"
     key = f"{kind}:{token_hash(inbox).hex()}"
     return count_attempt(db, key, half_hour()) <= mails_per_recipient
 

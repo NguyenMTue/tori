@@ -55,9 +55,12 @@ class Mailbox(BaseModel):
             raise ValueError("Enter a valid email address")
         try:
             # The per-inbox mail cap keys on this form.
-            domain.encode("idna")
+            ascii_domain = domain.encode("idna")
         except UnicodeError:
             raise ValueError("Enter a valid email address") from None
+        # IDNA turns full stops such as U+3002 into ".".
+        if ascii_domain.endswith(b"."):
+            raise ValueError("Enter a valid email address")
         return email
 
 

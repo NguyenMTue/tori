@@ -105,6 +105,25 @@ def test_domain_spellings_share_one_inbox_cap(monkeypatch: pytest.MonkeyPatch) -
     assert allowed == [True] * mails_per_recipient + [False]
 
 
+def test_gmail_spellings_share_one_inbox_cap(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("tori.auth.datetime", FixedClock)
+    monkeypatch.setenv("DATABASE_URL", os.environ["TORI_TEST_DATABASE_URL"])
+    local = uuid4().hex
+    dotted = f"{local[:4]}.{local[4:]}"
+    spellings = [
+        f"{dotted}@gmail.com",
+        f"{local}@googlemail.com",
+        f"{local[:2]}.{local[2:]}+shop@GMail.com",
+        f"{local}@gmail.com",
+    ]
+    with Session(database_engine()) as db:
+        allowed = [recipient_allowed(db, email) for email in spellings]
+        # Elsewhere a dot may name another inbox.
+        other = recipient_allowed(db, f"{dotted}@example.test")
+    assert allowed == [True] * mails_per_recipient + [False]
+    assert other
+
+
 def test_reset_lifts_the_lock_that_guesses_put_on_password_login(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
