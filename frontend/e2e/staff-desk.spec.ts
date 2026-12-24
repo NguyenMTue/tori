@@ -62,8 +62,8 @@ for (const colorScheme of ["light", "dark"] as const) {
 }
 
 for (const { locale, headline, refunds, reason } of [
-  { locale: "vi", headline: "Đã hủy", reason: "Khoản hoàn tiền bị từ chối nhiều lần", refunds: ["14.790.000\u00a0₫ · Chưa hoàn tiền được", "50.000\u00a0₫ · Đã hoàn tiền · Bao gồm phí giao hàng"] },
-  { locale: "en", headline: "cancelled", reason: "The refund was refused several times", refunds: ["₫14,790,000 · Not refunded yet", "₫50,000 · Refunded · Includes delivery fee"] },
+  { locale: "vi", headline: "Đã hủy", reason: "Khoản hoàn tiền bị từ chối nhiều lần", refunds: ["14.790.000\u00a0₫ · Chưa xác nhận đã hoàn tiền", "50.000\u00a0₫ · Đã hoàn tiền · Bao gồm phí giao hàng"] },
+  { locale: "en", headline: "cancelled", reason: "The refund was refused several times", refunds: ["₫14,790,000 · Refund not confirmed", "₫50,000 · Refunded · Includes delivery fee"] },
 ]) {
   test(`shows a cancelled order and its refunds to staff in ${locale}`, async ({ page }) => {
     const row = { id: orderId, state: "kept", cancelled: true, payment_reviews: ["refund_refused"] };

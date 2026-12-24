@@ -216,7 +216,7 @@ export function StaffOrder({ locale, role }: { locale: Locale; role: string }) {
         </div>}
       </section>}
       {!!data.refunds?.length && <section className="admin-panel"><h2>{vi ? "Hoàn tiền" : "Refunds"}</h2>
-        <ul>{data.refunds.map((refund, index) => <li key={index}>{formatPrice(refund.amount_minor, locale, data.currency)} · {held(refund) ? vi ? "Chưa hoàn tiền được" : "Not refunded yet" : refundStatus(refund.status, locale)}{refund.includes_delivery_fee && ` · ${vi ? "Bao gồm phí giao hàng" : "Includes delivery fee"}`}</li>)}</ul>
+        <ul>{data.refunds.map((refund, index) => <li key={index}>{formatPrice(refund.amount_minor, locale, data.currency)} · {held(refund) ? vi ? "Chưa xác nhận đã hoàn tiền" : "Refund not confirmed" : refundStatus(refund.status, locale)}{refund.includes_delivery_fee && ` · ${vi ? "Bao gồm phí giao hàng" : "Includes delivery fee"}`}</li>)}</ul>
         {data.refunds.some(held) && <HeldRefund locale={locale} role={role} />}
       </section>}
       <StaffWarranty path={path} order={data} locale={locale} />
