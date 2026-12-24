@@ -923,11 +923,14 @@ for (const locale of ["vi", "en"] as const) {
     let detail: object = {};
     await page.route("**/api/quotes/preview", (route) => route.fulfill({ status: 409, json: { detail } }));
     for (const [answer, message] of [
-      [{ code: "charge_above_maximum", limit: 99_999_999, currency: "VND" }, vi ? /^Tổng thanh toán vượt quá mức tối đa của một lần thanh toán bằng thẻ: 99\.999\.999\s₫\.$/ : /^The total is above the most that one card payment allows: ₫99,999,999\.$/],
-      [{ code: "charge_below_minimum", limit: 10_000, currency: "VND" }, vi ? /^Tổng thanh toán thấp hơn mức tối thiểu của một lần thanh toán bằng thẻ: 10\.000\s₫\.$/ : /^The total is below the least that one card payment allows: ₫10,000\.$/],
+      [{ code: "charge_above_maximum", limit: 99_999_999, currency: vi ? "VND" : "USD" }, vi ? /^Tổng thanh toán vượt quá mức tối đa của một lần thanh toán bằng thẻ: 99\.999\.999\s₫\.$/ : /^The total is above the most that one card payment allows: \$999,999\.99\.$/],
+      [{ code: "charge_below_minimum", limit: vi ? 10_000 : 50, currency: vi ? "VND" : "USD" }, vi ? /^Tổng thanh toán thấp hơn mức tối thiểu của một lần thanh toán bằng thẻ: 10\.000\s₫\.$/ : /^The total is below the least that one card payment allows: \$0\.50\.$/],
       [{ code: "charge_too_many_lines", limit: 100 }, vi ? /vượt quá mức tối đa của một lần thanh toán bằng thẻ: 100\.$/ : /than one card payment allows: 100\.$/],
-      [{ code: "workshop_goods_unavailable" }, vi ? /^Sản phẩm lắp tại xưởng phải có sẵn/ : /^Items fitted in the workshop/],
-      [{ code: "service_unavailable" }, vi ? /^Dịch vụ xưởng trong giỏ hàng không còn nhận đặt lịch/ : /^The workshop service in your cart/],
+      [{ code: "workshop_goods_unavailable" }, vi ? /và được nhận tại đó hoặc giao từ đó\./ : /and collected there or delivered from it\./],
+      [{ code: "workshop_fit_unavailable" }, vi ? /^Lịch xưởng trong giỏ hàng không còn hiệu lực\./ : /^The workshop booking in your cart is no longer valid\./],
+      [{ code: "service_unavailable" }, vi ? /^Lịch xưởng trong giỏ hàng không còn hiệu lực\./ : /^The workshop booking in your cart is no longer valid\./],
+      [{ code: "cart_empty" }, vi ? /^Giỏ hàng hoặc báo giá đã thay đổi\./ : /^Your cart or quote changed\./],
+      [{ code: "idempotency_conflict" }, vi ? /^Không thể hoàn tất yêu cầu\./ : /^Could not complete your request\./],
     ] as const) {
       detail = answer;
       await review.click();
@@ -936,6 +939,21 @@ for (const locale of ["vi", "en"] as const) {
     }
   });
 }
+
+test("a pickup time that the stock no longer allows is not sent again", async ({ page }) => {
+  await addPickupItem(page);
+  await enterContact(page);
+  await page.getByRole("combobox", { name: "Cửa hàng", exact: true }).selectOption({ label: "Thành phố Hồ Chí Minh" });
+  const review = page.getByRole("button", { name: "Kiểm tra đơn", exact: true });
+  await review.click();
+  const slot = page.getByRole("combobox", { name: "Giờ nhận hàng" });
+  await slot.selectOption({ index: 1 });
+  await page.route("**/api/quotes", (route) => route.fulfill({ status: 409, json: { detail: { code: "transfer_slot_unavailable" } } }));
+  await review.click();
+  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(slot).toHaveCount(0);
+  await expect(page.getByRole("alert")).toHaveText("Giỏ hàng hoặc báo giá đã thay đổi. Hãy kiểm tra lại cách nhận hàng.");
+});
 
 test("the server names the card limit for a bike above it", async ({ page }, testInfo) => {
   await page.emulateMedia({ reducedMotion: "reduce" });

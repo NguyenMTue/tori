@@ -72,7 +72,7 @@ const wrongContact = (contact: Draft["contact"]) => contactFields.filter((field)
 const messages = {
   vi: {
     aboveMaximum: "Tổng thanh toán vượt quá mức tối đa của một lần thanh toán bằng thẻ", belowMinimum: "Tổng thanh toán thấp hơn mức tối thiểu của một lần thanh toán bằng thẻ", tooManyLines: "Số dòng sản phẩm, dịch vụ và phí trong đơn vượt quá mức tối đa của một lần thanh toán bằng thẻ",
-    workshopGoods: "Sản phẩm lắp tại xưởng phải có sẵn và nhận tại đúng cửa hàng đã đặt lịch. Hãy chọn cửa hàng đó hoặc xóa lịch xưởng khỏi giỏ hàng.", serviceGone: "Dịch vụ xưởng trong giỏ hàng không còn nhận đặt lịch. Hãy xóa dịch vụ đó khỏi giỏ hàng rồi thử lại.",
+    workshopGoods: "Sản phẩm lắp tại xưởng phải có sẵn tại cửa hàng đã đặt lịch, và được nhận tại đó hoặc giao từ đó. Hãy đổi cách nhận hàng hoặc xóa lịch xưởng khỏi giỏ hàng.", serviceGone: "Lịch xưởng trong giỏ hàng không còn hiệu lực. Hãy xóa lịch đó khỏi giỏ hàng rồi thử lại.",
     linkedBikeUnavailable: "Xe đạp liên kết không còn khả dụng. Hãy xóa phụ tùng liên kết đó khỏi giỏ hàng rồi thử lại.",
     fullStreetAddress: "Số nhà, tên đường và phường, xã hoặc đặc khu",
     rewards: "Điểm thưởng", rewardPoints: "Điểm muốn dùng", rewardBalance: "Điểm đang có", rewardMost: "Đơn này dùng được tối đa", rewardFew: "Chưa đủ điểm hoặc tiền hàng để dùng điểm cho đơn này.", rewardOrCode: "Chỉ dùng được điểm hoặc mã giảm giá. Hãy để trống một trong hai.", rewardDiscount: "Giảm từ điểm thưởng", rewardEarn: "Điểm sẽ tích khi hoàn tất đơn", rewardError: "Không thể dùng số điểm này. Hãy xem số dư và điều kiện dùng điểm rồi thử lại.",
@@ -89,7 +89,7 @@ const messages = {
   },
   en: {
     aboveMaximum: "The total is above the most that one card payment allows", belowMinimum: "The total is below the least that one card payment allows", tooManyLines: "The order has more lines of items, services and fees than one card payment allows",
-    workshopGoods: "Items fitted in the workshop must be in stock at, and collected from, the store you booked. Choose that store, or remove the workshop booking from your cart.", serviceGone: "The workshop service in your cart can no longer be booked. Remove it from your cart and try again.",
+    workshopGoods: "Items fitted in the workshop must be in stock at the store you booked, and collected there or delivered from it. Change how you receive the order, or remove the workshop booking from your cart.", serviceGone: "The workshop booking in your cart is no longer valid. Remove it from your cart and try again.",
     linkedBikeUnavailable: "The linked bike is no longer available. Remove the linked part from your cart and try again.",
     fullStreetAddress: "House number, street, and ward, commune or special zone",
     rewards: "Reward points", rewardPoints: "Points to use", rewardBalance: "Available points", rewardMost: "Most you can use on this order", rewardFew: "You do not have enough points, or enough goods in the cart, to use points on this order.", rewardOrCode: "Use either points or discount codes. Leave one of them empty.", rewardDiscount: "Points discount", rewardEarn: "Points you earn when the order is finished", rewardError: "These points cannot be used. Check your balance and the terms, then try again.",
@@ -108,6 +108,8 @@ const messages = {
 
 // The card processor's bounds: the server refuses the order and names the limit.
 const chargeErrors = { charge_above_maximum: "aboveMaximum", charge_below_minimum: "belowMinimum", charge_too_many_lines: "tooManyLines" } as const;
+// The offer no longer fits the cart, the stock or the terms: the customer reviews fulfilment again, without the old slot.
+const changedErrors = ["cart_changed", "cart_empty", "quote_expired", "quote_changed", "slot_unavailable", "transfer_slot_unavailable", "workshop_unavailable", "fitted_return_terms_required", "physical_destination_required", "physical_destination_unused"];
 type ErrorCode = "error" | "changed" | "unavailable" | "linkedBikeUnavailable" | "rate" | "deliveryError" | "discountError" | "rewardError" | "cardUnavailable" | "errors" | "workshopGoods" | "serviceGone" | (typeof chargeErrors)[keyof typeof chargeErrors];
 
 const serverWrong = (error: ShopApiError) => error.fields.flatMap((field) => serverFields[field as keyof typeof serverFields] ?? []);
@@ -318,7 +320,7 @@ function CheckoutForm({ locale, cardReady, checkoutId }: { locale: Locale; cardR
     if (caught.order) {
       clearDraft();
       void navigate(orderPath(caught.order), { replace: true });
-    } else if (code === "cart_changed" || code === "quote_expired" || code === "quote_changed" || code === "slot_unavailable" || code === "workshop_unavailable") {
+    } else if (changedErrors.includes(code)) {
       clearOffer();
       requestKey.current = undefined;
       goTo(1);
@@ -339,6 +341,10 @@ function CheckoutForm({ locale, cardReady, checkoutId }: { locale: Locale; cardR
     } else if (code === "payment_unavailable") {
       requestKey.current = undefined;
       setError("cardUnavailable");
+    } else if (code === "idempotency_conflict") {
+      // The key belongs to another request; with a new key the server still names an order that this checkout already has.
+      requestKey.current = undefined;
+      setError("error");
     } else if (code.includes("reward")) {
       clearOffer();
       requestKey.current = undefined;
