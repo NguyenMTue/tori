@@ -168,6 +168,18 @@ export function StaffOrder({ locale, role }: { locale: Locale; role: string }) {
           <img className="h-24 w-24 object-cover" src={`/api${path}/return-photos/${id}`} alt={vi ? `Ảnh lỗi ${index + 1}` : `Fault photo ${index + 1}`} loading="lazy" />
         </a>)}</p>}
         {claim.inspection_reason && <p>{claim.inspection_reason} · {[claim.condition, claim.verified_issue].filter((value): value is string => !!value).map((value) => statusLabel(value, locale)).join(" · ")}</p>}
+        {claim.status === "approved" && claim.exchange?.reserved && <>
+          <p>{vi ? "Kết quả kiểm tra quyết định việc đổi hàng:" : "The inspection decides what happens to the exchange:"}</p>
+          <ul>{(vi ? [
+            "“Có thể bán” và “Chưa sử dụng”: vẫn đổi hàng, món mới tiếp tục được giữ.",
+            "“Hư hỏng”, “Có lỗi”, “Sai sản phẩm” hoặc “Không vừa”: không đổi nữa, chuyển thành trả hàng và hoàn tiền. Món mới không còn được giữ.",
+            "“Không đủ điều kiện”: không đổi và không hoàn tiền. Món mới không còn được giữ.",
+          ] : [
+            "“saleable” and “unused”: the exchange goes on and the new item stays held.",
+            "“damaged”, “faulty”, “wrong” or “wrong fit”: no exchange. It becomes a return with a refund, and the new item is no longer held.",
+            "“ineligible”: no exchange and no refund. The new item is no longer held.",
+          ]).map((line) => <li key={line}>{line}</li>)}</ul>
+        </>}
         {(claim.status === "approved" || claim.status === "received" && claim.exchange?.reserved || role === "admin" && ["requested", "received"].includes(claim.status)) && <form className="staff-actions" onSubmit={(event) => {
           event.preventDefault();
           const form = new FormData(event.currentTarget);

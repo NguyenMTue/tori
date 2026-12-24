@@ -1,0 +1,32 @@
+import { expect, test, type Page } from "@playwright/test";
+
+const id = "e0af9251-d199-4575-b2ca-59a20ae39ab2";
+const parcel = { id: "parcel", store_id: 1, status: "shipped", promised_on: "2026-12-26", tracking: "VN1", cash_delivery_attempts: 0 };
+const cash = { method: "cash_delivery", state: "cash_due", amount_minor: 4250000, currency: "VND" };
+const customerOrder = {
+  id, state: "kept", revision: 1, currency: "VND", total_minor: 4250000, fee_minor: 0, discount_minor: 0,
+  appointment: null, pickup_store_id: null, pickup_earliest_at: null, can_book: false, workshop_management: false,
+  lines: [], units: [], shipments: [], transfers: [], refunds: [], workshop: [],
+  aftercare: { cancel_pickup: false, cancel_shipment_ids: [], return_units: [], return_claims: [] },
+};
+const deskOrder = {
+  id, state: "kept", payment_reviews: [], operator_store_id: 1, pickup: null,
+  shipments: [], transfers: [], units: [], returns: [],
+};
+const locales = ["vi", "en"] as const;
+
+async function open(page: Page, locale: (typeof locales)[number], path: string, json: object) {
+  await page.addInitScript((value) => localStorage.setItem("tori-locale", value), locale);
+  if (path.startsWith("/admin")) await page.route("**/api/me", (route) => route.fulfill({ json: { email: "staff@example.test", role: "staff" } }));
+  await page.route("**/api/**/warranty", (route) => route.fulfill({ json: [] }));
+  await page.route(`**/api${path}`, (route) => route.fulfill({ json }));
+  await page.goto(path);
+}
+
+for (const locale of locales) test(`the desk reads what an inspection does to an exchange in ${locale}`, async ({ page }) => {
+  const claim = { id: "claim", unit_id: "unit", status: "approved", reason: "Small", condition: null, verified_issue: null, inspection_reason: null,
+    exchange: { sku: "HELMET-L", options: {}, reserved: true, expires_at: "2099-01-01T00:00:00Z" } };
+  await open(page, locale, `/admin/orders/${id}`, { ...deskOrder, returns: [claim] });
+  await expect(page.getByRole("listitem").filter({ hasText: locale === "vi" ? "Không vừa" : "wrong fit" }))
+    .toContainText(locale === "vi" ? "chuyển thành trả hàng và hoàn tiền. Món mới không còn được giữ." : "It becomes a return with a refund, and the new item is no longer held.");
+});
