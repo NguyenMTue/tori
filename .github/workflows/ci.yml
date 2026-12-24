@@ -7,6 +7,9 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
     # No paths-ignore: main requires these checks, so every pull request must produce them.
   workflow_call:
+    secrets:
+      CODECOV_TOKEN:
+        required: false
   workflow_dispatch:
     inputs:
       randomly_seed:
@@ -30,6 +33,8 @@ jobs:
   backend:
     if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
+    # A hung test once held a deploy for 30 minutes; fail fast instead.
+    timeout-minutes: 20
     services:
       postgres:
         image: postgres:18.7@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579

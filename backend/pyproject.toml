@@ -33,6 +33,8 @@ dev = [
 [tool.pytest.ini_options]
 pythonpath = ["."]
 addopts = "-p no:randomly"
+# Print the stack of a hung test instead of waiting for the job limit.
+timeout = 300
 
 [tool.coverage.run]
 source = ["tori"]
