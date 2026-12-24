@@ -10,7 +10,7 @@ from fastapi import APIRouter, Request, Response
 from sqlalchemy import Select, Text, func, or_, select
 from sqlalchemy.dialects.postgresql import array
 
-from tori.account_security import limit_account, mutation
+from tori.account_security import limit_account, mutation, require_recent_sign_in
 from tori.checkout import QuoteView
 from tori.db import Database
 from tori.models import (
@@ -385,6 +385,7 @@ def account_data(db: Database, user: User, now: datetime) -> Record:
 def export_account(request: Request, response: Response, db: Database) -> Record:
     """Built for this answer only: nothing is written to disk or kept."""
     user = customer(request, db)
+    require_recent_sign_in(request, db)
     limit_account(db, user, "export")
     data = account_data(db, user, database_time(db))
     db.commit()

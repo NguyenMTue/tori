@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -18,7 +18,7 @@ from sqlalchemy import (
 
 from tori.account_export import owned_orders
 from tori.account_mail import queue_proof
-from tori.account_security import current_hash, limit_account, mutation
+from tori.account_security import limit_account, mutation, require_recent_sign_in
 from tori.admin_audit import audit_change
 from tori.db import Database
 from tori.fulfilment import staff_user
@@ -66,8 +66,6 @@ router = APIRouter()
 # What the desk can confirm comes first, then the rest, oldest first.
 page_size = 50
 removed = "[deleted]"
-# What cannot be undone needs more than a session somebody left open.
-recent_sign_in = timedelta(minutes=15)
 
 
 class DeletionState(BaseModel):
@@ -91,15 +89,6 @@ def open_request(user: User) -> Select[AccountDeletion]:
     return select(AccountDeletion).where(
         AccountDeletion.user_id == user.id, *still_open
     )
-
-
-def require_recent_sign_in(request: Request, db: Database) -> None:
-    recent = select(LoginSession.id).where(
-        LoginSession.token_hash == current_hash(request),
-        LoginSession.proved_at > func.clock_timestamp() - recent_sign_in,
-    )
-    if db.scalar(recent) is None:
-        raise HTTPException(401, detail={"code": "recent_sign_in_required"})
 
 
 @router.get("/me/deletion")

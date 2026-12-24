@@ -107,6 +107,10 @@ test("admin can open role and currency revenue screens", async ({ page }) => {
   await page.route("**/api/admin/revenue", (route) => route.fulfill({ json: [{ currency: "VND", captured_sales_minor: 120000, settled_sale_refunds_minor: 20000, net_minor: 100000 }] }));
   await page.goto("/admin/users");
   await expect(page.getByRole("button", { name: "Lưu vai trò" })).toBeVisible();
+  await page.route(`**/api/admin/users/${orderId}/role`, (route) => route.fulfill({ status: 401, json: { detail: { code: "recent_sign_in_required" } } }));
+  await page.getByLabel("Lý do").fill("Nhân viên mới");
+  await page.getByRole("button", { name: "Lưu vai trò" }).click();
+  await expect(page.getByRole("alert")).toHaveText("Chưa lưu: bước này cần lần đăng nhập trong 15 phút gần đây. Hãy đăng xuất, đăng nhập lại rồi lưu.");
   const menu = page.getByRole("button", { name: "Mở menu" });
   if (await menu.isVisible()) await menu.click();
   await page.getByRole("link", { name: "Doanh thu" }).click();

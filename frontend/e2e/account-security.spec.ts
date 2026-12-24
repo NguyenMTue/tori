@@ -92,6 +92,15 @@ test("data is downloaded as a file and the limit is explained", async ({ page })
   await expect(page.getByRole("alert")).toContainText("Try again in 30 minutes.");
 });
 
+test("an old sign-in is sent to sign in again before the data is downloaded", async ({ page }) => {
+  await open(page, "en");
+  await page.route("**/api/me/export", (route) => route.fulfill({ status: 401, json: { detail: { code: "recent_sign_in_required" } } }));
+  await page.goto("/account/security");
+  await page.getByRole("button", { name: "Download data" }).click();
+  await expect(page).toHaveURL(/\/account\/login$/);
+  await expect(page.getByRole("status")).toContainText("To delete your account or download your data, sign in again with your password.");
+});
+
 test("staff manage their password and devices but have no customer data here", async ({ page }) => {
   await open(page, "en", true, "staff");
   await page.goto("/account/security");
@@ -140,7 +149,7 @@ test("an old sign-in is sent to sign in again and comes back here", async ({ pag
     await ask.click();
     await page.getByRole("alertdialog").getByRole("button", { name: vi ? "Yêu cầu xóa tài khoản" : "Request deletion" }).click();
     await expect(page).toHaveURL(/\/account\/login$/);
-    await expect(page.getByRole("status")).toHaveText(vi ? "Để xóa tài khoản, bạn cần đăng nhập lại bằng mật khẩu. Sau đó bạn sẽ quay về trang bảo mật. Nếu bạn đăng nhập bằng Google hoặc Facebook, hãy đặt mật khẩu ở trang bảo mật trước." : "To delete your account, sign in again with your password. You will then return to the security page. If you sign in with Google or Facebook, set a password on the security page first.");
+    await expect(page.getByRole("status")).toHaveText(vi ? "Để xóa tài khoản hoặc tải dữ liệu, bạn cần đăng nhập lại bằng mật khẩu. Sau đó bạn sẽ quay về trang bảo mật. Nếu bạn đăng nhập bằng Google hoặc Facebook, hãy đặt mật khẩu ở trang bảo mật trước." : "To delete your account or download your data, sign in again with your password. You will then return to the security page. If you sign in with Google or Facebook, set a password on the security page first.");
     for (const theme of ["light", "dark"]) {
       const dark = page.getByRole("switch", { name: vi ? "Giao diện tối" : "Dark theme" });
       if (await dark.isChecked() !== (theme === "dark")) await dark.click();

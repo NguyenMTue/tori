@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -72,6 +72,20 @@ def limit_account(
 
 def current_hash(request: Request) -> bytes:
     return token_hash(request.cookies[session_cookie])
+
+
+# What cannot be undone, or hands over power or data, needs more than a session somebody left open.
+recent_sign_in = timedelta(minutes=15)
+
+
+def require_recent_sign_in(request: Request, db: Database) -> None:
+    """Only a password sign-in sets proved_at, so a provider-only account is always refused."""
+    recent = select(LoginSession.id).where(
+        LoginSession.token_hash == current_hash(request),
+        LoginSession.proved_at > func.clock_timestamp() - recent_sign_in,
+    )
+    if db.scalar(recent) is None:
+        raise HTTPException(401, detail={"code": "recent_sign_in_required"})
 
 
 def other_sessions(request: Request, user: User) -> ColumnElement[bool]:

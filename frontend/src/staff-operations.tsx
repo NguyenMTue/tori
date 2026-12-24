@@ -3,7 +3,7 @@ import { Link } from "react-router";
 import { Button } from "./components/ui/button";
 import type { Locale } from "./api";
 import { statusLabel } from "./staff-orders";
-import { request, useAdminData } from "./staff-request";
+import { request, RequestError, useAdminData } from "./staff-request";
 import { StaffStockBalances } from "./staff-stock-balances";
 import { LoadStatus, PageButtons, StoreSelect, type Store } from "./staff-desk-controls";
 import { Nothing, WaitButton } from "./states";
@@ -27,8 +27,11 @@ function useMutation(locale: Locale) {
       await request(path, { method, body: JSON.stringify(payload) });
       saved(locale === "vi" ? "Đã lưu." : "Saved.");
       setSaves((value) => value + 1);
-    } catch {
-      setError(locale === "vi" ? "Không xác nhận được thay đổi. Dữ liệu đang được tải lại." : "Could not confirm the change. Refreshing data.");
+    } catch (error) {
+      // Granting a desk role asks for the password again, as confirming a deletion does.
+      setError(error instanceof RequestError && error.code === "recent_sign_in_required"
+        ? (locale === "vi" ? "Chưa lưu: bước này cần lần đăng nhập trong 15 phút gần đây. Hãy đăng xuất, đăng nhập lại rồi lưu." : "Not saved: this step needs a sign-in from the last 15 minutes. Sign out, sign in again, then save.")
+        : (locale === "vi" ? "Không xác nhận được thay đổi. Dữ liệu đang được tải lại." : "Could not confirm the change. Refreshing data."));
     } finally {
       setVersion((value) => value + 1);
       setBusy(false);

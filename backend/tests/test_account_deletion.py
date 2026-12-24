@@ -40,6 +40,7 @@ from tori.models import (
     Assessment,
     Booking,
     CartLine,
+    DeskRoleChange,
     FrameSerial,
     Identity,
     Order,
@@ -857,6 +858,68 @@ def test_confirming_needs_a_recent_sign_in(shop: Shop) -> None:
     assert client.get("/api/me").status_code == 200
     signed_in(14)
     assert shop.admin.post(path).status_code == 204
+
+
+def test_downloading_data_needs_a_recent_sign_in(shop: Shop) -> None:
+    """A session left open does not hand the whole account over in one file."""
+    client = visitor(uuid4().hex)
+    email = sign_in(client)
+    signed_in_ago(email, 16)
+    late = client.post("/api/me/export")
+    assert late.status_code == 401
+    assert late.json()["detail"] == {"code": "recent_sign_in_required"}
+    assert "content-disposition" not in late.headers
+    assert client.get("/api/me").status_code == 200
+    signed_in_ago(email, 14)
+    # The refusal did not use up a download.
+    codes = [client.post("/api/me/export").status_code for _ in range(4)]
+    assert codes == [200, 200, 200, 429]
+
+
+def test_granting_a_desk_role_needs_a_recent_sign_in(shop: Shop) -> None:
+    client = visitor(uuid4().hex)
+    email = sign_in(client)
+    admin_email = shop.admin.get("/api/me").json()["email"]
+    with Session(database_engine()) as db:
+        user_id = db.scalars(select(User.id).where(User.email == email)).one()
+    path = f"/api/admin/users/{user_id}/role"
+    grants = (
+        {"role": "staff", "store_id": shop.stores[0]},
+        {"role": "admin", "store_id": None},
+    )
+    before = {"previous_role": "customer", "previous_store_id": None}
+    signed_in_ago(admin_email, 16)
+    for grant in grants:
+        late = shop.admin.put(path, json={**grant, **before, "reason": "New hire"})
+        assert late.status_code == 401
+        assert late.json()["detail"] == {"code": "recent_sign_in_required"}
+    with Session(database_engine()) as db:
+        assert db.get_one(User, user_id).role == "customer"
+        changes = select(DeskRoleChange.id).where(DeskRoleChange.user_id == user_id)
+        assert db.scalars(changes).all() == []
+    # A refused grant leaves the person signed in and the admin's list open.
+    assert client.get("/api/me").status_code == 200
+    assert shop.admin.get("/api/admin/users").status_code == 200
+    signed_in_ago(admin_email, 14)
+    granted = shop.admin.put(path, json={**grants[0], **before, "reason": "New hire"})
+    assert granted.status_code == 200, granted.text
+    assert granted.json()["role"] == "staff"
+    # Taking the role away again does not wait for a fresh sign-in.
+    signed_in_ago(admin_email, 16)
+    taken = shop.admin.put(
+        path,
+        json={
+            "role": "customer",
+            "store_id": None,
+            "previous_role": "staff",
+            "previous_store_id": shop.stores[0],
+            "reason": "Left the shop",
+        },
+    )
+    assert taken.status_code == 200, taken.text
+    with Session(database_engine()) as db:
+        assert db.get_one(User, user_id).role == "customer"
+        assert len(db.scalars(changes).all()) == 2
 
 
 def test_a_reset_mail_cannot_bring_the_address_back(shop: Shop) -> None:

@@ -111,7 +111,10 @@ function SessionSection({ locale }: { locale: Locale }) {
 
 async function download() {
   const response = await fetch("/api/me/export", { method: "POST", cache: "no-store" });
-  if (!response.ok) throw new RequestError(response.status);
+  if (!response.ok) {
+    const code = (await response.json().catch(() => null))?.detail?.code;
+    throw new RequestError(response.status, typeof code === "string" ? code : undefined);
+  }
   const link = document.createElement("a");
   link.href = URL.createObjectURL(await response.blob());
   link.download = "tori-data.json";
