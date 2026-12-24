@@ -45,7 +45,7 @@ from tori.orders import CashPaymentView, cash_view
 from tori.rates import Day, database_time, local_time
 from tori.size_exchange import exchange_views
 from tori.staff_pickup_queue import router as pickup_queue_router
-from tori.workshop import capacity_states
+from tori.workshop import capacity_states, service_names
 
 router = APIRouter(prefix="/admin")
 router.include_router(pickup_queue_router)
@@ -449,6 +449,8 @@ class DeskBooking(BaseModel):
     id: UUID
     order_id: UUID | None
     name: str
+    name_en: str
+    name_vi: str
     starts_at: datetime
     ends_at: datetime
     state: str
@@ -490,6 +492,7 @@ def workshop_calendar(
                     id=row.id,
                     order_id=row.order_id,
                     name=row.name,
+                    **service_names(db, row),
                     starts_at=row.starts_at,
                     ends_at=row.ends_at,
                     state=row.state,
