@@ -4,7 +4,7 @@ import { BoxGeometry, DirectionalLight, DoubleSide, Group, Mesh, MeshBasicMateri
 import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
-import { frame, parseOrbit, settle, type Framing, type Orbit } from "./model-camera";
+import { frame, nearestTurn, parseOrbit, settle, type Framing, type Orbit } from "./model-camera";
 
 // The elements of this file, src/ar.tsx and the AR library: the production build has no others, see vite.config.ts.
 extend({ BoxGeometry, DirectionalLight, Group, Mesh, MeshBasicMaterial, PlaneGeometry, ShadowMaterial });
@@ -47,8 +47,9 @@ class Guard extends Component<{ onError: () => void; children: ReactNode }> {
 const point = new Vector3();
 
 /** Moves the camera towards its goal, and the hotspots with it. */
-function Rig({ goal, now, framing, fov, decay, hotspots }: {
+function Rig({ goal, now, framing, fov, decay, hotspots, onRest }: {
   goal: { current: Orbit }; now: { current: Orbit }; framing: Framing; fov: number; decay: number; hotspots: { current: HTMLElement | null };
+  onRest: () => void;
 }) {
   const speed = useRef({ theta: 0, phi: 0 });
   const moving = useRef(false);
@@ -78,7 +79,7 @@ function Rig({ goal, now, framing, fov, decay, hotspots }: {
       point.set(x, y, z).project(lens);
       spot.style.transform = `translate(-50%, -50%) translate(${(point.x + 1) / 2 * size.width}px, ${(1 - point.y) / 2 * size.height}px)`;
     }
-    if (moving.current) invalidate();
+    if (moving.current) invalidate(); else onRest();
   });
   return null;
 }
@@ -86,10 +87,11 @@ function Rig({ goal, now, framing, fov, decay, hotspots }: {
 /**
  * One product in 3D. `orbit` is where the camera stands: two angles and a distance in metres or "auto", see `models`.
  * With `label` the visitor can turn it, by drag or arrow keys; without it, it is decoration.
+ * After a turn `nameSide` tells a screen reader what is in view.
  * Children with data-position="x y z", in metres, stay at that point of the model.
  */
-export function ModelScene({ src, label, orbit, fov = 30, decay, shadow, className, ar, onLoad, onError, ref, children }: {
-  src: string; label?: string; orbit: string; fov?: number; /** Milliseconds; 0 jumps. */ decay: number; shadow?: boolean; className: string;
+export function ModelScene({ src, label, nameSide, orbit, fov = 30, decay, shadow, className, ar, onLoad, onError, ref, children }: {
+  src: string; label?: string; nameSide?: (theta: number, phi: number) => string; orbit: string; fov?: number; /** Milliseconds; 0 jumps. */ decay: number; shadow?: boolean; className: string;
   /** The part that shows the model on the visitor's floor, and the words of its way out. */
   ar?: { Ar: ComponentType<{ foot: Vector3; leave: string; children: ReactNode }>; leave: string };
   onLoad: () => void; onError: () => void; ref?: Ref<ModelSceneHandle>; children?: ReactNode;
@@ -104,9 +106,15 @@ export function ModelScene({ src, label, orbit, fov = 30, decay, shadow, classNa
   const framing = useMemo(() => model && frame(model, fov), [model, fov]);
   const [ground] = useState(() => new Object3D());
   const drag = useRef<[x: number, y: number] | null>(null);
+  const side = () => nameSide?.(goal.current.theta, goal.current.phi);
+  const seen = useRef<string>(undefined);
+  seen.current ??= side();
+  const [news, setNews] = useState<string>();
 
   function turn(next: string) {
     goal.current = parseOrbit(next);
+    // After a drag of several turns it goes back the short way.
+    now.current.theta = nearestTurn(now.current.theta, goal.current.theta);
     if (host.current) host.current.dataset.orbit = next;
     invalidate();
   }
@@ -141,7 +149,13 @@ export function ModelScene({ src, label, orbit, fov = 30, decay, shadow, classNa
     push((drag.current[0] - event.clientX) * scale, (drag.current[1] - event.clientY) * scale);
     drag.current = [event.clientX, event.clientY];
   }
-  const drop = () => { drag.current = null; };
+  /** Names the side once the turn is over, and only when it is another side. */
+  function rest() {
+    if (drag.current || side() === seen.current) return;
+    seen.current = side();
+    setNews(seen.current);
+  }
+  const drop = () => { drag.current = null; rest(); };
 
   function onCreated({ gl, scene }: RootState) {
     const light = new PMREMGenerator(gl);
@@ -174,10 +188,11 @@ export function ModelScene({ src, label, orbit, fov = 30, decay, shadow, classNa
       {space && <Guard onError={onError}>
         <Canvas frameloop="demand" dpr={[1, 2]} shadows={shadow && "variance"} resize={{ scroll: false }} gl={{ toneMapping: NeutralToneMapping }} onCreated={onCreated}>
           {ar ? <ar.Ar foot={framing.foot} leave={ar.leave}>{space}</ar.Ar> : space}
-          <Rig goal={goal} now={now} framing={framing} fov={fov} decay={decay} hotspots={hotspots} />
+          <Rig goal={goal} now={now} framing={framing} fov={fov} decay={decay} hotspots={hotspots} onRest={rest} />
         </Canvas>
       </Guard>}
     </div>
     {children && <div ref={hotspots} className="model-hotspots">{children}</div>}
+    {nameSide && <p className="sr-only" aria-live="polite">{news}</p>}
   </div>;
 }

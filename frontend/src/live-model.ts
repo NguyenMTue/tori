@@ -6,15 +6,16 @@ export const bikeFieldOfView = 24;
 
 /**
  * The products with a 3D model, by the cut-out photo that shows the same colour, with the camera
- * position that looks at the model the way the photo does. The files are public/models/<name>.glb.
+ * position that looks at the model the way the photo does. The files are public/models/<name>.glb, in metres.
+ * "unsized" is a model whose real size nobody published: AR would show it at a wrong size, so it has no AR.
  */
 export const models: Record<string, string> = {
   "specialized-sirrus-x-2-0": "0deg 90deg 3.86m",
-  "liv-zorya-long-finger-gloves": "0deg 90deg auto",
+  "liv-zorya-long-finger-gloves": "0deg 90deg auto unsized",
   "sahoo-le-saddle-bag": "55deg 58deg auto",
-  "giant-path-mips": "42deg 76deg auto",
-  "giant-podium-gel-gloves": "0deg 90deg auto",
-  "giant-transfer-long-sleeve-jersey": "18deg 90deg auto",
+  "giant-path-mips": "42deg 76deg auto unsized",
+  "giant-podium-gel-gloves": "0deg 90deg auto unsized",
+  "giant-transfer-long-sleeve-jersey": "18deg 90deg auto unsized",
   "giant-recon-hl-900": "40deg 75deg auto",
   "giant-illuminator-light-combo": "30deg 75deg auto",
   "brompton-c-line-4-speed": "0deg 90deg 4.02m",
@@ -69,11 +70,19 @@ export function useNear(element: RefObject<Element | null>) {
   return near;
 }
 
-/** Loads the 3D viewer, and its AR part only where the browser can show AR. */
-export async function loadModelScene() {
+/** The words for the side the camera looks from, its angles in radians. Our bikes face the right of their photo, other models face the camera. */
+export function sideInView(theta: number, phi: number, vi: boolean, ownBike: boolean) {
+  const quarter = Math.round(theta / (Math.PI / 2));
+  const side = (vi ? ["phía trước", "bên phải", "phía sau", "bên trái"] : ["front", "right", "back", "left"]).at((ownBike ? 1 - quarter : quarter) % 4);
+  const height = phi < Math.PI / 3 ? (vi ? ", từ trên xuống" : ", from above") : phi > Math.PI * 2 / 3 ? (vi ? ", từ dưới lên" : ", from below") : "";
+  return (vi ? `Nhìn từ ${side}` : `View from the ${side}`) + height;
+}
+
+/** Loads the 3D viewer, and its AR part only for a model in its real size and where the browser can show AR. */
+export async function loadModelScene(sized: boolean) {
   const [{ ModelScene }, ar] = await Promise.all([
     import("./model-scene"),
-    navigator.xr?.isSessionSupported("immersive-ar").then((can) => can ? import("./ar") : undefined).catch(() => undefined),
+    !sized ? undefined : navigator.xr?.isSessionSupported("immersive-ar").then((can) => can ? import("./ar") : undefined).catch(() => undefined),
   ]);
   return { ModelScene, ar };
 }

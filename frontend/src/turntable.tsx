@@ -53,7 +53,7 @@ export function Turntable({ slug, name, price, bike, still, locale, ref }: {
   return <section className="turntable on-wheel" ref={section} data-still={still || undefined} aria-labelledby="turntable-heading">
     <div className="turntable-stage">
       <h2 id="turntable-heading">{vi ? "Đi một vòng quanh xe." : "Walk around the bike."}</h2>
-      <div className="turntable-bike" data-live={loaded || undefined}>
+      <div className="turntable-bike" data-live={(loaded && !failed) || undefined}>
         <ProductPhoto slug={slug} name={name} locale={locale} loading="lazy" sizes="(max-width: 760px) 96vw, 62vw" />
         {scene && !failed && <scene.ModelScene ref={viewer} src={modelPath(slug)} orbit={orbit()} fov={bikeFieldOfView} decay={120} className="turntable-model"
           onLoad={() => setLoaded(true)} onError={() => setFailed(true)} />}

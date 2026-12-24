@@ -9,6 +9,9 @@ export function parseOrbit(orbit: string): Orbit {
   return { theta: parseFloat(theta) * Math.PI / 180, phi: parseFloat(phi) * Math.PI / 180, distance: distance === "auto" ? undefined : parseFloat(distance) };
 }
 
+/** The same direction as `theta`, in whole turns as near to `goal` as can be: the way from it to the goal is at most half a turn. */
+export const nearestTurn = (theta: number, goal: number) => theta + 2 * Math.PI * Math.round((goal - theta) / (2 * Math.PI));
+
 /** `aspect` is the narrowest stage, width by height, that shows the whole model from every side. */
 export type Framing = { centre: Vector3; foot: Vector3; reach: number; distance: number; aspect: number };
 

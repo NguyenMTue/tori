@@ -2,6 +2,9 @@ import { expect, test, type Page } from "@playwright/test";
 import { expectDrawn } from "./model-drawn";
 
 const film = (page: Page) => page.getByRole("region", { name: "Phim mở đầu" });
+declare let answer: (granted: boolean) => void;
+declare let ended: number;
+
 const video = (page: Page) => film(page).locator("video");
 const poster = (page: Page) => film(page).locator("img");
 const fits = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth);
@@ -109,6 +112,16 @@ test("the bike in 3D loads near its place, is the only scene, and leaves with it
   expect(models).toEqual(["/models/specialized-sirrus-x-2-0.glb"]);
 });
 
+test("the photo of the bike comes back when the browser takes the 3D drawing away", async ({ page }) => {
+  test.slow();
+  await page.goto("/");
+  await page.locator(".turntable").evaluate((element) => scrollTo(0, element.getBoundingClientRect().top + scrollY));
+  await expect(page.locator(".turntable-bike[data-live]")).toBeVisible({ timeout: 30_000 });
+  await page.locator(".turntable-model canvas").evaluate((canvas: HTMLCanvasElement) => canvas.getContext("webgl2")!.getExtension("WEBGL_lose_context")!.loseContext());
+  await expect(page.locator(".turntable-model")).toHaveCount(0);
+  await expect(page.locator(".turntable .cutout")).toHaveCSS("opacity", "1");
+});
+
 test("a bike page keeps its photo when the 3D model does not load", async ({ page }) => {
   await page.route("**/*.glb", (route) => route.abort());
   await page.goto("/bikes/specialized-sirrus-x-2-0");
@@ -155,22 +168,81 @@ test("the button of a part stands on that part of the drawn bike, also after the
   await standsAt("left");
 });
 
+test("arrow keys and a drag turn the bike, and the side in view is told", async ({ page }) => {
+  test.slow();
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.route("**/api/products/specialized-sirrus-x-2-0/parts?*", (route) => route.fulfill({ json: [
+    { id: 1, vi: "Lốp trước", en: "Front tyre", dimension: null, interface: "tyre", position: [1.429, .353, 0], options: [], services: [] },
+  ] }));
+  await page.goto("/bikes/specialized-sirrus-x-2-0");
+  await page.getByRole("button", { name: "Mở mô hình 3D" }).click();
+  await expect(page.locator(".model.loaded")).toBeVisible({ timeout: 30_000 });
+  const stage = page.getByRole("application", { name: /mô hình 3D/ });
+  const told = page.locator(".model [aria-live]");
+  const box = (await stage.boundingBox())!;
+  // The camera carries the button of the front tyre along.
+  const tyre = async () => {
+    const button = (await page.locator(".model-hotspots button").boundingBox())!;
+    return (button.x + button.width / 2 - box.x) / box.width;
+  };
+  await expect.poll(tyre).toBeGreaterThan(.6);
+  await expect(told).toBeEmpty();
+  await stage.focus();
+  for (let press = 0; press < 8; press++) await page.keyboard.press("ArrowRight");
+  await expect.poll(tyre).toBeLessThan(.4);
+  await expect(told).toHaveText("Nhìn từ bên trái");
+  // The height of the stage is a whole turn: half of it brings the first side back.
+  const [x, y] = [box.x + box.width / 2 - box.height / 4, box.y + box.height / 2];
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + box.height / 2, y, { steps: 4 });
+  await expect.poll(tyre).toBeGreaterThan(.6);
+  // Nothing is said before the visitor lets go.
+  await expect(told).toHaveText("Nhìn từ bên trái");
+  await page.mouse.up();
+  await expect(told).toHaveText("Nhìn từ bên phải");
+});
+
 test("a browser with AR gets its button, and keeps the 3D model when AR does not open", async ({ page }) => {
   test.slow();
+  await page.addInitScript(() => Object.assign(window, { answer: undefined, ended: 0 }));
   await page.addInitScript(() => Object.defineProperty(navigator, "xr", { value: Object.assign(new EventTarget(), {
     isSessionSupported: async (mode: string) => mode === "immersive-ar",
-    requestSession: async () => { throw new DOMException("refused", "NotAllowedError"); },
+    requestSession: () => new Promise((resolve, reject) => { answer = (granted) => {
+      if (!granted) return reject(new DOMException("refused", "NotAllowedError"));
+      // It cannot do anything a real session does, so its setup fails.
+      const session = new EventTarget();
+      resolve(Object.assign(session, { end: async () => { ended++; session.dispatchEvent(new Event("end")); } }));
+    }; }),
   }) }));
   const scripts: string[] = [];
   page.on("request", (request) => { if (/\.js$/.test(request.url())) scripts.push(request.url()); });
   await page.goto("/bikes/specialized-sirrus-x-2-0");
-  await page.getByRole("button", { name: "Xem bằng AR (chưa thử trên máy thật)" }).click({ timeout: 30_000 });
-  await expect(page.getByText("Không mở được AR. Bạn vẫn có thể xem mô hình 3D tại đây.")).toBeVisible();
+  const open = page.getByRole("button", { name: "Xem bằng AR (chưa thử trên máy thật)" });
+  const refused = page.getByText("Không mở được AR. Bạn vẫn có thể xem mô hình 3D tại đây.");
+  await open.click({ timeout: 30_000 });
+  // A second tap must not ask again while the browser asks the visitor.
+  await expect(open).toBeDisabled();
+  await page.evaluate(() => answer(false));
+  await expect(refused).toBeVisible();
+  // The camera does not stay on when the session cannot be used.
+  await open.click();
+  await expect(refused).toHaveCount(0);
+  await page.evaluate(() => answer(true));
+  await expect(refused).toBeVisible();
+  expect(await page.evaluate(() => ended)).toBe(1);
   await page.waitForLoadState("networkidle");
   expect(scripts.some((script) => /\/ar-/.test(script))).toBe(true);
   // The AR library brings a headset emulator with whole rooms.
   expect(scripts.filter((script) => /emulate|iwer|_room|office_/.test(script))).toEqual([]);
   await expectDrawn(page.locator(".model.loaded"));
+  // Nor when the visitor went back to the photo before the browser said yes.
+  await open.click();
+  await expect(open).toBeDisabled();
+  await page.getByRole("button", { name: "Quay lại ảnh xe" }).click();
+  await expect(page.locator(".model")).toHaveCount(0);
+  await page.evaluate(() => answer(true));
+  await expect.poll(() => page.evaluate(() => ended)).toBe(2);
 });
 
 test("a bike page keeps its photo when the browser has no WebGL", async ({ page }) => {
