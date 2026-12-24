@@ -2,7 +2,7 @@ name: CI
 
 # The e2e suite runs as four shards plus two 3D jobs (see playwright.config.ts) of the dist that the frontend job builds;
 # merge-reports joins their reports.
-# On main, the Deploy workflow runs these checks again on the merged commit before it deploys.
+# On main, the Deploy workflow runs these checks (all but api-fuzz) again on the merged commit before it deploys.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -257,8 +257,9 @@ jobs:
   # Not in ci-ok: a new API problem shows here without blocking the merge.
   # Known schema drift lives in backend/tests/fuzz/baseline.json, so only new failures turn this red.
   # Each role gets its own database, so one run's writes never change the other's cases.
+  # A called workflow sees its caller's name: a deploy, by push or by hand, does not wait for the fuzz.
   api-fuzz:
-    if: ${{ !github.event.pull_request.draft }}
+    if: ${{ !github.event.pull_request.draft && github.workflow != 'Deploy' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -269,18 +270,16 @@ jobs:
           - role: customer
             flags: >-
               --checks not_a_server_error,response_schema_conformance,object_level_authorization,customer_refused_on_staff_operation
-          # An admin passes every staff check; changing its own role would end its session mid-run.
+          # An admin passes every staff check.
           - role: admin
             flags: >-
               --auth-wfc-user admin
               --checks not_a_server_error,response_schema_conformance
-              --exclude-name "PUT /api/admin/users/{user_id}/role"
-          # A store clerk reaches the staff branches an admin and a customer never do.
+          # A store clerk reaches the staff branches an admin and a customer never do, and no admin-only operation.
           - role: staff
             flags: >-
               --auth-wfc-user staff
-              --checks not_a_server_error,response_schema_conformance
-              --exclude-name "PUT /api/admin/users/{user_id}/role"
+              --checks not_a_server_error,response_schema_conformance,staff_refused_on_admin_operation
     services:
       postgres:
         image: postgres:18.7@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579

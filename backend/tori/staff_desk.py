@@ -36,7 +36,7 @@ from tori.models import (
     WorkshopDay,
 )
 from tori.orders import CashPaymentView, cash_view
-from tori.rates import local_time
+from tori.rates import Day, local_time
 from tori.size_exchange import exchange_views
 from tori.staff_pickup_queue import router as pickup_queue_router
 from tori.workshop import capacity_states
@@ -350,7 +350,7 @@ class DeskSlot(BaseModel):
 @router.get("/pickup-calendar/{store_id}/{day}")
 def pickup_calendar(
     store_id: Annotated[int, Path(gt=0, le=2_147_483_647)],
-    day: date,
+    day: Day,
     request: Request,
     response: Response,
     db: Database,
