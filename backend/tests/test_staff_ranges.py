@@ -1,5 +1,5 @@
 import os
-from uuid import uuid4
+from uuid import UUID
 
 import pytest
 from fastapi.testclient import TestClient
@@ -44,6 +44,10 @@ def test_out_of_range_ids_are_refused_before_the_database(
     assert response.status_code == 422
 
 
+# Fixed: every xdist worker must collect the same test names.
+unknown = UUID(int=1)
+
+
 # In UTC the first is already year 10000, and the second still year 0.
 @pytest.mark.parametrize(
     "moment", ["9999-12-31T23:59:00-12:00", "0001-01-01T00:00:00+14:00"]
@@ -54,11 +58,11 @@ def test_out_of_range_ids_are_refused_before_the_database(
         ("GET", "/api/admin/pickup-calendar/1/{day}", "day"),
         ("GET", "/api/workshop/availability?store_id=1&service=x&day={day}", "day"),
         ("POST", "/api/bookings/assessments", "starts_at"),
-        ("POST", f"/api/bookings/{uuid4()}/reschedule", "starts_at"),
-        ("POST", f"/api/admin/bookings/{uuid4()}/reschedule", "starts_at"),
-        ("POST", f"/api/admin/bookings/{uuid4()}/quotes", "starts_at"),
+        ("POST", f"/api/bookings/{unknown}/reschedule", "starts_at"),
+        ("POST", f"/api/admin/bookings/{unknown}/reschedule", "starts_at"),
+        ("POST", f"/api/admin/bookings/{unknown}/quotes", "starts_at"),
         ("POST", "/api/cart/services", "starts_at"),
-        ("PUT", f"/api/cart/services/{uuid4()}", "starts_at"),
+        ("PUT", f"/api/cart/services/{unknown}", "starts_at"),
         ("POST", "/api/admin/pickup-slots", "starts_at"),
         ("POST", "/api/admin/pickup-slots", "ends_at"),
         ("PUT", "/api/admin/pickup-slots/1", "ends_at"),
