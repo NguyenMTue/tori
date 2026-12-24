@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import type { FormEvent } from "react";
-import { Link } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import type { Locale } from "./api";
 import { Input } from "./components/ui/input";
 import { NativeSelect, NativeSelectOption } from "./components/ui/native-select";
@@ -61,7 +61,10 @@ function Dial({ result, height, locale }: { result?: Result; height: number; loc
 
 export function FitFinder({ locale }: { locale: Locale }) {
   const vi = locale === "vi";
-  const [model, setModel] = useState("road");
+  const [params, setParams] = useSearchParams();
+  const model = models.find(([id]) => id === params.get("model"))?.[0] ?? "road";
+  // The variant the buyer came from; choosing another model drops it.
+  const sku = params.get("sku");
   const [height, setHeight] = useState("");
   const [result, setResult] = useState<Result>();
   const [status, setStatus] = useState<"idle" | "loading" | "error">("idle");
@@ -88,7 +91,7 @@ export function FitFinder({ locale }: { locale: Locale }) {
     <p>{vi ? "Tra cỡ xe theo chiều cao dựa trên bảng công bố của từng mẫu tham khảo." : "Look up sizes by height using the published chart for each reference model."}</p>
     <form className="fit-form" onSubmit={(event) => void submit(event)}>
       <label htmlFor="fit-model">{vi ? "Mẫu tham khảo" : "Reference model"}</label>
-      <NativeSelect id="fit-model" value={model} disabled={status === "loading"} onChange={(event) => { setModel(event.target.value); setResult(undefined); }}>
+      <NativeSelect id="fit-model" value={model} disabled={status === "loading"} onChange={(event) => { setParams({ model: event.target.value }, { replace: true }); setResult(undefined); }}>
         {models.map(([id, name]) => <NativeSelectOption key={id} value={id}>{name}</NativeSelectOption>)}
       </NativeSelect>
       <label htmlFor="fit-height">{vi ? "Chiều cao (cm)" : "Height (cm)"}</label>
@@ -110,7 +113,7 @@ export function FitFinder({ locale }: { locale: Locale }) {
       <a href={result.chart.source_url}>{vi ? "Bảng chiều cao của hãng" : "Manufacturer’s height chart"} · {result.chart.name}</a>
       <p>{vi ? "Hãng khác có thể lệch một cỡ. Chưa chắc thì tới cửa hàng ngồi thử." : "Another maker’s sizes can differ by one. When in doubt, try the bike in a store."}</p>
       <div className="fit-next">
-        {slug && <Link className="button" to={`/bikes/${slug}`}>{vi ? "Xem" : "See the"} {result.chart.name.replace(/ \(.*/, "")}</Link>}
+        {slug && <Link className="button" to={`/bikes/${slug}${sku ? `?${new URLSearchParams({ sku })}` : ""}`}>{vi ? "Xem" : "See the"} {result.chart.name.replace(/ \(.*/, "")}</Link>}
         <Link className="link" to={`/bikes?category=${category}`}>{vi ? "Xe khác cùng loại" : "Other bikes of this kind"}</Link>
       </div>
     </section>}

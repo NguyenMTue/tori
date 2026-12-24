@@ -1,4 +1,5 @@
 from datetime import date
+from decimal import Decimal
 from typing import Annotated, Any, Literal, cast
 from uuid import UUID
 
@@ -34,6 +35,7 @@ class RateView(BaseModel):
 
     source: str
     effective_on: date
+    vnd_per_usd: Decimal
 
 
 Kind = Literal["bike", "accessory", "helmet", "part", "tool", "wear", "electronics"]
