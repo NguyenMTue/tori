@@ -65,6 +65,18 @@ for (const locale of locales) test(`a held refund tells staff and admins the nex
   await expect(page.getByText(locale === "vi" ? "Chưa xác nhận đã hoàn tiền — cửa hàng đang kiểm tra" : "Refund not confirmed — the store is checking it")).toBeVisible();
 });
 
+for (const locale of locales) test(`an approved exchange says where to bring the item in ${locale}`, async ({ page }) => {
+  await page.route("**/api/stores", (route) => route.fulfill({ json: [{ id: 1, code: "HCM", name_vi: "Thành phố Hồ Chí Minh", name_en: "Ho Chi Minh City" }] }));
+  const claim = { id: "claim", unit_id: "unit", status: "approved", requested_at: "2026-12-20T02:00:00Z", exchange: { options: {}, reserved: true, expires_at: "2099-01-01T00:00:00Z" } };
+  await open(page, locale, `/orders/${id}`, { ...customerOrder, shipments: [{ ...parcel, status: "delivered" }],
+    lines: [{ id: "line", name: "Escape", options: {}, quantity: 1 }], units: [{ id: "unit", line_id: "line", shipment_id: "parcel", net_minor: 4250000, disposition: "active" }],
+    aftercare: { ...customerOrder.aftercare, return_claims: [claim] } });
+  await expect(page.getByRole("heading", { name: locale === "vi" ? "Yêu cầu trả, đổi hàng đã gửi" : "Return and exchange requests" })).toBeVisible();
+  const row = page.getByRole("listitem").filter({ hasText: locale === "vi" ? "Đã duyệt" : "Approved" });
+  await expect(row).toContainText(locale === "vi" ? "hãy mang món hàng đến TP. Hồ Chí Minh để kiểm tra." : "bring the item to Ho Chi Minh City. We inspect it there.");
+  await expect(row).not.toContainText("250");
+});
+
 for (const locale of locales) test(`an unpaid cash order says so to customer and desk in ${locale}`, async ({ page }) => {
   await open(page, locale, `/orders/${id}`, { ...customerOrder, shipments: [parcel], cash });
   await expect(page.getByText(locale === "vi" ? "Chưa thanh toán. Hãy trả 4.250.000 ₫ tiền mặt khi nhận hàng." : "Not paid yet. Pay ₫4,250,000 in cash when you receive the order.")).toBeVisible();
