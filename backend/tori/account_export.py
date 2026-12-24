@@ -7,7 +7,7 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, Request, Response
-from sqlalchemy import ColumnElement, Select, Text, false, func, or_, select
+from sqlalchemy import ColumnElement, Select, Text, and_, cast, false, func, or_, select
 from sqlalchemy.dialects.postgresql import array
 
 from tori.account_security import limit_account, mutation, require_recent_sign_in
@@ -87,6 +87,15 @@ def guest_visits(user: User) -> Select[UUID]:
         false()
         if user.email_verified_at is None
         else Assessment.principal.not_in(select(User.id)) & under_address(contact, user)
+    )
+
+
+def visit_for(orders: Select[UUID] | list[UUID]) -> ColumnElement[bool]:
+    """A guest's first-year visit for one of these orders: it copied their contact."""
+    order_id = Booking.policy["visit"]["order_id"].astext
+    return and_(
+        Assessment.principal.not_in(select(User.id)),
+        order_id.in_(select(cast(Order.id, Text)).where(Order.id.in_(orders))),
     )
 
 
@@ -258,6 +267,7 @@ def booking_records(db: Database, user: User) -> list[Record]:
         .where(
             or_(
                 Booking.order_id.in_(linked_orders(user)),
+                visit_for(linked_orders(user)),
                 Assessment.principal == user.id,
                 Booking.id.in_(guest_visits(user)),
             )

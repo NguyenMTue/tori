@@ -1,4 +1,5 @@
 import os
+import secrets
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -40,14 +41,18 @@ from test_rewards import (
 from test_size_exchange import act, add_size, asked, done, passed
 
 from tori.account_deletion import erase
+from tori.auth import token_hash
 from tori.db import database_engine
 from tori.main import app
 from tori.models import (
+    AccountDeletion,
     AdminAuditEvent,
     Assessment,
     Booking,
     Inventory,
     Order,
+    OrderAccessGrant,
+    OrderClaim,
     OrderHistory,
     OrderLine,
     OrderUnit,
@@ -56,6 +61,7 @@ from tori.models import (
     Variant,
     WorkshopDay,
 )
+from tori.order_access import grant_cookie
 from tori.orders import close_without_capture
 from tori.rates import database_time, local_time
 from tori.trade_in_credit import sync_trade_in, usable_trade_in
@@ -342,6 +348,119 @@ def test_a_guest_books_the_first_year_service_with_the_contact_on_the_order(
         visit = db.get_one(Assessment, UUID(str(booking["id"])))
         assert visit.principal == db.get_one(Order, order_id).principal
         assert visit.request_data["contact"] == "buyer@example.test"
+
+
+def order_link(client: TestClient, order_id: UUID) -> None:
+    """The browser that opened the link mailed for this order."""
+    token = secrets.token_urlsafe(32)
+    with Session(database_engine()) as db, db.begin():
+        db.add(
+            OrderAccessGrant(
+                token_hash=token_hash(token),
+                order_id=order_id,
+                expires_at=database_time(db) + timedelta(hours=1),
+            )
+        )
+    client.cookies.set(grant_cookie, token)
+
+
+def test_the_mailed_order_link_books_the_first_year_service(shop: Shop) -> None:
+    _, admin, sku, stores = shop
+    day = soon_day(stores[0])
+    with (
+        TestClient(app, base_url=origin, client=(f"guest-{sku}", 5000)) as guest,
+        TestClient(app, base_url=origin, client=(f"link-{sku}", 5000)) as link,
+    ):
+        start = starts(guest, stores[0], day, "first-year-service")[0]
+        order_id = card_order(guest, sku, stores[0])
+        capture(order_id)
+        collect(admin, order_id)
+        unit = first_service(guest, order_id)[0]["unit_id"]
+
+        order_link(link, order_id)
+        start_guest(link)
+        status, booking = book_service(link, order_id, unit, stores[0], start, "one")
+        assert status == 201, booking
+        # The visit belongs to the browser that booked it, not to the one that ordered.
+        path = f"/api/bookings/{booking['id']}"
+        assert link.get(path).status_code == 200
+        assert guest.get(path).status_code == 404
+    with Session(database_engine()) as db:
+        visit = db.get_one(Assessment, UUID(str(booking["id"])))
+        assert visit.principal != db.get_one(Order, order_id).principal
+        assert visit.request_data["contact"] == "buyer@example.test"
+
+
+def test_the_visit_for_a_claimed_order_is_exported_and_erased_with_the_account(
+    shop: Shop,
+) -> None:
+    buyer, admin, sku, stores = shop
+    orders, visits = [], []
+    with (
+        TestClient(app, base_url=origin, client=(f"guest-{sku}", 5000)) as guest,
+        TestClient(app, base_url=origin, client=(f"other-{sku}", 5000)) as stranger,
+        TestClient(app, base_url=origin, client=(f"member-{sku}", 5000)) as member,
+    ):
+        member_email = sign_in(member)
+        for client in (guest, stranger):
+            order_id = card_order(client, sku, stores[0])
+            capture(order_id)
+            collect(admin, order_id)
+            orders.append(order_id)
+        # Another account books through the order's link and gives the visit back.
+        order_link(member, orders[0])
+        for client, order_id in (
+            (member, orders[0]),
+            (guest, orders[0]),
+            (stranger, orders[1]),
+        ):
+            unit = first_service(client, order_id)[0]["unit_id"]
+            day = soon_day(stores[0])
+            start = starts(client, stores[0], day, "first-year-service")[0]
+            status, booking = book_service(
+                client, order_id, unit, stores[0], start, "one"
+            )
+            assert status == 201, booking
+            visits.append(UUID(str(booking["id"])))
+            if client is member:
+                cancelled = member.post(
+                    f"/api/bookings/{booking['id']}/cancel",
+                    headers=headers,
+                    json={"revision": booking["revision"]},
+                )
+                assert cancelled.status_code == 200, cancelled.text
+    members, mine, strangers = visits
+    # The account's address is not the one on the order.
+    owner = buyer_id(sku)
+    with Session(database_engine()) as db, db.begin():
+        db.add(OrderClaim(order_id=orders[0], user_id=owner))
+
+    exported = buyer.post("/api/me/export", headers=headers)
+    assert exported.status_code == 200, exported.text
+    [visit] = exported.json()["bookings"]
+    assert (visit["id"], visit["contact"]) == (str(mine), "buyer@example.test")
+
+    asked_for = buyer.post("/api/me/deletion", headers=headers)
+    assert asked_for.status_code == 200, asked_for.text
+    with Session(database_engine()) as db:
+        request = db.scalars(
+            select(AccountDeletion.id).where(AccountDeletion.user_id == owner)
+        ).one()
+    confirm = f"/api/admin/account-deletions/{request}/confirm"
+    # The shop still expects the bike.
+    blocked = admin.post(confirm, headers=headers)
+    assert blocked.status_code == 409, blocked.text
+    assert blocked.json()["detail"]["reasons"] == ["workshop"]
+    with Session(database_engine()) as db, db.begin():
+        db.get_one(Booking, mine).state = "completed"
+    confirmed = admin.post(confirm, headers=headers)
+    assert confirmed.status_code == 204, confirmed.text
+    with Session(database_engine()) as db:
+        contacts = [
+            db.get_one(Assessment, visit).request_data["contact"]
+            for visit in (mine, members, strangers)
+        ]
+    assert contacts == [None, member_email, "buyer@example.test"]
 
 
 def test_first_year_service_ends_a_year_after_the_bike_arrived(shop: Shop) -> None:

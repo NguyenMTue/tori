@@ -15,7 +15,7 @@ from sqlalchemy import (
     update,
 )
 
-from tori.account_export import guest_visits, linked_orders
+from tori.account_export import guest_visits, linked_orders, visit_for
 from tori.account_mail import queue_proof
 from tori.account_security import limit_account, mutation, require_recent_sign_in
 from tori.admin_audit import audit_change
@@ -131,6 +131,7 @@ def own_bookings(user: User, orders: Select[UUID] | list[UUID]) -> Select[UUID]:
         .where(
             or_(
                 Booking.order_id.in_(orders),
+                visit_for(orders),
                 Assessment.principal == user.id,
             )
         )
