@@ -8,7 +8,7 @@ const parts: { vi: string; en: string; names: RegExp[] }[] = [
   { vi: "Líp", en: "Cassette", names: [/^cassette$/i, /^(ổ )?líp$/i, /\/cassette$/i, /^sprockets$/i] },
   { vi: "Phanh", en: "Brakes", names: [/^brakes$/i, /^phanh$/i, /^bộ thắng$/i, /^thắng xe$/i, /^hệ thống thắng$/i, /\/brakes$/i, /^disc brake$/i, /^shift-\/ brake lever$/i] },
   { vi: "Vành", en: "Rims", names: [/^rims$/i, /^vành( xe)?$/i, /\/rims$/i, /^front wheel$/i, /^bánh (xe|trước)$/i] },
-  { vi: "Lốp", en: "Tyres", names: [/^ty?i?res?$/i, /^lốp( xe)?$/i, /\/tires$/i, /^bánh xe$/i, /^wheels & tires$/i] },
+  { vi: "Lốp", en: "Tyres", names: [/^ty?i?res?$/i, /^lốp( xe)?$/i, /\/tires$/i, /^wheels & tires$/i] },
   { vi: "Yên", en: "Saddle", names: [/^saddle$/i, /^yên( xe)?$/i, /\/saddle$/i] },
 ];
 
