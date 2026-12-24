@@ -66,6 +66,10 @@ for (const locale of locales) test(`the handover form waits until the customer h
   await expect(page.getByText(locale === "vi" ? "vì xe đã hủy, đã trả hoặc đang có yêu cầu trả, đổi hàng" : "the bike was cancelled or returned, or has an open return")).toBeVisible();
   await open(page, locale, `/admin/orders/${id}`, { ...deskOrder, units: [{ ...bike, can_hand_over: true }], pickup: { ...pickup, state: "collected" } });
   await expect(save).toBeVisible();
+  // The store that sent the bike to another store for pickup has nothing to fill in.
+  await open(page, locale, `/admin/orders/${id}`, { ...deskOrder, units: [{ ...bike, pickup_store_id: 2 }], transfers: [{ id: "move", source_store_id: 1, destination_store_id: 2, status: "arrived" }] });
+  await expect(page.getByRole("heading", { name: locale === "vi" ? "Chuyển kho" : "Transfer" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: locale === "vi" ? "Phiếu bàn giao" : "Handover Card" })).toHaveCount(0);
 });
 
 for (const locale of locales) test(`a held refund tells staff and admins the next step in ${locale}`, async ({ page }) => {
