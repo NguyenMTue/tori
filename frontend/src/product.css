@@ -49,6 +49,7 @@ main:has(> .product) > .reviews { width: calc(100% - 2 * var(--edge)); max-width
 .media-controls [data-slot="toggle-group-item"].view-thumb { width: 3.5rem; height: 3.5rem; min-width: 0; padding: 0; overflow: hidden; border: 2px solid var(--line); border-radius: 50%; background: #fff; }
 .media-controls [data-slot="toggle-group-item"].view-thumb[aria-pressed="true"] { border-color: var(--text); background: #fff; box-shadow: 0 0 0 1px var(--text); }
 .view-thumb img { width: 82%; height: 82%; object-fit: contain; }
+.view-thumb img[data-dark] { width: 100%; height: 100%; object-fit: cover; filter: brightness(2.2); }
 /* The photo over the whole window */
 .product-still img { cursor: zoom-in; }
 .photo-dialog[role="dialog"] { grid-template-rows: auto minmax(0, 1fr) auto; width: calc(100vw - 1rem); max-width: 90rem; height: calc(100dvh - 1rem); padding: .75rem; }
@@ -96,7 +97,8 @@ main:has(> .product) > .reviews { width: calc(100% - 2 * var(--edge)); max-width
 .product-deal.on-wheel { position: relative; display: grid; justify-items: center; gap: .9rem; padding-inline: var(--edge); background: none; text-align: center; }
 .product-deal:last-child { padding-bottom: 1.8rem; }
 .product-deal p { margin: 0; }
-.size-hint { color: var(--on-wheel-soft); }
+/* The wheel's own rim line passes behind this text on a phone, so the text covers it. */
+.size-hint { padding-inline: .4rem; background: var(--wheel); color: var(--on-wheel-soft); }
 .stock-link { display: inline-block; }
 .size-hint a, .product-deal .stock-link { color: var(--on-wheel); font-weight: 600; }
 .deal-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: .8rem clamp(1.5rem, 3.4vw, 3.5rem); }
@@ -116,10 +118,14 @@ main:has(> .product) > .reviews { width: calc(100% - 2 * var(--edge)); max-width
 .promises { display: flex; flex-wrap: wrap; justify-content: center; gap: .5rem 2.2rem; max-width: 64rem; margin: 0; padding: 0; list-style: none; color: var(--on-wheel-soft); font-size: var(--small); }
 .promises li { max-width: 19rem; }
 .promises b { display: block; color: var(--on-wheel); font-weight: 600; }
+/* One box for both links; a long name pushes it onto the dark wheel, where dark text needs the sky behind it. */
+.product-links { position: relative; display: grid; justify-items: start; gap: .25rem; }
+.product-links .link { padding-block: .7rem; background-position: 0 calc(100% - .45rem); }
+:root:not([data-theme="dark"]) .product-links::before { content: ""; position: absolute; inset: -.5rem; z-index: -1; border-radius: .6rem; background: var(--sky); }
 @media (max-width: 1100px) {
   .product-head { position: static; grid-template-columns: minmax(0, 1fr) auto; width: auto; padding: 0 var(--edge) .6rem; gap: .35rem .6rem; }
-  .product-head > :not(.back-link, .link) { grid-column: 1 / -1; }
-  .product-head > .link { grid-area: 1 / 2; align-self: center; }
+  .product-head > :not(.back-link, .product-links) { grid-column: 1 / -1; }
+  .product-head > .product-links { grid-area: 1 / 2; align-self: center; justify-items: end; }
   .product-head h1 { font-size: clamp(1.9rem, 7vw, 2.8rem); }
   .finishes:not([data-many]) { flex-wrap: nowrap; margin: -.3rem calc(-1 * var(--edge)); padding: .3rem var(--edge); overflow-x: auto; scrollbar-width: none; }
   .finishes:not([data-many]) label { flex: none; }

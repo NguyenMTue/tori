@@ -36,6 +36,7 @@ test("books a free test ride for a bike a store has on the floor", async ({ page
   });
   await page.goto("/test-ride?product=sirrus&store=hcmc");
   await expect(page.getByRole("heading", { name: "Book a test ride" })).toBeVisible();
+  await expect(page).toHaveTitle("Book a test ride | Tori");
   await expect(page.getByRole("combobox", { name: "Store", exact: true })).toHaveValue("2");
   await expect(page.getByLabel("Bike and size")).toHaveValue("8");
   await page.getByLabel("Date", { exact: true }).fill("2099-06-01");
@@ -44,9 +45,35 @@ test("books a free test ride for a bike a store has on the floor", async ({ page
   await page.screenshot({ path: testInfo.outputPath("test-ride.png") });
   await page.getByRole("button", { name: "Confirm time" }).click();
   await expect(page).toHaveURL(/\/workshop\/bookings\/visit$/);
-  await expect(page.getByText("Sirrus · L · Gloss")).toBeVisible();
+  await expect(page.getByText("Sirrus · Size L, Gloss")).toBeVisible();
   await expect(page.getByText("Free.", { exact: true })).toBeVisible();
   expect(posted).toEqual([{ store_id: 2, starts_at: slot, service_revision: 1, variant_id: 8, contact: "0901234567" }]);
+});
+
+test("shows handlebar heights in Vietnamese in the test ride list", async ({ page, baseURL }) => {
+  await mock(page, baseURL, (path) => {
+    if (path === "/stores") return { json: stores };
+    if (path === "/test-rides/bikes") return { json: [{ variant_id: 7, product: "c-line", name_en: "C Line", name_vi: "C Line", size: "High handlebar", finish: "standard", store_id: 1 }] };
+  });
+  await page.addInitScript(() => { localStorage.setItem("tori-locale", "vi"); });
+  await page.goto("/test-ride");
+  await expect(page.getByLabel("Xe và cỡ").locator("option")).toHaveText("C Line · Tay lái Cao");
+});
+
+test("shows handlebar heights in Vietnamese on the visit and at the staff desk", async ({ page, baseURL }) => {
+  const booking = visit("test-ride", { name: "Test Ride", visit: { name_en: "C Line", name_vi: "C Line", size: "High handlebar", finish: "standard", sku: "CL-H" } });
+  await mock(page, baseURL, (path) => {
+    if (path === "/bookings/visit") return { json: booking };
+    if (path === "/me") return { json: { id: "admin", role: "admin", email: "admin@example.test", store_id: null } };
+    if (path === "/stores") return { json: stores };
+    if (path === "/admin/workshop/assessments") return { json: [booking] };
+  });
+  await page.addInitScript(() => { localStorage.setItem("tori-locale", "vi"); });
+  await page.goto("/workshop/bookings/visit");
+  await expect(page.getByText("C Line · Tay lái Cao", { exact: true })).toBeVisible();
+  await page.goto("/admin/workshop/assessments");
+  await page.getByRole("button", { name: /Test Ride/ }).click();
+  await expect(page.getByText("C Line · Tay lái Cao · CL-H", { exact: true })).toBeVisible();
 });
 
 test("books the free first-year service from the order page", async ({ page, baseURL }, testInfo) => {
@@ -63,7 +90,7 @@ test("books the free first-year service from the order page", async ({ page, bas
     if (path === "/bookings/visit") return { json: visit("first-year-service", { name: "First-Year Service", visit: { name: "Sirrus", size: "M" } }) };
   });
   await page.goto("/orders/order");
-  await expect(page.getByText(/Sirrus · M · Free until/)).toBeVisible();
+  await expect(page.getByText(/Sirrus · Size M · Free until/)).toBeVisible();
   await expect(page.locator('dt:text-is("Trade-in credit") + dd')).toHaveText("₫2,000,000");
   await page.getByRole("button", { name: "Book free service" }).click();
   await page.getByRole("combobox", { name: "Store", exact: true }).selectOption("2");
@@ -75,6 +102,19 @@ test("books the free first-year service from the order page", async ({ page, bas
   await expect(page.getByText(/A missed visit uses it/)).toBeVisible();
   expect(posted).toEqual([{ store_id: 2, starts_at: slot, service_revision: 1, unit_id: "unit" }]);
 });
+
+for (const [locale, compare, ride] of [["vi", "So với xe khác", "Đặt lịch thử xe"], ["en", "Compare with another", "Book a test ride"]]) {
+  test(`the bike page's compare and test ride links do not overlap (${locale})`, async ({ page }) => {
+    await page.addInitScript((value) => { localStorage.setItem("tori-locale", value); }, locale);
+    await page.goto("/bikes/brompton-c-line-4-speed");
+    const links = [compare, ride].map((name) => page.locator(".product-head").getByRole("link", { name }));
+    for (const width of [page.viewportSize()!.width, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      const [a, b] = await Promise.all(links.map(async (link) => (await link.boundingBox())!));
+      expect(a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y, `${width} px`).toBe(true);
+    }
+  });
+}
 
 // The real API, not a mock: only it knows whether a guest's request without a contact is enough.
 test("a guest books the free first-year service without typing a contact", async ({ page, browser, baseURL }) => {

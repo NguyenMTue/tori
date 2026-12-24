@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { formatPrice, getBench, getBikes } from "./api";
-import type { Locale, ProductCard } from "./api";
-import { addable, points, reasonText, verdicts, zones } from "./bench-data";
+import type { Display, ProductCard, Locale } from "./api";
+import { addable, points, reasonText, specText, verdicts, zones } from "./bench-data";
 import type { BenchItem, Mount } from "./bench-data";
 import type { BenchScene } from "./bench-scene";
 import { AddToCart } from "./cart";
+import { RateCredit, usdCents } from "./rate-credit";
 import { NativeSelect, NativeSelectOption } from "./components/ui/native-select";
 
 // The bike the bench opens with: its specs state rack and kickstand mounts.
@@ -15,10 +16,13 @@ const motionPreference = "(prefers-reduced-motion: reduce)";
 const phone = "(max-width: 700px)";
 type SceneStatus = "still" | "loading" | "live" | "error";
 
-export function RideBench({ locale }: { locale: Locale }) {
+export function RideBench({ locale, currency }: Display) {
   const vi = locale === "vi";
-  const price = (value: number) => formatPrice(value, locale, "VND");
   const [bikes, setBikes] = useState<ProductCard[]>();
+  const rate = currency === "USD" ? bikes?.[0]?.usd_rate?.vnd_per_usd : undefined;
+  // Each price is rounded by itself, as in the cart.
+  const amount = (vnd: number) => rate ? usdCents(vnd, rate) : vnd;
+  const price = (value: number) => formatPrice(value, locale, rate ? "USD" : "VND");
   const [bikeSlug, setBikeSlug] = useState(firstBike);
   const [bench, setBench] = useState<{ bike: string; items?: BenchItem[] }>();
   const [choice, setChoice] = useState<string>();
@@ -161,7 +165,7 @@ export function RideBench({ locale }: { locale: Locale }) {
 
   const bike = bikes?.find(({ slug }) => slug === bikeSlug);
   const selected = items.find(({ slug }) => slug === choice) ?? items[0];
-  const total = (bike?.from_price_vnd ?? 0) + picked.reduce((sum, item) => sum + (item.price_vnd ?? 0), 0);
+  const total = amount(bike?.from_price_vnd ?? 0) + picked.reduce((sum, item) => sum + amount(item.price_vnd ?? 0), 0);
   const parts = Object.keys(zones).map((zone) => [zone, items.filter((item) => !item.visible && item.place === zone)] as const)
     .filter(([, list]) => list.length);
 
@@ -194,7 +198,7 @@ export function RideBench({ locale }: { locale: Locale }) {
     return <button type="button" key={item.slug} aria-pressed={ok ? on : undefined} data-fit={item.fit.result}
       data-current={selected?.slug === item.slug} onClick={() => choose(item)}>
       {item.poster_path ? <img src={item.poster_path} alt="" width="44" height="38" loading="lazy" /> : <span />}
-      <span><strong>{item.name}</strong><small>{item.price_vnd === null ? (vi ? "Chưa có giá" : "No price yet") : price(item.price_vnd) + (item.sku ? "" : vi ? " · Hết hàng" : " · Out of stock")}</small></span>
+      <span><strong>{item.name}</strong><small>{item.price_vnd === null ? (vi ? "Chưa có giá" : "No price yet") : price(amount(item.price_vnd)) + (item.sku ? "" : vi ? " · Hết hàng" : " · Out of stock")}</small></span>
       <span aria-hidden="true">{!ok ? "›" : on ? "−" : "+"}</span>
     </button>;
   };
@@ -260,10 +264,10 @@ export function RideBench({ locale }: { locale: Locale }) {
             <strong>{verdicts[selected.fit.result][locale]} <span>· {selected.name}</span></strong>
             <p>{reasonText(selected.fit.reason, locale)}</p>
             {selected.fit.host_spec && <p><small>{vi ? "Xe" : "Bike"}: {selected.fit.host_spec}</small></p>}
-            {selected.fit.attachment_spec && <p><small>{vi ? "Phụ kiện" : "Item"}: {selected.fit.attachment_spec}</small></p>}
+            {selected.fit.attachment_spec && <p><small>{vi ? "Phụ kiện" : "Item"}: {specText(selected.fit.attachment_spec, locale)}</small></p>}
           </div>}
           <div className="bench-purchase">
-            <div><small>{vi ? "Tổng bộ xe" : "Build total"}</small><strong data-testid="bench-total">{price(total)}</strong></div>
+            <div><small>{vi ? "Tổng bộ xe" : "Build total"}</small><strong data-testid="bench-total">{price(total)}</strong>{rate && <RateCredit locale={locale} rate={bikes?.[0]?.usd_rate} />}</div>
             <div>
               <AddToCart sku={picked.flatMap((item) => item.sku ?? [])} locale={locale} loose label={vi ? "Vào giỏ" : "Add to cart"} />
               <p><small>{vi ? "Giỏ nhận phụ kiện đã chọn, chưa gồm xe. " : "The cart takes the chosen items, not the bike. "}

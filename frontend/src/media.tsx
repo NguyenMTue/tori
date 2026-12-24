@@ -43,6 +43,20 @@ export function ProductPhoto({ slug, path, name, locale, sizes, upload, ...image
 
 const cutoutPath = /^\/cutouts\/(.+)\.webp$/;
 
+/** Marks a photo taken on black, whose bike cannot be seen in a small round button as it is. */
+function markDark(image: HTMLImageElement) {
+  const side = 16;
+  const context = Object.assign(document.createElement("canvas"), { width: side, height: side }).getContext("2d");
+  if (!context) return;
+  context.fillStyle = "#fff";
+  context.fillRect(0, 0, side, side);
+  context.drawImage(image, 0, 0, side, side);
+  try {
+    const light = context.getImageData(0, 0, side, side).data.reduce((sum, value, index) => index % 4 === 3 ? sum : sum + value, 0) / (side * side * 3);
+    image.toggleAttribute("data-dark", light < 60);
+  } catch { /* A photo of another site cannot be read and stays as it is. */ }
+}
+
 /** A small copy of a photo, where there is one. */
 export function thumbnail(path: string) {
   const key = cutoutPath.exec(path)?.[1];
@@ -125,6 +139,13 @@ export function Viewer({ media, name, locale, initialAngle = 0, transitionName, 
     if (focused.current && !row.current?.contains(document.activeElement)) row.current?.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus();
     focused.current = false;
   }, [failed]);
+  // A layout effect, so it listens before the first small photo can load.
+  useLayoutEffect(() => {
+    const viewer = section.current;
+    const check = ({ target }: Event) => { if (target instanceof HTMLImageElement && target.closest(".view-thumb")) markDark(target); };
+    viewer?.addEventListener("load", check, true);
+    return () => viewer?.removeEventListener("load", check, true);
+  }, []);
 
   // A layout effect: a deferred one can run after the click that chose another photo, and turn that photo into 3D.
   useLayoutEffect(() => {
