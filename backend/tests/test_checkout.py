@@ -3274,7 +3274,10 @@ def test_sign_out_ends_guest_rights_and_new_link_ends_old_grants(
     order_path = f"/api/orders/{order_id}"
     engine = database_engine()
 
-    def redeem_link(client: TestClient) -> None:
+    def mailed_link(client: TestClient) -> dict[str, str]:
+        with Session(engine) as db, db.begin():
+            # The limit of mails per inbox is not under test here.
+            db.execute(delete(LoginLimit).where(LoginLimit.client.like("mail:%")))
         request = {"email": email, "order_id": order_id}
         sent = client.post("/api/order-access", headers=headers, json=request)
         assert sent.status_code == 202
@@ -3282,13 +3285,23 @@ def test_sign_out_ends_guest_rights_and_new_link_ends_old_grants(
         while deliver_mail(engine, mail):
             pass
         (link,) = [item.link for item in mail.messages if item.purpose == "access"]
-        token = parse_qs(urlsplit(link).fragment)["token"][0]
+        return {"token": parse_qs(urlsplit(link).fragment)["token"][0]}
+
+    def redeem_link(client: TestClient) -> None:
         redeemed = client.post(
-            "/api/order-access/redeem", headers=headers, json={"token": token}
+            "/api/order-access/redeem", headers=headers, json=mailed_link(client)
         )
         assert redeemed.json() == {"order_id": order_id}
 
     redeem_link(buyer)
+    opened = buyer.post(
+        "/api/support/threads",
+        headers=headers,
+        json={"client_id": str(uuid4()), "body": "Hello", "order_id": order_id},
+    )
+    assert opened.status_code == 200, opened.text
+    chat = f"/api/support/threads/{opened.json()['id']}/messages"
+    assert buyer.get(chat).status_code == 200
     guest = buyer.cookies.get(guest_cookie)
     grant = buyer.cookies.get(grant_cookie)
     assert guest and grant
@@ -3311,10 +3324,13 @@ def test_sign_out_ends_guest_rights_and_new_link_ends_old_grants(
     assert buyer.cookies.get(guest_cookie) is None
     assert buyer.cookies.get(grant_cookie) is None
     assert buyer.get(order_path).status_code in (401, 404)
+    assert buyer.get(chat).status_code == 401
     with TestClient(app, base_url=origin, client=(uuid4().hex, 5000)) as replay:
         for name, value in ((guest_cookie, guest), (grant_cookie, grant)):
             stale = replay.get(order_path, headers={"Cookie": f"{name}={value}"})
             assert stale.status_code in (401, 404), name
+            stale = replay.get(chat, headers={"Cookie": f"{name}={value}"})
+            assert stale.status_code == 401, name
     with (
         TestClient(app, base_url=origin, client=(uuid4().hex, 5000)) as first,
         TestClient(app, base_url=origin, client=(uuid4().hex, 5000)) as second,
@@ -3322,10 +3338,17 @@ def test_sign_out_ends_guest_rights_and_new_link_ends_old_grants(
         # The guest row survived, so a new mailed link still opens the order.
         redeem_link(first)
         assert first.get(order_path).status_code == 200
+        assert first.get(chat).status_code == 200
+        unused = mailed_link(first)
         # A newer link ends the older one, wherever it was opened.
         redeem_link(second)
         assert second.get(order_path).status_code == 200
         assert first.get(order_path).status_code == 404
+        # An older link nobody opened ends too, and the newer access stays.
+        late = first.post("/api/order-access/redeem", headers=headers, json=unused)
+        assert late.status_code == 400
+        assert late.json()["detail"]["code"] == "invalid_mail_proof"
+        assert second.get(order_path).status_code == 200
 
 
 def test_fee_only_quote_respects_charge_minimum(

@@ -14,6 +14,7 @@ from tori.checkout import lock_login_user
 from tori.db import Database
 from tori.models import (
     GuestSession,
+    MailProof,
     Order,
     OrderAccessGrant,
     OrderClaim,
@@ -123,6 +124,15 @@ def redeem(
         proof.used_at = now
         clear_grant(db, request)
         # Only the newest link opens the order, so a forwarded or forgotten one ends.
+        db.execute(
+            update(MailProof)
+            .where(
+                MailProof.purpose == "access",
+                MailProof.order_id == order.id,
+                MailProof.used_at.is_(None),
+            )
+            .values(used_at=now)
+        )
         db.execute(
             delete(OrderAccessGrant).where(OrderAccessGrant.order_id == order.id)
         )
