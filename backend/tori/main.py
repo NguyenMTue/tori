@@ -37,6 +37,7 @@ from tori.fit_withdrawal import router as fit_withdrawal_router
 from tori.fulfilment import router as fulfilment_router
 from tori.handover import router as handover_router
 from tori.hardware_fit import router as hardware_fit_router
+from tori.held_refunds import router as held_refunds_router
 from tori.journal import router as journal_router
 from tori.order_access import router as order_access_router
 from tori.orders import expire_due
@@ -119,6 +120,7 @@ app.include_router(payments_router, prefix="/api")
 app.include_router(aftercare_router, prefix="/api")
 app.include_router(return_photos_router, prefix="/api")
 app.include_router(cash_router, prefix="/api")
+app.include_router(held_refunds_router, prefix="/api")
 app.include_router(repair_router, prefix="/api")
 app.include_router(booking_router, prefix="/api")
 app.include_router(staff_desk_router, prefix="/api")

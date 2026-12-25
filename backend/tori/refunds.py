@@ -111,6 +111,10 @@ class RefundLease:
 
 # "bounced" is Tori's own mark: it succeeded, then failed or was canceled.
 negative = {"failed", "canceled", "bounced"}
+# Tori never sends these again by itself: staff retry them or pay another way.
+settled_by_staff = ("refund_refused", "refund_bounced")
+# Staff allow one more send; the older release ignores this and holds the refund.
+retry_requested = "retry_requested"
 
 
 def final_refusal(attempt: RefundAttempt) -> str | None:
@@ -158,7 +162,7 @@ def lease_refund(engine: Engine, refund_id: UUID) -> RefundLease | None:
             return None
         if payment.refund_lease_until is not None and payment.refund_lease_until > now:
             return None
-        if refund.status == "due":
+        if refund.status == "due" and refund.review_reason != retry_requested:
             latest = db.scalar(
                 select(RefundAttempt)
                 .where(RefundAttempt.refund_id == refund.id)
@@ -221,6 +225,8 @@ def apply_remote(
     if remote.status == "succeeded":
         refund.status = "succeeded"
         refund.review_reason = None
+    elif refund.review_reason == retry_requested:
+        return  # Old news about an earlier refusal: staff already answered it.
     elif newest and refund.status != "succeeded" and (reason := final_refusal(attempt)):
         hold_refund(refund, "needs_review", reason)
     elif newest and refund.status != "succeeded":
@@ -339,7 +345,7 @@ def prepare_submission(
         if latest is not None and latest.provider_refund_id not in seen:
             hold_refund(refund, "needs_review", "provider_refund_missing")
             return None
-        if latest is not None:
+        if latest is not None and refund.review_reason != retry_requested:
             if reason := final_refusal(latest):
                 hold_refund(refund, "needs_review", reason)
                 return None
