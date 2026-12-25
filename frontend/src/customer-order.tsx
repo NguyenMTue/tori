@@ -177,11 +177,7 @@ function OrderView({ locale, orderId, result }: { locale: Locale; orderId: strin
     ? order.payment_status === "unpaid"
       ? order.cancelled || order.state === "closed" || order.cash?.state === "void"
         ? text.paymentClosed
-        : order.cash?.state === "cash_due"
-          ? ""
-        : order.cash
-            ? ""
-            : text.paymentCard
+        : order.cash ? "" : text.paymentCard
       : text.paymentStatus[order.payment_status][1]
     : "";
   const deliveryNote = ({ status, cash_delivery_attempts }: Order["shipments"][number]) => {
@@ -202,7 +198,8 @@ function OrderView({ locale, orderId, result }: { locale: Locale; orderId: strin
     <h1 ref={heading} tabIndex={-1}>{result && order ? headline : text.title}</h1>
     {!order && (failed ? <><p role="alert">{text.unavailable}</p><p><Link to="/account/order-access">{text.find}</Link></p></> : <Loading locale={locale} rows={6} />)}
     {order && <>
-      {!result && <><p role="status">{headline}</p><p><strong>{text.paymentStatus[order.payment_status][0]}</strong>{paymentStatusNote && ` — ${paymentStatusNote}`}</p></>}
+      {!result && <><p role="status">{headline}</p>{order.state === "checking" && order.payment_status === "checking" ? <p>{paymentStatusNote}</p>
+        : <p><strong>{text.paymentStatus[order.payment_status][0]}</strong>{paymentStatusNote && ` — ${paymentStatusNote}`}</p>}</>}
       <p>{text.reference}: <strong>{order.id}</strong></p>
       {order.placed_at && <p>{locale === "vi" ? "Ngày đặt" : "Ordered on"}: <strong>{day(order.placed_at, locale)}</strong></p>}
       {order.trade_in_refusal && <RefusedHandover refusal={order.trade_in_refusal} order={order} money={money} time={time} locale={locale} />}

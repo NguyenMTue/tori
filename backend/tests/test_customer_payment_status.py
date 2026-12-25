@@ -167,3 +167,17 @@ def test_customer_payment_status_waits_for_the_card_and_the_cash_refund(
     refunds = [refund_row(100), refund_row(900, cash_status, "refund:original:rest")]
     row = payment(state="cash_received")
     assert customer_payment_status("kept", 1000, row, refunds) == expected
+
+
+@pytest.mark.parametrize("payment_state", ["reversal_due", "void"])
+def test_customer_payment_status_checks_a_closed_order_until_its_refund_is_paid(
+    payment_state: str,
+) -> None:
+    row = payment(state=payment_state)
+    refunds = [refund_row(100, "due")]
+    assert customer_payment_status("closed", 100, row, refunds) == "checking"
+
+
+def test_customer_payment_status_keeps_a_half_refunded_order_paid() -> None:
+    row = payment(state="captured")
+    assert customer_payment_status("kept", 100, row, [refund_row(50)]) == "paid"

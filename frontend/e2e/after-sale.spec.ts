@@ -408,7 +408,7 @@ const refused = {
 for (const locale of ["vi", "en"] as const) for (const paid of [true, false]) test(`the customer reads that the order was cancelled at the handover, ${paid ? "with the refund and the visits" : "with nothing to refund"} (${locale})`, async ({ page, baseURL }) => {
   const words = refused[locale];
   const work = (id: string, name: string, state: string) => ({ id, name, state, starts_at: slot, net_minor: 150_000 });
-  const order = { id: "3f0e8c1a-5b7d-4a52-9c7e-2d1f6b8a9e40", state: "kept", payment_status: paid ? "checking" : "unpaid", cancelled: true, currency: "VND", total_minor: paid ? 4_800_000 : 4_500_000, cash: paid ? null : { method: "cash_pickup", state: "void", amount_minor: 4_500_000 }, fee_minor: 0, discount_minor: 0, trade_in_minor: 2_000_000,
+  const order = { id: "3f0e8c1a-5b7d-4a52-9c7e-2d1f6b8a9e40", state: "kept", payment_status: paid ? "paid" : "unpaid", cancelled: true, currency: "VND", total_minor: paid ? 4_800_000 : 4_500_000, cash: paid ? null : { method: "cash_pickup", state: "void", amount_minor: 4_500_000 }, fee_minor: 0, discount_minor: 0, trade_in_minor: 2_000_000,
     trade_in_refusal: { problem: paid ? "does_not_match" : "not_brought", reason: "Khung bị nứt", credit_kept: paid },
     refunds: paid ? [{ amount_minor: 4_500_000, status: "due", includes_delivery_fee: false }, { amount_minor: 150_000, status: "due", includes_delivery_fee: false }] : [],
     shipments: [], transfers: [], lines: [], units: [], appointment: { slot_id: 1, state: "released", starts_at: slot, ready: false }, pickup_store_id: 2, can_book: false, workshop_management: true,

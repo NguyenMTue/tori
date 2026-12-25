@@ -104,6 +104,12 @@ for (const locale of locales) test(`an unpaid cash order says so to customer and
   await expect(page.getByRole("button", { name: locale === "vi" ? "Xác nhận đã giao" : "Mark delivered" })).toHaveCount(0);
 });
 
+for (const locale of locales) test(`an order whose payment is checked says so once in ${locale}`, async ({ page }) => {
+  await open(page, locale, `/orders/${id}`, { ...customerOrder, state: "checking", payment_status: "checking" });
+  await expect(page.getByText(locale === "vi" ? "Chờ hệ thống xác nhận; không thanh toán lại." : "Wait for confirmation; do not pay again.", { exact: true })).toBeVisible();
+  await expect(page.getByText(locale === "vi" ? "Đang kiểm tra thanh toán" : /Checking payment|Payment being checked/)).toHaveCount(1);
+});
+
 for (const locale of locales) test(`a cancelled parcel has no expected date in ${locale}`, async ({ page }) => {
   const shipments = [{ ...parcel, status: "cancelled", tracking: null }];
   await open(page, locale, `/orders/${id}`, { ...customerOrder, cancelled: true, shipments });
