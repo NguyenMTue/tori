@@ -93,7 +93,7 @@ fun showReminder(context: Context, visit: Visit) {
         NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_bike)
             .setContentTitle(if (visit.pickup) words.getString(R.string.pickup) else if (vi) visit.title.vi else visit.title.en)
-            .setContentText(listOf(shopTime(visit.start, vi), if (vi) visit.store.vi else visit.store.en).filter(String::isNotEmpty).joinToString(" · "))
+            .setContentText(listOf(shopTime(visit.startsAt, vi), if (vi) visit.store.vi else visit.store.en).filter(String::isNotEmpty).joinToString(" · "))
             .setContentIntent(PendingIntent.getActivity(context, number, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
             .setAutoCancel(true)
             .build(),

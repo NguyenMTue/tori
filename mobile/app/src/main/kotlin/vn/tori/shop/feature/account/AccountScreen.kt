@@ -105,7 +105,7 @@ private fun VisitList(visits: List<Visit>, onOpen: (Visit) -> Unit) {
         Card({ onOpen(visit) }, Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(MaterialTheme.colorScheme.surface)) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(if (visit.pickup) stringResource(R.string.pickup) else if (vi) visit.title.vi else visit.title.en, style = MaterialTheme.typography.titleMedium)
-                Text(shopTime(visit.start, vi))
+                Text(shopTime(visit.startsAt, vi))
                 Soft(if (vi) visit.store.vi else visit.store.en)
             }
         }
