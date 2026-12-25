@@ -4,6 +4,7 @@ import android.webkit.CookieManager
 import okhttp3.Cookie
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -11,6 +12,7 @@ import org.robolectric.RobolectricTestRunner
 import vn.tori.shop.data.api.WebCookies
 import vn.tori.shop.feature.web.Way
 import vn.tori.shop.feature.web.entryPage
+import vn.tori.shop.feature.web.shopPath
 import vn.tori.shop.feature.web.way
 
 @RunWith(RobolectricTestRunner::class)
@@ -27,6 +29,14 @@ class WebTest {
         // The shop on this computer has no https; another port or a longer name is not the shop.
         assertEquals(Way.STAY, way("http://localhost:5173", "http://localhost:5173/checkout"))
         assertEquals(Way.NOWHERE, way("http://localhost:5173", "http://localhost:51730/"))
+    }
+
+    @Test
+    fun `only the shop's own places are remembered`() {
+        assertEquals("/checkout?payment=o1", shopPath(origin, "$origin/checkout?payment=o1"))
+        assertNull(shopPath(origin, "https://bank.example/3ds?token=t"))
+        assertNull(shopPath(origin, "${origin}.evil.example/checkout"))
+        assertNull(shopPath(origin, "about:blank"))
     }
 
     @Test
