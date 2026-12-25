@@ -30,12 +30,13 @@ function useMutation(locale: Locale) {
       saved(locale === "vi" ? "Đã lưu." : "Saved.");
       setSaves((value) => value + 1);
     } catch (error) {
-      // Only granting a desk role answers with these two codes.
+      // Only granting a desk role answers with the two sign-in codes, and only a stock change with the stock ones.
       const code = error instanceof RequestError ? error.code : undefined;
       setError(code === "recent_sign_in_required"
         ? (locale === "vi" ? "Chưa lưu: bước này cần đăng nhập bằng mật khẩu trong 15 phút gần đây. Hãy đăng xuất, đăng nhập lại bằng mật khẩu rồi lưu." : "Not saved: this step needs a password sign-in from the last 15 minutes. Sign out, sign in again with your password, then save.")
         : code === "password_not_set"
         ? (locale === "vi" ? "Chưa lưu: bước này cần mật khẩu, mà tài khoản của bạn chỉ đăng nhập bằng Google hoặc Facebook. Hãy vào cửa hàng, mở Tài khoản, chọn Bảo mật và dữ liệu để đặt mật khẩu, đăng nhập lại bằng mật khẩu rồi lưu." : "Not saved: this step needs a password, and your account only signs in with Google or Facebook. In the shop, open Account, then Security and data, and set a password. Sign in again with it, then save.")
+        : code && code in stockRefusals ? stockRefusals[code][locale]
         : (locale === "vi" ? "Không xác nhận được thay đổi. Dữ liệu đang được tải lại." : "Could not confirm the change. Refreshing data."));
     } finally {
       setVersion((value) => value + 1);
@@ -45,6 +46,12 @@ function useMutation(locale: Locale) {
   // Another store or day is another form: the last error is not about it.
   return { busy, error, version, saves, save, forget: () => setError("") };
 }
+
+const stockRefusals: Record<string, { vi: string; en: string }> = {
+  stock_changed: { vi: "Chưa lưu: số lượng của lô này không còn như lúc bạn mở trang, có thể đồng nghiệp vừa ghi nhận. Hãy xem số mới trong danh sách rồi nhập lại nếu vẫn cần.", en: "Not saved: the count of this lot is no longer the one you saw, a colleague may have just recorded a change. Check the new count in the list, then enter yours again if it is still needed." },
+  stock_outside_bounds: { vi: "Chưa lưu: không thể bớt nhiều hơn số còn bán được. Hàng đang giữ cho khách phải ở lại kho. Hãy nhập số nhỏ hơn.", en: "Not saved: you cannot take away more than is free to sell. Items held for customers must stay in stock. Enter a smaller number." },
+  invalid_stock_delta: { vi: "Chưa lưu: nhập hàng cần số lớn hơn 0. Muốn bớt hàng, hãy chọn “Điều chỉnh” và nhập số âm.", en: "Not saved: receiving goods needs a number above 0. To take goods away, choose “Adjust” and enter a negative number." },
+};
 
 export function StaffStock({ locale }: { locale: Locale }) {
   const vi = locale === "vi";

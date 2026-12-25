@@ -384,3 +384,25 @@ test("the order list keeps its words whole on a tablet", async ({ page }) => {
     expect(await name.evaluate((node) => node.getClientRects().length), `lines at ${width}`).toBeLessThanOrEqual(2);
   }
 });
+
+for (const [locale, record, texts] of [
+  ["vi", "Ghi nhận", { stock_changed: "đồng nghiệp vừa ghi nhận", stock_outside_bounds: "không thể bớt nhiều hơn", invalid_stock_delta: "nhập hàng cần số lớn hơn 0" }],
+  ["en", "Record", { stock_changed: "a colleague may have just recorded", stock_outside_bounds: "cannot take away more", invalid_stock_delta: "needs a number above 0" }],
+] as const) test(`each stock refusal says what to correct in ${locale}`, async ({ page }) => {
+  await page.addInitScript((value) => localStorage.setItem("tori-locale", value), locale);
+  await page.route("**/api/me", (route) => route.fulfill({ json: { email: "staff@example.test", role: "staff" } }));
+  await page.route("**/api/admin/desk-stores", (route) => route.fulfill({ json: [{ id: 1, name_vi: "Hà Nội", name_en: "Hanoi" }] }));
+  let code = "";
+  await page.route((url) => url.pathname === "/api/admin/stock/1", (route) => route.request().method() === "POST"
+    ? route.fulfill({ status: code === "invalid_stock_delta" ? 422 : 409, json: { detail: { code } } })
+    : route.fulfill({ json: [{ sku: "BIKE-1", lot: "A", on_hand: 3, held: 1, available: 2, revision: 4, name: "Bike" }] }));
+  await page.goto("/admin/stock");
+  const row = page.locator("form", { has: page.locator("select[name=action]") });
+  for (const [answer, text] of Object.entries(texts)) {
+    code = answer;
+    await row.locator("[name=delta]").fill("-2");
+    await row.locator("[name=reason]").fill("Count");
+    await row.getByRole("button", { name: record }).click();
+    await expect(page.getByRole("alert").filter({ hasText: text })).toBeVisible();
+  }
+});
