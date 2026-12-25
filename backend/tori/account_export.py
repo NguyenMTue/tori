@@ -11,6 +11,7 @@ from sqlalchemy import ColumnElement, Select, Text, false, func, or_, select
 from sqlalchemy.dialects.postgresql import array
 
 from tori.account_security import limit_account, mutation, require_recent_sign_in
+from tori.address import ideographic_stops, normalize_email
 from tori.checkout import QuoteView
 from tori.db import Database
 from tori.models import (
@@ -20,6 +21,8 @@ from tori.models import (
     Checkout,
     FrameSerial,
     Identity,
+    LaunchItem,
+    LaunchVote,
     Order,
     OrderClaim,
     OrderLine,
@@ -63,7 +66,10 @@ def owned_orders(user: User) -> Select[UUID]:
 def under_address(contact: ColumnElement[str], user: User) -> ColumnElement[bool]:
     """A guest's typed contact is the account's address, as `Mailbox` would store it."""
     # The database's own lower() turns 'İ' into 'i'; ICU lowercases like Python.
-    return func.lower(func.btrim(contact).collate("und-x-icu")) == user.email.lower()
+    typed = func.lower(func.btrim(contact).collate("und-x-icu"))
+    domain = func.translate(func.split_part(typed, "@", 2), ideographic_stops, "...")
+    address = func.split_part(typed, "@", 1) + "@" + domain
+    return address == normalize_email(user.email)
 
 
 def linked_orders(user: User) -> Select[UUID]:
@@ -408,6 +414,13 @@ def account_data(db: Database, user: User, now: datetime) -> Record:
             ),
         },
         "setups": setups,
+        "votes": records(
+            db,
+            select(LaunchItem.name_vi.label("name"), LaunchVote.created_at)
+            .join(LaunchVote)
+            .where(LaunchVote.user_id == user.id)
+            .order_by(LaunchVote.created_at, LaunchItem.id),
+        ),
     }
 
 

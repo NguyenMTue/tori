@@ -29,6 +29,7 @@ from tori.cash import router as cash_router
 from tori.catalogue import router as catalogue_router
 from tori.checkout import router as checkout_router
 from tori.db import database_engine
+from tori.errors import unprocessable
 from tori.exchange import ExchangeRateApi
 from tori.fit import router as fit_router
 from tori.fit_withdrawal import router as fit_withdrawal_router
@@ -36,6 +37,7 @@ from tori.fulfilment import router as fulfilment_router
 from tori.handover import router as handover_router
 from tori.hardware_fit import router as hardware_fit_router
 from tori.journal import router as journal_router
+from tori.launch import router as launch_router
 from tori.order_access import router as order_access_router
 from tori.orders import expire_due
 from tori.orders import router as orders_router
@@ -91,7 +93,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 await task
 
 
-app = FastAPI(title="Tori", lifespan=lifespan)
+# Routes and their helpers also refuse with a code or a sentence (tori/errors.py).
+app = FastAPI(title="Tori", lifespan=lifespan, responses=unprocessable)
 app.include_router(auth_router, prefix="/api")
 app.include_router(account_router, prefix="/api")
 app.include_router(account_security_router, prefix="/api")
@@ -128,6 +131,7 @@ app.include_router(support_router, prefix="/api")
 app.include_router(reviews_router, prefix="/api")
 app.include_router(handover_router, prefix="/api")
 app.include_router(journal_router, prefix="/api")
+app.include_router(launch_router, prefix="/api")
 app.include_router(rewards_router, prefix="/api")
 app.include_router(warranty_router, prefix="/api")
 
