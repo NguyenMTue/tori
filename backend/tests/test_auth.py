@@ -1,7 +1,7 @@
 import os
 import time
 from collections.abc import Iterator
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor, as_completed, wait
 from datetime import UTC, datetime, timedelta, tzinfo
 from threading import Event, Lock
 from typing import Self
@@ -184,6 +184,75 @@ def test_sign_in_past_the_queue_is_told_at_once_to_try_again(
         answers = [future.result().status_code for future in waiting]
     assert sorted(answers) == [401] * 24 + [429]
     assert attempt(email).status_code == 200
+
+
+def test_an_address_past_its_limit_takes_no_place_in_the_queue(
+    account: tuple[str, TestClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    email, client = account
+    address = email.partition("@")[0]
+    checked = Event()
+    verify = Argon2Hasher.verify
+
+    def held(self: Argon2Hasher, password: str | bytes, hash: str | bytes) -> bool:
+        checked.wait(30)
+        return verify(self, password, hash)
+
+    monkeypatch.setattr(Argon2Hasher, "verify", held)
+    monkeypatch.setattr("tori.auth.datetime", FixedClock)
+    monkeypatch.setattr(
+        "tori.auth.client_address",
+        lambda request: request.headers.get("x-test-address", address),
+    )
+
+    def attempt(number: int) -> Response:
+        if number % 2:
+            return sign_in(client, f"{number}-{email}", "wrong")
+        # The other routes with a password share the queue.
+        path = "verify" if number % 4 else "reset"
+        response: Response = client.post(
+            f"/api/auth/email/{path}",
+            json={"token": "x" * 43, "password": "a-new-password"},
+            headers={"Origin": origin},
+        )
+        return response
+
+    def attempts() -> int:
+        with Session(database_engine()) as db:
+            return db.get_one(LoginLimit, address).attempts
+
+    with Session(database_engine()) as db, db.begin():
+        db.add(
+            LoginLimit(
+                client=address,
+                window_start=FixedClock(2026, 1, 1, tzinfo=UTC),
+                attempts=address_attempts - 4,
+            )
+        )
+    with ThreadPoolExecutor(max_workers=29) as pool:
+        try:
+            working = [
+                pool.submit(sign_in, client, f"{n}-{email}", "wrong") for n in range(4)
+            ]
+            until = time.monotonic() + 10
+            while attempts() < address_attempts and time.monotonic() < until:
+                time.sleep(0.05)
+            flood = [pool.submit(attempt, number) for number in range(4, 28)]
+            done = wait(flood, timeout=10).done
+            assert len(done) == 24 and not checked.is_set()
+            for answer in (future.result() for future in done):
+                assert answer.status_code == 429
+                assert answer.headers["retry-after"] == "60"
+            other = pool.submit(
+                client.post,
+                "/api/auth/login",
+                json={"email": email, "password": "test-password"},
+                headers={"Origin": origin, "x-test-address": f"{address}-other"},
+            )
+        finally:
+            checked.set()
+        assert other.result().status_code == 200
+        assert [future.result().status_code for future in working] == [401] * 4
 
 
 def test_a_request_without_a_database_turn_gets_an_answer_and_leaks_no_turn(
