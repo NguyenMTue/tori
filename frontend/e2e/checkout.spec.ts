@@ -928,6 +928,7 @@ test("a wrong field that is not on the page does not take the focus when it show
   const arrived = new Promise<void>((resolve) => { release = resolve; });
   const wallet = { balance: 100, waiting: [], next_expiry: null, entries: [],
     terms: { earn_vnd: 10000, redeem_vnd: 1000, min_points: 1, max_percent: 50, max_vnd: 1000000, expires_days: 365 } };
+  await page.route("**/api/checkout/payment-methods", (route) => route.fulfill({ json: { cash_methods: [], cash_sign_in_required: false } }));
   await page.route("**/api/me/rewards", async (route) => { await arrived; await route.fulfill({ json: wallet }); });
   await page.route("**/api/quotes/preview", (route) => route.fulfill({ status: 422, json: { detail: [{ loc: ["body", "reward_points"] }] } }));
   await addPickupItem(page);
@@ -1008,6 +1009,7 @@ test("the server names the card limit for a bike above it", async ({ page }, tes
 test("a quoted trade-in credit goes with the quote and shows on the review", async ({ page }, testInfo) => {
   const credit = { id: "00000000-0000-4000-8000-000000000001", store_id: 1, bike: "Trek cũ", condition: "Trầy", status: "quoted", credit_vnd: 50000, note: null, order_id: null, requested_at: "2099-01-01T00:00:00Z", updated_at: "2099-01-01T00:00:00Z", revision: 2, photo_ids: [], usable: true };
   // Trade-in credit is for members: the checkout asks for it once the points wallet answers.
+  await page.route("**/api/checkout/payment-methods", (route) => route.fulfill({ json: { cash_methods: [], cash_sign_in_required: false } }));
   await page.route("**/api/me/rewards", (route) => route.fulfill({ json: { balance: 0, terms: null, waiting: [], next_expiry: null, entries: [] } }));
   await page.route("**/api/me/trade-ins", (route) => route.fulfill({ json: [credit] }));
   const sent: unknown[] = [];

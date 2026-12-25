@@ -245,11 +245,14 @@ function CheckoutForm({ locale, cardReady, checkoutId }: { locale: Locale; cardR
   });
   useEffect(() => {
     let active = true;
-    // A guest gets 401 here; only members can have trade-in credit, so ask for it after.
-    void shopRequest<Wallet>("/me/rewards").then((result) => {
-      if (active) setWallet(result);
-      return shopRequest<TradeIn[]>("/me/trade-ins").then((rows) => { if (active) setCredits(rows.filter((row) => row.usable)); });
-    }).catch(() => undefined);
+    // Only members have points and trade-in credit; both answer a guest with 401. Cash needs the same sign-in.
+    void (async () => {
+      if ((await shopRequest<{ cash_sign_in_required: boolean }>("/checkout/payment-methods")).cash_sign_in_required) return;
+      const points = await shopRequest<Wallet>("/me/rewards");
+      if (active) setWallet(points);
+      const rows = await shopRequest<TradeIn[]>("/me/trade-ins");
+      if (active) setCredits(rows.filter((row) => row.usable));
+    })().catch(() => undefined);
     return () => { active = false; };
   }, []);
   useEffect(() => {
