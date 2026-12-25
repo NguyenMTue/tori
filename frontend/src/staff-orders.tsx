@@ -11,6 +11,7 @@ import { NativeSelect, NativeSelectOption } from "./components/ui/native-select"
 import { Input } from "./components/ui/input";
 import { optionText } from "./variant-choices";
 import { Label } from "./components/ui/label";
+import { TripDesk } from "./staff-trip";
 import { storeName, useStores, type Store } from "./use-stores";
 import { Loading, Nothing, WaitButton } from "./states";
 import { saved } from "./staff-saved";
@@ -200,6 +201,7 @@ export function StaffOrder({ locale, role }: { locale: Locale; role: string }) {
         }}><label>{vi ? "Mã vận đơn" : "Tracking number"}<input name="tracking" required maxLength={200} /></label>
           <WaitButton type="submit" busy={busy} error={problem}>{vi ? "Xác nhận gửi" : "Dispatch"}</WaitButton></form>}
         {data.state === "kept" && row.status === "shipped" && data.cash?.state !== "cash_due" && <WaitButton busy={busy} error={problem} onClick={() => void act(`/shipments/${row.id}/deliver`)}>{vi ? "Xác nhận đã giao" : "Mark delivered"}</WaitButton>}
+        {data.state === "kept" && ["preparing", "shipped", "delivered"].includes(row.status) && <TripDesk locale={locale} path={path} shipmentId={row.id} busy={busy} act={act} />}
       </section>)}
       {data.transfers.map((row) => <section key={row.id} className="admin-panel">
         <h2>{vi ? "Chuyển kho" : "Transfer"} · {storeOf(row.source_store_id)} → {storeOf(row.destination_store_id)}</h2><p>{statusLabel(row.status, locale)}</p>

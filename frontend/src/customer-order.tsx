@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
 import { formatPrice, shopRequest } from "./api";
 import type { Currency, Locale } from "./api";
 import { useCart } from "./cart";
+import { DeliveryTrips } from "./delivery-trip";
 import { CustomerAftercare } from "./customer-aftercare";
 import type { Aftercare } from "./customer-aftercare";
 import { optionText } from "./variant-choices";
@@ -81,6 +82,8 @@ function OrderView({ locale, orderId, result }: { locale: Locale; orderId: strin
   const pickupStore = stores?.find((store) => store.id === order?.pickup_store_id);
   const storeId = order?.can_book && !result ? order.pickup_store_id : null;
 
+  const reload = useCallback(() => setVersion((current) => current + 1), []);
+
   useEffect(() => { heading.current?.focus(); }, []);
   useEffect(() => {
     if (order?.state === "kept") invalidate();
@@ -149,6 +152,7 @@ function OrderView({ locale, orderId, result }: { locale: Locale; orderId: strin
       {!result && <p role="status">{headline}</p>}
       <p>{text.reference}: <strong>{order.id}</strong></p>
       {pickupStore && <p>{text.pickup}: <strong>{storeName(pickupStore, locale)}</strong></p>}
+      {!result && order.state === "kept" && order.shipments.length > 0 && <DeliveryTrips locale={locale} path={path} onChange={reload} />}
       {order.state === "pending" && <p>{text.pendingPayment}</p>}
       {order.state === "checking" && <p>{text.payment}</p>}
       {order.cash?.state === "cash_due" && <p className="notice" data-tone="info">{locale === "vi"

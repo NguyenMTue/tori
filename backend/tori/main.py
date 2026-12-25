@@ -30,6 +30,7 @@ from tori.cash import router as cash_router
 from tori.catalogue import router as catalogue_router
 from tori.checkout import router as checkout_router
 from tori.db import database_engine
+from tori.delivery_trips import router as delivery_trips_router
 from tori.errors import unprocessable
 from tori.exchange import ExchangeRateApi
 from tori.fit import router as fit_router
@@ -119,6 +120,7 @@ app.include_router(payments_router, prefix="/api")
 app.include_router(aftercare_router, prefix="/api")
 app.include_router(return_photos_router, prefix="/api")
 app.include_router(cash_router, prefix="/api")
+app.include_router(delivery_trips_router, prefix="/api")
 app.include_router(repair_router, prefix="/api")
 app.include_router(booking_router, prefix="/api")
 app.include_router(staff_desk_router, prefix="/api")

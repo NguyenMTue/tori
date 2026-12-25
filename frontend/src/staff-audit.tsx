@@ -48,6 +48,8 @@ const actions: Record<string, [string, string]> = {
   "fit.withdraw": ["Thu hồi quy tắc lắp ráp", "Withdraw fit rule"],
   "pickup.slot": ["Sửa khung giờ nhận hàng", "Edit pickup slot"],
   "shipment.dispatch": ["Gửi hàng", "Dispatch shipment"],
+  "shipment.miss": ["Giao hụt (mô phỏng)", "Failed delivery (simulated)"],
+  "shipment.trip": ["Điều khiển giao hàng (mô phỏng)", "Steer delivery (simulated)"],
   "shipment.deliver": ["Giao hàng xong", "Mark delivered"],
   "transfer.update": ["Chuyển kho", "Stock transfer"],
   "warranty.update": ["Xử lý yêu cầu bảo hành", "Update warranty request"],

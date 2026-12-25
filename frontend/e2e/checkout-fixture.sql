@@ -15,6 +15,13 @@ SELECT 'e2e-aftercare', id, 1 FROM stores WHERE code = 'hcmc';
 INSERT INTO shipping_weight_bands (locality, max_weight_grams, fee_vnd)
 VALUES ('e2e-aftercare', 10000, 50000);
 
+-- A parcel inside the city, for the map of the simulated delivery.
+INSERT INTO delivery_localities (code) VALUES ('ho-chi-minh') ON CONFLICT DO NOTHING;
+INSERT INTO delivery_coverage (locality, store_id, lead_days)
+SELECT 'ho-chi-minh', id, 1 FROM stores WHERE code = 'hcmc' ON CONFLICT DO NOTHING;
+INSERT INTO shipping_weight_bands (locality, max_weight_grams, fee_vnd)
+VALUES ('ho-chi-minh', 10000, 30000) ON CONFLICT DO NOTHING;
+
 INSERT INTO users (id, email, password_hash, role, store_id)
 SELECT gen_random_uuid(), 'aftercare-staff@example.test',
     '$argon2id$v=19$m=65536,t=3,p=4$CvAhOa/QRDyaenesIEiV7Q$9Pqwf7rA2X8nv0DEl1wNjvpAry44v6VfgWBhpAfA0YQ', 'staff', id
