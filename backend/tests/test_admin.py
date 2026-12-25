@@ -156,6 +156,14 @@ def test_audit_filters_paging_and_atomic_append(
             True,
             True,
         ]
+    by_email = {**params, "limit": "2", "actor_email": f" {unique}-ADMIN@example.test"}
+    del by_email["actor_id"]
+    found = client.get(audit, params=by_email).json()["entries"]
+    assert [entry["actor_id"] for entry in found] == [str(actor)] * 2
+    by_email["actor_email"] = f"{unique}-nobody@example.test"
+    assert client.get(audit, params=by_email).json()["entries"] == []
+    by_email["actor_email"] = "\x00"
+    assert client.get(audit, params=by_email).status_code == 422
     assert not client.get(audit, params={**params, "action": "discount.code"}).json()[
         "entries"
     ]
