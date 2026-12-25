@@ -23,6 +23,7 @@ from test_after_sale import quoted_credit
 from test_cash import cash_headers, delivery_zone, sign_in
 from test_checkout import add_code, headers, pay_request, pickup_slot, staff_login
 from test_launch import add as launch_item
+from test_launch import sorry
 from test_returns import Shop, bought
 from test_rewards import capture, card_order
 
@@ -272,6 +273,22 @@ def test_a_vote_waits_for_the_end_of_the_round(shop: Shop) -> None:
     with Session(database_engine()) as db:
         votes = select(LaunchVote.user_id).where(LaunchVote.item_id == item)
         assert db.scalars(votes).all() == []
+
+
+def test_a_round_keeps_the_first_answer_it_was_closed_with(shop: Shop) -> None:
+    _, admin, _, _ = shop
+    item = UUID(launch_item(admin))
+
+    def answer(row: LaunchItem) -> None:
+        row.outcome = "stocked"
+
+    path = f"/api/admin/launch/items/{item}/close"
+    late = behind(
+        lambda: admin.post(path, headers=headers, json=sorry), LaunchItem, item, answer
+    )
+    assert late == (409, "launch_item_changed")
+    with Session(database_engine()) as db:
+        assert db.get_one(LaunchItem, item).outcome == "stocked"
 
 
 def test_two_administrators_cannot_remove_each_other(checkout_data: Data) -> None:
