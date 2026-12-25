@@ -79,7 +79,7 @@ trap 'exit 143' TERM
 if [[ $1 == --rollback ]]; then
     target=$previous
     if [[ -z $target ]]; then
-        echo 'No previous release is recorded.' >&2
+        echo 'No earlier release is recorded. After a rollback, go forward with ./deploy.sh COMMIT.' >&2
         exit 1
     fi
     docker image inspect "$COMPOSE_PROJECT_NAME-api:$target" "$COMPOSE_PROJECT_NAME-web:$target" >/dev/null
@@ -134,8 +134,9 @@ else
     fi
 fi
 
-# Deploying the active commit again only applies a changed environment file.
-if [[ $target != "$current" ]]; then previous=$current; fi
+# A second rollback would start the newer release without its migrations; only a deployment
+# runs them. Deploying the active commit again only applies a changed environment file.
+if [[ $1 == --rollback ]]; then previous=; elif [[ $target != "$current" ]]; then previous=$current; fi
 staged_state=$(mktemp -- "$state/.active.XXXXXX")
 printf '%s\n%s\n' "$target" "$previous" > "$staged_state"
 switching=1

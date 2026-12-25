@@ -258,7 +258,8 @@ a running site, with keys, backups and restores.
 switches the API and storefront. If activation fails, it restarts the old images.
 Deploying the active commit again only applies a changed `.env.prod`. The server
 keeps the active and the previous release; `./rollback.sh` returns to the previous
-one and does not downgrade the database. Keep migrations compatible with the
+one and does not downgrade the database. It goes back once; `./deploy.sh` goes forward
+again, with the backup and the migrations. Keep migrations compatible with the
 running and prior releases. Schedule maintenance for incompatible changes
 (including the populated database upgrade to `0018` below). Handle PostgreSQL
 image upgrades separately.
