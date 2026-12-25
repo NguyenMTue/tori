@@ -150,6 +150,7 @@ describe("recently-viewed", () => {
       media: null,
       demo: false,
       usd_rate: null,
+      card_limit_vnd: 99_999_999,
       variants: [
         { sku: "1", options: {}, size: "L", finish: null, paint_hex: null, media: null, price_vnd: 15_000_000, purchasable: true, price_usd_minor: 60000, available: 2, pickup_only: false },
       ],
