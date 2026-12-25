@@ -509,6 +509,68 @@ def test_the_staff_list_is_newest_first_on_every_page(
     assert shown == [*sorted(placed[2:]), placed[1], placed[0]]
 
 
+def test_a_store_reads_refunded_once_its_whole_part_is_back(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    buyer, sku, stores = checkout_data
+    order_id = create_paid_split_delivery(buyer, sku, stores, workshop=True)
+    engine = database_engine()
+
+    def refund(units: list[UUID], visit: UUID | None = None) -> None:
+        with Session(engine) as db, db.begin():
+            order = db.get_one(Order, order_id)
+            sale = capture_for_refund(db, order)
+            service = db.get_one(Booking, visit).net_minor if visit else 0
+            goods = [db.get_one(OrderUnit, unit) for unit in units]
+            made = reserve_refund(
+                db,
+                order,
+                sale,
+                uuid4().hex,
+                goods,
+                service_amount=service,
+                booking_id=visit,
+            )
+            assert made is not None
+            made.status = "succeeded"
+
+    with Session(engine) as db, db.begin():
+        first, second = db.scalars(
+            select(OrderUnit.id)
+            .join(Shipment, OrderUnit.shipment_id == Shipment.id)
+            .where(Shipment.order_id == order_id)
+            .order_by(Shipment.store_id)
+        )
+        visit = db.scalars(select(Booking).where(Booking.order_id == order_id)).one()
+        assert visit.store_id == stores[0]
+        assert visit.net_minor > 0
+        visit_id = visit.id
+    with (
+        TestClient(app, base_url=origin, client=(uuid4().hex, 5000)) as admin,
+        TestClient(app, base_url=origin, client=(uuid4().hex, 5000)) as one,
+        TestClient(app, base_url=origin, client=(uuid4().hex, 5000)) as two,
+    ):
+        for client, store in ((admin, None), (one, stores[0]), (two, stores[1])):
+            staff_login(client, store)
+
+        def shown() -> list[str]:
+            return [
+                client.get("/api/admin/orders", params={"q": str(order_id)}).json()[0][
+                    "payment_status"
+                ]
+                for client in (admin, one, two)
+            ]
+
+        refund([first])
+        # The first store still keeps the money for its visit.
+        assert shown() == ["partly_refunded", "partly_refunded", "paid"]
+        refund([], visit_id)
+        assert shown() == ["partly_refunded", "refunded", "paid"]
+        refund([second])
+        # Only the delivery fee, which is no store's, was kept.
+        assert shown() == ["partly_refunded", "refunded", "refunded"]
+
+
 def test_an_old_payment_to_check_is_counted_and_found_behind_newer_orders(
     checkout_data: tuple[TestClient, str, list[int]],
 ) -> None:

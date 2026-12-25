@@ -6,7 +6,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Path, Query, Request, Response
 from pydantic import BaseModel
-from sqlalchemy import DateTime, Text, and_, cast, func, or_, select
+from sqlalchemy import DateTime, Select, Text, and_, cast, false, func, or_, select
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -278,6 +278,32 @@ def to_check(store_id: int | None) -> ColumnElement[bool]:
     return or_(Payment.review_reason.is_not(None), Order.id.in_(held))
 
 
+def store_part_refunded(store_id: int) -> ColumnElement[bool]:
+    """Whether all that the customer paid for this store's part of the order is back."""
+
+    def total(query: Select[int]) -> ColumnElement[int]:
+        return func.coalesce(query.scalar_subquery(), 0)
+
+    units = and_(OrderLine.order_id == Order.id, unit_scope(store_id))
+    visits = and_(Booking.order_id == Order.id, Booking.store_id == store_id)
+    sold = total(
+        select(func.sum(OrderUnit.net_minor)).join(OrderLine).where(units)
+    ) + total(select(func.sum(Booking.net_minor)).where(visits))
+    back = total(
+        select(func.sum(func.coalesce(RefundUnit.amount_minor, OrderUnit.net_minor)))
+        .select_from(RefundUnit)
+        .join(Refund, Refund.id == RefundUnit.refund_id)
+        .join(OrderUnit, OrderUnit.id == RefundUnit.unit_id)
+        .join(OrderLine)
+        .where(units, Refund.status == "succeeded")
+    ) + total(
+        select(func.sum(Refund.amount_minor))
+        .join(Booking, Booking.id == Refund.booking_id)
+        .where(visits, Refund.status == "succeeded")
+    )
+    return back >= sold
+
+
 def store_refunds(
     db: Session, order_id: UUID, store_id: int | None
 ) -> list[RefundView]:
@@ -393,6 +419,7 @@ def orders(
             Order.snapshot["quote", "fulfilment"].astext,
             order_cancelled(),
             Payment,
+            false() if actor.store_id is None else store_part_refunded(actor.store_id),
         ).outerjoin(Payment, Payment.order_id == Order.id)
         if actor.store_id is not None:
             query = query.where(order_scope(actor.store_id))
@@ -417,6 +444,10 @@ def orders(
         ids = [row[0] for row in rows]
         refunds = scoped_refunds(db, ids, actor.store_id)
         goods = order_goods(db, ids, actor.store_id)
+        statuses = {
+            order_id: customer_payment_status(state, total, payment, refunds[order_id])
+            for order_id, state, _, _, _, total, _, _, payment, _ in rows
+        }
         return [
             DeskOrderRow(
                 id=order_id,
@@ -433,7 +464,10 @@ def orders(
                 fulfilment=fulfilment,
                 payment_status="refund_due"
                 if any(refund.status != "succeeded" for refund in refunds[order_id])
-                else customer_payment_status(state, total, payment, refunds[order_id]),
+                # The rest of the money is for items of other stores.
+                else "refunded"
+                if part_refunded and statuses[order_id] == "partly_refunded"
+                else statuses[order_id],
             )
             for (
                 order_id,
@@ -445,6 +479,7 @@ def orders(
                 fulfilment,
                 cancelled,
                 payment,
+                part_refunded,
             ) in rows
         ]
 
