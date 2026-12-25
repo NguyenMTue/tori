@@ -346,7 +346,15 @@ private fun Progress(order: OrderDetail, pickupStore: Store?, onOpenVisit: (Stri
             }
         }
     }
-    Section(R.string.refunds, order.refunds.map { "${formatMoney(it.amountMinor, order.currency, vi)} · ${refundText(it.status)}" })
+    Section(
+        R.string.refunds,
+        order.refunds.map {
+            listOfNotNull(
+                formatMoney(it.amountMinor, order.currency, vi), refundText(it.status),
+                if (it.includesDeliveryFee) stringResource(R.string.refund_with_fee) else null,
+            ).joinToString(" · ")
+        },
+    )
 }
 
 @Composable

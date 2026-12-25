@@ -136,6 +136,20 @@ class AccountScreenTest {
     }
 
     @Test
+    fun `a refund says when the delivery fee is in it`() {
+        show(OrderState(Load.Ready(sent(""""refunds":[{"amount_minor":50000,"status":"succeeded","includes_delivery_fee":true},{"amount_minor":70000,"status":"succeeded","includes_delivery_fee":false}]"""))))
+        said("₫50,000 · Refunded · Includes delivery fee")
+        rule.onNodeWithText("₫70,000 · Refunded").assertExists()
+    }
+
+    @Test
+    @Config(qualifiers = "+vi")
+    fun `a refund says so in Vietnamese too`() {
+        show(OrderState(Load.Ready(sent(""""refunds":[{"amount_minor":50000,"status":"succeeded","includes_delivery_fee":true},{"amount_minor":70000,"status":"succeeded","includes_delivery_fee":false}]"""))))
+        said("Đã hoàn tiền · Bao gồm phí giao hàng")
+    }
+
+    @Test
     fun `an unpaid order leads back to the payment page`() {
         show(OrderState(Load.Ready(order.copy(state = "pending", paymentStatus = "unpaid"))))
         said("Not paid")
