@@ -13,6 +13,7 @@ from sqlalchemy import (
     func,
     or_,
     select,
+    union,
     update,
 )
 
@@ -674,9 +675,12 @@ def erase(db: Database, user: User, owned: list[UUID], visits: list[UUID]) -> No
     )
     db.execute(delete(Identity).where(Identity.user_id == user.id))
     db.execute(delete(LoginSession).where(LoginSession.user_id == user.id))
-    # A guest's chat outlives the visit for as long as the order names its session.
+    # A guest's chat outlives its session for as long as an order or a visit names it.
     # After the sessions, as at sign-in; else the two can deadlock.
-    guests = select(Order.principal).where(Order.id.in_(owned))
+    guests = union(
+        select(Order.principal).where(Order.id.in_(owned)),
+        select(Assessment.principal).where(Assessment.booking_id.in_(bookings)),
+    )
     db.execute(delete(AssistantExchange).where(AssistantExchange.guest_id.in_(guests)))
 
     # What it says about the goods stays public, without the name.

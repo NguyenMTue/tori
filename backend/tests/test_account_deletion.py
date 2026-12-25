@@ -1005,14 +1005,27 @@ def test_a_guest_visit_under_the_proven_address_goes_with_the_account(
     # A quote still waiting for the guest's answer keeps the bike in the shop.
     [row] = [row for row in desk_pages(shop.admin) if row["email"] == email]
     assert row["blockers"] == ["workshop"]
+    marks = [f"pii-{uuid4().hex[:24]}" for _ in visits]
     with Session(database_engine()) as db, db.begin():
         db.get_one(RepairQuote, (visits[0], 1)).decision = "refused"
+        # What each guest told the assistant before booking.
+        db.add_all(
+            AssistantExchange(
+                guest_id=db.get_one(Assessment, visit).principal,
+                question=f"I am {mark}",
+                answer=f"Hello {mark}",
+                product_ids=[],
+            )
+            for visit, mark in zip(visits, marks, strict=True)
+        )
     done = shop.admin.post(f"{desk_url}/{row['id']}/confirm")
     assert done.status_code == 204, done.text
     with Session(database_engine()) as db:
         mine, theirs, _ = (db.get_one(Assessment, visit) for visit in visits)
         assert mine.request_data["contact"] is None
         assert theirs.request_data["contact"] == other
+    chats = [traces(mark) for mark in marks]
+    assert chats == [set(), {"assistant_exchanges"}, {"assistant_exchanges"}]
 
     # Only a proven address links a guest visit to a person.
     requested(stranger)
