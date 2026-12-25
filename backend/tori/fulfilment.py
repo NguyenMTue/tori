@@ -194,6 +194,8 @@ class OrderDetail(BaseModel):
     currency: str
     total_minor: int
     cash: CashPaymentView | None
+    # Agreed at checkout; until the deposit is paid `cash` is still empty.
+    deposit_minor: int
     fee_minor: int
     discount_minor: int
     reward_points: int
@@ -671,6 +673,7 @@ def get_order(
             currency=order.currency,
             total_minor=order.total_minor,
             cash=cash_view(order, db.get(Payment, order.id)),
+            deposit_minor=quote.deposit_minor,
             fee_minor=quote.fee_minor,
             discount_minor=quote.discount_minor,
             reward_points=quote.reward_points,
