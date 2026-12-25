@@ -172,3 +172,12 @@ test("the desk shows whole buttons in a long support queue", async ({ page }) =>
   await expect(queued).toHaveCount(8);
   for (const button of await queued.all()) expect(await button.evaluate((node) => node.scrollHeight - node.clientHeight)).toBeLessThanOrEqual(1);
 });
+
+test("the desk brings a chosen booking into view", async ({ page }) => {
+  await page.route("**/api/me", (route) => route.fulfill({ json: { email: "staff@example.test", role: "staff" } }));
+  const booking = (index: number) => ({ id: `visit-${index}`, service_code: "test-ride", name: "Test Ride", name_vi: "Đạp thử xe", name_en: "Test Ride", state: "booked", revision: 1, starts_at: "2099-06-01T03:00:00Z", ends_at: "2099-06-01T03:30:00Z" });
+  await page.route("**/api/admin/workshop/assessments?*", (route) => route.fulfill({ json: Array.from({ length: 30 }, (_, index) => booking(index)) }));
+  await page.goto("/admin/workshop/assessments");
+  await page.getByRole("tabpanel").getByRole("button").first().click();
+  await expect(page.getByRole("heading", { level: 2, name: /^Đạp thử xe/ })).toBeInViewport();
+});

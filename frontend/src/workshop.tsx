@@ -306,6 +306,9 @@ function AssessmentEditor({ locale, initial, onChange }: { locale: Locale; initi
   const [busy, setBusy] = useState(false);
   const [lines, setLines] = useState<Line[]>([]);
   const repair = initial.service_code === "repair-assessment";
+  const title = useRef<HTMLHeadingElement>(null);
+  // The list above can be fifty rows long, so the chosen booking would open out of view.
+  useEffect(() => { title.current?.focus(); }, []);
   useEffect(() => { if (repair) readQuote<StaffQuote>(path).then(setQuote).catch(setError); else setQuote(null); }, [path, repair]);
   const act = async (callback: () => Promise<void>) => {
     setBusy(true); setError(undefined);
@@ -314,7 +317,7 @@ function AssessmentEditor({ locale, initial, onChange }: { locale: Locale; initi
   };
   const editable = repair && booking.state === "completed" && quote !== undefined;
   return <article className="workshop-panel">
-    <h2>{repair ? text("Assessment", "Kiểm tra xe") : initial[`name_${locale}`] || initial.name} {booking.id.slice(0, 8)}</h2>
+    <h2 ref={title} tabIndex={-1}>{repair ? text("Assessment", "Kiểm tra xe") : initial[`name_${locale}`] || initial.name} {booking.id.slice(0, 8)}</h2>
     {initial.visit && <p>{[initial.visit[`name_${locale}`] ?? initial.visit.name, options(initial.visit, locale), initial.visit.sku].filter(Boolean).join(" · ")}</p>}
     <Link to={`/workshop/bookings/${booking.id}`}>{text("Customer booking link", "Liên kết lịch hẹn cho khách")}</Link>
     <p>{text("Contact", "Liên hệ")}: {initial.contact ?? text("Not recorded", "Chưa có")}</p>
