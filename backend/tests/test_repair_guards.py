@@ -156,6 +156,16 @@ def bench(checkout_data: Data) -> Iterator[Bench]:
 
 
 @pytest.mark.parametrize("checkout_data", ["accessory"], indirect=True)
+def test_a_visit_without_a_quote_answers_null_and_no_error(bench: Bench) -> None:
+    path = f"bookings/{bench.booking}/quote"
+    for client, address in (
+        (bench.guest, f"/api/{path}"),
+        (bench.staff, f"/api/admin/{path}"),
+    ):
+        answer = client.get(address)
+        assert (answer.status_code, answer.json()) == (200, None)
+
+
 def test_a_work_report_fits_the_clock_the_quote_and_the_held_parts(
     bench: Bench,
 ) -> None:

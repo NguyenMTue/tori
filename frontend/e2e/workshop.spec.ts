@@ -67,7 +67,7 @@ test("store staff creates a new repair quote version", async ({ page, baseURL })
     const path = new URL(route.request().url()).pathname;
     if (path === "/api/me") return route.fulfill({ json: { role: "staff", email: "staff@example.test" } });
     if (path === "/api/admin/workshop/assessments") return route.fulfill({ json: [{ id: "assessment", service_code: "repair-assessment", starts_at: "2099-06-01T08:00:00+07:00", state: "completed" }] });
-    if (path.endsWith("/quote")) return route.fulfill({ status: 404, json: { detail: { code: "repair_quote_not_found" } } });
+    if (path.endsWith("/quote")) return route.fulfill({ json: null });
     if (path.endsWith("/quotes")) {
       expect(route.request().postDataJSON()).toEqual({ previous_version: 0, reason: "Inspection complete", starts_at: "2099-06-01T09:00:00+07:00", lines: [line] });
       return route.fulfill({ status: 201, json: { version: 1, reason: "Inspection complete", starts_at: "2099-06-01T09:00:00+07:00", minutes_remaining: 15, total_vnd: 150000, previous_accepted_version: null, lines: [line], added: [line], removed: [], complete: true, decision: null, held_parts: [], consumed_parts: [] } });

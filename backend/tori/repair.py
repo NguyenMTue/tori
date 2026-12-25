@@ -462,28 +462,33 @@ def issue_quote(
 
 def read_quote(
     booking_id: UUID, request: Request, response: Response, db: Database, *, staff: bool
-) -> QuoteView:
+) -> QuoteView | None:
+    """The newest quote; most visits have none, which is no error."""
     response.headers["Cache-Control"] = "no-store"
     with db.begin():
         actor = staff_user(request, db) if staff else None
         booking = assessment_access(db, booking_id, request, staff=staff)
         if actor:
             require_store(actor, booking.store_id)
-            return staff_quote_view(db, booking, history(db, booking))
-        return quote_view(db, history(db, booking))
+        quotes = history(db, booking)
+        if not quotes:
+            return None
+        if actor:
+            return staff_quote_view(db, booking, quotes)
+        return quote_view(db, quotes)
 
 
 @router.get("/bookings/{booking_id}/quote")
 def get_quote(
     booking_id: UUID, request: Request, response: Response, db: Database
-) -> QuoteView:
+) -> QuoteView | None:
     return read_quote(booking_id, request, response, db, staff=False)
 
 
-@router.get("/admin/bookings/{booking_id}/quote", response_model=StaffQuoteView)
+@router.get("/admin/bookings/{booking_id}/quote", response_model=StaffQuoteView | None)
 def get_staff_quote(
     booking_id: UUID, request: Request, response: Response, db: Database
-) -> QuoteView:
+) -> QuoteView | None:
     return read_quote(booking_id, request, response, db, staff=True)
 
 

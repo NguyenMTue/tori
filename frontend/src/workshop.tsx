@@ -223,10 +223,8 @@ function QuoteSummary({ locale, quote }: { locale: Locale; quote: Quote }) {
   </>;
 }
 
-async function readQuote<View extends Quote = Quote>(path: string): Promise<View | null> {
-  try { return await read<View>(`${path}/quote`); }
-  catch (cause) { if (cause instanceof ApiError && cause.code === "repair_quote_not_found") return null; throw cause; }
-}
+/** Null while the visit has no quote. */
+const readQuote = <View extends Quote = Quote>(path: string) => read<View | null>(`${path}/quote`);
 
 export function WorkshopBooking({ locale }: { locale: Locale }) {
   const text = language(locale);
