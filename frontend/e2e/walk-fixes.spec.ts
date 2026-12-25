@@ -109,3 +109,19 @@ test("the size text covers the rim line, the rate line keeps the margin and blac
   await expect(credit).toBeVisible();
   expect.soft((await credit.boundingBox())!.x).toBeGreaterThanOrEqual(16);
 });
+
+test("the pages of a Google or Facebook sign-up speak Vietnamese", async ({ page }) => {
+  await page.goto("/account/social-check");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Kiểm tra email để tiếp tục");
+  await page.goto("/account/social-confirm");
+  await expect(page.locator("main")).toContainText("Hãy mở liên kết trong email để tiếp tục.");
+  for (const [status, message] of [[409, "Hãy mở liên kết này trong trình duyệt mà bạn đã dùng để đăng ký."], [400, "Không thể xác nhận liên kết này. Tới trang đăng nhập"]] as const) {
+    await page.route("**/api/auth/social/confirm", (route) => route.fulfill({ status, json: {} }));
+    await page.goto("/account/social-check");
+    await page.goto("/account/social-confirm#token=fixture");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Xác nhận email của bạn");
+    await expect(page.locator("main")).toContainText("Chỉ xác nhận nếu chính bạn đã đăng ký.");
+    await page.getByRole("button", { name: "Xác nhận" }).click();
+    await expect(page.getByRole("alert")).toHaveText(message);
+  }
+});

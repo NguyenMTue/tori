@@ -197,7 +197,8 @@ function AccountHome({ locale }: { locale: Locale }) {
   </section>;
 }
 
-function SocialConfirmation() {
+function SocialConfirmation({ locale }: { locale: Locale }) {
+  const vi = locale === "vi";
   const location = useLocation();
   const navigate = useNavigate();
   const { invalidate } = useCart();
@@ -222,13 +223,13 @@ function SocialConfirmation() {
   }
 
   return <section className="account-panel" aria-labelledby="account-title">
-    <h1 id="account-title">Confirm your email</h1>
-    {!token ? <p>Open the link in your email to continue.</p> :
+    <h1 id="account-title">{vi ? "Xác nhận email của bạn" : "Confirm your email"}</h1>
+    {!token ? <p>{labels[locale].missing}</p> :
       <form onSubmit={confirm}>
-        <p>Confirm only if you started this sign-up.</p>
-        {status === "failed" && <p role="alert">Could not confirm this link. <Link to="/account/login">Go to sign-in</Link></p>}
-        {status === "other-browser" && <p role="alert">Open this link in the browser where you started.</p>}
-        <WaitButton type="submit" busy={status === "working"}>Confirm</WaitButton>
+        <p>{vi ? "Chỉ xác nhận nếu chính bạn đã đăng ký." : "Confirm only if you started this sign-up."}</p>
+        {status === "failed" && <p role="alert">{vi ? "Không thể xác nhận liên kết này." : "Could not confirm this link."} <Link to="/account/login">{vi ? "Tới trang đăng nhập" : "Go to sign-in"}</Link></p>}
+        {status === "other-browser" && <p role="alert">{vi ? "Hãy mở liên kết này trong trình duyệt mà bạn đã dùng để đăng ký." : "Open this link in the browser where you started."}</p>}
+        <WaitButton type="submit" busy={status === "working"}>{vi ? "Xác nhận" : "Confirm"}</WaitButton>
       </form>}
   </section>;
 }
@@ -236,9 +237,9 @@ function SocialConfirmation() {
 export function Account({ locale }: { locale: Locale }) {
   const location = useLocation();
   if (location.pathname === "/account/social-check") {
-    return <section className="account-panel"><h1>Check your email to continue</h1></section>;
+    return <section className="account-panel"><h1>{locale === "vi" ? "Kiểm tra email để tiếp tục" : "Check your email to continue"}</h1></section>;
   }
-  if (location.pathname === "/account/social-confirm") return <SocialConfirmation key={location.key} />;
+  if (location.pathname === "/account/social-confirm") return <SocialConfirmation locale={locale} key={location.key} />;
   if (location.pathname === "/account/security") return <AccountSecurity locale={locale} />;
   const mode = modes.find((entry) => location.pathname === `/account/${entry}`);
   return mode ? <AccountForm key={location.key} locale={locale} mode={mode} /> : <AccountHome locale={locale} />;
