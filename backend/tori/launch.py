@@ -250,6 +250,8 @@ def store_photo(db: Session, item_id: UUID, user_id: UUID, content: bytes) -> It
             made = Path(temporary) / f"{photo_id}.jpg"
             reencode(content, made)
             item = locked(db, item_id)
+            if item.outcome is not None:
+                raise conflict("launch_item_changed")
             earlier, item.photo_id = item.photo_id, photo_id
             audit_change(db, user_id, "launch.photo", subject_id=item_id)
             db.flush()

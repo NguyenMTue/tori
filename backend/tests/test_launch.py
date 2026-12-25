@@ -222,6 +222,10 @@ def test_a_photo_shows_when_the_item_does(
     admin.post(f"/api/admin/launch/items/{item}/open", headers=headers)
     assert browser().get(photo).content == b"photo"
     assert buyer().put(path, headers=headers, content=b"x").status_code == 403
+    admin.post(f"/api/admin/launch/items/{item}/close", headers=headers, json=sorry)
+    assert admin.put(path, headers=headers, content=b"other").status_code == 409
+    assert browser().get(photo).content == b"photo"
+    assert len(list(tmp_path.iterdir())) == 1
 
 
 def test_a_vote_is_in_the_data_file_and_counts_on_after_the_account_is_deleted(
