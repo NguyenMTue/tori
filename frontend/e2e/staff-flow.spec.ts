@@ -42,4 +42,32 @@ for (const locale of ["vi", "en"]) {
     await status.selectOption("closed");
     await expect.poll(() => asked.at(-1)).toBe("?offset=0&q=0901&state=closed");
   });
+
+  test(`a trade-in quote and a warranty answer say beside the button what happened in ${locale}`, async ({ page }) => {
+    const bike = { id: "t1", store_id: 1, bike: "Old bike", condition: "Scratched", status: "requested", credit_vnd: null, note: null, order_id: null, requested_at: "2030-01-01T03:00:00Z", revision: 1, photo_ids: [], usable: false, customer_email: "a@example.test" };
+    const unit = { unit_id: "u1", name: "Escape", sku: "E-1", size: "M", ordinal: 1, serial: "S-1", can_record_serial: false, delivered_at: "2030-01-01T03:00:00Z", terms: [], can_request: false, next_steps: ["accepted", "refused"], requests: [{ id: "w1", status: "requested", description: "Brake noise", requested_at: "2030-01-02T03:00:00Z", note: null }] };
+    let refuse = true;
+    await desk(page, locale, { "/api/admin/trade-ins": Array.from({ length: 6 }, (_, index) => ({ ...bike, id: `t${index}` })), [`/api/admin/orders/${orderId}/warranty`]: [unit] });
+    await page.route(/\/(trade-ins\/t5\/quote|warranty-requests\/w1)$/, (route) => refuse
+      ? route.fulfill({ status: 409, json: { detail: { code: route.request().url().endsWith("quote") ? "trade_in_credit_required" : "reason_required" } } })
+      : route.fulfill({ json: { ...bike, status: "quoted", credit_vnd: 1, proposed_vnd: null } }));
+    const done = page.getByRole("main").getByRole("status").filter({ hasText: vi ? "Đã lưu." : "Saved." });
+    await page.goto("/admin/trade-ins");
+    const last = page.getByRole("article").nth(5);
+    const quote = last.getByRole("button", { name: vi ? "Gửi báo giá" : "Send quote" });
+    await quote.click();
+    await expect(last.getByRole("alert")).toHaveText(vi ? "Hãy nhập số tiền thu cũ." : "Enter the credit amount.");
+    await expect(last.getByRole("alert")).toBeInViewport();
+    refuse = false;
+    await quote.click();
+    await expect(done).toBeFocused();
+    refuse = true;
+    await page.goto(`/admin/orders/${orderId}`);
+    const answer = page.locator("form").filter({ has: page.getByRole("button", { name: vi ? "Từ chối" : "Refuse" }) });
+    await answer.getByRole("button", { name: vi ? "Từ chối" : "Refuse" }).click();
+    await expect(answer.getByRole("alert")).toHaveText(vi ? "Hãy ghi lý do để khách biết." : "Write the reason for the customer.");
+    refuse = false;
+    await answer.getByRole("button", { name: vi ? "Từ chối" : "Refuse" }).click();
+    await expect(done).toBeFocused();
+  });
 }
