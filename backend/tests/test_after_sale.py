@@ -9,6 +9,7 @@ from datetime import date, datetime, timedelta
 from itertools import count
 from pathlib import Path
 from threading import Barrier
+from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
@@ -1469,6 +1470,52 @@ def test_a_credit_whose_old_bike_the_store_has_cannot_be_declined(shop: Shop) ->
         {"code": "trade_in_received"},
     )
     assert mine() == before
+
+
+def test_a_credit_whose_old_bike_the_store_has_is_never_quoted_lower(
+    shop: Shop,
+) -> None:
+    buyer, admin, sku, stores = shop
+    credit, _, second = bought_again(shop)
+    cancel(buyer, second)
+    # Without the old bike a quote still moves both ways.
+    at_home = quoted_credit(sku, stores[0], 2_000_000)
+
+    def decide(
+        client: TestClient, row: UUID, action: str, credit_vnd: int | None = None
+    ) -> tuple[int, dict[str, Any]]:
+        answer = client.post(
+            f"/api/admin/trade-ins/{row}/{action}",
+            headers=headers,
+            json={"revision": revision_of(row), "credit_vnd": credit_vnd},
+        )
+        return answer.status_code, answer.json()
+
+    def credit_vnd() -> int | None:
+        with Session(database_engine()) as db:
+            return db.get_one(TradeIn, credit).credit_vnd
+
+    with TestClient(app, base_url=origin, client=(f"low-{sku}", 5000)) as desk:
+        staff_login(desk, stores[0])
+        for client in (desk, admin):
+            for lower in (1, 1_999_999):
+                status, body = decide(client, credit, "quote", lower)
+                assert (status, body.get("detail")) == (
+                    409,
+                    {"code": "trade_in_received_lower"},
+                )
+        assert credit_vnd() == 2_000_000
+        assert decide(admin, at_home, "quote", 1)[0] == 200
+        assert decide(desk, credit, "quote", 2_000_000)[0] == 200
+        assert decide(desk, credit, "quote", 3_000_000)[0] == 200
+        assert credit_vnd() == 3_000_000
+        # From the limit on, the higher amount still waits for an administrator.
+        assert decide(desk, credit, "quote", 30_000_000)[0] == 200
+        assert credit_vnd() == 3_000_000
+        assert decide(admin, credit, "approve")[0] == 200
+        assert credit_vnd() == 30_000_000
+        # Neither may a lower amount be sent up for approval.
+        assert decide(desk, credit, "quote", 20_000_000)[0] == 409
 
 
 def test_an_order_that_ended_before_pickup_did_not_bring_the_old_bike(
