@@ -1088,31 +1088,38 @@ def dispatch(
         require_accepted(order)
         if shipment.shipped_at is not None and shipment.tracking == data.tracking:
             return ShipmentView.model_validate(shipment)
-        payment = cash_view(db.get(Payment, order.id))
-        if payment is not None and database_time(db) >= order.deadline:
-            raise conflict("cash_deadline_passed")
-        if shipment.status != "preparing":
-            raise conflict("shipment_not_dispatchable", revision=order.revision)
-        unit_ids = set(
-            db.scalars(select(OrderUnit.id).where(OrderUnit.shipment_id == shipment.id))
-        )
-        require_fit_cleared(db, unit_ids)
-        if has_dependent_work(db, unit_ids):
-            raise conflict("goods_needed_by_booking")
-        now = database_time(db)
-        shipment.status = "shipped"
-        shipment.tracking = data.tracking
-        shipment.shipped_at = now
-        record(db, order, f"dispatch:{shipment.id}", actor.id, now)
-        audit_change(db, actor.id, "shipment.dispatch", subject_id=shipment.id)
-        queue(
-            db,
-            order,
-            "notify_shipped",
-            f":{shipment.id}",
-            shipment_id=str(shipment.id),
-        )
+        send_parcel(db, actor, order, shipment, data.tracking)
         return ShipmentView.model_validate(shipment)
+
+
+def send_parcel(
+    db: Database, actor: User, order: Order, shipment: Shipment, tracking: str | None
+) -> None:
+    """The parcel leaves the store; a simulated ride has no tracking number."""
+    payment = cash_view(db.get(Payment, order.id))
+    if payment is not None and database_time(db) >= order.deadline:
+        raise conflict("cash_deadline_passed")
+    if shipment.status != "preparing":
+        raise conflict("shipment_not_dispatchable", revision=order.revision)
+    unit_ids = set(
+        db.scalars(select(OrderUnit.id).where(OrderUnit.shipment_id == shipment.id))
+    )
+    require_fit_cleared(db, unit_ids)
+    if has_dependent_work(db, unit_ids):
+        raise conflict("goods_needed_by_booking")
+    now = database_time(db)
+    shipment.status = "shipped"
+    shipment.tracking = tracking
+    shipment.shipped_at = now
+    record(db, order, f"dispatch:{shipment.id}", actor.id, now)
+    audit_change(db, actor.id, "shipment.dispatch", subject_id=shipment.id)
+    queue(
+        db,
+        order,
+        "notify_shipped",
+        f":{shipment.id}",
+        shipment_id=str(shipment.id),
+    )
 
 
 @router.post(

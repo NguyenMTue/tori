@@ -1,7 +1,7 @@
 """The simulated ride of a parcel. No carrier is connected and nothing is delivered.
 
 Dispatch, delivery, cash and stock keep their own rules in fulfilment and cash: a trip
-starts through the ordinary dispatch, and arriving at the door confirms nothing.
+starts by the rules of the ordinary dispatch, and arriving at the door confirms nothing.
 """
 
 import json
@@ -22,11 +22,11 @@ from tori.cash import CashAbsence, cash_delivery
 from tori.checkout import conflict
 from tori.db import Database
 from tori.fulfilment import (
-    DispatchRequest,
-    dispatch,
     locked_shipment,
     mutation,
     owner_order,
+    require_accepted,
+    send_parcel,
     staff_order,
     staff_user,
 )
@@ -193,7 +193,7 @@ class DeliveryView(BaseModel):
     delivered_at: datetime | None
     # The ward whose centre stands for the address. The address itself stays here.
     place: str | None
-    trip: TripView | None
+    trip: TripView
 
 
 class DeliveriesView(BaseModel):
@@ -270,44 +270,37 @@ def last_trip(db: Database, shipment_id: UUID) -> DeliveryTrip | None:
 
 
 def delivery_view(
-    db: Database, order: Order, shipment: Shipment, now: datetime
+    db: Database, shipment: Shipment, trip: DeliveryTrip, now: datetime
 ) -> DeliveryView:
     store = db.get_one(Store, shipment.store_id).code
-    trip = last_trip(db, shipment.id)
     return DeliveryView(
         shipment_id=shipment.id,
         store_id=shipment.store_id,
         status=shipment.status,
         promised_on=shipment.promised_on,
         delivered_at=shipment.delivered_at,
-        place=trip.place if trip else ward(order, store),
-        trip=trip_view(trip, shipment, store, now) if trip else None,
+        place=trip.place,
+        trip=trip_view(trip, shipment, store, now),
     )
 
 
-def deliveries(
-    db: Database, order: Order, store_id: int | None, *, startable: bool = False
-) -> DeliveriesView:
+def deliveries(db: Database, order: Order, store_id: int | None) -> DeliveriesView:
+    """The parcels with a simulated ride. One on its way back shows only a missed visit."""
     now = database_time(db)
     shipments = select(Shipment).where(Shipment.order_id == order.id)
     if store_id is not None:
         shipments = shipments.where(Shipment.store_id == store_id)
-    rows = [
-        delivery_view(db, order, shipment, now)
-        for shipment in db.scalars(shipments.order_by(Shipment.id))
-    ]
     return DeliveriesView(
         server_time=now,
-        # A parcel sent without a simulated ride has nothing to follow; staff can start one.
         deliveries=[
-            row
-            for row in rows
+            delivery_view(db, shipment, trip, now)
+            for shipment in db.scalars(shipments.order_by(Shipment.id))
             if order.state == "kept"
+            and (trip := last_trip(db, shipment.id)) is not None
             and (
-                row.trip
-                or row.status == "preparing"
-                or startable
-                and row.status == "shipped"
+                shipment.status in ("shipped", "delivered")
+                or shipment.status == "returning"
+                and trip.failed_at is not None
             )
         ],
     )
@@ -358,7 +351,7 @@ def staff_trips(
     response.headers["Cache-Control"] = "no-store"
     with db.begin():
         actor = staff_user(request, db)
-        return deliveries(db, staff_order(db, order_id), actor.store_id, startable=True)
+        return deliveries(db, staff_order(db, order_id), actor.store_id)
 
 
 @router.get("/admin/orders/{order_id}/trips/{trip_id}/road")
@@ -451,7 +444,7 @@ def steer(
 ) -> DeliveryView:
     response.headers["Cache-Control"] = "no-store"
     if isinstance(data, TripStart):
-        return start(order_id, shipment_id, data.pace, request, response, db)
+        return start(order_id, shipment_id, data.pace, request, db)
     if isinstance(data, TripFailure):
         return fail(order_id, shipment_id, data, request, response, db)
     with db.begin():
@@ -472,8 +465,7 @@ def steer(
         trip.revision += 1
         speed = data.speed if isinstance(data, TripSpeed) else None
         audit_trip(db, actor.id, shipment, steered[data.action], speed)
-        db.flush()
-        return delivery_view(db, order, shipment, now)
+        return delivery_view(db, shipment, trip, now)
 
 
 def fail(
@@ -531,8 +523,7 @@ def fail(
                 subject_id=shipment.id,
                 store_id=shipment.store_id,
             )
-            db.flush()
-        return delivery_view(db, order, shipment, now)
+        return delivery_view(db, shipment, trip, now)
 
 
 def start(
@@ -540,52 +531,41 @@ def start(
     shipment_id: UUID,
     pace: Pace,
     request: Request,
-    response: Response,
     db: Database,
 ) -> DeliveryView:
     with db.begin():
         actor = staff_user(request, db)
-        staff_order(db, order_id)
-        waiting = locked_shipment(db, order_id, shipment_id, actor).status != "shipped"
-    if waiting:
-        # The parcel leaves by the ordinary rules. If the next step is cut off, the
-        # shipment is sent without a ride, and pressing start again gives it one.
-        tracking = f"TORI-{shipment_id.hex[:8].upper()}"
-        dispatch(
-            order_id,
-            shipment_id,
-            DispatchRequest(tracking=tracking),
-            request,
-            response,
-            db,
-        )
-    with db.begin():
-        actor = staff_user(request, db)
         order = staff_order(db, order_id)
         shipment = locked_shipment(db, order_id, shipment_id, actor)
-        if order.state != "kept" or shipment.status != "shipped":
+        require_accepted(order)
+        trip = last_trip(db, shipment.id)
+        if trip is None:
+            # A number means that somebody really carries it.
+            if shipment.tracking is not None:
+                raise conflict("parcel_has_tracking", revision=order.revision)
+            # Sent by the ordinary rules, together with its ride or not at all.
+            send_parcel(db, actor, order, shipment, None)
+        elif shipment.status != "shipped":
             raise conflict("shipment_not_dispatchable", revision=order.revision)
         now = database_time(db)
-        trip = last_trip(db, shipment.id)
         if trip is not None and trip.failed_at is None:
             if trip.pace != pace:
                 raise conflict("trip_running", revision=trip.revision)
-            return delivery_view(db, order, shipment, now)
+            return delivery_view(db, shipment, trip, now)
         store = db.get_one(Store, shipment.store_id).code
         place = ward(order, store)
         line = destination(store, place)
-        db.add(
-            DeliveryTrip(
-                shipment_id=shipment.id,
-                attempt=trip.attempt + 1 if trip else 1,
-                place=place,
-                pace=pace,
-                duration_seconds=trip_seconds(pace, length(line) if line else None),
-                started_at=now,
-                base_seconds=0,
-                moved_at=now,
-            )
+        trip = DeliveryTrip(
+            shipment_id=shipment.id,
+            attempt=trip.attempt + 1 if trip else 1,
+            place=place,
+            pace=pace,
+            duration_seconds=trip_seconds(pace, length(line) if line else None),
+            started_at=now,
+            base_seconds=0,
+            moved_at=now,
         )
-        audit_trip(db, actor.id, shipment, "trip.start")
+        db.add(trip)
         db.flush()
-        return delivery_view(db, order, shipment, now)
+        audit_trip(db, actor.id, shipment, "trip.start")
+        return delivery_view(db, shipment, trip, now)

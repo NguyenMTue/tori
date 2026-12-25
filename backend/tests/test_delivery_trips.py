@@ -16,8 +16,16 @@ from test_cash import (
     sign_in,
     together,
 )
-from test_checkout import headers, origin, pay_request, set_price, staff_login
+from test_checkout import (
+    headers,
+    order_mails,
+    origin,
+    pay_request,
+    set_price,
+    staff_login,
+)
 
+from tori.account_mail import MailMessage
 from tori.admin_audit import audit_change
 from tori.auth import token_hash
 from tori.cash import cash_delivery
@@ -77,6 +85,17 @@ def hanoi_order(
     return order_id, path, store, next(other for other in stores if other != store)
 
 
+def simulated_mails(order_id: UUID) -> list[MailMessage]:
+    """The mails about the parcel; each says what it is and promises nothing more."""
+    mails = [mail for mail in order_mails(order_id) if mail.purpose != "confirm_order"]
+    for mail in mails:
+        words = f"{mail.subject} {mail.body}"
+        assert "Giao hàng mô phỏng" in words
+        for claim in ("TORI-", "mã vận đơn", "hãng vận chuyển"):
+            assert claim not in words
+    return mails
+
+
 def rewind(seconds: float) -> None:
     """Let this much time pass for every trip on the road."""
     with Session(database_engine()) as db, db.begin():
@@ -98,16 +117,19 @@ def test_the_customer_follows_a_trip_that_never_delivers_by_itself(
     seen = f"/api/orders/{order_id}/trips"
     with client("staff") as staff:
         staff_login(staff, store)
-        waiting = buyer.get(seen).json()["deliveries"]
-        assert [row["trip"] for row in waiting] == [None]
-        assert waiting[0]["status"] == "preparing"
+        # Nothing to follow before staff start a ride; the order itself says "preparing".
+        assert buyer.get(seen).json()["deliveries"] == []
 
         begun = staff.post(
             f"{path}/trip", headers=headers, json={"action": "start", "pace": "demo"}
         )
         assert begun.status_code == 200, begun.text
-        # The parcel left through the ordinary dispatch.
+        # The parcel left by the ordinary rules, with no number and no carrier.
         assert len(history(order_id, "dispatch:")) == 1
+        [parcel] = buyer.get(f"/api/orders/{order_id}").json()["shipments"]
+        assert parcel["status"] == "shipped" and parcel["tracking"] is None
+        [sent] = simulated_mails(order_id)
+        assert sent.purpose == "notify_shipped"
         rewind(60)
         answer = buyer.get(seen)
         assert answer.headers["Cache-Control"] == "no-store"
@@ -134,6 +156,8 @@ def test_the_customer_follows_a_trip_that_never_delivers_by_itself(
         done = buyer.get(seen).json()["deliveries"][0]
         assert done["status"] == "delivered" and done["trip"]["state"] == "delivered"
         assert done["delivered_at"] is not None
+        [over] = simulated_mails(order_id)
+        assert over.purpose == "notify_delivered"
         late = staff.post(
             f"{path}/trip", headers=headers, json={"action": "start", "pace": "demo"}
         )
@@ -246,15 +270,6 @@ def test_staff_pause_speed_up_and_skip_a_trip(
         staff_login(staff, store)
         staff_login(there, elsewhere)
         steer(staff, path, 409, action="pause", revision=1)
-        # Sent with the ordinary form: nothing for the buyer to follow until staff start a ride.
-        sent = {"tracking": "BY-HAND"}
-        assert (
-            staff.post(f"{path}/dispatch", headers=headers, json=sent).status_code
-            == 200
-        )
-        assert buyer.get(f"/api/orders/{order_id}/trips").json()["deliveries"] == []
-        desk = staff.get(f"/api/admin/orders/{order_id}/trips").json()["deliveries"]
-        assert desk[0]["status"] == "shipped" and desk[0]["trip"] is None
         steer(staff, path, action="start", pace="demo")
         rewind(30)
         stopped = steer(staff, path, action="pause", revision=1)
@@ -314,6 +329,28 @@ def test_staff_pause_speed_up_and_skip_a_trip(
         ("trip.next", None),
         ("trip.next", None),
     ]
+
+
+@pytest.mark.parametrize("checkout_data", ["accessory"], indirect=True)
+def test_a_parcel_with_a_tracking_number_is_not_simulated(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    buyer, sku, stores = checkout_data
+    order_id, path, store, _ = hanoi_order(buyer, sku, stores)
+    with client("staff") as staff:
+        staff_login(staff, store)
+        sent = {"tracking": "BY-HAND"}
+        assert (
+            staff.post(f"{path}/dispatch", headers=headers, json=sent).status_code
+            == 200
+        )
+        refused = steer(staff, path, 409, action="start", pace="demo")
+        assert refused["code"] == "parcel_has_tracking"
+        assert buyer.get(f"/api/orders/{order_id}/trips").json()["deliveries"] == []
+        desk = staff.get(f"/api/admin/orders/{order_id}/trips")
+        assert desk.json()["deliveries"] == []
+    [parcel] = buyer.get(f"/api/orders/{order_id}").json()["shipments"]
+    assert parcel["tracking"] == "BY-HAND"
 
 
 @pytest.mark.parametrize("checkout_data", ["accessory"], indirect=True)

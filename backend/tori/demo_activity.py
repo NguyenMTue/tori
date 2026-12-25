@@ -27,6 +27,7 @@ from tori.account_mail import demo_activity_domain
 from tori.auth import passwords
 from tori.models import (
     Assessment,
+    DeliveryTrip,
     DeskStockMovement,
     Inventory,
     Order,
@@ -461,7 +462,7 @@ class Activity:
             )
             return
         if preparing:
-            self.post(staff, f"{path}/dispatch", key, {"tracking": f"DEMO-{key}"})
+            self.post(staff, f"{path}/trip", key, {"action": "start", "pace": "demo"})
         if plan.outcome == "deliver":
             self.post(
                 staff,
@@ -512,6 +513,13 @@ class Activity:
             for model, names in mine.items():
                 rows = db.scalars(select(model).where(model.order_id == order_id))
                 move_back(rows, delta, *names)
+            trips = select(DeliveryTrip).join(Shipment)
+            move_back(
+                db.scalars(trips.where(Shipment.order_id == order_id)),
+                delta,
+                "started_at",
+                "moved_at",
+            )
             attempts = select(RefundAttempt).join(
                 Refund, Refund.id == RefundAttempt.refund_id
             )

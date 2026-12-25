@@ -462,8 +462,8 @@ def test_a_simulated_delivery_is_exported_and_then_loses_its_words(
     exported = person.client.post("/api/me/export").json()
     [row] = [row for row in exported["orders"] if row["id"] == str(order)]
     [sent] = row["shipments"]
-    assert [trip["attempt"] for trip in sent["trips"]] == [1, 2]
-    missed, delivered = sent["trips"]
+    assert [trip["attempt"] for trip in sent["simulated_trips"]] == [1, 2]
+    missed, delivered = sent["simulated_trips"]
     assert missed["state"] == "failed" and missed["failed_at"] is not None
     assert missed["failed_reason"] == f"Nobody home, call {person.mark}"
     assert [step["step"] for step in missed["steps"]] == [

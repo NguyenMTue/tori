@@ -185,7 +185,7 @@ def order_records(db: Database, user: User) -> list[Record]:
         )
     for rows in shipments.values():
         for row in rows:
-            row["trips"] = trips[row.pop("id")]
+            row["simulated_trips"] = trips[row.pop("id")]
     pickups = by_order(
         db,
         select(
