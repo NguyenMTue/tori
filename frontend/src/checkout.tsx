@@ -605,7 +605,7 @@ function CheckoutForm({ locale, cardReady, checkoutId }: { locale: Locale; cardR
         </fieldset>
         {loadFailed && <p role="alert">{text.error}</p>}
       </form>}
-      {step === 2 && quote && <form className="checkout-fields" onSubmit={(event) => void pay(event)}>
+      {step === 2 && quote && <form className="checkout-fields checkout-review" onSubmit={(event) => void pay(event)}>
         <p>{contact.name} · {contact.email} · {contact.phone}</p>
         {cart.lines.length > 0 && <p>{method === "pickup" ? `${text.pickup} · ${storeName(Number(store))}${slot ? ` · ${timestamp(slots.find((item) => item.id === Number(slot))!.starts_at, locale)}` : ""}` : `${text.delivery} · ${fullAddress}`}</p>}
         {quote.transfer_days && <p>{text.transfer(...quote.transfer_days)}</p>}
