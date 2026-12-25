@@ -41,4 +41,10 @@ test("an empty list offers all products, the common questions and the assistant 
   expect(asked).toBe(0);
   await page.keyboard.press("Escape");
   await expect(ask).toBeFocused();
+  // A question of the visitor's own that is not sent yet stays.
+  await ask.press("Enter");
+  await question.fill("Xe nào hợp với người cao 1m60?");
+  await page.keyboard.press("Escape");
+  await ask.press("Enter");
+  await expect(question).toHaveValue("Xe nào hợp với người cao 1m60?");
 });
