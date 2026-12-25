@@ -7,10 +7,11 @@ import pytest
 import test_checkout
 import test_rewards
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 from test_abuse_limits import visitor
 from test_checkout import staff_login
-from test_returns import Shop, bought
+from test_returns import Shop, ask_with_photos, bought
 
 from tori.db import database_engine
 from tori.models import (
@@ -19,6 +20,7 @@ from tori.models import (
     HardwareFitEvidence,
     Order,
     OrderUnit,
+    ReturnClaim,
     Service,
     WorkshopDay,
 )
@@ -112,3 +114,41 @@ def test_completed_visits_of_a_unit_are_for_the_store_that_handed_it_over(
         for term in ("", str(done)[:8], name.upper(), service.upper()):
             assert found(term) == [str(done)], term
         assert found("someone else") == []
+
+
+def test_open_returns_are_listed_for_the_store_that_takes_them(shop: Shop) -> None:
+    buyer, admin, sku, stores = shop
+    order_id = bought(shop)
+    asked = ask_with_photos(buyer, order_id, [], issue="change_of_mind")
+    assert asked.status_code == 201, asked.text
+    with Session(database_engine()) as db:
+        claim = db.scalars(
+            select(ReturnClaim).where(ReturnClaim.order_id == order_id)
+        ).one()
+        name = db.get_one(Order, order_id).snapshot["contact"]["name"]
+
+    def listed(client: TestClient) -> list[dict[str, object]]:
+        # Other tests leave claims behind, so walk every page.
+        seen: list[dict[str, object]] = []
+        url = "/api/admin/returns"
+        while page := client.get(f"{url}?offset={len(seen)}").json():
+            assert isinstance(page, list), page
+            seen += page
+        return [row for row in seen if row["id"] == str(claim.id)]
+
+    with visitor(uuid4().hex) as clerk, visitor(uuid4().hex) as stranger:
+        staff_login(clerk, stores[0])
+        staff_login(stranger, stores[1])
+        (row,) = listed(clerk)
+        assert (row["order_id"], row["customer_name"], row["sku"], row["status"]) == (
+            str(order_id),
+            name,
+            sku,
+            "requested",
+        )
+        assert listed(stranger) == []
+        assert listed(admin) == [row]
+        assert buyer.get("/api/admin/returns").status_code in (401, 403)
+        with Session(database_engine()) as db, db.begin():
+            db.get_one(ReturnClaim, claim.id).status = "withdrawn"
+        assert listed(clerk) == []

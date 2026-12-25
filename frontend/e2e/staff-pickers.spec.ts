@@ -79,4 +79,19 @@ for (const locale of ["vi", "en"]) {
     await page.getByRole("button", { name: vi ? "Ghi nhận bàn giao" : "Record handover" }).click();
     await expect.poll(() => [sent.booking_id, sent.unit_id]).toEqual([visit.id, bike.id]);
   });
+
+  test(`open returns are listed and lead to the order and back in ${locale}`, async ({ page }, info) => {
+    const row = { id: "0a1b2c3d-6da9-4daf-8a83-56dace17bf45", order_id: orderId, customer_name: "Nguyễn Ánh", name: "Tori Helmet", sku: "HELMET-M", status: "requested", exchange: true, requested_at: "2030-01-03T03:00:00Z" };
+    await page.emulateMedia({ colorScheme: vi ? "light" : "dark" });
+    await desk(page, locale, { "/api/admin/returns": [row, { ...row, id: "1", exchange: false, customer_name: null, status: "approved" }] });
+    await page.goto("/admin/returns");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(vi ? "Trả và đổi hàng" : "Returns and exchanges");
+    const first = page.getByRole("article").filter({ hasText: "Nguyễn Ánh" });
+    await expect(first).toContainText(vi ? "Đổi hàng · Đã yêu cầu" : "Exchange · requested");
+    await look(page, info, "returns");
+    await first.getByRole("link", { name: new RegExp(orderId) }).press("Enter");
+    await expect(page).toHaveURL(new RegExp(`/admin/orders/${orderId}`));
+    await page.getByRole("main").locator('a[href="/admin/returns"]').first().click();
+    await expect(first).toBeVisible();
+  });
 }
