@@ -53,10 +53,45 @@ def test_customer_payment_status_keeps_paid_until_refund_is_confirmed() -> None:
 
 
 def test_customer_payment_status_reports_confirmed_full_refund() -> None:
-    refund = SimpleNamespace(status="succeeded", amount_minor=100)
+    refund = SimpleNamespace(
+        status="succeeded", amount_minor=100, operation="refund:original"
+    )
     assert (
         customer_payment_status(
             "kept", payment(state="captured"), cast(list[Refund], [refund])
         )
         == "refunded"
+    )
+
+
+def test_customer_payment_status_ignores_reversal_refund_for_captured_payment() -> None:
+    refund = SimpleNamespace(
+        status="succeeded", amount_minor=100, operation="reversal:duplicate-capture"
+    )
+    assert (
+        customer_payment_status(
+            "kept", payment(state="captured"), cast(list[Refund], [refund])
+        )
+        == "paid"
+    )
+
+
+def test_customer_payment_status_reports_reversal_refund_when_reversal_is_due() -> None:
+    refund = SimpleNamespace(
+        status="succeeded", amount_minor=100, operation="reversal:duplicate-capture"
+    )
+    assert (
+        customer_payment_status(
+            "checking", payment(state="reversal_due"), cast(list[Refund], [refund])
+        )
+        == "refunded"
+    )
+
+
+@pytest.mark.parametrize("payment_state", ["closed", "void"])
+def test_customer_payment_status_keeps_closed_or_void_payment_unpaid(
+    payment_state: str,
+) -> None:
+    assert (
+        customer_payment_status("closed", payment(state=payment_state), []) == "unpaid"
     )

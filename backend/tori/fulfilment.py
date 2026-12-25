@@ -139,11 +139,18 @@ def customer_payment_status(
         return "checking"
     if payment.method == "no_charge" or payment.state == "no_charge":
         return "no_charge"
-    if (
-        any(refund.status == "succeeded" for refund in refunds)
-        and sum(
-            refund.amount_minor for refund in refunds if refund.status == "succeeded"
+    succeeded_refunds = [
+        refund
+        for refund in refunds
+        if refund.status == "succeeded"
+        and (
+            not refund.operation.startswith("reversal:")
+            or payment.state == "reversal_due"
         )
+    ]
+    if (
+        succeeded_refunds
+        and sum(refund.amount_minor for refund in succeeded_refunds)
         >= payment.expected_minor
     ):
         return "refunded"
