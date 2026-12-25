@@ -64,6 +64,7 @@ export function ProductList<Card extends ProductCard>({ title, groupBy, groups, 
   const chosen = sizes.find(({ values }) => values.includes(size));
   const wanted = size ? chosen?.values ?? [size] : [undefined];
   const key = JSON.stringify([title, group, wanted, min, max, inStock, store]);
+  const filtered = !!(group || size || min || max || inStock || store);
 
   useEffect(() => {
     if (swapped) return;
@@ -76,19 +77,24 @@ export function ProductList<Card extends ProductCard>({ title, groupBy, groups, 
       ...(inStock ? { in_stock: "true" } : {}),
       ...(store ? { store } : {}),
     }, controller.signal))).then((lists) => {
-      if (!controller.signal.aborted) setResult({ key, items: [...new Map(lists.flat().map((card) => [card.slug, card])).values()] });
+      if (controller.signal.aborted) return;
+      const items = [...new Map(lists.flat().map((card) => [card.slug, card])).values()];
+      setResult({ key, items });
+      if (!filtered) setEverything({ locale, items });
     }, () => {
       if (!controller.signal.aborted) setResult({ key, items: null });
     });
     return () => controller.abort();
-  }, [key, load, group, min, max, inStock, store, swapped]);
+  }, [key, load, group, min, max, inStock, store, swapped, filtered, locale]);
 
-  // After the list itself, which takes the answer that theme.js asked for.
+  // Without a filter the list itself is everything.
+  const missing = filtered && !all;
   useEffect(() => {
+    if (!missing) return;
     const controller = new AbortController();
     void load(undefined, {}, controller.signal).then((items) => { if (!controller.signal.aborted) setEverything({ locale, items }); }, () => {});
     return () => controller.abort();
-  }, [load, locale]);
+  }, [load, locale, missing]);
 
   function set(changes: Record<string, string>) {
     // The router's own parameters are those of the last render: two quick choices would lose the first.
