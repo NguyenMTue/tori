@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { painted } from "./painted";
 test.use({ launchOptions: { args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] } });
 
 for (const colorScheme of ["light", "dark"] as const) {
@@ -316,6 +317,7 @@ test("keeps the light opening headline at 3:1 in rendered frames", async ({ page
   const screenshot = async () => (await page.screenshot({ clip })).toString("base64");
   const frames = [0, 250, 500, 750, 1000, 1250, 1287, 1288, 1300, 1350, 1400, 1500, 1600,
     1700, 1800, 1900, 2000, 2100, 2200, 2299, 2300];
+  await painted(page);
 
   for (const time of frames) {
     await page.evaluate((time) => {

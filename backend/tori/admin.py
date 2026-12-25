@@ -18,6 +18,7 @@ from tori.models import (
     Inventory,
     ProductCategory,
     ProductTranslation,
+    ReturnClaim,
     Store,
     User,
     Variant,
@@ -137,6 +138,8 @@ class AuditEntry(BaseModel):
     subject_id: str | None
     store_id: int | None
     details: dict[str, int | None] | None
+    # The order of a return, whose subject is only the return itself.
+    order_id: UUID | None = None
 
 
 class AuditPage(BaseModel):
@@ -185,10 +188,27 @@ def audit_log(
             )
         )
     }
+    orders = {
+        str(claim_id): order_id
+        for claim_id, order_id in db.execute(
+            select(ReturnClaim.id, ReturnClaim.order_id).where(
+                ReturnClaim.id.in_(
+                    [
+                        UUID(row.subject_id)
+                        for row in rows
+                        if row.subject_id and row.action.startswith("return.")
+                    ]
+                )
+            )
+        )
+    }
     return AuditPage(
         entries=[
             AuditEntry.model_validate(row).model_copy(
-                update={"actor_email": emails.get(row.actor_id)}
+                update={
+                    "actor_email": emails.get(row.actor_id),
+                    "order_id": orders.get(row.subject_id or ""),
+                }
             )
             for row in rows[:limit]
         ],

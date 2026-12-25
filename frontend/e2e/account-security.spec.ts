@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { painted } from "./painted";
 
 const devices = [
   { id: "7c4f3f0e-0d43-4f0c-9d0c-0e9f7a3c1111", browser: "Edge", system: "Windows", created_at: "2026-12-22T02:00:00Z", last_used_at: "2026-12-23T03:10:00Z", current: true },
@@ -238,6 +239,7 @@ test("the desk sees why a deletion must wait and confirms the rest", async ({ pa
       await expect(shell).toHaveAttribute("data-admin-theme", theme);
       await noOverflow(page);
       const file = `deletions-${info.project.name}-${locale}-${theme}.png`;
+      await painted(page);
       await page.screenshot({ path: directory ? join(directory, file) : info.outputPath(file), fullPage: true });
     }
   }
@@ -312,6 +314,7 @@ test("the security page fits in both languages and themes", async ({ page }, inf
       await expect(page.getByRole("button", { name: /^(Yêu cầu xóa tài khoản|Request deletion)$/ })).toBeVisible();
       await noOverflow(page);
       const file = `security-${info.project.name}-${locale}-${theme}.png`;
+      await painted(page);
       await page.screenshot({ path: directory ? join(directory, file) : info.outputPath(file), fullPage: true });
     }
   }

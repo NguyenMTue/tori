@@ -25,7 +25,13 @@ from tori.fulfilment import (
     require_store,
     staff_user,
 )
-from tori.handover import DeskBike, desk_bike, last_event_id
+from tori.handover import (
+    DeskBike,
+    available,
+    desk_bike,
+    handover_store,
+    last_event_id,
+)
 from tori.models import (
     Appointment,
     Booking,
@@ -88,6 +94,7 @@ class DeskOrderRow(DeskOrderSummary):
 class DeskUnit(BaseModel):
     last_event_id: int
     owned_bike: DeskBike | None
+    can_hand_over: bool
     id: UUID
     name: str
     sku: str
@@ -379,6 +386,8 @@ def order_detail(
                 DeskUnit(
                     last_event_id=last_event_id(db, unit.id),
                     owned_bike=desk_bike(db, order, unit, line, store_id),
+                    can_hand_over=(store_id is None or store_id == handover_store(unit))
+                    and available(db, order, unit),
                     id=unit.id,
                     name=line.name,
                     sku=line.sku,

@@ -1,6 +1,6 @@
 import hashlib
 from datetime import datetime
-from typing import Literal
+from typing import Literal, cast
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Request, Response
@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from tori.admin_audit import audit_change
+from tori.admin_audit import AuditAction, audit_change
 from tori.checkout import QuoteView, conflict
 from tori.db import Database
 from tori.fulfilment import (
@@ -716,7 +716,12 @@ def update_claim(
         result: dict[str, object] = {"status": next_status}
         if actor.role == "admin":
             result["refund_minor"] = amount
-        audit_change(db, actor.id, "return.update", subject_id=claim.id)
+        audit_change(
+            db,
+            actor.id,
+            cast(AuditAction, f"return.{next_status}"),
+            subject_id=claim.id,
+        )
         db.add(
             OrderAction(
                 order_id=order.id, key=scoped_key, digest=digest, response=result

@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { expectDrawn } from "./model-drawn";
+import { painted } from "./painted";
 
 test.beforeEach(async ({ page, baseURL }) => {
   await page.route("**/*", (route) =>
@@ -306,6 +307,7 @@ for (const theme of ["light", "dark"] as const) {
       })).toBe(true);
       if (screenshotDir) {
         await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
+        await painted(page);
         await page.screenshot({ path: `${screenshotDir}/${name}-${viewport?.width}-${theme}.png`, animations: "disabled" });
       }
     }

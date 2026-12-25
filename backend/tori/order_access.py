@@ -41,6 +41,7 @@ class OrderReference(BaseModel):
 
 class AccountOrder(OrderReference):
     state: str
+    cancelled: bool
     currency: str
     total_minor: int
     deadline: datetime
@@ -220,6 +221,8 @@ def claim(data: TokenBody, request: Request, db: Database) -> OrderReference:
 
 @router.get("/me/orders")
 def account_orders(request: Request, db: Database) -> list[AccountOrder]:
+    from tori.fulfilment import cancelled_orders
+
     user = customer(request, db)
     orders = db.scalars(
         select(Order)
@@ -228,11 +231,13 @@ def account_orders(request: Request, db: Database) -> list[AccountOrder]:
             or_(Order.principal == user.id, OrderClaim.user_id == user.id),
         )
         .order_by(Order.deadline.desc(), Order.id)
-    )
+    ).all()
+    cancelled = cancelled_orders(db, [order.id for order in orders])
     return [
         AccountOrder(
             order_id=order.id,
             state=order.state,
+            cancelled=order.id in cancelled,
             currency=order.currency,
             total_minor=order.total_minor,
             deadline=order.deadline,

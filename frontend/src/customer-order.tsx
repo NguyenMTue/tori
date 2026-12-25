@@ -36,7 +36,7 @@ interface Order {
   can_book: boolean;
   lines: { id: string; name: string; options: Record<string, string>; quantity: number; photos?: { url: string; alt_vi: string; alt_en: string }[] }[];
   units: { id: string; line_id: string; shipment_id: string | null; net_minor: number; disposition: string }[];
-  shipments: { id: string; status: string; promised_on: string; tracking: string | null; cash_delivery_attempts?: number }[];
+  shipments: { id: string; store_id: number; status: string; promised_on: string; tracking: string | null; cash_delivery_attempts?: number }[];
   transfers: { id: string; status: string }[];
   refunds: { amount_minor: number; status: string; includes_delivery_fee: boolean }[];
   workshop: { id: string; name: string; starts_at: string; state: string; net_minor: number }[];
@@ -77,7 +77,8 @@ function OrderView({ locale, orderId, result }: { locale: Locale; orderId: strin
   const [slot, setSlot] = useState("");
   const [booking, setBooking] = useState(false);
   const [bookFailed, setBookFailed] = useState(false);
-  const pickupStore = useStores()?.find((store) => store.id === order?.pickup_store_id);
+  const stores = useStores();
+  const pickupStore = stores?.find((store) => store.id === order?.pickup_store_id);
   const storeId = order?.can_book && !result ? order.pickup_store_id : null;
 
   useEffect(() => { heading.current?.focus(); }, []);
@@ -133,6 +134,11 @@ function OrderView({ locale, orderId, result }: { locale: Locale; orderId: strin
     if (status === "returning" || status === "returned") return locale === "vi" ? "Không giao được hàng nên chúng tôi sẽ không giao lại. Bạn không phải trả tiền." : "The parcel could not be delivered and we will not send it again. You have nothing to pay.";
     if (status === "shipped" && cash_delivery_attempts) return locale === "vi" ? "Lần giao đầu không gặp bạn. Chúng tôi sẽ giao thêm một lần nữa. Nếu vẫn không gặp, đơn hàng bị hủy và bạn không phải trả tiền." : "We missed you on the first visit. We will try once more. If we miss you again, the order is cancelled and you have nothing to pay.";
   };
+  // Goods returned or exchanged keep their parcel; a cancelled parcel lists what it held.
+  const goodsIn = (shipment: Order["shipments"][number]) => order?.lines.map((line) => {
+    const count = order.units.filter((unit) => unit.line_id === line.id && unit.shipment_id === shipment.id && (unit.disposition === "active" || shipment.status === "cancelled")).length;
+    return count && `${count} × ${[line.name, optionText(line.options, locale)].filter(Boolean).join(" · ")}`;
+  }).filter(Boolean).join(", ");
   const money = (amount: number) => formatPrice(amount, locale, order?.currency ?? "VND");
   const time = (value: string) => new Intl.DateTimeFormat(locale === "vi" ? "vi-VN" : "en-US", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Ho_Chi_Minh" }).format(new Date(value));
 
@@ -164,10 +170,10 @@ function OrderView({ locale, orderId, result }: { locale: Locale; orderId: strin
         {order.state === "kept" && <FirstService key={version} locale={locale} path={path} />}
         <OrderWarranty path={path} version={version} reload={() => setVersion((current) => current + 1)} locale={locale} />
         {order.state === "kept" && !order.shipments.length && order.units?.length > 0 && order.appointment?.state !== "collected" && order.units.every((unit) => unit.disposition === "restored" || unit.disposition === "awaiting_receipt") && <p>{locale === "vi" ? "Đã hủy hàng nhận tại cửa hàng" : "Pickup goods cancelled"}</p>}
-        {order.shipments.length > 0 && <><h2>{text.shipments}</h2><ul>{order.shipments.map((shipment) => <li key={shipment.id}>{status(shipment.status)} · {text.promise}: {day(shipment.promised_on, locale)}{shipment.tracking && <> · {text.tracking}: {shipment.tracking}</>}{deliveryNote(shipment) && <p>{deliveryNote(shipment)}</p>}</li>)}</ul></>}
+        {order.shipments.length > 0 && <><h2>{text.shipments}</h2><ul>{order.shipments.map((shipment, index) => <li key={shipment.id}>{order.shipments.length > 1 && `${locale === "vi" ? "Kiện hàng" : "Shipment"} ${index + 1} · `}{status(shipment.status)}{!["returning", "returned", "cancelled"].includes(shipment.status) && ` · ${text.promise}: ${day(shipment.promised_on, locale)}`}{shipment.tracking && <> · {text.tracking}: {shipment.tracking}</>}{order.shipments.length > 1 && goodsIn(shipment) && <p>{goodsIn(shipment)}</p>}{deliveryNote(shipment) && <p>{deliveryNote(shipment)}</p>}</li>)}</ul></>}
         {order.transfers.length > 0 && <><h2>{text.transfers}</h2><ul>{order.transfers.map((transfer) => <li key={transfer.id}>{status(transfer.status)}</li>)}</ul></>}
         {(order.appointment || order.can_book) && <><h2>{text.pickup}</h2>
-          {order.appointment && <p>{status(order.appointment.ready ? "ready" : order.appointment.state)}{order.appointment.starts_at && order.appointment.state !== "collected" && ` · ${time(order.appointment.starts_at)}`}</p>}
+          {order.appointment && <p>{status(order.appointment.ready ? "ready" : order.appointment.state)}{order.appointment.starts_at && !["collected", "released"].includes(order.appointment.state) && ` · ${time(order.appointment.starts_at)}`}</p>}
           {order.can_book && (slots?.length ? <form className="checkout-fields" onSubmit={(event) => { event.preventDefault(); void bookPickup(); }}>
             <label>{text.choose}<NativeSelect value={slot} onChange={(event) => setSlot(event.target.value)} disabled={booking} required>
               <NativeSelectOption value="">{text.choose}</NativeSelectOption>
@@ -179,7 +185,7 @@ function OrderView({ locale, orderId, result }: { locale: Locale; orderId: strin
         </>}
         {order.workshop.length > 0 && <><h2>{text.workshop}</h2><ul>{order.workshop.map((visit) => <li key={visit.id}>{visit.name} · {time(visit.starts_at)} · {status(visit.state)} · {money(visit.net_minor)}{order.workshop_management && visit.state === "booked" && <> · <Link to={`/workshop/bookings/${visit.id}`}>{locale === "vi" ? "Quản lý lịch hẹn" : "Manage visit"}</Link></>}</li>)}</ul></>}
         {order.refunds.length > 0 && <><h2>{text.refunds}</h2><ul>{order.refunds.map((refund, index) => <li key={index}>{money(refund.amount_minor)} · {refundStatus(refund.status, locale)}{refund.includes_delivery_fee && ` · ${locale === "vi" ? "Bao gồm phí giao hàng" : "Includes delivery fee"}`}</li>)}</ul></>}
-        {order.aftercare && <CustomerAftercare locale={locale} path={path} order={order} money={money} time={time} refreshVersion={version} reload={async () => {
+        {order.aftercare && <CustomerAftercare locale={locale} path={path} order={order} stores={stores} money={money} time={time} refreshVersion={version} reload={async () => {
           setOrder(await shopRequest<Order>(path));
         }} />}
       </>}

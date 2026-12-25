@@ -8,6 +8,7 @@ import test_checkout
 from fastapi.testclient import TestClient
 from sqlalchemy import inspect, select, update
 from sqlalchemy.orm import Session
+from test_cash import sign_in
 from test_checkout import (
     create_paid_split_delivery,
     headers,
@@ -58,6 +59,7 @@ def test_desk_shows_each_store_its_refunds_and_when_all_is_cancelled(
     checkout_data: tuple[TestClient, str, list[int]],
 ) -> None:
     buyer, sku, stores = checkout_data
+    sign_in(buyer)
     order_id = create_paid_split_delivery(buyer, sku, stores)
     path, desk = f"/api/orders/{order_id}", f"/api/admin/orders/{order_id}"
     refunds = [
@@ -79,11 +81,12 @@ def test_desk_shows_each_store_its_refunds_and_when_all_is_cancelled(
             return sorted(data["refunds"], key=lambda row: row["amount_minor"])
 
         def cancelled() -> set[bool]:
-            """What the customer's page, the desk pages and the desk lists say."""
+            """What the customer's page and list, the desk pages and lists say."""
             lists = [
                 client.get("/api/admin/orders", params={"q": str(order_id)}).json()[0]
                 for client in (admin, one, two)
             ]
+            lists.append(buyer.get("/api/me/orders").json()[0])
             pages = [client.get(desk).json() for client in (admin, one, two)]
             return {
                 row["cancelled"] for row in (buyer.get(path).json(), *lists, *pages)
@@ -91,6 +94,8 @@ def test_desk_shows_each_store_its_refunds_and_when_all_is_cancelled(
 
         assert shown(admin) == shown(one) == shown(two) == []
         assert cancelled() == {False}
+        units = admin.get(desk).json()["units"]
+        assert {row["can_hand_over"] for row in units} == {False}
         for done, store in enumerate(stores[:2]):
             order = buyer.get(path).json()
             shipments = {

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { painted } from "./painted";
 
 const slot = "2099-06-01T08:00:00+07:00";
 const stores = [{ id: 1, code: "hanoi", name_vi: "Tori Hà Nội", name_en: "Tori Hanoi" }, { id: 2, code: "hcmc", name_vi: "Tori TP. HCM", name_en: "Tori HCMC" }];
@@ -42,6 +43,7 @@ test("books a free test ride for a bike a store has on the floor", async ({ page
   await page.getByLabel("Date", { exact: true }).fill("2099-06-01");
   await page.getByLabel("Time (Vietnam)").selectOption(slot);
   await page.getByLabel(/^Phone number or email/).fill("0901234567");
+  await painted(page);
   await page.screenshot({ path: testInfo.outputPath("test-ride.png") });
   await page.getByRole("button", { name: "Confirm time" }).click();
   await expect(page).toHaveURL(/\/workshop\/bookings\/visit$/);
@@ -81,6 +83,7 @@ test("shows handlebar heights in Vietnamese on the visit and at the staff desk",
   await page.addInitScript(() => { localStorage.setItem("tori-locale", "vi"); });
   await page.goto("/workshop/bookings/visit");
   await expect(page.getByText("C Line · Tay lái Cao", { exact: true })).toBeVisible();
+  await expect(page.getByText(/^08:00\s?[–-]\s?08:30 1 thg 6, 2099 · Giờ Việt Nam$/)).toBeVisible();
   await page.goto("/admin/workshop/assessments");
   await page.getByRole("button", { name: /Đạp thử xe/ }).click();
   await expect(page.getByRole("heading", { name: /^Đạp thử xe/ })).toBeVisible();
@@ -114,7 +117,7 @@ test("books the free first-year service from the order page", async ({ page, bas
     if (path === "/bookings/visit") return { json: visit("first-year-service", { name: "First-Year Service", visit: { name: "Sirrus", size: "M" } }) };
   });
   await page.goto("/orders/order");
-  await expect(page.getByText(/Sirrus · Size M · Free until/)).toBeVisible();
+  await expect(page.getByText(/Sirrus · Size M · Free until Jan 1, 2100/)).toBeVisible();
   await expect(page.locator('dt:text-is("Trade-in credit") + dd')).toHaveText("₫2,000,000");
   await page.getByRole("button", { name: "Book free service" }).click();
   await page.getByRole("combobox", { name: "Store", exact: true }).selectOption("2");
@@ -214,6 +217,7 @@ test("store staff quote a trade-in credit", async ({ page, baseURL }, testInfo) 
   await expect(page.getByText("buyer@example.test")).toBeVisible();
   await expect(page.getByRole("img", { name: "Photo 1" })).toHaveAttribute("src", "/api/admin/trade-ins/t1/photos/photo");
   await page.getByLabel("Credit (VND)").fill("2000000");
+  await painted(page);
   await page.screenshot({ path: testInfo.outputPath("trade-in-desk.png") });
   await page.getByRole("button", { name: "Send quote" }).click();
   await expect(page.getByText("Saved.")).toBeVisible();

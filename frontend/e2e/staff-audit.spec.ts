@@ -1,18 +1,25 @@
 import { expect, test } from "@playwright/test";
 import { join } from "node:path";
+import { painted } from "./painted";
 
 for (const [locale, known] of [["vi", "Sửa sản phẩm"], ["en", "Edit product"]] as const) test(`change log shows the raw name of an unknown action (${locale})`, async ({ page }) => {
+  await page.route("**/api/stores", (route) => route.fulfill({ json: [{ id: 2, code: "HN", name_vi: "Hà Nội", name_en: "Hanoi" }] }));
   await page.addInitScript((value) => { localStorage.setItem("tori-locale", value); }, locale);
   await page.route("**/api/me", (route) => route.fulfill({ json: { email: "admin@example.test", role: "admin" } }));
   const entry = { actor_id: "fc9aa5b0-6da9-4daf-8a83-56dace17bf45", actor_email: "staff@example.test", occurred_at: "2026-12-22T06:00:00Z", subject_id: null, store_id: null };
   await page.route((url) => url.pathname === "/api/admin/audit", (route) => route.fulfill({ json: { next_before: null, entries: [
     { ...entry, id: 2, action: "future.action" },
     { ...entry, id: 1, action: "product.edit" },
+    { ...entry, id: 0, action: "return.rejected", store_id: 2, order_id: "fc9aa5b0-0000-4daf-8a83-56dace17bf45" },
   ] } }));
   await page.goto("/admin/audit");
   const rows = page.getByRole("listitem").filter({ hasText: "staff@example.test" });
   await expect(rows.nth(0).getByText("future.action", { exact: true })).toBeVisible();
   await expect(rows.nth(1).getByText(known, { exact: true })).toBeVisible();
+  await expect(rows.nth(2)).toContainText(locale === "vi" ? "Từ chối yêu cầu trả, đổi hàng" : "Refuse return or exchange");
+  await expect(rows.nth(2)).toContainText(locale === "vi" ? "Cửa hàng: Hà Nội" : "Store: Hanoi");
+  await expect(rows.nth(2).locator("time")).toHaveText(locale === "vi" ? "13:00 22 thg 12, 2026" : /^Dec 22, 2026, 1:00\sPM$/);
+  await expect(rows.nth(2).getByRole("link")).toHaveAttribute("href", "/admin/orders/fc9aa5b0-0000-4daf-8a83-56dace17bf45");
 });
 
 test("change log filters and pages with the keyboard", async ({ page }, info) => {
@@ -47,6 +54,7 @@ test("change log filters and pages with the keyboard", async ({ page }, info) =>
     await expect(page.locator(".admin-shell")).toHaveAttribute("data-admin-theme", theme);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(await page.evaluate(() => innerWidth));
     const file = `audit-${info.project.name}-${theme}.png`;
+    await painted(page);
     await page.screenshot({ path: directory ? join(directory, file) : info.outputPath(file), fullPage: true });
   }
 });
@@ -78,5 +86,6 @@ for (const [locale, lines] of [
     await expect(rows.nth(row).getByText(amounts)).toBeVisible();
   }
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(await page.evaluate(() => innerWidth));
+  await painted(page);
   await page.screenshot({ path: info.outputPath(`audit-trade-in-${locale}.png`), fullPage: true });
 });

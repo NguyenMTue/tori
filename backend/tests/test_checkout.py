@@ -1990,6 +1990,22 @@ def test_transfer_invites_once_and_reserves_booking_only_after_arrival(
             == "collected"
         )
         assert steps(destination, stores[0]) == {}
+        [moved] = [unit["id"] for unit in detail["units"] if unit["transfer_id"]]
+        for desk, allowed in ((source, False), (destination, True)):
+            units = desk.get(f"/api/admin/orders/{order_id}").json()["units"]
+            shown = {unit["id"]: unit["can_hand_over"] for unit in units}
+            assert shown[moved] is allowed
+            saved = desk.post(
+                f"/api/admin/orders/{order_id}/handover",
+                headers=headers,
+                json={
+                    "bike_unit_id": moved,
+                    "unit_id": moved,
+                    "kind": "inspection",
+                    "previous": 0,
+                },
+            )
+            assert saved.status_code == (201 if allowed else 404), saved.text
     with Session(engine) as db:
         invites = db.scalars(
             select(OutboxJob.operation_key).where(
@@ -7184,6 +7200,8 @@ def test_handover_ownership_and_scope(
         assert staff.get(path).status_code == 401
     with TestClient(app, base_url=origin, client=(uuid4().hex, 50000)) as staff:
         staff_login(staff, stores[0])
+        units = staff.get(f"/api/admin/orders/{order_id}").json()["units"]
+        assert {row["can_hand_over"] for row in units} == {True}
         with ThreadPoolExecutor(2) as pool:
             assert sorted(
                 pool.map(

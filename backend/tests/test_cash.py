@@ -505,9 +505,11 @@ def test_cash_delivery_policy_and_failed_receipt(
             )
             assert result.status_code == 200, result.text
             assert result.json()["failed_attempts"] == index
+            last = index == len(failed_actions)
             assert result.json()["shipment_status"] == (
-                "shipped" if index < len(failed_actions) else "returning"
+                "returning" if last else "shipped"
             )
+            assert guest.get(f"/api/orders/{order_id}").json()["cancelled"] is last
         assert (
             staff.post(
                 f"{path}/cash",
@@ -535,6 +537,7 @@ def test_cash_delivery_policy_and_failed_receipt(
             returned.json()["shipment_status"] == "returned"
             and returned.json()["cash"]["state"] == "void"
         )
+        assert guest.get(f"/api/orders/{order_id}").json()["cancelled"] is True
         assert (
             staff.post(
                 f"{path}/cash", headers=cash_headers("intake"), json=inspection
