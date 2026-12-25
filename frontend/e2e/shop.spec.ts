@@ -509,7 +509,7 @@ test("shows price, stock, terms and a whole buy button in the first view", async
   await expect(page.getByText(/trả hàng trong 7 ngày sau ngày nhận/)).toBeVisible();
   await expect(page.locator("article a[href='/support']")).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Bên trong chiếc xe." })).toBeVisible();
-  await expect(page.getByText("Phanh", { exact: true })).toBeVisible();
+  await expect(page.getByRole("term").filter({ hasText: /^Phanh$/ })).toBeVisible();
   await expect(page.getByText("Phụ tùng và dịch vụ")).toHaveCount(0);
 });
 
