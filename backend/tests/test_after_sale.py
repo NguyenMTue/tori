@@ -1341,6 +1341,25 @@ def test_no_free_visit_for_a_bike_on_its_way_back(shop: Shop) -> None:
     assert first_service(buyer, order_id)[0]["can_book"] is True
 
 
+def test_a_credit_whose_old_bike_the_store_took_comes_back_usable(
+    shop: Shop,
+) -> None:
+    buyer, admin, sku, stores = shop
+    credit = quoted_credit(sku, stores[0], 2_000_000)
+    order_id = credit_purchase(buyer, sku, stores[0], credit)
+    capture(order_id)
+    collect_checked(admin, order_id)
+    # A fault can show long after the thirty days of the quote.
+    expire_credit(credit)
+    assert return_unit(buyer, admin, order_id, 0, "faulty") == 4_500_125
+    [mine] = buyer.get("/api/me/trade-ins").json()
+    assert (mine["order_id"], mine["usable"]) == (None, True)
+    left = datetime.fromisoformat(mine["expires_at"]) - datetime.fromisoformat(
+        mine["updated_at"]
+    )
+    assert left == timedelta(days=30)
+
+
 def test_the_desk_order_shows_the_trade_in_it_was_paid_with(shop: Shop) -> None:
     buyer, admin, sku, stores = shop
     credit = quoted_credit(sku, stores[1], 9_000_000)

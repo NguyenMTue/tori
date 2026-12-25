@@ -7,7 +7,15 @@ from fastapi import HTTPException
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from tori.models import Order, OrderLine, OrderUnit, ReturnClaim, ReturnPhoto, TradeIn
+from tori.models import (
+    Appointment,
+    Order,
+    OrderLine,
+    OrderUnit,
+    ReturnClaim,
+    ReturnPhoto,
+    TradeIn,
+)
 from tori.rates import database_time
 
 quote_validity = timedelta(days=30)
@@ -108,6 +116,10 @@ def sync_trade_in(db: Session, order: Order, *, unpaid: bool = False) -> None:
     now = database_time(db)
     # A quote without a date counts from updated_at: the change must not extend it.
     row.expires_at = quote_ends(row)
+    pickup = db.get(Appointment, order.id)
+    if pickup is not None and pickup.state == "collected":
+        # The store took the old bike, so the customer cannot ask for a new quote.
+        row.expires_at = now + quote_validity
     row.order_id = None
     if not unpaid:
         row.proposed_vnd = row.proposed_note = row.proposed_by = None
