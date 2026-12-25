@@ -10,12 +10,12 @@ export const policyCopy = {
       sections: [
         ["Phạm vi và giá bán", [
           "Thông số và ảnh sản phẩm thuộc về các hãng xe và phụ kiện. Số lượng tồn kho, khung giờ nhận hàng và giờ mở cửa xưởng là dữ liệu mẫu.",
-          "Giá hiển thị bằng VND khi chọn Tiếng Việt hoặc USD khi chọn English. Giá có dấu ≈ được quy đổi từ giá hãng công bố ở nước ngoài, chưa gồm thuế và vận chuyển. Tỷ giá USD được cập nhật mỗi ngày; nếu không lấy được tỷ giá mới, hệ thống tạm dùng tỷ giá gần nhất đã lưu.",
+          "Giá hiển thị bằng VND khi chọn Tiếng Việt hoặc USD khi chọn English. Giá có dấu ≈ được quy đổi từ giá hãng công bố ở nước ngoài, chưa gồm thuế và vận chuyển. Tỷ giá USD được cập nhật mỗi ngày; nếu không lấy được tỷ giá mới, hệ thống tạm dùng tỷ giá gần nhất đã lưu trong tối đa 3 ngày.",
           "Thêm sản phẩm vào giỏ hàng không giữ hàng. Mỗi giỏ chứa tối đa 10 món khác nhau.",
         ]],
         ["Đặt hàng và thanh toán thử", [
           "Thanh toán bằng thẻ chạy qua Stripe ở chế độ thử (sandbox) và không trừ tiền thật. Vui lòng không nhập thẻ thật.",
-          "Báo giá có hiệu lực trong 10 phút. Khi bắt đầu thanh toán, hệ thống giữ hàng và lịch hẹn trong 30 phút. Nếu xác nhận thanh toán đến muộn, đơn chỉ được giữ khi hàng và lịch vẫn còn; nếu không, khoản thanh toán thử được hoàn lại toàn bộ.",
+          "Báo giá có hiệu lực trong 10 phút. Khi bắt đầu thanh toán bằng thẻ, hệ thống giữ hàng và lịch hẹn trong 30 phút. Nếu xác nhận thanh toán bằng thẻ đến muộn, đơn chỉ được giữ khi hàng và lịch vẫn còn; nếu không, khoản thanh toán thử được hoàn lại toàn bộ.",
           "Mã giảm giá (tối đa 3 mã mỗi đơn) và điểm thưởng chỉ áp dụng cho tiền hàng, không áp dụng cho dịch vụ xưởng và không dùng chung trong cùng một đơn. Điểm thưởng không đổi thành tiền mặt.",
         ]],
         ["Dịch vụ xưởng và bảo hành", [
@@ -25,7 +25,7 @@ export const policyCopy = {
         ]],
         ["Tài khoản và trợ lý AI", [
           "Bạn có thể đặt đơn không cần tài khoản, hoặc đăng ký bằng email và mật khẩu (cũng có thể đăng nhập bằng Google hoặc Facebook khi được bật).",
-          "Trợ lý AI chỉ tra cứu danh mục sản phẩm và đề xuất món hàng vào giỏ để bạn tự xác nhận; trợ lý không thể đặt đơn hay xử lý thanh toán. Khi cần hỗ trợ, hãy nhắn nhân viên ở trang Hỗ trợ.",
+          "Trợ lý AI tra cứu danh mục, tồn kho và trạng thái đơn gần đây của bạn (khi đã đăng nhập), đồng thời có thể đề xuất món hàng vào giỏ để bạn tự xác nhận; trợ lý không thể đặt đơn hay xử lý thanh toán. Khi cần hỗ trợ, hãy nhắn nhân viên ở trang Hỗ trợ.",
         ]],
       ] as const,
       support: "Hỏi chúng tôi ở trang Hỗ trợ",
@@ -36,12 +36,12 @@ export const policyCopy = {
       sections: [
         ["Scope and prices", [
           "Product specifications and photos belong to the bike and gear brands. Stock counts, pickup windows, and workshop hours are demonstration data.",
-          "Prices display in VND for Tiếng Việt or USD for English. Prices marked ≈ are converted from the maker’s price abroad, before tax and shipping. The USD rate refreshes daily and falls back to the last stored rate if the feed is unavailable.",
+          "Prices display in VND for Tiếng Việt or USD for English. Prices marked ≈ are converted from the maker’s price abroad, before tax and shipping. The USD rate refreshes daily and falls back to the last stored rate for up to 3 days if the feed is unavailable.",
           "Adding items to your cart does not reserve stock. Each cart holds up to 10 different items.",
         ]],
         ["Orders and test payments", [
           "Card payments run through Stripe in test mode (sandbox) and charge no real money. Never enter a real card.",
-          "Quotes expire after 10 minutes. Starting payment holds stock and appointments for 30 minutes. If confirmation arrives late, the order is kept only while everything is still available; otherwise, the test payment is refunded in full.",
+          "Quotes expire after 10 minutes. Starting a card payment holds stock and appointments for 30 minutes. If card payment confirmation arrives late, the order is kept only while everything is still available; otherwise, the test payment is refunded in full.",
           "Discount codes (up to 3 per order) and reward points apply to goods only, not workshop services, and cannot be combined in the same order. Reward points are never paid out as money.",
         ]],
         ["Workshop services and warranty", [
@@ -51,7 +51,7 @@ export const policyCopy = {
         ]],
         ["Accounts and AI assistant", [
           "You can order without an account, or sign up with email and password (or Google or Facebook when enabled).",
-          "The AI assistant only consults the catalogue and can propose a cart item for your confirmation; it cannot place orders or process payments. For help, message staff on the Support page.",
+          "The AI assistant checks the catalogue, stock, and the status of your recent orders (when signed in), and can propose a cart item for your confirmation; it cannot place orders or process payments. For help, message staff on the Support page.",
         ]],
       ] as const,
       support: "Ask us on the Support page",
@@ -74,7 +74,7 @@ export const policyCopy = {
         ]],
         ["Hủy trước khi giao hoặc nhận", [
           "Với đơn giao hàng, bạn có thể hủy từng kiện hàng khi kiện còn đang chuẩn bị (chưa gửi đi). Phí giao hàng chỉ được hoàn khi mọi kiện trong đơn đều bị hủy trước khi gửi.",
-          "Với đơn nhận tại cửa hàng, bạn có thể hủy toàn bộ hàng trước khi nhân viên ghi nhận đã giao hàng. Việc hủy hàng không hủy lịch hẹn xưởng liên kết.",
+          "Với đơn nhận tại cửa hàng, bạn có thể hủy toàn bộ hàng trước khi nhân viên ghi nhận đã giao hàng. Nếu lịch hẹn xưởng cần món hàng này, hãy hủy lịch hẹn trước.",
           "Email trạng thái đơn (sẵn sàng nhận, đã gửi, đã giao) đi qua hàng đợi thư của hệ thống và được gửi vào hộp thư thử Mailtrap của nhóm.",
         ]],
       ] as const,
@@ -97,7 +97,7 @@ export const policyCopy = {
         ]],
         ["Cancelling before dispatch or pickup", [
           "For delivery orders, you may cancel individual shipments while they are still preparing (before dispatch). The delivery fee is refunded only if every shipment in the order is cancelled before dispatch.",
-          "For store pickup orders, you may cancel all goods before staff record collection. Cancelling goods does not cancel linked workshop bookings.",
+          "For store pickup orders, you may cancel all goods before staff record collection. If a workshop booking needs these goods, cancel the booking first.",
           "Status emails (ready to collect, shipped, delivered) are queued through the outbox and go to the team’s Mailtrap test inbox.",
         ]],
       ] as const,
@@ -125,7 +125,7 @@ export const policyCopy = {
         ["Xem xét, rút yêu cầu và hoàn tiền", [
           "Việc gửi yêu cầu trả hàng không tự động hoàn tiền: nhân viên cần xem xét yêu cầu và kiểm tra hàng trả về trước khi chốt. Bạn có thể rút yêu cầu khi đang chờ xem xét hoặc đã duyệt (trước khi cửa hàng nhận để kiểm tra); rút yêu cầu không kéo dài hạn đổi ý.",
           "Phí giao hàng không được hoàn khi trả hàng (chỉ hoàn khi hủy toàn bộ các kiện trước lúc gửi đi).",
-          "Tiền hoàn được xử lý qua phương thức thanh toán ban đầu (trên Tori là Stripe ở chế độ thử, không hoàn tiền thẻ thật), và điểm thưởng đã tích từ món trả hàng sẽ bị thu lại.",
+          "Với đơn thanh toán bằng thẻ, tiền hoàn được xử lý qua Stripe ở chế độ thử (không hoàn tiền thẻ thật); với đơn thanh toán bằng tiền mặt, việc hoàn tiền do nhân viên cửa hàng xử lý. Điểm thưởng đã tích từ món trả hàng sẽ bị thu lại.",
         ]],
       ] as const,
       support: "Hỏi chúng tôi ở trang Hỗ trợ",
@@ -149,7 +149,7 @@ export const policyCopy = {
         ["Review, withdrawal, and refunds", [
           "Submitting a return request does not issue an automatic refund: staff review the request and inspect the returned item before settling. You can withdraw a request while it is awaiting review or approved (before receipt for inspection); withdrawing does not extend the change-of-mind deadline.",
           "Delivery fees are not refunded for returns (only when cancelling all shipments before dispatch).",
-          "Approved refunds return via the original payment method (Stripe test mode on Tori — no real card credit), and reward points earned on returned items are taken back.",
+          "For card payments, approved refunds return via Stripe in test mode (no real card credit); for cash orders, store staff handle the refund. Reward points earned on returned items are taken back.",
         ]],
       ] as const,
       support: "Ask us on the Support page",
