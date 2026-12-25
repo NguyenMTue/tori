@@ -120,7 +120,7 @@ docker exec tori-prod-postgres-1 sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_D
 
 Phải in `UPDATE 3`. Sau đó chạy lại `--activity` vẫn xong bình thường nếu không còn gì phải làm (đơn đang chờ nhận đã bị hủy vì quá hạn không tính là việc còn dở). Nếu còn việc cần tới tài khoản nhân viên giả (nhập kho, làm nốt đơn bị dừng giữa chừng), lệnh dừng với thông báo `Could not sign in as ...`: mở khóa ba tài khoản (`active = true`), chạy lại, rồi khóa lại như trên.
 
-Cửa hàng đã nạp từ bản cũ (ảnh còn trỏ tới trang của hãng) thì chạy lại lệnh trên một lần sau khi cập nhật: chỉ phần ảnh đổi sang ảnh của Tori, không thêm hàng. Nếu cửa hàng đã có đơn, thêm `--allow-orders` vào cuối lệnh.
+Cửa hàng đã nạp từ bản cũ (ảnh còn trỏ tới trang của hãng) thì chạy lại lệnh trên một lần sau khi cập nhật: chỉ phần ảnh đổi sang ảnh của Tori, không thêm hàng. Nếu cửa hàng đã có đơn, thêm `--allow-orders` vào cuối lệnh. Lệnh này cũng ghi lại đủ tên cỡ bị cắt của mũ Bell Sidetrack II (`UY (50` thành `UY (50 - 57cm)`); chạy nhiều lần vẫn cho cùng kết quả.
 
 Câu trả lời của trợ lý nạp riêng, chạy lại sau mỗi lần cập nhật cũng được (câu nhân viên đã sửa thì giữ nguyên):
 
