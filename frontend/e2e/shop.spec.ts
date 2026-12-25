@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { expectDrawn } from "./model-drawn";
 
 test.beforeEach(async ({ page, baseURL }) => {
   await page.route("**/*", (route) =>
@@ -207,6 +208,7 @@ test.describe("reviewed Sirrus media", () => {
       await modelReady;
       await route.fulfill({ path: "e2e/sirrus.glb", contentType: "model/gltf-binary" });
     });
+    await page.addInitScript(() => Object.defineProperty(navigator, "xr", { value: { isSessionSupported: async () => true } }));
     await page.goto("/bikes/specialized-sirrus-x-2-0");
     const still = page.getByRole("img", { name: "Specialized Sirrus X 2.0", exact: true });
     const open = page.getByRole("button", { name: "Mở mô hình 3D" });
@@ -222,10 +224,13 @@ test.describe("reviewed Sirrus media", () => {
       releaseModel();
     }
     await expect(page.getByRole("button", { name: "Xoay 45°" })).toBeVisible({ timeout: 12_000 });
+    await expectDrawn(page.locator(".model"));
+    // Nobody checked the size of this model, so it has no AR even where the browser can show it.
+    await expect(page.getByRole("button", { name: /AR/ })).toHaveCount(0);
     await expect(back).toBeFocused();
     await page.keyboard.press("Space");
     await expect(open).toBeFocused();
-    await expect(page.locator("model-viewer")).toHaveCount(0);
+    await expect(page.locator(".model")).toHaveCount(0);
     await expect(still).toBeVisible();
   });
 });
@@ -363,6 +368,7 @@ test("changes the photo of a bike with the keyboard", async ({ page }) => {
 });
 
 test("keeps colour and size apart and marks a pair that is not made", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" }); // keeps the photo in place of the 3D model
   await page.route("**/api/bikes/giant-defy-advanced-2?*", async (route) => {
     const response = await route.fetch();
     const bike = await response.json();
@@ -390,6 +396,32 @@ test("says when the photo shows another colour", async ({ page }) => {
   await expect(page.getByText(/Chưa có ảnh màu/)).toHaveCount(0);
   await page.getByRole("radio", { name: "Forest Green" }).check();
   await expect(page.getByText("Ảnh đang hiện màu Brompton Blue. Chưa có ảnh màu Forest Green.")).toBeVisible();
+});
+
+test("a long name keeps the words below it readable on the dark wheel", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });
+  await page.goto("/bikes/brompton-electric-c-line-4-speed");
+  // This colour has no photo, so a note stands above the link.
+  await page.getByRole("radio", { name: "Black", exact: true }).check();
+  const head = page.locator(".product-head");
+  for (const words of [head.locator(".photo-note"), head.getByRole("link", { name: "So với xe khác" })]) {
+    await expect(words).toBeVisible();
+    const behind = await words.screenshot({ animations: "disabled", style: ".product-head > * { color: #0000 !important }" });
+    const contrast = await words.evaluate(async (element, image) => {
+      const bitmap = await createImageBitmap(new Blob([Uint8Array.from(atob(image), (letter) => letter.charCodeAt(0))]));
+      const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d")!;
+      const light = ([r, g, b]: ArrayLike<number>) => [r, g, b].map((part) => part / 255).map((part) => part <= .04045 ? part / 12.92 : ((part + .055) / 1.055) ** 2.4).reduce((sum, part, index) => sum + part * [.2126, .7152, .0722][index], 0);
+      context.fillStyle = getComputedStyle(element).color;
+      context.fillRect(0, 0, 1, 1);
+      const text = light(context.getImageData(0, 0, 1, 1).data);
+      context.drawImage(bitmap, 0, 0);
+      const { data } = context.getImageData(0, 0, bitmap.width, bitmap.height);
+      let darkest = 1;
+      for (let i = 0; i < data.length; i += 4) darkest = Math.min(darkest, light(data.subarray(i, i + 3)));
+      return (darkest + .05) / (text + .05);
+    }, behind.toString("base64"));
+    expect(contrast).toBeGreaterThanOrEqual(4.5);
+  }
 });
 
 test("leaves out a photo that does not load", async ({ page }) => {

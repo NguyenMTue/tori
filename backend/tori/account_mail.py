@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from threading import Event
-from typing import Protocol
+from typing import Literal, Protocol
 from uuid import UUID, uuid4
 
 import httpx
@@ -45,21 +45,66 @@ throttled_mail_lifetime = timedelta(hours=24)
 logger = logging.getLogger(__name__)
 # Order mail older than this is old news, for example jobs that waited for this code.
 order_mail_lifetime = timedelta(hours=24)
+type Locale = Literal["vi", "en"]
+
 # The shipment status each mail reports; a later status makes the mail stale.
 shipment_mail_status = {"notify_shipped": "shipped", "notify_delivered": "delivered"}
 order_mail_kinds = (*shipment_mail_status, "invite_pickup", "notify_fit_withdrawal")
 # Accounts made by `python -m tori.demo --activity`: their mail closes unsent.
 demo_activity_domain = "demo-activity.test"
+confirm_order_text: dict[Locale, tuple[str, str]] = {
+    "vi": (
+        "Xác nhận đơn hàng Tori của bạn",
+        (
+            "Cảm ơn bạn đã đặt hàng tại Tori. Đơn hàng của bạn đã được xác nhận. "
+            "Mở liên kết bên dưới để xem chi tiết và theo dõi trạng thái đơn hàng."
+        ),
+    ),
+    "en": (
+        "Your Tori order is confirmed",
+        (
+            "Thank you for ordering from Tori. Your order has been confirmed. "
+            "Open the link below to view your order details and track its status."
+        ),
+    ),
+}
+account_mail_text: dict[str, tuple[str, str]] = {
+    "verify": (
+        "Xác nhận tài khoản Tori / Verify your Tori account",
+        (
+            "Bạn đã yêu cầu tạo tài khoản tại Tori. Mở liên kết bên dưới để xác nhận "
+            "email và đặt mật khẩu (liên kết có hiệu lực trong 30 phút). Nếu bạn "
+            "không thực hiện yêu cầu này, hãy bỏ qua email này.\n\n"
+            "You requested to create a Tori account. Open the link below to verify "
+            "your email and set your password (the link expires in 30 minutes). If "
+            "you did not request this, you can safely ignore this email."
+        ),
+    ),
+    "reset": (
+        "Đặt lại mật khẩu Tori / Reset your Tori password",
+        (
+            "Bạn đã yêu cầu đặt lại mật khẩu tài khoản Tori. Mở liên kết bên dưới để "
+            "đặt mật khẩu mới (liên kết có hiệu lực trong 30 phút). Nếu bạn không "
+            "thực hiện yêu cầu này, hãy bỏ qua email này.\n\n"
+            "You requested to reset your Tori account password. Open the link below "
+            "to set a new password (the link expires in 30 minutes). If you did not "
+            "request this, you can safely ignore this email."
+        ),
+    ),
+}
 order_mail_text = {
     "invite_pickup": {
         "vi": (
-            "Đơn hàng Tori của bạn đã sẵn sàng để nhận",
-            "Hàng của bạn đã về cửa hàng nhận. Mở đơn hàng để chọn hoặc xem giờ nhận.",
+            "Hàng trong đơn Tori của bạn đã có tại cửa hàng nhận",
+            (
+                "Hàng của bạn đã có tại cửa hàng nhận. "
+                "Mở đơn hàng để chọn hoặc xem giờ nhận."
+            ),
         ),
         "en": (
-            "Your Tori order is ready to collect",
+            "The goods of your Tori order are at the pickup store",
             (
-                "Your goods have arrived at the pickup store. "
+                "Your goods are at the pickup store. "
                 "Open your order to choose or check your pickup time."
             ),
         ),
@@ -210,6 +255,21 @@ def backoff(failures: int) -> timedelta:
     return min(first_backoff * (1 << min(failures, 10)), longest_backoff)
 
 
+def order_locale(order: Order) -> Locale:
+    request = order.snapshot.get("request")
+    return "en" if isinstance(request, dict) and request.get("locale") == "en" else "vi"
+
+
+def render_message(message: MailMessage) -> tuple[str, str]:
+    title = message.subject or mail_placeholders[message.purpose]
+    text = (
+        f"{message.body}\n\n{message.link}"
+        if message.body
+        else f"{title}: {message.link}"
+    )
+    return title, text
+
+
 @dataclass(frozen=True)
 class MailtrapSandbox:
     api_token: str = field(repr=False)
@@ -247,12 +307,7 @@ class MailtrapSandbox:
             raise MailRejected("Mailtrap rejected the email")
 
     async def _send(self, message: MailMessage) -> tuple[int, str | None]:
-        title = message.subject or mail_placeholders[message.purpose]
-        text = (
-            f"{message.body}\n\n{message.link}"
-            if message.body
-            else f"{title}: {message.link}"
-        )
+        title, text = render_message(message)
         async with (
             asyncio.timeout(mail_send_deadline),
             httpx.AsyncClient(timeout=5.0, follow_redirects=False) as client,
@@ -474,7 +529,8 @@ def prepare_message(db: Session, job: OutboxJob) -> MailMessage | None:
             return None
         link = f"{origin}/orders/{order.id}"
         if job.kind == "confirm_order":
-            return MailMessage(email, "confirm_order", link)
+            subject, body = confirm_order_text[order_locale(order)]
+            return MailMessage(email, "confirm_order", link, subject, body)
         text = order_mail(db, job, order)
         return None if text is None else MailMessage(email, job.kind, link, *text)
     proof = db.scalar(
@@ -497,15 +553,20 @@ def prepare_message(db: Session, job: OutboxJob) -> MailMessage | None:
         return MailMessage(proof.email, purpose, f"{origin}{notices[purpose]}")
     token = secrets.token_urlsafe(32)
     db.add(MailProofToken(token_hash=token_hash(token), proof_id=proof.id))
+    subject, body = account_mail_text.get(proof.purpose, ("", ""))
     return MailMessage(
-        proof.email, proof.purpose, f"{origin}{paths[proof.purpose]}#token={token}"
+        proof.email,
+        proof.purpose,
+        f"{origin}{paths[proof.purpose]}#token={token}",
+        subject,
+        body,
     )
 
 
 def order_mail(db: Session, job: OutboxJob, order: Order) -> tuple[str, str] | None:
     """Subject and text in the order's language, or None if no longer true."""
     # Imported late: fulfilment reaches this module through order_access.
-    from tori.fulfilment import pickup_units_active
+    from tori.fulfilment import pickup_open, pickup_units_active
 
     # A job that was never retried still carries the time it was queued.
     now = db.scalars(select(func.clock_timestamp())).one()
@@ -551,17 +612,18 @@ def order_mail(db: Session, job: OutboxJob, order: Order) -> tuple[str, str] | N
         return None
     elif job.kind == "invite_pickup":
         appointment = db.get(Appointment, order.id)
-        if not pickup_units_active(db, order) or (
-            appointment is not None and appointment.state == "collected"
+        if (
+            not pickup_units_active(db, order)
+            or (appointment is not None and appointment.state == "collected")
+            # Without an appointment the mail asks to choose a time, which stays true.
+            or (appointment is not None and not pickup_open(db, order, now))
         ):
             return None
     else:
         shipment = db.get(Shipment, UUID(job.payload["shipment_id"]))
         if shipment is None or shipment.status != shipment_mail_status[job.kind]:
             return None
-    request = order.snapshot.get("request")
-    english = isinstance(request, dict) and request.get("locale") == "en"
-    subject, body = order_mail_text[text]["en" if english else "vi"]
+    subject, body = order_mail_text[text][order_locale(order)]
     return subject, body.format(
         names=", ".join(dict.fromkeys(names)), reason=job.payload.get("reason", "")
     )

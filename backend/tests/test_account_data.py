@@ -175,7 +175,7 @@ def customer_life(shop: Shop) -> Person:
     rejected = shop.admin.post(
         f"{desk}/returns/{claim}",
         headers=cash_headers("reject"),
-        json={"action": "reject", "reason": internal},
+        json={"action": "reject", "reason": f"{internal}: {mark}"},
     )
     assert rejected.status_code == 200, rejected.text
 
@@ -334,6 +334,7 @@ def test_export_holds_the_customers_own_data_and_nothing_else(shop: Shop) -> Non
         "support",
         "points",
         "setups",
+        "votes",
     }
     assert data["profile"]["email"] == person.email
     assert data["profile"]["sign_in_with"] == ["password", "google"]
