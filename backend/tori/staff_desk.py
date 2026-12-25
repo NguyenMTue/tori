@@ -5,7 +5,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Path, Query, Request, Response
 from pydantic import BaseModel
-from sqlalchemy import Text, cast, func, or_, select, union_all
+from sqlalchemy import Subquery, Text, cast, func, or_, select, union_all
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -58,23 +58,35 @@ router = APIRouter(prefix="/admin")
 router.include_router(pickup_queue_router)
 
 
-payment_reviews = union_all(
-    select(
-        Payment.order_id.label("order_id"), Payment.review_reason.label("reason")
-    ).where(Payment.review_reason.is_not(None)),
-    select(Refund.order_id, func.coalesce(Refund.review_reason, Refund.status)).where(
-        Refund.status.in_(("blocked", "needs_review"))
-    ),
-).subquery()
+def payment_reviews(store_id: int | None) -> Subquery:
+    """Every reason, or for a store those of the payment and of the refunds it sees."""
+    refunds = select(
+        Refund.order_id, func.coalesce(Refund.review_reason, Refund.status)
+    ).where(Refund.status.in_(("blocked", "needs_review")))
+    if store_id is not None:
+        refunds = (
+            refunds.outerjoin(RefundUnit, RefundUnit.refund_id == Refund.id)
+            .outerjoin(OrderUnit, OrderUnit.id == RefundUnit.unit_id)
+            .where(refund_scope(store_id))
+        )
+    return union_all(
+        select(
+            Payment.order_id.label("order_id"), Payment.review_reason.label("reason")
+        ).where(Payment.review_reason.is_not(None)),
+        refunds,
+    ).subquery()
 
 
-def review_reasons(db: Session, order_ids: list[UUID]) -> dict[UUID, list[str]]:
+def review_reasons(
+    db: Session, order_ids: list[UUID], store_id: int | None
+) -> dict[UUID, list[str]]:
     reasons: dict[UUID, list[str]] = {order_id: [] for order_id in order_ids}
+    reviews = payment_reviews(store_id)
     for order_id, reason in db.execute(
-        select(payment_reviews)
-        .where(payment_reviews.c.order_id.in_(order_ids))
+        select(reviews)
+        .where(reviews.c.order_id.in_(order_ids))
         .distinct()
-        .order_by(payment_reviews.c.reason)
+        .order_by(reviews.c.reason)
     ):
         reasons[order_id].append(reason)
     return reasons
@@ -199,6 +211,14 @@ def can_mark_ready(db: Session, order: Order, appointment: Appointment) -> bool:
     return True
 
 
+def refund_scope(store_id: int) -> ColumnElement[bool]:
+    """For a query that joins each refund to its units."""
+    # A payment that was not kept goes back whole; a delivery fee alone is no store's.
+    whole = Refund.operation.startswith("reversal:")
+    visits = select(Booking.id).where(Booking.store_id == store_id)
+    return or_(whole, unit_scope(store_id), Refund.booking_id.in_(visits))
+
+
 def store_refunds(
     db: Session, order_id: UUID, store_id: int | None
 ) -> list[RefundView]:
@@ -213,12 +233,7 @@ def store_refunds(
     )
     items = {refund.id: count for refund, count, _ in db.execute(query)}
     if store_id is not None:
-        # A payment that was not kept goes back whole; a delivery fee alone is no store's.
-        whole = Refund.operation.startswith("reversal:")
-        visits = select(Booking.id).where(Booking.store_id == store_id)
-        query = query.where(
-            or_(whole, unit_scope(store_id), Refund.booking_id.in_(visits))
-        )
+        query = query.where(refund_scope(store_id))
     return [
         RefundView.model_validate(refund)
         if count == items[refund.id]
@@ -274,16 +289,19 @@ def orders(
             query = query.where(Order.state == state)
         if term := q.strip():
             query = query.where(order_match(term))
+        reviews = payment_reviews(actor.store_id)
         rows = db.execute(
             query.order_by(
-                Order.id.in_(select(payment_reviews.c.order_id)).desc(),
+                Order.id.in_(select(reviews.c.order_id)).desc(),
                 Order.deadline.desc(),
                 Order.id,
             )
             .offset(offset)
             .limit(limit)
         ).all()
-        reasons = review_reasons(db, [order_id for order_id, _, _ in rows])
+        reasons = review_reasons(
+            db, [order_id for order_id, _, _ in rows], actor.store_id
+        )
         cancelled = cancelled_orders(db, list(reasons))
         return [
             DeskOrderRow(
@@ -358,7 +376,7 @@ def order_detail(
             id=order.id,
             state=order.state,
             cancelled=order.id in cancelled_orders(db, [order.id]),
-            payment_reviews=review_reasons(db, [order.id])[order.id],
+            payment_reviews=review_reasons(db, [order.id], store_id)[order.id],
             operator_store_id=store_id,
             cash=cash,
             cash_deadline=order.deadline if cash is not None else None,

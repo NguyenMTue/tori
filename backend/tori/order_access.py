@@ -66,7 +66,9 @@ def guest_order(db: Database, order: Order | None, email: str) -> Order | None:
         return None
     contact = order.snapshot.get("contact")
     stored_email = contact.get("email") if isinstance(contact, dict) else None
-    if not isinstance(stored_email, str) or normalize_email(stored_email) != email:
+    if not isinstance(stored_email, str) or normalize_email(
+        stored_email
+    ) != normalize_email(email):
         return None
     return order
 

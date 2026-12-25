@@ -54,6 +54,7 @@ from tori.models import (
     FrameSerial,
     HardwareFitEvidence,
     Identity,
+    MailProof,
     Order,
     OrderClaim,
     OrderHistory,
@@ -1061,6 +1062,36 @@ def test_confirming_needs_a_recent_sign_in(shop: Shop) -> None:
     assert shop.admin.post(path).status_code == 204
 
 
+def test_an_admin_with_only_a_provider_sign_in_sets_a_password_and_confirms(
+    shop: Shop,
+) -> None:
+    """The way out that the desk names in its refusal."""
+    client = visitor(uuid4().hex)
+    email = sign_in(client)
+    requested(client)
+    [row] = [row for row in desk_pages(shop.admin) if row["email"] == email]
+    path = f"{desk_url}/{row['id']}/confirm"
+    with Session(database_engine()) as db, db.begin():
+        admin = db.get_one(User, shop.admin_id)
+        admin_email, admin.password_hash = admin.email, None
+        db.execute(
+            update(LoginSession)
+            .where(LoginSession.user_id == admin.id)
+            .values(proved_at=None)
+        )
+    assert shop.admin.post(path).status_code == 401
+    assert shop.admin.post("/api/me/password/link").status_code == 204
+    [message] = mails(admin_email)
+    token = message.link.partition("#token=")[2]
+    login = {"email": admin_email, "password": "a new password"}
+    saved = shop.admin.post(
+        "/api/auth/email/reset", json={"token": token, "password": login["password"]}
+    )
+    assert saved.status_code == 204, saved.text
+    assert shop.admin.post("/api/auth/login", json=login).status_code == 200
+    assert shop.admin.post(path).status_code == 204
+
+
 def test_granting_a_desk_role_needs_a_recent_sign_in(shop: Shop) -> None:
     client = visitor(uuid4().hex)
     email = sign_in(client)
@@ -1116,8 +1147,21 @@ def test_granting_a_desk_role_needs_a_recent_sign_in(shop: Shop) -> None:
     granted = shop.admin.put(path, json={**staff, **before, "reason": "New hire"})
     assert granted.status_code == 200, granted.text
     assert granted.json()["role"] == "staff"
-    # Taking the role away does not wait for a password, not even a first one.
+    # So does moving someone who already works here, or making them an admin.
     signed_in_ago(admin_email, 16)
+    store = {"previous_role": "staff", "previous_store_id": shop.stores[0]}
+    for grant in (
+        {"role": "staff", "store_id": shop.stores[1]},
+        {"role": "admin", "store_id": None},
+    ):
+        late = shop.admin.put(path, json={**grant, **store, "reason": "New post"})
+        assert late.status_code == 401
+        assert late.json()["detail"] == {"code": "recent_sign_in_required"}
+        with Session(database_engine()) as db:
+            kept = db.get_one(User, user_id)
+            assert (kept.role, kept.store_id) == ("staff", shop.stores[0])
+            assert len(db.scalars(changes).all()) == 1
+    # Taking the role away does not wait for a password, not even a first one.
     set_admin_password(None)
     take_away()
     with Session(database_engine()) as db:
@@ -1351,3 +1395,69 @@ def test_an_ideographic_stop_in_a_guest_contact_is_a_dot(shop: Shop) -> None:
     with Session(database_engine()) as db:
         user = db.scalars(select(User).where(User.email == owner)).one()
         assert UUID(booked.json()["id"]) in db.scalars(guest_visits(user)).all()
+
+
+@accessory
+def test_a_proof_in_the_older_spelling_opens_its_order_and_goes_with_the_account(
+    shop: Shop,
+) -> None:
+    mark = f"pii-{uuid4().hex[:24]}"
+    client, guest = visitor(uuid4().hex), visitor(uuid4().hex)
+    email = sign_in(client, email=f"{mark}@example.test")
+    old = f"{mark}@example\u3002test"
+    order_id = test_account_data.place(guest, shop, mark, None)
+
+    def queue_old(purpose: str, order_id: UUID | None = None) -> None:
+        with Session(database_engine()) as db, db.begin():
+            proof_id = queue_proof(db, purpose, email, order_id=order_id)
+            db.flush()
+            db.get_one(MailProof, proof_id).email = old
+
+    queue_old("access", order_id)
+    [link] = [message.link for message in mails(old)]
+    token = link.partition("#token=")[2]
+    opened = guest.post("/api/order-access/redeem", json={"token": token})
+    assert opened.status_code == 200, opened.text
+    with Session(database_engine()) as db, db.begin():
+        close_without_capture(db, order_id)
+
+    queue_old("verify")
+    requested(client)
+    [row] = [row for row in desk_pages(shop.admin) if row["email"] == email]
+    done = shop.admin.post(f"{desk_url}/{row['id']}/confirm")
+    assert done.status_code == 204, done.text
+    assert traces(mark) == set()
+
+
+@pytest.mark.parametrize("stored", ["now", "before the dots"])
+@pytest.mark.parametrize("stops", [(".", "\u3002"), ("\u3002", ".")])
+def test_deletion_leaves_the_proofs_of_an_account_in_another_spelling(
+    shop: Shop, stops: tuple[str, str], stored: str
+) -> None:
+    """The dots migration keeps both accounts when two spellings were taken."""
+    mark = f"pii-{uuid4().hex[:24]}"
+    leaving, staying = (f"{mark}@example{stop}test" for stop in stops)
+    with Session(database_engine()) as db:
+        users = [User(email=email) for email in (leaving, staying)]
+        db.add_all(users)
+        db.flush()
+        kept = users[1].id
+        for user in users:
+            # A sign-in with a provider asks for the address and names no account.
+            for purpose, owner in (("reset", user.id), ("social_existing", None)):
+                proof_id = queue_proof(db, purpose, user.email, user_id=owner)
+                db.flush()
+                if stored == "before the dots":
+                    db.get_one(MailProof, proof_id).email = user.email
+        erase(db, users[0], *lock_history(db, users[0]))
+        db.flush()
+        left = select(MailProof.user_id, MailProof.email).where(
+            MailProof.email.contains(mark)
+        )
+        dots = f"{mark}@example.test"
+        # Without an account a proof goes with the spelling it is stored in.
+        assert {tuple(row) for row in db.execute(left)} == (
+            {(kept, staying), (None, staying)}
+            if stored == "before the dots" or staying == dots
+            else {(kept, dots)}
+        )

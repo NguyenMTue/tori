@@ -5,6 +5,7 @@ import type { Locale } from "./api";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
 import { useAdminData } from "./staff-request";
+import { optionText } from "./variant-choices";
 import { day, RequestList, WarrantyDates, warrantyStates } from "./warranty";
 import type { Unit, WarrantyRequest } from "./warranty";
 
@@ -67,7 +68,7 @@ export function StaffWarranty({ path, order, locale }: { path: string; order: ob
     <h2>{vi ? "Số khung và bảo hành" : "Frame serial and warranty"}</h2>
     <p role="status">{notice}</p>
     {bikes.map((unit) => <div key={unit.unit_id}>
-      <p><strong>{unit.name}</strong> · {unit.size} · #{unit.ordinal} · {unit.serial ?? (vi ? "chưa ghi nhận" : "not recorded")}</p>
+      <p><strong>{unit.name}</strong> · {optionText({ size: unit.size ?? "" }, locale)} · #{unit.ordinal} · {unit.serial ?? (vi ? "chưa ghi nhận" : "not recorded")}</p>
       {unit.can_record_serial && <form key={unit.serial} className="bike-item" onSubmit={(event) => saveSerial(event, unit)}>
         <label>{vi ? "Số khung trên xe" : "Serial on the frame"}<Input name="serial" required minLength={3} maxLength={60} autoComplete="off" autoCapitalize="characters" /></label>
         {unit.serial && <label>{vi ? "Lý do sửa" : "Reason for the correction"}<Input name="reason" required maxLength={500} /></label>}
@@ -75,7 +76,7 @@ export function StaffWarranty({ path, order, locale }: { path: string; order: ob
       </form>}
     </div>)}
     {claimed.map((unit) => <div key={unit.unit_id}>
-      <h3>{vi ? "Yêu cầu bảo hành" : "Warranty request"} · {[unit.name, unit.size, `#${unit.ordinal}`].filter(Boolean).join(" · ")}</h3>
+      <h3>{vi ? "Yêu cầu bảo hành" : "Warranty request"} · {[unit.name, optionText({ size: unit.size ?? "" }, locale), `#${unit.ordinal}`].filter(Boolean).join(" · ")}</h3>
       <WarrantyDates unit={unit} locale={locale} />
       {!unit.terms.length && <p>{vi ? "Chưa ghi nhận điều kiện bảo hành của hãng này." : "No recorded warranty terms for this brand."}</p>}
       <RequestList requests={unit.requests} locale={locale} />

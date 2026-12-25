@@ -7,7 +7,18 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, Request, Response
-from sqlalchemy import ColumnElement, Select, Text, and_, cast, false, func, or_, select
+from sqlalchemy import (
+    ColumnElement,
+    Select,
+    SQLColumnExpression,
+    Text,
+    and_,
+    cast,
+    false,
+    func,
+    or_,
+    select,
+)
 from sqlalchemy.dialects.postgresql import array
 
 from tori.account_security import limit_account, mutation, require_recent_sign_in
@@ -64,7 +75,7 @@ def owned_orders(user: User) -> Select[UUID]:
     )
 
 
-def under_address(contact: ColumnElement[str], user: User) -> ColumnElement[bool]:
+def under_address(contact: SQLColumnExpression[str], user: User) -> ColumnElement[bool]:
     """A guest's typed contact is the account's address, as `Mailbox` would store it."""
     # The database's own lower() turns 'İ' into 'i'; ICU lowercases like Python.
     typed = func.lower(func.btrim(contact).collate("und-x-icu"))

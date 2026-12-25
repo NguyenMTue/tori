@@ -77,7 +77,7 @@ for (const locale of ["vi", "en"] as const) {
           }
           const product = { slug: "camelbak-podium-620", name: "CamelBak Podium", kind: "accessory", category: "bottle", poster_path: null, from_price_vnd: 249000, available: 3 };
           controller.enqueue(event("cards", { items: [product], comparison: false }));
-          controller.enqueue(event("proposal", { id: "fake-proposal", sku: "PODIUM-620", options: { finish: "black" }, unit_vnd: 249000, quantity: 1, previous_quantity: 0, expires_at: "2027-01-01T10:30:00Z" }));
+          controller.enqueue(event("proposal", { id: "fake-proposal", sku: "PODIUM-620", options: { size: "OSFM", finish: "black" }, unit_vnd: 249000, quantity: 1, previous_quantity: 0, expires_at: "2027-01-01T10:30:00Z" }));
           controller.enqueue(event("notice", { code: "handover", reason: "fit" }));
           controller.enqueue(event("done", { mode: "handover", product_ids: [product.slug], turn_id: "fake-turn" }));
           controller.close();
@@ -115,6 +115,7 @@ for (const locale of ["vi", "en"] as const) {
     await expect(panel.locator("[aria-live=polite]")).toContainText(vi ? "AI đã trả lời" : "AI replied");
     const confirm = panel.getByRole("button", { name: vi ? "Xác nhận thêm vào giỏ" : "Confirm add to cart" });
     await expect(confirm).toBeEnabled();
+    await expect(panel.getByText(vi ? "Một cỡ, black" : "One size, black", { exact: true })).toBeVisible();
     expect(confirmations).toBe(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await confirm.press("Enter");
@@ -219,6 +220,14 @@ test("a busy minute asks the visitor to wait", async ({ page }) => {
   const panel = page.locator(".assistant-chat");
   await expect(panel.locator("p:not(.sr-only)", { hasText: "Hãy đợi một phút" })).toBeVisible();
   await expect(panel.getByText("AI chưa thể trả lời")).toHaveCount(0);
+});
+
+test("the bike filter names size and colour as the shop does", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("tori-locale", "vi"));
+  await page.goto("/assistant");
+  await page.getByLabel(/Ngân sách tối đa/).fill("14790000");
+  await page.getByRole("button", { name: "Tìm xe", exact: true }).click();
+  await expect(page.getByText("Còn hàng: Cỡ M, Asphalt Green · TORI-GIANT-ESCAPE-DISC-2-3", { exact: true })).toBeVisible();
 });
 
 test("no-model chat falls back to the current bike filter", async ({ page }) => {
