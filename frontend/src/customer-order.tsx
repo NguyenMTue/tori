@@ -190,7 +190,7 @@ function OrderView({ locale, orderId, result }: { locale: Locale; orderId: strin
           const ride = trips.seen?.deliveries.find((row) => row.shipment_id === shipment.id);
           const rideName = name && `${locale === "vi" ? "Giao hàng mô phỏng" : "Simulated delivery"}, ${name.toLowerCase()}`;
           return <li key={shipment.id}>{name && `${name} · `}{status(shipment.status)}{!["returning", "returned", "cancelled"].includes(shipment.status) && ` · ${text.promise}: ${day(shipment.promised_on, locale)}`}{shipment.tracking && <> · {text.tracking}: {shipment.tracking}</>}{order.shipments.length > 1 && goodsIn(shipment) && <p>{goodsIn(shipment)}</p>}{deliveryNote(shipment) && <p>{deliveryNote(shipment)}</p>}
-            {trips.seen && ride ? <TripCard locale={locale} path={path} row={ride} seen={trips.seen} name={rideName} /> : <TripUnknown locale={locale} shipment={shipment} name={rideName} {...trips} />}</li>;
+            {trips.seen && ride ? <TripCard locale={locale} path={path} row={ride} seen={trips.seen} name={rideName} cash={order.cash?.state === "cash_due" ? money(order.cash.amount_minor) : undefined} /> : <TripUnknown locale={locale} shipment={shipment} name={rideName} {...trips} />}</li>;
         })}</ul><TripNotes locale={locale} {...trips} /></>}
         {order.transfers.length > 0 && <><h2>{text.transfers}</h2><ul>{order.transfers.map((transfer) => <li key={transfer.id}>{status(transfer.status)}</li>)}</ul></>}
         {(order.appointment || order.can_book) && <><h2>{text.pickup}</h2>

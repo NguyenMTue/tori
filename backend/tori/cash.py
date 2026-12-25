@@ -206,7 +206,7 @@ def cash_delivery(
     db: Database,
     key: IdempotencyKey,
 ) -> CashActionView:
-    from tori.delivery_trips import last_trip, settle  # it imports this module
+    from tori.delivery_trips import last_trip, miss, settle  # it imports this module
 
     response.headers["Cache-Control"] = "no-store"
     with db.begin():
@@ -268,16 +268,19 @@ def cash_delivery(
             )
             details["reason"] = data.reason
             shipment_status = "shipped"
+            # The simulated ride ends too, or the clock would take it to the door.
+            trip = last_trip(db, shipment.id)
+            if trip is not None and trip.failed_at is None:
+                if isinstance(data, CashAbsence):
+                    miss(trip, now, data.reason)
+                else:
+                    settle(trip, now)
+                    trip.paused = True
             if data.action == "refuse" or shipment.cash_delivery_attempts == 2:
                 shipment_status = "returning"
                 payment.state = "void"
                 for unit, _ in lock_units(db, order):
                     unit.disposition = "awaiting_receipt"
-                # Its simulated ride ends here, or the clock would take it to the door.
-                trip = last_trip(db, shipment.id)
-                if trip is not None:
-                    settle(trip, now)
-                    trip.paused = True
         shipment.status = shipment_status
         record(db, order, operation, actor.id, now, details=details)
         cash = cash_view(payment)

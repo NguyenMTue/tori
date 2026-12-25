@@ -21,6 +21,7 @@ const copy = {
   vi: {
     label: "Giao hàng mô phỏng", honest: "Đây là mô phỏng cho bài học. Không có hãng vận chuyển nào và không có hàng thật trên đường.",
     left: "Vừa rời cửa hàng", on_way: "Đang tới", near: "Sắp đến nơi", paused: "Đang tạm dừng", arrived: "Đã tới nơi", waiting: "Nhân viên xác nhận sau khi bạn nhận hàng.", confirm: "Hãy xác nhận sau khi khách nhận hàng.",
+    pay: (amount: string) => `Trả ${amount} tiền mặt khi nhận hàng.`, collect: (amount: string) => `Cần thu ${amount} tiền mặt.`, record: "Ghi nhận ở phần Tiền mặt",
     failed: "Lần giao này chưa thành công", still: "còn khoảng", expected: "Dự kiến tới lúc", to: "đến", reason: "Lý do", attempt: "Lần giao thứ",
     steps: { left: "Đã rời cửa hàng", on_way: "Đang giao", near: "Sắp đến nơi", delivered: "Đã giao" }, done: "đã xong",
     tilt: "Xem 3D", flat: "Xem từ trên xuống", drawn: "Xem đường vẽ", map: "Xem bản đồ", stop: "Dừng chuyển động", go: "Cho chuyển động", loading: "Đang mở bản đồ…",
@@ -31,6 +32,7 @@ const copy = {
   en: {
     label: "Simulated delivery", honest: "This is a simulation for a course. There is no carrier and no real parcel on the road.",
     left: "Just left the store", on_way: "On its way", near: "Almost there", paused: "Paused", arrived: "At the destination", waiting: "Staff confirm once you have received it.", confirm: "Confirm once the customer has received it.",
+    pay: (amount: string) => `Pay ${amount} in cash when you receive the parcel.`, collect: (amount: string) => `Collect ${amount} in cash.`, record: "Record it under Cash",
     failed: "This attempt did not succeed", still: "about", expected: "Expected at", to: "to", reason: "Reason", attempt: "Attempt",
     steps: { left: "Left the store", on_way: "On its way", near: "Almost there", delivered: "Delivered" }, done: "done",
     tilt: "View in 3D", flat: "View from above", drawn: "View drawn road", map: "View map", stop: "Stop motion", go: "Allow motion", loading: "Opening the map…",
@@ -119,8 +121,8 @@ function DrawnRoad({ share, moving, label, store, target }: { share: number; mov
   </div>;
 }
 
-/** One ride. The page around it says the state of the parcel, and TripNotes what holds for all rides. */
-export function TripCard({ locale, path, row, seen, name, desk, cashDue }: { locale: Locale; path: string; row: Delivery; seen: Seen; name?: string; desk?: boolean; cashDue?: boolean }) {
+/** One ride. The page around it says the state of the parcel, and TripNotes what holds for all rides. `cash` is the amount still to pay at the door. */
+export function TripCard({ locale, path, row, seen, name, desk, cash }: { locale: Locale; path: string; row: Delivery; seen: Seen; name?: string; desk?: boolean; cash?: string }) {
   const text = copy[locale];
   const { trip } = row;
   const still = useSyncExternalStore(onCalm, () => calm.matches);
@@ -183,7 +185,8 @@ export function TripCard({ locale, path, row, seen, name, desk, cashDue }: { loc
       {/* Spoken once for each step, not for every minute that passes. */}
       <p className="sr-only" role="status">{headline ?? text.steps.delivered}</p>
       {arrives && <p>{text.expected} {clock(arrives)}{trip.pace === "real" && ` ${text.to} ${clock(arrives + 15 * 60_000)}`}</p>}
-      {trip.state === "arrived" && !(desk && cashDue) && <p>{desk ? text.confirm : text.waiting}</p>}
+      {cash && trip.state !== "delivered" && <p><strong>{desk ? text.collect(cash) : text.pay(cash)}</strong>{desk && <> <a href="#staff-cash">{text.record}</a></>}</p>}
+      {trip.state === "arrived" && !(desk && cash) && <p>{desk ? text.confirm : text.waiting}</p>}
       {trip.state === "failed" && <p>{text.reason}: {trip.failed_reason}</p>}
       {trip.attempt > 1 && <p>{text.attempt} {trip.attempt}</p>}
       <ol className="trip-steps">{steps.map(([step, label], index) => <li key={step} aria-current={index === current ? "step" : undefined} data-done={index < current || undefined}>

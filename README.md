@@ -300,7 +300,8 @@ days are not listed until their day. Open the order to
 use its existing fulfillment actions. An unpaid cash order shows the amount
 and deadline, and is not offered as collected until the cash is recorded.
 Record the cash in the “Cash” section of the order page: at pickup, at the door
-together with the delivery, or as a missed visit, a refusal or a returned parcel.
+together with the delivery, or as a missed visit, a refusal or a returned parcel. A simulated ride of a cash
+order ends there too, not with “Mark delivered”.
 Only an administrator can record there that a cash refund was paid back.
 
 Set `TORI_LOW_STOCK_THRESHOLD` on the API to classify a positive sellable

@@ -199,6 +199,56 @@ test("a delivered cash order is paid at the door", async ({ page, browser, isMob
   await accessible(page, "order-cash-paid");
 });
 
+test("a simulated ride of a cash order ends with the cash at the door", async ({ page, browser, isMobile }) => {
+  test.slow(); // A whole order with two people signed in.
+  await page.emulateMedia({ reducedMotion: "reduce", colorScheme: isMobile ? "dark" : "light" });
+  await signIn(page, `cash-door-${isMobile ? "phone" : "desktop"}@example.test`);
+  const id = await order(page, true);
+  const staff = await desk(browser, page, "aftercare-staff@example.test");
+  await staff.goto(`/admin/orders/${id}`);
+  const panel = staff.getByRole("region", { name: "Tiền mặt" });
+  const amount = (await panel.getByText(/Chưa thanh toán · Cần thu/).textContent())!.match(/[\d.]+\s₫/)![0];
+  const deskRide = staff.getByRole("region", { name: "Giao hàng mô phỏng" });
+  const ride = page.getByRole("region", { name: "Giao hàng mô phỏng" });
+  const toTheDoor = async () => {
+    for (const step of ["Đang tới", "Sắp đến nơi", "Đã tới nơi"]) {
+      await staff.getByRole("button", { name: "Sang bước tiếp theo" }).click();
+      await expect(deskRide.getByRole("heading")).toContainText(step);
+    }
+  };
+  await staff.getByRole("button", { name: "Bắt đầu giao (mô phỏng)" }).click();
+  await expect(deskRide.getByText(`Cần thu ${amount} tiền mặt`)).toBeVisible();
+  await page.goto(`/orders/${id}`);
+  await expect(ride.getByText(`Trả ${amount} tiền mặt khi nhận hàng.`)).toBeVisible();
+  await accessible(page, "ride-cash-customer");
+  await toTheDoor();
+  await expect(staff.getByRole("button", { name: "Xác nhận đã giao" })).toHaveCount(0);
+  await accessible(staff, "ride-cash-door");
+
+  // Nobody at home: the cash panel ends this ride, and the next start is the second attempt.
+  await panel.getByRole("textbox", { name: "Lý do" }).fill("Gọi hai lần không ai nghe máy");
+  await panel.getByRole("button", { name: "Không gặp khách" }).click();
+  await staff.getByRole("alertdialog").getByRole("button", { name: "Không gặp khách" }).click();
+  await expect(deskRide.getByRole("heading")).toHaveText("Lần giao này chưa thành công");
+  await page.reload();
+  await expect(ride.getByText("Lý do: Gọi hai lần không ai nghe máy")).toBeVisible();
+  await expect(ride.getByText(`Trả ${amount} tiền mặt khi nhận hàng.`)).toBeVisible();
+  await accessible(page, "ride-cash-missed");
+  await staff.getByRole("button", { name: "Giao lại (mô phỏng)" }).click();
+  await expect(deskRide.getByText("Lần giao thứ 2")).toBeVisible();
+  await toTheDoor();
+
+  await panel.getByRole("button", { name: `Đã thu ${amount}` }).click();
+  await staff.getByRole("alertdialog").getByRole("button", { name: `Đã thu ${amount}` }).click();
+  await expect(panel.getByText(`Đã thu ${amount} tiền mặt.`)).toBeFocused();
+  await expect(deskRide.getByText(/Cần thu/)).toHaveCount(0);
+  await accessible(staff, "ride-cash-paid");
+  await page.reload();
+  await expect(ride.getByRole("listitem").filter({ hasText: "Đã giao" })).toHaveAttribute("aria-current", "step");
+  await expect(page.getByText(/Chưa thanh toán|tiền mặt khi nhận hàng/)).toHaveCount(0);
+  await accessible(page, "ride-cash-delivered");
+});
+
 test("an administrator pays a cash refund back once", async ({ page, browser, isMobile }) => {
   test.slow(); // A whole order with two or three people signed in.
   await signIn(page, `cash-${isMobile ? "phone" : "desktop"}@example.test`);

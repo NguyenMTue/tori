@@ -15,7 +15,7 @@ type CashOrder = {
   /** Sent to an administrator only: nobody else may pay cash back. */
   cash_refunds?: { id: string; amount_minor: number; status: string }[];
   pickup: { state: string } | null;
-  shipments: { id: string; status: string; cash_delivery_attempts?: number }[];
+  shipments: { id: string; status: string; tracking?: string | null; cash_delivery_attempts?: number }[];
 };
 type Question = { action: string; body: object; label: string; title: string; text: string; done: string };
 
@@ -61,6 +61,8 @@ export function StaffCash({ locale, path, order, reload }: { locale: Locale; pat
   const due = cash.state === "cash_due";
   const back = cash.state === "void" && parcel?.status === "returning";
   const atDoor = due && parcel?.status === "shipped";
+  // Without a number the parcel left on a simulated ride, whose card shows the customer the reason.
+  const ride = atDoor && !parcel.tracking;
   const atCounter = due && pickup?.state === "booked";
   const text = note?.text ?? (cash.state === "cash_received" ? vi ? `Đã thu ${amount} tiền mặt.` : `${amount} received in cash.` : undefined);
   if (!due && !back && !text) return null;
@@ -115,7 +117,7 @@ export function StaffCash({ locale, path, order, reload }: { locale: Locale; pat
   const owed = order.cash_refunds?.filter(({ status }) => status === "cash_due") ?? [];
   const received = vi ? `Đã thu ${amount}` : `Received ${amount}`;
   return <section className="admin-panel" aria-labelledby="staff-cash">
-    <h2 id="staff-cash">{vi ? "Tiền mặt" : "Cash"}</h2>
+    <h2 id="staff-cash" tabIndex={-1}>{vi ? "Tiền mặt" : "Cash"}</h2>
     {due && <p className="text-2xl font-semibold">{vi ? "Chưa thanh toán · Cần thu" : "Unpaid · Collect"} {amount}</p>}
     {due && <p>{vi ? "Phải thu tiền mặt trước khi giao hàng." : "Take the cash before handing over the items."}</p>}
     {atCounter && order.cash_deadline && <p>{vi ? "Khách nhận hàng chậm nhất" : "The customer must collect by"} <time dateTime={order.cash_deadline}>{new Intl.DateTimeFormat(vi ? "vi-VN" : "en-US", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Ho_Chi_Minh" }).format(new Date(order.cash_deadline))}</time></p>}
@@ -131,10 +133,11 @@ export function StaffCash({ locale, path, order, reload }: { locale: Locale; pat
         <NativeSelectOption value="saleable">{vi ? "Còn tốt, bán được" : "Good, can be sold"}</NativeSelectOption>
         <NativeSelectOption value="quarantine">{vi ? "Để riêng, không bán" : "Set aside, not for sale"}</NativeSelectOption>
       </NativeSelect></Label>}
-      <Label className="grow">{back ? vi ? "Lý do" : "Reason" : atDoor ? vi ? "Lý do không giao được" : "Reason it was not delivered" : vi ? "Lý do khách từ chối" : "Reason the customer refused"}<Input name="reason" required maxLength={500} pattern=".*\S.*" title={vi ? "Hãy ghi lý do." : "Enter a reason."} /></Label>
+      <Label className="grow">{back ? vi ? "Lý do" : "Reason" : atDoor ? vi ? "Lý do không giao được" : "Reason it was not delivered" : vi ? "Lý do khách từ chối" : "Reason the customer refused"}<Input name="reason" required maxLength={500} pattern=".*\S.*" title={vi ? "Hãy ghi lý do." : "Enter a reason."} aria-describedby={ride ? "staff-cash-reason" : undefined} /></Label>
       {back ? <Button type="submit" value="return" disabled={busy}>{vi ? "Đã nhận lại kiện hàng" : "Parcel is back"}</Button> : <>
         {atDoor && <Button type="submit" value="absent" variant="outline" disabled={busy}>{vi ? "Không gặp khách" : "Customer missed"}</Button>}
         <Button type="submit" value="refuse" variant="outline" disabled={busy}>{vi ? "Khách từ chối" : "Customer refused"}</Button></>}
+      {ride && <small id="staff-cash-reason" className="basis-full">{vi ? "Nếu không gặp khách, khách sẽ thấy lý do này." : "If the customer was missed, they see this reason."}</small>}
     </form>}
     {owed.map((refund) => {
       const sum = formatPrice(refund.amount_minor, locale, "VND");

@@ -104,25 +104,6 @@ def simulated_mails(order_id: UUID) -> list[MailMessage]:
     return mails
 
 
-def cash_ride(path: str, attempt: int = 1) -> None:
-    """A ride of a cash order, as an earlier version let staff start it."""
-    with Session(database_engine()) as db, db.begin():
-        now = database_time(db)
-        shipment = db.get_one(Shipment, UUID(path.rsplit("/", 1)[1]))
-        shipment.status, shipment.shipped_at = "shipped", now
-        db.add(
-            DeliveryTrip(
-                shipment_id=shipment.id,
-                attempt=attempt,
-                pace="demo",
-                duration_seconds=120,
-                started_at=now,
-                base_seconds=0,
-                moved_at=now,
-            )
-        )
-
-
 def rewind(seconds: float) -> None:
     """Let this much time pass for every trip on the road."""
     with Session(database_engine()) as db, db.begin():
@@ -453,7 +434,7 @@ def test_a_failed_attempt_with_cash_counts_as_a_missed_visit(
     with client("staff") as staff, client("two") as two:
         staff_login(staff, stores[0])
         staff_login(two, stores[0])
-        cash_ride(path)
+        steer(staff, path, action="start", pace="demo")
         fail: dict[str, object] = {"action": "fail", "revision": 1, "reason": "Vắng"}
         # Two people report the same visit: it counts once.
         assert 200 in together(
@@ -461,7 +442,7 @@ def test_a_failed_attempt_with_cash_counts_as_a_missed_visit(
         )
         assert len(history(order_id, "cash:absent:")) == 1
         # Arriving never takes the money: the order is still unpaid at the door.
-        cash_ride(path, attempt=2)
+        steer(staff, path, action="start", pace="demo")
         rewind(5000)
         assert buyer.get(f"/api/orders/{order_id}").json()["cash"]["state"] == (
             "cash_due"
@@ -473,51 +454,38 @@ def test_a_failed_attempt_with_cash_counts_as_a_missed_visit(
 
 
 @pytest.mark.parametrize("checkout_data", ["accessory"], indirect=True)
-@pytest.mark.parametrize("meanwhile", ["delivered", "resumed"])
-def test_a_failure_lands_only_on_the_ride_staff_saw(
+def test_a_missed_visit_does_not_count_on_a_parcel_delivered_meanwhile(
     checkout_data: tuple[TestClient, str, list[int]],
     monkeypatch: pytest.MonkeyPatch,
-    meanwhile: str,
 ) -> None:
-    """Between counting the missed visit and marking the ride, another screen acts."""
+    """Between looking at the ride and counting the visit, another screen acts."""
     buyer, sku, stores = checkout_data
     monkeypatch.setenv("TORI_CASH_ENABLED", "1")
     sign_in(buyer)
     set_price(sku, 200_000)
     delivery_zone(sku, stores[0])
-    _, path, _ = delivery_order(buyer, sku)
+    order_id, path, _ = delivery_order(buyer, sku)
     shipment_id = UUID(path.rsplit("/", 1)[1])
 
-    def count_then_act(*args: Any) -> Any:
-        result = cash_delivery(*args)
+    def act_then_count(*args: Any) -> Any:
         with Session(database_engine()) as db, db.begin():
-            if meanwhile == "delivered":
-                shipment = db.get_one(Shipment, shipment_id)
-                shipment.status = "delivered"
-                shipment.delivered_at = database_time(db)
-            else:
-                db.execute(
-                    update(DeliveryTrip)
-                    .where(DeliveryTrip.shipment_id == shipment_id)
-                    .values(revision=DeliveryTrip.revision + 1)
-                )
-        return result
+            shipment = db.get_one(Shipment, shipment_id)
+            shipment.status = "delivered"
+            shipment.delivered_at = database_time(db)
+        return cash_delivery(*args)
 
-    monkeypatch.setattr("tori.delivery_trips.cash_delivery", count_then_act)
+    monkeypatch.setattr("tori.delivery_trips.cash_delivery", act_then_count)
     with client("staff") as staff:
         staff_login(staff, stores[0])
-        cash_ride(path)
-        steer(staff, path, action="fail", revision=1, reason="Vắng")
+        steer(staff, path, action="start", pace="demo")
+        late = steer(staff, path, 409, action="fail", revision=1, reason="Vắng")
+        assert late["code"] == "shipment_not_deliverable"
+    assert history(order_id, "cash:absent:") == []
     with Session(database_engine()) as db:
         trip = db.scalars(
             select(DeliveryTrip).where(DeliveryTrip.shipment_id == shipment_id)
         ).one()
         assert (trip.failed_at, trip.failed_reason, trip.paused) == (None, None, False)
-        missed = select(AdminAuditEvent).where(
-            AdminAuditEvent.subject_id == str(shipment_id),
-            AdminAuditEvent.action == "shipment.miss",
-        )
-        assert db.scalars(missed).all() == []
 
 
 @pytest.mark.parametrize("checkout_data", ["accessory"], indirect=True)
@@ -574,34 +542,59 @@ def test_reading_a_trip_waits_for_no_lock(
 
 
 @pytest.mark.parametrize("checkout_data", ["accessory"], indirect=True)
-def test_a_cash_order_starts_no_ride(
+@pytest.mark.parametrize("second", ["collect", "absent"])
+def test_the_cash_ends_the_ride_of_a_cash_order(
     checkout_data: tuple[TestClient, str, list[int]],
     monkeypatch: pytest.MonkeyPatch,
+    second: str,
 ) -> None:
-    """No screen records the cash at the door, so its ride could never end well."""
+    """The cash routes say how a visit went; the ride follows them."""
     buyer, sku, stores = checkout_data
     monkeypatch.setenv("TORI_CASH_ENABLED", "1")
     sign_in(buyer)
     set_price(sku, 200_000)
     delivery_zone(sku, stores[0])
     order_id, path, _ = delivery_order(buyer, sku)
+
+    def visit(key: str, **body: object) -> None:
+        for _ in range(2):  # A repeated press changes nothing.
+            answer = staff.post(
+                f"{path}/cash", headers={**headers, "Idempotency-Key": key}, json=body
+            )
+            assert answer.status_code == 200, answer.text
+
+    def ride() -> dict[str, Any]:
+        [row] = buyer.get(f"/api/orders/{order_id}/trips").json()["deliveries"]
+        return {"status": row["status"], **row["trip"]}
+
     with client("staff") as staff:
         staff_login(staff, stores[0])
-        refused = steer(staff, path, 409, action="start", pace="demo")
-        assert refused["code"] == "cash_not_simulated"
-        # Refused before anything happened: the parcel is still in the store.
-        [parcel] = buyer.get(f"/api/orders/{order_id}").json()["shipments"]
-        assert parcel["status"] == "preparing"
-        assert history(order_id, "dispatch:") == []
-        # A ride from before stays readable and can end; it gets no second attempt.
-        cash_ride(path)
-        [row] = buyer.get(f"/api/orders/{order_id}/trips").json()["deliveries"]
-        assert row["trip"]["state"] == "moving"
-        desk = staff.get(f"/api/admin/orders/{order_id}/trips").json()
-        assert desk["deliveries"][0]["trip"]["state"] == "moving"
-        steer(staff, path, action="fail", revision=1, reason="Vắng")
-        again = steer(staff, path, 409, action="start", pace="demo")
-        assert again["code"] == "cash_not_simulated"
+        steer(staff, path, action="start", pace="demo")
+        rewind(5000)
+        assert ride()["state"] == "arrived"
+        plain = staff.post(f"{path}/deliver", headers=headers)
+        assert plain.status_code == 409
+        assert plain.json()["detail"]["code"] == "cash_confirmation_required"
+        visit("one", action="absent", failed_attempts=0, reason="Vắng")
+        first = ride()
+        assert (first["status"], first["state"]) == ("shipped", "failed")
+        assert (first["failed_reason"], first["revision"]) == ("Vắng", 2)
+        gone = steer(staff, path, 409, action="fail", revision=2, reason="Vắng")
+        assert gone["code"] == "trip_not_running"
+
+        again = steer(staff, path, action="start", pace="demo")
+        assert (again["attempt"], again["state"]) == (2, "moving")
+        if second == "collect":
+            due = buyer.get(f"/api/orders/{order_id}").json()["cash"]["amount_minor"]
+            visit("two", action="collect", amount_minor=due)
+            assert (ride()["status"], ride()["state"]) == ("delivered", "delivered")
+            cash = buyer.get(f"/api/orders/{order_id}").json()["cash"]
+            assert cash["state"] == "cash_received"
+        else:
+            visit("two", action="absent", failed_attempts=1, reason="Lại vắng")
+            last = ride()
+            assert (last["status"], last["state"]) == ("returning", "returning")
+            assert last["failed_reason"] == "Lại vắng"
 
 
 @pytest.mark.parametrize("checkout_data", ["accessory"], indirect=True)
@@ -619,7 +612,7 @@ def test_a_refused_parcel_keeps_its_ride_as_it_was(
     seen, desk = f"/api/orders/{order_id}/trips", f"/api/admin/orders/{order_id}/trips"
     with client("staff") as staff:
         staff_login(staff, stores[0])
-        cash_ride(path)
+        steer(staff, path, action="start", pace="demo")
         rewind(60)
         turns: tuple[tuple[str, dict[str, object]], ...] = (
             ("returning", {"action": "refuse", "reason": "Khách từ chối"}),
