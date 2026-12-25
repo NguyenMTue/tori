@@ -9,6 +9,7 @@ import { PageButtons } from "./staff-desk-controls";
 import { Bars, Loading, Nothing, useNavCount, WaitButton } from "./states";
 import { ViewTabs } from "./view-tabs";
 import { saved } from "./staff-saved";
+import { NoNamesHint } from "./no-names-hint";
 import { GuestDone } from "./guest-done";
 import "./workshop.css";
 import { optionText } from "./variant-choices";
@@ -363,12 +364,15 @@ function AssessmentEditor({ locale, initial, onChange }: { locale: Locale; initi
       </div>
       {lines.map((line, index) => {
         const update = (patch: Partial<Line>) => setLines(lines.map((item, itemIndex) => itemIndex === index ? { ...item, ...patch } : item));
-        return <fieldset key={index} className="workshop-fields">
+        return <fieldset key={index} className="workshop-fields items-start">
           <legend>{line.kind === "labour" ? text("Labour", "Công sửa") : text("Part", "Phụ tùng")} {index + 1}</legend>
-          <label>{text("Description", "Mô tả")}<Input value={line.description} maxLength={1000} onChange={(event) => update({ description: event.target.value })} /></label>
+          <div className="grid gap-1">
+            <label>{text("Description", "Mô tả")}<Input value={line.description} maxLength={1000} aria-describedby={`line-${index}-hint`} onChange={(event) => update({ description: event.target.value })} /></label>
+            <NoNamesHint id={`line-${index}-hint`} locale={locale} />
+          </div>
           <label>{text("Line total (VND)", "Thành tiền (VND)")}<Input type="number" min={0} max={1_000_000_000} value={line.amount_vnd} onChange={(event) => update({ amount_vnd: Number(event.target.value) })} /></label>
           {line.part ? <PartFields locale={locale} part={line.part} fit={line.fit_evidence_id} update={update} /> : <label>{text("Minutes", "Số phút")}<Input type="number" min={15} max={240} step={15} value={line.minutes} onChange={(event) => update({ minutes: Number(event.target.value) })} /></label>}
-          <Button type="button" variant="outline" onClick={() => setLines(lines.filter((_, itemIndex) => index !== itemIndex))}>{text("Remove line", "Bỏ dòng")}</Button>
+          <Button type="button" variant="outline" className="self-center" onClick={() => setLines(lines.filter((_, itemIndex) => index !== itemIndex))}>{text("Remove line", "Bỏ dòng")}</Button>
         </fieldset>;
       })}
       <WaitButton busy={busy} type="submit">{text("Send new version", "Gửi phiên bản mới")}</WaitButton>
