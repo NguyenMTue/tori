@@ -46,7 +46,8 @@ function post<T>(path: string, data: object, key?: string): Promise<T> {
 
 const language = (locale: Locale): Text => (english, vietnamese) => locale === "en" ? english : vietnamese;
 const money = (locale: Locale, amount: number) => formatPrice(amount, locale, "VND");
-const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Ho_Chi_Minh", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+const localDay = (time: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Ho_Chi_Minh", year: "numeric", month: "2-digit", day: "2-digit" }).format(time);
+const today = () => localDay(new Date());
 const clock = (locale: Locale, dateStyle?: "medium") => new Intl.DateTimeFormat(locale === "vi" ? "vi-VN" : "en-US", { timeZone: "Asia/Ho_Chi_Minh", dateStyle, timeStyle: "short" });
 const when = (locale: Locale, date: string, dateStyle?: "medium") => clock(locale, dateStyle).format(new Date(date));
 
@@ -80,10 +81,10 @@ const scopes: Record<string, [string, string]> = {
   "build-check": ["Assembly and safety check.", "Lắp ráp và kiểm tra an toàn."],
 };
 
-export function SlotPicker({ locale, service, stores, storeId, bookingId, askContact, onPick, busy }: { locale: Locale; service: string; stores: Store[]; storeId?: number; bookingId?: string; askContact?: boolean; onPick: (store: number, start: string, revision: number, contact: string) => Promise<void>; busy: boolean }) {
+export function SlotPicker({ locale, service, stores, storeId, bookingId, from, askContact, onPick, busy }: { locale: Locale; service: string; stores: Store[]; storeId?: number; bookingId?: string; from?: string; askContact?: boolean; onPick: (store: number, start: string, revision: number, contact: string) => Promise<void>; busy: boolean }) {
   const text = language(locale);
   const [store, setStore] = useState(storeId ?? stores[0]?.id ?? 0);
-  const [day, setDay] = useState(today);
+  const [day, setDay] = useState(() => from && localDay(new Date(from)) > today() ? localDay(new Date(from)) : today());
   const [slots, setSlots] = useState<Availability>();
   const [chosen, setChosen] = useState("");
   const [contact, setContact] = useState("");
@@ -244,7 +245,7 @@ export function WorkshopBooking({ locale }: { locale: Locale }) {
         <Button variant="outline" type="button" disabled={busy} onClick={() => setMove(!move)}>{text("Reschedule", "Đổi lịch")}</Button>
         <WaitButton variant="outline" type="button" busy={busy} onClick={() => act(async () => setBooking(await post<Booking>(`${path}/cancel`, { revision: booking.revision })))}>{text("Cancel booking", "Hủy lịch hẹn")}</WaitButton>
       </div>}
-      {move && booking.state === "booked" && <SlotPicker locale={locale} service={booking.service_code} stores={[]} storeId={booking.store_id} bookingId={booking.id} busy={busy} onPick={async (_, starts_at) => {
+      {move && booking.state === "booked" && <SlotPicker locale={locale} service={booking.service_code} stores={[]} storeId={booking.store_id} bookingId={booking.id} from={booking.starts_at} busy={busy} onPick={async (_, starts_at) => {
         setBusy(true); try { setBooking(await post<Booking>(`${path}/reschedule`, { revision: booking.revision, starts_at })); setMove(false); } finally { setBusy(false); }
       }} />}
     </article>}

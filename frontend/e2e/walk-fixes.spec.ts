@@ -208,3 +208,23 @@ test("a signed-in member of staff learns why the cart does not open", async ({ p
     await expect(page.getByRole("button", { name: "Tải lại giỏ hàng" })).toHaveCount(0);
   }
 });
+
+test("rescheduling opens on the day of the visit, or today when that day is over", async ({ page }) => {
+  const visit = { id: "visit", name: "Quick Check", store_id: 1, store_name_en: "Hanoi", store_name_vi: "Hà Nội", service_code: "quick-check", revision: 1, state: "booked" };
+  const days: (string | null)[] = [];
+  await page.route("**/api/workshop/availability?*", (route) => {
+    days.push(new URL(route.request().url()).searchParams.get("day"));
+    return route.fulfill({ json: { starts_at: [], service_revision: 1 } });
+  });
+  const date = page.locator("input[type=date]");
+  // 18:00 UTC is already the next day in Vietnam.
+  await page.route("**/api/bookings/visit", (route) => route.fulfill({ json: { ...visit, starts_at: "2099-06-01T18:00:00Z", ends_at: "2099-06-01T18:30:00Z" } }));
+  await page.goto("/workshop/bookings/visit");
+  await page.getByRole("button", { name: "Đổi lịch" }).click();
+  await expect(date).toHaveValue("2099-06-02");
+  await expect.poll(() => [...new Set(days)]).toEqual(["2099-06-02"]);
+  await page.route("**/api/bookings/visit", (route) => route.fulfill({ json: { ...visit, starts_at: "2020-06-01T03:00:00Z", ends_at: "2020-06-01T03:30:00Z" } }));
+  await page.reload();
+  await page.getByRole("button", { name: "Đổi lịch" }).click();
+  await expect(date).toHaveValue((await date.getAttribute("min"))!);
+});
