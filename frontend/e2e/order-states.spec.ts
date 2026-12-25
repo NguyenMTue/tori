@@ -116,6 +116,56 @@ for (const locale of locales) test(`an order whose goods were refunded without t
   await expect(page.getByText(/Bạn không cần thanh toán thêm|No further payment/)).toHaveCount(0);
 });
 
+for (const locale of locales) test(`an order that ended says one thing about its money in ${locale}`, async ({ page }) => {
+  test.slow(); // Eighteen states.
+  const vi = locale === "vi";
+  const [half, unit] = [{ amount_minor: 425000, includes_delivery_fee: false }, { id: "unit", line_id: "line", shipment_id: null, net_minor: 850000, disposition: "restored" }];
+  const [due, back] = [{ ...half, amount_minor: 850000, status: "due" }, { ...half, amount_minor: 850000, status: "succeeded" }];
+  const ends = {
+    cancelled: { state: "closed", cancelled: true, units: [unit] },
+    late: { state: "closed", cancelled: false, units: [unit] },
+    returned: { state: "kept", cancelled: false, units: [unit] },
+  };
+  const card = vi ? "Tiền đang được gửi về thẻ bạn đã dùng" : "The money is being sent to the card you used";
+  const all = vi ? "Bạn được hoàn 850.000 ₫" : "You get ₫850,000 back";
+  const paid: Record<string, [order: object, words: string[]]> = {
+    unpaid: [{ payment_status: "unpaid", state: "closed" }, [vi ? "Bạn không cần trả gì cho đơn này." : "You do not need to pay anything for this order."]],
+    deposit: [{ payment_status: "checking", deposit_minor: 85000, cash: { ...cash, method: "cash_pickup", state: "void", deposit_minor: 85000 }, units: [{ ...unit, net_minor: 85000 }], refunds: [{ ...due, amount_minor: 85000 }] }, [vi ? "Bạn được hoàn 85.000 ₫" : "You get ₫85,000 back", card]],
+    paid: [{ payment_status: "paid", refunds: [due] }, [all, card]],
+    waiting: [{ payment_status: "checking", refunds: [{ ...due, status: "needs_review" }] }, [all, vi ? "Cửa hàng đang kiểm tra khoản hoàn này" : "The store is checking this refund"]],
+    partly: [{ payment_status: "paid", refunds: [{ ...half, status: "succeeded" }, { ...half, status: "cash_due" }] }, [all, vi ? "đã hoàn 425.000 ₫" : "₫425,000 is already refunded", vi ? "Cửa hàng trả lại 425.000 ₫ bằng tiền mặt." : "The store pays ₫425,000 back in cash."]],
+    refunded: [{ payment_status: "refunded", refunds: [back] }, [vi ? "Khoản tiền đã được hoàn." : "The money has been refunded."]],
+  };
+  let shown = {};
+  await page.route(`**/api/orders/${id}`, (route) => route.fulfill({ json: { ...customerOrder, ...shown } }));
+  await page.route("**/api/**/warranty", (route) => route.fulfill({ json: [] }));
+  await page.addInitScript((value) => localStorage.setItem("tori-locale", value), locale);
+  for (const [end, ended] of Object.entries(ends)) for (const [money, [order, expected]] of Object.entries(paid)) {
+    shown = { ...ended, ...order };
+    await page.goto(`/orders/${id}`);
+    await expect(page.locator(".checkout-totals")).toBeVisible();
+    const words = (await page.locator("main").innerText()).replace(/\s/g, " ");
+    for (const sentence of expected) expect(words, `${end} ${money}`).toContain(sentence);
+    if (money === "unpaid") continue;
+    expect(words, `${end} ${money}`).not.toMatch(/Đang kiểm tra thanh toán|không thanh toán lại|không (cần|phải) (trả|thanh toán)|Payment being checked|do not pay again|not (need|have) to pay|No further payment/);
+  }
+});
+
+for (const locale of locales) test(`cancelling an order with a paid deposit does not say that nothing is owed in ${locale}`, async ({ page }) => {
+  const held = { method: "cash_pickup", state: "cash_due", amount_minor: 765000, currency: "VND", deposit_minor: 85000 };
+  await open(page, locale, `/orders/${id}`, { ...customerOrder, payment_status: "deposit_paid", deposit_minor: 85000, cash: held, aftercare: { ...customerOrder.aftercare, cancel_pickup: true } });
+  await page.route(`**/api/orders/${id}/cancel`, async (route) => {
+    await page.route(`**/api/orders/${id}`, (reload) => reload.fulfill({ json: { ...customerOrder, state: "closed", cancelled: true, revision: 2, payment_status: "checking", deposit_minor: 85000, cash: { ...held, state: "void" }, refunds: [{ amount_minor: 85000, status: "due", includes_delivery_fee: false }] } }));
+    await route.fulfill({ json: {} });
+  });
+  await page.getByRole("checkbox").check();
+  const cancel = { name: locale === "vi" ? "Hủy toàn bộ hàng nhận tại cửa hàng" : "Cancel all goods for pickup" };
+  await page.getByRole("button", cancel).click();
+  await page.getByRole("alertdialog").getByRole("button", cancel).click();
+  await expect(page.locator(".notice[data-tone=success]")).toContainText(locale === "vi" ? "Xem mục Hoàn tiền" : "Check Refunds");
+  await expect(page.getByText(locale === "vi" ? "Bạn được hoàn 85.000 ₫" : "You get ₫85,000 back")).toBeVisible();
+});
+
 for (const locale of locales) test(`a cancelled parcel has no expected date in ${locale}`, async ({ page }) => {
   const shipments = [{ ...parcel, status: "cancelled", tracking: null }];
   await open(page, locale, `/orders/${id}`, { ...customerOrder, cancelled: true, shipments });

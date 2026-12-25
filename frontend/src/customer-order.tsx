@@ -14,7 +14,7 @@ import { day, OrderWarranty } from "./warranty";
 import { bookingStates, FirstService } from "./workshop";
 import { NativeSelect, NativeSelectOption } from "./components/ui/native-select";
 import { storeName, useStores } from "./use-stores";
-import { refundStatus } from "./refund-status";
+import { refundNote, refundStatus } from "./refund-status";
 import { Loading, WaitButton } from "./states";
 import { GuestDone } from "./guest-done";
 
@@ -197,14 +197,20 @@ function OrderView({ locale, orderId, result }: { locale: Locale; orderId: strin
   const money = (amount: number) => formatPrice(amount, locale, order?.currency ?? "VND");
   const deposit = order?.deposit_minor ?? 0;
   const vi = locale === "vi";
+  // Every item came back and is refunded or about to be; a visit that still stands keeps the order alive.
+  const returned = !!order && order.state === "kept" && order.refunds.length > 0 && order.units.length > 0 && order.units.every((unit) => unit.disposition !== "active")
+    && order.refunds.reduce((sum, refund) => sum + refund.amount_minor, 0) >= order.units.reduce((sum, unit) => sum + unit.net_minor, 0)
+    && !order.workshop.some((visit) => ["booked", "checked_in"].includes(visit.state));
+  const moneyBack = order && (order.cancelled || order.state === "closed" || returned) ? refundNote(order.refunds, money, locale) : undefined;
   const time = (value: string) => new Intl.DateTimeFormat(locale === "vi" ? "vi-VN" : "en-US", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Ho_Chi_Minh" }).format(new Date(value));
 
   return <section className="checkout-page">
     <h1 ref={heading} tabIndex={-1}>{result && order ? headline : text.title}</h1>
     {!order && (failed ? <><p role="alert">{text.unavailable}</p><p><Link to="/account/order-access">{text.find}</Link></p></> : <Loading locale={locale} rows={6} />)}
     {order && <>
-      {!result && <><p role="status">{headline}</p>{order.state === "checking" && order.payment_status === "checking" ? <p>{paymentStatusNote}</p>
-        : <p><strong>{text.paymentStatus[order.payment_status][0]}</strong>{paymentStatusNote && ` — ${paymentStatusNote}`}</p>}</>}
+      {!result && <p role="status">{headline}</p>}
+      {moneyBack ? <p><strong>{moneyBack.amount}</strong> — {moneyBack.how}</p> : !result && (order.state === "checking" && order.payment_status === "checking" ? <p>{paymentStatusNote}</p>
+        : <p><strong>{text.paymentStatus[order.payment_status][0]}</strong>{paymentStatusNote && ` — ${paymentStatusNote}`}</p>)}
       <p>{text.reference}: <strong>{order.id}</strong></p>
       {order.placed_at && <p>{locale === "vi" ? "Ngày đặt" : "Ordered on"}: <strong>{day(order.placed_at, locale)}</strong></p>}
       {order.trade_in_refusal && <RefusedHandover refusal={order.trade_in_refusal} order={order} money={money} time={time} locale={locale} />}
@@ -222,7 +228,7 @@ function OrderView({ locale, orderId, result }: { locale: Locale; orderId: strin
       {deposit > 0 && (order.state === "pending" || order.state === "checking") && <p className="notice" data-tone="info">{vi
         ? `Tiền đặt cọc bằng thẻ là ${money(deposit)}, ${money(order.total_minor - deposit)} còn lại trả tại cửa hàng. Cửa hàng giữ hàng 7 ngày kể từ khi nhận được tiền cọc.`
         : `The deposit by card is ${money(deposit)}, the remaining ${money(order.total_minor - deposit)} is paid at the store. The store holds the goods for 7 days from the moment the deposit is paid.`}</p>}
-      {deposit > 0 && order.state === "closed" && order.refunds.length > 0 && <p className="notice" data-tone="info">{vi
+      {deposit > 0 && order.state === "closed" && order.refunds.length > 0 && !moneyBack && <p className="notice" data-tone="info">{vi
         ? `Bạn được hoàn lại toàn bộ tiền đặt cọc ${money(deposit)} và không phải trả phần còn lại.`
         : `You get the whole deposit of ${money(deposit)} back and do not have to pay the rest.`}</p>}
       {order.state === "pending" && order.payment_status === "unpaid" && order.total_minor > 0 && <p><Link to={`/checkout?payment=${encodeURIComponent(order.id)}`}>{text.resume}</Link></p>}
