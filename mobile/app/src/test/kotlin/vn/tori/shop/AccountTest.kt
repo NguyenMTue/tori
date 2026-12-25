@@ -31,10 +31,14 @@ class AccountTest {
 
     @Volatile
     private var forgotten = 0
+
+    /** What the phone remembers when the app closes. */
+    @Volatile
+    private var owner: String? = null
     private val signedIn get() = shop.requests.last().headers["Cookie"] == "__Host-tori=secret"
     private val model by lazy {
         Cookies.kept = emptyList()
-        AccountViewModel(shop.api(Cookies), onSignOut = { forgotten++ }) { changes++ }
+        AccountViewModel(shop.api(Cookies), ::owner, onSignOut = { forgotten++ }) { changes++ }
     }
 
     private fun cookie(value: String, age: Int, body: String, code: Int): MockResponse =
@@ -58,6 +62,8 @@ class AccountTest {
         model.refresh()
         assertNull(settled { it.profile is Load.Ready }.profile.data)
         assertEquals(listOf("GET /api/me"), shop.asked)
+        // A visitor's own test rides stay on the phone.
+        assertEquals(0, forgotten)
     }
 
     @Test
@@ -136,6 +142,49 @@ class AccountTest {
         assertNull(state.orders.data)
         assertEquals(1, forgotten)
         assertEquals(before + 1, changes)
+    }
+
+    @Test
+    fun `a session that ended forgets the same as a sign-out`() {
+        serve()
+        model.signIn("an@example.test", "a long password")
+        settled { it.orders is Load.Ready }
+        val before = changes
+        Cookies.kept = emptyList()
+        model.refresh()
+        settled { it.profile is Load.Ready && it.profile.data == null }
+        assertEquals(1, forgotten)
+        assertEquals(before + 1, changes)
+        assertNull(owner)
+    }
+
+    @Test
+    fun `a session that ended while the app was closed is forgotten too`() {
+        serve()
+        owner = "an@example.test"
+        model.refresh()
+        settled { it.profile is Load.Ready }
+        assertEquals(1, forgotten)
+    }
+
+    @Test
+    fun `the next person to sign in never finds the visits of the one before`() {
+        serve()
+        owner = "binh@example.test"
+        model.signIn("an@example.test", "a long password")
+        settled { it.orders is Load.Ready }
+        assertEquals(1, forgotten)
+        assertEquals("an@example.test", owner)
+    }
+
+    @Test
+    fun `the same person's visits stay when the app opens again`() {
+        serve()
+        shop.answers["GET /api/me"] = { shop.reply("""{"email":"an@example.test","role":"customer"}""") }
+        owner = "an@example.test"
+        model.refresh()
+        settled { it.orders is Load.Ready }
+        assertEquals(0, forgotten)
     }
 
     @Test

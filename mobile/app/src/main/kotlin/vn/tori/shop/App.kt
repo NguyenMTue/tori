@@ -12,8 +12,14 @@ import vn.tori.shop.feature.visit.setAlarm
 class App : Application() {
     val api: ToriApi by lazy { toriApi(BuildConfig.ORIGIN, WebCookies()) }
 
+    private val kept by lazy { getSharedPreferences("visits", Context.MODE_PRIVATE) }
+
+    /** Whose visits these are after a sign-in; see AccountViewModel. */
+    var owner: String?
+        get() = kept.getString("owner", null)
+        set(value) = kept.edit().putString("owner", value).apply()
+
     val visits: Visits by lazy {
-        val kept = getSharedPreferences("visits", Context.MODE_PRIVATE)
         Visits({ kept.getString("all", null) }, { kept.edit().putString("all", it).apply() }, { setAlarm(this, it) })
     }
 

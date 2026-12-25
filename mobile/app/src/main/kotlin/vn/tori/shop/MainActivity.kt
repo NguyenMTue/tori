@@ -143,7 +143,7 @@ private fun ToriNav(opened: String?, onOpened: () -> Unit) {
     val app = context.applicationContext as App
     val api = app.api
     val cart = viewModel { CartViewModel(api) }
-    val account = viewModel { AccountViewModel(api, onSignOut = app::forgetVisits, onSession = cart::restart) }
+    val account = viewModel { AccountViewModel(api, app::owner, onSignOut = app::forgetVisits, onSession = cart::restart) }
     val cartState by cart.state.collectAsStateWithLifecycle()
 
     val backStack = rememberNavBackStack(Main(Tab.BIKES))
