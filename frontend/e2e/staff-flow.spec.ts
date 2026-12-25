@@ -108,4 +108,31 @@ for (const locale of ["vi", "en"]) {
       await expect(page.getByRole("alert").filter({ hasText: text })).toBeVisible();
     }
   });
+
+  test(`the repair quote says what the customer still needs to approve it in ${locale}`, async ({ page }) => {
+    const visit = { id: "0a1b2c3d-6da9-4daf-8a83-56dace17bf45", name: "Kiểm tra", store_id: 1, service_code: "repair-assessment", revision: 1, state: "completed", starts_at: "2030-01-03T03:00:00Z", ends_at: "2030-01-03T03:30:00Z", contact: "0901234567" };
+    await desk(page, locale, { "/api/admin/workshop/assessments": [visit] });
+    let sent = 0;
+    await page.route(`**/api/admin/bookings/${visit.id}/*`, (route) => {
+      if (route.request().method() === "POST") sent++;
+      return route.request().method() === "POST" ? route.fulfill({ status: 422, json: { detail: [] } }) : route.fulfill({ status: 404, json: { detail: { code: "repair_quote_not_found" } } });
+    });
+    await page.goto("/admin/workshop/assessments");
+    await page.getByRole("button", { name: /0a1b2c3d|0901234567/ }).click();
+    const send = page.getByRole("button", { name: vi ? "Gửi phiên bản mới" : "Send new version" });
+    const missing = page.getByText(vi ? "Khách chưa duyệt được phiên bản này. Còn thiếu:" : "The customer cannot approve this version yet. Missing:");
+    await expect(missing).toContainText(vi ? "giờ bắt đầu sửa, công việc hoặc phụ tùng" : "a start time, labour or a part");
+    await page.getByLabel(vi ? "Lý do cho phạm vi" : "Reason for scope").fill("Chain");
+    await page.getByLabel(vi ? "Giờ bắt đầu sửa" : "Proposed repair start").fill("2030-01-04T09:00");
+    await page.getByRole("button", { name: vi ? "Thêm công sửa" : "Add labour" }).click();
+    await expect(missing).toHaveCount(0);
+    // A line without words is stopped here and never becomes a version the customer reads.
+    await send.click();
+    await expect(page.getByLabel(vi ? "Mô tả" : "Description")).toBeFocused();
+    expect(sent).toBe(0);
+    await page.getByLabel(vi ? "Mô tả" : "Description").fill("Fit a chain");
+    await send.click();
+    const refusal = page.getByRole("alert").filter({ hasText: vi ? "Hãy kiểm tra số tiền, số phút, phụ tùng và giờ bắt đầu trong báo giá rồi gửi lại." : "Check the amounts, minutes, parts and start time of the quote, then send it again." });
+    await expect(refusal).toBeInViewport();
+  });
 }

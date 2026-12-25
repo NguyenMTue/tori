@@ -310,23 +310,31 @@ function AssessmentEditor({ locale, initial, onChange }: { locale: Locale; initi
   const [error, setError] = useState<unknown>();
   const [busy, setBusy] = useState(false);
   const [lines, setLines] = useState<Line[]>([]);
+  const [start, setStart] = useState("");
+  const [quoteProblem, setQuoteProblem] = useState("");
   const repair = initial.service_code === "repair-assessment";
   const title = useRef<HTMLHeadingElement>(null);
   // The list above can be fifty rows long, so the chosen booking would open out of view.
   useEffect(() => { title.current?.focus(); }, []);
   useEffect(() => { if (repair) readQuote<StaffQuote>(path).then(setQuote).catch(setError); else setQuote(null); }, [path, repair]);
   const act = async (callback: () => Promise<void>) => {
-    setBusy(true); setError(undefined);
+    setBusy(true); setError(undefined); setQuoteProblem("");
     try { await callback(); saved(text("Saved.", "Đã lưu.")); } catch (cause) { setError(cause); }
     finally { setBusy(false); }
   };
+  // What the server asks of a version before the customer can approve it; it may still be sent without.
+  const missing = [
+    !start && text("a start time", "giờ bắt đầu sửa"),
+    !lines.length && text("labour or a part", "công việc hoặc phụ tùng"),
+    lines.some((line) => line.part && line.fit_evidence_id == null) && text("the fit evidence of a part", "bằng chứng lắp vừa của phụ tùng"),
+  ].filter(Boolean);
   const editable = repair && booking.state === "completed" && quote !== undefined;
   return <article className="workshop-panel">
     <h2 ref={title} tabIndex={-1}>{repair ? text("Assessment", "Kiểm tra xe") : initial[`name_${locale}`] || initial.name} {booking.id.slice(0, 8)}</h2>
     {initial.visit && <p>{[initial.visit[`name_${locale}`] ?? initial.visit.name, options(initial.visit, locale), initial.visit.sku].filter(Boolean).join(" · ")}</p>}
     <Link to={`/workshop/bookings/${booking.id}`}>{text("Customer booking link", "Liên kết lịch hẹn cho khách")}</Link>
     <p>{text("Contact", "Liên hệ")}: {initial.contact ?? text("Not recorded", "Chưa có")}</p>
-    {error != null && <p role="alert">{errorCopy(error, text)}</p>}
+    {error != null && !quoteProblem && <p role="alert">{errorCopy(error, text)}</p>}
     {(booking.state === "booked" || booking.state === "checked_in") && <WaitButton busy={busy} onClick={() => act(async () => {
       setBooking(await post<Booking>(`${path}/${booking.state === "booked" ? "check-in" : "complete"}`, { revision: booking.revision })); onChange();
     })}>{booking.state === "booked" ? text("Check in bike", "Tiếp nhận xe") : repair ? text("Complete assessment", "Hoàn tất kiểm tra") : text("Complete visit", "Hoàn tất lịch hẹn")}</WaitButton>}
@@ -357,16 +365,19 @@ function AssessmentEditor({ locale, initial, onChange }: { locale: Locale; initi
     </form>}
     {editable && <form className="workshop-panel workshop-form" onSubmit={(event) => {
       event.preventDefault(); const fields = new FormData(event.currentTarget);
-      const start = String(fields.get("start"));
       act(async () => {
         try { setQuote(await post<StaffQuote>(`${path}/quotes`, { previous_version: quote?.version ?? 0, reason: fields.get("reason"), starts_at: start ? `${start}:00+07:00` : null, lines })); }
-        catch (cause) { setQuote(await readQuote<StaffQuote>(path)); throw cause; }
+        catch (cause) {
+          setQuoteProblem(cause instanceof ApiError && cause.status === 422 ? text("Check the amounts, minutes, parts and start time of the quote, then send it again.", "Hãy kiểm tra số tiền, số phút, phụ tùng và giờ bắt đầu trong báo giá rồi gửi lại.") : errorCopy(cause, text));
+          setQuote(await readQuote<StaffQuote>(path));
+          throw cause;
+        }
       });
     }}>
       <h3>{text("Issue a new quote version", "Gửi phiên bản báo giá mới")}</h3>
       <p>{text("Enter the full scope, including work and parts already used. A new version needs new approval.", "Nhập toàn bộ phạm vi, gồm thời gian và phụ tùng đã sử dụng. Phiên bản mới cần được duyệt lại.")}</p>
       <label>{text("Reason for scope or changes", "Lý do cho phạm vi hoặc thay đổi")}<Input name="reason" maxLength={1000} required /></label>
-      <label>{text("Proposed repair start (Vietnam)", "Giờ bắt đầu sửa dự kiến (Việt Nam)")}<Input name="start" type="datetime-local" step={900} /></label>
+      <label>{text("Proposed repair start (Vietnam)", "Giờ bắt đầu sửa dự kiến (Việt Nam)")}<Input name="start" type="datetime-local" step={900} value={start} onChange={(event) => setStart(event.target.value)} /></label>
       <div className="workshop-actions">
         <Button type="button" variant="outline" disabled={!quote} onClick={() => setLines(quote?.lines.map((line) => ({ ...line })) ?? [])}>{text("Copy current scope", "Sao chép phạm vi hiện tại")}</Button>
         <Button type="button" variant="outline" disabled={lines.length >= 40} onClick={() => setLines([...lines, { kind: "labour", description: "", amount_vnd: 0, minutes: 15 }])}>{text("Add labour", "Thêm công sửa")}</Button>
@@ -376,13 +387,14 @@ function AssessmentEditor({ locale, initial, onChange }: { locale: Locale; initi
         const update = (patch: Partial<Line>) => setLines(lines.map((item, itemIndex) => itemIndex === index ? { ...item, ...patch } : item));
         return <fieldset key={index} className="workshop-fields">
           <legend>{line.kind === "labour" ? text("Labour", "Công sửa") : text("Part", "Phụ tùng")} {index + 1}</legend>
-          <label>{text("Description", "Mô tả")}<Input value={line.description} maxLength={1000} onChange={(event) => update({ description: event.target.value })} /></label>
+          <label>{text("Description", "Mô tả")}<Input value={line.description} required pattern=".*\S.*" maxLength={1000} onChange={(event) => update({ description: event.target.value })} /></label>
           <label>{text("Line total (VND)", "Thành tiền (VND)")}<Input type="number" min={0} max={1_000_000_000} value={line.amount_vnd} onChange={(event) => update({ amount_vnd: Number(event.target.value) })} /></label>
           {line.part ? <PartFields locale={locale} part={line.part} fit={line.fit_evidence_id} update={update} /> : <label>{text("Minutes", "Số phút")}<Input type="number" min={15} max={240} step={15} value={line.minutes} onChange={(event) => update({ minutes: Number(event.target.value) })} /></label>}
           <Button type="button" variant="outline" onClick={() => setLines(lines.filter((_, itemIndex) => index !== itemIndex))}>{text("Remove line", "Bỏ dòng")}</Button>
         </fieldset>;
       })}
-      <WaitButton busy={busy} type="submit">{text("Send new version", "Gửi phiên bản mới")}</WaitButton>
+      {!!missing.length && <p>{text("The customer cannot approve this version yet. Missing:", "Khách chưa duyệt được phiên bản này. Còn thiếu:")} {missing.join(", ")}.</p>}
+      <WaitButton busy={busy} error={quoteProblem} type="submit">{text("Send new version", "Gửi phiên bản mới")}</WaitButton>
     </form>}
   </article>;
 }
