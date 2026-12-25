@@ -1739,6 +1739,21 @@ def test_deleting_the_account_declines_an_open_trade_in(shop: Shop) -> None:
     assert str(asked_for) not in {item["id"] for item in waiting}
 
 
+def test_no_new_words_on_the_trade_in_of_a_deleted_account(shop: Shop) -> None:
+    _, admin, sku, stores = shop
+    credit = quoted_credit(sku, stores[0], 2_000_000)
+    with Session(database_engine()) as db, db.begin():
+        erase(db, db.get_one(User, buyer_id(sku)), [], [])
+    for action in ("quote", "decline"):
+        late = admin.post(
+            f"/api/admin/trade-ins/{credit}/{action}",
+            headers=headers,
+            json={"revision": 1, "credit_vnd": 5, "note": "Called Jo"},
+        )
+        assert late.status_code == 409, late.text
+        assert late.json()["detail"]["code"] == "trade_in_closed"
+
+
 def test_two_orders_cannot_spend_one_credit(shop: Shop) -> None:
     buyer, _, sku, stores = shop
     credit = quoted_credit(sku, stores[0], 1_000_000)

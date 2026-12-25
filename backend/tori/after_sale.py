@@ -44,6 +44,7 @@ from tori.models import (
     TradeIn,
     User,
     Variant,
+    removed,
 )
 from tori.orders import IdempotencyKey
 from tori.product_photos import read_body
