@@ -1,16 +1,18 @@
 import assert from "node:assert/strict";
-import { existsSync, openSync, readFileSync, readSync, statSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { validateBytes } from "gltf-validator";
 import { Box3, Matrix4, Quaternion, Vector3 } from "three";
 import { test } from "vitest";
 import { modelPath, models, sideInView } from "./live-model.ts";
 
-test("every model in the map is a glTF binary file under 2.5 MB", () => {
+test("every model in the map is a valid glTF binary file under 2.5 MB and 60,000 triangles", async () => {
   for (const name of Object.keys(models)) {
-    const file = new URL(`../public${modelPath(name)}`, import.meta.url);
-    const header = Buffer.alloc(4);
-    readSync(openSync(file, "r"), header, 0, 4, 0);
-    assert.equal(header.toString("latin1"), "glTF", name);
-    assert.ok(statSync(file).size <= 2_500_000, `${name} is over 2.5 MB`);
+    const file = readFileSync(new URL(`../public${modelPath(name)}`, import.meta.url));
+    assert.equal(file.toString("latin1", 0, 4), "glTF", name);
+    assert.ok(file.length <= 2_500_000, `${name} is over 2.5 MB`);
+    const { info, issues } = await validateBytes(new Uint8Array(file));
+    assert.equal(issues.numErrors, 0, `${name}: ${issues.messages[0]?.message}`);
+    assert.ok(info.totalTriangleCount <= 60_000, `${name} has ${info.totalTriangleCount} triangles`);
   }
 });
 
@@ -40,7 +42,8 @@ function modelSize(name) {
 
 /** The longest side of a product of each catalogue category, in metres: least and most. */
 const longest = {
-  city: [1.6, 2], mtb: [1.6, 2], "e-bike": [1.6, 2], kids: [1.1, 1.6], folding: [1.3, 1.7],
+  // The shortest e-bike is a folding one.
+  city: [1.6, 2], mtb: [1.6, 2], road: [1.6, 1.8], gravel: [1.6, 1.85], "e-bike": [1.4, 2], kids: [1.1, 1.6], folding: [1.3, 1.7],
   adult: [.24, .4], gloves: [.15, .35], jersey: [.5, .9], socks: [.15, .45], bag: [.12, .45],
   saddle: [.2, .32], "bar-tape": [.05, .25], pedals: [.07, .15], tyre: [.6, .8], chain: [.15, 1.6],
   "front-light": [.04, .15], "rear-light": [.03, .12], "light-set": [.05, .2], "gps-computer": [.05, .15], "cadence-sensor": [.02, .08],
