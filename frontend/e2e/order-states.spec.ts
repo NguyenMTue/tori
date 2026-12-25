@@ -224,3 +224,13 @@ for (const locale of locales) test(`the desk names a confirmed order and says wh
   await expect(page.getByRole("button", { name: locale === "vi" ? "Duyệt" : "Approve", exact: true })).toBeVisible();
   await expect(waits).toHaveCount(0);
 });
+
+for (const locale of locales) test(`cancelling an unpaid cash order promises no refund in ${locale}`, async ({ page }) => {
+  const aftercare = { ...customerOrder.aftercare, cancel_pickup: true };
+  await open(page, locale, `/orders/${id}`, { ...customerOrder, cash, aftercare });
+  await page.getByRole("checkbox").check();
+  await page.route(`**/api/orders/${id}/cancel`, (route) => route.fulfill({ json: {} }));
+  await page.route(`**/api/orders/${id}`, (route) => route.fulfill({ json: { ...customerOrder, cancelled: true, cash: { ...cash, state: "void" } } }));
+  await page.getByRole("button", { name: locale === "vi" ? "Hủy toàn bộ hàng nhận tại cửa hàng" : "Cancel all goods for pickup" }).click();
+  await expect(page.locator(".notice[data-tone=success]")).toHaveText(locale === "vi" ? "Đã ghi nhận hủy hàng. Bạn không phải trả tiền." : "Cancellation recorded. You have nothing to pay.");
+});
