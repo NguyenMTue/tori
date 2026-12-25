@@ -295,6 +295,7 @@ test("the privacy page is reached from every page and fits", async ({ page }, in
     await expect(page.getByRole("listitem").filter({ hasText: locale === "vi" ? "Tên hiển thị của đánh giá bị xóa cùng tài khoản" : "The display name of a review is removed with the account" }))
       .toContainText(locale === "vi" ? "xóa đánh giá trước" : "delete the review first");
     await expect(page.getByText(locale === "vi" ? "vốn không kèm tên" : "never showed a name")).toHaveCount(0);
+    await expect(page.getByText(locale === "vi" ? "Mô tả việc sửa xe và vị trí lắp phụ tùng cũng được giữ nguyên; nhân viên được nhắc không ghi tên hay số điện thoại vào đó." : "Descriptions of repair work and of where a part was fitted stay as they are too; staff are reminded not to write a name or phone number there.")).toBeVisible();
     for (const theme of ["light", "dark"]) {
       const dark = page.getByRole("switch", { name: locale === "vi" ? "Giao diện tối" : "Dark theme" });
       if (await dark.isChecked() !== (theme === "dark")) await dark.click();
