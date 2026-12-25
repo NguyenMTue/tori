@@ -192,7 +192,9 @@ def test_demo_activity_is_opt_in_quiet_and_added_once(
         assert len(reviews) == first["reviews"] >= 10
         assert {kind for *_, kind in reviews} > {"bike"}
         for review, email, order_id, _ in reviews:
-            assert review.sample and email.endswith("@demo-activity.test")
+            # Hidden from a release that has no label for it.
+            assert review.sample_shown and review.hidden
+            assert email.endswith("@demo-activity.test")
             assert db.get_one(Order, order_id).principal == review.author_id
             collected = select(func.max(OrderHistory.recorded_at)).where(
                 OrderHistory.order_id == order_id, OrderHistory.operation == "collect"

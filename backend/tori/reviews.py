@@ -160,7 +160,7 @@ def reviews(
     )
     if product is None:
         raise HTTPException(404, "Product not found")
-    shown = (Variant.product_id == product, Review.hidden.is_(False))
+    shown = (Variant.product_id == product, Review.shown)
     count, average, samples = db.execute(
         select(
             func.count().filter(~Review.sample),
@@ -317,7 +317,7 @@ def managed_reviews(
     return [
         ManagedReview(
             **PublicReview.model_validate(row, from_attributes=True).model_dump(),
-            hidden=row.hidden,
+            hidden=not row.shown,
             slug=slug,
             product=product,
         )
@@ -337,9 +337,9 @@ def manage_all(
     staff_user(request, db, admin_only=True)
     filters = []
     if sample is not None:
-        filters.append(Review.sample.is_(sample))
+        filters.append(Review.sample == sample)
     if hidden is not None:
-        filters.append(Review.hidden.is_(hidden))
+        filters.append(Review.shown != hidden)
     rows = managed_reviews(db, managed(*filters).limit(limit + 1).offset(offset))
     return ManagedPage(items=rows[:limit], more=len(rows) > limit)
 
@@ -369,8 +369,11 @@ def moderate(
         review = db.get(Review, review_id, with_for_update=True)
         if review is None or review.deleted_at is not None:
             raise HTTPException(404, "Review not found")
-        if review.hidden != data.hidden:
-            review.hidden = data.hidden
+        if review.shown == data.hidden:
+            if review.sample:
+                review.sample_shown = not data.hidden
+            else:
+                review.hidden = data.hidden
             audit_change(db, actor.id, "review.moderate", subject_id=review_id)
             db.add(
                 ReviewChange(

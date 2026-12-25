@@ -411,8 +411,8 @@ def account_data(db: Database, user: User, now: datetime) -> Record:
                 Review.rating,
                 Review.body,
                 Review.display_name,
-                Review.hidden,
-                Review.sample,
+                (~Review.shown).label("hidden"),
+                Review.sample.label("sample"),
                 Review.created_at,
             )
             .join(OrderLine, OrderLine.id == Review.line_id)

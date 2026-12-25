@@ -4,7 +4,8 @@ from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, select, text, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from test_checkout import (
     add_code,
@@ -224,7 +225,8 @@ def test_samples_never_count_as_real_reviews(shop: Shop) -> None:
                 author_id=shop.author,
                 rating=5,
                 body="Mẫu",
-                sample=True,
+                hidden=True,
+                sample_shown=True,
             )
             for line in lines[:2]
         )
@@ -242,6 +244,52 @@ def test_samples_never_count_as_real_reviews(shop: Shop) -> None:
     path = f"/api/me/reviews/{page['items'][1]['id']}"
     edit = {"rating": 1, "body": "Real?"}
     assert shop.buyer.patch(path, headers=headers, json=edit).status_code == 404
+
+
+def test_a_release_without_the_label_never_shows_a_sample(shop: Shop) -> None:
+    sample, real = (UUID(shop.buy()) for _ in range(2))
+    with Session(database_engine()) as db, db.begin():
+        row = Review(
+            line_id=sample,
+            author_id=shop.author,
+            rating=5,
+            body="Mẫu",
+            hidden=True,
+            sample_shown=True,
+        )
+        db.add(row)
+        db.flush()
+        review_id = row.id
+    shop.write(str(real), body="Real")
+
+    def seen_before_the_label() -> list[str]:
+        """What the release before the label asks for."""
+        with Session(database_engine()) as db:
+            query = "SELECT body FROM reviews WHERE NOT hidden AND author_id = :author"
+            return list(db.scalars(text(query), {"author": shop.author}))
+
+    def desk(hidden: bool) -> list[object]:
+        rows = shop.admin.get(
+            "/api/admin/reviews", params={"hidden": hidden, "sample": True, "limit": 50}
+        ).json()["items"]
+        return [row["hidden"] for row in rows if row["id"] == str(review_id)]
+
+    # An administrator hides it and brings it back; the older release sees no change.
+    for down in (False, True, False):
+        assert shop.moderate(review_id, down) == 204
+        page = shop.buyer.get(shop.path).json()
+        assert (page["real"]["count"], page["samples"]) == (1, 0 if down else 1)
+        assert desk(down) == [down] and desk(not down) == []
+        [listed] = [
+            row
+            for row in shop.admin.get(f"/api/admin/products/{shop.sku}/reviews").json()
+            if row["id"] == str(review_id)
+        ]
+        assert listed["hidden"] is down
+        assert seen_before_the_label() == ["Real"]
+    # Nor can that release, or a query by hand, bring a sample out as a real review.
+    with pytest.raises(IntegrityError), Session(database_engine()) as db:
+        db.execute(update(Review).where(Review.id == review_id).values(hidden=False))
 
 
 def test_reviews_come_in_pages_and_staff_can_filter_them(shop: Shop) -> None:

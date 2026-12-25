@@ -217,7 +217,8 @@ def add_reviews(engine: Engine, planned: list[SampleReview], end: datetime) -> i
                     rating=item.rating,
                     body=item.body,
                     display_name=f"Khách mẫu {item.plan.customer:02}",
-                    sample=True,
+                    hidden=True,
+                    sample_shown=True,
                     created_at=at + min(timedelta(days=item.days), room * item.share),
                 )
                 .on_conflict_do_nothing(

@@ -7,6 +7,7 @@ from pydantic import JsonValue
 from sqlalchemy import (
     BigInteger,
     CheckConstraint,
+    ColumnElement,
     Computed,
     DateTime,
     ForeignKey,
@@ -21,6 +22,7 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import Mapped, mapped_column, synonym
 
 from tori.db import Base
@@ -1597,14 +1599,16 @@ class Review(Base):
         CheckConstraint(
             "char_length(display_name) BETWEEN 1 AND 40", name="display_name"
         ),
+        CheckConstraint("sample_shown IS NULL OR hidden", name="sample_hidden"),
         CheckConstraint("deleted_at IS NULL OR hidden", name="deleted"),
     )
     line_id: Mapped[UUID] = mapped_column(ForeignKey("order_lines.id"))
     author_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
     hidden: Mapped[bool] = mapped_column(server_default=text("false"))
-    # Written by the demo seed, never by a buyer: always labelled, never in a rating.
-    sample: Mapped[bool] = mapped_column(server_default=text("false"))
+    # NULL for what a buyer wrote. A sample of the demo seed is always `hidden`, so a
+    # release that can't label it never shows it; this says whether it is on show here.
+    sample_shown: Mapped[bool | None]
     # Only what the author typed for the public; never taken from the account.
     display_name: Mapped[str | None] = mapped_column(Text)
     # Taken back by the author after moderation: the row keeps its change log.
@@ -1614,6 +1618,24 @@ class Review(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+
+    @hybrid_property
+    def sample(self) -> bool:
+        return self.sample_shown is not None
+
+    @sample.inplace.expression
+    @classmethod
+    def _sample(cls) -> ColumnElement[bool]:
+        return cls.sample_shown.is_not(None)
+
+    @hybrid_property
+    def shown(self) -> bool:
+        return not self.hidden if self.sample_shown is None else self.sample_shown
+
+    @shown.inplace.expression
+    @classmethod
+    def _shown(cls) -> ColumnElement[bool]:
+        return func.coalesce(cls.sample_shown, ~cls.hidden)
 
 
 class ReviewChange(Base):
