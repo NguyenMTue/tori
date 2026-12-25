@@ -42,6 +42,7 @@ class AdminAuditEvent(Base):
     action: Mapped[str] = mapped_column(Text)
     subject_id: Mapped[str | None] = mapped_column(Text)
     store_id: Mapped[int | None]
+    details: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
 
 
 class Store(Base):
@@ -1156,19 +1157,67 @@ class ReturnClaim(Base):
 class ReturnPhoto(Base):
     __tablename__ = "return_photos"
     __table_args__ = (
-        CheckConstraint("claim_id IS NULL OR content IS NOT NULL", name="sent"),
+        CheckConstraint(
+            "(claim_id IS NULL AND trade_in_id IS NULL) OR content IS NOT NULL",
+            name="sent",
+        ),
+        CheckConstraint(
+            "(claim_id IS NULL OR order_id IS NOT NULL) AND "
+            "(order_id IS NULL OR trade_in_id IS NULL)",
+            name="subject",
+        ),
         Index("ix_return_photos_owner_id", "owner_id", "created_at"),
     )
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
-    order_id: Mapped[UUID] = mapped_column(ForeignKey("orders.id"), index=True)
+    # Null for a photo of a bike offered in trade.
+    order_id: Mapped[UUID | None] = mapped_column(ForeignKey("orders.id"), index=True)
     # Null until a return request uses the photo.
     claim_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("return_claims.id"), index=True
+    )
+    trade_in_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("trade_ins.id"), index=True
     )
     owner_id: Mapped[UUID] = mapped_column(Uuid)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     # In the database, not in the folder of public product photos.
     content: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
+
+
+class TradeIn(Base):
+    __tablename__ = "trade_ins"
+    __table_args__ = (
+        UniqueConstraint("user_id", "request_key"),
+        CheckConstraint("status IN ('requested', 'quoted', 'declined')", name="status"),
+        CheckConstraint(
+            "(status = 'quoted') = (credit_vnd IS NOT NULL) AND "
+            "(credit_vnd IS NULL OR credit_vnd BETWEEN 1 AND 99999999)",
+            name="credit",
+        ),
+        CheckConstraint("status <> 'declined' OR note IS NOT NULL", name="refusal"),
+        CheckConstraint("order_id IS NULL OR status = 'quoted'", name="spent"),
+        Index(
+            "uq_trade_ins_order_id",
+            "order_id",
+            unique=True,
+            postgresql_where=text("order_id IS NOT NULL"),
+        ),
+    )
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"), index=True)
+    # Where the customer brings the old bike.
+    store_id: Mapped[int] = mapped_column(ForeignKey("stores.id"))
+    request_key: Mapped[str] = mapped_column(Text)
+    bike: Mapped[str] = mapped_column(Text)
+    condition: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(Text)
+    credit_vnd: Mapped[int | None] = mapped_column(BigInteger)
+    note: Mapped[str | None] = mapped_column(Text)
+    # The order that holds the credit; cleared again if that order never goes through.
+    order_id: Mapped[UUID | None] = mapped_column(ForeignKey("orders.id"))
+    requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revision: Mapped[int] = mapped_column(server_default="1")
 
 
 class OrderAction(Base):
@@ -1530,6 +1579,53 @@ class AssistantExchange(Base):
     question: Mapped[str] = mapped_column(Text)
     answer: Mapped[str] = mapped_column(Text)
     product_ids: Mapped[list[str]] = mapped_column(JSONB)
+
+
+class KnowledgeAnswer(Base):
+    """What staff have written about one topic. The assistant reads it to answer."""
+
+    __tablename__ = "knowledge_answers"
+    __table_args__ = (
+        CheckConstraint(
+            "char_length(title_vi) BETWEEN 1 AND 200 AND char_length(title_en) <= 200",
+            name="title",
+        ),
+        CheckConstraint(
+            "char_length(body_vi) BETWEEN 1 AND 2000 AND char_length(body_en) <= 2000",
+            name="body",
+        ),
+        CheckConstraint("revision > 0", name="revision"),
+    )
+
+    key: Mapped[str] = mapped_column(Text, primary_key=True)
+    title_vi: Mapped[str] = mapped_column(Text)
+    body_vi: Mapped[str] = mapped_column(Text)
+    # Empty until somebody translates it: the assistant can tell it in English anyway.
+    title_en: Mapped[str] = mapped_column(Text, server_default="")
+    body_en: Mapped[str] = mapped_column(Text, server_default="")
+    published: Mapped[bool] = mapped_column(server_default=text("false"))
+    revision: Mapped[int] = mapped_column(server_default="1")
+
+
+class KnowledgeText(Base):
+    """A question of customers, or a sentence, that leads to what it is about."""
+
+    __tablename__ = "knowledge_texts"
+    __table_args__ = (
+        UniqueConstraint("source", "text"),
+        Index(
+            None,
+            "text",
+            postgresql_using="gist",
+            postgresql_ops={"text": "gist_trgm_ops"},
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    source: Mapped[str] = mapped_column(Text)  # "answer:delivery", "journal:chon-co-xe"
+    text: Mapped[str] = mapped_column(Text)
+    # Written by a person. The sentences are cut from their source again when it changes.
+    question: Mapped[bool]
 
 
 class SupportHours(Base):

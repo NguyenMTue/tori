@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from tori.auth import passwords
 from tori.db import database_engine
 from tori.journal import photos
+from tori.knowledge import refresh, seed_knowledge
 from tori.models import (
     DeliveryCoverage,
     DeliveryLocality,
@@ -217,6 +218,11 @@ def main() -> None:
         help="add only the missing journal articles, safe on a database with orders",
     )
     parser.add_argument(
+        "--answers-only",
+        action="store_true",
+        help="load only the answers of the assistant, safe on a database with orders",
+    )
+    parser.add_argument(
         "--activity",
         action="store_true",
         help="add labelled demo orders, workshop bookings and stock receipts once",
@@ -262,7 +268,13 @@ def main() -> None:
     if args.journal_only:
         with Session(database_engine()) as db, db.begin():
             articles = seed_journal(db)
+            refresh(db)
         print(f"Added {articles} journal articles.")
+        return
+    if args.answers_only:
+        with Session(database_engine()) as db, db.begin():
+            answers = seed_knowledge(db)
+        print(f"Loaded {answers} answers for the assistant.")
         return
     with Session(database_engine()) as db, db.begin():
         if not args.allow_orders and db.scalar(select(Order.id).limit(1)) is not None:
@@ -278,6 +290,7 @@ def main() -> None:
             )
         }
         articles = seed_journal(db)
+        answers = seed_knowledge(db)
         areas = seed_delivery(db, stores)
         slots = seed_calendar(db, stores)
         try:
@@ -287,6 +300,7 @@ def main() -> None:
     print("Demonstration data only: stock, fees, times and accounts are not real.")
     print(f"Added {products} products, {areas} delivery areas, {slots} pickup times.")
     print(f"Added {articles} journal articles.")
+    print(f"Loaded {answers} answers for the assistant.")
     print("\n".join(report))
 
 

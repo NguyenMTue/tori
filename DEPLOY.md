@@ -118,6 +118,12 @@ Phải in `UPDATE 3`. Sau đó chạy lại `--activity` vẫn xong bình thư�
 
 Cửa hàng đã nạp từ bản cũ (ảnh còn trỏ tới trang của hãng) thì chạy lại lệnh trên một lần sau khi cập nhật: chỉ phần ảnh đổi sang ảnh của Tori, không thêm hàng. Nếu cửa hàng đã có đơn, thêm `--allow-orders` vào cuối lệnh.
 
+Câu trả lời của trợ lý nạp riêng, chạy lại sau mỗi lần cập nhật cũng được (câu nhân viên đã sửa thì giữ nguyên):
+
+```sh
+docker compose -p tori-prod --env-file .env.prod -f compose.prod.yaml exec api python -m tori.demo --answers-only
+```
+
 Không bao giờ nạp các tệp `frontend/e2e/*.sql`: chúng tạo tài khoản có mật khẩu ai cũng đọc được trong kho code.
 
 **Tài khoản quản trị đầu tiên.** Bật đăng nhập Google ở bước 6, đăng nhập trang một lần bằng tài khoản Google của bạn, rồi chạy (thay email):
@@ -231,6 +237,8 @@ Nếu bản trước chưa có trang bảo mật tài khoản, lệnh cũng dừ
 
 - Còn thư báo đổi mật khẩu hoặc báo yêu cầu xóa tài khoản chưa gửi. Bản đó không biết loại thư này và sẽ dừng gửi mọi thư. Cách xử lý: đợi `mail-worker` gửi xong (thư hết hạn sau 24 giờ) rồi chạy lại lệnh.
 - Đã xác nhận xóa ít nhất một tài khoản. Trang nhật ký thay đổi của bản đó sẽ báo lỗi ở dòng xóa tài khoản. Không quay lại bản đó nữa, hãy sửa lỗi rồi đưa bản mới lên bằng `./deploy.sh`.
+
+Nếu bản trước chưa có dịch vụ sau bán hàng, lệnh cũng dừng khi đã có yêu cầu thu cũ nào: bản đó sẽ xóa ảnh xe cũ sau 24 giờ và không trả lại khoản thu cũ khi đơn bị hủy. Không quay lại bản đó nữa, hãy sửa lỗi rồi đưa bản mới lên bằng `./deploy.sh`. Lịch thử xe và lịch bảo dưỡng năm đầu không chặn lệnh này.
 
 ## 8. Khôi phục dữ liệu
 

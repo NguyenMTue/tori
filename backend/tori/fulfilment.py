@@ -48,6 +48,7 @@ from tori.orders import (
 )
 from tori.rates import calendar_date, database_time
 from tori.rewards import sync_rewards
+from tori.trade_in_credit import sync_trade_in
 from tori.workshop import earliest_pickup, has_dependent_work, occupied, slot_available
 
 router = APIRouter()
@@ -226,6 +227,7 @@ class OrderDetail(BaseModel):
     discount_minor: int
     reward_points: int
     reward_minor: int
+    trade_in_minor: int
     refunds: list["RefundView"]
     shipments: list[ShipmentView]
     transfers: list[TransferView]
@@ -564,6 +566,7 @@ def record(
         )
     )
     sync_rewards(db, order)
+    sync_trade_in(db, order)
 
 
 def cancelled_orders(db: Session, order_ids: list[UUID]) -> set[UUID]:
@@ -658,6 +661,7 @@ def get_order(
             reward_points=quote.reward_points,
             reward_minor=quote.reward_minor,
             refunds=[RefundView.model_validate(refund) for refund in refunds],
+            trade_in_minor=quote.trade_in_minor,
             shipments=[ShipmentView.model_validate(shipment) for shipment in shipments],
             transfers=[TransferView.model_validate(transfer) for transfer in transfers],
             appointment=PickupView(
