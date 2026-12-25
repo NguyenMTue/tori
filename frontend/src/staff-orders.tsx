@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Link, useParams } from "react-router";
 import { Button } from "./components/ui/button";
-import { formatPrice, type Locale } from "./api";
+import { formatPrice, type Currency, type Locale } from "./api";
 import { request, RequestError, useAdminData } from "./staff-request";
 import { actions } from "./handover";
+import { refundStatus } from "./refund-status";
 import { OpenWarrantyRequests, StaffWarranty } from "./staff-warranty";
 import { day } from "./warranty";
 import { NativeSelect, NativeSelectOption } from "./components/ui/native-select";
@@ -14,15 +15,18 @@ import type { Store } from "./use-stores";
 import { Loading, Nothing, WaitButton } from "./states";
 import { saved } from "./staff-saved";
 
-type Summary = { id: string; state: string; payment_reviews: string[] };
+type Summary = { id: string; state: string; cancelled?: boolean; payment_reviews: string[] };
+type Row = Summary & { customer_name?: string | null };
 type OwnedBike = { id: string; sku: string; last_event_id: number };
 type Order = Summary & {
   operator_store_id: number | null;
   shipments: { id: string; store_id: number; status: string; promised_on: string; tracking: string | null }[];
   transfers: { id: string; source_store_id: number; destination_store_id: number; status: string }[];
-  units: { last_event_id: number; owned_bike: OwnedBike | null; id: string; name: string; sku: string; size: string | null; finish: string | null; disposition: string }[];
-  pickup: { store_id: number; starts_at: string; state: string } | null;
+  units: { last_event_id: number; owned_bike: OwnedBike | null; id: string; name: string; sku: string; size: string | null; finish: string | null; disposition: string; shipment_id: string | null }[];
+  pickup: { store_id: number; starts_at: string; state: string; ready?: boolean; can_mark_ready?: boolean } | null;
   cash?: { state: string; amount_minor: number } | null;
+  currency: Currency;
+  refunds?: { amount_minor: number; status: string; includes_delivery_fee: boolean }[];
   returns: { id: string; unit_id: string; status: string; reason: string; condition: string | null; verified_issue: string | null; inspection_reason: string | null; photos?: string[]; exchange?: { sku: string; options: Record<string, string>; reserved: boolean; expires_at: string | null } | null; exchange_lot?: string | null }[];
 };
 
@@ -32,7 +36,7 @@ const states: Record<string, string> = {
   returning: "Đang chuyển về cửa hàng", returned: "Đã về cửa hàng",
   allocated: "Đã phân bổ", in_transit: "Đang chuyển", arrived: "Đã đến",
   active: "Đang xử lý", awaiting_receipt: "Chờ nhận", quarantined: "Đã cách ly", restored: "Đã nhập lại kho",
-  held: "Đã giữ chỗ", booked: "Đã đặt lịch", collected: "Đã nhận hàng", released: "Đã hủy giữ chỗ",
+  held: "Đã giữ chỗ", booked: "Đã đặt lịch", collected: "Đã nhận hàng", released: "Đã hủy giữ chỗ", ready_to_collect: "Sẵn sàng để nhận",
   requested: "Đã yêu cầu", approved: "Đã duyệt", rejected: "Đã từ chối", received: "Đã tiếp nhận", completed: "Đã hoàn tất", withdrawn: "Khách đã rút", exchanged: "Đã đổi",
   saleable: "Có thể bán", damaged: "Hư hỏng", unused: "Chưa sử dụng", faulty: "Có lỗi", wrong: "Sai sản phẩm",
   wrong_fit: "Không vừa", ineligible: "Không đủ điều kiện",
@@ -45,6 +49,8 @@ const reviewReasons: Record<string, { vi: string; en: string }> = {
   other_refund_in_review: { vi: "Chờ xử lý khoản hoàn tiền khác của đơn này", en: "Waiting for another refund of this order" },
   session_not_found: { vi: "Không tìm thấy phiên thanh toán trên Stripe", en: "No payment session was found at Stripe" },
   refund_outcome_unknown: { vi: "Chưa rõ Stripe đã hoàn tiền hay chưa", en: "Stripe did not confirm whether the refund went through" },
+  refund_refused: { vi: "Khoản hoàn tiền bị từ chối nhiều lần", en: "The refund was refused several times" },
+  refund_bounced: { vi: "Stripe báo đã hoàn tiền, sau đó báo không thành công", en: "Stripe reported the refund as done, then as failed" },
   provider_refund_missing: { vi: "Không tìm thấy khoản hoàn tiền trên Stripe", en: "The refund was not found at Stripe" },
   dispute_open: { vi: "Khách đang khiếu nại khoản thanh toán", en: "The payment is disputed" },
   unknown_refund: { vi: "Stripe có khoản hoàn tiền không do Tori tạo", en: "Stripe shows a refund Tori did not create" },
@@ -68,13 +74,20 @@ export function statusLabel(state: string, locale: Locale) {
   return locale === "vi" ? states[state] ?? state : state.replaceAll("_", " ");
 }
 
+/** "active" says only that a unit was not cancelled or returned; the shipment or pickup says whether the customer has it. */
+function unitState(unit: Order["units"][number], order: Order) {
+  if (unit.disposition !== "active") return unit.disposition;
+  const handedOver = unit.shipment_id ? order.shipments.find((row) => row.id === unit.shipment_id)?.status : order.pickup?.state;
+  return handedOver === "delivered" || handedOver === "collected" ? handedOver : "active";
+}
+
 export function StaffOrders({ locale }: { locale: Locale }) {
   const vi = locale === "vi";
   const [offset, setOffset] = useState(0);
   const [filters, setFilters] = useState({ q: "", state: "", store_id: "" });
   const { data: stores } = useAdminData<Store[]>("/admin/desk-stores");
   const query = new URLSearchParams([["offset", String(offset)], ...Object.entries(filters).filter(([, value]) => value)]);
-  const { data, error } = useAdminData<Summary[]>(`/admin/orders?${query}`);
+  const { data, error } = useAdminData<Row[]>(`/admin/orders?${query}`);
   const filter = (change: Partial<typeof filters>) => { setFilters({ ...filters, ...change }); setOffset(0); };
   return <>
     <h1>{vi ? "Đơn hàng" : "Orders"}</h1>
@@ -94,7 +107,7 @@ export function StaffOrders({ locale }: { locale: Locale }) {
     {error ? <p role="alert">{vi ? "Không tải được đơn hàng." : "Could not load orders."}</p>
       : !data ? <Loading locale={locale} rows={8} />
       : data.length ? <ul className="admin-product-list staff-list">{data.map((row) =>
-        <li key={row.id}><Link to={`/admin/orders/${row.id}`}><strong>{row.id}</strong><span>{statusLabel(row.state, locale)}{!!row.payment_reviews.length && ` · ${reviewText(row.payment_reviews, locale)}`}</span></Link></li>)}</ul>
+        <li key={row.id}><Link to={`/admin/orders/${row.id}`}><div><strong>{row.id}</strong><br /><span>{row.customer_name?.trim() || (vi ? "Khách chưa có tên" : "No customer name")}</span></div><span>{statusLabel(row.cancelled ? "cancelled" : row.state, locale)}{!!row.payment_reviews.length && ` · ${reviewText(row.payment_reviews, locale)}`}</span></Link></li>)}</ul>
       : <Nothing next={vi ? "Đổi từ khóa, trạng thái hoặc cửa hàng để tìm đơn khác." : "Change the search, status or store to find other orders."}>{vi ? "Không có đơn hàng." : "No orders found."}</Nothing>}
     <div className="staff-actions">
       <Button disabled={!offset} onClick={() => setOffset(offset - 25)}>{vi ? "Trang trước" : "Previous page"}</Button>
@@ -110,6 +123,7 @@ export function StaffOrder({ locale, role }: { locale: Locale; role: string }) {
   const { data, setData, error } = useAdminData<Order>(path);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
+  const pickupStatus = useRef<HTMLParagraphElement>(null);
 
   async function act(action: string, body?: object, key?: string) {
     setBusy(true);
@@ -120,6 +134,7 @@ export function StaffOrder({ locale, role }: { locale: Locale; role: string }) {
         headers: key ? { "Idempotency-Key": key } : undefined,
       });
       setData(await request<Order>(path));
+      if (action === "/ready") pickupStatus.current?.focus();
       saved(vi ? "Đã lưu thay đổi." : "Change saved.");
     } catch (error) {
       setProblem((error instanceof RequestError && error.code && exchangeProblems[error.code]?.[locale]) || (vi ? "Không thể xác nhận thay đổi. Hãy tải lại đơn." : "Could not confirm the change. Reload the order."));
@@ -133,7 +148,7 @@ export function StaffOrder({ locale, role }: { locale: Locale; role: string }) {
     <h1>{vi ? "Chi tiết đơn hàng" : "Order details"}</h1>
     {error ? <p role="alert">{vi ? "Không tìm thấy đơn hàng hoặc bạn không có quyền truy cập." : "Order not found or access denied."}</p>
       : !data ? <Loading locale={locale} /> : <div className="staff-panels">
-      <p className="staff-id">{data.id} · {statusLabel(data.state, locale)}</p>
+      <p className="staff-id">{data.id} · {statusLabel(data.cancelled ? "cancelled" : data.state, locale)}</p>
       {!!data.payment_reviews.length && <p role="alert">{reviewText(data.payment_reviews, locale)}</p>}
       {data.cash?.state === "cash_due" && <div className="notice">
         <p><strong>{vi ? "Chưa thanh toán" : "Unpaid"}</strong> · {vi ? "Cần thu" : "Collect"} {formatPrice(data.cash.amount_minor, locale, "VND")}</p>
@@ -141,7 +156,7 @@ export function StaffOrder({ locale, role }: { locale: Locale; role: string }) {
       </div>}
       <section className="admin-panel"><h2>{vi ? "Sản phẩm" : "Items"}</h2>
         {data.units.length ? <ul>{data.units.map((unit) => <li key={unit.id}>
-          <strong>{unit.name}</strong> · {unit.sku}{unit.size && ` · ${unit.size}`}{unit.finish && ` · ${unit.finish}`} · {statusLabel(unit.disposition, locale)}
+          <strong>{unit.name}</strong> · {unit.sku}{unit.size && ` · ${unit.size}`}{unit.finish && ` · ${unit.finish}`} · {statusLabel(unitState(unit, data), locale)}
         </li>)}</ul> : <p>{vi ? "Không có sản phẩm được phân công." : "No assigned items."}</p>}
       </section>
       {data.state === "kept" && data.units.some(u => u.size) && <Evidence units={data.units} locale={locale} busy={busy} error={problem} save={body => act("/handover", body)} />}
@@ -163,8 +178,15 @@ export function StaffOrder({ locale, role }: { locale: Locale; role: string }) {
       </section>)}
       {data.pickup && <section className="admin-panel"><h2>{vi ? "Nhận tại cửa hàng" : "Pickup"}</h2>
         {/* starts_at is the booked slot, not the time of the collection. */}
-        <p>{statusLabel(data.pickup.state, locale)}{data.pickup.state !== "collected" && ` · ${new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Ho_Chi_Minh" }).format(new Date(data.pickup.starts_at))}`}</p>
-        {data.pickup.state === "booked" && data.cash?.state !== "cash_due" && <WaitButton busy={busy} error={problem} onClick={() => void act("/collect")}>{vi ? "Xác nhận đã nhận hàng" : "Mark collected"}</WaitButton>}
+        <p ref={pickupStatus} tabIndex={-1}>{statusLabel(data.pickup.ready ? "ready_to_collect" : data.pickup.state, locale)}{data.pickup.state !== "collected" && ` · ${new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Ho_Chi_Minh" }).format(new Date(data.pickup.starts_at))}`}</p>
+        {data.pickup.state === "booked" && <div className="staff-actions">
+          {/* "Ready" stays last: it goes away once pressed, and a late second click must not mark the order collected. */}
+          {data.cash?.state !== "cash_due" && <WaitButton busy={busy} error={problem} onClick={() => void act("/collect")}>{vi ? "Xác nhận đã nhận hàng" : "Mark collected"}</WaitButton>}
+          {data.pickup.can_mark_ready && <WaitButton busy={busy} error={problem} onClick={() => void act("/ready")}>{vi ? "Báo sẵn sàng" : "Mark ready"}</WaitButton>}
+        </div>}
+      </section>}
+      {!!data.refunds?.length && <section className="admin-panel"><h2>{vi ? "Hoàn tiền" : "Refunds"}</h2>
+        <ul>{data.refunds.map((refund, index) => <li key={index}>{formatPrice(refund.amount_minor, locale, data.currency)} · {refundStatus(refund.status, locale)}{refund.includes_delivery_fee && ` · ${vi ? "Bao gồm phí giao hàng" : "Includes delivery fee"}`}</li>)}</ul>
       </section>}
       <StaffWarranty path={path} order={data} locale={locale} />
       {data.returns.map((claim) => <section key={claim.id} className="admin-panel">

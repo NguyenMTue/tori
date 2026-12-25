@@ -34,6 +34,7 @@ from sqlalchemy.orm import Session
 from tori.account_mail import FakeMailtrap, MailMessage, deliver_mail
 from tori.assistant_tools import Search, search
 from tori.auth import passwords, session_cookie, token_hash
+from tori.checkout import guest_cookie
 from tori.db import database_engine
 from tori.demo import catalogue_path, weights_path
 from tori.discounts import (
@@ -716,9 +717,10 @@ def test_pickup_quote_rate_outage_and_immutable_rounding(
     assert detail["usd_rate"] == {
         "source": source,
         "effective_on": (today - timedelta(days=1)).isoformat(),
+        "vnd_per_usd": "25000",
     }
 
-    adapter.current = RateObservation(source, today, Decimal(26000))
+    adapter.current = RateObservation(source, today, Decimal("26000.0000004"))
     assert refresh_rate(engine, adapter)
     newer = client.post("/api/quotes", headers=headers, json=request).json()
     assert newer["rate_id"] != frozen["rate_id"]
@@ -734,6 +736,9 @@ def test_pickup_quote_rate_outage_and_immutable_rounding(
     cards = client.get("/api/bikes?locale=en&limit=100").json()
     card = next(item for item in cards if item["slug"] == sku)
     assert card["from_price_usd_minor"] == 25_000
+    assert card["usd_rate"]["vnd_per_usd"] == "26000.0000004"
+    cart = client.get("/api/cart", headers=headers).json()
+    assert cart["usd_rate"] == card["usd_rate"]
     local = client.post(
         "/api/quotes", headers=headers, json={**request, "locale": "vi"}
     ).json()
@@ -1944,7 +1949,7 @@ def test_transfer_invites_once_and_reserves_booking_only_after_arrival(
         )
         [ready] = order_mails(order_id)
         assert ready.purpose == "invite_pickup"
-        assert ready.subject == "Đơn hàng Tori của bạn đã sẵn sàng để nhận"
+        assert ready.subject == "Hàng trong đơn Tori của bạn đã có tại cửa hàng nhận"
         assert "000123" not in f"{ready.subject}{ready.body}"
         assert purposes(order_id) == []
         after = client.get(path).json()
@@ -2677,14 +2682,25 @@ def test_discount_rounding_and_stable_unit_ties() -> None:
         unavailable_detail: object = unavailable.value.detail
         assert unavailable_detail == {"code": "discount_unavailable"}
     for total, currency, line_count, expected in (
-        (100_000_000, "USD", 1, "charge_above_maximum"),
-        (10_000, "VND", 101, "charge_too_many_lines"),
+        (
+            100_000_000,
+            "USD",
+            1,
+            {"code": "charge_above_maximum", "limit": 99_999_999, "currency": "USD"},
+        ),
+        (
+            9_999,
+            "VND",
+            1,
+            {"code": "charge_below_minimum", "limit": 10_000, "currency": "VND"},
+        ),
+        (10_000, "VND", 101, {"code": "charge_too_many_lines", "limit": 100}),
     ):
         with pytest.raises(HTTPException) as limit_err:
             check_charge(total, currency, line_count)
         assert limit_err.value.status_code == 409
         limit_detail: object = limit_err.value.detail
-        assert limit_detail == {"code": expected}
+        assert limit_detail == expected
 
 
 def test_discount_stack_and_version_revalidated_on_pay(
@@ -3249,6 +3265,105 @@ def test_guest_recovery_and_explicit_claim(
         )
         assert guest.post(chat + "/close", headers=headers).status_code == 401
         assert buyer.get(order_path).status_code == 404
+
+
+def test_sign_out_ends_guest_rights_and_new_link_ends_old_grants(
+    checkout_data: tuple[TestClient, str, list[int]], full_cap: None
+) -> None:
+    buyer, sku, stores = checkout_data
+    data = pay_request(
+        buyer,
+        sku,
+        1,
+        discount_codes=[add_code(sku)],
+        pickup_store_id=stores[0],
+        pickup_slot_id=pickup_slot(stores[0]),
+    )
+    email = f"{uuid4().hex}@example.test"
+    data["email"] = email
+    placed = buyer.post(
+        "/api/orders", headers={**headers, "Idempotency-Key": "shared"}, json=data
+    )
+    assert placed.status_code == 201, placed.text
+    order_id = placed.json()["order_id"]
+    order_path = f"/api/orders/{order_id}"
+    engine = database_engine()
+
+    def mailed_link(client: TestClient) -> dict[str, str]:
+        with Session(engine) as db, db.begin():
+            # The limit of mails per inbox is not under test here.
+            db.execute(delete(LoginLimit).where(LoginLimit.client.like("mail:%")))
+        request = {"email": email, "order_id": order_id}
+        sent = client.post("/api/order-access", headers=headers, json=request)
+        assert sent.status_code == 202
+        mail = FakeMailtrap()
+        while deliver_mail(engine, mail):
+            pass
+        (link,) = [item.link for item in mail.messages if item.purpose == "access"]
+        return {"token": parse_qs(urlsplit(link).fragment)["token"][0]}
+
+    def redeem_link(client: TestClient) -> None:
+        redeemed = client.post(
+            "/api/order-access/redeem", headers=headers, json=mailed_link(client)
+        )
+        assert redeemed.json() == {"order_id": order_id}
+
+    redeem_link(buyer)
+    opened = buyer.post(
+        "/api/support/threads",
+        headers=headers,
+        json={"client_id": str(uuid4()), "body": "Hello", "order_id": order_id},
+    )
+    assert opened.status_code == 200, opened.text
+    chat = f"/api/support/threads/{opened.json()['id']}/messages"
+    assert buyer.get(chat).status_code == 200
+    guest = buyer.cookies.get(guest_cookie)
+    grant = buyer.cookies.get(grant_cookie)
+    assert guest and grant
+    member = f"{uuid4().hex}@example.test"
+    with Session(engine) as db, db.begin():
+        db.add(User(email=member, password_hash=passwords.hash("member password")))
+    signed_in = buyer.post(
+        "/api/auth/login",
+        headers=headers,
+        json={"email": member, "password": "member password"},
+    )
+    assert signed_in.status_code == 200
+    # Signed in, the browser still holds the guest's order as well.
+    assert buyer.get(order_path).status_code == 200
+    signed_out = buyer.post("/api/logout", headers=headers)
+    assert signed_out.status_code == 204
+    cleared = ",".join(signed_out.headers.get_list("set-cookie")).lower()
+    for name in (session_cookie, guest_cookie, grant_cookie):
+        assert f"{name.lower()}=" in cleared
+    assert buyer.cookies.get(guest_cookie) is None
+    assert buyer.cookies.get(grant_cookie) is None
+    assert buyer.get(order_path).status_code in (401, 404)
+    assert buyer.get(chat).status_code == 401
+    with TestClient(app, base_url=origin, client=(uuid4().hex, 5000)) as replay:
+        for name, value in ((guest_cookie, guest), (grant_cookie, grant)):
+            stale = replay.get(order_path, headers={"Cookie": f"{name}={value}"})
+            assert stale.status_code in (401, 404), name
+            stale = replay.get(chat, headers={"Cookie": f"{name}={value}"})
+            assert stale.status_code == 401, name
+    with (
+        TestClient(app, base_url=origin, client=(uuid4().hex, 5000)) as first,
+        TestClient(app, base_url=origin, client=(uuid4().hex, 5000)) as second,
+    ):
+        # The guest row survived, so a new mailed link still opens the order.
+        redeem_link(first)
+        assert first.get(order_path).status_code == 200
+        assert first.get(chat).status_code == 200
+        unused = mailed_link(first)
+        # A newer link ends the older one, wherever it was opened.
+        redeem_link(second)
+        assert second.get(order_path).status_code == 200
+        assert first.get(order_path).status_code == 404
+        # An older link nobody opened ends too, and the newer access stays.
+        late = first.post("/api/order-access/redeem", headers=headers, json=unused)
+        assert late.status_code == 400
+        assert late.json()["detail"]["code"] == "invalid_mail_proof"
+        assert second.get(order_path).status_code == 200
 
 
 def test_fee_only_quote_respects_charge_minimum(
@@ -4228,6 +4343,12 @@ def test_split_cancellation_refunds_delivery_once_and_checks_first_and_retried_s
     submit_refund(engine, fake, refund_id)
     fake.dispute = False
     fake.fail = False
+    with Session(engine) as db, db.begin():
+        db.execute(
+            update(RefundAttempt)
+            .where(RefundAttempt.refund_id == refund_id)
+            .values(first_sent_at=RefundAttempt.first_sent_at - timedelta(minutes=10))
+        )
     submit_refund(engine, fake, refund_id)
     assert fake.calls == [
         "check",
@@ -4359,6 +4480,17 @@ def test_return_one_unit_uses_original_net_without_shipping(
     with Session(database_engine()) as db:
         refund = db.scalar(select(Refund).where(Refund.order_id == order_id))
         assert refund is not None and not refund.includes_delivery_fee
+    rest = client.post(
+        f"{path}/cancel",
+        headers={**headers, "Idempotency-Key": "rest"},
+        json={
+            "revision": client.get(path).json()["revision"],
+            "shipment_ids": [detail["shipments"][1]["id"]],
+        },
+    )
+    assert rest.status_code == 200, rest.text
+    # Nothing is left with the customer, but one parcel was delivered.
+    assert not client.get(path).json()["cancelled"]
 
 
 def test_cancelled_transfer_credits_destination_only_after_receipt(
@@ -5970,7 +6102,9 @@ def test_booking_move_cancel_and_dependent_pickup(
     assert cancelled.status_code == 200, cancelled.text
     assert cancelled.json()["state"] == "cancelled_by_customer"
     assert cancelled.json()["refund_minor"] == 190000
+    assert not client.get(f"/api/orders/{order_id}").json()["cancelled"]
     assert cancel_goods("after-booking").status_code == 200
+    assert client.get(f"/api/orders/{order_id}").json()["cancelled"]
 
 
 def test_no_show_correction_reserves_only_delta_during_refund_send(

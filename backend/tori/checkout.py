@@ -709,6 +709,7 @@ def edit_service(
             service = db.get(Service, data.service)
             if (
                 service is None
+                or not service.active
                 or service.assessment
                 or db.get(Store, data.store_id) is None
             ):
@@ -1006,7 +1007,7 @@ def service_offers(
     offers = []
     for row in cart.services:
         service = services.get(row.service)
-        if service is None or service.assessment:
+        if service is None or service.assessment or not service.active:
             raise conflict("service_unavailable", revision=cart.revision)
         gross = charge_minor(service.price_vnd, rate)
         fee = no_show_fee(gross)

@@ -3,20 +3,25 @@ from datetime import date, datetime, time, timedelta
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Query, Request, Response
+from fastapi import APIRouter, HTTPException, Path, Query, Request, Response
 from pydantic import BaseModel
 from sqlalchemy import Text, cast, func, or_, select, union_all
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
+from tori.accents import fold, folded
 from tori.aftercare import claim_photos
 from tori.db import Database
 from tori.fulfilment import (
     BookingView,
     CashRefundView,
     ExchangeView,
+    RefundView,
     ShipmentView,
     TransferView,
+    cancelled_orders,
+    pickup_announced,
+    require_announceable,
     require_store,
     staff_user,
 )
@@ -30,13 +35,14 @@ from tori.models import (
     Payment,
     PickupSlot,
     Refund,
+    RefundUnit,
     ReturnClaim,
     Shipment,
     Transfer,
     WorkshopDay,
 )
 from tori.orders import CashPaymentView, cash_view
-from tori.rates import local_time
+from tori.rates import Day, database_time, local_time
 from tori.size_exchange import exchange_views
 from tori.staff_pickup_queue import router as pickup_queue_router
 from tori.workshop import capacity_states, service_names
@@ -70,7 +76,12 @@ def review_reasons(db: Session, order_ids: list[UUID]) -> dict[UUID, list[str]]:
 class DeskOrderSummary(BaseModel):
     id: UUID
     state: str
+    cancelled: bool
     payment_reviews: list[str]
+
+
+class DeskOrderRow(DeskOrderSummary):
+    customer_name: str | None
 
 
 class DeskUnit(BaseModel):
@@ -91,6 +102,8 @@ class DeskPickup(BookingView):
     store_id: int
     day: date
     starts_at: datetime
+    ready: bool
+    can_mark_ready: bool
 
 
 class DeskReturn(BaseModel):
@@ -111,6 +124,8 @@ class DeskOrder(DeskOrderSummary):
     cash: CashPaymentView | None
     cash_deadline: datetime | None
     cash_refunds: list[CashRefundView]
+    currency: str
+    refunds: list[RefundView]
     shipments: list[ShipmentView]
     transfers: list[TransferView]
     units: list[DeskUnit]
@@ -154,6 +169,47 @@ def order_scope(store_id: int) -> ColumnElement[bool]:
     )
 
 
+def can_mark_ready(db: Session, order: Order, appointment: Appointment) -> bool:
+    now = database_time(db)
+    if pickup_announced(db, order, appointment, now):
+        return False
+    try:
+        require_announceable(db, order, appointment, now)
+    except HTTPException:
+        return False
+    return True
+
+
+def store_refunds(
+    db: Session, order_id: UUID, store_id: int | None
+) -> list[RefundView]:
+    """Every refund, or for a store its own part of those with items of more stores."""
+    query = (
+        select(Refund, func.count(RefundUnit.unit_id), func.sum(OrderUnit.net_minor))
+        .outerjoin(RefundUnit, RefundUnit.refund_id == Refund.id)
+        .outerjoin(OrderUnit, OrderUnit.id == RefundUnit.unit_id)
+        .where(Refund.order_id == order_id)
+        .group_by(Refund.id)
+        .order_by(Refund.id)
+    )
+    items = {refund.id: count for refund, count, _ in db.execute(query)}
+    if store_id is not None:
+        # A payment that was not kept goes back whole; a delivery fee alone is no store's.
+        whole = Refund.operation.startswith("reversal:")
+        visits = select(Booking.id).where(Booking.store_id == store_id)
+        query = query.where(
+            or_(whole, unit_scope(store_id), Refund.booking_id.in_(visits))
+        )
+    return [
+        RefundView.model_validate(refund)
+        if count == items[refund.id]
+        else RefundView(
+            amount_minor=own, status=refund.status, includes_delivery_fee=False
+        )
+        for refund, count, own in db.execute(query)
+    ]
+
+
 def order_match(term: str) -> ColumnElement[bool]:
     """Order number, or name, phone or email of the contact, holding this text."""
     contact = Order.snapshot["contact"]
@@ -161,11 +217,11 @@ def order_match(term: str) -> ColumnElement[bool]:
         column.icontains(term, autoescape=True)
         for column in (
             cast(Order.id, Text),
-            contact["name"].astext,
             contact["email"].astext,
             contact["phone"].astext,
         )
     ]
+    matches.append(folded(contact["name"].astext).contains(fold(term), autoescape=True))
     if re.fullmatch(r"[\d\s+().-]*\d[\d\s+().-]*", term):
         # 0901 234 567 and +84 901-234-567 are one number.
         digits = re.sub(r"^(?:84|0)(?=\d{9}$)", "", re.sub(r"\D", "", term))
@@ -179,18 +235,18 @@ def orders(
     request: Request,
     response: Response,
     db: Database,
-    offset: Annotated[int, Query(ge=0)] = 0,
+    offset: Annotated[int, Query(ge=0, le=2_147_483_647)] = 0,
     limit: Annotated[int, Query(ge=1, le=100)] = 25,
     q: Annotated[str, Query(max_length=320)] = "",
     state: Literal["pending", "checking", "kept", "closed"] | None = None,
     store_id: Annotated[int | None, Query(gt=0, le=2_147_483_647)] = None,
-) -> list[DeskOrderSummary]:
+) -> list[DeskOrderRow]:
     response.headers["Cache-Control"] = "no-store"
     with db.begin():
         actor = staff_user(request, db)
         if store_id is not None:
             require_store(actor, store_id)
-        query = select(Order.id, Order.state)
+        query = select(Order.id, Order.state, Order.snapshot["contact"]["name"].astext)
         if actor.store_id is not None:
             query = query.where(order_scope(actor.store_id))
         elif store_id is not None:
@@ -208,12 +264,17 @@ def orders(
             .offset(offset)
             .limit(limit)
         ).all()
-        reasons = review_reasons(db, [order_id for order_id, _ in rows])
+        reasons = review_reasons(db, [order_id for order_id, _, _ in rows])
+        cancelled = cancelled_orders(db, list(reasons))
         return [
-            DeskOrderSummary(
-                id=order_id, state=state, payment_reviews=reasons[order_id]
+            DeskOrderRow(
+                id=order_id,
+                state=state,
+                cancelled=order_id in cancelled,
+                payment_reviews=reasons[order_id],
+                customer_name=name,
             )
-            for order_id, state in rows
+            for order_id, state, name in rows
         ]
 
 
@@ -261,6 +322,7 @@ def order_detail(
         return DeskOrder(
             id=order.id,
             state=order.state,
+            cancelled=order.id in cancelled_orders(db, [order.id]),
             payment_reviews=review_reasons(db, [order.id])[order.id],
             operator_store_id=store_id,
             cash=cash,
@@ -275,6 +337,8 @@ def order_detail(
             ]
             if cash is not None and actor.role == "admin"
             else [],
+            currency=order.currency,
+            refunds=store_refunds(db, order.id, store_id),
             shipments=[
                 ShipmentView.model_validate(row)
                 for row in db.scalars(shipments.order_by(Shipment.id))
@@ -308,6 +372,10 @@ def order_detail(
                     day=appointment[1].starts_at.astimezone(local_time).date(),
                     starts_at=appointment[1].starts_at,
                     state=appointment[0].state,
+                    ready=pickup_announced(
+                        db, order, appointment[0], database_time(db)
+                    ),
+                    can_mark_ready=can_mark_ready(db, order, appointment[0]),
                 )
                 if appointment
                 else None
@@ -349,7 +417,11 @@ class DeskSlot(BaseModel):
 
 @router.get("/pickup-calendar/{store_id}/{day}")
 def pickup_calendar(
-    store_id: int, day: date, request: Request, response: Response, db: Database
+    store_id: Annotated[int, Path(gt=0, le=2_147_483_647)],
+    day: Day,
+    request: Request,
+    response: Response,
+    db: Database,
 ) -> list[DeskSlot]:
     response.headers["Cache-Control"] = "no-store"
     with db.begin():
@@ -409,7 +481,11 @@ class DeskWorkshop(BaseModel):
 
 @router.get("/workshop-calendar/{store_id}/{day}")
 def workshop_calendar(
-    store_id: int, day: date, request: Request, response: Response, db: Database
+    store_id: Annotated[int, Path(gt=0, le=2_147_483_647)],
+    day: date,
+    request: Request,
+    response: Response,
+    db: Database,
 ) -> DeskWorkshop:
     response.headers["Cache-Control"] = "no-store"
     with db.begin():
