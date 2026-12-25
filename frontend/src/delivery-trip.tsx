@@ -52,6 +52,7 @@ const onTheme = (tell: () => void) => {
 
 /**
  * Asks where the parcels are: once, and then every 15 seconds while one is under way and the page is in view.
+ * After a missed visit every minute: a parcel still sent can get another attempt.
  * No path, no question; a new version asks again.
  */
 export function useTrips(path: string | undefined, version: number) {
@@ -63,18 +64,21 @@ export function useTrips(path: string | undefined, version: number) {
     const ask = async () => {
       window.clearTimeout(timer);
       if (document.hidden) return;
+      let pause = 15_000;
       try {
         const answer = await shopRequest<Answer>(`${path}/trips`);
         if (ended) return;
         setSeen({ ...answer, at: performance.now() });
         setLate(false);
-        if (!answer.deliveries.some((row) => row.status === "shipped" && !row.trip.failed_at)) return;
+        const sent = answer.deliveries.filter(({ status }) => status === "shipped");
+        if (!sent.length) return;
+        if (sent.every(({ trip }) => trip.failed_at)) pause = 60_000;
       } catch {
         if (ended) return;
         setLate(true);
       }
       window.clearTimeout(timer);
-      timer = window.setTimeout(ask, 15_000);
+      timer = window.setTimeout(ask, pause);
     };
     const wake = () => { if (!document.hidden) void ask(); };
     void ask();

@@ -104,7 +104,7 @@ test("says every step in words and never delivers by itself", async ({ page }) =
   await expect(page.getByRole("listitem").filter({ hasText: "Đã giao · Dự kiến" })).toBeVisible();
 });
 
-test("asks every 15 seconds, only while a parcel is under way and the tab is in view", async ({ page }) => {
+test("asks every 15 seconds, every minute after a missed visit, and only while the tab is in view", async ({ page }) => {
   await page.clock.install();
   await page.addInitScript(() => Object.defineProperty(document, "hidden", { get: () => !!(window as { away?: boolean }).away }));
   const away = (value: boolean) => page.evaluate((next) => { (window as { away?: boolean }).away = next; document.dispatchEvent(new Event("visibilitychange")); }, value);
@@ -131,13 +131,31 @@ test("asks every 15 seconds, only while a parcel is under way and the tab is in 
   // Back in view: at once, not after the rest of the 15 seconds.
   await next(() => away(false));
   expect(asked).toBe(3);
-  // A missed visit moves nothing until staff start again.
+  // A missed visit moves nothing until staff start again, so the page asks slowly and then shows the new attempt.
   now.trip = ride({ state: "failed", step: "arrived", fraction: 1, rate: 0, remaining_seconds: 0, failed_at: "2027-01-12T02:03:00Z", failed_reason: "Không có người nhận" });
   await next(() => wait(16));
   await expect(card(page).getByRole("heading")).toHaveText("Lần giao này chưa thành công");
   await page.waitForLoadState("networkidle");
   asked = 0;
-  await wait(60);
+  await wait(40);
+  expect(asked).toBe(0);
+  now.trip = ride({ id: "second", attempt: 2 });
+  await wait(25);
+  // Once by the clock, and once more because the page around the card loads again with every new outcome.
+  await expect.poll(() => asked).toBe(2);
+  await expect(card(page).getByRole("heading")).toContainText("Đang tới");
+  await expect(card(page).getByText("Lần giao thứ 2")).toBeVisible();
+  // Under way again, so every 15 seconds again; a delivered parcel has nothing left to ask.
+  now.status = "delivered";
+  now.delivered_at = "2027-01-12T02:05:00Z";
+  now.trip = ride({ id: "second", attempt: 2, state: "delivered", step: "arrived", fraction: 1, rate: 0, remaining_seconds: 0 });
+  asked = 0;
+  await wait(16);
+  await expect.poll(() => asked).toBe(2);
+  await expect(card(page).getByRole("status")).toHaveText("Đã giao");
+  await page.waitForLoadState("networkidle");
+  asked = 0;
+  await wait(70);
   expect(asked).toBe(0);
 });
 
