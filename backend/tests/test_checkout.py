@@ -2055,7 +2055,25 @@ def test_stock_balances_distinguish_held_zero_low_and_unrecorded(
         assert staff.get(f"/api/admin/stock-balances/{other}").status_code == 404
         assert admin.get(f"/api/admin/stock-balances/{other}").status_code == 200
         assert staff.get(path, params={"level": "unknown"}).status_code == 422
-        assert balance("low") == {"sku": sku, "sellable": 1, "level": "low"}
+        with Session(database_engine()) as db:
+            [names] = db.execute(
+                select(Variant.options, Product.id)
+                .join(Product, Product.id == Variant.product_id)
+                .where(Variant.sku == sku)
+            )
+            named = {
+                "name": db.scalar(
+                    select(ProductTranslation.name).where(
+                        ProductTranslation.product_id == names.id,
+                        ProductTranslation.locale == "vi",
+                    )
+                ),
+                "options": names.options,
+            }
+        assert balance("low") == {"sku": sku, "sellable": 1, "level": "low", **named}
+        [lot] = staff.get(f"/api/admin/stock/{store}", params={"sku": sku}).json()
+        # Goods without a name in this language still count.
+        assert lot["name"] == named["name"] and lot["options"] == named["options"]
         monkeypatch.delenv("TORI_LOW_STOCK_THRESHOLD")
         available: list[dict[str, Any]] = []
         for offset in count(0, 50):
@@ -2066,7 +2084,12 @@ def test_stock_balances_distinguish_held_zero_low_and_unrecorded(
             if not disabled["items"]:
                 break
             available += disabled["items"]
-        assert {"sku": sku, "sellable": 1, "level": "available"} in available
+        assert {
+            "sku": sku,
+            "sellable": 1,
+            "level": "available",
+            **named,
+        } in available
         monkeypatch.setenv("TORI_LOW_STOCK_THRESHOLD", "2")
         with Session(database_engine()) as db, db.begin():
             variant = db.scalar(select(Variant).where(Variant.sku == sku))
