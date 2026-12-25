@@ -17,6 +17,7 @@ export const policyCopy = {
           "Thanh toán bằng thẻ chạy qua Stripe ở chế độ thử (sandbox) và không trừ tiền thật. Vui lòng không nhập thẻ thật.",
           "Khi cửa hàng bật trả tiền mặt khi nhận hàng, bước Kiểm tra đơn hiện lựa chọn này cho tài khoản đã xác minh email và đơn không có dịch vụ xưởng: nhận tại cửa hàng đang có sẵn hàng, hoặc giao tận nơi từ một cửa hàng với đơn chỉ gồm phụ kiện, tổng tiền kể cả phí giao dưới 1.000.000 ₫. Tính cả các đơn tiền mặt chưa trả, mỗi tài khoản và mỗi số điện thoại có tối đa 3 đơn, và mỗi tài khoản có tối đa 2 cái của cùng một biến thể (cỡ, màu).",
           "Đơn tiền mặt giữ hàng đến hạn ghi ở trang đơn hàng: 24 giờ sau khung giờ nhận tại cửa hàng, hoặc hết ngày dự kiến giao (ít nhất 24 giờ sau khi đặt) nếu kiện chưa được gửi. Quá hạn, đơn tự đóng. Kiện giao thu tiền mặt được giao tối đa 2 lần.",
+          "Kiện đã trả bằng thẻ cũng được giao tối đa 2 lần. Nếu không gặp bạn cả 2 lần hoặc bạn từ chối nhận, kiện về cửa hàng. Khi cửa hàng ghi nhận hàng đã về, số tiền bạn đã trả cho các món trong kiện được hoàn vào thẻ; phí giao hàng không được hoàn vì hàng đã được đi giao.",
           "Đơn trả bằng thẻ (VND) trên 99.999.999 ₫, nhận tại cửa hàng đang có sẵn hàng và không có dịch vụ xưởng, được đặt cọc 10% bằng thẻ, phần còn lại trả tại cửa hàng. Hàng được giữ 7 ngày từ khi trả cọc. Nếu đơn bị hủy hoặc quá hạn trước khi nhận hàng, toàn bộ tiền cọc được hoàn lại. Đơn đặt cọc và đơn tiền mặt chưa trả đủ được tính chung vào các giới hạn trên.",
           "Báo giá có hiệu lực trong 10 phút. Khi bắt đầu thanh toán bằng thẻ, hệ thống giữ hàng và lịch hẹn trong 30 phút, hoặc đến giờ bắt đầu lịch xưởng trong đơn nếu giờ đó đến sớm hơn. Nếu xác nhận thanh toán bằng thẻ đến muộn, đơn chỉ được giữ khi hàng và lịch vẫn còn; nếu không, khoản thanh toán thử được hoàn lại toàn bộ.",
           "Mã giảm giá (tối đa 3 mã mỗi đơn) và điểm thưởng chỉ áp dụng cho tiền hàng, không áp dụng cho dịch vụ xưởng. Mã giảm giá, điểm thưởng và khoản thu cũ không dùng chung trong cùng một đơn. Điểm thưởng không đổi thành tiền mặt.",
@@ -54,6 +55,7 @@ export const policyCopy = {
           "Card payments run through Stripe in test mode (sandbox) and charge no real money. Never enter a real card.",
           "While the shop has cash on receipt switched on, Checkout Review shows it for accounts with a verified email and orders without workshop services: pickup at a store that already has the goods, or delivery from one store of accessories alone, with a total under ₫1,000,000 including the delivery fee. Counting unpaid cash orders, each account and each phone number can have at most 3 orders, and each account at most 2 units of the same variant (size, colour).",
           "A cash order holds its goods until the time on the order page: 24 hours after the pickup window, or the end of the expected delivery day (at least 24 hours after ordering) if the shipment has not left. After that the order closes by itself. A cash shipment gets at most 2 delivery attempts.",
+          "A shipment paid by card also gets at most 2 delivery attempts. If we miss you both times, or you refuse it, it goes back to the store. Once the store records that the items are back, what you paid for them is refunded to your card; the delivery fee is not refunded, because the delivery was made.",
           "A card order in VND above ₫99,999,999, for pickup at a store that already has the goods and without workshop services, is paid with a 10% deposit by card and the rest at the store. The goods are held for 7 days from the payment of the deposit. If the order is cancelled or runs out before pickup, the whole deposit is refunded. Deposit orders and cash orders that are not fully paid count together towards the limits above.",
           "Quotes expire after 10 minutes. Starting a card payment holds stock and appointments for 30 minutes, or until the workshop visit in the order starts if that is sooner. If card payment confirmation arrives late, the order is kept only while everything is still available; otherwise, the test payment is refunded in full.",
           "Discount codes (up to 3 per order) and reward points apply to goods only, not workshop services. Discount codes, reward points and a trade-in credit cannot be combined in the same order. Reward points are never paid out as money.",
@@ -88,6 +90,7 @@ export const policyCopy = {
           "Dịch vụ giao hàng áp dụng cho các khu vực đang hoạt động tại 34 tỉnh, thành phố của Việt Nam.",
           "Phí giao hàng tính theo tỉnh, thành phố và tổng khối lượng đơn hàng (mức thử mặc định chia theo mốc tối đa 2 kg, 5 kg và 30 kg, với phí ở Hà Nội và TP.HCM thấp hơn các tỉnh khác). Phí chính xác và ngày dự kiến giao hiện ở bước Kiểm tra đơn trước khi bạn đặt đơn.",
           "Sản phẩm chưa có cân nặng chính thức hoặc đơn vượt mức khối lượng hỗ trợ không thể giao tận nơi và chỉ nhận tại cửa hàng.",
+          "Mỗi kiện được giao tối đa 2 lần. Nếu không gặp bạn cả 2 lần hoặc bạn từ chối nhận, kiện về cửa hàng. Nếu bạn đã trả bằng thẻ, số tiền bạn đã trả cho các món trong kiện được hoàn vào thẻ sau khi hàng về, còn phí giao hàng không được hoàn.",
           "Chuyến giao hiện ở trang đơn hàng là mô phỏng. Không có hãng vận chuyển nào, và điểm đến trên bản đồ chỉ là khoảng giữa phường, xã, không phải địa chỉ của bạn.",
         ]],
         ["Nhận tại 2 cửa hàng Hà Nội và TP.HCM", [
@@ -99,7 +102,7 @@ export const policyCopy = {
         ["Hủy trước khi giao hoặc nhận", [
           "Với đơn giao hàng, bạn có thể hủy từng kiện hàng khi kiện còn đang chuẩn bị (chưa gửi đi). Phí giao hàng chỉ được hoàn khi mọi kiện trong đơn đều bị hủy trước khi gửi.",
           "Với đơn nhận tại cửa hàng, bạn có thể hủy toàn bộ hàng trước khi nhân viên ghi nhận đã giao hàng. Nếu lịch hẹn xưởng cần món hàng này, hãy hủy lịch hẹn trước.",
-          "Email trạng thái đơn (sẵn sàng nhận, đã gửi, đã giao) đi qua hàng đợi thư của hệ thống và được gửi vào hộp thư thử Mailtrap của nhóm.",
+          "Email trạng thái đơn (sẵn sàng nhận, đã gửi, đã giao, đã về cửa hàng) đi qua hàng đợi thư của hệ thống và được gửi vào hộp thư thử Mailtrap của nhóm.",
         ]],
       ] as const,
       stores: "Xem cửa hàng và tồn kho",
@@ -113,6 +116,7 @@ export const policyCopy = {
           "Delivery covers active localities across Vietnam’s 34 provinces and cities.",
           "Fees depend on the province or city and total order weight (default test bands cover up to 2 kg, 5 kg, and 30 kg, with lower fees in Hanoi and Ho Chi Minh City than other provinces). The exact fee and estimated delivery date appear at Checkout Review before you place the order.",
           "Items without an official weight or orders exceeding supported weight bands cannot be delivered and are store pickup only.",
+          "Each shipment gets at most 2 delivery attempts. If we miss you both times, or you refuse it, it goes back to the store. If you paid by card, what you paid for its items is refunded to your card once they are back, but the delivery fee is not refunded.",
           "The delivery trip on the order page is simulated. There is no carrier, and the destination on the map is only the middle of the ward or commune, not your address.",
         ]],
         ["Pickup at our Hanoi and Ho Chi Minh City stores", [
@@ -124,7 +128,7 @@ export const policyCopy = {
         ["Cancelling before dispatch or pickup", [
           "For delivery orders, you may cancel individual shipments while they are still preparing (before dispatch). The delivery fee is refunded only if every shipment in the order is cancelled before dispatch.",
           "For store pickup orders, you may cancel all goods before staff record collection. If a workshop booking needs these goods, cancel the booking first.",
-          "Status emails (ready to collect, shipped, delivered) are queued through the outbox and go to the team’s Mailtrap test inbox.",
+          "Status emails (ready to collect, shipped, delivered, back at the store) are queued through the outbox and go to the team’s Mailtrap test inbox.",
         ]],
       ] as const,
       stores: "View stores and stock",
