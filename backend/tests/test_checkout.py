@@ -50,6 +50,7 @@ from tori.models import (
     Appointment,
     Bike,
     Booking,
+    BookingUnit,
     CaptureDecision,
     Cart,
     Checkout,
@@ -1134,7 +1135,9 @@ def test_two_buyers_race_real_inventory(
             pool.submit(pay_in_tab, client, body)
             for client, body in [(first, first_body), (second, second_body)]
         ]
-        assert sorted(result.result() for result in results) == [201, 409]
+        assert sorted(result.result() for result in results) == (
+            [201, 201] if quantity == 1 else [201, 409]
+        )
     with Session(database_engine()) as db:
         stocks = list(
             db.scalars(
@@ -1147,13 +1150,18 @@ def test_two_buyers_race_real_inventory(
         if quantity == 1:
             assert [(stock.lot, stock.held) for stock in stocks] == [
                 ("older-lot", 1),
-                ("replacement-lot", 0),
+                ("replacement-lot", 1),
                 ("unverified", 0),
             ]
-            lot = db.scalar(
-                select(OrderUnit.lot).join(OrderLine).where(OrderLine.sku == sku)
+            # In the order they got the stock: the second takes the next lot.
+            lots = db.scalars(
+                select(OrderUnit.lot)
+                .join(OrderLine)
+                .join(Order, Order.id == OrderLine.order_id)
+                .where(OrderLine.sku == sku)
+                .order_by(Order.snapshot["reserved_at"].astext)
             )
-            assert lot == "older-lot"
+            assert list(lots) == ["older-lot", "replacement-lot"]
         else:
             assert [(stock.on_hand, stock.held) for stock in stocks] == [(1, 1), (1, 1)]
 
@@ -1213,15 +1221,27 @@ def test_another_order_leaves_a_quote_alone_while_stock_is_enough(
         assert list(held) == [2, 0]
 
 
-def test_two_buyers_race_for_the_last_piece(
-    checkout_data: tuple[TestClient, str, list[int]],
+@pytest.mark.parametrize("lots", [1, 2])
+def test_buyers_race_for_the_last_piece(
+    checkout_data: tuple[TestClient, str, list[int]], lots: int
 ) -> None:
     first, sku, stores = checkout_data
     set_stock(sku, {stores[0]: 1, stores[1]: 0})
-    both = Barrier(2)
+    if lots == 2:
+        with Session(database_engine()) as db, db.begin():
+            variant_id = db.scalar(select(Variant.id).where(Variant.sku == sku))
+            db.add(
+                Inventory(
+                    store_id=stores[0],
+                    variant_id=variant_id,
+                    lot="older-lot",
+                    on_hand=1,
+                )
+            )
+    together = Barrier(lots + 1)
 
     def pay(client: TestClient, body: dict[str, str | int]) -> tuple[int, str | None]:
-        both.wait(timeout=5)
+        together.wait(timeout=5)
         answer = client.post(
             "/api/orders", headers={**headers, "Idempotency-Key": "last"}, json=body
         )
@@ -1229,7 +1249,8 @@ def test_two_buyers_race_for_the_last_piece(
 
     with (
         TestClient(app, base_url=origin) as second,
-        ThreadPoolExecutor(max_workers=2) as pool,
+        TestClient(app, base_url=origin) as third,
+        ThreadPoolExecutor(max_workers=3) as pool,
     ):
         ready = [
             (
@@ -1242,20 +1263,20 @@ def test_two_buyers_race_for_the_last_piece(
                     pickup_slot_id=pickup_slot(stores[0]),
                 ),
             )
-            for client in (first, second)
+            for client in (first, second, third)[: lots + 1]
         ]
         results = [pool.submit(pay, client, body) for client, body in ready]
         assert sorted(result.result(timeout=10) for result in results) == [
-            (201, None),
+            *[(201, None)] * lots,
             (409, "stock_unavailable"),
         ]
     with Session(database_engine()) as db:
-        held = db.scalar(
-            select(func.sum(Inventory.held))
+        held = db.scalars(
+            select(Inventory.held)
             .join(Variant, Variant.id == Inventory.variant_id)
-            .where(Variant.sku == sku)
+            .where(Variant.sku == sku, Inventory.store_id == stores[0])
         )
-        assert held == 1
+        assert list(held) == [1] * lots
 
 
 @pytest.mark.parametrize(
@@ -5402,6 +5423,75 @@ def test_fitted_buyers_race_for_last_compatible_lot(
             UUID(winner.json()["order_id"]): "tested-attachment",
             UUID(loose.json()["order_id"]): "replacement",
         }
+
+
+def test_pinned_order_keeps_its_lot_when_another_buyer_takes_from_it(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    client, sku, stores = checkout_data
+    pin, host_sku = measured_fit(sku, stores[0])
+    with Session(database_engine()) as db, db.begin():
+        variant_id = db.scalar(select(Variant.id).where(Variant.sku == sku))
+        for lot, pieces in {"replacement": 1, "tested-attachment": 2}.items():
+            stock = db.get(Inventory, (stores[0], variant_id, lot))
+            assert stock is not None
+            stock.on_hand = pieces
+    # One piece for the workshop from the pinned lot, one loose from "replacement".
+    cart, quote, _ = quote_mixed_workshop(
+        checkout_data, pin=pin, host_sku=host_sku, quantity=2
+    )
+    assert quote.status_code == 201, quote.text
+    with TestClient(app, base_url=origin) as other:
+        loose_body = pay_request(
+            other,
+            sku,
+            2,
+            pickup_store_id=stores[0],
+            pickup_slot_id=pickup_slot(stores[0]),
+        )
+        loose = other.post(
+            "/api/orders",
+            headers={**headers, "Idempotency-Key": "loose"},
+            json=loose_body,
+        )
+    assert loose.status_code == 201, loose.text
+    pinned = client.post(
+        "/api/orders",
+        headers={**headers, "Idempotency-Key": "pinned"},
+        json={
+            "checkout_id": cart["checkout_id"],
+            "revision": cart["revision"],
+            "quote_id": quote.json()["quote_id"],
+            "email": "service@example.test",
+            "name": "Buyer",
+            "phone": "000123",
+        },
+    )
+    assert pinned.status_code == 201, pinned.text
+
+    with Session(database_engine()) as db:
+
+        def lots(order: HTTPResponse) -> list[str]:
+            return sorted(
+                db.scalars(
+                    select(OrderUnit.lot)
+                    .join(OrderLine)
+                    .where(
+                        OrderLine.order_id == UUID(order.json()["order_id"]),
+                        OrderLine.sku == sku,
+                    )
+                )
+            )
+
+        assert lots(loose) == ["replacement", "tested-attachment"]
+        assert lots(pinned) == ["tested-attachment", "unverified"]
+        fitted = db.scalars(
+            select(OrderUnit.lot)
+            .join(BookingUnit, BookingUnit.unit_id == OrderUnit.id)
+            .join(OrderLine, OrderLine.id == OrderUnit.line_id)
+            .where(OrderLine.sku == sku)
+        )
+        assert list(fitted) == ["tested-attachment"]
 
 
 @pytest.mark.parametrize(
