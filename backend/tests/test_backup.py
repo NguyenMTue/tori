@@ -135,3 +135,25 @@ def test_a_backup_restores_everything_but_the_rows_about_addresses(
         assert on_database() == filled
     finally:
         on_server(f"DROP DATABASE IF EXISTS {rehearsal}")
+
+
+def test_the_replaced_database_keeps_no_rows_about_addresses(
+    script: Callable[..., str], tmp_path: Path
+) -> None:
+    filled = on_database()
+    backup = script("backup.sh")
+    later = "INSERT INTO login_limits VALUES ('198.51.100.8', now(), 1)"
+    on_database(later)
+    message = script("restore.sh", backup, "--live")
+    kept = message.split()[-1].rstrip(".")
+    assert kept.startswith("before_restore_")
+    try:
+        assert on_database() == without(filled, PRIVATE)
+        # Its key and the hashes would still name the addresses of that day.
+        assert on_database(name=kept) == without(
+            filled, PRIVATE | {"assistant_daily_turns"}
+        )
+        services = (tmp_path / "services").read_text().splitlines()
+        assert services == ["stop api", "start api"]
+    finally:
+        on_server(f"DROP DATABASE IF EXISTS {kept}")
