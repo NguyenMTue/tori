@@ -292,7 +292,7 @@ export function CartTray({ locale, currency }: Display) {
   }
   const label = `${text.title}${count === undefined ? "" : ` (${count})`}`;
   return <Sheet open={open} onOpenChange={(next) => { setOpen(next); if (next) void refresh(); }}>
-    <SheetTrigger render={<Button variant="outline" size="sm" className="cart-trigger" />} aria-label={label} data-added={added || undefined} onAnimationEnd={() => setAdded(false)}>
+    <SheetTrigger render={<Button variant="outline" size="sm" className="cart-trigger" />} data-added={added || undefined} onAnimationEnd={() => setAdded(false)}>
       <ShoppingBag aria-hidden="true" className="cart-trigger-icon" />
       <span className="cart-trigger-label">{label}</span>
       {!!count && <span className="cart-trigger-count" aria-hidden="true">{count}</span>}
