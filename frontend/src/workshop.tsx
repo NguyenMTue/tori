@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
-import { formatPrice, type Locale } from "./api";
+import { formatPrice, type Locale, type UsdRate } from "./api";
 import { NativeSelect, NativeSelectOption } from "./components/ui/native-select";
 import { useStores } from "./use-stores";
 import { Button } from "./components/ui/button";
@@ -14,13 +14,14 @@ import { ConfirmButton } from "./confirm-button";
 import { GuestDone } from "./guest-done";
 import { Ownership } from "./ownership";
 import { usePageTitle } from "./page-title";
+import { RateCredit, shopPrice } from "./rate-credit";
 import "./workshop.css";
 import { optionText } from "./variant-choices";
 
 type Text = (english: string, vietnamese: string) => string;
 type Store = { id: number; name_en: string; name_vi: string };
 type Service = { code: string; name_en: string; name_vi: string; assessment: boolean; price_vnd: number; minutes: number };
-type Catalogue = { services: Service[]; stores: Store[] };
+type Catalogue = { services: Service[]; stores: Store[]; usd_rate?: UsdRate | null };
 type Availability = { starts_at: string[]; service_revision: number };
 type Booking = { id: string; name: string; name_en?: string; name_vi?: string; store_id: number; store_name_en: string; store_name_vi: string; service_code: string; revision: number; state: string; starts_at: string; ends_at: string; visit?: Record<string, string> | null };
 type Part = { variant_id: number; lot: string; quantity: number };
@@ -49,6 +50,7 @@ function post<T>(path: string, data: object, key?: string): Promise<T> {
 }
 
 const language = (locale: Locale): Text => (english, vietnamese) => locale === "en" ? english : vietnamese;
+// Repair quotes are paid at the store, in dong.
 const money = (locale: Locale, amount: number) => formatPrice(amount, locale, "VND");
 const localDay = (time: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Ho_Chi_Minh", year: "numeric", month: "2-digit", day: "2-digit" }).format(time);
 const today = () => localDay(new Date());
@@ -153,13 +155,14 @@ export function Workshop({ locale }: { locale: Locale }) {
     {!catalogue && error == null && <Loading locale={locale}><div className="workshop-services">{[1, 2, 3, 4, 5].map((item) =>
       <div className="workshop-panel workshop-shape" key={item}><Bars widths={[45, 70, 95, 80]} /></div>)}</div></Loading>}
     <div className="workshop-services">{catalogue?.services.map((service) => <article className="workshop-panel" key={service.code}>
-      <p className="workshop-kicker">{service.minutes} {text("min", "phút")} · {service.assessment ? text("Free", "Miễn phí") : money(locale, service.price_vnd)}</p>
+      <p className="workshop-kicker">{service.minutes} {text("min", "phút")} · {service.assessment ? text("Free", "Miễn phí") : shopPrice(service.price_vnd, locale, catalogue.usd_rate)}</p>
       <h2>{service[`name_${locale}`]}</h2><p>{scopes[service.code] ? text(...scopes[service.code]) : null}</p>
       <Button variant={service.assessment ? "default" : "outline"} aria-pressed={service.code === selected?.code} onClick={() => setSelected(service)}>{text("Choose", "Chọn")} {service[`name_${locale}`]}</Button>
     </article>)}</div>
+    {locale === "en" && <RateCredit locale={locale} rate={catalogue?.usd_rate} />}
     {selected && catalogue && <section aria-label={text("Select an appointment", "Chọn lịch hẹn")}>
       <h2 ref={picker} tabIndex={-1}>{selected[`name_${locale}`]}</h2>
-      <p>{selected.assessment ? text("No payment to book. If you approve repairs, settle the quote at the store.", "Không cần thanh toán khi đặt lịch. Nếu đồng ý sửa chữa, bạn thanh toán tại cửa hàng.") : text("Prepaid at checkout. Parts and work outside the stated scope are not included. Cancel before the start for a full refund; a no-show keeps a 30% fee.", "Thanh toán trước khi đặt hàng. Không bao gồm phụ tùng và công việc ngoài phạm vi nêu trên. Hủy trước giờ hẹn được hoàn toàn bộ; nếu vắng mặt, xưởng giữ 30%.")}</p>
+      <p>{selected.assessment ? text("No payment to book. If you approve repairs, settle the quote at the store.", "Không cần thanh toán khi đặt lịch. Nếu đồng ý sửa chữa, bạn thanh toán tại cửa hàng.") : text("Prepaid at checkout. Parts and work outside the stated scope are not included. Cancel before the start for a full refund; a no-show keeps a 30% fee.", "Thanh toán trước bằng thẻ khi đặt đơn. Không bao gồm phụ tùng và công việc ngoài phạm vi nêu trên. Hủy trước giờ hẹn được hoàn toàn bộ; nếu vắng mặt, xưởng giữ 30%.")}</p>
       <SlotPicker key={selected.code} locale={locale} service={selected.code} stores={catalogue.stores} askContact={selected.assessment} busy={busy} onPick={async (store_id, starts_at, service_revision, contact) => {
         setBusy(true);
         try {

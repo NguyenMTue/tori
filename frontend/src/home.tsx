@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { CSSProperties, RefObject } from "react";
 import { Link, useLocation } from "react-router";
-import { formatPrice, getBike, getProducts, priceText, shopRequest } from "./api";
-import type { BikeDetail, Currency, Locale, ProductCard } from "./api";
+import { getBike, getProducts, priceText, shopRequest } from "./api";
+import type { BikeDetail, Currency, Locale, ProductCard, UsdRate } from "./api";
 import { CountUp } from "./count-up";
 import { bikeCutout, cutouts } from "./cutouts";
 import { Film } from "./film";
 import type { HomeMotion } from "./home-motion";
 import { ProductPhoto } from "./media";
 import { NameLoop } from "./name-loop";
-import { RateCredit } from "./rate-credit";
+import { RateCredit, shopPrice } from "./rate-credit";
 import { Turntable, type TurntableHandle } from "./turntable";
 import { Tyre, type TyreHandle } from "./tyre";
 import { storeName, useStores } from "./use-stores";
@@ -351,10 +351,10 @@ type Service = { code: string; name_en: string; name_vi: string; assessment: boo
 
 function WorkshopWindow({ locale }: { locale: Locale }) {
   const vi = locale === "vi";
-  const [services, setServices] = useState<Service[] | null>();
+  const [catalogue, setCatalogue] = useState<{ services: Service[]; usd_rate?: UsdRate | null } | null>();
   useEffect(() => {
     let active = true;
-    void shopRequest<{ services: Service[] }>("/services").then((result) => { if (active) setServices(result.services); }, () => { if (active) setServices(null); });
+    void shopRequest<NonNullable<typeof catalogue>>("/services").then((result) => { if (active) setCatalogue(result); }, () => { if (active) setCatalogue(null); });
     return () => { active = false; };
   }, []);
   return <section className="home-workshop" aria-labelledby="workshop-heading">
@@ -362,11 +362,11 @@ function WorkshopWindow({ locale }: { locale: Locale }) {
     <div>
       <h2 id="workshop-heading">{vi ? "Xưởng Tori." : "Tori Workshop."}</h2>
       <p>{vi ? "Chọn việc cần làm, chọn cửa hàng, chọn giờ. Giá và thời gian ghi sẵn." : "Pick a job, a store and a time. Prices and durations are listed up front."}</p>
-      {services === null && <p role="status">{vi ? "Chưa tải được bảng giá xưởng." : "Could not load workshop prices."}</p>}
-      <ul className="jobs">{services?.map((service) => <li key={service.code}><Link to="/workshop">
+      {catalogue === null && <p role="status">{vi ? "Chưa tải được bảng giá xưởng." : "Could not load workshop prices."}</p>}
+      <ul className="jobs">{catalogue?.services.map((service) => <li key={service.code}><Link to="/workshop">
         <strong>{service[`name_${locale}`]}</strong>
         <span>{service.minutes} {vi ? "phút" : "min"}</span>
-        <b className="num">{service.assessment ? (vi ? "Miễn phí" : "Free") : formatPrice(service.price_vnd, locale, "VND")}</b>
+        <b className="num">{service.assessment ? (vi ? "Miễn phí" : "Free") : shopPrice(service.price_vnd, locale, catalogue.usd_rate)}</b>
       </Link></li>)}</ul>
       <Link className="button inverse" to="/workshop">{vi ? "Đặt lịch xưởng" : "Book the workshop"} <span className="dot" aria-hidden="true" /></Link>
     </div>

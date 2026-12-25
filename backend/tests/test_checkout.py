@@ -773,6 +773,25 @@ def age_rates(days: int) -> None:
         )
 
 
+def test_services_come_with_the_rate_that_checkout_charges_them_by(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    client, sku, _ = checkout_data
+    with Session(database_engine()) as db, db.begin():
+        today = database_time(db).astimezone(local_time).date()
+        db.add(
+            ExchangeRate(
+                source=f"fake-{sku}", effective_on=today, vnd_per_usd=Decimal(25000)
+            )
+        )
+    rate = client.get("/api/services").json()["usd_rate"]
+    assert rate == {
+        "source": f"fake-{sku}",
+        "effective_on": today.isoformat(),
+        "vnd_per_usd": "25000",
+    }
+
+
 def test_card_checkout_refuses_a_usd_rate_past_its_age_limit(
     checkout_data: tuple[TestClient, str, list[int]],
 ) -> None:

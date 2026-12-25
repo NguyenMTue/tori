@@ -1,4 +1,4 @@
-import type { Locale, UsdRate } from "./api";
+import { formatPrice, type Locale, type UsdRate } from "./api";
 import { day } from "./warranty";
 
 /** The exact rate as a fraction; a JavaScript number would round some prices to another cent. */
@@ -20,6 +20,10 @@ export function dongBound(dollars: number, rate: string, side: "from" | "to") {
   const below = (halfCents: number) => Number((BigInt(halfCents) * dong - 1n) / (200n * dollar));
   return side === "from" ? Math.max(0, below(dollars * 200 - 1) + 1) : below(dollars * 200 + 1);
 }
+
+/** A shop price that the server sends in dong only: dollars on an English page, dong while there is no rate. */
+export const shopPrice = (vnd: number, locale: Locale, rate?: UsdRate | null) => locale === "en" && rate?.vnd_per_usd
+  ? formatPrice(usdCents(vnd, rate.vnd_per_usd), locale, "USD") : formatPrice(vnd, locale, "VND");
 
 export function RateCredit({ locale, rate }: { locale: Locale; rate?: UsdRate | null }) {
   if (!rate) return null;

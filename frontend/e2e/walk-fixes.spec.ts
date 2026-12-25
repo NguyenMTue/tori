@@ -31,6 +31,10 @@ test("the size finder opens at the bike's own chart and keeps the chosen colour"
 /** The shop's own prices at a fixed rate of 25,000 dong; the test database holds no rate. */
 async function dollars(page: Page, rate: { vnd_per_usd?: string } = { vnd_per_usd: "25000" }) {
   await page.addInitScript(() => localStorage.setItem("tori-locale", "en"));
+  await page.route("**/api/services", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...await response.json(), usd_rate: { source: "Test", effective_on: "2026-12-25", ...rate } } });
+  });
   await page.route(/\/api\/(bikes|products)\?/, async (route) => {
     const response = await route.fetch();
     const cards = await response.json() as { from_price_vnd: number | null }[];
@@ -57,13 +61,18 @@ test("the price filter takes dollars on an English page", async ({ page, isMobil
   for (const price of prices) expect(Number(price.replace(/[^\d.]/g, ""))).toBeLessThanOrEqual(1000);
 });
 
-test("the bench shows dollars on an English page, and the home workshop the dong it charges", async ({ page }) => {
+test("an English page shows the bench and the workshop in the dollars that checkout charges", async ({ page }) => {
   await dollars(page);
   await page.goto("/bench");
   await expect.soft(page.getByTestId("bench-total")).toHaveText(/^\$[\d,]+\.\d\d$/);
   await page.goto("/");
-  await expect(page.locator(".jobs b").filter({ hasText: "₫" }).first()).toBeAttached();
-  await expect(page.locator(".jobs b").filter({ hasText: "$" })).toHaveCount(0);
+  const prices = (kicker: string) => page.locator(kicker).filter({ hasNotText: /free/i });
+  await expect(prices(".jobs b").first()).toHaveText(/^\$[\d,]+\.\d\d$/);
+  await expect(page.locator(".jobs b").filter({ hasText: "₫" })).toHaveCount(0);
+  await page.goto("/workshop");
+  await expect(prices(".workshop-services .workshop-kicker").first()).toHaveText(/ · \$[\d,]+\.\d\d$/);
+  await expect(page.locator(".workshop-services").getByText("₫")).toHaveCount(0);
+  await expect(page.locator("main").getByText("USD prices are estimates.")).toBeVisible();
 });
 
 test("without the rate from an older server the filter and the bench stay in dong", async ({ page, isMobile }) => {
