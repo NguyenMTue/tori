@@ -3,7 +3,7 @@ import type { FormEvent } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import { formatPrice, getCart, ShopApiError, shopRequest } from "./api";
 import type { Cart, Currency, Locale } from "./api";
-import { cartProblems, PickupOnly, pickupOnlyNames, useCart } from "./cart";
+import { cartProblems, PickupOnly, pickupOnlyNames, staffCart, useCart } from "./cart";
 import { clearDraft, readDraft, savedDraft, writeDraft } from "./checkout-draft";
 import { Button } from "./components/ui/button";
 import { FieldError } from "./components/ui/field";
@@ -160,7 +160,7 @@ function Checkout({ locale, cardReady }: { locale: Locale; cardReady: boolean })
     <Link to="/cart">← {text.cart}</Link>
     <h1>{text.checkout}</h1>
     {failed ? <><p role="alert">{text.error}</p><Button variant="outline" onClick={() => void recover()}>{text.retry}</Button></>
-      : <p role="status">{notice ? text.cartError : text.loading}</p>}
+      : <p role="status">{notice === "staff" ? staffCart[locale] : notice ? text.cartError : text.loading}</p>}
   </section>;
 }
 

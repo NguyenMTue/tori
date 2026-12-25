@@ -181,3 +181,12 @@ test("the desk brings a chosen booking into view", async ({ page }) => {
   await page.getByRole("button", { name: /visit-0$/ }).click();
   await expect(page.getByRole("heading", { level: 2, name: /^Đạp thử xe/ })).toBeInViewport();
 });
+
+test("a signed-in member of staff learns why the cart does not open", async ({ page }) => {
+  await page.route("**/api/cart", (route) => route.fulfill({ status: 401, json: { detail: { code: "customer_session_required" } } }));
+  for (const path of ["/cart", "/checkout"]) {
+    await page.goto(path);
+    await expect(page.locator("main")).toContainText("Tài khoản nhân viên không có giỏ hàng. Hãy đăng xuất ở trang Tài khoản để mua hàng.");
+    await expect(page.getByRole("button", { name: "Tải lại giỏ hàng" })).toHaveCount(0);
+  }
+});

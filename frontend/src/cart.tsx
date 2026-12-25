@@ -16,24 +16,30 @@ import { Loading, Nothing, WaitButton } from "./states";
 
 type Display = { locale: Locale; currency: Currency };
 
+/** Reloading does not help: only a customer or a guest has a cart. */
+export const staffCart = {
+  vi: "Tài khoản nhân viên không có giỏ hàng. Hãy đăng xuất ở trang Tài khoản để mua hàng.",
+  en: "Staff accounts have no cart. Sign out on the Account page to shop.",
+};
+
 const messages = {
   vi: {
     title: "Giỏ hàng", page: "Xem giỏ hàng", close: "Đóng", empty: "Giỏ hàng đang trống.", add: "Thêm vào giỏ", addLoose: "Thêm vào giỏ (không lắp đặt)",
-    busy: "Đang cập nhật giỏ hàng…", error: "Không thể xác nhận giỏ hàng. Hãy tải lại trước khi chỉnh sửa.", retry: "Tải lại giỏ hàng", changed: "Giỏ hàng đã thay đổi. Hãy xem lại rồi thử lại.",
+    busy: "Đang cập nhật giỏ hàng…", error: "Không thể xác nhận giỏ hàng. Hãy tải lại trước khi chỉnh sửa.", staff: staffCart.vi, retry: "Tải lại giỏ hàng", changed: "Giỏ hàng đã thay đổi. Hãy xem lại rồi thử lại.",
     stockChanged: "Tồn kho đã thay đổi. Hãy xem lại số lượng.", priceUnknown: "Giá chưa xác minh.", perUnit: "mỗi sản phẩm", noHold: "Thêm vào giỏ không giữ hàng.",
     remove: "Xóa", decrease: "Giảm số lượng", increase: "Tăng số lượng", quantity: "Số lượng", stock: (count: number) => `Còn ${count} sản phẩm`,
     added: "Đã thêm vào giỏ hàng.", partial: (count: number, total: number) => `${count}/${total} món đã có trong giỏ; các món còn lại chưa thêm được.`, services: "Dịch vụ xưởng", noStock: "Không đủ hàng cho số lượng đã chọn.", full: "Giỏ đã đủ 10 món khác nhau. Hãy đặt đơn này trước.",
   },
   en: {
     title: "Cart", page: "View cart", close: "Close", empty: "Your cart is empty.", add: "Add to cart", addLoose: "Add to cart (unfitted)",
-    busy: "Updating cart…", error: "Could not confirm your cart. Refresh it before editing.", retry: "Refresh cart", changed: "Your cart changed. Review it and try again.",
+    busy: "Updating cart…", error: "Could not confirm your cart. Refresh it before editing.", staff: staffCart.en, retry: "Refresh cart", changed: "Your cart changed. Review it and try again.",
     stockChanged: "Stock changed. Review your quantity.", priceUnknown: "Price unverified.", perUnit: "per item", noHold: "Adding items to your cart does not reserve them.",
     remove: "Remove", decrease: "Decrease quantity", increase: "Increase quantity", quantity: "Quantity", stock: (count: number) => `${count} in stock`,
     added: "Added to your cart.", partial: (count: number, total: number) => `${count} of ${total} items are in your cart; the rest could not be added.`, services: "Workshop services", noStock: "Not enough stock for the selected quantity.", full: "Your cart already holds 10 different items. Order these first.",
   },
 };
 
-type CartNotice = "error" | "changed" | "stockChanged" | "full" | "priceUnknown";
+type CartNotice = "error" | "staff" | "changed" | "stockChanged" | "full" | "priceUnknown";
 
 function useCartState() {
   const [cart, setCart] = useState<Cart>();
@@ -77,7 +83,7 @@ function useCartState() {
       } else {
         publish();
       }
-      setNotice("error");
+      setNotice(error instanceof ShopApiError && error.code === "customer_session_required" ? "staff" : "error");
       return false;
     } finally {
       if (started === generation.current) {
