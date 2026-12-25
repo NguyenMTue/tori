@@ -6,6 +6,8 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertLeftPositionInRootIsEqualTo
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isHeading
@@ -79,6 +81,15 @@ class AccountScreenTest {
     }
 
     @Test
+    fun `the links to the website line up with the texts`() {
+        show(AccountState(Load.Ready(null)))
+        val text = rule.onNodeWithText("Do you use Google or Facebook", substring = true).getUnclippedBoundsInRoot().left
+        listOf("Forgot your password?", "Create an account on the website", "Set a password on the website").forEach {
+            rule.onNodeWithText(it, useUnmergedTree = true).assertLeftPositionInRootIsEqualTo(text)
+        }
+    }
+
+    @Test
     fun `a wrong password says so`() {
         show(AccountState(Load.Ready(null), error = LoadError.SIGN_IN))
         rule.onNodeWithText("The email address or password is not right.").performScrollTo().assertIsDisplayed()
@@ -122,15 +133,17 @@ class AccountScreenTest {
 
     @Test
     fun `an unpaid order leads back to the payment page`() {
-        show(OrderState(Load.Ready(order.copy(state = "pending"))))
-        rule.onNodeWithText("Resume card payment").performClick()
+        show(OrderState(Load.Ready(order.copy(state = "pending", paymentStatus = "unpaid"))))
+        said("Not paid")
+        said("If you have not paid, click Resume card payment. Do not place another order.")
+        rule.onNode(hasText("Resume card payment") and hasClickAction()).performClick()
         assertEquals(listOf("pay"), done)
     }
 
     @Test
     fun `a pickup shows the store, its time by the shop's clock and the cash to bring`() {
         val pickup = order.copy(
-            cash = Cash("cash_pickup", "cash_due", 13_330_000), pickupStoreId = 2, shipments = emptyList(),
+            cash = Cash("cash_pickup", "cash_due", 430_000), pickupStoreId = 2, shipments = emptyList(),
             appointment = Pickup("booked", "2026-12-28T03:00:00Z", ready = true),
         )
         show(OrderState(Load.Ready(pickup), stores[1]))
@@ -257,23 +270,77 @@ class AccountScreenTest {
             OrderState(
                 Load.Ready(
                     sent(
-                        """"total_minor":100000000,"deposit_minor":20000000,"deadline":"2026-12-28T03:00:00Z",
+                        """"total_minor":100000000,"payment_status":"deposit_paid","deposit_minor":20000000,"deadline":"2026-12-28T03:00:00Z",
                         "cash":{"method":"cash_pickup","state":"cash_due","amount_minor":80000000,"deposit_minor":20000000}""",
                     ),
                 ),
             ),
         )
+        said("Deposit paid by card, the rest is due at the store")
         said("Deposit of ₫20,000,000 paid. Pay the remaining ₫80,000,000 at the store.")
         said("Deposit paid by card: ₫20,000,000")
         said("Rest, paid at the store: ₫80,000,000")
-        rule.onNodeWithText("Not paid yet", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("Not paid", substring = true).assertDoesNotExist()
     }
 
     @Test
     fun `a payment that is being checked is not to be paid again`() {
-        show(OrderState(Load.Ready(sent(""""state":"checking","total_minor":100000000,"deposit_minor":20000000"""))))
-        said("Payment is not confirmed. Do not repay the same order.")
+        show(OrderState(Load.Ready(sent(""""state":"checking","payment_status":"checking","total_minor":100000000,"deposit_minor":20000000"""))))
+        said("Wait for confirmation; do not pay again.")
+        // The headline has said it.
+        rule.onNodeWithText("Payment being checked").assertDoesNotExist()
+        rule.onNodeWithText("Resume card payment").assertDoesNotExist()
         said("The deposit by card is ₫20,000,000, the remaining ₫80,000,000 is paid at the store.")
+    }
+
+    @Test
+    fun `an order says whether it is paid, in the words of the website`() {
+        val state = mutableStateOf(OrderState(Load.Ready(sent(""))))
+        rule.setContent { ToriTheme { OrderScreen(state.value, {}, {}, {}, {}, {}, {}, {}, {}) } }
+        fun says(more: String, vararg words: String) {
+            state.value = OrderState(Load.Ready(sent(more)))
+            words.forEach { rule.onNodeWithText(it).assertIsDisplayed() }
+        }
+        says(""""payment_status":"paid"""", "Paid", "No further payment is needed for this order.")
+        says(""""payment_status":"no_charge"""", "No payment needed", "This order does not require payment.")
+        says(""""payment_status":"refunded"""", "Refunded", "The money has been refunded.")
+        // The bank is asked again about an order that is already confirmed.
+        says(""""payment_status":"checking"""", "Payment being checked", "Wait for confirmation; do not pay again.")
+        val free = "You do not need to pay anything for this order."
+        says(""""payment_status":"unpaid","cancelled":true""", "Not paid", free)
+        says(""""payment_status":"unpaid","state":"closed"""", "Not paid", free)
+        says(""""payment_status":"unpaid","cash":{"method":"cash_delivery","state":"void","amount_minor":5}""", "Not paid", free)
+        // The amount to bring stands below; there is no card to pay with.
+        says(""""payment_status":"unpaid","cash":{"method":"cash_delivery","state":"cash_due","amount_minor":5}""", "Not paid")
+        rule.onNodeWithText("Resume card payment", substring = true).assertDoesNotExist()
+        rule.onNodeWithText(free).assertDoesNotExist()
+    }
+
+    @Test
+    fun `a payment status from a newer server claims nothing`() {
+        show(OrderState(Load.Ready(sent(""""state":"pending","payment_status":"something_new""""))))
+        rule.onNodeWithText("Payment pending").assertIsDisplayed()
+        listOf("aid", "efunded", "something_new", "Resume card payment").forEach { rule.onNodeWithText(it, substring = true).assertDoesNotExist() }
+    }
+
+    @Test
+    fun `a parcel that came back says what happens to the money, by card and in cash`() {
+        fun parcel(status: String, missed: Int, cash: Boolean) = OrderState(
+            Load.Ready(order.copy(cash = Cash("cash_delivery", "cash_due", 430_000).takeIf { cash }, shipments = listOf(order.shipments[0].copy(status = status, missed = missed)))),
+        )
+        val state = mutableStateOf(parcel("returning", 2, cash = false))
+        rule.setContent { ToriTheme { OrderScreen(state.value, {}, {}, {}, {}, {}, {}, {}, {}) } }
+        said("Once it is back at the store, what you paid for its items is refunded; the delivery fee is not.")
+        state.value = parcel("returned", 2, cash = false)
+        said("The parcel is back at the store. What you paid for its items is refunded; the delivery fee is not.")
+        state.value = parcel("shipped", 1, cash = false)
+        said("the parcel goes back to the store and its items are refunded, without the delivery fee.")
+        rule.onNodeWithText("nothing to pay", substring = true).assertDoesNotExist()
+        state.value = parcel("returned", 2, cash = true)
+        said("we will not send it again. You have nothing to pay.")
+        state.value = parcel("shipped", 1, cash = true)
+        said("the order is cancelled and you have nothing to pay.")
+        rule.onNodeWithText("the delivery fee", substring = true).assertDoesNotExist()
     }
 
     @Test

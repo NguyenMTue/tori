@@ -1,7 +1,12 @@
 package vn.tori.shop
 
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertLeftPositionInRootIsEqualTo
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -57,6 +62,22 @@ class CartScreenTest {
         rule.onNodeWithText("$506.00", substring = true).performScrollTo().assertIsDisplayed()
         rule.onNodeWithText("Continue to checkout").performScrollTo().performClick()
         assertEquals(listOf("SC3-Green-S 2", "BOTTLE 0", "checkout"), done)
+    }
+
+    @Test
+    fun `the name of a product lines up with the text below it`() {
+        show(CartState(cart))
+        val below = rule.onNodeWithText("Size S, Green").getUnclippedBoundsInRoot().left
+        rule.onNodeWithText("Sample City 3", useUnmergedTree = true).assertLeftPositionInRootIsEqualTo(below)
+    }
+
+    @Test
+    fun `a product without a photo says so once the photos are known`() {
+        val state = mutableStateOf(CartState(cart))
+        rule.setContent { ToriTheme { CartScreen(state.value, {}, { _, _ -> }, {}, {}, {}, {}, {}) } }
+        rule.onNodeWithContentDescription("No photo yet").assertDoesNotExist()
+        state.value = CartState(cart, cards = cartCards)
+        rule.onAllNodesWithContentDescription("No photo yet").assertCountEquals(2)
     }
 
     @Test

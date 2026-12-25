@@ -1,10 +1,13 @@
 package vn.tori.shop.ui.common
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -38,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import vn.tori.shop.BuildConfig
 import vn.tori.shop.R
+import vn.tori.shop.data.api.BikeCard
 import vn.tori.shop.data.api.LoadError
 import vn.tori.shop.data.api.UsdRate
 import vn.tori.shop.data.api.assetUrl
@@ -137,6 +141,24 @@ fun ShopImage(path: String, description: String?, modifier: Modifier = Modifier)
         if (failed) Text(stringResource(R.string.photo_failed), Modifier.padding(8.dp), Color.Black, textAlign = TextAlign.Center)
     }
 }
+
+/** The photo of a product, without a description: the name beside it says what it shows. A quiet drawing when there is no photo. */
+@Composable
+fun CardPhoto(card: BikeCard, modifier: Modifier = Modifier) {
+    // The makers' photos have a white ground, in the dark theme too.
+    if (card.posterPath != null) return ShopImage(card.posterPath, description = null, modifier.background(Color.White))
+    Box(modifier.background(MaterialTheme.colorScheme.surfaceVariant), Alignment.Center) {
+        Icon(
+            painterResource(if (card.kind == "bike") R.drawable.ic_bike else R.drawable.ic_gear),
+            stringResource(R.string.photo_none),
+            Modifier.size(40.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+/** For a text button among texts: its words, 12 dp inside the button, line up with theirs. */
+val LineUp = Modifier.offset(x = (-12).dp)
 
 @Composable
 fun BackButton(onBack: () -> Unit, modifier: Modifier = Modifier) {

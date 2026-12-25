@@ -47,6 +47,7 @@ import vn.tori.shop.data.api.Load
 import vn.tori.shop.data.api.LoadError
 import vn.tori.shop.ui.common.Centred
 import vn.tori.shop.ui.common.ErrorWithRetry
+import vn.tori.shop.ui.common.LineUp
 import vn.tori.shop.ui.common.Loading
 import vn.tori.shop.ui.common.PageTitle
 import vn.tori.shop.ui.common.Problem
@@ -144,10 +145,10 @@ private fun ColumnScope.SignIn(state: AccountState, onSignIn: (String, String) -
     }
     Button(::send, Modifier.fillMaxWidth(), enabled = ready) { Text(stringResource(R.string.sign_in)) }
     if (state.busy) Loading()
-    TextButton({ onOpenWeb("account/forgot") }) { Text(stringResource(R.string.forgot)) }
-    TextButton({ onOpenWeb("account/signup") }) { Text(stringResource(R.string.sign_up)) }
+    TextButton({ onOpenWeb("account/forgot") }, LineUp) { Text(stringResource(R.string.forgot)) }
+    TextButton({ onOpenWeb("account/signup") }, LineUp) { Text(stringResource(R.string.sign_up)) }
     Soft(stringResource(R.string.sign_in_social))
-    TextButton({ onOpenWeb("account/security") }) { Text(stringResource(R.string.open_security)) }
+    TextButton({ onOpenWeb("account/security") }, LineUp) { Text(stringResource(R.string.open_security)) }
 }
 
 @Composable

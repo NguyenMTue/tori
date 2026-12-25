@@ -306,6 +306,7 @@ data class OrderDetail(
     @SerialName("placed_at") val placedAt: String?,
     val currency: String,
     @SerialName("total_minor") val totalMinor: Long,
+    @SerialName("payment_status") val paymentStatus: String,
     @SerialName("fee_minor") val feeMinor: Long,
     val cash: Cash?,
     @SerialName("pickup_store_id") val pickupStoreId: Int?,
@@ -360,7 +361,7 @@ data class Shipment(
     val status: String,
     @SerialName("promised_on") val promisedOn: String,
     val tracking: String?,
-    /** Visits at the door where nobody took a parcel that is paid in cash. */
+    /** Visits at the door where nobody took the parcel, paid by card or in cash. */
     @SerialName("cash_delivery_attempts") val missed: Int,
     @SerialName("store_id") val storeId: Int? = null,
 )

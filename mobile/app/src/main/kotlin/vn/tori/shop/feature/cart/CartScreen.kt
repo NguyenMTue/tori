@@ -1,6 +1,5 @@
 package vn.tori.shop.feature.cart
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,7 +24,6 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -39,10 +37,11 @@ import vn.tori.shop.data.api.Cart
 import vn.tori.shop.data.api.CartLine
 import vn.tori.shop.data.api.Service
 import vn.tori.shop.data.optionText
+import vn.tori.shop.ui.common.CardPhoto
 import vn.tori.shop.ui.common.Centred
+import vn.tori.shop.ui.common.LineUp
 import vn.tori.shop.ui.common.Loading
 import vn.tori.shop.ui.common.RateCredit
-import vn.tori.shop.ui.common.ShopImage
 import vn.tori.shop.ui.common.Soft
 import vn.tori.shop.ui.common.isVietnamese
 import vn.tori.shop.ui.common.PageTitle
@@ -126,13 +125,10 @@ private fun Line(line: CartLine, card: BikeCard?, enabled: Boolean, onQuantity: 
     val name = line.name(vi)
     val converted = card?.priceConverted == true
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        // The makers' photos have a white ground, in the dark theme too. The name beside it says what it shows.
-        Box(Modifier.size(88.dp, 66.dp).background(Color.White), Alignment.Center) {
-            card?.posterPath?.let { ShopImage(it, description = null, Modifier.fillMaxSize()) }
-        }
+        Box(Modifier.size(88.dp, 66.dp)) { card?.let { CardPhoto(it, Modifier.fillMaxSize()) } }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (line.productSlug == null) Text(name, style = MaterialTheme.typography.titleMedium)
-            else TextButton(onOpen) { Text(name, style = MaterialTheme.typography.titleMedium) }
+            else TextButton(onOpen, LineUp) { Text(name, style = MaterialTheme.typography.titleMedium) }
             optionText(line.options, vi).takeIf { it.isNotEmpty() }?.let { Soft(it) }
             Soft(if (line.available < line.quantity) stringResource(R.string.cart_stock) else stringResource(R.string.stock_items, line.available))
             if (line.weightGrams == null) Soft(stringResource(R.string.pickup_only) + ". " + stringResource(R.string.pickup_only_text))

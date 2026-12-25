@@ -19,7 +19,7 @@ import vn.tori.shop.feature.account.OrderViewModel
 
 /** An order as the server sends it; what [more] names again wins. */
 fun orderJson(more: String = ""): String {
-    val plain = """{"id":"o1","revision":4,"state":"kept","cancelled":false,"placed_at":null,"currency":"VND","total_minor":5,"fee_minor":0,
+    val plain = """{"id":"o1","revision":4,"state":"kept","cancelled":false,"placed_at":null,"currency":"VND","total_minor":5,"payment_status":"paid","fee_minor":0,
         "cash":null,"pickup_store_id":null,"appointment":null,"can_book":false,"lines":[],"units":[],"shipments":[],"workshop":[],
         "refunds":[],"aftercare":{}}"""
     val changes = if (more.isEmpty()) emptyMap() else Json.parseToJsonElement("{${more.removePrefix(",")}}").jsonObject

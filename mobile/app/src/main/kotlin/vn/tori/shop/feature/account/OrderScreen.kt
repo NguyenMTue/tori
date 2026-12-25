@@ -37,6 +37,7 @@ import vn.tori.shop.data.unitName
 import vn.tori.shop.ui.common.BackButton
 import vn.tori.shop.ui.common.Centred
 import vn.tori.shop.ui.common.ErrorWithRetry
+import vn.tori.shop.ui.common.LineUp
 import vn.tori.shop.ui.common.Loading
 import vn.tori.shop.ui.common.PageTitle
 import vn.tori.shop.ui.common.Problem
@@ -110,11 +111,10 @@ private fun Head(order: OrderDetail, onPay: () -> Unit) {
         Modifier.semantics { heading(); liveRegion = LiveRegionMode.Polite },
         style = MaterialTheme.typography.headlineSmall,
     )
-    if (order.state == "pending" && !order.cancelled) {
-        Text(stringResource(R.string.order_pending_note))
-        if (order.totalMinor > 0) Button(onPay) { Text(stringResource(R.string.order_pay)) }
+    Payment(order)
+    if (order.state == "pending" && !order.cancelled && order.paymentStatus == "unpaid" && order.totalMinor > 0) {
+        Button(onPay) { Text(stringResource(R.string.order_pay)) }
     }
-    if (order.state == "checking") Text(stringResource(R.string.order_checking_note))
     order.tradeInRefusal?.let {
         Text(stringResource(R.string.refused_handover, it.reason))
         Text(stringResource(if (it.creditKept) R.string.refused_credit_kept else R.string.refused_credit_ended))
@@ -148,6 +148,29 @@ private fun Head(order: OrderDetail, onPay: () -> Unit) {
     }
 }
 
+/** The words of frontend/src/customer-order.tsx. A status this version does not know says nothing: a guess about money misleads. */
+@Composable
+private fun Payment(order: OrderDetail) {
+    val (status, note) = when (order.paymentStatus) {
+        "unpaid" -> R.string.payment_unpaid to when {
+            order.cancelled || order.state == "closed" || order.cash?.state == "void" -> R.string.payment_closed
+            order.cash == null -> R.string.payment_card
+            else -> null
+        }
+        "checking" -> R.string.payment_checking to R.string.payment_checking_note
+        "deposit_paid" -> R.string.payment_deposit_paid to null
+        "paid" -> R.string.payment_paid to R.string.payment_paid_note
+        "no_charge" -> R.string.payment_no_charge to R.string.payment_no_charge_note
+        "refunded" -> R.string.payment_refunded to R.string.payment_refunded_note
+        else -> return
+    }
+    Column {
+        // The headline already says that the payment is being checked.
+        if (order.state != "checking" || order.paymentStatus != "checking") Text(stringResource(status), style = MaterialTheme.typography.titleMedium)
+        note?.let { Text(stringResource(it)) }
+    }
+}
+
 @Composable
 private fun Goods(order: OrderDetail) {
     val vi = isVietnamese()
@@ -178,8 +201,14 @@ private fun Parcels(order: OrderDetail, state: OrderState) {
                     ).joinToString(" · "),
                 )
                 if (order.shipments.size > 1) goodsIn(order, parcel, vi).takeIf { it.isNotEmpty() }?.let { Soft(it) }
-                if (parcel.status == "returning" || parcel.status == "returned") Text(stringResource(R.string.shipment_given_up))
-                else if (parcel.status == "shipped" && parcel.missed > 0) Text(stringResource(R.string.shipment_missed))
+                // Without cash the goods are paid by card, and what was paid for them comes back.
+                val card = order.cash == null
+                when {
+                    parcel.status == "returning" -> if (card) R.string.shipment_returning_card else R.string.shipment_given_up
+                    parcel.status == "returned" -> if (card) R.string.shipment_returned_card else R.string.shipment_given_up
+                    parcel.status == "shipped" && parcel.missed > 0 -> if (card) R.string.shipment_missed_card else R.string.shipment_missed
+                    else -> null
+                }?.let { Text(stringResource(it)) }
                 state.deliveries?.let { seen -> seen.deliveries.find { it.shipmentId == parcel.id }?.let { Ride(it, seen.serverTime) } }
             }
         }
@@ -312,7 +341,7 @@ private fun Progress(order: OrderDetail, pickupStore: Store?, onOpenVisit: (Stri
             Text(stringResource(R.string.workshop), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
             order.workshop.forEach { visit ->
                 val words = "${visit.name(vi)} · ${shopTime(visit.startsAt, vi)} · ${stateText(visit.state)}"
-                if (visit.state == "booked") TextButton({ onOpenVisit(visit.id) }) { Text(words) } else Text(words)
+                if (visit.state == "booked") TextButton({ onOpenVisit(visit.id) }, LineUp) { Text(words) } else Text(words)
             }
         }
     }
