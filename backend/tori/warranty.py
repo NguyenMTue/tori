@@ -42,6 +42,7 @@ from tori.models import (
     Shipment,
     Variant,
     WarrantyRequest,
+    removed,
 )
 from tori.orders import IdempotencyKey
 from tori.rates import database_time, local_time
@@ -511,13 +512,17 @@ def record_serial(
             raise conflict("serial_taken")
         if current:
             current.holds = False
+        # A deletion has already cleared this order: nothing would remove the words later.
+        reason = data.reason
+        if reason is not None and order.request_digest == removed:
+            reason = removed
         db.flush()
         db.add(
             FrameSerial(
                 unit_id=unit.id,
                 brand=brand,
                 serial=data.serial,
-                reason=data.reason,
+                reason=reason,
                 actor_id=actor.id,
                 store_id=store,
             )

@@ -60,6 +60,7 @@ from tori.models import (
     Shipment,
     Store,
     Variant,
+    removed,
 )
 from tori.order_access import customer, mutation
 from tori.rates import database_time
@@ -363,7 +364,11 @@ def append(
                 revision=actual.revision,
                 lot=data.substitute_lot,
                 sku=actual.sku,
-                consent_reference=data.consent_reference,
+                # A deletion has already cleared this order: nothing would remove the
+                # words later.
+                consent_reference=removed
+                if order.request_digest == removed
+                else data.consent_reference,
             )
         event = HandoverEvent(
             bike_unit_id=bike.id,

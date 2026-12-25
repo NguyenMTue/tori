@@ -31,10 +31,12 @@ const groups: { vi: string; en: string; items: Item[] }[] = [
     ["discounts", "Mã giảm giá", "Discounts", true],
     ["rewards", "Điểm thưởng", "Rewards", true],
     ["journal", "Nhật ký", "Journal", true],
+    ["reviews", "Đánh giá", "Reviews", true],
     ["launch", "Bình chọn", "Voting", true],
   ] },
   { vi: "Quản lý", en: "Management", items: [
     ["revenue", "Doanh thu", "Revenue", true],
+    ["refunds", "Khoản hoàn tiền bị giữ", "Held refunds", true],
     ["users", "Người dùng", "Users", true],
     ["account-deletions", "Yêu cầu xóa tài khoản", "Account deletions", true],
     ["assistant", "Trợ lý AI", "AI assistant", true],

@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
+import { painted } from "./painted";
 
 for (const locale of ["vi", "en"] as const) {
   test(`exports stock, explains bad rows and imports the corrected file in ${locale}`, async ({ page, baseURL }, info) => {
@@ -34,7 +35,10 @@ for (const locale of ["vi", "en"] as const) {
     });
     async function check(name: string) {
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-      if (process.env.TORI_SCREEN_DIR) await page.screenshot({ path: `${process.env.TORI_SCREEN_DIR}/${name}-${locale}-${info.project.name}.png`, fullPage: true });
+      if (process.env.TORI_SCREEN_DIR) {
+        await painted(page);
+        await page.screenshot({ path: `${process.env.TORI_SCREEN_DIR}/${name}-${locale}-${info.project.name}.png`, fullPage: true });
+      }
     }
 
     await choose(good, [store, "no-such-sku", lot, "1", "1", "0"].join(","), [store, sku, lot, "many", revision, held].join(","));

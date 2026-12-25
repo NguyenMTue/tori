@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { painted } from "./painted";
 
 const devices = [
   { id: "7c4f3f0e-0d43-4f0c-9d0c-0e9f7a3c1111", browser: "Edge", system: "Windows", created_at: "2026-12-22T02:00:00Z", last_used_at: "2026-12-23T03:10:00Z", current: true },
@@ -238,11 +239,12 @@ test("the desk sees why a deletion must wait and confirms the rest", async ({ pa
       await expect(shell).toHaveAttribute("data-admin-theme", theme);
       await noOverflow(page);
       const file = `deletions-${info.project.name}-${locale}-${theme}.png`;
+      await painted(page);
       await page.screenshot({ path: directory ? join(directory, file) : info.outputPath(file), fullPage: true });
     }
   }
   const ready = page.getByRole("region", { name: "ready@example.test" });
-  for (const answer of ["Sign out, sign in again, then confirm.", "Not deleted: something is still open.", "The account's personal data was deleted."]) {
+  for (const answer of ["Sign out, sign in again with your password, then confirm. If you only sign in with Google or Facebook, first set a password: in the shop, open Account, then Security and data.", "Not deleted: something is still open.", "The account's personal data was deleted."]) {
     await ready.getByRole("button", { name: "Confirm deletion" }).click();
     await expect(page.getByRole("alertdialog")).toContainText("ready@example.test will lose the account.");
     await page.getByRole("alertdialog").getByRole("button", { name: "Confirm deletion" }).click();
@@ -288,6 +290,12 @@ test("the privacy page is reached from every page and fits", async ({ page }, in
     await page.getByRole("contentinfo").getByRole("link", { name: locale === "vi" ? "Quyền riêng tư" : "Privacy" }).click();
     await expect(page.getByRole("heading", { level: 1, name: locale === "vi" ? "Quyền riêng tư" : "Privacy" })).toBeVisible();
     await expect(page.getByRole("heading", { level: 2 })).toHaveCount(4);
+    await expect(page.getByText(locale === "vi" ? "Mã tham chiếu thanh toán do nhân viên nhập được giữ nguyên để tra lại khoản tiền." : "Payment references typed by staff stay as they are, so that money can be traced.")).toBeVisible();
+    // A review can carry a name its author chose: say what happens to it.
+    await expect(page.getByRole("listitem").filter({ hasText: locale === "vi" ? "Tên hiển thị của đánh giá bị xóa cùng tài khoản" : "The display name of a review is removed with the account" }))
+      .toContainText(locale === "vi" ? "xóa đánh giá trước" : "delete the review first");
+    await expect(page.getByText(locale === "vi" ? "vốn không kèm tên" : "never showed a name")).toHaveCount(0);
+    await expect(page.getByText(locale === "vi" ? "Mô tả việc sửa xe và vị trí lắp phụ tùng cũng được giữ nguyên; nhân viên được nhắc không ghi tên hay số điện thoại vào đó." : "Descriptions of repair work and of where a part was fitted stay as they are too; staff are reminded not to write a name or phone number there.")).toBeVisible();
     for (const theme of ["light", "dark"]) {
       const dark = page.getByRole("switch", { name: locale === "vi" ? "Giao diện tối" : "Dark theme" });
       if (await dark.isChecked() !== (theme === "dark")) await dark.click();
@@ -312,6 +320,7 @@ test("the security page fits in both languages and themes", async ({ page }, inf
       await expect(page.getByRole("button", { name: /^(Yêu cầu xóa tài khoản|Request deletion)$/ })).toBeVisible();
       await noOverflow(page);
       const file = `security-${info.project.name}-${locale}-${theme}.png`;
+      await painted(page);
       await page.screenshot({ path: directory ? join(directory, file) : info.outputPath(file), fullPage: true });
     }
   }

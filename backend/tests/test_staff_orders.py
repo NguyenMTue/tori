@@ -1,13 +1,15 @@
 """Search and filters of the staff order list."""
 
+from datetime import datetime
 from unicodedata import normalize
 from uuid import UUID, uuid4
 
 import pytest
 import test_checkout
 from fastapi.testclient import TestClient
-from sqlalchemy import inspect, select, update
+from sqlalchemy import event, inspect, select, update
 from sqlalchemy.orm import Session
+from test_cash import sign_in
 from test_checkout import (
     create_paid_split_delivery,
     headers,
@@ -26,6 +28,8 @@ from tori.models import (
     Inventory,
     Order,
     OrderUnit,
+    Payment,
+    Refund,
     Shipment,
     Variant,
     WorkshopDay,
@@ -54,10 +58,28 @@ def place(sku: str, store: int, state: str, **contact: str) -> UUID:
     return order_id
 
 
+def hold_refunds(order_id: UUID) -> None:
+    """Every refund and the payment wait for a check, a refund under its amount."""
+    with Session(database_engine()) as db, db.begin():
+        db.get_one(Payment, order_id).review_reason = "payment"
+        for refund in db.scalars(select(Refund).where(Refund.order_id == order_id)):
+            refund.status = "needs_review"
+            refund.review_reason = str(refund.amount_minor)
+
+
+def shown_reasons(client: TestClient, order_id: UUID) -> list[str]:
+    [row] = client.get("/api/admin/orders", params={"q": str(order_id)}).json()
+    reasons: list[str] = row["payment_reviews"]
+    page = client.get(f"/api/admin/orders/{order_id}").json()
+    assert page["payment_reviews"] == reasons
+    return reasons
+
+
 def test_desk_shows_each_store_its_refunds_and_when_all_is_cancelled(
     checkout_data: tuple[TestClient, str, list[int]],
 ) -> None:
     buyer, sku, stores = checkout_data
+    sign_in(buyer)
     order_id = create_paid_split_delivery(buyer, sku, stores)
     path, desk = f"/api/orders/{order_id}", f"/api/admin/orders/{order_id}"
     refunds = [
@@ -79,11 +101,12 @@ def test_desk_shows_each_store_its_refunds_and_when_all_is_cancelled(
             return sorted(data["refunds"], key=lambda row: row["amount_minor"])
 
         def cancelled() -> set[bool]:
-            """What the customer's page, the desk pages and the desk lists say."""
+            """What the customer's page and list, the desk pages and lists say."""
             lists = [
                 client.get("/api/admin/orders", params={"q": str(order_id)}).json()[0]
                 for client in (admin, one, two)
             ]
+            lists.append(buyer.get("/api/me/orders").json()[0])
             pages = [client.get(desk).json() for client in (admin, one, two)]
             return {
                 row["cancelled"] for row in (buyer.get(path).json(), *lists, *pages)
@@ -91,6 +114,8 @@ def test_desk_shows_each_store_its_refunds_and_when_all_is_cancelled(
 
         assert shown(admin) == shown(one) == shown(two) == []
         assert cancelled() == {False}
+        units = admin.get(desk).json()["units"]
+        assert {row["can_hand_over"] for row in units} == {False}
         for done, store in enumerate(stores[:2]):
             order = buyer.get(path).json()
             shipments = {
@@ -110,6 +135,10 @@ def test_desk_shows_each_store_its_refunds_and_when_all_is_cancelled(
             assert cancelled() == {done == 1}
         assert shown(one) == refunds[:1]
         assert shown(two) == refunds[1:]
+        hold_refunds(order_id)
+        assert shown_reasons(admin, order_id) == ["6500125", "6650125", "payment"]
+        assert shown_reasons(one, order_id) == ["6500125", "payment"]
+        assert shown_reasons(two, order_id) == ["6650125", "payment"]
 
 
 def test_a_store_sees_only_its_part_of_a_refund_for_two_stores(
@@ -182,11 +211,13 @@ def test_a_store_sees_the_refund_of_its_own_visit_and_not_of_the_delivery_fee_al
                 service_amount=amount,
                 booking_id=visit_id,
             )
+    hold_refunds(order_id)
     for store, amounts in ((None, [1, 2, 3]), (stores[0], [1]), (stores[1], [2])):
         with TestClient(app, base_url=origin, client=(uuid4().hex, 5000)) as desk:
             staff_login(desk, store)
             refunds = desk.get(f"/api/admin/orders/{order_id}").json()["refunds"]
             assert sorted(row["amount_minor"] for row in refunds) == amounts
+            assert shown_reasons(desk, order_id) == [*map(str, amounts), "payment"]
 
 
 def test_a_store_sees_the_whole_refund_of_a_payment_that_was_not_kept(
@@ -268,7 +299,11 @@ def test_order_search_and_filters_stay_inside_store_rights(
                     "cancelled",
                     "payment_reviews",
                     "customer_name",
+                    "placed_at",
+                    "currency",
+                    "total_minor",
                 }
+                assert client is admin or row["total_minor"] is None
             for order_id, name in ((here, "Nguyễn Văn"), (there, "Trần Thị")):
                 if order_id in rows:
                     assert rows[order_id]["customer_name"] == f"{name} {mark}"
@@ -339,3 +374,68 @@ def test_order_search_by_name_ignores_accents(
             for term in (f"{typed} {mark}", normalize("NFD", f"{typed} {mark}")):
                 answer = admin.get("/api/admin/orders", params={"q": term})
                 assert {UUID(row["id"]) for row in answer.json()} == orders, term
+
+
+def test_order_date_on_the_list_and_the_customer_page_and_total_for_administrators(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    buyer, sku, stores = checkout_data
+    body = pay_request(
+        buyer,
+        sku,
+        1,
+        pickup_store_id=stores[0],
+        pickup_slot_id=pickup_slot(stores[0]),
+    )
+    placed = buyer.post(
+        "/api/orders", headers={**headers, "Idempotency-Key": uuid4().hex}, json=body
+    )
+    order_id = placed.json()["order_id"]
+    engine = database_engine()
+    with Session(engine) as db:
+        saved = db.get_one(Order, UUID(order_id))
+        at, total = datetime.fromisoformat(saved.snapshot["reserved_at"]), 6_500_125
+    with (
+        TestClient(app, base_url=origin, client=(uuid4().hex, 5000)) as admin,
+        TestClient(app, base_url=origin, client=(uuid4().hex, 5000)) as staff,
+    ):
+        staff_login(admin, None)
+        staff_login(staff, stores[0])
+
+        def shown(client: TestClient, path: str) -> tuple[datetime | None, object]:
+            data = client.get(path, params={"q": order_id}).json()
+            row = data[0] if isinstance(data, list) else data
+            day = row["placed_at"]
+            return day and datetime.fromisoformat(day), row.get("total_minor")
+
+        listed = "/api/admin/orders"
+        assert shown(admin, listed) == (at, total)
+        # Order values add up to revenue, which one store cannot see.
+        assert shown(staff, listed) == (at, None)
+        assert shown(buyer, f"/api/orders/{order_id}") == (at, total)
+
+        statements: list[str] = []
+
+        def count(*args: object) -> None:
+            statements.append(str(args[2]))
+
+        event.listen(engine, "before_cursor_execute", count)
+        try:
+            admin.get(listed, params={"q": order_id, "limit": 1})
+            one = len(statements)
+            admin.get(listed, params={"limit": 100})
+        finally:
+            event.remove(engine, "before_cursor_execute", count)
+        # The session, the rows, their reviews and what was cancelled.
+        assert one <= 5 and len(statements) - one <= 5
+
+        # An order from before the time was stored has no date to show.
+        with Session(engine) as db, db.begin():
+            saved = db.get_one(Order, UUID(order_id))
+            saved.snapshot = {
+                key: value
+                for key, value in saved.snapshot.items()
+                if key != "reserved_at"
+            }
+        assert shown(admin, listed) == (None, total)
+        assert shown(buyer, f"/api/orders/{order_id}") == (None, total)

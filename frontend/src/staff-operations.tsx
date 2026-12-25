@@ -3,15 +3,15 @@ import { Link } from "react-router";
 import { Button } from "./components/ui/button";
 import type { Locale } from "./api";
 import { statusLabel } from "./staff-orders";
-import { request, useAdminData } from "./staff-request";
+import { request, RequestError, useAdminData } from "./staff-request";
 import { StaffStockBalances } from "./staff-stock-balances";
 import { LoadStatus, PageButtons, StoreSelect, type Store } from "./staff-desk-controls";
 import { Nothing, WaitButton } from "./states";
 import { saved } from "./staff-saved";
+import { NoNamesHint } from "./no-names-hint";
 
 type Stock = { sku: string; lot: string; on_hand: number; held: number; revision: number };
 type User = { id: string; email: string; role: string; store_id: number | null; active: boolean };
-type Revenue = { currency: string; captured_sales_minor: number; settled_sale_refunds_minor: number; net_minor: number };
 type Slot = { id: number; starts_at: string; ends_at: string; capacity: number; revision: number; closed: boolean; appointments: { order_id: string; state: string }[] };
 type Workshop = { revision: number; intervals: number[][]; bookings: { id: string; order_id: string | null; name: string; name_en?: string; name_vi?: string; starts_at: string; ends_at: string; state: string; revision: number }[] };
 
@@ -27,8 +27,14 @@ function useMutation(locale: Locale) {
       await request(path, { method, body: JSON.stringify(payload) });
       saved(locale === "vi" ? "Đã lưu." : "Saved.");
       setSaves((value) => value + 1);
-    } catch {
-      setError(locale === "vi" ? "Không xác nhận được thay đổi. Dữ liệu đang được tải lại." : "Could not confirm the change. Refreshing data.");
+    } catch (error) {
+      // Only granting a desk role answers with these two codes.
+      const code = error instanceof RequestError ? error.code : undefined;
+      setError(code === "recent_sign_in_required"
+        ? (locale === "vi" ? "Chưa lưu: bước này cần đăng nhập bằng mật khẩu trong 15 phút gần đây. Hãy đăng xuất, đăng nhập lại bằng mật khẩu rồi lưu." : "Not saved: this step needs a password sign-in from the last 15 minutes. Sign out, sign in again with your password, then save.")
+        : code === "password_not_set"
+        ? (locale === "vi" ? "Chưa lưu: bước này cần mật khẩu, mà tài khoản của bạn chỉ đăng nhập bằng Google hoặc Facebook. Hãy vào cửa hàng, mở Tài khoản, chọn Bảo mật và dữ liệu để đặt mật khẩu, đăng nhập lại bằng mật khẩu rồi lưu." : "Not saved: this step needs a password, and your account only signs in with Google or Facebook. In the shop, open Account, then Security and data, and set a password. Sign in again with it, then save.")
+        : (locale === "vi" ? "Không xác nhận được thay đổi. Dữ liệu đang được tải lại." : "Could not confirm the change. Refreshing data."));
     } finally {
       setVersion((value) => value + 1);
       setBusy(false);
@@ -51,7 +57,7 @@ export function StaffStock({ locale }: { locale: Locale }) {
   const path = `/admin/stock/${store}`;
   const { data, error, refreshing } = useAdminData<Stock[]>(store ? `${path}?${new URLSearchParams({ sku, offset: String(offset), v: String(mutation.version) })}` : null);
 
-  function form(row?: Stock) {
+  function form(place: string | number, row?: Stock) {
     return <form className="staff-actions" onSubmit={(event) => {
       event.preventDefault();
       const fields = new FormData(event.currentTarget);
@@ -61,7 +67,8 @@ export function StaffStock({ locale }: { locale: Locale }) {
         <label>SKU<input name="sku" required maxLength={200} /></label><label>{vi ? "Lô hàng" : "Lot"}<input name="lot" required maxLength={100} /></label>
       </>}
       <label>{vi ? "Thay đổi số lượng" : "Quantity change"}<input type="number" name="delta" required min={row ? -2147483647 : 1} max={2147483647} /></label>
-      <label>{vi ? "Lý do" : "Reason"}<input name="reason" required maxLength={1000} /></label>
+      <label>{vi ? "Lý do" : "Reason"}<input name="reason" required maxLength={1000} aria-describedby={`${place}-reason-hint`} /></label>
+      <NoNamesHint id={`${place}-reason-hint`} locale={locale} />
       <WaitButton type="submit" busy={mutation.busy || refreshing} error={mutation.error} place={row ? `${row.sku}:${row.lot}` : "new"}>{vi ? "Ghi nhận" : "Record"}</WaitButton>
     </form>;
   }
@@ -74,9 +81,9 @@ export function StaffStock({ locale }: { locale: Locale }) {
       <form className="staff-actions" onSubmit={(event) => { event.preventDefault(); setSku(skuInput.trim()); setOffset(0); }}>
         <label>{vi ? "Lọc lô theo SKU" : "Filter lots by SKU"}<input ref={skuField} value={skuInput} onChange={(event) => setSkuInput(event.target.value)} maxLength={200} /></label><Button type="submit">{vi ? "Lọc" : "Filter"}</Button>
       </form>
-      <section className="admin-panel" key={`${store}:${mutation.saves}`}><h2>{vi ? "Nhập lô mới" : "Receive a new lot"}</h2>{form()}</section>
-      {!data ? <LoadStatus locale={locale} error={error} /> : !data.length ? <Nothing next={vi ? "Nhập lô mới ở trên hoặc đổi bộ lọc SKU." : "Receive a lot above, or change the SKU filter."}>{vi ? "Không tìm thấy lô hàng." : "No lots found."}</Nothing> : data.map((row) => <section className="admin-panel" key={`${store}:${row.sku}:${row.lot}:${row.revision}`}>
-        <h2>{row.sku} · {row.lot}</h2><p>{vi ? "Trong kho" : "On hand"}: {row.on_hand} · {vi ? "Đang giữ" : "Held"}: {row.held}</p>{form(row)}
+      <section className="admin-panel" key={`${store}:${mutation.saves}`}><h2>{vi ? "Nhập lô mới" : "Receive a new lot"}</h2>{form("new")}</section>
+      {!data ? <LoadStatus locale={locale} error={error} /> : !data.length ? <Nothing next={vi ? "Nhập lô mới ở trên hoặc đổi bộ lọc SKU." : "Receive a lot above, or change the SKU filter."}>{vi ? "Không tìm thấy lô hàng." : "No lots found."}</Nothing> : data.map((row, at) => <section className="admin-panel" key={`${store}:${row.sku}:${row.lot}:${row.revision}`}>
+        <h2>{row.sku} · {row.lot}</h2><p>{vi ? "Trong kho" : "On hand"}: {row.on_hand} · {vi ? "Đang giữ" : "Held"}: {row.held}</p>{form(at, row)}
       </section>)}
       <PageButtons locale={locale} offset={offset} go={setOffset} size={50} more={data?.length === 50} />
     </div>}
@@ -112,21 +119,6 @@ export function StaffUsers({ locale, email }: { locale: Locale; email: string })
       {users.data.map((row) => <UserRole key={`${row.id}:${row.role}:${row.store_id}:${mutation.saves}`} row={row} stores={stores.data!} locale={locale} email={email} mutation={{ ...mutation, busy: mutation.busy || users.refreshing }} />)}
       <PageButtons locale={locale} offset={offset} go={setOffset} size={25} more={users.data.length === 25} />
     </div>}
-  </>;
-}
-
-export function StaffRevenue({ locale }: { locale: Locale }) {
-  const vi = locale === "vi";
-  const { data, error } = useAdminData<Revenue[]>("/admin/revenue");
-  return <><h1>{vi ? "Doanh thu" : "Revenue"}</h1><p>{vi ? "Tổng giao dịch bán hàng đã thu, trừ các khoản hoàn tiền đã hoàn tất, theo đơn vị tiền tệ." : "Captured sales less settled refunds, by currency, for all time."}</p>
-    {!data ? <LoadStatus locale={locale} error={error} /> : !data.length ? <Nothing next={vi ? "Doanh thu hiện ở đây sau đơn đầu tiên đã thanh toán." : "Revenue appears here after the first paid order."}>{vi ? "Chưa có khoản thu." : "No captured sales."}</Nothing> : <div className="staff-panels">{data.map((row) => {
-      const money = (amount: number) => new Intl.NumberFormat(locale, { style: "currency", currency: row.currency }).format(amount / (row.currency === "VND" ? 1 : 100));
-      return <section className="admin-panel" key={row.currency}><h2>{row.currency}</h2><dl>
-        <dt>{vi ? "Đã thu" : "Captured"}</dt><dd>{money(row.captured_sales_minor)}</dd>
-        <dt>{vi ? "Đã hoàn tiền" : "Refunded"}</dt><dd>{money(row.settled_sale_refunds_minor)}</dd>
-        <dt>{vi ? "Doanh thu ròng" : "Net"}</dt><dd>{money(row.net_minor)}</dd>
-      </dl></section>;
-    })}</div>}
   </>;
 }
 

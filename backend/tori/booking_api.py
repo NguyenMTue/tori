@@ -30,6 +30,7 @@ from tori.checkout import (
 )
 from tori.db import Database
 from tori.fulfilment import (
+    account_order,
     mutation,
     owner_order,
     record,
@@ -37,6 +38,7 @@ from tori.fulfilment import (
     require_store,
     staff_order,
     staff_user,
+    trade_in_refusal,
 )
 from tori.hardware_fit import fit_pairs
 from tori.models import (
@@ -564,16 +566,14 @@ def create_visit(
     response.headers["Cache-Control"] = "no-store"
     rate_limit(db, request, assessment=True)
     with db.begin():
+        if order_id is not None:
+            account_order(db, order_id, request)
         principals = assessment_principals(db, request)
         if data.contact is None:
             user = db.get(User, principals[0])
             if user is not None:
                 data.contact = user.email
-            elif order_id is not None:
-                # Whoever may open the order; the answer never shows them the contact.
-                order = owner_order(db, order_id, request, allow_grant=True)
-                data.contact = (order.snapshot.get("contact") or {}).get("email")
-            if data.contact is None:
+            else:
                 raise HTTPException(422, detail={"code": "contact_required"})
         payload = data.model_copy(
             update={"starts_at": data.starts_at.astimezone(UTC)}
@@ -700,7 +700,17 @@ def booking_access(
         assessment = db.get(Assessment, booking_id)
         if assessment is None:
             raise HTTPException(404, detail={"code": "booking_not_found"})
-        if not staff and assessment.principal not in assessment_principals(db, request):
+        visit_order = db.scalar(
+            select(Booking.policy["visit"]["order_id"].astext).where(
+                Booking.id == booking_id
+            )
+        )
+        if staff:
+            pass
+        elif visit_order is not None:
+            # The free first-year service belongs to the order, whoever booked it.
+            account_order(db, UUID(visit_order), request)
+        elif assessment.principal not in assessment_principals(db, request):
             raise HTTPException(404, detail={"code": "booking_not_found"})
     elif not staff:
         owner_order(db, order_id, request, allow_grant=allow_grant)
@@ -786,6 +796,12 @@ def change_booking(
         keys = {(booking.store_id, booking.day)}
         if data.starts_at is not None:
             keys.add(day_key(booking.store_id, data.starts_at))
+        # Work begun before a refused handover is still closed; the goods are in stock.
+        refused = (
+            action == "complete"
+            and order is not None
+            and trade_in_refusal(db, order) is not None
+        )
         fit_valid = False
         if booking.fit_pin is not None and action in (
             "reschedule",
@@ -804,7 +820,7 @@ def change_booking(
             variant_ids = set(variants.values())
             lock_variants(db, variant_ids)
             pairs = fit_pairs(db, {booking.fit_pin}, variant_ids)
-            fit_valid = pinned_fit_valid(
+            fit_valid = refused or pinned_fit_valid(
                 booking,
                 pairs.get(booking.fit_pin),
                 [(variants[unit.line_id], unit) for _, unit in links],
@@ -816,7 +832,7 @@ def change_booking(
             appointment = db.get(Appointment, order.id, with_for_update=True)
             if appointment and appointment.state == "booked":
                 slot = db.get(PickupSlot, appointment.slot_id, with_for_update=True)
-        if links and action in ("reschedule", "check-in", "complete"):
+        if links and not refused and action in ("reschedule", "check-in", "complete"):
             if any(not goods_ready(unit, booking.store_id) for _, unit in links):
                 raise conflict("workshop_goods_unavailable")
             shipment_ids = {

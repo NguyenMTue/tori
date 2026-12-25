@@ -68,12 +68,15 @@ for (const colorScheme of ["light", "dark"] as const) {
       return route.fulfill({ json: { serial: unit.serial } });
     });
     await page.goto(`/admin/orders/${order}`);
+    await expect(page.getByText(vi ? "Giant Escape Disc 2 · Cỡ M · #1" : "Giant Escape Disc 2 · Size M · #1")).toBeVisible();
     const field = page.getByLabel(vi ? "Số khung trên xe" : "Serial on the frame");
     await field.fill("K1234");
     await field.press("Enter");
     await expect(page.getByText(vi ? "Đã lưu." : "Saved.")).toBeVisible();
     await field.fill("K1235");
-    await page.getByLabel(vi ? "Lý do sửa" : "Reason for the correction").fill("Typo");
+    const reason = page.getByLabel(vi ? "Lý do sửa" : "Reason for the correction");
+    await expect(reason).toHaveAccessibleDescription(vi ? "Đừng ghi tên hay số điện thoại của khách." : "Do not write the customer's name or phone number.");
+    await reason.fill("Typo");
     await page.getByRole("button", { name: vi ? "Sửa số khung" : "Correct serial" }).click();
     await expect(page.getByText(vi ? /đã thuộc về một xe khác/ : /already belongs to another bike/)).toBeVisible();
     expect(sent).toEqual([{ serial: "K1234", previous: null, reason: null }, { serial: "K1235", previous: "K1234", reason: "Typo" }]);
@@ -148,6 +151,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await page.goto("/admin/orders");
     await page.getByRole("link", { name: "Giant Escape Disc 2" }).click();
     await expect(page.getByText(vi ? "Khung xe: đến 20 thg 12, 2031" : "Frame: until Dec 20, 2031")).toBeVisible();
+    await expect(page.getByRole("heading", { name: vi ? "Yêu cầu bảo hành · Giant Escape Disc 2 · Cỡ M · #1" : "Warranty request · Giant Escape Disc 2 · Size M · #1" })).toBeVisible();
     const refuse = page.getByRole("button", { name: vi ? "Từ chối" : "Refuse" });
     await refuse.click();
     await expect(page.getByText(vi ? /Hãy ghi lý do/ : /Write the reason/)).toBeVisible();

@@ -4,7 +4,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
-from sqlalchemy import String, cast, exists, func, or_, select
+from sqlalchemy import String, cast, exists, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 from starlette.routing import NoMatchFound
@@ -32,6 +32,7 @@ from tori.models import (
     Shipment,
     ShippingWeightBand,
     Store,
+    TradeIn,
     Transfer,
     User,
 )
@@ -48,7 +49,7 @@ from tori.orders import (
 )
 from tori.rates import calendar_date, database_time
 from tori.rewards import sync_rewards
-from tori.trade_in_credit import sync_trade_in
+from tori.trade_in_credit import require_old_bike, sync_trade_in
 from tori.workshop import earliest_pickup, has_dependent_work, occupied, slot_available
 
 router = APIRouter()
@@ -214,12 +215,22 @@ class AftercareView(BaseModel):
     return_claims: list[ReturnClaimView] = Field(default_factory=list)
 
 
+class TradeInRefusal(BaseModel):
+    """Why the store did not hand over the new bike, in staff's words."""
+
+    problem: str
+    reason: str
+    credit_kept: bool
+
+
 class OrderDetail(BaseModel):
     id: UUID
     state: str
     cancelled: bool
     revision: int
     server_time: datetime
+    # Unknown for an order from before the time was stored.
+    placed_at: datetime | None
     deadline: datetime
     currency: str
     total_minor: int
@@ -230,6 +241,7 @@ class OrderDetail(BaseModel):
     reward_points: int
     reward_minor: int
     trade_in_minor: int
+    trade_in_refusal: TradeInRefusal | None
     refunds: list["RefundView"]
     shipments: list[ShipmentView]
     transfers: list[TransferView]
@@ -338,16 +350,21 @@ class DispatchRequest(BaseModel):
 
 
 def owner_order(
-    db: Database, order_id: UUID, request: Request, *, allow_grant: bool = False
+    db: Database,
+    order_id: UUID,
+    request: Request,
+    *,
+    allow_grant: bool = False,
+    lock: bool = True,
 ) -> Order:
-    user = lock_login_user(request, db)
-    guest = lock_guest(request, db)
+    user = lock_login_user(request, db, lock=lock)
+    guest = lock_guest(request, db, lock=lock)
     principals = {guest.id} if guest else set()
     if user is not None and user.role == "customer":
         principals.add(user.id)
     if not principals and not (allow_grant and request.cookies.get(grant_cookie)):
         raise HTTPException(401, detail={"code": "customer_session_required"})
-    order = locked_order(db, order_id)
+    order = locked_order(db, order_id) if lock else db.get(Order, order_id)
     if order is not None:
         claim = db.get(OrderClaim, order.id)
         if claim is not None:
@@ -358,14 +375,34 @@ def owner_order(
             ):
                 return order
         elif order.principal in principals or (
-            allow_grant and has_grant(db, request, order.id)
+            allow_grant and has_grant(db, request, order.id, lock=lock)
         ):
             return order
     raise HTTPException(404, detail={"code": "order_not_found"})
 
 
-def staff_user(request: Request, db: Database, *, admin_only: bool = False) -> User:
+def account_order(db: Database, order_id: UUID, request: Request) -> Order:
+    """The order, for the signed-in account that owns it; a guest link is not enough."""
+    order = owner_order(db, order_id, request, allow_grant=True)
+    if not owned_by_account(db, order, request):
+        raise HTTPException(401, detail={"code": "order_owner_sign_in_required"})
+    return order
+
+
+def owned_by_account(db: Database, order: Order, request: Request) -> bool:
     user = lock_login_user(request, db)
+    claim = db.get(OrderClaim, order.id)
+    return (
+        user is not None
+        and user.role == "customer"
+        and user.id == (claim.user_id if claim is not None else order.principal)
+    )
+
+
+def staff_user(
+    request: Request, db: Database, *, admin_only: bool = False, lock: bool = True
+) -> User:
+    user = lock_login_user(request, db, lock=lock)
     if user is None or not (
         user.role == "admin" or user.role == "staff" and not admin_only
     ):
@@ -378,8 +415,8 @@ def require_store(actor: User, store_id: int) -> None:
         raise HTTPException(404, detail={"code": "fulfilment_not_found"})
 
 
-def staff_order(db: Database, order_id: UUID) -> Order:
-    order = locked_order(db, order_id)
+def staff_order(db: Database, order_id: UUID, *, lock: bool = True) -> Order:
+    order = locked_order(db, order_id) if lock else db.get(Order, order_id)
     if order is None:
         raise HTTPException(404, detail={"code": "order_not_found"})
     return order
@@ -572,7 +609,11 @@ def record(
 
 
 def cancelled_orders(db: Session, order_ids: list[UUID]) -> set[UUID]:
-    """The orders of which every item and visit was cancelled, none handed over."""
+    """The orders of which every item and visit was cancelled, none handed over.
+
+    Goods that could not be delivered are coming back, so their order is cancelled too.
+    A refused handover cancels the order, also when a visit was checked in and stays.
+    """
     items = select(OrderUnit.id).join(OrderLine).where(OrderLine.order_id == Order.id)
     return set(
         db.scalars(
@@ -581,19 +622,40 @@ def cancelled_orders(db: Session, order_ids: list[UUID]) -> set[UUID]:
                 items.exists(),
                 ~items.where(OrderUnit.disposition == "active").exists(),
                 ~exists().where(
-                    Shipment.order_id == Order.id, Shipment.status != "cancelled"
+                    Shipment.order_id == Order.id,
+                    Shipment.status.not_in(("cancelled", "returning", "returned")),
                 ),
                 ~exists().where(
                     Appointment.order_id == Order.id, Appointment.state == "collected"
                 ),
-                ~exists().where(
-                    Booking.order_id == Order.id,
-                    Booking.state.not_in(
-                        ("cancelled_by_customer", "cancelled_by_shop")
+                or_(
+                    ~exists().where(
+                        Booking.order_id == Order.id,
+                        Booking.state.not_in(
+                            ("cancelled_by_customer", "cancelled_by_shop")
+                        ),
+                    ),
+                    exists().where(
+                        OrderHistory.order_id == Order.id,
+                        OrderHistory.details.has_key("trade_in_problem"),
                     ),
                 ),
             )
         )
+    )
+
+
+def trade_in_refusal(db: Session, order: Order) -> TradeInRefusal | None:
+    found = db.scalar(
+        select(OrderHistory.details).where(
+            OrderHistory.order_id == order.id,
+            OrderHistory.details.has_key("trade_in_problem"),
+        )
+    )
+    return found and TradeInRefusal(
+        problem=found["trade_in_problem"],
+        reason=found["reason"],
+        credit_kept=bool(found["credit_kept"]),
     )
 
 
@@ -653,6 +715,7 @@ def get_order(
             cancelled=order.id in cancelled_orders(db, [order.id]),
             revision=order.revision,
             server_time=now,
+            placed_at=order.snapshot.get("reserved_at"),
             deadline=order.deadline,
             currency=order.currency,
             total_minor=order.total_minor,
@@ -664,6 +727,9 @@ def get_order(
             reward_minor=quote.reward_minor,
             refunds=[RefundView.model_validate(refund) for refund in refunds],
             trade_in_minor=quote.trade_in_minor,
+            trade_in_refusal=trade_in_refusal(db, order)
+            if quote.trade_in_minor
+            else None,
             shipments=[ShipmentView.model_validate(shipment) for shipment in shipments],
             transfers=[TransferView.model_validate(transfer) for transfer in transfers],
             appointment=PickupView(
@@ -1127,31 +1193,39 @@ def dispatch(
         require_accepted(order)
         if shipment.shipped_at is not None and shipment.tracking == data.tracking:
             return ShipmentView.model_validate(shipment)
-        payment = cash_view(db.get(Payment, order.id))
-        if payment is not None and database_time(db) >= order.deadline:
-            raise conflict("cash_deadline_passed")
-        if shipment.status != "preparing":
-            raise conflict("shipment_not_dispatchable", revision=order.revision)
-        unit_ids = set(
-            db.scalars(select(OrderUnit.id).where(OrderUnit.shipment_id == shipment.id))
-        )
-        require_fit_cleared(db, unit_ids)
-        if has_dependent_work(db, unit_ids):
-            raise conflict("goods_needed_by_booking")
-        now = database_time(db)
-        shipment.status = "shipped"
-        shipment.tracking = data.tracking
-        shipment.shipped_at = now
-        record(db, order, f"dispatch:{shipment.id}", actor.id, now)
-        audit_change(db, actor.id, "shipment.dispatch", subject_id=shipment.id)
-        queue(
-            db,
-            order,
-            "notify_shipped",
-            f":{shipment.id}",
-            shipment_id=str(shipment.id),
-        )
+        send_parcel(db, actor, order, shipment, data.tracking)
         return ShipmentView.model_validate(shipment)
+
+
+def send_parcel(
+    db: Database, actor: User, order: Order, shipment: Shipment, tracking: str | None
+) -> None:
+    """The parcel leaves the store; a simulated ride has no tracking number."""
+    payment = cash_view(db.get(Payment, order.id))
+    if payment is not None and database_time(db) >= order.deadline:
+        raise conflict("cash_deadline_passed")
+    if shipment.status != "preparing":
+        raise conflict("shipment_not_dispatchable", revision=order.revision)
+    unit_ids = set(
+        db.scalars(select(OrderUnit.id).where(OrderUnit.shipment_id == shipment.id))
+    )
+    require_fit_cleared(db, unit_ids)
+    if has_dependent_work(db, unit_ids):
+        raise conflict("goods_needed_by_booking")
+    now = database_time(db)
+    shipment.status = "shipped"
+    shipment.tracking = tracking
+    shipment.shipped_at = now
+    record(db, order, f"dispatch:{shipment.id}", actor.id, now)
+    audit_change(db, actor.id, "shipment.dispatch", subject_id=shipment.id)
+    queue(
+        db,
+        order,
+        # Its own kind: the mail worker of an older release would speak of a number.
+        "notify_shipped" if tracking is not None else "notify_shipped_simulated",
+        f":{shipment.id}",
+        shipment_id=str(shipment.id),
+    )
 
 
 @router.post(
@@ -1246,9 +1320,18 @@ def transfer_action(
         return TransferView.model_validate(transfer)
 
 
+class CollectRequest(BaseModel):
+    # The old bike is here and matches its quote.
+    trade_in_confirmed: bool = False
+
+
 @router.post("/admin/orders/{order_id}/collect", dependencies=mutation)
 def collect(
-    order_id: UUID, request: Request, response: Response, db: Database
+    order_id: UUID,
+    request: Request,
+    response: Response,
+    db: Database,
+    data: CollectRequest | None = None,
 ) -> BookingView:
     response.headers["Cache-Control"] = "no-store"
     with db.begin():
@@ -1265,6 +1348,7 @@ def collect(
         if appointment is None or appointment.state not in ("booked", "collected"):
             raise conflict("pickup_not_ready")
         if appointment.state == "booked":
+            require_old_bike(db, order, data is not None and data.trade_in_confirmed)
             complete_pickup(db, order, appointment)
             audit_change(db, actor.id, "order.collect", subject_id=order.id)
             record(db, order, "collect", actor.id, database_time(db))
@@ -1302,3 +1386,9 @@ def complete_pickup(db: Database, order: Order, appointment: Appointment) -> Non
         raise conflict("goods_needed_by_booking")
     db.get(PickupSlot, appointment.slot_id, with_for_update=True)
     appointment.state = "collected"
+    # The old quote paid for the bike: a higher price still waiting has no use.
+    db.execute(
+        update(TradeIn)
+        .where(TradeIn.order_id == order.id)
+        .values(proposed_vnd=None, proposed_note=None, proposed_by=None)
+    )

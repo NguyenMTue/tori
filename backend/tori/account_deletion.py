@@ -15,7 +15,7 @@ from sqlalchemy import (
     update,
 )
 
-from tori.account_export import guest_visits, linked_orders, visit_for
+from tori.account_export import guest_visits, linked_orders, under_address, visit_for
 from tori.account_mail import queue_proof
 from tori.account_security import limit_account, mutation, require_recent_sign_in
 from tori.admin_audit import audit_change
@@ -31,7 +31,10 @@ from tori.models import (
     CartProposal,
     CartService,
     Checkout,
+    DeliveryTrip,
     FitNotice,
+    FrameSerial,
+    HandoverEvent,
     Identity,
     MailProof,
     Order,
@@ -46,6 +49,8 @@ from tori.models import (
     RepairQuote,
     ReturnClaim,
     ReturnPhoto,
+    Review,
+    ReviewChange,
     Setup,
     Shipment,
     SocialSignupProof,
@@ -54,6 +59,7 @@ from tori.models import (
     TradeIn,
     User,
     WarrantyRequest,
+    removed,
 )
 from tori.models import Session as LoginSession
 from tori.order_access import customer
@@ -64,7 +70,6 @@ from tori.rewards import lots
 router = APIRouter()
 # What the desk can confirm comes first, then the rest, oldest first.
 page_size = 50
-removed = "[deleted]"
 
 
 class DeletionState(BaseModel):
@@ -421,6 +426,21 @@ def erase(db: Database, user: User, owned: list[UUID], visits: list[UUID]) -> No
     db.execute(
         update(Shipment).where(Shipment.order_id.in_(owned)).values(tracking=None)
     )
+    # The ward comes from the address; a missed visit's reason is staff's own words.
+    db.execute(
+        update(DeliveryTrip)
+        .where(
+            DeliveryTrip.shipment_id.in_(
+                select(Shipment.id).where(Shipment.order_id.in_(owned))
+            )
+        )
+        .values(
+            place=None,
+            failed_reason=case(
+                (DeliveryTrip.failed_reason.is_(None), None), else_=removed
+            ),
+        )
+    )
     db.execute(
         update(ReturnClaim)
         .where(ReturnClaim.order_id.in_(owned))
@@ -438,7 +458,6 @@ def erase(db: Database, user: User, owned: list[UUID], visits: list[UUID]) -> No
     )
     db.execute(delete(OrderAccessGrant).where(OrderAccessGrant.order_id.in_(owned)))
     # Warranty claims keep their steps for the brand; the words of both sides go.
-    # Frame serials stay: they name the bike, not its rider.
     db.execute(
         update(WarrantyRequest)
         .where(WarrantyRequest.order_id.in_(owned))
@@ -456,12 +475,44 @@ def erase(db: Database, user: User, owned: list[UUID], visits: list[UUID]) -> No
         )
         .values(details={"note": removed})
     )
+    # Handovers and frame serials stay, for they name the bike, not its rider; staff's
+    # words go. The database lets these two histories change in no other way.
+    units = select(OrderUnit.id).join(OrderLine).where(OrderLine.order_id.in_(owned))
+    db.execute(
+        update(HandoverEvent)
+        .where(
+            HandoverEvent.unit_id.in_(units),
+            # The key stays: warranty.handed_variant looks for it.
+            HandoverEvent.facts.has_key("consent_reference"),
+        )
+        .values(facts=HandoverEvent.facts.op("||")({"consent_reference": removed}))
+    )
+    db.execute(
+        update(FrameSerial)
+        .where(FrameSerial.unit_id.in_(units), FrameSerial.reason.is_not(None))
+        .values(reason=removed)
+    )
+    # A review stays, and so does the record of who hid it; staff's words go.
+    db.execute(
+        update(ReviewChange)
+        .where(
+            ReviewChange.review_id.in_(
+                select(Review.id).where(Review.author_id == user.id)
+            )
+        )
+        .values(reason=removed)
+    )
     # Missed and refused visits, and returns, keep their steps; staff's words go.
+    # The payment `reference` beside them stays, so that the money can be traced.
     db.execute(
         update(OrderHistory)
         .where(
             OrderHistory.order_id.in_(owned),
-            OrderHistory.operation.startswith("cash:"),
+            or_(
+                OrderHistory.operation.startswith("cash:"),
+                # A handover refused because of the old bike.
+                OrderHistory.operation.startswith("cancel:"),
+            ),
             OrderHistory.details.has_key("reason"),
         )
         .values(details=OrderHistory.details.op("||")({"reason": removed}))
@@ -486,6 +537,9 @@ def erase(db: Database, user: User, owned: list[UUID], visits: list[UUID]) -> No
             bike=removed,
             condition=removed,
             note=case((TradeIn.note.is_(None), None), else_=removed),
+            proposed_vnd=None,
+            proposed_note=None,
+            proposed_by=None,
         )
     )
 
@@ -522,7 +576,18 @@ def erase(db: Database, user: User, owned: list[UUID], visits: list[UUID]) -> No
         delete(MailProof).where(
             or_(
                 MailProof.user_id == user.id,
-                func.lower(MailProof.email) == user.email.lower(),
+                # Not the proofs of an account the dots migration left in another spelling.
+                under_address(MailProof.email, user)
+                & ~select(User.id)
+                .where(
+                    User.id != user.id,
+                    under_address(User.email, user),
+                    or_(
+                        User.id == MailProof.user_id,
+                        func.lower(User.email) == func.lower(MailProof.email),
+                    ),
+                )
+                .exists(),
                 MailProof.order_id.in_(owned),
                 MailProof.id.in_(linked),
             )
@@ -555,6 +620,11 @@ def erase(db: Database, user: User, owned: list[UUID], visits: list[UUID]) -> No
     )
     db.execute(delete(Identity).where(Identity.user_id == user.id))
     db.execute(delete(LoginSession).where(LoginSession.user_id == user.id))
+
+    # What it says about the goods stays public, without the name.
+    db.execute(
+        update(Review).where(Review.author_id == user.id).values(display_name=None)
+    )
 
     # The row stays: orders, reviews, points and votes refer to it.
     user.email = f"deleted-{user.id}@deleted.invalid"

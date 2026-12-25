@@ -1,4 +1,5 @@
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
+import { painted } from "./painted";
 
 async function configure(page: Page, baseURL: string, isMobile: boolean) {
   await page.emulateMedia({ colorScheme: isMobile ? "dark" : "light", reducedMotion: "reduce" });
@@ -15,6 +16,7 @@ async function screenshot(page: Page, testInfo: TestInfo, screen: string) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
   const file = `${screen}-${testInfo.project.name}.png`;
   const directory = process.env.TORI_DELIVERY_SCREENSHOTS;
+  await painted(page);
   await page.screenshot({ path: directory ? `${directory}/${file}` : testInfo.outputPath(file), fullPage: true });
 }
 

@@ -109,6 +109,12 @@ def queued_mail() -> Iterator[tuple[Engine, str, str]]:
     engine = engine_for(os.environ["TORI_TEST_DATABASE_URL"])
     recipient = f"{uuid4().hex}@example.test"
     with Session(engine) as db, db.begin():
+        # Mail that earlier tests left waiting would be sent in place of this one.
+        db.execute(
+            update(OutboxJob)
+            .where(OutboxJob.status == "pending")
+            .values(next_run_at=func.clock_timestamp() + timedelta(days=1))
+        )
         queue_proof(db, "verify", recipient)
         proof_id = db.scalar(select(MailProof.id).where(MailProof.email == recipient))
         key = f"send_mail_proof:{proof_id}"
@@ -764,4 +770,6 @@ def test_a_guest_order_stored_with_an_ideographic_stop_is_found() -> None:
         GuestSession() if model is GuestSession else None
     )
     assert guest_order(db, order, "buyer@mail.example.test") is order
+    # As in a proof the older release wrote.
+    assert guest_order(db, order, "buyer@mail.example\uff0etest") is order
     assert guest_order(db, order, "other@mail.example.test") is None

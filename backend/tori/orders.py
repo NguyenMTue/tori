@@ -9,7 +9,7 @@ from typing import cast as typing_cast
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, ValidationInfo, field_validator
 from sqlalchemy import Connection, Engine, String, and_, cast, func, or_, select, true
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
@@ -29,11 +29,13 @@ from tori.checkout import (
     active_checkout,
     bind_fit,
     cart_view,
+    cash_phone,
     check_revision,
     checkout_rate,
     conflict,
     delivery_routes,
     fit_snapshot,
+    limit_cash_orders,
     locked_cart,
     quote_view,
     require_cash_customer,
@@ -117,6 +119,14 @@ class PayRequest(CartRevision):
         # A guest can only reach the order again through an address Mailbox takes.
         Mailbox.normalize(value)
         return with_dots(value)
+
+    @field_validator("phone")
+    @classmethod
+    def reachable(cls, value: str, info: ValidationInfo) -> str:
+        # Open cash orders are counted per number, and the store calls it.
+        if info.data.get("payment_method") is not None and cash_phone(value) is None:
+            raise ValueError("Enter one phone number")
+        return value
 
 
 class CashPaymentView(BaseModel):
@@ -338,13 +348,10 @@ def slot_window(slot: PickupSlot) -> list[str]:
 
 
 def same_cart(previous: CartView, current: CartView) -> bool:
+    # Stock counts move with every other order; the offer compares what they allow.
     omit = {"stock", "unit_usd_minor"}
     for before, after in zip(previous.lines, current.lines, strict=False):
         if before.model_dump(exclude=omit) != after.model_dump(exclude=omit):
-            return False
-        if [(s.store_id, s.available) for s in before.stock] != [
-            (s.store_id, s.available) for s in after.stock
-        ]:
             return False
     return (
         len(previous.lines) == len(current.lines)
@@ -518,6 +525,8 @@ def start_order(
     terms = QuoteRequest.model_validate(quote.snapshot["request"])
     if terms.payment_method != data.payment_method:
         raise conflict("payment_method_changed", revision=cart.revision)
+    if data.payment_method is not None:
+        limit_cash_orders(db, principal, cart, data.phone)
     offered = QuoteView.model_validate(quote.snapshot["quote"])
     if any(item.variant_id is None for item in offered.allocations):
         raise conflict("quote_changed", revision=cart.revision)
@@ -564,7 +573,12 @@ def start_order(
     # Locked until the order holds it, so one credit never pays for two orders.
     credit = (
         usable_trade_in(
-            db, checkout.user_id, terms.trade_in_id, cart.revision, lock=True
+            db,
+            checkout.user_id,
+            terms.trade_in_id,
+            cart.revision,
+            pickup=terms.pickup_store_id is not None,
+            lock=True,
         )
         if terms.trade_in_id is not None
         else None
@@ -582,9 +596,6 @@ def start_order(
         delivery_day=offered.server_time.astimezone(local_time).date(),
         trade_in_vnd=credit.credit_vnd if credit is not None else None,
     )
-    frozen_lots = quote.snapshot.get(
-        "stock_lots", [item.lot_quantities() for item in offered.allocations]
-    )
     omit = {"server_time", "rate_stale", "fulfilment", "quote_id", "expires_at"}
     if (
         offered.model_dump(exclude=omit) != latest.model_dump(exclude=omit)
@@ -592,7 +603,6 @@ def start_order(
             route.promised_on < now.astimezone(local_time).date()
             for route in latest.delivery_routes
         )
-        or frozen_lots != [item.lot_quantities() for item in latest.allocations]
         or quote.snapshot.get("fit_pairs", {}) != fit_snapshot(services)
         or not same_cart(CartView.model_validate(quote.snapshot["cart"]), current)
     ):
@@ -1164,7 +1174,7 @@ def close_without_capture(
             payment.state = "closed"
             payment.review_reason = None
         sync_rewards(db, order)
-        sync_trade_in(db, order)
+        sync_trade_in(db, order, unpaid=True)
 
 
 def decide_capture(
@@ -1287,7 +1297,7 @@ def decide_capture(
             if payment is not None:
                 payment.state = "reversal_due"
             sync_rewards(db, order)
-            sync_trade_in(db, order)
+            sync_trade_in(db, order, unpaid=True)
     outcome = "sale" if keep else "reversal"
     db.add(
         CaptureDecision(
