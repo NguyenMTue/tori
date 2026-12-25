@@ -125,7 +125,7 @@ main:has(> .product) > :is(.reviews, .chat-about) { width: calc(100% - 2 * var(-
 @media (max-width: 1100px) {
   .product-head { position: static; grid-template-columns: minmax(0, 1fr) auto; width: auto; padding: 0 var(--edge) .6rem; gap: .35rem .6rem; }
   .product-head > :not(.back-link, .product-links) { grid-column: 1 / -1; }
-  .product-head > .product-links { grid-area: 1 / 2; align-self: center; justify-items: end; }
+  .product-head > .product-links { grid-area: 1 / 2; align-self: center; grid-auto-flow: column; gap: 1rem; }
   .product-head h1 { font-size: clamp(1.9rem, 7vw, 2.8rem); }
   .finishes:not([data-many]) { flex-wrap: nowrap; margin: -.3rem calc(-1 * var(--edge)); padding: .3rem var(--edge); overflow-x: auto; scrollbar-width: none; }
   .finishes:not([data-many]) label { flex: none; }
