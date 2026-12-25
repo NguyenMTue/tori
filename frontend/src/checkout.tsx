@@ -4,7 +4,7 @@ import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import { formatPrice, getCart, ShopApiError, shopRequest } from "./api";
 import type { Cart, Currency, Locale } from "./api";
 import { CashChoice, cashErrorKey, cashReason, type CashMethod } from "./cash-choice";
-import { cartProblems, PickupOnly, pickupOnlyNames, staffCart, useCart } from "./cart";
+import { aboveCardLimit, cartProblems, PickupOnly, pickupOnlyNames, staffCart, useCart } from "./cart";
 import { clearDraft, readDraft, savedDraft, writeDraft } from "./checkout-draft";
 import { Button } from "./components/ui/button";
 import { FieldError } from "./components/ui/field";
@@ -515,7 +515,7 @@ function CheckoutForm({ locale, cardReady, checkoutId }: { locale: Locale; cardR
   const credit = method === "pickup" ? credits.find((row) => row.id === tradeIn) : undefined;
   const bikeCount = (cart?.lines ?? []).reduce((sum, line) => sum + (line.includes_bike ? line.quantity : 0), 0);
   const terms = quote?.services.find((service) => service.fitted_return_terms)?.fitted_return_terms;
-  const currencyChanged = !!quote && quote.currency !== (locale === "vi" || quote.payment_method ? "VND" : "USD") && !requestKey.current;
+  const currencyChanged = !!quote && quote.currency !== (locale === "vi" || quote.payment_method || (cart && aboveCardLimit(cart)) ? "VND" : "USD") && !requestKey.current;
   const cardMissing = !!quote && !quote.payment_method && quote.total_minor > 0 && !cardReady;
   const storeName = (id: number) => {
     const location = stores.find((item) => item.id === id);
@@ -618,7 +618,7 @@ function CheckoutForm({ locale, cardReady, checkoutId }: { locale: Locale; cardR
         <dl className="checkout-totals"><dt>{text.fee}</dt><dd>{money(quote.fee_minor)}</dd><dt>{text.discount}</dt><dd>{money(quote.discount_minor)}</dd>{!!quote.reward_minor && <><dt>{text.rewardDiscount}</dt><dd>{money(quote.reward_minor)}</dd></>}{!!quote.trade_in_minor && <><dt>{text.tradeInDiscount}</dt><dd>{money(quote.trade_in_minor)}</dd></>}<dt><strong>{text.total}</strong></dt><dd><strong>{money(quote.total_minor)}</strong></dd>{!quote.payment_method && !!quote.deposit_minor && <><dt><strong>{locale === "vi" ? "Đặt cọc, trả ngay bằng thẻ" : "Deposit, paid now by card"}</strong></dt><dd><strong>{money(quote.deposit_minor)}</strong></dd><dt>{locale === "vi" ? "Còn lại, trả tại cửa hàng" : "Rest, paid at the store"}</dt><dd>{money(quote.total_minor - quote.deposit_minor)}</dd></>}{!!quote.reward_earn_points && <><dt>{text.rewardEarn}</dt><dd>{rewardNumber(quote.reward_earn_points, locale)}</dd></>}</dl>
         {!quote.payment_method && !!quote.deposit_minor && <p className="notice" data-tone="info">{locale === "vi"
           ? "Đơn này vượt mức tối đa của một lần thanh toán bằng thẻ, nên bạn đặt cọc trước. Tiền đặt cọc được trừ vào giá đơn hàng. Cửa hàng giữ hàng 7 ngày kể từ khi nhận được tiền cọc. Nếu bạn hủy trước khi nhận hàng hoặc không đến nhận kịp, bạn được hoàn lại toàn bộ tiền đặt cọc."
-          : "This order is above the most that one card payment allows, so you pay a deposit first. The deposit is part of the price. The store holds the goods for 7 days from the moment the deposit is paid. If you cancel before pickup or do not collect in time, you get the whole deposit back."}</p>}
+          : "This order is above the most that one card payment allows, so you pay a deposit first. The deposit and the rest are in Vietnamese dong. The deposit is part of the price. The store holds the goods for 7 days from the moment the deposit is paid. If you cancel before pickup or do not collect in time, you get the whole deposit back."}</p>}
         {quote.currency === "USD" && quote.total_minor > 0 && <p className="notice" data-tone="info">{locale === "vi"
           ? `Toàn bộ ${money(quote.total_minor)} được trừ vào thẻ ngay, bằng đô la Mỹ.`
           : `The full amount of ${money(quote.total_minor)} is charged to your card now, in US dollars.`}</p>}
