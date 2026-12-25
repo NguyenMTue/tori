@@ -180,6 +180,13 @@ staff_emails = {
 }
 
 
+receipt_prefix = "Dữ liệu demo: nhập hàng mẫu (demo-activity-"
+
+
+def receipt_reason(receipt: Receipt) -> str:
+    return f"{receipt_prefix}{receipt.store}-{receipt.sku}-{receipt.batch + 1})"
+
+
 class Activity:
     def __init__(self, engine: Engine, app: Any, history: History) -> None:
         self.engine = engine
@@ -257,10 +264,7 @@ class Activity:
     def receive(self, receipt: Receipt) -> bool:
         """Whether a receipt was added; one a crash left at its real time is moved."""
         store, sku = receipt.store, receipt.sku
-        reason = (
-            "Dữ liệu demo: nhập hàng mẫu "
-            f"(demo-activity-{store}-{sku}-{receipt.batch + 1})"
-        )
+        reason = receipt_reason(receipt)
         mine = (
             select(DeskStockMovement)
             .join(Variant, Variant.id == DeskStockMovement.variant_id)
@@ -763,6 +767,52 @@ def first_end(db: Session) -> date | None:
     return opened.astimezone(local_time).date() + staff_before + timedelta(weeks=weeks)
 
 
+def first_mismatch(db: Session, history: History) -> str | None:
+    """The first demo receipt or order here that this plan would not have made."""
+    receipts = {receipt_reason(row): row.units for row in history.receipts}
+    received = {
+        reason: units
+        for reason, units in db.execute(
+            select(DeskStockMovement.reason, DeskStockMovement.delta)
+            .join(User, User.id == DeskStockMovement.actor_id)
+            .where(
+                func.lower(User.email).in_(staff_emails.values()),
+                DeskStockMovement.action == "receive",
+                DeskStockMovement.reason.startswith(receipt_prefix),
+            )
+            .order_by(DeskStockMovement.reason)
+        )
+    }
+    for reason, units in received.items():
+        if receipts.get(reason) != units:
+            return reason
+    plans = {
+        plan.key: (customer_email(plan.customer), plan.method, plan.basket)
+        for plan in history.orders
+    }
+    ordered = db.execute(
+        select(
+            Order.request_key, func.lower(User.email), Payment.method, Order.snapshot
+        )
+        .join(User, User.id == Order.principal)
+        .join(Payment, Payment.order_id == Order.id)
+        .where(
+            func.lower(User.email).like(f"%@{demo_activity_domain}"),
+            Order.request_key.startswith("demo-activity-order-"),
+        )
+        .order_by(Order.request_key)
+    ).all()
+    for key, email, method, snapshot in ordered:
+        # The cart as it was ordered: a size exchange adds order lines later.
+        basket = {line["sku"]: line["quantity"] for line in snapshot["cart"]["lines"]}
+        if plans.get(key) != (email, method, basket):
+            return key
+    # Every receipt is written before the first order.
+    if ordered:
+        return next((reason for reason in receipts if reason not in received), None)
+    return None
+
+
 def seed_activity(
     engine: Engine,
     until: date | None = None,
@@ -795,6 +845,15 @@ def seed_activity(
     if until > today:
         raise SystemExit(f"The history can't end after today, {today}.")
     history = plan_history(engine, until, seed, orders)
+    with Session(engine) as db:
+        mismatch = first_mismatch(db, history)
+    if mismatch is not None:
+        raise SystemExit(
+            f"The demo history in this database does not match --seed {seed}, "
+            f"--orders {orders} and the products now on sale (first difference: "
+            f"{mismatch}), so nothing was changed. Use the --seed and --orders of the "
+            "first run; if the catalogue changed since then, it can't be continued."
+        )
     activity = Activity(engine, app, history)
     added = {
         "stock_moves": 0,
