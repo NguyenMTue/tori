@@ -277,6 +277,26 @@ test("the order list shows the day in Vietnam, and the total where the server gi
   await expect(rows.nth(2)).not.toContainText(/Invalid|null|·/);
 });
 
+for (const [locale, text] of [
+  ["vi", ["Giant Escape 3 và 2 món khác", "Đã xác nhận · Đã đặt cọc · Nhận tại cửa hàng", "Bảo dưỡng", "Đã hủy · Chờ hoàn tiền · Giao hàng"]],
+  ["en", ["Giant Escape 3 and 2 more", "confirmed · Deposit paid · Pickup", "Tune-up", "cancelled · Refund due · Delivery"]],
+] as const) test(`the order list says what was bought, what is paid and how it is handed over in ${locale}`, async ({ page }) => {
+  await page.addInitScript((value) => localStorage.setItem("tori-locale", value), locale);
+  await page.route("**/api/me", (route) => route.fulfill({ json: { email: "admin@example.test", role: "admin" } }));
+  await page.route("**/api/admin/desk-stores", (route) => route.fulfill({ json: [] }));
+  const row = { state: "kept", payment_reviews: [], customer_name: "Bình", currency: "VND", placed_at: "2026-12-24T17:30:00Z", total_minor: 1234000 };
+  await page.route((url) => url.pathname === "/api/admin/orders", (route) => route.fulfill({ json: [
+    { ...row, id: orderId, name_vi: "Giant Escape 3", name_en: "Giant Escape 3", item_count: 3, payment_status: "deposit_paid", fulfilment: "pickup" },
+    { ...row, id: "second", cancelled: true, name_vi: "Bảo dưỡng", name_en: "Tune-up", item_count: 1, payment_status: "refund_due", fulfilment: "delivery" },
+  ] }));
+  await page.goto("/admin/orders");
+  const rows = page.locator(".staff-list li");
+  for (const part of text.slice(0, 2)) await expect(rows.nth(0)).toContainText(part);
+  for (const part of text.slice(2)) await expect(rows.nth(1)).toContainText(part);
+  await expect(rows.nth(1)).not.toContainText(/món khác|more/);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
+});
+
 test("the buttons of a full support queue show all of their text", async ({ page }) => {
   await page.route("**/api/me", (route) => route.fulfill({ json: { email: "admin@example.test", role: "admin" } }));
   const threads = Array.from({ length: 6 }, (_, index) => ({ id: `${index}0000000-0000-4000-8000-000000000000`, created_at: "2026-12-24T03:05:00Z", assigned: false, closed: false, position: index + 1 }));

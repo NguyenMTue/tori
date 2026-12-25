@@ -304,6 +304,11 @@ def test_order_search_and_filters_stay_inside_store_rights(
                     "placed_at",
                     "currency",
                     "total_minor",
+                    "name_en",
+                    "name_vi",
+                    "item_count",
+                    "fulfilment",
+                    "payment_status",
                 }
                 assert client is admin or row["total_minor"] is None
             for order_id, name in ((here, "Nguyễn Văn"), (there, "Trần Thị")):
@@ -441,6 +446,86 @@ def test_order_date_on_the_list_and_the_customer_page_and_total_for_administrato
             }
         assert shown(admin, listed) == (None, total)
         assert shown(buyer, f"/api/orders/{order_id}") == (None, total)
+
+
+def test_the_staff_list_is_newest_first_on_every_page(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    _, sku, stores = checkout_data
+    mark = sku[:12]
+    with Session(database_engine()) as db, db.begin():
+        db.execute(
+            update(Inventory)
+            .where(
+                Inventory.variant_id.in_(select(Variant.id).where(Variant.sku == sku))
+            )
+            .values(on_hand=9)
+        )
+    placed = [
+        place(sku, stores[index % 2], "kept", name=f"Lan {mark}") for index in range(4)
+    ]
+    with Session(database_engine()) as db, db.begin():
+        # Neither a later deadline nor a payment to check moves an old order up.
+        db.get_one(Order, placed[0]).deadline += timedelta(days=9)
+        db.get_one(Payment, placed[1]).review_reason = "unknown_refund"
+        # Two orders of one moment keep one order between the pages.
+        same = db.get_one(Order, placed[3])
+        same.snapshot = {
+            **same.snapshot,
+            "reserved_at": db.get_one(Order, placed[2]).snapshot["reserved_at"],
+        }
+    with TestClient(app, base_url=origin, client=(f"adm-{sku}", 5000)) as admin:
+        staff_login(admin, None)
+        shown = [
+            UUID(row["id"])
+            for offset in (0, 2)
+            for row in admin.get(
+                "/api/admin/orders", params={"q": mark, "limit": 2, "offset": offset}
+            ).json()
+        ]
+    assert shown == [*sorted(placed[2:]), placed[1], placed[0]]
+
+
+def test_the_staff_list_says_what_was_bought_and_paid(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    buyer, sku, stores = checkout_data
+    sign_in(buyer)
+    order_id = create_paid_split_delivery(buyer, sku, stores, workshop=True)
+    engine = database_engine()
+    with Session(engine) as db, db.begin():
+        name = db.scalar(select(OrderLine.name).where(OrderLine.order_id == order_id))
+    with (
+        TestClient(app, base_url=origin, client=(uuid4().hex, 5000)) as admin,
+        TestClient(app, base_url=origin, client=(uuid4().hex, 5000)) as staff,
+    ):
+        staff_login(admin, None)
+        staff_login(staff, stores[0])
+
+        def row(client: TestClient) -> tuple[object, ...]:
+            [found] = client.get(
+                "/api/admin/orders", params={"q": str(order_id)}
+            ).json()
+            return tuple(
+                found[key]
+                for key in ("name_vi", "item_count", "fulfilment", "payment_status")
+            )
+
+        assert row(admin) == (name, 2, "delivery", "paid")
+        # Each store sends one of the two items, and sees only that one.
+        assert row(staff) == (name, 1, "delivery", "paid")
+        for state, status in (("deposit_paid", "deposit_paid"), ("created", "unpaid")):
+            with Session(engine) as db, db.begin():
+                db.get_one(Payment, order_id).state = state
+            assert row(admin)[3] == row(staff)[3] == status
+        with Session(engine) as db, db.begin():
+            db.get_one(Payment, order_id).state = "captured"
+            order = db.get_one(Order, order_id)
+            sale = capture_for_refund(db, order)
+            reserve_refund(db, order, sale, uuid4().hex, [], delivery_fee=1000)
+        # The refund is of no store's item, so only the administrator sees it wait.
+        assert row(admin)[3] == "refund_due"
+        assert row(staff)[3] == "paid"
 
 
 def test_the_account_list_says_which_orders_have_a_bike(

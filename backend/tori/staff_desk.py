@@ -1,11 +1,12 @@
 import re
+from collections import defaultdict
 from datetime import date, datetime, time, timedelta
 from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Path, Query, Request, Response
 from pydantic import BaseModel
-from sqlalchemy import Subquery, Text, cast, func, or_, select, union_all
+from sqlalchemy import DateTime, Text, and_, cast, func, or_, select
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -16,10 +17,13 @@ from tori.fulfilment import (
     BookingView,
     CashRefundView,
     ExchangeView,
+    PaymentStatus,
     RefundView,
     ShipmentView,
     TransferView,
     cancelled_orders,
+    customer_payment_status,
+    order_cancelled,
     pickup_announced,
     require_announceable,
     require_store,
@@ -43,6 +47,7 @@ from tori.models import (
     Refund,
     RefundUnit,
     ReturnClaim,
+    Service,
     Shipment,
     TradeIn,
     Transfer,
@@ -59,38 +64,32 @@ router = APIRouter(prefix="/admin")
 router.include_router(pickup_queue_router)
 
 
-def payment_reviews(store_id: int | None) -> Subquery:
-    """Every reason, or for a store those of the payment and of the refunds it sees."""
-    refunds = select(
-        Refund.order_id, func.coalesce(Refund.review_reason, Refund.status)
-    ).where(Refund.status.in_(("blocked", "needs_review")))
+def scoped_refunds(
+    db: Session, order_ids: list[UUID], store_id: int | None
+) -> dict[UUID, list[Refund]]:
+    """Every refund of these orders, or for a store those it sees."""
+    query = select(Refund).where(Refund.order_id.in_(order_ids)).order_by(Refund.id)
     if store_id is not None:
-        refunds = (
-            refunds.outerjoin(RefundUnit, RefundUnit.refund_id == Refund.id)
+        query = (
+            query.outerjoin(RefundUnit, RefundUnit.refund_id == Refund.id)
             .outerjoin(OrderUnit, OrderUnit.id == RefundUnit.unit_id)
             .where(refund_scope(store_id))
         )
-    return union_all(
-        select(
-            Payment.order_id.label("order_id"), Payment.review_reason.label("reason")
-        ).where(Payment.review_reason.is_not(None)),
-        refunds,
-    ).subquery()
+    refunds = defaultdict[UUID, list[Refund]](list)
+    for refund in db.scalars(query).unique():
+        refunds[refund.order_id].append(refund)
+    return refunds
 
 
-def review_reasons(
-    db: Session, order_ids: list[UUID], store_id: int | None
-) -> dict[UUID, list[str]]:
-    reasons: dict[UUID, list[str]] = {order_id: [] for order_id in order_ids}
-    reviews = payment_reviews(store_id)
-    for order_id, reason in db.execute(
-        select(reviews)
-        .where(reviews.c.order_id.in_(order_ids))
-        .distinct()
-        .order_by(reviews.c.reason)
-    ):
-        reasons[order_id].append(reason)
-    return reasons
+def review_reasons(payment: Payment | None, refunds: list[Refund]) -> list[str]:
+    reasons = {
+        refund.review_reason or refund.status
+        for refund in refunds
+        if refund.status in ("blocked", "needs_review")
+    }
+    if payment is not None and payment.review_reason is not None:
+        reasons.add(payment.review_reason)
+    return sorted(reasons)
 
 
 class DeskOrderSummary(BaseModel):
@@ -106,6 +105,12 @@ class DeskOrderRow(DeskOrderSummary):
     currency: str
     # Order values add up to revenue, which only administrators can see.
     total_minor: int | None
+    # What a store sees here is only its own part of the order.
+    name_en: str | None
+    name_vi: str | None
+    item_count: int
+    fulfilment: str | None
+    payment_status: PaymentStatus | Literal["refund_due"]
 
 
 class DeskUnit(BaseModel):
@@ -282,6 +287,49 @@ def store_refunds(
     ]
 
 
+def order_goods(
+    db: Session, order_ids: list[UUID], store_id: int | None
+) -> dict[UUID, tuple[str | None, str | None, int]]:
+    """English and Vietnamese name of the first item, and how many items there are.
+
+    A store counts only its own items. The visits stand in for an order without items.
+    """
+    lines = (
+        select(OrderLine, func.count(OrderUnit.id).label("count"))
+        .join(OrderUnit, OrderUnit.line_id == OrderLine.id)
+        .where(OrderLine.order_id.in_(order_ids))
+        .group_by(OrderLine.id)
+    )
+    visit = Booking.order_id == Order.id
+    if store_id is not None:
+        lines = lines.where(unit_scope(store_id))
+        visit = and_(visit, Booking.store_id == store_id)
+    line = lines.subquery()
+    goods: dict[UUID, tuple[str | None, str | None, int]] = {}
+    for order_id, name, count, booking, service in db.execute(
+        select(Order.id, line.c.name, line.c.count, Booking, Service)
+        .outerjoin(line, line.c.order_id == Order.id)
+        .outerjoin(Booking, and_(visit, line.c.id.is_(None)))
+        .outerjoin(Service, Service.code == Booking.service_code)
+        .where(Order.id.in_(order_ids))
+        # The same first item as on the customer's list: a bike, then the dearest.
+        .order_by(
+            line.c.size.is_(None),
+            line.c.unit_minor.desc(),
+            line.c.id,
+            Booking.starts_at,
+            Booking.id,
+        )
+    ):
+        names = {"name_en": name, "name_vi": name}
+        if booking is not None:
+            names = service_names(db, booking, {service.code: service})
+            count = 1
+        first = goods.get(order_id, (names["name_en"], names["name_vi"], 0))
+        goods[order_id] = (first[0], first[1], first[2] + (count or 0))
+    return goods
+
+
 def order_match(term: str) -> ColumnElement[bool]:
     """Order number, or name, phone or email of the contact, holding this text."""
     contact = Order.snapshot["contact"]
@@ -325,7 +373,10 @@ def orders(
             Order.snapshot["reserved_at"].astext,
             Order.currency,
             Order.total_minor,
-        )
+            Order.snapshot["quote", "fulfilment"].astext,
+            order_cancelled(),
+            Payment,
+        ).outerjoin(Payment, Payment.order_id == Order.id)
         if actor.store_id is not None:
             query = query.where(order_scope(actor.store_id))
         elif store_id is not None:
@@ -334,32 +385,48 @@ def orders(
             query = query.where(Order.state == state)
         if term := q.strip():
             query = query.where(order_match(term))
-        reviews = payment_reviews(actor.store_id)
         rows = db.execute(
             query.order_by(
-                Order.id.in_(select(reviews.c.order_id)).desc(),
-                Order.deadline.desc(),
+                cast(Order.snapshot["reserved_at"].astext, DateTime(timezone=True))
+                .desc()
+                .nulls_last(),
                 Order.id,
             )
             .offset(offset)
             .limit(limit)
         ).all()
-        reasons = review_reasons(
-            db, [order_id for order_id, *_ in rows], actor.store_id
-        )
-        cancelled = cancelled_orders(db, list(reasons))
+        ids = [row[0] for row in rows]
+        refunds = scoped_refunds(db, ids, actor.store_id)
+        goods = order_goods(db, ids, actor.store_id)
         return [
             DeskOrderRow(
                 id=order_id,
                 state=state,
-                cancelled=order_id in cancelled,
-                payment_reviews=reasons[order_id],
+                cancelled=cancelled,
+                payment_reviews=review_reasons(payment, refunds[order_id]),
                 customer_name=name,
                 placed_at=placed_at,
                 currency=currency,
                 total_minor=total if actor.role == "admin" else None,
+                name_en=goods[order_id][0],
+                name_vi=goods[order_id][1],
+                item_count=goods[order_id][2],
+                fulfilment=fulfilment,
+                payment_status="refund_due"
+                if any(refund.status != "succeeded" for refund in refunds[order_id])
+                else customer_payment_status(state, total, payment, refunds[order_id]),
             )
-            for order_id, state, name, placed_at, currency, total in rows
+            for (
+                order_id,
+                state,
+                name,
+                placed_at,
+                currency,
+                total,
+                fulfilment,
+                cancelled,
+                payment,
+            ) in rows
         ]
 
 
@@ -405,7 +472,8 @@ def order_detail(
         appointment = db.execute(pickup).one_or_none()
         credit = db.scalar(trade_in)
         received = old_bike_order(db, credit) if credit is not None else None
-        cash = cash_view(order, db.get(Payment, order.id))
+        payment = db.get(Payment, order.id)
+        cash = cash_view(order, payment)
         now = database_time(db)
         visits = (
             db.scalars(
@@ -425,7 +493,9 @@ def order_detail(
             id=order.id,
             state=order.state,
             cancelled=order.id in cancelled_orders(db, [order.id]),
-            payment_reviews=review_reasons(db, [order.id], store_id)[order.id],
+            payment_reviews=review_reasons(
+                payment, scoped_refunds(db, [order.id], store_id)[order.id]
+            ),
             customer_name=(order.snapshot.get("contact") or {}).get("name"),
             operator_store_id=store_id,
             cash=cash,

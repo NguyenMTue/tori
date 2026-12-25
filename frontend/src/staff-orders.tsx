@@ -25,7 +25,8 @@ import { BikePhotos } from "./trade-in";
 import { NoNamesHint } from "./no-names-hint";
 
 type Summary = { id: string; state: string; cancelled?: boolean; payment_reviews: string[] };
-type Row = Summary & { customer_name?: string | null; placed_at?: string | null; currency: Currency; total_minor?: number | null };
+type Row = Summary & { customer_name?: string | null; placed_at?: string | null; currency: Currency; total_minor?: number | null;
+  name_en?: string | null; name_vi?: string | null; item_count?: number; fulfilment?: string | null; payment_status?: string };
 type OwnedBike = { id: string; sku: string; last_event_id: number };
 type TradeInCredit = { id: string; bike: string; condition: string; photo_ids: string[]; amount_minor: number; currency: Currency; store_id: number; received_order_id?: string | null };
 type Order = Summary & {
@@ -79,6 +80,19 @@ const problems: Record<string, { vi: string; en: string }> = {
 
 function reviewText(reasons: string[], locale: Locale) {
   return `${locale === "vi" ? "Cần kiểm tra thanh toán" : "Payment needs review"}: ${reasons.map((reason) => reviewReasons[reason]?.[locale] ?? statusLabel(reason, locale)).join(" · ")}`;
+}
+
+const payments: Record<string, { vi: string; en: string }> = {
+  unpaid: { vi: "Chưa thanh toán", en: "Unpaid" }, deposit_paid: { vi: "Đã đặt cọc", en: "Deposit paid" }, paid: { vi: "Đã thanh toán", en: "Paid" },
+  checking: { vi: "Đang kiểm tra thanh toán", en: "Checking the payment" }, no_charge: { vi: "Không cần trả", en: "Nothing to pay" },
+  refund_due: { vi: "Chờ hoàn tiền", en: "Refund due" }, partly_refunded: { vi: "Đã hoàn một phần", en: "Partly refunded" }, refunded: { vi: "Đã hoàn tiền", en: "Refunded" },
+};
+const ways: Record<string, { vi: string; en: string }> = { pickup: { vi: "Nhận tại cửa hàng", en: "Pickup" }, delivery: { vi: "Giao hàng", en: "Delivery" } };
+
+function bought(row: Row, locale: Locale) {
+  const name = locale === "vi" ? row.name_vi : row.name_en;
+  const more = (row.item_count ?? 0) - 1;
+  return name && more > 0 ? locale === "vi" ? `${name} và ${more} món khác` : `${name} and ${more} more` : name;
 }
 
 /** "active" says only that a unit was not cancelled or returned; the shipment or pickup says whether the customer has it. */
@@ -141,7 +155,7 @@ export function StaffOrders({ locale }: { locale: Locale }) {
       {error ? <p role="alert">{vi ? "Không tải được đơn hàng." : "Could not load orders."}</p>
         : !data ? <Loading locale={locale} rows={8} />
         : data.length ? <ul className="admin-product-list staff-list">{data.map((row) =>
-          <li key={row.id}><Link to={`/admin/orders/${row.id}`} state={{ list: key }}><div><strong>{row.id}</strong><br /><span>{row.customer_name?.trim() || (vi ? "Khách chưa có tên" : "No customer name")}</span></div><span>{[row.placed_at && day(row.placed_at, locale), row.total_minor != null && formatPrice(row.total_minor, locale, row.currency)].filter(Boolean).join(" · ")}</span><span>{statusLabel(row.cancelled ? "cancelled" : row.state, locale)}{!!row.payment_reviews.length && ` · ${reviewText(row.payment_reviews, locale)}`}</span></Link></li>)}</ul>
+          <li key={row.id}><Link to={`/admin/orders/${row.id}`} state={{ list: key }}><div>{bought(row, locale) && <><strong>{bought(row, locale)}</strong><br /></>}<strong>{row.id}</strong><br /><span>{row.customer_name?.trim() || (vi ? "Khách chưa có tên" : "No customer name")}</span></div><span>{[row.placed_at && day(row.placed_at, locale), row.total_minor != null && formatPrice(row.total_minor, locale, row.currency)].filter(Boolean).join(" · ")}</span><span>{[statusLabel(row.cancelled ? "cancelled" : row.state, locale), payments[row.payment_status ?? ""]?.[locale], ways[row.fulfilment ?? ""]?.[locale], row.payment_reviews.length && reviewText(row.payment_reviews, locale)].filter(Boolean).join(" · ")}</span></Link></li>)}</ul>
         : <Nothing next={vi ? "Đổi từ khóa, trạng thái hoặc cửa hàng để tìm đơn khác." : "Change the search, status or store to find other orders."}>{vi ? "Không có đơn hàng." : "No orders found."}</Nothing>}
       <div className="staff-actions">
         <Button disabled={!offset} onClick={() => setOffset(offset - 25)}>{vi ? "Trang trước" : "Previous page"}</Button>
