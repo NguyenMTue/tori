@@ -121,6 +121,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await page.goto(`/orders/${order}`);
     await page.getByText(vi ? "Gửi yêu cầu bảo hành" : "Request warranty service").press("Enter");
     await page.getByLabel(vi ? "Mô tả lỗi" : "Describe the fault").fill("The headset creaks");
+    await expect(page.locator(".order-warranty p[role=alert]")).toHaveCount(0);
     const send = page.getByRole("button", { name: vi ? "Gửi yêu cầu" : "Send request", exact: true });
     await send.click();
     await expect(page.getByText(vi ? /Hãy bấm gửi lại/ : /Send it again/)).toBeVisible();
