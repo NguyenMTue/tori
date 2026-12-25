@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { painted } from "./painted";
+import { chatServer, done } from "./chat-stream";
 
 for (const locale of ["vi", "en"] as const) {
   for (const theme of ["light", "dark"] as const) {
@@ -7,8 +8,8 @@ for (const locale of ["vi", "en"] as const) {
       const vi = locale === "vi";
       await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
       await page.addInitScript((lang) => localStorage.setItem("tori-locale", lang), locale);
-      await page.goto("/bikes");
-      await page.getByRole("button", { name: vi ? "Trò chuyện với Tori" : "Chat with Tori" }).press("Enter");
+      await page.goto("/assistant");
+      await expect(page.getByRole("button", { name: vi ? "Trò chuyện với Tori" : "Chat with Tori" })).toHaveCount(0);
       await page.getByLabel(vi ? /Ngân sách/ : /Maximum budget/).fill("14790000");
       await page.getByRole("button", { name: vi ? "Tìm xe" : "Find a bike", exact: true }).press("Enter");
       await page.locator("article").filter({ hasText: "TORI-GIANT-ESCAPE-DISC-2-3" }).getByRole("button", { name: vi ? "Xem lại trước khi thêm" : "Review before adding" }).press("Enter");
@@ -50,41 +51,15 @@ for (const locale of ["vi", "en"] as const) {
   }
 }
 
+const bottle = { slug: "camelbak-podium-620", name: "CamelBak Podium", kind: "accessory", category: "bottle", poster_path: null, from_price_vnd: 249000, available: 3 };
+const offer = { id: "fake-proposal", sku: "PODIUM-620", name: "CamelBak Podium", options: { size: "OSFM", finish: "black" }, unit_vnd: 249000, quantity: 1, previous_quantity: 0, expires_at: "2027-01-01T10:30:00Z" };
+
 for (const locale of ["vi", "en"] as const) {
   test(`Tori AI streams, stops, and presents server cards in ${locale}`, async ({ page }, info) => {
     const vi = locale === "vi";
     await page.emulateMedia({ colorScheme: vi ? "dark" : "light", reducedMotion: "reduce" });
-    await page.addInitScript((language) => {
-      localStorage.setItem("tori-locale", language);
-      const original = window.fetch.bind(window);
-      let count = 0;
-      window.fetch = (resource, init) => {
-        if (resource !== "/api/chat/stream") return original(resource, init);
-        count += 1;
-        const event = (name: string, data: unknown) => new TextEncoder().encode(`event: ${name}\r\ndata: ${JSON.stringify(data)}\r\n\r\n`);
-        const stream = new ReadableStream({ start(controller) {
-          const sentence = language === "vi" ? "Đây là gợi ý đã kiểm tra." : "Here is a checked suggestion.";
-          const bytes = event("text", sentence);
-          const middle = Math.floor(bytes.length / 2);
-          controller.enqueue(bytes.slice(0, middle));
-          controller.enqueue(bytes.slice(middle));
-          if (count === 1) {
-            init?.signal?.addEventListener("abort", () => {
-              document.documentElement.dataset.aiAborted = "true";
-              controller.error(new DOMException("Stopped", "AbortError"));
-            }, { once: true });
-            return;
-          }
-          const product = { slug: "camelbak-podium-620", name: "CamelBak Podium", kind: "accessory", category: "bottle", poster_path: null, from_price_vnd: 249000, available: 3 };
-          controller.enqueue(event("cards", { items: [product], comparison: false }));
-          controller.enqueue(event("proposal", { id: "fake-proposal", sku: "PODIUM-620", options: { size: "OSFM", finish: "black" }, unit_vnd: 249000, quantity: 1, previous_quantity: 0, expires_at: "2027-01-01T10:30:00Z" }));
-          controller.enqueue(event("notice", { code: "handover", reason: "fit" }));
-          controller.enqueue(event("done", { mode: "handover", product_ids: [product.slug], turn_id: "fake-turn" }));
-          controller.close();
-        }});
-        return Promise.resolve(new Response(stream, { headers: { "content-type": "text/event-stream" } }));
-      };
-    }, locale);
+    await page.addInitScript((language) => localStorage.setItem("tori-locale", language), locale);
+    const { hear } = await chatServer(page);
     let confirmations = 0;
     await page.route("**/api/chat/proposals/fake-proposal/confirm", (route) => {
       expect(route.request().postDataJSON()).toEqual({ confirmed: true });
@@ -92,34 +67,45 @@ for (const locale of ["vi", "en"] as const) {
       return route.fulfill({ json: { revision: 2 } });
     });
     let rating: unknown;
-    await page.route("**/api/chat/turns/fake-turn/rating", (route) => {
+    await page.route("**/api/chat/turns/turn-1/rating", (route) => {
       rating = route.request().postDataJSON();
       return route.fulfill({ status: 204 });
     });
     await page.goto("/gear/camelbak-podium-620");
-    const panel = page.getByRole("region", { name: vi ? "Hỏi AI Tori về sản phẩm này" : "Ask Tori AI about this product" });
-    await expect(panel.getByRole("button")).toHaveText(vi
-      ? ["Có những cỡ nào, cỡ nào còn hàng?", "Sản phẩm này nặng bao nhiêu?", "Dung tích của sản phẩm này là bao nhiêu?", "Gửi câu hỏi"]
-      : ["Which sizes are in stock?", "How much does this weigh?", "What is the capacity of this product?", "Send question"]);
+    const about = page.getByRole("region", { name: vi ? "Hỏi AI Tori về sản phẩm này" : "Ask Tori AI about this product" });
+    await expect(about.getByRole("button")).toHaveText(vi
+      ? ["Có những cỡ nào, cỡ nào còn hàng?", "Sản phẩm này nặng bao nhiêu?", "Dung tích của sản phẩm này là bao nhiêu?", "Viết câu hỏi"]
+      : ["Which sizes are in stock?", "How much does this weigh?", "What is the capacity of this product?", "Write a question"]);
+    await about.getByRole("button", { name: vi ? "Viết câu hỏi" : "Write a question" }).press("Enter");
+    const panel = page.getByRole("dialog", { name: vi ? "Trợ lý AI của Tori" : "Tori AI assistant" });
     const input = panel.getByRole("textbox", { name: vi ? "Câu hỏi cho AI" : "Question for AI" });
+    const said = vi ? "Đây là gợi ý đã kiểm tra." : "Here is a checked suggestion.";
     await input.fill(vi ? "Hỏi về bình nước" : "Ask about a bottle");
     await input.press("Enter");
-    await expect(panel.getByText(vi ? "Đây là gợi ý đã kiểm tra." : "Here is a checked suggestion.", { exact: true })).toBeVisible();
+    await hear("text", said);
+    await hear("cards", { items: [bottle], comparison: false });
+    await expect(panel.getByText(said, { exact: true })).toBeVisible();
     await panel.getByRole("button", { name: vi ? "Dừng trả lời" : "Stop answer" }).press("Enter");
     await expect(page.locator("html")).toHaveAttribute("data-ai-aborted", "true");
     await expect(panel.locator("[aria-live=polite]")).toContainText(vi ? "Đã dừng" : "Answer stopped");
+    await expect(panel.getByRole("link", { name: "CamelBak Podium" })).toHaveCount(0);
     await expect(input).toBeFocused();
     await input.fill(vi ? "Thêm bình vào giỏ" : "Propose adding the bottle");
     await input.press("Enter");
+    await hear("text", said);
+    await hear("proposal", offer);
+    await hear("notice", { code: "handover", reason: "fit" });
+    await hear("cards", { items: [bottle], comparison: false });
+    await hear("done", { ...done, mode: "handover", product_ids: [bottle.slug] });
     await expect(panel.getByRole("link", { name: "CamelBak Podium" })).toHaveAttribute("href", "/gear/camelbak-podium-620");
     await expect(panel.locator("[aria-live=polite]")).toContainText(vi ? "AI đã trả lời" : "AI replied");
     const confirm = panel.getByRole("button", { name: vi ? "Xác nhận thêm vào giỏ" : "Confirm add to cart" });
     await expect(confirm).toBeEnabled();
-    await expect(panel.getByText(vi ? "Một cỡ, black" : "One size, black", { exact: true })).toBeVisible();
+    await expect(panel.getByText(vi ? "CamelBak Podium, Một cỡ, black" : "CamelBak Podium, One size, black", { exact: true })).toBeVisible();
     expect(confirmations).toBe(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await confirm.press("Enter");
-    await expect(panel.getByRole("status")).toHaveText(vi ? "Đã thêm vào giỏ." : "Added to cart.");
+    await expect(panel.getByRole("status")).toHaveText(vi ? "Đã thêm vào giỏ. Xem giỏ hàng" : "Added to cart. View cart");
     expect(confirmations).toBe(1);
     const helpful = panel.getByRole("button", { name: vi ? "Hữu ích" : "Helpful", exact: true });
     await helpful.press("Enter");
@@ -130,8 +116,8 @@ for (const locale of ["vi", "en"] as const) {
     const preview = await panel.locator("blockquote p").allTextContents();
     await summary.press("Space");
     await painted(page);
-    await page.screenshot({ path: info.outputPath("product-chat.png"), fullPage: true });
-    await panel.getByRole("link", { name: vi ? /Trò chuyện với nhân viên/ : /Talk to staff/ }).press("Enter");
+    await page.screenshot({ path: info.outputPath("product-chat.png") });
+    await panel.locator(".chat-handover").getByRole("link", { name: vi ? "Trò chuyện với nhân viên" : "Talk to staff" }).press("Enter");
     const handoff = await page.evaluate(() => history.state.usr.shoppingChat);
     expect(handoff).toEqual(preview);
     expect(handoff).toEqual(vi ? [
@@ -150,62 +136,46 @@ for (const locale of ["vi", "en"] as const) {
 
 test("bike pages suggest questions that the record answers", async ({ page }, info) => {
   await page.addInitScript(() => localStorage.setItem("tori-locale", "en"));
-  let sent: unknown;
-  await page.route("**/api/chat/stream", (route) => {
-    sent = route.request().postDataJSON();
-    return route.fulfill({ contentType: "text/event-stream", body: 'event: done\ndata: {"mode":"model","product_ids":[],"turn_id":"t"}\n\n' });
-  });
+  const { asked } = await chatServer(page);
   await page.goto("/bikes/canyon-grizl-6");
-  const panel = page.getByRole("region", { name: "Ask Tori AI about this product" });
-  await expect(panel.getByRole("textbox", { name: "Question for AI" })).toBeVisible();
-  await panel.getByRole("button", { name: "What brakes does this bike have?" }).press("Enter");
-  await expect.poll(() => sent).toMatchObject({ message: "What brakes does this bike have?", product_ids: ["canyon-grizl-6"] });
+  const about = page.getByRole("region", { name: "Ask Tori AI about this product" });
+  await about.getByRole("button", { name: "What brakes does this bike have?" }).press("Enter");
+  await expect(page.getByRole("dialog").getByText("What brakes does this bike have?")).toBeVisible();
+  await expect.poll(asked).toMatchObject([{ message: "What brakes does this bike have?", product_ids: ["canyon-grizl-6"] }]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await painted(page);
-  await page.screenshot({ path: info.outputPath("bike-chat.png"), fullPage: true });
+  await page.screenshot({ path: info.outputPath("bike-chat.png") });
 });
 
 for (const ending of ["error event", "lost connection", "failure notice", "silence"] as const) {
   test(`an answer that ends in ${ending} leaves no card or offer`, async ({ page }) => {
     await page.clock.install();
-    await page.addInitScript((kind) => {
-      localStorage.setItem("tori-locale", "en");
-      const original = window.fetch.bind(window);
-      window.fetch = (resource, init) => {
-        if (resource !== "/api/chat/stream") return original(resource, init);
-        const stream = new ReadableStream({ start(controller) {
-          const send = (name: string, data: unknown) => controller.enqueue(new TextEncoder().encode(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`));
-          init?.signal?.addEventListener("abort", () => controller.error(init.signal?.reason), { once: true });
-          send("cards", { items: [{ slug: "camelbak-podium-620", name: "CamelBak Podium", kind: "accessory", category: "bottle", poster_path: null, from_price_vnd: 249000, available: 3 }], comparison: false });
-          send("proposal", { id: "late", sku: "PODIUM-620", options: {}, unit_vnd: 249000, quantity: 1, previous_quantity: 0, expires_at: "2027-01-01T10:30:00Z" });
-          window.addEventListener("finish", () => {
-            if (kind === "error event") send("error", { code: "broken" });
-            if (kind === "lost connection") controller.close();
-            if (kind === "failure notice") {
-              send("notice", { code: "timeout" });
-              send("done", { mode: "fallback", product_ids: [], turn_id: "t" });
-            }
-          });
-        } });
-        return Promise.resolve(new Response(stream, { headers: { "content-type": "text/event-stream" } }));
-      };
-    }, ending);
+    await page.addInitScript(() => localStorage.setItem("tori-locale", "en"));
+    const { hear } = await chatServer(page);
     await page.goto("/gear/camelbak-podium-620");
-    const panel = page.getByRole("region", { name: "Ask Tori AI about this product" });
+    await page.getByRole("button", { name: "Chat with Tori" }).click();
+    const panel = page.getByRole("dialog");
     await expect(panel.getByText("Do not enter names, phone numbers")).toBeVisible();
     await panel.getByRole("textbox", { name: "Question for AI" }).fill("Add the bottle to my cart");
     await panel.getByRole("button", { name: "Send question" }).click();
-    const offer = panel.getByText("Review before adding to cart");
+    await hear("cards", { items: [bottle], comparison: false });
+    await hear("proposal", offer);
+    const proposed = panel.getByText("Review before adding to cart");
     const card = panel.getByRole("link", { name: "CamelBak Podium" });
-    await expect(offer).toBeVisible();
+    await expect(proposed).toBeVisible();
     await expect(card).toBeVisible();
     if (ending === "silence") {
       await page.clock.runFor(29_000);
-      await expect(offer).toBeVisible();
+      await expect(proposed).toBeVisible();
       await page.clock.runFor(2_000);
-    } else await page.evaluate(() => window.dispatchEvent(new Event("finish")));
+    } else if (ending === "error event") await hear("error", { code: "broken" });
+    else if (ending === "lost connection") await hear(null);
+    else {
+      await hear("notice", { code: "timeout" });
+      await hear("done", { mode: "fallback", product_ids: [], sources: [], turn_id: "t" });
+    }
     await expect(panel.locator("[aria-live=polite]")).toContainText("AI could not answer");
-    await expect(offer).toHaveCount(0);
+    await expect(proposed).toHaveCount(0);
     await expect(card).toHaveCount(0);
     await expect(panel.getByRole("button", { name: "Stop answer" })).toHaveCount(0);
   });
@@ -217,7 +187,7 @@ test("a busy minute asks the visitor to wait", async ({ page }) => {
   const question = page.getByRole("textbox", { name: "Câu hỏi cho AI" });
   await question.fill("Tìm xe đi phố");
   await question.press("Enter");
-  const panel = page.locator(".assistant-chat");
+  const panel = page.locator(".assistant-main");
   await expect(panel.locator("p:not(.sr-only)", { hasText: "Hãy đợi một phút" })).toBeVisible();
   await expect(panel.getByRole("link", { name: /Giant Escape Disc 2/ })).toBeVisible();
   await expect(panel.getByText("AI chưa thể trả lời")).toHaveCount(0);
@@ -234,7 +204,7 @@ for (const ending of ["Stop", "the deadline"] as const) {
     const asked = page.waitForRequest("**/api/recommendations");
     await question.press("Enter");
     await asked;
-    const panel = page.locator(".assistant-chat");
+    const panel = page.locator(".assistant-main");
     const stop = panel.getByRole("button", { name: "Dừng trả lời" });
     await expect(stop).toBeVisible();
     if (ending === "Stop") await stop.click();
@@ -255,7 +225,7 @@ for (const [code, vi, en] of [
       const events = [
         ["notice", { code }],
         ["cards", { items: [{ slug: "giant-escape-disc-2", name: "Giant Escape Disc 2", kind: "bike", category: "city", poster_path: null, from_price_vnd: 14790000, available: null }], comparison: false }],
-        ["done", { mode: "fallback", product_ids: [], turn_id: "t" }],
+        ["done", { mode: "fallback", product_ids: [], sources: [], turn_id: "t" }],
       ] as const;
       await page.route("**/api/chat/stream", (route) => route.fulfill({
         contentType: "text/event-stream", body: events.map(([name, data]) => `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`).join(""),
@@ -264,7 +234,7 @@ for (const [code, vi, en] of [
       const question = page.getByRole("textbox", { name: locale === "vi" ? "Câu hỏi cho AI" : "Question for AI" });
       await question.fill("Giant Escape");
       await question.press("Enter");
-      const panel = page.locator(".assistant-chat");
+      const panel = page.locator(".assistant-main");
       const line = locale === "vi" ? vi : en;
       await expect(panel.locator("p:not(.sr-only)", { hasText: line })).toBeVisible();
       await expect(panel.locator("[aria-live=polite]")).toContainText(line);

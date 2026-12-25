@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { useCart } from "./cart";
+import { useChat } from "./chat";
 import { clearDraft } from "./checkout-draft";
 import { AccountSecurity } from "./account-security";
 import type { Locale } from "./api";
@@ -97,6 +98,7 @@ async function api<T>(path: string, body?: Record<string, FormDataEntryValue | s
 
 function AccountForm({ locale, mode }: { locale: Locale; mode: AccountMode }) {
   const { invalidate } = useCart();
+  const { forget } = useChat();
   const copy = labels[locale];
   const navigate = useNavigate();
   const location = useLocation();
@@ -137,10 +139,12 @@ function AccountForm({ locale, mode }: { locale: Locale; mode: AccountMode }) {
     try {
       if (mode === "login") {
         await api("/auth/login", body);
+        forget(false); // The tab may still show the talk of somebody before them.
         invalidate();
         navigate(location.state?.next === "/account/security" ? "/account/security" : "/account", { replace: true });
       } else if (mode === "reset") {
         await api("/auth/email/reset", body);
+        forget(false);
         invalidate();
         navigate("/account", { replace: true });
       } else if ((mode === "claim" || mode === "order-access") && token) {
@@ -205,6 +209,7 @@ function AccountForm({ locale, mode }: { locale: Locale; mode: AccountMode }) {
 
 function AccountHome({ locale }: { locale: Locale }) {
   const { invalidate } = useCart();
+  const { forget } = useChat();
   const copy = labels[locale];
   const navigate = useNavigate();
   const [profile, setProfile] = useState<{ email: string; role: string }>();
@@ -222,7 +227,10 @@ function AccountHome({ locale }: { locale: Locale }) {
       }
     }).catch((error: unknown) => {
       if (!active) return;
-      if (error === 401) navigate("/account/login", { replace: true });
+      if (error === 401) {
+        forget(false);
+        navigate("/account/login", { replace: true });
+      }
       else setFailed(true);
     });
     return () => { active = false; };
@@ -233,6 +241,7 @@ function AccountHome({ locale }: { locale: Locale }) {
       await api("/logout", undefined, "POST");
       clearDraft();
       invalidate();
+      forget(false); // Answers can hold their orders. The server has deleted its part.
       navigate("/account/login", { replace: true });
     } catch {
       setFailed(true);
@@ -269,6 +278,7 @@ function SocialConfirmation({ locale }: { locale: Locale }) {
   const location = useLocation();
   const navigate = useNavigate();
   const { invalidate } = useCart();
+  const { forget } = useChat();
   const [token] = useState(() => new URLSearchParams(location.hash.slice(1)).get("token"));
   const [status, setStatus] = useState<"ready" | "working" | "failed" | "other-browser">("ready");
 
@@ -282,6 +292,7 @@ function SocialConfirmation({ locale }: { locale: Locale }) {
     setStatus("working");
     try {
       await api("/auth/social/confirm", { token });
+      forget(false);
       invalidate();
       navigate("/account", { replace: true });
     } catch (error) {

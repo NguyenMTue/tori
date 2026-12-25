@@ -16,10 +16,10 @@ import { ProductWarranty } from "./warranty";
 import { Loading, Nothing, ProductShape } from "./states";
 import { WheelTop } from "./wheel-top";
 import { FitFinder } from "./fit";
-import { Assistant, ProductQuestions } from "./assistant";
+import { Assistant } from "./assistant";
+import { ChatDock, ChatProvider, ProductQuestions } from "./chat";
 import { ProductReviews } from "./reviews";
 import { Bikes, PartViewer } from "./handover";
-import { ChatButton } from "./bird-controls";
 import { BrandLink } from "./bird-mark";
 import { SiteFooter } from "./site-footer";
 import { lazyPage, PageBoundary } from "./lazy-page";
@@ -49,6 +49,9 @@ import "./bench.css";
 const Admin = lazyPage(async () => (await import("./admin")).Admin);
 const Account = lazyPage(async () => (await import("./account")).Account);
 const Privacy = lazyPage(async () => (await import("./privacy")).Privacy);
+const Terms = lazyPage(async () => (await import("./policies")).Terms);
+const Shipping = lazyPage(async () => (await import("./policies")).Shipping);
+const Returns = lazyPage(async () => (await import("./policies")).Returns);
 const Support = lazyPage(async () => (await import("./support")).Support);
 const Workshop = lazyPage(async () => (await import("./workshop")).Workshop);
 const WorkshopBooking = lazyPage(async () => (await import("./workshop")).WorkshopBooking);
@@ -156,12 +159,12 @@ function BikePage({ locale, currency }: Display) {
         stage={(viewer) => <>
           <ProductStage product={bike} variant={variant} choose={choose} shown={shown} locale={locale} currency={currency} photos={viewer}
             back={<Link className="back-link" to={`/bikes?category=${encodeURIComponent(bike.category)}`}>← {bike.category_name ?? bike.category}{bike.demo && ` · ${copy.demo}`}</Link>}
-            extra={<div className="product-links"><Link className="link" to={`/compare?bike=${encodeURIComponent(bike.slug)}`}>{vi ? "So với xe khác" : "Compare with another"}</Link><Link className="link" to={`/test-ride?product=${encodeURIComponent(bike.slug)}`}>{vi ? "Đặt lịch thử xe" : "Book a test ride"}</Link></div>} />
+            extra={<div className="product-links"><Link className="link" to={`/compare?bike=${encodeURIComponent(bike.slug)}`}>{vi ? "So với xe khác" : "Compare"}</Link><Link className="link" to={`/test-ride?product=${encodeURIComponent(bike.slug)}`}>{vi ? "Đặt lịch thử xe" : "Test ride"}</Link></div>} />
           <ProductFacts product={bike} locale={locale} />
           <ProductWarranty slug={bike.slug} locale={locale} />
         </>} />
     </article>
-    <ProductQuestions key={`${locale}:${bike.slug}`} locale={locale} slug={bike.slug} name={bike.name} />
+    <ProductQuestions locale={locale} slug={bike.slug} />
     <ProductReviews key={slug} slug={slug} locale={locale} />
   </>;
 }
@@ -303,7 +306,6 @@ function App() {
             <Switch className="hint" aria-label={copy.dark} checked={dark} onCheckedChange={setDark} />
             <span className="sr-only">{copy.dark}</span>
           </label>
-          <ChatButton locale={locale} />
           <NavLink to="/account">{locale === "vi" ? "Tài khoản" : "Account"}</NavLink>
           <CartTray locale={locale} currency={currency} />
           <PhoneMenu locale={locale} />
@@ -318,6 +320,9 @@ function App() {
           <Route path="/compare" element={<Comparison locale={locale} currency={currency} />} />
           <Route path="/fit" element={<FitFinder locale={locale} />} />
           <Route path="/account/*" element={<Account locale={locale} />} />
+          <Route path="/terms" element={<Terms locale={locale} />} />
+          <Route path="/shipping" element={<Shipping locale={locale} />} />
+          <Route path="/returns" element={<Returns locale={locale} />} />
           <Route path="/privacy" element={<Privacy locale={locale} />} />
           <Route path="/assistant" element={<Assistant key={locale} locale={locale} />} />
           <Route path="/support" element={<Support locale={locale} />} />
@@ -340,6 +345,7 @@ function App() {
         </Routes></PageBoundary>
       </main>
       <SiteFooter locale={locale} />
+      <ChatDock locale={locale} />
     </Look>
   );
 }
@@ -349,6 +355,6 @@ if (!root) throw new Error("Missing app root");
 
 createRoot(root).render(
   <StrictMode>
-    <BrowserRouter><CartProvider><App /></CartProvider></BrowserRouter>
+    <BrowserRouter><CartProvider><ChatProvider><App /></ChatProvider></CartProvider></BrowserRouter>
   </StrictMode>,
 );

@@ -130,7 +130,7 @@ test("books the free first-year service from the order page", async ({ page, bas
   expect(posted).toEqual([{ store_id: 2, starts_at: slot, service_revision: 1, unit_id: "unit" }]);
 });
 
-for (const [locale, compare, ride] of [["vi", "So với xe khác", "Đặt lịch thử xe"], ["en", "Compare with another", "Book a test ride"]]) {
+for (const [locale, compare, ride] of [["vi", "So với xe khác", "Đặt lịch thử xe"], ["en", "Compare", "Test ride"]]) {
   test(`the bike page's compare and test ride links do not overlap (${locale})`, async ({ page }) => {
     await page.addInitScript((value) => { localStorage.setItem("tori-locale", value); }, locale);
     await page.goto("/bikes/brompton-c-line-4-speed");

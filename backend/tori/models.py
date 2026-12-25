@@ -1648,6 +1648,53 @@ class AssistantExchange(Base):
     product_ids: Mapped[list[str]] = mapped_column(JSONB)
 
 
+class KnowledgeAnswer(Base):
+    """What staff have written about one topic. The assistant reads it to answer."""
+
+    __tablename__ = "knowledge_answers"
+    __table_args__ = (
+        CheckConstraint(
+            "char_length(title_vi) BETWEEN 1 AND 200 AND char_length(title_en) <= 200",
+            name="title",
+        ),
+        CheckConstraint(
+            "char_length(body_vi) BETWEEN 1 AND 2000 AND char_length(body_en) <= 2000",
+            name="body",
+        ),
+        CheckConstraint("revision > 0", name="revision"),
+    )
+
+    key: Mapped[str] = mapped_column(Text, primary_key=True)
+    title_vi: Mapped[str] = mapped_column(Text)
+    body_vi: Mapped[str] = mapped_column(Text)
+    # Empty until somebody translates it: the assistant can tell it in English anyway.
+    title_en: Mapped[str] = mapped_column(Text, server_default="")
+    body_en: Mapped[str] = mapped_column(Text, server_default="")
+    published: Mapped[bool] = mapped_column(server_default=text("false"))
+    revision: Mapped[int] = mapped_column(server_default="1")
+
+
+class KnowledgeText(Base):
+    """A question of customers, or a sentence, that leads to what it is about."""
+
+    __tablename__ = "knowledge_texts"
+    __table_args__ = (
+        UniqueConstraint("source", "text"),
+        Index(
+            None,
+            "text",
+            postgresql_using="gist",
+            postgresql_ops={"text": "gist_trgm_ops"},
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    source: Mapped[str] = mapped_column(Text)  # "answer:delivery", "journal:chon-co-xe"
+    text: Mapped[str] = mapped_column(Text)
+    # Written by a person. The sentences are cut from their source again when it changes.
+    question: Mapped[bool]
+
+
 class SupportHours(Base):
     __tablename__ = "support_hours"
 

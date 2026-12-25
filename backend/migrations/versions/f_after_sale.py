@@ -5,7 +5,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision = "f_after_sale"
-down_revision = "f_service_active"
+down_revision = "f_knowledge"
 branch_labels = None
 depends_on = None
 
