@@ -134,3 +134,14 @@ test("only an order with a bike links to a handover card", async ({ page }) => {
   await expect(page.getByRole("link", { name: "Phiếu bàn giao" })).toHaveCount(1);
   await expect(page.getByRole("link", { name: "Phiếu bàn giao" })).toHaveAttribute("href", "/orders/bike/handover");
 });
+
+test("the day of the exchange rate and of a checked price reads like every other date", async ({ page }) => {
+  await dollars(page);
+  await page.goto("/bikes");
+  await expect(page.locator("main small time")).toHaveText("Dec 25, 2026");
+  await page.route("**/api/me", (route) => route.fulfill({ json: { email: "admin@example.test", role: "admin" } }));
+  await page.route("**/api/admin/products/bike?*", (route) => route.fulfill({ json: { slug: "bike", kind: "bike", category: "city", lifecycle: "active", revision: 1, translations: {}, stock: [],
+    provenance: { id: "bike", price: { vnd: 19900000, source: { accessed_on: "2026-12-15" } } } } }));
+  await page.goto("/admin/products/bike");
+  await expect(page.locator(".admin-panel p").filter({ hasText: "19,900,000" })).toContainText("Dec 15, 2026");
+});
