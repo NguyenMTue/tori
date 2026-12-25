@@ -392,5 +392,5 @@ for (const vi of [true, false]) test(`shows the photo of the chosen bike instead
   }
   await bikes.selectOption("trek-fx-2-gen-4");
   await expect(drawing).toBeVisible();
-  await expect(page.locator(".bench-point").first()).toBeVisible();
+  await expect(page.locator(".bench-point button").first()).toBeVisible();
 });
