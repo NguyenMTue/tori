@@ -305,6 +305,7 @@ test("an unknown journal article has a heading, and /trade-in opens the account 
 });
 
 test("the review step asks a guest for no points and keeps the chat bird off its words", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" }); // keeps the photo: starting the 3D model blocks a page without a GPU for seconds
   const refused: string[] = [];
   page.on("response", (response) => { if (response.status() === 401) refused.push(response.url()); });
   await page.goto("/bikes/brompton-t-line-explore-12-speed");
@@ -324,9 +325,9 @@ test("the review step asks a guest for no points and keeps the chat bird off its
   await expect(page.getByText("Hãy đăng nhập nếu bạn muốn trả tiền khi nhận hàng.")).toBeVisible();
   expect(refused).toEqual([]);
   if (page.viewportSize()!.width <= 720) {
-    // It stands in the empty end of the footer, so no scrolling brings it over the order.
+    // It stands in the empty end of the footer, so no scrolling brings it over any words.
     const top = await page.locator(".chat-open").evaluate((bird) => bird.getBoundingClientRect().top + scrollY);
-    const end = await page.locator("main").evaluate((main) => main.getBoundingClientRect().bottom + scrollY);
+    const end = await page.locator(".site-footer > :last-child").evaluate((words) => words.getBoundingClientRect().bottom + scrollY);
     expect(top).toBeGreaterThan(end);
   }
   await page.evaluate(() => scrollTo({ top: document.documentElement.scrollHeight, behavior: "instant" }));

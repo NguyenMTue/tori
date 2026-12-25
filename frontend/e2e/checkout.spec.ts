@@ -1,19 +1,23 @@
 import { resolve } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { createServer } from "vite";
+import { build, preview, type InlineConfig } from "vite";
 import { painted } from "./painted";
 
-const paymentTest = test.extend({
-  baseURL: async ({ baseURL }, use, info) => {
+/** The shop built with `config`, as customers get it. A development server compiles the page while the test's time runs. */
+const builtTest = (name: string, config: InlineConfig) => test.extend<object, { outDir: string }>({
+  outDir: [async ({}, use, info) => {
+    const outDir = `node_modules/.e2e-${name}-${info.parallelIndex}`;
+    await build({ ...config, logLevel: "error", build: { outDir, reportCompressedSize: false } });
+    await use(outDir);
+  }, { scope: "worker" }],
+  baseURL: async ({ baseURL, outDir }, use) => {
     if (!baseURL || new URL(baseURL).hostname !== "127.0.0.1") throw new Error("Expected the loopback Playwright preview URL");
-    const server = await createServer({
-      // Parallel workers would otherwise rewrite one shared dependency cache under each other.
-      cacheDir: `node_modules/.vite-e2e-${info.parallelIndex}`,
-      resolve: { alias: { "./card-confirmation": resolve("e2e/payment-confirmation.fixture.tsx") } },
-      server: { host: "127.0.0.1", port: 0, proxy: { "/api": { target: baseURL, headers: { origin: baseURL } } } },
+    const server = await preview({
+      logLevel: "error",
+      build: { outDir },
+      preview: { host: "127.0.0.1", port: 0, proxy: { "/api": { target: baseURL, headers: { origin: baseURL } } } },
     });
     try {
-      await server.listen();
       await use(server.resolvedUrls!.local[0]);
     } finally {
       await server.close();
@@ -21,23 +25,8 @@ const paymentTest = test.extend({
   },
 });
 
-const stripeTest = test.extend({
-  baseURL: async ({ baseURL }, use, info) => {
-    if (!baseURL || new URL(baseURL).hostname !== "127.0.0.1") throw new Error("Expected the loopback Playwright preview URL");
-    const server = await createServer({
-      // Parallel workers would otherwise rewrite one shared dependency cache under each other.
-      cacheDir: `node_modules/.vite-e2e-${info.parallelIndex}`,
-      define: { "import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY": JSON.stringify("pk_test_browser_fixture") },
-      server: { host: "127.0.0.1", port: 0, proxy: { "/api": { target: baseURL, headers: { origin: baseURL } } } },
-    });
-    try {
-      await server.listen();
-      await use(server.resolvedUrls!.local[0]);
-    } finally {
-      await server.close();
-    }
-  },
-});
+const paymentTest = builtTest("payment", { resolve: { alias: { "./card-confirmation": resolve("e2e/payment-confirmation.fixture.tsx") } } });
+const stripeTest = builtTest("stripe", { define: { "import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY": JSON.stringify("pk_test_browser_fixture") } });
 
 async function addPickupItem(page: Page) {
   await page.goto("/gear/wahoo-rpm-cadence-sensor");
@@ -864,6 +853,43 @@ test("says that a bike without an official weight is pickup only before the deli
   await enterContact(page);
   await expect(page.getByText("Chỉ nhận tại cửa hàng: Giant Escape Disc 2.")).toBeVisible();
   await expect(page.getByRole("option", { name: "Giao hàng", exact: true })).toBeDisabled();
+});
+
+test("a province typed before the delivery areas have loaded is chosen when they arrive", async ({ page }) => {
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => { answer = resolve; });
+  await page.route("**/api/zones", async (route) => { await held; await route.continue(); });
+  await addPickupItem(page);
+  await enterContact(page);
+  await page.getByRole("combobox", { name: "Cách nhận hàng" }).selectOption("delivery");
+  const province = page.getByRole("combobox", { name: "Tỉnh hoặc thành phố" });
+  await province.fill("da nang");
+  await expect(page.getByText("Đang tải…", { exact: true })).toBeVisible();
+  await expect(page.getByText("Không tìm thấy", { exact: true })).toHaveCount(0);
+  await province.press("Enter");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(province).toHaveValue("da nang");
+  answer();
+  await expect(province).toHaveValue("Thành phố Đà Nẵng");
+  await expect(page.getByRole("combobox", { name: "Phường, xã hoặc đặc khu" })).toBeVisible();
+  await expect(page.getByRole("listbox")).toHaveCount(0);
+  await expect(province).toBeFocused();
+});
+
+test("text changed after Enter is not chosen when the delivery areas arrive", async ({ page }) => {
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => { answer = resolve; });
+  await page.route("**/api/zones", async (route) => { await held; await route.continue(); });
+  await addPickupItem(page);
+  await enterContact(page);
+  await page.getByRole("combobox", { name: "Cách nhận hàng" }).selectOption("delivery");
+  const province = page.getByRole("combobox", { name: "Tỉnh hoặc thành phố" });
+  await province.fill("da nang");
+  await province.press("Enter");
+  await province.fill("ho chi minh");
+  answer();
+  await expect(page.getByRole("option", { name: "Thành phố Hồ Chí Minh", exact: true })).toBeVisible();
+  await expect(province).toHaveValue("ho chi minh");
 });
 
 test("delivers a bike on the maker's weight for the model", async ({ page }) => {
