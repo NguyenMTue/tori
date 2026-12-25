@@ -242,7 +242,12 @@ Nếu bản trước đã có thu cũ nhưng chưa có quy định thu cũ (migr
 
 Lịch xưởng đang làm dở của đơn đã hủy khi giao xe thì chỉ hoàn tất được sau khi đưa bản mới lên lại. Khi đã đưa bản mới lên lại, làm thêm hai việc:
 
-- Mở danh sách báo giá chờ duyệt và từ chối các giá cũ không còn đúng, kể cả của tài khoản đã xóa: bản trước không xóa giá và ghi chú đang chờ.
+- Xóa giá và ghi chú đang chờ duyệt của các yêu cầu đã từ chối hoặc của tài khoản đã xóa, vì bản trước không xóa chúng. Sau đó mở danh sách chờ duyệt và từ chối các giá không còn đúng.
+
+  ```sh
+  docker exec tori-prod-postgres-1 sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "UPDATE trade_ins SET proposed_vnd = NULL, proposed_note = NULL, proposed_by = NULL WHERE status = '"'declined'"'"'
+  ```
+
 - Báo giá lại cho khách có báo giá đã hết hạn mà được báo lại trong lúc chạy bản trước: báo giá đó vẫn mang hạn cũ.
 
 ## 8. Khôi phục dữ liệu
