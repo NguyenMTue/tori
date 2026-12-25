@@ -18,6 +18,7 @@ from test_checkout import (
     pay_request,
     pickup_slot,
     purposes,
+    quote_mixed_workshop,
     set_price,
     staff_login,
 )
@@ -865,6 +866,55 @@ def test_cash_delivery_refuses_every_other_kind(
     assert refused.status_code == 409
     assert refused.json()["detail"]["code"] == "cash_ineligible"
     assert refused.json()["detail"]["reason"] == "delivery_goods"
+
+
+def test_cash_refuses_an_order_with_a_workshop_service(
+    checkout_data: tuple[TestClient, str, list[int]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    buyer, _, stores = checkout_data
+    monkeypatch.setenv("TORI_CASH_ENABLED", "1")
+    sign_in(buyer)
+    # The same cart can be paid by card, so only the way of paying is refused.
+    cart, card, _ = quote_mixed_workshop(checkout_data)
+    assert card.status_code == 201, card.text
+    order = {
+        "checkout_id": cart["checkout_id"],
+        "revision": cart["revision"],
+        "quote_id": card.json()["quote_id"],
+        "email": "service@example.test",
+        "name": "Buyer",
+        "phone": "0900000000",
+    }
+    destination = {
+        "pickup_store_id": stores[0],
+        "pickup_slot_id": card.json()["pickup_slot_id"],
+    }
+    selection = {
+        "checkout_id": cart["checkout_id"],
+        "revision": cart["revision"],
+        "locale": "vi",
+        "payment_method": "cash_pickup",
+    }
+    for path in ("/api/quotes/preview", "/api/quotes"):
+        refused = buyer.post(path, headers=headers, json={**selection, **destination})
+        assert refused.status_code == 409, refused.text
+        assert refused.json()["detail"]["code"] == "cash_ineligible"
+        assert refused.json()["detail"]["reason"] == "services"
+    # Nor does the quote for the card place a cash order.
+    placed = buyer.post(
+        "/api/orders",
+        headers=cash_headers("services"),
+        json={**order, "payment_method": "cash_pickup"},
+    )
+    assert placed.status_code == 409, placed.text
+    with Session(database_engine()) as db:
+        assert (
+            db.scalar(
+                select(Order.id).where(Order.checkout_id == UUID(cart["checkout_id"]))
+            )
+            is None
+        )
 
 
 def test_cash_pickup_refusal_restores_once_and_records_who(
