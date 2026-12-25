@@ -385,7 +385,7 @@ def test_deactivated_assessment_cannot_be_booked(
         with Session(database_engine()) as db, db.begin():
             row = db.get_one(Service, "repair-assessment", with_for_update=True)
             row.active = original["active"]
-            row.revision += 1
+            row.revision = original["revision"]
 
 
 def test_deactivated_assessment_owner_can_reschedule(
@@ -481,4 +481,4 @@ def test_deactivated_assessment_owner_can_reschedule(
                 db.execute(delete(Booking).where(Booking.id == booking_id))
             row = db.get_one(Service, "repair-assessment", with_for_update=True)
             row.active = original["active"]
-            row.revision += 1
+            row.revision = original["revision"]
