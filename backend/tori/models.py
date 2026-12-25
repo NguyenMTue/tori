@@ -1545,6 +1545,8 @@ class AssistantDailyTurn(Base):
     # An account, a guest session, or the keyed hash of a network address.
     principal: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
     turns: Mapped[int]
+    # Booked by a network address; stays 0 for an account or a guest session.
+    nanodollars: Mapped[int] = mapped_column(BigInteger, server_default="0")
 
 
 class AssistantTurn(Base):

@@ -1,4 +1,4 @@
-"""Keep a key a day to count questions per address, and cap spending by default."""
+"""Count questions and spending per address a day, and cap spending by default."""
 
 import sqlalchemy as sa
 from alembic import op
@@ -14,6 +14,10 @@ def upgrade() -> None:
         "assistant_address_keys",
         sa.Column("day", sa.Date(), primary_key=True),
         sa.Column("key", sa.LargeBinary(), nullable=False),
+    )
+    op.add_column(
+        "assistant_daily_turns",
+        sa.Column("nanodollars", sa.BigInteger(), server_default="0", nullable=False),
     )
     # NULL still means no cap, but only once an admin chooses it.
     op.alter_column(
@@ -33,4 +37,5 @@ def downgrade() -> None:
     # The caps keep their values: the older release reads them too.
     op.alter_column("assistant_settings", "monthly_nanodollars", server_default=None)
     op.alter_column("assistant_settings", "daily_nanodollars", server_default=None)
+    op.drop_column("assistant_daily_turns", "nanodollars")
     op.drop_table("assistant_address_keys")

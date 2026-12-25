@@ -112,12 +112,15 @@ the same page switches the assistant off. Each account or guest session gets 30
 admitted turns a day, including timed-out and interrupted turns. Each network
 address (an IPv6 /64 counts as one) can send 12 questions a minute
 (`TORI_CHAT_PER_MINUTE`) and gets 200 admitted turns a day (`TORI_CHAT_PER_DAY`);
-raise both when a class shares one address. The daily count holds a keyed hash of
-the address, never the address. Its key is random for each day, stays out of the
-backups, and is deleted with the counts when the day ends. At every limit the
-visitor still gets the bikes that match the filter. Complete calls settle from reported input, cache and output
-usage; interrupted calls without final usage are charged their reservation.
-Set a provider spending limit too if the same key is used outside Tori.
+raise both when a class shares one address. One address can also book at most a
+quarter of the daily cap, so that it cannot use up the day for everyone else;
+only its first question is let in when a quarter is less than one reservation.
+The daily count holds a keyed hash of the address, never the address. Its key is
+random for each day, stays out of the backups, and is deleted with the counts
+when the day ends. At every limit the visitor still gets the bikes that match
+the filter. Complete calls settle from reported input, cache and output usage;
+interrupted calls without final usage are charged their reservation. Set a
+provider spending limit too if the same key is used outside Tori.
 
 The cards are authoritative, and the model is told to leave numbers to them. A
 streamed sentence that still states a price, a stock level or a size must match

@@ -923,6 +923,88 @@ def test_questions_at_once_cannot_pass_the_limit_of_an_address(
     assert answers.count("address_limit") == 5
 
 
+@contextmanager
+def empty_day(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """A shop day on which nothing is booked yet."""
+    clock = datetime(2031, 5, 1, 5, tzinfo=UTC)
+    monkeypatch.setattr(assistant_budget, "database_time", lambda db: clock)
+    try:
+        yield
+    finally:
+        with Session(database_engine()) as db, db.begin():
+            for kind in (AssistantAddressKey, AssistantDailyTurn, AssistantDailySpend):
+                db.execute(delete(kind).where(kind.day == clock.date()))
+
+
+def test_an_address_books_at_most_a_quarter_of_the_daily_cap(
+    shop: Data, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    most = assistant_ai.MAX_TURN_COST
+
+    def reserve(address: str) -> Reservation | str:
+        return assistant_budget.reserve(uuid4(), address, most)
+
+    with empty_day(monkeypatch):
+        with caps(daily_nanodollars=8 * most, monthly_nanodollars=None):
+            first, second = reserve("192.0.2.1"), reserve("192.0.2.1")
+            assert isinstance(first, Reservation) and isinstance(second, Reservation)
+            assert reserve("192.0.2.1") == "address_limit"
+            assert isinstance(reserve("192.0.2.2"), Reservation)
+            # Only what a question really cost stays booked.
+            assistant_budget.settle(first, 0)
+            assert isinstance(reserve("192.0.2.1"), Reservation)
+            assistant_budget.settle(second, 1)
+            assert reserve("192.0.2.1") == "address_limit"
+        with caps(daily_nanodollars=None, monthly_nanodollars=None):
+            assert isinstance(reserve("192.0.2.1"), Reservation)
+    # A quarter of a small cap can be less than one question may cost.
+    with (
+        empty_day(monkeypatch),
+        caps(daily_nanodollars=2 * most, monthly_nanodollars=None),
+    ):
+        assert isinstance(reserve("192.0.2.1"), Reservation)
+        assert reserve("192.0.2.1") == "address_limit"
+
+
+def test_dropped_questions_count_in_the_share_of_an_address(
+    shop: Data, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server = Server([["Muộn."]], delay=1)
+    use_server(monkeypatch, server)
+    monkeypatch.setattr(assistant_ai, "DEADLINE", 0.18)
+    share = assistant_ai.MAX_TURN_COST + assistant_ai.MAX_ROUND_COST
+    filters = {"locale": "vi", "style": "city", "size": "M", "budget_vnd": 6_500_125}
+    with (
+        empty_day(monkeypatch),
+        caps(daily_nanodollars=4 * share, monthly_nanodollars=None),
+    ):
+        assert questions_from("192.0.2.1", 2) == ["timeout", "timeout"]
+        with TestClient(app, base_url=origin, client=("192.0.2.1", 5000)) as visitor:
+            answer = ask(visitor, "Tìm xe", filters=filters)
+    assert of(answer, "notice") == [{"code": "address_limit"}]
+    assert of(answer, "cards")[-1]["items"]
+    assert len(server.requests) == 2
+
+
+def test_questions_at_once_cannot_pass_the_share_of_an_address(
+    shop: Data, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    start = Barrier(8)
+
+    def question(_: int) -> Reservation | str:
+        start.wait(5)
+        return assistant_budget.reserve(uuid4(), "192.0.2.1", 10)
+
+    with (
+        empty_day(monkeypatch),
+        caps(daily_nanodollars=120, monthly_nanodollars=None),
+        ThreadPoolExecutor(max_workers=8) as pool,
+    ):
+        answers = list(pool.map(question, range(8)))
+    assert sum(isinstance(answer, Reservation) for answer in answers) == 3
+    assert answers.count("address_limit") == 5
+
+
 def sweep_once(monkeypatch: pytest.MonkeyPatch) -> None:
     """One round of what the API repeats, without its jobs for other data."""
     naps = 0

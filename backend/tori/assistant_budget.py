@@ -38,6 +38,8 @@ from tori.rates import database_time, local_time
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/admin/assistant")
 DAILY_TURNS = 30
+# One network address may book a quarter of the daily cap, the rest is for the others.
+ADDRESS_SHARE = 4
 KEEP_TURNS = timedelta(days=90)
 
 
@@ -45,6 +47,7 @@ KEEP_TURNS = timedelta(days=90)
 class Reservation:
     day: date
     maximum: int
+    network: UUID
 
 
 def month_spend(db: Session, day: date) -> int:
@@ -151,29 +154,43 @@ def reserve(principal: UUID, address: str, maximum: int) -> Reservation | str:
             usage = db.get(AssistantDailyTurn, (day, who))
             if (usage.turns if usage else 0) >= limit:
                 return reason
+        # "usage" is now the address's. Its first question is always let in: a quarter of
+        # a small cap can be less than the most that one question may cost.
+        booked = usage.nanodollars if usage else 0
+        if daily is not None and booked and booked + maximum > daily // ADDRESS_SHARE:
+            return "address_limit"
         db.execute(
             insert(AssistantDailyTurn)
-            .values([(day, who, 1) for who in (principal, network)])
+            .values([(day, principal, 1, 0), (day, network, 1, maximum)])
             .on_conflict_do_update(
                 index_elements=[AssistantDailyTurn.day, AssistantDailyTurn.principal],
-                set_={"turns": AssistantDailyTurn.turns + 1},
+                set_={
+                    "turns": AssistantDailyTurn.turns + 1,
+                    "nanodollars": AssistantDailyTurn.nanodollars
+                    + insert(AssistantDailyTurn).excluded.nanodollars,
+                },
             )
         )
         spend.nanodollars += maximum
-    return Reservation(day, maximum)
+    return Reservation(day, maximum, network)
 
 
 def settle(reservation: Reservation, charged: int) -> None:
     with Session(database_engine()) as db, db.begin():
         db.execute(text("SET LOCAL statement_timeout = '2s'"))
+        change = charged - reservation.maximum
         db.execute(
             update(AssistantDailySpend)
             .where(AssistantDailySpend.day == reservation.day)
-            .values(
-                nanodollars=AssistantDailySpend.nanodollars
-                - reservation.maximum
-                + charged
+            .values(nanodollars=AssistantDailySpend.nanodollars + change)
+        )
+        db.execute(
+            update(AssistantDailyTurn)
+            .where(
+                AssistantDailyTurn.day == reservation.day,
+                AssistantDailyTurn.principal == reservation.network,
             )
+            .values(nanodollars=AssistantDailyTurn.nanodollars + change)
         )
 
 
