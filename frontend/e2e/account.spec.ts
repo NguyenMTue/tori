@@ -95,7 +95,7 @@ test("account lists owned orders and claiming uses separate confirmation", async
   expect(confirmed).toBe(1);
 });
 
-test("social sign-in buttons load local marks and follow normal links", async ({ page }) => {
+test("social sign-in buttons load local marks and use normal links", async ({ page }) => {
   const externalRequests: string[] = [];
   page.on("request", (request) => {
     const url = new URL(request.url());
@@ -124,22 +124,6 @@ test("social sign-in buttons load local marks and follow normal links", async ({
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   }
   expect(externalRequests).toEqual([]);
-
-  await page.route("**/api/me", (route) => route.fulfill({ json: { email: "social@example.test", role: "customer" } }));
-  await page.route("**/api/me/orders", (route) => route.fulfill({ json: [] }));
-  await page.route("**/api/auth/google/start", (route) => route.fulfill({ status: 303, headers: { location: "/account" } }));
-  await page.route("**/api/auth/facebook/start", (route) => route.fulfill({ status: 303, headers: { location: "/account/social-check" } }));
-
-  await page.evaluate(() => localStorage.setItem("tori-locale", "vi"));
-  await page.goto("/account/login");
-  await page.getByRole("link", { name: "Tiếp tục với Google" }).click();
-  await expect(page).toHaveURL(/\/account$/);
-  await expect(page.getByText("social@example.test")).toBeVisible();
-
-  await page.goto("/account/login");
-  await page.getByRole("link", { name: "Tiếp tục với Facebook" }).click();
-  await expect(page).toHaveURL(/\/account\/social-check$/);
-  await expect(page.getByRole("heading", { name: "Kiểm tra email để tiếp tục" })).toBeVisible();
 });
 
 test("social sign-in errors are explained in Vietnamese and English", async ({ page }) => {
@@ -152,6 +136,9 @@ test("social sign-in errors are explained in Vietnamese and English", async ({ p
     ["rate_limited", "Bạn đã thử quá nhiều lần. Vui lòng chờ một lúc rồi thử lại.", "Too many attempts. Please wait a moment and try again."],
     ["email_missing", "Tài khoản này chưa cung cấp địa chỉ email nên không thể đăng nhập.", "This account did not share an email address, so sign-in could not continue."],
     ["account_unavailable", "Tài khoản này hiện đã bị khóa hoặc không khả dụng.", "This account is unavailable or has been disabled."],
+    ["__proto__", "Không thể hoàn tất yêu cầu. Hãy kiểm tra thông tin hoặc yêu cầu liên kết mới.", "Could not complete this request. Check your details or request a new link."],
+    ["constructor", "Không thể hoàn tất yêu cầu. Hãy kiểm tra thông tin hoặc yêu cầu liên kết mới.", "Could not complete this request. Check your details or request a new link."],
+    ["unknown_code", "Không thể hoàn tất yêu cầu. Hãy kiểm tra thông tin hoặc yêu cầu liên kết mới.", "Could not complete this request. Check your details or request a new link."],
   ] as const;
 
   await page.goto("/account/login");

@@ -106,7 +106,9 @@ function AccountForm({ locale, mode }: { locale: Locale; mode: AccountMode }) {
   const order = !token && (mode === "order-access" || mode === "claim");
   const missing = passwordProof && !token;
   const oauthErrorCode = mode === "login" ? new URLSearchParams(location.search).get("oauth_error") : null;
-  const oauthErrorMessage = oauthErrorCode ? (oauthErrors[locale][oauthErrorCode] ?? copy.error) : null;
+  const oauthErrorMessage = oauthErrorCode
+    ? (Object.hasOwn(oauthErrors[locale], oauthErrorCode) ? oauthErrors[locale][oauthErrorCode] : copy.error)
+    : null;
 
   useEffect(() => {
     function readMailLink() {
