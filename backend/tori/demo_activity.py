@@ -4,17 +4,17 @@ Everything goes through the shop's own API in this process, so stock, payments,
 history and audit rows follow the same rules as real use. Demo customers live at
 `demo_activity_domain`, whose mail the mail worker closes unsent. Each item has a
 fixed key, so a second run adds nothing; an order a crashed run left half done is
-taken on to its planned outcome, each step replayed under its key. Finished orders and stock receipts are
-then moved back over the past two months; open orders and bookings keep the seed
-time, and so do the append-only ledgers (audit, handover, rewards).
+taken on to its planned outcome, each step replayed under its key. Finished orders and
+stock receipts are then given the times of the plan (`demo_history`), over the 26 weeks
+before the end day; open orders and bookings keep the seed time, and so do the
+append-only ledgers (audit, handover, rewards).
 """
 
 import os
 import re
 import secrets
-from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
-from typing import Any
+from typing import Any, NamedTuple
 from uuid import UUID
 
 from fastapi.testclient import TestClient
@@ -25,7 +25,22 @@ from sqlalchemy.orm import Mapped, Session
 
 from tori.account_mail import demo_activity_domain
 from tori.auth import passwords
+from tori.demo import pickup_capacity
+from tori.demo_history import (
+    History,
+    Plan,
+    Receipt,
+    customer_count,
+    default_orders,
+    default_seed,
+    moment,
+    open_outcomes,
+    plan_history,
+    planned,
+    store_codes,
+)
 from tori.models import (
+    Appointment,
     Assessment,
     DeskStockMovement,
     Inventory,
@@ -36,7 +51,6 @@ from tori.models import (
     OutboxJob,
     Payment,
     PickupSlot,
-    Product,
     Quote,
     Refund,
     RefundAttempt,
@@ -50,65 +64,36 @@ from tori.models import (
 from tori.rates import database_time, local_time
 from tori.refunds import ChargeSnapshot, ProviderRefund, submit_refund
 
-customer_count = 20
-# Per (store, sku): units received before any order, and at most that many orders.
-receipt = 3
-store_codes = ("hcmc", "hanoi")
 provinces = {"hcmc": "ho-chi-minh", "hanoi": "ha-noi"}
-# What happens to each order after it is placed, with how many of each.
-pickup_mix = {"collect": 30, "refuse": 5, "wait": 10, "refund": 5}
-bike_mix = {"wait": 8}
-delivery_mix = {"deliver": 20, "cancel": 5, "shipped": 7, "returned": 4}
 booking_count = 30
-# Still waiting on the shop or the customer: their deadlines must stay ahead.
-open_outcomes = ("wait", "shipped")
-# Where each outcome ends: the refund, else the shipment, else the payment state.
-planned = {
-    "collect": "cash_received",
-    "refuse": "void",
-    "wait": "cash_due",
-    "refund": "succeeded",
-    "deliver": "delivered",
-    "cancel": "cancelled",
-    "shipped": "shipped",
-    "returned": "returned",
-}
 # Written in the backdating transaction, so a rerun knows not to move it twice.
 backdated = "demo-activity:backdated"
-# Demo people join first, stock arrives next, orders follow over the weeks after.
-joined_ago = timedelta(days=60)
-received_ago = timedelta(days=59)
 iso_time = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}\S*")
 iso_day = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
-def placed_ago(index: int) -> timedelta:
-    """A fixed spread of 2 to 58 days back, at varied hours."""
-    return timedelta(days=2 + index * 23 % 57, hours=index * 7 % 10)
-
-
-def back(value: Any, delta: timedelta) -> Any:
-    """The value moved back by delta, ISO strings inside JSON included."""
+def back(value: Any, delta: timedelta, days: int) -> Any:
+    """The value moved back by delta, a plain date by days, ISO strings in JSON too."""
     if isinstance(value, datetime):
         return value - delta
     if isinstance(value, date):
-        return value - timedelta(days=delta.days)
+        return value - timedelta(days=days)
     if isinstance(value, dict):
-        return {key: back(item, delta) for key, item in value.items()}
+        return {key: back(item, delta, days) for key, item in value.items()}
     if isinstance(value, list):
-        return [back(item, delta) for item in value]
+        return [back(item, delta, days) for item in value]
     if isinstance(value, str) and iso_time.fullmatch(value):
-        moved = back(datetime.fromisoformat(value), delta).isoformat()
+        moved = back(datetime.fromisoformat(value), delta, days).isoformat()
         return moved.replace("+00:00", "Z") if value.endswith("Z") else moved
     if isinstance(value, str) and iso_day.fullmatch(value):
-        return back(date.fromisoformat(value), delta).isoformat()
+        return back(date.fromisoformat(value), delta, days).isoformat()
     return value
 
 
-def move_back(rows: Any, delta: timedelta, *names: str) -> None:
+def move_back(rows: Any, delta: timedelta, days: int, *names: str) -> None:
     for row in rows:
         for name in names:
-            setattr(row, name, back(getattr(row, name), delta))
+            setattr(row, name, back(getattr(row, name), delta, days))
 
 
 def reached(db: Session, order_id: UUID) -> str | None:
@@ -119,14 +104,32 @@ def reached(db: Session, order_id: UUID) -> str | None:
     )
 
 
-@dataclass
-class Plan:
-    key: str
-    customer: int
-    store: str
-    sku: str
-    method: str
-    outcome: str
+# A return follows the hand-over by a day, its refund by four.
+asked_after = timedelta(days=1)
+settled_after = timedelta(days=4)
+
+
+class Stages(NamedTuple):
+    placed: datetime
+    shipped: datetime
+    missed: datetime
+    done: datetime
+
+    def of(self, operation: str) -> datetime:
+        """The time of one line of the order's history."""
+        for start, at in (
+            ("dispatch:", self.shipped),
+            ("cash:absent:", self.missed),
+            ("cash:return:", self.done + timedelta(days=2)),
+            ("returns:", self.done + asked_after),
+            ("return:approve:", self.done + asked_after),
+            ("return:receive:", self.done + settled_after),
+            ("return:settle:", self.done + settled_after),
+            ("cash:refund:", self.done + settled_after),
+        ):
+            if operation.startswith(start):
+                return at
+        return self.done
 
 
 class NoProviderCalls:
@@ -165,9 +168,13 @@ staff_emails = {
 
 
 class Activity:
-    def __init__(self, engine: Engine, app: Any) -> None:
+    def __init__(self, engine: Engine, app: Any, history: History) -> None:
         self.engine = engine
         self.app = app
+        self.joined = {
+            customer_email(number): at for number, at in history.joined.items()
+        }
+        self.opened = history.opened
         self.origin = os.environ.get("APP_ORIGIN", "http://localhost:5173")
         self.headers = {"Origin": self.origin}
         self.clients: dict[str, TestClient] = {}
@@ -190,8 +197,8 @@ class Activity:
                 .values(
                     email=email,
                     password_hash=passwords.hash(password),
-                    created_at=func.clock_timestamp() - joined_ago,
-                    email_verified_at=func.clock_timestamp() - joined_ago,
+                    created_at=self.joined.get(email, self.opened),
+                    email_verified_at=self.joined.get(email, self.opened),
                     role=role,
                     store_id=self.stores[store] if store else None,
                 )
@@ -234,15 +241,18 @@ class Activity:
 
     # Stock receipts -------------------------------------------------------
 
-    def receive(self, store: str, sku: str) -> bool:
-        """Whether a receipt was added; a seed receipt still at its real time is moved."""
-        reason = f"Dữ liệu demo: nhập hàng mẫu (demo-activity-{store}-{sku})"
-        store_id = self.stores[store]
+    def receive(self, receipt: Receipt) -> bool:
+        """Whether a receipt was added; one a crash left at its real time is moved."""
+        store, sku = receipt.store, receipt.sku
+        reason = (
+            "Dữ liệu demo: nhập hàng mẫu "
+            f"(demo-activity-{store}-{sku}-{receipt.batch + 1})"
+        )
         mine = (
             select(DeskStockMovement)
             .join(Variant, Variant.id == DeskStockMovement.variant_id)
             .where(
-                DeskStockMovement.store_id == store_id,
+                DeskStockMovement.store_id == self.stores[store],
                 Variant.sku == sku,
                 DeskStockMovement.action == "receive",
                 DeskStockMovement.reason == reason,
@@ -252,24 +262,15 @@ class Activity:
         with Session(self.engine) as db:
             found = db.scalar(mine.limit(1)) is not None
         if not found:
-            self.add_receipt(store, sku, reason)
+            self.add_receipt(store, sku, receipt.units, reason)
         with Session(self.engine) as db, db.begin():
-            # Moved rows are at least received_ago old, so only a crash leaves one newer.
-            # shortcut: a rerun over 58 days after a crash leaves that receipt at its
-            # real time; add a marker column if reruns can come that late.
-            fresh = received_ago - timedelta(days=1)
-            move_back(
-                db.scalars(
-                    mine.where(
-                        DeskStockMovement.recorded_at > database_time(db) - fresh
-                    ).with_for_update(of=DeskStockMovement)
-                ),
-                received_ago,
-                "recorded_at",
-            )
+            for row in db.scalars(mine.with_for_update(of=DeskStockMovement)):
+                # Planned times are whole seconds, the clock's are not.
+                if row.recorded_at.microsecond:
+                    row.recorded_at = receipt.at
         return not found
 
-    def add_receipt(self, store: str, sku: str, reason: str) -> None:
+    def add_receipt(self, store: str, sku: str, units: int, reason: str) -> None:
         store_id = self.stores[store]
         with Session(self.engine) as db:
             row = db.scalar(
@@ -288,7 +289,7 @@ class Activity:
                 "sku": sku,
                 "lot": lot,
                 "action": "receive",
-                "delta": receipt,
+                "delta": units,
                 "revision": revision,
                 "reason": reason,
             },
@@ -317,15 +318,26 @@ class Activity:
     def place(self, plan: Plan, index: int) -> tuple[TestClient, UUID, int]:
         buyer = self.customer(plan.customer)
         cart = buyer.get("/api/cart").json()
-        cart = buyer.put(
-            f"/api/cart/lines/{plan.sku}",
-            headers=self.headers,
-            json={
-                "checkout_id": cart["checkout_id"],
-                "revision": cart["revision"],
-                "quantity": 1,
-            },
-        ).json()
+        # A refused or cancelled order gives its goods back to the cart.
+        for line in cart["lines"]:
+            cart = buyer.delete(
+                f"/api/cart/lines/{line['sku']}",
+                headers=self.headers,
+                params={
+                    "checkout_id": cart["checkout_id"],
+                    "revision": cart["revision"],
+                },
+            ).json()
+        for sku, quantity in plan.basket.items():
+            cart = buyer.put(
+                f"/api/cart/lines/{sku}",
+                headers=self.headers,
+                json={
+                    "checkout_id": cart["checkout_id"],
+                    "revision": cart["revision"],
+                    "quantity": quantity,
+                },
+            ).json()
         destination: dict[str, Any] = (
             {
                 "pickup_store_id": self.stores[plan.store],
@@ -418,7 +430,7 @@ class Activity:
             result = "resumed"
         # A voided order is finished, also when its plan would have left it open.
         if (plan.outcome not in open_outcomes or expired) and not dated:
-            if not self.backdate(order_id, plan.key, email, placed_ago(index)):
+            if not self.backdate(order_id, plan):
                 return "taken"
             result = result or ("expired" if expired else "resumed")
         return result
@@ -462,7 +474,18 @@ class Activity:
             return
         if preparing:
             self.post(staff, f"{path}/dispatch", key, {"tracking": f"DEMO-{key}"})
-        if plan.outcome == "deliver":
+        if plan.outcome == "missed":
+            self.post(
+                staff,
+                f"{path}/cash",
+                f"{key}-absent",
+                {
+                    "action": "absent",
+                    "failed_attempts": 0,
+                    "reason": "Dữ liệu demo: khách vắng nhà",
+                },
+            )
+        if plan.outcome in ("deliver", "missed"):
             self.post(
                 staff,
                 f"{path}/cash",
@@ -487,43 +510,113 @@ class Activity:
                 },
             )
 
-    def backdate(self, order_id: UUID, key: str, email: str, delta: timedelta) -> bool:
-        """Every timestamp of one finished demo order, moved back by delta.
+    def times(self, plan: Plan, placed: datetime, promised: date | None) -> Stages:
+        """When each step of a finished order happened, as the plan has it."""
+        day = placed.date()
+        if plan.method == "cash_pickup":
+            opens = (9, 13, 15)[plan.early_hours % 3]
+            done = moment(day + timedelta(days=1 + plan.early_hours % 3), opens, 20)
+            return Stages(placed, done, done, done)
+        assert promised is not None
+        shipped = moment(day + timedelta(days=1), 9, 10 * plan.early_hours)
+        if plan.outcome == "cancel":
+            done = placed + timedelta(minutes=30 * plan.early_hours)
+            return Stages(placed, done, done, done)
+        arrival = (
+            promised + timedelta(days=plan.late_days)
+            if plan.late_days
+            else max(shipped.date(), promised - timedelta(days=plan.early_hours % 2))
+        )
+        done = moment(arrival, 11 + plan.early_hours, 15)
+        # A missed first visit comes a few hours before the second.
+        return Stages(placed, shipped, done - timedelta(hours=3), done)
+
+    def backdate(self, order_id: UUID, plan: Plan) -> bool:
+        """Every timestamp of one finished demo order, put at its planned time.
 
         False, with nothing changed, if the seed's demo customer did not place it.
         """
         mine: dict[Any, tuple[str, ...]] = {
-            OrderHistory: ("recorded_at", "details"),
             OrderClaim: ("claimed_at",),
             OutboxJob: ("next_run_at", "lease_until"),
             Payment: ("first_sent_at", "last_checked_at", "refund_lease_until"),
-            Shipment: ("promised_on", "shipped_at", "delivered_at"),
-            ReturnClaim: ("requested_at", "cutoff_at", "exchange_expires_at"),
-            Refund: ("next_attempt_at",),
+            Shipment: ("promised_on",),
         }
         with Session(self.engine) as db, db.begin():
             order = db.scalar(
-                demo_order(key, email).where(Order.id == order_id).with_for_update()
+                demo_order(plan.key, customer_email(plan.customer))
+                .where(Order.id == order_id)
+                .with_for_update()
             )
             if order is None:
                 return False
-            move_back([order], delta, "deadline", "snapshot")
-            move_back([db.get(Quote, order.quote_id)], delta, "expires_at", "snapshot")
+            marker = OrderAction(
+                order_id=order_id, key=backdated, digest="", response={}
+            )
+            db.add(marker)
+            if plan.placed is None:
+                # Meant to stay open, but voided by the server: it keeps its real time.
+                return True
+            real = datetime.fromisoformat(order.snapshot["reserved_at"])
+            delta = real - plan.placed
+            days = (real.astimezone(local_time).date() - plan.placed.date()).days
+            move_back([order], delta, days, "deadline", "snapshot")
+            quote = db.get(Quote, order.quote_id)
+            move_back([quote], delta, days, "expires_at", "snapshot")
             for model, names in mine.items():
                 rows = db.scalars(select(model).where(model.order_id == order_id))
-                move_back(rows, delta, *names)
-            attempts = select(RefundAttempt).join(
-                Refund, Refund.id == RefundAttempt.refund_id
+                move_back(rows, delta, days, *names)
+            shipment = db.scalar(select(Shipment).where(Shipment.order_id == order_id))
+            at = self.times(
+                plan, plan.placed, shipment.promised_on if shipment else None
             )
-            move_back(
-                db.scalars(attempts.where(Refund.order_id == order_id)),
-                delta,
-                "first_sent_at",
+            if shipment is not None:
+                shipment.shipped_at = shipment.shipped_at and at.shipped
+                shipment.delivered_at = shipment.delivered_at and at.done
+            steps = db.scalars(
+                select(OrderHistory)
+                .where(OrderHistory.order_id == order_id)
+                .order_by(OrderHistory.recorded_at)
             )
-            db.add(
-                OrderAction(order_id=order_id, key=backdated, digest="", response={})
-            )
+            for second, step in enumerate(steps):
+                step.details = back(step.details, delta, days)
+                step.recorded_at = at.of(step.operation) + timedelta(seconds=second)
+            if plan.method == "cash_pickup":
+                self.past_slot(db, order_id, at.done)
+            for claim in db.scalars(
+                select(ReturnClaim).where(ReturnClaim.order_id == order_id)
+            ):
+                # The cutoff runs from the hand-over, as the shop counted it.
+                claim.cutoff_at += at.done - real
+                claim.requested_at = at.done + asked_after
+            for refund in db.scalars(select(Refund).where(Refund.order_id == order_id)):
+                refund.next_attempt_at = at.done + settled_after
+                for attempt in db.scalars(
+                    select(RefundAttempt).where(RefundAttempt.refund_id == refund.id)
+                ):
+                    attempt.first_sent_at = at.done + settled_after
         return True
+
+    def past_slot(self, db: Session, order_id: UUID, done: datetime) -> None:
+        """The pickup time the goods left at, so the real ones ahead stay free."""
+        appointment = db.get_one(Appointment, order_id)
+        opens = done.replace(minute=0)
+        store = db.get_one(PickupSlot, appointment.slot_id).store_id
+        slot = db.scalar(
+            select(PickupSlot).where(
+                PickupSlot.store_id == store, PickupSlot.starts_at == opens
+            )
+        )
+        if slot is None:
+            slot = PickupSlot(
+                store_id=store,
+                starts_at=opens,
+                ends_at=opens + timedelta(hours=2),
+                capacity=pickup_capacity,
+            )
+            db.add(slot)
+            db.flush()
+        appointment.slot_id = slot.id
 
     def refund(self, buyer: TestClient, order_id: UUID, key: str) -> None:
         detail = buyer.get(f"/api/orders/{order_id}").json()
@@ -604,52 +697,18 @@ class Activity:
         return "added"
 
 
-def plan_orders(
-    engine: Engine, stores: dict[str, int]
-) -> tuple[list[Plan], list[tuple[str, str]]]:
-    """Orders and the (store, sku) pairs restocked for them, in a fixed order."""
-    with Session(engine) as db:
-        rows = db.execute(
-            select(Variant.sku, Product.kind, Variant.price_vnd)
-            .join(Product, Product.id == Variant.product_id)
-            .where(
-                Product.lifecycle == "active",
-                ~Variant.archived,
-                Variant.price_vnd.is_not(None),
-            )
-            .order_by(Variant.sku)
-        ).all()
-    # COD is only for one accessory under a million dong, fee included.
-    cheap = [
-        sku
-        for sku, kind, price in rows
-        if kind == "accessory" and (price or 0) < 900_000
-    ]
-    other = [sku for sku, kind, _ in rows if kind not in ("bike", "accessory")]
-    bikes = [sku for sku, kind, _ in rows if kind == "bike"]
-    groups = (
-        ("cash_delivery", delivery_mix, cheap[:7]),
-        ("cash_pickup", pickup_mix, other[:9]),
-        ("cash_pickup", bike_mix, bikes[:4]),
-    )
-    plans: list[Plan] = []
-    pairs: list[tuple[str, str]] = []
-    for method, mix, skus in groups:
-        slots = [(store, sku) for sku in skus for store in store_codes]
-        pairs += slots
-        outcomes = [outcome for outcome, count in mix.items() for _ in range(count)]
-        assert len(outcomes) <= len(slots) * receipt, (method, len(skus))
-        for index, outcome in enumerate(outcomes):
-            store, sku = slots[index % len(slots)]
-            plans.append(Plan("", 0, store, sku, method, outcome))
-    for number, plan in enumerate(plans, start=1):
-        plan.key = f"demo-activity-order-{number:03}"
-        plan.customer = (number - 1) % customer_count + 1
-    return plans, pairs
+def has_real_orders(db: Session) -> bool:
+    """Whether anyone but the demo people has ordered here."""
+    email = func.lower(Order.snapshot["contact"]["email"].astext)
+    real = func.coalesce(email, "").not_like(f"%@{demo_activity_domain}")
+    return db.scalar(select(Order.id).where(real).limit(1)) is not None
 
 
 def seed_activity(
     engine: Engine,
+    until: date | None = None,
+    seed: int = default_seed,
+    orders: int = default_orders,
 ) -> tuple[dict[str, int], list[str], list[str], list[str]]:
     """Counts of what was added or finished, the orders left half done, the keys
     skipped because a row the seed did not make already uses them, and the
@@ -658,8 +717,12 @@ def seed_activity(
 
     # Cash is the only payment that needs no provider; this process only.
     os.environ["TORI_CASH_ENABLED"] = "1"
-    activity = Activity(engine, app)
-    plans, pairs = plan_orders(engine, activity.stores)
+    with Session(engine) as db:
+        today = database_time(db).astimezone(local_time).date()
+    if until is not None and until > today:
+        raise SystemExit(f"The history can't end after today, {today}.")
+    history = plan_history(engine, until or today, seed, orders)
+    activity = Activity(engine, app, history)
     added = {
         "stock_moves": 0,
         "orders": 0,
@@ -670,9 +733,9 @@ def seed_activity(
     stuck: list[str] = []
     taken: list[str] = []
     full: list[str] = []
-    for store, sku in pairs:
-        added["stock_moves"] += activity.receive(store, sku)
-    for index, plan in enumerate(plans):
+    for receipt in history.receipts:
+        added["stock_moves"] += activity.receive(receipt)
+    for index, plan in enumerate(history.orders):
         result = activity.run_order(plan, index)
         if result == "added":
             added["orders"] += 1

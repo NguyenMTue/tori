@@ -4,7 +4,7 @@ import argparse
 import os
 import sys
 from collections.abc import Mapping
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
 from pydantic import BaseModel, TypeAdapter
@@ -209,7 +209,7 @@ def main() -> None:
     parser.add_argument(
         "--allow-orders",
         action="store_true",
-        help="add missing demonstration data to a database that already has orders",
+        help="add demonstration data to a database that already has orders",
     )
     parser.add_argument(
         "--journal-only",
@@ -221,11 +221,35 @@ def main() -> None:
         action="store_true",
         help="add labelled demo orders, workshop bookings and stock receipts once",
     )
+    parser.add_argument(
+        "--until",
+        type=date.fromisoformat,
+        help="with --activity: the day the history ends, YYYY-MM-DD (default today)",
+    )
+    parser.add_argument(
+        "--seed", type=int, default=2026, help="with --activity: the random seed"
+    )
+    parser.add_argument(
+        "--orders",
+        type=int,
+        choices=range(1, 501),
+        metavar="1-500",
+        default=400,
+        help="with --activity: the size of the history in orders",
+    )
     args = parser.parse_args()
     if args.activity:
-        from tori.demo_activity import seed_activity
+        from tori.demo_activity import has_real_orders, seed_activity
 
-        added, stuck, taken, full = seed_activity(database_engine())
+        with Session(database_engine()) as db:
+            if not args.allow_orders and has_real_orders(db):
+                raise SystemExit(
+                    "This database has orders of real customers, so nothing was "
+                    "changed. Use --allow-orders to add the demo activity anyway."
+                )
+        added, stuck, taken, full = seed_activity(
+            database_engine(), args.until, args.seed, args.orders
+        )
         print("Demonstration data only: demo customers, orders and bookings.")
         print(
             f"Added {added['orders']} orders, {added['bookings']} workshop bookings, "

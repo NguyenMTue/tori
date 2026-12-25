@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 import demo_helpers
 import pytest
@@ -12,15 +12,18 @@ from tori.demo_activity import (
     Activity,
     seed_activity,
 )
+from tori.demo_history import plan_history, weeks
 from tori.main import app
 from tori.models import (
     Assessment,
+    CaptureDecision,
     DeskStockMovement,
     Inventory,
     Order,
     OrderHistory,
     OutboxJob,
     Payment,
+    Refund,
     Shipment,
     WorkshopDay,
 )
@@ -58,19 +61,19 @@ def test_demo_activity_is_opt_in_quiet_and_added_once(
     assert activity_counts()["orders"] == 0
     before = stock()
 
-    status, output = run("tori.demo", "--activity")
+    status, output = run("tori.demo", "--activity", "--orders", "60")
     assert status == 0, output
     first = activity_counts()
-    assert 80 <= first["orders"] <= 120
+    assert 55 <= first["orders"] <= 65
     assert first["assessments"] == 30
-    assert first["desk_stock_movements"] == 40
-    assert first["refunds"] == 5
+    assert first["desk_stock_movements"] >= 40
+    assert first["refunds"] == 2
     assert first["reviews"] == first["review_changes"] == 0
     after = stock()
     assert after.keys() == before.keys()
     assert all(after[row] >= before[row] for row in before)
 
-    status, output = run("tori.demo", "--activity")
+    status, output = run("tori.demo", "--activity", "--orders", "60")
     assert status == 0, output
     assert "Added 0 orders, 0 workshop bookings, 0 stock receipts." in output
     assert activity_counts() == first
@@ -92,8 +95,22 @@ def test_demo_activity_is_opt_in_quiet_and_added_once(
             order.id: datetime.fromisoformat(order.snapshot["reserved_at"])
             for order in orders
         }
-        assert all(now - timedelta(days=60) < at <= now for at in placed.values())
+        assert all(now - timedelta(days=184) < at <= now for at in placed.values())
         assert len({at.date() for at in placed.values()}) >= 30
+        # The money adds up: cash taken is the order's total, refunds stay below it.
+        for payment in db.scalars(select(Payment)):
+            order = db.get_one(Order, payment.order_id)
+            assert payment.expected_minor == order.snapshot["total_minor"]
+            taken = db.scalar(
+                select(func.sum(CaptureDecision.amount_minor)).where(
+                    CaptureDecision.order_id == order.id
+                )
+            )
+            assert taken in (None, payment.expected_minor)
+            back = select(func.sum(Refund.amount_minor))
+            assert (db.scalar(back.where(Refund.order_id == order.id)) or 0) <= (
+                taken or 0
+            )
         for row in db.scalars(select(OrderHistory)):
             assert placed[row.order_id] - timedelta(minutes=1) <= row.recorded_at <= now
         for shipment in db.scalars(
@@ -107,7 +124,7 @@ def test_demo_activity_is_opt_in_quiet_and_added_once(
             )
         received = list(db.scalars(select(DeskStockMovement.recorded_at)))
         assert all(
-            now - timedelta(days=60) < at < min(placed.values()) for at in received
+            now - timedelta(days=185) < at < now - timedelta(days=90) for at in received
         )
         still_due = select(Order.deadline).join(Payment, Payment.order_id == Order.id)
         assert all(
@@ -124,7 +141,7 @@ def test_demo_activity_skips_a_booking_whose_workshop_day_is_closed(
     status, output = run("tori.demo")
     assert status == 0, output
     engine = database_engine()
-    activity = Activity(engine, app)
+    activity = Activity(engine, app, plan_history(engine, date.today()))
     # Bookings 1 and 15 both fall on the Hanoi workshop three days ahead.
     with Session(engine) as db, db.begin():
         today = database_time(db).astimezone(local_time).date()
@@ -146,6 +163,52 @@ def test_demo_activity_skips_a_booking_whose_workshop_day_is_closed(
     with Session(engine) as db:
         assert db.scalar(select(func.count()).select_from(Assessment)) == 2
     # Booking 29 falls there too; a full day is not reported as a taken key.
-    _, stuck, taken, full = seed_activity(engine)
+    _, stuck, taken, full = seed_activity(engine, orders=20)
     assert stuck == [] and taken == []
     assert full == [f"demo-activity-booking-{number:02}" for number in (1, 15, 29)]
+
+
+def test_demo_history_is_the_same_plan_for_the_same_seed_and_end_day(
+    empty_database: None,
+) -> None:
+    status, output = run("alembic", "upgrade", "head")
+    assert status == 0, output
+    status, output = run("tori.demo")
+    assert status == 0, output
+    engine = database_engine()
+    until = date(2026, 12, 25)
+    history = plan_history(engine, until)
+    assert history == plan_history(engine, until)
+    assert history != plan_history(engine, until, seed=1)
+    assert len(history.orders) == 400
+    assert len({plan.customer for plan in history.orders}) >= 55
+    placed = [plan.placed for plan in history.orders if plan.placed]
+    first = until - timedelta(weeks=weeks)
+    assert all(first <= at.date() < until for at in placed)
+    # Weekends are two days in seven, but draw more than that share.
+    assert sum(at.weekday() >= 5 for at in placed) > len(placed) * 0.33
+    assert sum(len(plan.basket) > 1 for plan in history.orders) > 200
+    delivered = [p for p in history.orders if p.method == "cash_delivery" and p.placed]
+    assert 0.08 < sum(p.late_days > 0 for p in delivered) / len(delivered) < 0.22
+
+
+def test_demo_activity_refuses_a_shop_with_real_orders(
+    empty_database: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TORI_CASH_ENABLED", "1")
+    status, output = run("alembic", "upgrade", "head")
+    assert status == 0, output
+    status, output = run("tori.demo")
+    assert status == 0, output
+    engine = database_engine()
+    history = plan_history(engine, date.today(), orders=20)
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            "tori.demo_activity.customer_email", lambda number: "real@example.test"
+        )
+        Activity(engine, app, history).place(history.orders[0], 0)
+    before = activity_counts()
+    status, output = run("tori.demo", "--activity", "--orders", "20")
+    assert status == 1, output
+    assert "orders of real customers, so nothing was changed" in output
+    assert activity_counts() == before

@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import date, timedelta
 
 import demo_helpers
 import pytest
@@ -11,11 +11,10 @@ from tori.db import database_engine
 from tori.demo_activity import (
     Activity,
     backdated,
-    open_outcomes,
-    plan_orders,
     reached,
     seed_activity,
 )
+from tori.demo_history import open_outcomes, plan_history
 from tori.main import app
 from tori.models import (
     DeskStockMovement,
@@ -37,8 +36,9 @@ def test_demo_activity_leaves_a_real_order_under_a_demo_key_alone(
     status, output = run("tori.demo")
     assert status == 0, output
     engine = database_engine()
-    activity = Activity(engine, app)
-    plans, _ = plan_orders(engine, activity.stores)
+    history = plan_history(engine, date.today(), orders=60)
+    activity = Activity(engine, app, history)
+    plans = history.orders
     index, plan = 36, plans[36]
     assert plan.key == "demo-activity-order-037"
     assert plan.outcome not in open_outcomes
@@ -51,7 +51,7 @@ def test_demo_activity_leaves_a_real_order_under_a_demo_key_alone(
         before = db.get_one(Order, real_id)
         snapshot, deadline = before.snapshot, before.deadline
 
-    status, output = run("tori.demo", "--activity")
+    status, output = run("tori.demo", "--activity", "--allow-orders", "--orders", "60")
     assert status == 1, output
     assert "so they were skipped: demo-activity-order-037" in output
     with Session(engine) as db:
@@ -78,22 +78,22 @@ def test_demo_activity_rerun_moves_a_receipt_a_crash_left_at_seed_time(
     assert status == 0, output
     add_receipt = Activity.add_receipt
 
-    def crash(self: Activity, store: str, sku: str, reason: str) -> None:
-        add_receipt(self, store, sku, reason)
+    def crash(self: Activity, store: str, sku: str, units: int, reason: str) -> None:
+        add_receipt(self, store, sku, units, reason)
         raise RuntimeError("stopped before the receipt was moved back")
 
     engine = database_engine()
     monkeypatch.setattr(Activity, "add_receipt", crash)
     with pytest.raises(RuntimeError):
-        seed_activity(engine)
+        seed_activity(engine, orders=60)
     monkeypatch.setattr(Activity, "add_receipt", add_receipt)
 
-    status, output = run("tori.demo", "--activity")
+    status, output = run("tori.demo", "--activity", "--orders", "60")
     assert status == 0, output
     with Session(engine) as db:
         now = database_time(db)
         received = list(db.scalars(select(DeskStockMovement.recorded_at)))
-        assert len(received) == 40
-        assert all(
-            now - timedelta(days=60) < at < now - timedelta(days=58) for at in received
+        assert len(received) == len(
+            plan_history(engine, date.today(), orders=60).receipts
         )
+        assert all(at < now - timedelta(days=90) for at in received)

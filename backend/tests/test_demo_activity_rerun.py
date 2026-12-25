@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import date, timedelta
 from uuid import UUID
 
 import demo_helpers
@@ -11,15 +11,12 @@ from sqlalchemy.orm import Session
 from tori.db import database_engine
 from tori.demo_activity import (
     Activity,
-    Plan,
     backdated,
-    open_outcomes,
-    plan_orders,
-    planned,
     reached,
     seed_activity,
 )
-from tori.main import app, expire_cash_orders
+from tori.demo_history import Plan, open_outcomes, plan_history, planned
+from tori.main import expire_cash_orders
 from tori.models import (
     Order,
     OrderAction,
@@ -54,15 +51,15 @@ def test_demo_activity_rerun_finishes_an_order_a_crash_left_half_done(
     engine = database_engine()
     monkeypatch.setattr(Activity, "post", crash)
     with pytest.raises(RuntimeError):
-        seed_activity(engine)
+        seed_activity(engine, orders=60)
     monkeypatch.setattr(Activity, "post", post)
 
-    status, output = run("tori.demo", "--activity")
+    status, output = run("tori.demo", "--activity", "--orders", "60")
     assert status == 0, output
     assert "Finished 1 half-done orders." in output
-    plans, _ = plan_orders(engine, Activity(engine, app).stores)
+    plans = plan_history(engine, date.today(), orders=60).orders
     with Session(engine) as db:
-        assert list(db.scalars(select(Refund.status))) == ["succeeded"] * 5
+        assert list(db.scalars(select(Refund.status))) == ["succeeded"] * 2
         assert set(db.scalars(select(ReturnClaim.status))) == {"completed"}
         for plan in plans:
             order_id = db.scalar(select(Order.id).where(Order.request_key == plan.key))
@@ -80,7 +77,7 @@ def test_demo_activity_rerun_counts_a_voided_waiting_pickup_as_done(
     assert status == 0, output
     status, output = run("tori.demo")
     assert status == 0, output
-    status, output = run("tori.demo", "--activity")
+    status, output = run("tori.demo", "--activity", "--orders", "60")
     assert status == 0, output
     engine = database_engine()
     # The server voids open pickups once their deadline passes.
@@ -89,7 +86,7 @@ def test_demo_activity_rerun_counts_a_voided_waiting_pickup_as_done(
     )
     with Session(engine) as db, db.begin():
         waiting = list(db.scalars(pickups))
-        assert len(waiting) == 18
+        assert len(waiting) == 2
         db.execute(
             update(Order)
             .where(Order.id.in_(waiting))
@@ -100,7 +97,7 @@ def test_demo_activity_rerun_counts_a_voided_waiting_pickup_as_done(
         assert {reached(db, order_id) for order_id in waiting} == {"void"}
     before = activity_counts()
 
-    status, output = run("tori.demo", "--activity")
+    status, output = run("tori.demo", "--activity", "--orders", "60")
     assert status == 0, output
     assert "did not reach their planned state" not in output
     assert "Finished" not in output
@@ -116,7 +113,7 @@ def test_demo_activity_rerun_leaves_half_done_orders_the_server_voided(
     status, output = run("tori.demo")
     assert status == 0, output
     engine = database_engine()
-    plans, _ = plan_orders(engine, Activity(engine, app).stores)
+    plans = plan_history(engine, date.today(), orders=60).orders
     # A finished plan, one that would stay open, and a pickup.
     keys = {
         next(plan.key for plan in plans if plan.outcome == outcome)
@@ -131,14 +128,12 @@ def test_demo_activity_rerun_leaves_half_done_orders_the_server_voided(
         if plan.key not in keys:
             act(self, plan, buyer, order_id, amount)
 
-    def crash_backdate(
-        self: Activity, order_id: UUID, key: str, email: str, delta: timedelta
-    ) -> bool:
-        return key in keys or backdate(self, order_id, key, email, delta)
+    def crash_backdate(self: Activity, order_id: UUID, plan: Plan) -> bool:
+        return plan.key in keys or backdate(self, order_id, plan)
 
     monkeypatch.setattr(Activity, "act", crash_act)
     monkeypatch.setattr(Activity, "backdate", crash_backdate)
-    seed_activity(engine)
+    seed_activity(engine, orders=60)
     monkeypatch.setattr(Activity, "act", act)
     monkeypatch.setattr(Activity, "backdate", backdate)
     # Their deadlines pass before the rerun, so the server voids them.
@@ -152,7 +147,7 @@ def test_demo_activity_rerun_leaves_half_done_orders_the_server_voided(
         assert len(half_done) == 3
     expire_cash_orders(engine)
 
-    status, output = run("tori.demo", "--activity")
+    status, output = run("tori.demo", "--activity", "--orders", "60")
     assert status == 0, output
     assert "did not reach their planned state" not in output
     assert "Finished" not in output
@@ -163,7 +158,7 @@ def test_demo_activity_rerun_leaves_half_done_orders_the_server_voided(
             assert db.get(OrderAction, (order_id, backdated)) is not None
     before = activity_counts()
 
-    status, output = run("tori.demo", "--activity")
+    status, output = run("tori.demo", "--activity", "--orders", "60")
     assert status == 0, output
     assert "voided" not in output
     assert activity_counts() == before
