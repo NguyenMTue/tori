@@ -155,7 +155,7 @@ test("a credit the page had not shown is shown before deletion is asked for agai
   await expect(dialog).toContainText("Old city bike");
   await dialog.getByRole("button", { name: "Request deletion" }).click();
   await expect(section.getByRole("status")).toHaveText("Request sent.");
-  expect(sent).toEqual([{ seen_credits: [] }, { seen_credits: [credit.id] }]);
+  expect(sent).toEqual([{ seen_credits: {} }, { seen_credits: { [credit.id]: 2_000_000 } }]);
 });
 
 test("an old sign-in is sent to sign in again and comes back here", async ({ page }) => {

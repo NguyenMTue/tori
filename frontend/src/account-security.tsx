@@ -172,7 +172,7 @@ function DeletionSection({ locale }: { locale: Locale }) {
         text={`${loss ? `${loss} ` : ""}${vi ? "Bạn có thể rút yêu cầu cho đến khi quản trị viên xác nhận. Hãy tải dữ liệu trước nếu bạn cần giữ lại." : "You can withdraw it until an administrator confirms. Download your data first if you want to keep it."}`}
         onConfirm={() => void run(async () => {
           try {
-            setData(await request<{ requested_at: string }>("/me/deletion", { method: "POST", body: JSON.stringify({ seen_credits: received.map(({ id }) => id) }) }));
+            setData(await request<{ requested_at: string }>("/me/deletion", { method: "POST", body: JSON.stringify({ seen_credits: Object.fromEntries(received.map(({ id, credit_vnd }) => [id, credit_vnd])) }) }));
           } catch (failure) {
             if (failure instanceof RequestError && failure.status === 409) setTradeIns(await request<TradeIn[]>("/me/trade-ins"));
             throw failure;

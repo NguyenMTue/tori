@@ -81,8 +81,8 @@ class DeletionState(BaseModel):
 
 
 class DeletionAsk(BaseModel):
-    # The trade-in credits the page said would be lost.
-    seen_credits: list[UUID] = Field(default_factory=list, max_length=100)
+    # The trade-in credits the page said would be lost, each with its amount in VND.
+    seen_credits: dict[UUID, int] = Field(default_factory=dict, max_length=100)
 
 
 class DeletionRequest(BaseModel):
@@ -126,8 +126,9 @@ def request_deletion(
             .order_by(TradeIn.id)
             .with_for_update()
         ).all()
-        # A page from before this check sends no list: it has to be loaded again.
-        if received_credits(db, rows) - set(data.seen_credits if data else ()):
+        # A page from before this check sends nothing: it has to be loaded again.
+        seen = data.seen_credits if data else {}
+        if received_credits(db, rows).items() - seen.items():
             raise HTTPException(409, detail={"code": "trade_in_credit_unseen"})
         limit_account(db, user, "deletion")
         found = AccountDeletion(user_id=user.id)
@@ -150,11 +151,11 @@ def withdraw_deletion(request: Request, db: Database) -> Response:
     return Response(status_code=204)
 
 
-def received_credits(db: Database, rows: Iterable[TradeIn]) -> set[UUID]:
-    """The usable credits among these whose old bike the store already has."""
+def received_credits(db: Database, rows: Iterable[TradeIn]) -> dict[UUID, int | None]:
+    """The usable credits among these whose old bike the store already has, in VND."""
     now = database_time(db)
     return {
-        row.id
+        row.id: row.credit_vnd
         for row in rows
         if row.order_id is None
         and (ends := quote_ends(row)) is not None
