@@ -19,6 +19,7 @@ const failures: Record<string, [string, string]> = {
   trade_in_open_limit: ["You already have three requests waiting for a quote.", "Bạn đang có ba yêu cầu chờ báo giá."],
   photo_unavailable: ["A photo could not be attached. Choose the photos again.", "Không đính kèm được ảnh. Hãy chọn lại ảnh."],
   trade_in_changed: ["Someone else just handled this request. Check it again.", "Yêu cầu vừa được người khác xử lý. Hãy xem lại."],
+  trade_in_received: ["The store already has this old bike, so its credit cannot be declined.", "Cửa hàng đã nhận chiếc xe cũ này nên không thể từ chối khoản thu cũ."],
   trade_in_closed: ["This credit is already on an order or declined; it cannot change.", "Khoản thu cũ này đã gắn với đơn hàng hoặc đã từ chối, không thể thay đổi."],
   trade_in_credit_required: ["Enter the credit amount.", "Hãy nhập số tiền thu cũ."],
   trade_in_reason_required: ["Write the reason.", "Hãy ghi lý do."],

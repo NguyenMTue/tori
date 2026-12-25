@@ -1444,6 +1444,32 @@ def test_the_desk_does_not_ask_twice_for_an_old_bike_the_store_has(
     assert done.status_code == 200, done.text
 
 
+def test_a_credit_whose_old_bike_the_store_has_cannot_be_declined(shop: Shop) -> None:
+    buyer, admin, _, _ = shop
+    credit, _, second = bought_again(shop)
+    cancel(buyer, second)
+
+    def mine() -> dict[str, object]:
+        [row] = buyer.get("/api/me/trade-ins").json()
+        assert isinstance(row, dict)
+        return row
+
+    before = mine()
+    assert (before["order_id"], before["usable"]) == (None, True)
+    with Session(database_engine()) as db:
+        revision = db.get_one(TradeIn, credit).revision
+    declined = admin.post(
+        f"/api/admin/trade-ins/{credit}/decline",
+        headers=headers,
+        json={"revision": revision, "note": "The bike is worn"},
+    )
+    assert (declined.status_code, declined.json()["detail"]) == (
+        409,
+        {"code": "trade_in_received"},
+    )
+    assert mine() == before
+
+
 def test_an_order_that_ended_before_pickup_did_not_bring_the_old_bike(
     shop: Shop,
 ) -> None:

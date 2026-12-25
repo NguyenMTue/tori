@@ -640,6 +640,9 @@ def decide_trade_in(
             or account_deleted(db, row.user_id)
         ):
             raise conflict("trade_in_closed", revision=row.revision)
+        # Declining would cost the customer the credit for a bike the store holds.
+        if action == "decline" and old_bike_order(db, row) is not None:
+            raise conflict("trade_in_received")
         # Read first: a query between the changes would split them into two updates,
         # and the second one locks the customer, who may wait for this row.
         now = database_time(db)
