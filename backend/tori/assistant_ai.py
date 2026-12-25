@@ -73,7 +73,7 @@ from tori.checkout import issue_guest, lock_guest, lock_login_user
 from tori.db import Database, database_engine
 from tori.fit import charts, find_fit
 from tori.knowledge import Found, drawn_from, search, titles
-from tori.models import AssistantExchange, AssistantTurn, GuestSession
+from tori.models import AssistantExchange, AssistantTurn, GuestSession, KnowledgeGap
 from tori.rates import database_time, local_time
 from tori.support import availability as staff_availability
 from tori.support import require_bot_allowed, schedule
@@ -148,9 +148,10 @@ _height = re.compile(r"\b(1[3-9]\d|2[0-4]\d)\s*cm\b", re.IGNORECASE)
 # "Bạn muốn mình thêm vào giỏ không?" - "ừ".
 _cart_offer = re.compile(r"\b(?:giỏ|cart|basket)\b[^.?!]*\?\s*$", re.IGNORECASE)
 _agreed = re.compile(
-    r"\W*(?:(?:ừ+|ừm|uh+|ok+|oke+|okay|có|co|được|duoc|đc|dc|đồng ý|vâng|dạ|đúng|rồi|thêm|chốt"
+    # Atomic, as below: a word is read in one way only, or a long "ừừừừ" stops the server.
+    r"\W*(?>(?:ừ+|ừm|uh+|ok+|oke+|okay|có|co|được|duoc|đc|dc|đồng ý|vâng|dạ|đúng|rồi|thêm|chốt"
     r"|đi|luôn|giúp|giùm|mình|shop|bạn|em|anh|chị|nha|nhé|nhe|ạ|a|yes|yeah|yep|sure|please"
-    r"|pls|do it)\W*)+",
+    r"|pls|do it)(?!\w)\W*)++",
     re.IGNORECASE,
 )
 _no_request = re.compile(
@@ -198,9 +199,9 @@ _english = re.compile(
 )
 # "Alo shop ơi", "ok cảm ơn nha": whatever a search finds for it has nothing to do with it.
 _small_talk = re.compile(
-    r"\W*(?:(?:alo+|hello|hi+|hey|chào|chao|dạ|vâng|ừ|uh|ok+|oke+|okay|cảm ơn|cam on|thanks?"
-    r"|thank you|bye|tạm biệt|(?:ha|hi|he)+|shop|ad|admin|bạn|ban|em|anh|chị|mình|ơi|oi|nha|nhé"
-    r"|nhe|ạ|a|nhiều|nhieu|bot|there)\W*)+",
+    r"\W*(?>(?:alo+|hello|hi+|hey|chào|chao|dạ|vâng|ừ|uh|ok+|oke+|okay|cảm ơn|cam on|thank you"
+    r"|thanks?|bye|tạm biệt|(?:ha|hi|he)+|shop|ad|admin|bạn|ban|em|anh|chị|mình|ơi|oi|nha|nhé"
+    r"|nhe|ạ|a|nhiều|nhieu|bot|there)(?!\w)\W*)++",
     re.IGNORECASE,
 )
 # The page writes ₫, so the chat does, too.
@@ -574,7 +575,7 @@ def unanswered(turn: Turn, answer: str) -> str | None:
 
 def keep(turn: Turn, answer: str, reason: str) -> None:
     before = turn.history[-1].question if turn.history else None
-    report(turn.id, turn.message, before, answer, reason)
+    report(turn.owner, turn.id, turn.message, before, answer, reason)
 
 
 def cards_for(turn: Turn, answer: str) -> list[Card]:
@@ -933,7 +934,18 @@ def forget(request: Request, db: Database) -> None:
     """A new chat: what was said before is deleted, not only out of sight."""
     if owner := visitor(request, db):
         db.execute(delete(AssistantExchange).where(owner.rows()))
+        db.execute(delete(KnowledgeGap).where(owner.gaps()))
         db.commit()
+
+
+def own_turn(
+    turn_id: UUID, request: Request, db: Session
+) -> tuple[Owner, AssistantTurn]:
+    owner = visitor(request, db)
+    turn = db.get(AssistantTurn, turn_id)
+    if turn is None or owner is None or turn.owner_proof != owner.proof(turn_id):
+        raise HTTPException(404, "Answer not found")
+    return owner, turn
 
 
 class Rating(Input):
@@ -943,10 +955,7 @@ class Rating(Input):
 @router.post("/chat/turns/{turn_id}/rating", status_code=204)
 def rate(turn_id: UUID, data: Rating, request: Request, db: Database) -> None:
     """Only the session that got the answer may rate it."""
-    owner = visitor(request, db)
-    turn = db.get(AssistantTurn, turn_id)
-    if turn is None or owner is None or turn.owner_proof != owner.proof(turn_id):
-        raise HTTPException(404, "Answer not found")
+    owner, turn = own_turn(turn_id, request, db)
     turn.helpful = data.helpful
     rated(db, owner, turn_id, data.helpful)
     db.commit()

@@ -244,9 +244,15 @@ def seed_knowledge(db: Session) -> int:
             ),
         ).returning(KnowledgeAnswer.key)
     ).all()
-    add(
-        db, asked((folder / "questions.txt").read_text(encoding="utf-8")), question=True
-    )
+    # Staff may have taken questions out of an answer that they edited: those stay out.
+    edited = {
+        f"answer:{key}"
+        for key in db.scalars(
+            select(KnowledgeAnswer.key).where(KnowledgeAnswer.revision > 1)
+        )
+    }
+    questions = asked((folder / "questions.txt").read_text(encoding="utf-8"))
+    add(db, [one for one in questions if one[0] not in edited], question=True)
     refresh(db)
     return len(loaded)
 

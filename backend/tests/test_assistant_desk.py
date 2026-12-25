@@ -9,11 +9,13 @@ import pytest
 import test_checkout
 from fake_claude import Server
 from fastapi.testclient import TestClient
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
+from test_assistant import login
 from test_assistant_ai import ask, of, use_server
 from test_checkout import headers, origin, staff_login
 
+from tori.account_deletion import erase
 from tori.assistant_budget import forget_old_turns
 from tori.db import database_engine
 from tori.main import app
@@ -23,6 +25,7 @@ from tori.models import (
     KnowledgeGap,
     KnowledgeText,
     LoginLimit,
+    User,
 )
 
 pytestmark = test_checkout.pytestmark
@@ -122,6 +125,64 @@ def test_a_rating_brings_the_question_to_staff_and_takes_it_back(
     assert (gap["question"], gap["reason"]) == ("Có gói quà không?", "unhelpful")
     rate(True)
     assert gaps(admin) == []
+
+
+def test_a_good_rating_leaves_what_waits_for_staff(
+    checkout_data: Data, admin: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, _, _ = checkout_data
+
+    def asked(said: str) -> str:
+        use_server(monkeypatch, Server([[said]]))
+        (done,) = of(ask(client, "Có gói quà không?"), "done")
+        return f"/api/chat/turns/{done['turn_id']}/rating"
+
+    def rate(path: str, helpful: bool) -> None:
+        sent = client.post(path, headers=headers, json={"helpful": helpful})
+        assert sent.status_code == 204
+
+    def kept() -> int:
+        with Session(database_engine()) as db:
+            return db.scalar(select(func.count()).select_from(KnowledgeGap)) or 0
+
+    rate(asked("Bạn xem trang Cửa hàng nhé."), True)
+    assert kept() == 0  # A good answer leaves nothing behind.
+    unknown = asked("Tori chưa công bố việc gói quà.")
+    rate(unknown, True)
+    (gap,) = gaps(admin)
+    assert gap["reason"] == "unknown"
+    path = f"/api/admin/knowledge/gaps/{gap['id']}"
+    assert admin.post(path, headers=headers, json={}).status_code == 204
+    rate(unknown, False)
+    assert gaps(admin) == []  # Staff have dealt with it.
+
+
+@pytest.mark.parametrize("signed_in", [False, True])
+def test_a_new_chat_and_a_deleted_account_take_the_questions_along(
+    checkout_data: Data,
+    admin: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    signed_in: bool,
+) -> None:
+    client, _, _ = checkout_data
+    if signed_in:
+        login(client)
+    use_server(monkeypatch, Server([["Tori chưa công bố việc gói quà."]]))
+    ask(client, "Có gói quà không?")
+    with TestClient(app, base_url=origin) as other:
+        use_server(monkeypatch, Server([["Tori chưa công bố việc đó."]]))
+        ask(other, "Có cho mượn xe không?")
+        assert len(gaps(admin)) == 2
+        if signed_in:
+            with Session(database_engine()) as db, db.begin():
+                gap = db.scalars(
+                    select(KnowledgeGap).where(KnowledgeGap.user_id.is_not(None))
+                ).one()
+                user = db.get_one(User, gap.user_id)
+                erase(db, user, [], [])
+        else:
+            assert client.delete("/api/chat/history", headers=headers).is_success
+        assert [gap["question"] for gap in gaps(admin)] == ["Có cho mượn xe không?"]
 
 
 def test_a_question_is_forgotten_after_ninety_days_also_without_a_model(

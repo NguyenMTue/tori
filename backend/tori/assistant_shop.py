@@ -339,6 +339,9 @@ def in_budget(some: list[Goods], every: list[Goods], amount: int) -> Goods:
     With too little for a bike they may mean something else: "có gì dưới 500k".
     """
 
+    def offered(one: Goods) -> str:
+        return _priced(one) + ("" if one["available"] else " (sold out)")
+
     def up_to_it(goods: list[Goods]) -> list[Goods]:
         fits = [one for one in goods if _number(one, "from_price_vnd") <= amount]
         return fits[-8:][::-1]
@@ -348,13 +351,13 @@ def in_budget(some: list[Goods], every: list[Goods], amount: int) -> Goods:
     above = [one for one in some if _number(one, "from_price_vnd") > amount]
     told: Goods = {
         "budget": vnd(amount),
-        f"{what}_up_to_it": [_priced(one) for one in fits],
-        f"next_{what}_above_it": [_priced(one) for one in above[:3]],
+        f"{what}_up_to_it": [offered(one) for one in fits],
+        f"next_{what}_above_it": [offered(one) for one in above[:3]],
     }
     if what == "bikes" and not fits:
         others = _by_price(one for one in every if one["kind"] != "bike")
         told["other_goods_up_to_it"] = [
-            f"{_priced(one)} ({one['kind']}/{one['category']})"
+            f"{offered(one)} ({one['kind']}/{one['category']})"
             for one in up_to_it(others)
         ]
     return told

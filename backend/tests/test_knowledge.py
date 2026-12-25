@@ -202,3 +202,13 @@ def test_loading_again_keeps_what_staff_have_edited(db: Session) -> None:
     assert seed_knowledge(db) == 1
     db.expire_all()
     assert (edited.body_vi, untouched.body_vi) == ("Của nhân viên.", old)
+
+
+def test_a_question_that_staff_took_out_stays_out(db: Session) -> None:
+    source, question = asked((folder / "questions.txt").read_text(encoding="utf-8"))[0]
+    row = db.get_one(KnowledgeAnswer, source.removeprefix("answer:"))
+    row.revision += 1
+    mine = (KnowledgeText.source == source) & (KnowledgeText.text == question)
+    db.execute(delete(KnowledgeText).where(mine))
+    seed_knowledge(db)
+    assert db.scalar(select(KnowledgeText.id).where(mine)) is None

@@ -1,11 +1,12 @@
 import asyncio
 import json
+import re
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, suppress
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from threading import Barrier, BrokenBarrierError, Event
-from time import sleep
+from time import perf_counter, sleep
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -28,7 +29,13 @@ from test_checkout import (
     start_guest,
 )
 
-from tori import assistant_ai, assistant_budget, assistant_memory, auth
+from tori import (
+    assistant_ai,
+    assistant_budget,
+    assistant_grounding,
+    assistant_memory,
+    auth,
+)
 from tori.assistant_budget import Reservation
 from tori.assistant_privacy import shows_contact
 from tori.auth import session_cookie, token_hash
@@ -1038,6 +1045,8 @@ def test_only_the_session_that_got_an_answer_rates_it(
 
     with TestClient(app, base_url=origin) as other:
         as_guest = turn(client)
+        assert client.get(f"/api/chat/turns/{as_guest}").status_code == 204
+        assert other.get(f"/api/chat/turns/{as_guest}").status_code == 404
         assert rate(other, as_guest) == 404
         turn(other)
         assert rate(other, as_guest) == 404
@@ -1480,6 +1489,27 @@ def test_admin_switch_prevents_new_model_calls(
                 admin.patch(path, headers=headers, json={"enabled": True}).status_code
                 == 200
             )
+
+
+@pytest.mark.parametrize(
+    ("pattern", "again", "good"),
+    [
+        (assistant_ai._small_talk, "ha", ["hahaha", "alo shop ơi", "Thank you nha!"]),
+        (assistant_ai._agreed, "ừ", ["ừừ", "ok thêm đi shop", "có, được ạ"]),
+        (assistant_grounding._bare_yes, "có, ", ["Vâng, đúng rồi bạn."]),
+    ],
+)
+def test_a_long_row_of_small_words_does_not_stop_the_server(
+    pattern: re.Pattern[str], again: str, good: list[str]
+) -> None:
+    started = perf_counter()
+    assert not pattern.fullmatch(again * 200 + " xyz")
+    assistant_grounding._asking.sub("", "x" + "  ha" * 150 + " xyz")
+    assert perf_counter() - started < 1
+    assert all(pattern.fullmatch(one) for one in good)
+    asked = {"còn size S phải không": "còn size S", "x  đúng ko": "x"}
+    for said, left in asked.items():
+        assert assistant_grounding._asking.sub("", said) == left
 
 
 def test_timeout_counts_against_turn_limit(

@@ -78,3 +78,10 @@ def test_the_fee_goes_by_the_weight_of_the_product() -> None:
         "Giant Escape Disc 2": "pickup only",
         "Tandem": "too heavy, pickup only",
     }
+
+
+def test_a_fee_of_nothing_is_not_a_missing_fee() -> None:
+    place = Place("Cần Thơ", ((10_000, 0), (30_000, 50_000)), ())
+    variants: list[JsonValue] = [{"weight_grams": one} for one in (500, 20_000, 40_000)]
+    told = sent(place, [{"name": "Đèn", "delivery": True, "variants": variants}])
+    assert told["fee_for_one"] == {"Đèn": "0 VND - 50.000 VND"}

@@ -113,7 +113,8 @@ _bare_yes = re.compile(
 )
 # What turns a statement into a question: "còn size S không", "giá 17 triệu phải không".
 _asking = re.compile(
-    r"(?:[\s,]+(?:phải|đúng|có)?\s*(?:không|ko|hông|hong|khong|k|chưa|hả|ha|à|nhỉ|vậy|shop|ạ"
+    # Blanks belong to one place only, or a row of them takes forever.
+    r"(?:[\s,]+(?:(?:phải|đúng|có)\s*)?(?:không|ko|hông|hong|khong|k|chưa|hả|ha|à|nhỉ|vậy|shop|ạ"
     r"|bạn|ad|em|anh|chị))+$",
     re.IGNORECASE,
 )

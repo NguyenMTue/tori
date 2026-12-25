@@ -119,6 +119,15 @@ def test_a_budget_brings_what_it_can_buy(shop: tuple[Session, list[Goods]]) -> N
     assert "other_goods_up_to_it" not in some.keys() | helmets.keys()
 
 
+def test_a_budget_says_what_is_sold_out(shop: tuple[Session, list[Goods]]) -> None:
+    every = [{**one, "available": 0} for one in shop[1]]
+    told = in_budget(for_money("tầm 20 triệu", every, []), every, 20_000_000)
+    for key in ("bikes_up_to_it", "next_bikes_above_it"):
+        listed = told[key]
+        assert isinstance(listed, list) and listed
+        assert all(str(one).endswith("(sold out)") for one in listed)
+
+
 def test_a_budget_holds_for_the_goods_that_it_was_named_for(
     shop: tuple[Session, list[Goods]],
 ) -> None:

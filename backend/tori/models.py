@@ -1597,6 +1597,11 @@ class KnowledgeGap(Base):
     turn_id: Mapped[UUID] = mapped_column(
         ForeignKey("assistant_turns.id", ondelete="CASCADE"), unique=True
     )
+    # Whose it is, so that it goes with their account or with "New chat".
+    user_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"), index=True)
+    guest_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("guest_sessions.id", ondelete="SET NULL"), index=True
+    )
     # As the model got them: private details were removed before.
     question: Mapped[str] = mapped_column(Text)
     before: Mapped[str | None] = mapped_column(Text)

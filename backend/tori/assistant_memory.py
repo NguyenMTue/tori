@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from hashlib import sha256
 from uuid import UUID
 
-from sqlalchemy import ColumnElement, delete, func, or_, select, text
+from sqlalchemy import ColumnElement, Select, delete, func, or_, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -27,6 +27,22 @@ class Owner:
         if self.session_hash is not None:
             return AssistantExchange.session_hash == self.session_hash
         return AssistantExchange.guest_id == self.guest_id
+
+    def gaps(self) -> ColumnElement[bool]:
+        if self.session_hash is not None:
+            return KnowledgeGap.user_id.in_(self._user())
+        return KnowledgeGap.guest_id == self.guest_id
+
+    def person(self, db: Session) -> dict[str, UUID | None]:
+        """Whom a question for the shop belongs to."""
+        if self.session_hash is not None:
+            return {"user_id": db.scalar(self._user())}
+        return {"guest_id": self.guest_id}
+
+    def _user(self) -> Select[UUID]:
+        return select(LoginSession.user_id).where(
+            LoginSession.token_hash == self.session_hash
+        )
 
     def lock(self, db: Session) -> bool:
         """False when the visitor has signed in or out since the turn started."""
@@ -76,13 +92,21 @@ def recall(db: Session, owner: Owner) -> list[Exchange]:
 
 
 def report(
-    turn_id: UUID, question: str, before: str | None, answer: str, reason: str
+    owner: Owner,
+    turn_id: UUID,
+    question: str,
+    before: str | None,
+    answer: str,
+    reason: str,
 ) -> None:
     """Keep a question for the shop that got no good answer."""
     with Session(database_engine()) as db, db.begin():
         db.execute(text("SET LOCAL statement_timeout = '2s'"))
+        if not owner.lock(db):
+            return
         db.add(
             KnowledgeGap(
+                **owner.person(db),
                 turn_id=turn_id,
                 question=question,
                 before=before,
@@ -93,7 +117,20 @@ def report(
 
 
 def rated(db: Session, owner: Owner, turn_id: UUID, helpful: bool) -> None:
-    """A visitor who was not helped leaves the question for the shop, too."""
+    """A visitor who was not helped leaves the question for the shop, too.
+
+    They can take back only that. What the assistant has passed on itself, and what staff
+    have dealt with, stays as it is.
+    """
+    if helpful:
+        db.execute(
+            delete(KnowledgeGap).where(
+                KnowledgeGap.turn_id == turn_id,
+                KnowledgeGap.reason == "unhelpful",
+                ~KnowledgeGap.resolved,
+            )
+        )
+        return
     said = list(
         db.scalars(
             select(AssistantExchange)
@@ -105,19 +142,14 @@ def rated(db: Session, owner: Owner, turn_id: UUID, helpful: bool) -> None:
         if exchange.turn_id != turn_id:
             continue
         gap = insert(KnowledgeGap).values(
+            **owner.person(db),
             turn_id=turn_id,
             question=exchange.question,
             before=said[index + 1].question if said[index + 1 :] else None,
             answer=exchange.answer,
             reason="unhelpful",
-            resolved=helpful,
         )
-        db.execute(
-            gap.on_conflict_do_update(
-                index_elements=[KnowledgeGap.turn_id],
-                set_={"reason": "unhelpful", "resolved": helpful},
-            )
-        )
+        db.execute(gap.on_conflict_do_nothing())
 
 
 def remember(

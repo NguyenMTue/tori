@@ -126,10 +126,11 @@ def sent(
             if isinstance(item, dict)
         ]
         grams = [weight for weight in weights if isinstance(weight, int)]
-        costs = sorted({place.fee(weight) or 0 for weight in grams})
+        # A fee of 0 is free delivery; None is too heavy for this place.
+        costs = sorted({fee for one in grams if (fee := place.fee(one)) is not None})
         if not one["delivery"] or not grams:
             fees[str(one["name"])] = "pickup only"
-        elif not costs[0]:
+        elif not costs:
             fees[str(one["name"])] = "too heavy, pickup only"
         else:
             fees[str(one["name"])] = " - ".join(map(vnd, costs))
