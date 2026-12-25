@@ -290,6 +290,10 @@ test("the privacy page is reached from every page and fits", async ({ page }, in
     await page.getByRole("contentinfo").getByRole("link", { name: locale === "vi" ? "Quyền riêng tư" : "Privacy" }).click();
     await expect(page.getByRole("heading", { level: 1, name: locale === "vi" ? "Quyền riêng tư" : "Privacy" })).toBeVisible();
     await expect(page.getByRole("heading", { level: 2 })).toHaveCount(4);
+    // A review can carry a name its author chose: say what happens to it.
+    await expect(page.getByRole("listitem").filter({ hasText: locale === "vi" ? "Tên hiển thị của đánh giá bị xóa cùng tài khoản" : "The display name of a review is removed with the account" }))
+      .toContainText(locale === "vi" ? "xóa đánh giá trước" : "delete the review first");
+    await expect(page.getByText(locale === "vi" ? "vốn không kèm tên" : "never showed a name")).toHaveCount(0);
     for (const theme of ["light", "dark"]) {
       const dark = page.getByRole("switch", { name: locale === "vi" ? "Giao diện tối" : "Dark theme" });
       if (await dark.isChecked() !== (theme === "dark")) await dark.click();
