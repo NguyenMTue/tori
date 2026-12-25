@@ -33,6 +33,9 @@ const text = {
   },
 };
 
+// The last question this page prepared itself. Kept for the next list, as the unsent question is.
+let written = "";
+
 /** A list of products with its filters in the address, so a reload, a link and the back button keep them. */
 export function ProductList<Card extends ProductCard>({ title, groupBy, groups, load, stockLabel, count, stock, show, path, tag, actions, transitionName, locale, currency, children }: Display & {
   title: string;
@@ -128,14 +131,13 @@ export function ProductList<Card extends ProductCard>({ title, groupBy, groups, 
     ...(place ? [["store", `${copy.at} ${storeName(place, locale)}`] as [string, string]] : []),
   ];
   const { draft, setDraft, setOpen } = useChat();
-  const written = useRef("");
   const { pathname } = useLocation();
   function askAssistant() {
     const wish = `${pathTitle(pathname, locale)}: ${active.map(([, label]) => label).join(", ")}.`;
     // What the visitor typed and has not sent stays.
-    if (!draft.trim() || draft === written.current) {
-      written.current = `${wish} ${locale === "vi" ? "Tori có sản phẩm nào gần với yêu cầu này không?" : "Which of your products come closest to this?"}`;
-      setDraft(written.current);
+    if (!draft.trim() || draft === written) {
+      written = `${wish} ${locale === "vi" ? "Tori có sản phẩm nào gần với yêu cầu này không?" : "Which of your products come closest to this?"}`;
+      setDraft(written);
     }
     setOpen(true);
   }
