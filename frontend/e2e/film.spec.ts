@@ -146,6 +146,32 @@ test("a bike turns from photo to 3D by itself and back by a button", async ({ pa
   await expect(page.locator(".model")).toHaveCount(0);
 });
 
+test("a bike does not start its 3D while the next page loads, and does after the way back", async ({ page }) => {
+  test.slow();
+  let send = () => {};
+  const sent = new Promise<void>((resolve) => { send = resolve; });
+  let asked = () => {};
+  const leaving = new Promise<void>((resolve) => { asked = resolve; });
+  await page.route(/\/assets\/fit-[^/]*\.js$/, async (route) => { asked(); await sent; await route.continue(); });
+  // The model arrives after the click, while the code of the next page is still on its way.
+  await page.route("**/*.glb", async (route) => { await leaving; await route.continue(); });
+  const wanted = page.waitForRequest(/\.glb/);
+  const model = page.waitForResponse(/\.glb/);
+  await page.goto("/bikes/giant-defy-advanced-2?sku=TORI-GIANT-DEFY-ADVANCED-2-2");
+  await wanted;
+  await page.getByRole("link", { name: "Tìm cỡ", exact: true }).click();
+  await (await model).finished();
+  await expect(page.locator(".model-canvas")).toBeAttached();
+  const drawing = page.locator(".model-canvas canvas").waitFor({ state: "attached", timeout: 3000 });
+  await expect(drawing).rejects.toThrow("Timeout");
+  await page.goBack();
+  await expect(page).toHaveURL(/\/bikes\/giant-defy-advanced-2/);
+  await expect(page.locator(".model.loaded")).toBeVisible({ timeout: 30_000 });
+  send();
+  await page.getByRole("link", { name: "Tìm cỡ", exact: true }).click();
+  await expect(page.getByLabel("Mẫu tham khảo")).toHaveValue("road");
+});
+
 test("a bike does not start its 3D while the cart is changing", async ({ page }) => {
   test.slow();
   let answer = () => {};

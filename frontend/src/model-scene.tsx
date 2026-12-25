@@ -4,6 +4,7 @@ import { BoxGeometry, DirectionalLight, DoubleSide, Group, Mesh, MeshBasicMateri
 import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+import { useLocation } from "react-router";
 import { useCart } from "./cart";
 import { frame, nearestTurn, parseOrbit, settle, type Framing, type Orbit } from "./model-camera";
 
@@ -105,10 +106,10 @@ export function ModelScene({ src, label, nameSide, orbit, fov = 30, decay, shado
   now.current ??= parseOrbit(orbit);
   const [model, setModel] = useState<Object3D>();
   const { busy } = useCart();
-  const [quiet, setQuiet] = useState(false);
+  const location = useLocation();
   const [started, setStarted] = useState(false);
-  const [drawn, setDrawn] = useState(false);
-  if (model && quiet && !started) setStarted(true);
+  const [created, setCreated] = useState(false);
+  const [drawing, setDrawing] = useState(false);
   const framing = useMemo(() => model && frame(model, fov), [model, fov]);
   const [ground] = useState(() => new Object3D());
   const drag = useRef<[x: number, y: number] | null>(null);
@@ -133,13 +134,18 @@ export function ModelScene({ src, label, nameSide, orbit, fov = 30, decay, shado
     return () => { current = false; };
   }, [src]);
 
-  // Without a graphics card the first drawing blocks the page for seconds, so a running cart change gets its answer on the screen first.
+  // Without a graphics card the canvas and then its first drawing each block the page for seconds. Before each of them a running
+  // cart change gets its answer on the screen, and a clicked link its page: the address changes at the click, and this page stays
+  // until the code of the next one is here.
   useEffect(() => {
-    if (busy) return setQuiet(false);
+    if (!model || drawing || busy || started && !created) return;
+    const go = () => { if (window.location.pathname === location.pathname) (created ? setDrawing : setStarted)(true); };
     let painted: number | undefined;
-    const next = requestAnimationFrame(() => { painted = window.setTimeout(() => setQuiet(true)); });
-    return () => { cancelAnimationFrame(next); clearTimeout(painted); };
-  }, [busy]);
+    const next = requestAnimationFrame(() => { painted = window.setTimeout(go); });
+    // The way back before the next page is here: the router does not draw this page again.
+    window.addEventListener("popstate", go);
+    return () => { cancelAnimationFrame(next); clearTimeout(painted); window.removeEventListener("popstate", go); };
+  }, [model, busy, started, created, drawing, location]);
 
   function push(theta: number, phi: number) {
     goal.current.theta += theta;
@@ -176,12 +182,12 @@ export function ModelScene({ src, label, nameSide, orbit, fov = 30, decay, shado
     // At the default size of 256 a computer without a graphics card stands still for seconds; the products look the same.
     scene.environment = light.fromScene(new RoomEnvironment(), .04, .1, 100, { size: 128 }).texture;
     light.dispose();
+    setCreated(true);
     // Leaving the page also loses the context, after the element is gone.
     gl.domElement.addEventListener("webglcontextlost", () => { if (host.current) onError(); });
     scene.onAfterRender = () => {
       scene.onAfterRender = () => {};
       if (!host.current) return;
-      setDrawn(true);
       host.current.dataset.triangles = String(gl.info.render.triangles);
       onLoad();
     };
@@ -201,7 +207,7 @@ export function ModelScene({ src, label, nameSide, orbit, fov = 30, decay, shado
   return <div ref={host} className={className} data-orbit={orbit} aria-hidden={!label || undefined}>
     <div className="model-canvas" {...label && { role: "application", "aria-label": label, tabIndex: 0, onKeyDown, onPointerDown, onPointerMove, onPointerUp: drop, onPointerCancel: drop }}>
       {space && started && <Guard onError={onError}>
-        <Canvas frameloop={quiet || drawn ? "demand" : "never"} dpr={[1, 2]} shadows={shadow && "variance"} resize={{ scroll: false }} gl={{ toneMapping: NeutralToneMapping }} onCreated={onCreated}>
+        <Canvas frameloop={drawing ? "demand" : "never"} dpr={[1, 2]} shadows={shadow && "variance"} resize={{ scroll: false }} gl={{ toneMapping: NeutralToneMapping }} onCreated={onCreated}>
           {ar ? <ar.Ar foot={framing.foot} leave={ar.leave}>{space}</ar.Ar> : space}
           <Rig goal={goal} now={now} framing={framing} fov={fov} decay={decay} hotspots={hotspots} onRest={rest} />
         </Canvas>
