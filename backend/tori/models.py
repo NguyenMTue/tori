@@ -25,6 +25,10 @@ from sqlalchemy.orm import Mapped, mapped_column, synonym
 
 from tori.db import Base
 
+# Account deletion writes this in place of personal text, and as the `request_digest`
+# of the orders it has cleared.
+removed = "[deleted]"
+
 
 class AdminAuditEvent(Base):
     __tablename__ = "admin_audit_events"

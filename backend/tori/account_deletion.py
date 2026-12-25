@@ -56,6 +56,7 @@ from tori.models import (
     TradeIn,
     User,
     WarrantyRequest,
+    removed,
 )
 from tori.models import Session as LoginSession
 from tori.order_access import customer
@@ -66,7 +67,6 @@ from tori.rewards import lots
 router = APIRouter()
 # What the desk can confirm comes first, then the rest, oldest first.
 page_size = 50
-removed = "[deleted]"
 
 
 class DeletionState(BaseModel):
