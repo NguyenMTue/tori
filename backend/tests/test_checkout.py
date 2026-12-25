@@ -1161,10 +1161,10 @@ def test_two_buyers_race_real_inventory(
 def set_stock(sku: str, on_hand: dict[int, int]) -> None:
     with Session(database_engine()) as db, db.begin():
         variant_id = db.scalar(select(Variant.id).where(Variant.sku == sku))
-        for store, count in on_hand.items():
+        for store, pieces in on_hand.items():
             stock = db.get(Inventory, (store, variant_id, "unverified"))
             assert stock is not None
-            stock.on_hand = count
+            stock.on_hand = pieces
 
 
 @pytest.mark.parametrize("way", ["pickup", "transfer", "delivery"])
