@@ -1,8 +1,9 @@
 """The sample reviews that `python -m tori.demo --activity` adds.
 
 Each belongs to a demo customer who received the item, and carries the sample mark, so
-the shop labels it and leaves it out of every rating. The words stay mild and speak of
-fit, comfort, weight, pickup and service only: these are real brands.
+the shop labels it and leaves it out of every rating. These are real brands, so the words
+say nothing about a product, good or bad: only about choosing a size, ordering, pickup,
+delivery and service at the shop.
 """
 
 from dataclasses import dataclass
@@ -30,52 +31,63 @@ from tori.reviews import received_lines
 
 gear_reviews = 55
 gear_products = 14
-worn = ("helmet", "gloves", "shoes", "jersey", "bib-shorts", "socks")
-bike_words = (
-    "Cỡ khung cửa hàng tư vấn vừa với mình, ngồi thấy thoải mái.",
-    "Tư thế ngồi hơi chồm so với mình, chỉnh lại yên thì ổn.",
-    "Yên hơi cứng lúc đầu, đi vài buổi thì quen.",
-    "Xe dắt lên cầu thang hơi nặng với mình, còn lại thấy ổn.",
-    "Mình đi làm hằng ngày, ngồi dễ chịu.",
-    "Tay lái vừa tầm, mình không phải với.",
-    "Màu ngoài đời gần giống ảnh. Mình thấy vừa ý.",
-    "Mình đi dạo cuối tuần, thấy khá thoải mái.",
-    "Lúc đầu phân vân giữa hai cỡ, ngồi thử rồi mới chọn được.",
+# Goods the shop helps to choose a size of. Never a helmet or a child's bike: whether
+# those fit is a matter of safety. Folding bikes come in handlebar heights instead.
+sized_goods = ("gloves", "shoes", "jersey", "bib-shorts")
+sized_bikes = ("road", "gravel", "mtb", "city", "e-bike")
+size_words = (
+    "Phân vân giữa hai cỡ, nhân viên đo giúp rồi tư vấn nên mình chọn được.",
+    "Mình hỏi cách chọn cỡ trước khi đặt, nhân viên giải thích dễ hiểu.",
+    "Chưa biết chọn cỡ nào, nhân viên hỏi vài câu rồi gợi ý cho mình.",
+    "Trang ghi rõ các cỡ, chỗ nào chưa rõ thì mình hỏi cửa hàng.",
 )
-kids_words = (
-    "Mua cho bé nhà mình, cỡ vừa với bé.",
-    "Bé thấy thoải mái, chỉ cần chỉnh lại một chút là vừa.",
-    "Hơi rộng với bé lúc này, chắc vài tháng nữa là vừa.",
-    "Bé tự cầm được, không kêu nặng.",
+order_words = (
+    "Đặt trên trang nhanh, các bước rõ ràng.",
+    "Mình hỏi trước khi đặt, cửa hàng trả lời rõ ràng.",
+    "Nhân viên trả lời lịch sự khi mình gọi hỏi về đơn.",
+    "Lần đầu đặt ở đây, được hướng dẫn từng bước.",
+    "Đặt xong là xem được đơn ngay trên trang.",
+    "Mình cần thời gian để chọn, nhân viên không hối.",
+    "Phí và tổng tiền ghi rõ trước khi đặt.",
+    "Mình hỏi khá nhiều trước khi đặt, nhân viên vẫn kiên nhẫn trả lời.",
+    "Trang cho biết cửa hàng nào còn hàng nên mình dễ đặt.",
 )
-worn_words = (
-    "Đúng cỡ mình hay chọn, dùng thấy thoải mái.",
-    "Hơi ôm với mình, ai thích rộng nên thử trước.",
-    "Vừa người, dùng cả buổi vẫn dễ chịu.",
-    "Cỡ hơi rộng với mình một chút nhưng vẫn dùng được.",
-    "Thấy nhẹ, không bị vướng.",
-)
-item_words = (
-    "Kích thước vừa với nhu cầu của mình.",
-    "Cầm hơi nặng tay một chút, còn lại thấy ổn.",
-    "Dùng vài hôm thấy ổn, đúng thứ mình cần.",
-    "Màu và kích thước giống mô tả trên trang.",
-    "Mình cần thêm chút thời gian để quen, nhìn chung là ổn.",
-    "Trọng lượng vừa phải với mình.",
-)
-pickup_words = (
-    "Nhận tại cửa hàng nhanh, nhân viên nói chuyện nhẹ nhàng.",
-    "Hẹn giờ nào đến nhận đúng giờ đó.",
-    "Lúc đến nhận phải chờ một lát vì hơi đông.",
-    "Nhân viên giải thích kỹ trước khi mình nhận.",
-    "Nhận hàng ở quầy đơn giản.",
-)
-delivery_words = (
-    "Hàng gói gọn gàng, người giao gọi trước khi tới.",
-    "Giao tới nhà, nhận và trả tiền mặt đơn giản.",
-    "Cửa hàng trả lời câu hỏi của mình lịch sự.",
-    "Đặt trên trang dễ, nhận hàng không gặp vấn đề gì.",
-)
+# By stars: what cost a star is always the shop's service, never the product.
+pickup_words = {
+    5: (
+        "Đến đúng giờ hẹn là nhận được ngay.",
+        "Nhân viên kiểm tra đơn cùng mình rồi mới giao.",
+        "Nhận ở quầy nhanh, nhân viên thân thiện.",
+        "Thủ tục lúc đến nhận đơn giản.",
+    ),
+    4: (
+        "Lúc đến nhận phải chờ một lát vì cửa hàng đông.",
+        "Quầy nhận hàng hơi khó tìm, hỏi nhân viên thì được chỉ ngay.",
+        "Đúng giờ hẹn nhưng vẫn phải đợi một lát mới tới lượt.",
+    ),
+    3: (
+        "Có giờ hẹn mà vẫn phải chờ khá lâu mới tới lượt.",
+        "Cửa hàng đông, đợi lâu mới có người hỗ trợ.",
+        "Mình phải nhắc hai lần ở quầy mới được nhận hàng.",
+    ),
+}
+delivery_words = {
+    5: (
+        "Người giao gọi trước khi tới, trả tiền mặt đơn giản.",
+        "Hàng gói gọn gàng, người giao lịch sự.",
+        "Người giao chờ mình kiểm tra đơn rồi mới đi.",
+    ),
+    4: (
+        "Người giao gọi hơi sát giờ nên mình phải vội về nhà.",
+        "Người giao tìm địa chỉ mất một lát, có gọi hỏi đường.",
+        "Người giao tới hơi muộn trong ngày.",
+    ),
+    3: (
+        "Đợi giao khá lâu, gọi hỏi thì cửa hàng có trả lời.",
+        "Hàng tới trễ so với mình nghĩ, cửa hàng có gọi báo.",
+        "Mình phải gọi hai lần mới biết khi nào hàng tới.",
+    ),
+}
 
 
 @dataclass
@@ -105,6 +117,15 @@ def plan_reviews(
                 )
             )
         }
+        size = Variant.options["size"].astext
+        choice = set(
+            db.scalars(
+                select(Product.slug)
+                .join(Variant, Variant.product_id == Product.id)
+                .group_by(Product.id)
+                .having(func.count(size.distinct()) > 1)
+            )
+        )
     received = [
         plan
         for plan in history.orders
@@ -128,26 +149,28 @@ def plan_reviews(
     used: set[tuple[str, str]] = set()
     for plan, sku in chosen:
         slug, kind, category = goods[sku]
+        sizes = sized_bikes if kind == "bike" else sized_goods
         words = (
-            kids_words
-            if category == "kids"
-            else bike_words
-            if kind == "bike"
-            else worn_words
-            if kind == "helmet" or category in worn
-            else item_words
+            (*size_words, *order_words)
+            if kind != "helmet" and category in sizes and slug in choice
+            else order_words
         )
+        rating = rng.choices((3, 4, 5), (2, 5, 3))[0]
         service = delivery_words if plan.method == "cash_delivery" else pickup_words
         fresh = [text for text in words if (slug, text) not in used] or list(words)
-        opinion = rng.choice(fresh)
-        used.add((slug, opinion))
-        body = f"{opinion} {rng.choice(service)}" if rng.random() < 0.7 else opinion
+        opening = rng.choice(fresh)
+        used.add((slug, opening))
+        handover = rng.choice(service[rating])
+        # Five stars need no reason; fewer always say what went wrong.
+        body = (
+            opening if rating == 5 and rng.random() < 0.3 else f"{opening} {handover}"
+        )
         planned.append(
             SampleReview(
                 plan,
                 sku,
                 slug,
-                rng.choices((3, 4, 5), (2, 5, 3))[0],
+                rating,
                 body,
                 rng.randint(3, 30),
                 rng.uniform(0.2, 0.9),

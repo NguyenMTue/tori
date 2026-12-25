@@ -1,3 +1,4 @@
+import re
 import shutil
 from collections import Counter, defaultdict
 from datetime import date, datetime, time, timedelta
@@ -6,7 +7,7 @@ from uuid import uuid4
 import demo_helpers
 import pytest
 from demo_helpers import activity_counts, run
-from sqlalchemy import func, select, update
+from sqlalchemy import Engine, func, select, update
 from sqlalchemy.orm import Session
 
 from tori.account_mail import MailMessage, deliver_mail, is_demo_activity
@@ -17,7 +18,7 @@ from tori.demo_activity import (
     seed_activity,
 )
 from tori.demo_history import plan_history, weeks
-from tori.demo_reviews import plan_reviews
+from tori.demo_reviews import SampleReview, plan_reviews
 from tori.main import app
 from tori.models import (
     Assessment,
@@ -106,6 +107,57 @@ def check_daily_stock(db: Session) -> None:
             assert stock_then >= 0, (key, at)
             stock_then -= days[at]
         assert stock_then >= 0, key
+
+
+def check_sample_words(engine: Engine, reviews: list[SampleReview]) -> None:
+    """The samples speak of choosing a size, ordering, pickup, delivery and service."""
+    with Session(engine) as db:
+        goods = {
+            slug: (kind, category, sizes)
+            for slug, kind, category, sizes in db.execute(
+                select(
+                    Product.slug,
+                    Product.kind,
+                    Product.category,
+                    func.count(Variant.options["size"].astext.distinct()),
+                )
+                .join(Variant, Variant.product_id == Product.id)
+                .group_by(Product.id)
+            )
+        }
+
+    def says(words: str, text: str) -> list[str]:
+        return re.findall(rf"\b(?:{words})\b", text)
+
+    assert {"helmet", "bike"} < {goods[review.slug][0] for review in reviews}
+    assert "kids" in {goods[review.slug][1] for review in reviews}
+    sized = 0
+    for review in reviews:
+        text = review.body.lower()
+        kind, category, sizes = goods[review.slug]
+        # How it fits, weighs, rides, looks or works is a claim about a real product.
+        assert not says(
+            "vừa|rộng|chật|ôm|lỏng|khít|tháng nữa|bé|nặng|nhẹ|cân|trọng lượng"
+            "|yên|ngồi|tư thế|chồm|tay lái|với tay|thoải mái|dễ chịu|êm|cứng|mềm"
+            "|đi làm|hằng ngày|hàng ngày|đi dạo|cuối tuần|đạp|chạy|dắt|cầm|dùng"
+            "|quen|màu|kích thước|đẹp|xấu|chắc|tốt|kém|sản phẩm|chất lượng",
+            text,
+        ), text
+        if says("cỡ", text):
+            sized += 1
+            assert sizes > 1 and kind != "helmet", (review.slug, text)
+            assert category not in ("kids", "folding"), (review.slug, text)
+        # A pickup is not told as a delivery, nor the other way round.
+        delivery = review.plan.method == "cash_delivery"
+        assert not says("quầy|đến nhận|giờ hẹn" if delivery else "người giao", text)
+        # Fewer stars come with what went wrong at the shop, five stars with nothing.
+        small, big = says("hơi|một lát", text), says("lâu|trễ|hai lần", text)
+        assert (bool(small), bool(big)) == {
+            5: (False, False),
+            4: (True, False),
+            3: (False, True),
+        }[review.rating], (review.rating, text)
+    assert sized
 
 
 def test_demo_activity_is_opt_in_quiet_and_added_once(
@@ -352,6 +404,7 @@ def test_demo_history_is_the_same_plan_for_the_same_seed_and_end_day(
     for review in reviews:
         text = review.body.lower()
         assert not [word for word in (*claims, *brands) if word in text], text
+    check_sample_words(engine, reviews)
     # Weekends are two days in seven, but draw more than that share.
     assert sum(at.weekday() >= 5 for at in placed) > len(placed) * 0.33
     assert sum(len(plan.basket) > 1 for plan in history.orders) > 200
