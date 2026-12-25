@@ -23,7 +23,7 @@ export function Entry({ review, vi }: { review: Review; vi: boolean }) {
   return <article>
     <strong><Star size={17} fill="currentColor" aria-hidden /> {review.rating}/5</strong>
     {review.sample ? <Badge variant="warning">{vi ? "Đánh giá mẫu" : "Sample review"}</Badge>
-      : <span><BadgeCheck size={17} aria-hidden /> {vi ? "Đã mua hàng" : "Verified buyer"}</span>}
+      : <span className="review-verified"><BadgeCheck size={17} aria-hidden /> {vi ? "Đã mua hàng" : "Verified buyer"}</span>}
     <p dir="auto">{review.body}</p>
     <small><bdi>{review.display_name ?? (vi ? "Người mua" : "Buyer")}</bdi> · <time dateTime={review.created_at}>
       {new Intl.DateTimeFormat(vi ? "vi-VN" : "en-US", { dateStyle: "medium", timeZone: "Asia/Ho_Chi_Minh" }).format(new Date(review.created_at))}</time></small>

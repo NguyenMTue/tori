@@ -1,3 +1,4 @@
+import { AxeBuilder } from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import { painted } from "./painted";
 
@@ -84,6 +85,8 @@ for (const locale of ["vi", "en"]) {
       await expect(section.locator(".review-score")).toContainText("5 / 5");
       await expect(rating).toHaveCount(0);
       await check("read");
+      // The sample label must be readable, not only there.
+      expect((await new AxeBuilder({ page }).include(".reviews").analyze()).violations).toEqual([]);
       for (const hide of [true, false]) {
         await page.goto("/admin/products/giant-escape-disc-2");
         const reason = section.getByRole("textbox", { name: vi ? "Lý do thay đổi" : "Reason for change" });
