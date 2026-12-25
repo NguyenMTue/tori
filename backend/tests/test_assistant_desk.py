@@ -155,6 +155,8 @@ def test_a_good_rating_leaves_what_waits_for_staff(
     assert admin.post(path, headers=headers, json={}).status_code == 204
     rate(unknown, False)
     assert gaps(admin) == []  # Staff have dealt with it.
+    beyond = f"/api/admin/knowledge/gaps/{2**63}"  # No BIGINT holds it.
+    assert admin.post(beyond, headers=headers, json={}).status_code == 422
 
 
 @pytest.mark.parametrize("signed_in", [False, True])

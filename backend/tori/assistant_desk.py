@@ -136,7 +136,12 @@ def gaps(db: Database) -> list[Gap]:
 
 
 @router.post("/gaps/{gap_id}", status_code=204, dependencies=write)
-def resolve(gap_id: int, data: Lesson, db: Database, user: Admin) -> None:
+def resolve(
+    gap_id: Annotated[int, Path(gt=0, le=2**63 - 1)],
+    data: Lesson,
+    db: Database,
+    user: Admin,
+) -> None:
     """Lead a question to an answer that is there, or drop it from the list."""
     gap = open_gap(db, gap_id)
     if data.answer is not None:
