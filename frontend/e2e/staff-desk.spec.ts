@@ -367,3 +367,20 @@ test("the buttons of a full support queue show all of their text", async ({ page
   await expect(buttons).toHaveCount(6);
   expect(await buttons.evaluateAll((all) => all.filter((button) => button.scrollHeight > button.clientHeight).length)).toBe(0);
 });
+
+test("the order list keeps its words whole on a tablet", async ({ page }) => {
+  await page.route("**/api/me", (route) => route.fulfill({ json: { email: "admin@example.test", role: "admin" } }));
+  await page.route("**/api/admin/desk-stores", (route) => route.fulfill({ json: [] }));
+  await page.route("**/api/admin/payment-reviews*", (route) => route.fulfill({ json: { count: 0 } }));
+  await page.route((url) => url.pathname === "/api/admin/orders", (route) => route.fulfill({ json: [{
+    id: orderId, state: "kept", cancelled: true, payment_reviews: [], customer_name: "Nguyễn Thị Thanh Bình", currency: "VND", placed_at: "2026-12-24T17:30:00Z", total_minor: 20_650_000,
+    name_vi: "Giant Escape 3 màu xanh", name_en: "Giant Escape 3 blue", item_count: 3, payment_status: "refund_due", fulfilment: "delivery",
+  }] }));
+  await page.goto("/admin/orders");
+  const name = page.locator(".staff-list li strong").first();
+  for (const width of [700, 768, 850, 950, 1024, 1100, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    // At most two lines: a name column of a few letters needs many more.
+    expect(await name.evaluate((node) => node.getClientRects().length), `lines at ${width}`).toBeLessThanOrEqual(2);
+  }
+});
