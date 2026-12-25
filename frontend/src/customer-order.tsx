@@ -32,7 +32,7 @@ interface Order {
   reward_minor?: number;
   trade_in_minor?: number;
   deadline?: string;
-  cash?: { method: string; state: string; amount_minor: number } | null;
+  cash?: { method: string; state: string; amount_minor: number; deposit_minor?: number } | null;
   trade_in_refusal?: { problem: string; reason: string; credit_kept: boolean } | null;
   appointment: { state: string; starts_at: string | null; ready?: boolean } | null;
   pickup_store_id: number | null;
@@ -190,7 +190,10 @@ function OrderView({ locale, orderId, result }: { locale: Locale; orderId: strin
       {pickupStore && <p>{text.pickup}: <strong>{storeName(pickupStore, locale)}</strong></p>}
       {order.state === "pending" && <p>{text.pendingPayment}</p>}
       {order.state === "checking" && <p>{text.payment}</p>}
-      {order.cash?.state === "cash_due" && <p className="notice" data-tone="info">{locale === "vi"
+      {order.cash?.state === "cash_due" && <p className="notice" data-tone="info">{order.cash.deposit_minor ? locale === "vi"
+        ? `Đã đặt cọc ${money(order.cash.deposit_minor)}. Hãy trả ${money(order.cash.amount_minor)} còn lại tại cửa hàng. Nếu bạn hủy trước khi nhận hàng hoặc không đến kịp, bạn được hoàn lại toàn bộ tiền đặt cọc.`
+        : `Deposit of ${money(order.cash.deposit_minor)} paid. Pay the remaining ${money(order.cash.amount_minor)} at the store. If you cancel before pickup or do not come in time, you get the whole deposit back.`
+        : locale === "vi"
         ? `Chưa thanh toán. Hãy trả ${money(order.cash.amount_minor)} tiền mặt khi nhận hàng.`
         : `Not paid yet. Pay ${money(order.cash.amount_minor)} in cash when you receive the order.`} {order.cash.method === "cash_delivery"
         ? locale === "vi" ? "Người giao nhận tiền mặt trước khi đưa hàng. Ngày dự kiến giao có trong chi tiết đơn hàng." : "The courier takes the cash before handing over the parcel. The expected day is in the order details."

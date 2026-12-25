@@ -22,7 +22,7 @@ import { day } from "./warranty";
 import places from "./provinces.json";
 
 interface Store { id: number; code: string; name_vi: string; name_en: string }
-interface Slot { id: number; starts_at: string; available: number }
+interface Slot { id: number; starts_at: string; ends_at: string; available: number }
 interface Offer {
   checkout_id: string;
   cart_revision: number;
@@ -32,7 +32,9 @@ interface Offer {
   reward_minor?: number;
   reward_earn_points?: number;
   trade_in_minor?: number;
+  deposit_minor?: number;
   total_minor: number;
+  server_time: string;
   payment_method?: CashMethod | null;
   reward_points?: number;
   trade_in_id?: string | null;
@@ -448,7 +450,9 @@ function CheckoutForm({ locale, cardReady, checkoutId }: { locale: Locale; cardR
         if (!offer.transfer_days) {
           const allSlots = await shopRequest<Slot[]>(`/pickup-slots?store_id=${Number(store)}`);
           if (left()) return;
-          setSlots(offer.pickup_earliest_at ? allSlots.filter((item) => item.available > 0 && Date.parse(item.starts_at) >= Date.parse(offer.pickup_earliest_at!)) : []);
+          setSlots(offer.pickup_earliest_at ? allSlots.filter((item) => item.available > 0 && Date.parse(item.starts_at) >= Date.parse(offer.pickup_earliest_at!)
+            // The store holds goods with a deposit for seven days.
+            && (!offer.deposit_minor || Date.parse(item.ends_at) <= Date.parse(offer.server_time) + 7 * 86_400_000)) : []);
           setPreview(offer);
           return;
         }
@@ -529,7 +533,10 @@ function CheckoutForm({ locale, cardReady, checkoutId }: { locale: Locale; cardR
     <StepList steps={text.steps} current={step} done={locale === "vi" ? "đã xong" : "done"} />
     <h2 tabIndex={-1} ref={heading}>{text.steps[step]}</h2>
     {problems.length ? <p role="alert">{problems.join(" ")} {text.fixCart}</p>
-      : error?.step === step && <p role="alert">{failedName && `${failedName}: `}{error.code === "cash" ? cashReason(error.cash ?? "", locale) : text[error.code]}{error.limit && `: ${error.limit.currency ? formatPrice(error.limit.value, locale, error.limit.currency) : error.limit.value}.`}</p>}
+      : error?.step === step && <p role="alert">{failedName && `${failedName}: `}{error.code === "cash" ? cashReason(error.cash ?? "", locale) : text[error.code]}{error.limit && `: ${error.limit.currency ? formatPrice(error.limit.value, locale, error.limit.currency) : error.limit.value}.`}
+        {error.code === "aboveMaximum" && error.limit?.currency === "VND" && (locale === "vi"
+          ? " Để đặt cọc 10% và trả phần còn lại tại cửa hàng, hãy chọn nhận tại cửa hàng đang có đủ hàng và bỏ dịch vụ sửa xe khỏi giỏ."
+          : " To pay a 10% deposit and the rest at the store, choose pickup at a store that has all the items and remove workshop services from the cart.")}</p>}
     {step < 2 && pickupOnly.length > 0 && <PickupOnly locale={locale} names={pickupOnly} />}
     {!cart ? <p role="status">{notice ? text.cartError : text.loading}</p> : !cart.lines.length && !cart.services.length ? <p>{text.empty}</p> : <>
       {step === 0 && <form className="checkout-fields" noValidate onSubmit={reviewContact}>
@@ -607,7 +614,10 @@ function CheckoutForm({ locale, cardReady, checkoutId }: { locale: Locale; cardR
           return <li key={`${line.sku}:${line.store_id}`}>{(locale === "vi" ? item?.name_vi : item?.name_en) ?? line.sku} · {line.quantity} × {money(line.unit_minor)}</li>;
         })}{quote.services.map((service) => <li key={service.id}>{service.name} · {timestamp(service.starts_at, locale)} · {text.minutes((Date.parse(service.ends_at) - Date.parse(service.starts_at)) / 60_000)} · {money(service.net_minor)}<small> · {text.noShow}: {money(service.no_show_fee_minor)} · {text.remainder}: {money(service.no_show_refund_minor)}</small></li>)}</ul>
         {quote.services.length > 0 && <><p>{text.workshopTerms}</p><p>{text.refundTerms}</p><p>{text.complaints}</p><p>{text.goodsOnly}</p></>}
-        <dl className="checkout-totals"><dt>{text.fee}</dt><dd>{money(quote.fee_minor)}</dd><dt>{text.discount}</dt><dd>{money(quote.discount_minor)}</dd>{!!quote.reward_minor && <><dt>{text.rewardDiscount}</dt><dd>{money(quote.reward_minor)}</dd></>}{!!quote.trade_in_minor && <><dt>{text.tradeInDiscount}</dt><dd>{money(quote.trade_in_minor)}</dd></>}<dt><strong>{text.total}</strong></dt><dd><strong>{money(quote.total_minor)}</strong></dd>{!!quote.reward_earn_points && <><dt>{text.rewardEarn}</dt><dd>{rewardNumber(quote.reward_earn_points, locale)}</dd></>}</dl>
+        <dl className="checkout-totals"><dt>{text.fee}</dt><dd>{money(quote.fee_minor)}</dd><dt>{text.discount}</dt><dd>{money(quote.discount_minor)}</dd>{!!quote.reward_minor && <><dt>{text.rewardDiscount}</dt><dd>{money(quote.reward_minor)}</dd></>}{!!quote.trade_in_minor && <><dt>{text.tradeInDiscount}</dt><dd>{money(quote.trade_in_minor)}</dd></>}<dt><strong>{text.total}</strong></dt><dd><strong>{money(quote.total_minor)}</strong></dd>{!quote.payment_method && !!quote.deposit_minor && <><dt><strong>{locale === "vi" ? "Đặt cọc, trả ngay bằng thẻ" : "Deposit, paid now by card"}</strong></dt><dd><strong>{money(quote.deposit_minor)}</strong></dd><dt>{locale === "vi" ? "Còn lại, trả tại cửa hàng" : "Rest, paid at the store"}</dt><dd>{money(quote.total_minor - quote.deposit_minor)}</dd></>}{!!quote.reward_earn_points && <><dt>{text.rewardEarn}</dt><dd>{rewardNumber(quote.reward_earn_points, locale)}</dd></>}</dl>
+        {!quote.payment_method && !!quote.deposit_minor && <p className="notice" data-tone="info">{locale === "vi"
+          ? "Đơn này vượt mức tối đa của một lần thanh toán bằng thẻ, nên bạn đặt cọc trước. Tiền đặt cọc được trừ vào giá đơn hàng. Cửa hàng giữ hàng 7 ngày kể từ khi nhận được tiền cọc. Nếu bạn hủy trước khi nhận hàng hoặc không đến nhận kịp, bạn được hoàn lại toàn bộ tiền đặt cọc."
+          : "This order is above the most that one card payment allows, so you pay a deposit first. The deposit is part of the price. The store holds the goods for 7 days from the moment the deposit is paid. If you cancel before pickup or do not collect in time, you get the whole deposit back."}</p>}
         {quote.rate_stale && <p>{text.stale}</p>}
         {currencyChanged && <p role="alert">{text.changed}</p>}
         <p>{text.expiry}: <time dateTime={quote.expires_at}>{timestamp(quote.expires_at, locale)}</time></p>
