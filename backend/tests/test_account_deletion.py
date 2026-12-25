@@ -498,6 +498,32 @@ def test_the_reasons_of_role_changes_go_and_the_steps_stay(shop: Shop) -> None:
     assert steps(ids[1]) == [("customer", "staff", words), ("staff", "customer", words)]
 
 
+def test_a_deleted_account_takes_no_new_role(shop: Shop) -> None:
+    client = visitor(uuid4().hex)
+    email, mark = sign_in(client), f"pii-{uuid4().hex[:24]}"
+    with Session(database_engine()) as db:
+        user_id = db.scalars(select(User.id).where(User.email == email)).one()
+    requested(client)
+    [row] = [row for row in desk_pages(shop.admin) if row["email"] == email]
+    done = shop.admin.post(f"{desk_url}/{row['id']}/confirm")
+    assert done.status_code == 204, done.text
+    late = shop.admin.put(
+        f"/api/admin/users/{user_id}/role",
+        json={
+            "role": "staff",
+            "store_id": shop.stores[0],
+            "previous_role": "customer",
+            "previous_store_id": None,
+            "reason": f"Hired {mark}",
+        },
+    )
+    assert late.status_code == 409, late.text
+    assert late.json()["detail"] == {"code": "account_deleted"}
+    assert traces(mark) == set()
+    with Session(database_engine()) as db:
+        assert db.get_one(User, user_id).role == "customer"
+
+
 @accessory
 def test_the_reason_for_hiding_a_review_goes_and_the_step_stays(shop: Shop) -> None:
     other, person = customer_life(shop), customer_life(shop)
