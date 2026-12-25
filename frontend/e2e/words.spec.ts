@@ -14,7 +14,7 @@ const names = /Tiếng Việt|Cần Thơ/g;
 const shop = ["/", "/bikes", "/bikes/giant-escape-disc-2", "/bikes/trek-marlin-6-gen-3", "/bikes/trek-precaliber-20-7-speed", "/bikes/brompton-c-line-4-speed",
   "/compare?bike=giant-escape-disc-2&bike=trek-marlin-6-gen-3", "/riding-gear", "/parts-tools", "/gear/bell-sidetrack-2", "/fit", "/bench", "/cart", "/checkout",
   "/account/login", "/account/signup", "/account/reset", "/workshop", "/test-ride", "/journal", "/journal/chon-co-xe", "/launch", "/me/bikes", "/assistant", "/support",
-  "/terms", "/shipping", "/returns", "/privacy", "/no-such-page"];
+  "/terms", "/shipping", "/returns", "/privacy", "/faq", "/stores", "/no-such-page"];
 // /admin/users, /admin/journal and the like list what people wrote; their own words are checked all the same.
 const desk = ["orders", "returns", "pickup-queue", "pickup-calendar", "support", "workshop/assessments", "workshop-calendar", "trade-ins", "services", "stock", "delivery-areas", "delivery-fees",
   "products", "products/giant-escape-disc-2", "categories", "discounts", "rewards", "journal", "journal/edit", "reviews", "launch", "revenue", "refunds", "users", "account-deletions", "assistant", "audit", "csv"];
