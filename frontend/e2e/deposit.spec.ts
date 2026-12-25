@@ -140,6 +140,7 @@ for (const locale of ["vi", "en"] as const) test(`the checkout says why a deposi
     [undefined, vi ? "Khi đặt cọc, bạn được mua tối đa 2 cái cho mỗi sản phẩm, tính cả các đơn chưa trả đủ tiền. Muốn mua nhiều hơn, hãy liên hệ cửa hàng." : "With a deposit you can buy at most 2 of each item, counting your orders that are not fully paid. To buy more, contact the store."],
     ["deposit_order_limit", vi ? "Bạn đang có 3 đơn chưa trả đủ tiền. Hãy nhận và trả đủ tiền một đơn, hoặc hủy một đơn, trước khi đặt cọc đơn mới." : "You already have 3 orders that are not fully paid. Receive and pay for one, or cancel one, before you pay a deposit on a new order."],
     ["deposit_phone_limit", vi ? "Số điện thoại này đang có 3 đơn chưa trả đủ tiền. Hãy nhận và trả đủ tiền một đơn, hoặc hủy một đơn, trước khi đặt cọc đơn mới." : "This phone number already has 3 orders that are not fully paid. Receive and pay for one, or cancel one, before you pay a deposit on a new order."],
+    ["deposit_above_maximum", vi ? "Tổng thanh toán quá lớn, kể cả khi đặt cọc 10%. Hãy tách thành nhiều đơn nhỏ hơn hoặc liên hệ cửa hàng." : "The total is too high, even with a 10% deposit. Split it into smaller orders or contact the store."],
   ] as const) {
     code = answer;
     await review.click();

@@ -1470,6 +1470,9 @@ def quote_view(
     )
     deposit_minor = 0
     if data.payment_method is None:
+        if currency == "VND" and deposit_for(total) > charge_maximum:
+            # No store or way of delivery makes this payable, so it has its own answer.
+            raise conflict("deposit_above_maximum")
         if (
             currency == "VND"
             and total > charge_maximum

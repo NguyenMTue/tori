@@ -209,6 +209,13 @@ def test_quote_splits_only_above_the_limit_and_only_for_pickup(
     assert (status, offer["deposit_minor"]) == (200, 0)
     set_price(sku, 100_000_000)
     assert quote(pickup_store_id=store)[1]["deposit_minor"] == 10_000_000
+    # Up to here the deposit itself is one charge; above it no choice of store helps.
+    set_price(sku, 999_990_000)
+    assert quote(pickup_store_id=store)[1]["deposit_minor"] == 99_999_000
+    set_price(sku, 999_990_001)
+    status, refused = quote(pickup_store_id=store)
+    assert (status, refused["detail"]) == (409, {"code": "deposit_above_maximum"})
+    set_price(sku, 100_000_000)
     # A slot after the seven days would start when the bike is no longer held.
     with Session(database_engine()) as db, db.begin():
         starts = database_time(db) + timedelta(days=8)
