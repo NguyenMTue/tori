@@ -280,3 +280,22 @@ for (const locale of locales) test(`a home delivery names its address and phone 
   await open(page, locale, `/admin/orders/${id}`, { ...deskOrder, delivery });
   await expect(page.getByText(`${to}${locale === "vi" ? "Điện thoại" : "Phone"}: ${delivery.phone}`)).toBeVisible();
 });
+
+for (const locale of locales) test(`the headline says what became of a delivery that failed in ${locale}`, async ({ page }) => {
+  const vi = locale === "vi";
+  const parcel = { id: "parcel", store_id: 1, promised_on: "2026-12-24", tracking: null, cash_delivery_attempts: 1 };
+  const cash = { method: "cash_delivery", state: "void", amount_minor: 850000, currency: "VND" };
+  const missed = vi ? "Lần giao đầu không gặp bạn." : "We missed you on the first visit.";
+  const ended = vi ? "Đã hủy. Không giao được hàng nên chúng tôi sẽ không giao lại." : "Cancelled. The parcel could not be delivered and we will not send it again.";
+  const headline = page.locator("p[role=status]").first();
+  await page.route("**/trips", (route) => route.fulfill({ json: { deliveries: [] } }));
+  await open(page, locale, `/orders/${id}`, { ...customerOrder, payment_status: "paid", shipments: [{ ...parcel, status: "shipped" }] });
+  await expect(headline).toContainText(missed);
+  for (const paid of [{ payment_status: "paid" }, { cash }]) {
+    await open(page, locale, `/orders/${id}`, { ...customerOrder, ...paid, cancelled: true, shipments: [{ ...parcel, status: "returning" }] });
+    await expect(headline).toHaveText(ended);
+  }
+  // Of two parcels only the list says which one it was.
+  await open(page, locale, `/orders/${id}`, { ...customerOrder, payment_status: "paid", shipments: [{ ...parcel, status: "returning" }, { ...parcel, id: "other", status: "delivered" }] });
+  await expect(headline).not.toContainText(vi ? "Không giao được" : "could not be delivered");
+});

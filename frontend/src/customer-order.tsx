@@ -181,15 +181,20 @@ function OrderView({ locale, orderId, result }: { locale: Locale; orderId: strin
         : order.cash ? "" : text.paymentCard
       : text.paymentStatus[order.payment_status][1]
     : "";
+  const vi = locale === "vi";
+  /** What happened, then what follows from it. */
   const deliveryNote = ({ status, cash_delivery_attempts }: Order["shipments"][number]) => {
-    if (!order?.cash) {
-      if (status === "returning") return locale === "vi" ? "Không giao được hàng nên chúng tôi sẽ không giao lại. Khi hàng về cửa hàng, số tiền bạn đã trả cho các món trong kiện được hoàn lại; phí giao hàng không được hoàn." : "The parcel could not be delivered and we will not send it again. Once it is back at the store, what you paid for its items is refunded; the delivery fee is not.";
-      if (status === "returned") return locale === "vi" ? "Hàng đã về cửa hàng. Số tiền bạn đã trả cho các món trong kiện được hoàn lại; phí giao hàng không được hoàn." : "The parcel is back at the store. What you paid for its items is refunded; the delivery fee is not.";
-      if (status === "shipped" && cash_delivery_attempts) return locale === "vi" ? "Lần giao đầu không gặp bạn. Chúng tôi sẽ giao thêm một lần nữa. Nếu vẫn không gặp, kiện hàng về cửa hàng và tiền hàng được hoàn lại, trừ phí giao hàng." : "We missed you on the first visit. We will try once more. If we miss you again, the parcel goes back to the store and its items are refunded, without the delivery fee.";
-    }
-    if (status === "returning" || status === "returned") return locale === "vi" ? "Không giao được hàng nên chúng tôi sẽ không giao lại. Bạn không phải trả tiền." : "The parcel could not be delivered and we will not send it again. You have nothing to pay.";
-    if (status === "shipped" && cash_delivery_attempts) return locale === "vi" ? "Lần giao đầu không gặp bạn. Chúng tôi sẽ giao thêm một lần nữa. Nếu vẫn không gặp, đơn hàng bị hủy và bạn không phải trả tiền." : "We missed you on the first visit. We will try once more. If we miss you again, the order is cancelled and you have nothing to pay.";
+    const card = !order?.cash;
+    const back = status === "returned";
+    if (back || status === "returning") return vi
+      ? [back && card ? "Hàng đã về cửa hàng." : "Không giao được hàng nên chúng tôi sẽ không giao lại.", card ? `${back ? "Số" : "Khi hàng về cửa hàng, số"} tiền bạn đã trả cho các món trong kiện được hoàn lại; phí giao hàng không được hoàn.` : "Bạn không phải trả tiền."]
+      : [back && card ? "The parcel is back at the store." : "The parcel could not be delivered and we will not send it again.", card ? `${back ? "What" : "Once it is back at the store, what"} you paid for its items is refunded; the delivery fee is not.` : "You have nothing to pay."];
+    if (status === "shipped" && cash_delivery_attempts) return vi
+      ? ["Lần giao đầu không gặp bạn.", `Chúng tôi sẽ giao thêm một lần nữa. Nếu vẫn không gặp, ${card ? "kiện hàng về cửa hàng và tiền hàng được hoàn lại, trừ phí giao hàng" : "đơn hàng bị hủy và bạn không phải trả tiền"}.`]
+      : ["We missed you on the first visit.", `We will try once more. If we miss you again, ${card ? "the parcel goes back to the store and its items are refunded, without the delivery fee" : "the order is cancelled and you have nothing to pay"}.`];
   };
+  // With several parcels each one says it in the list.
+  const undelivered = order?.shipments.length === 1 && deliveryNote(order.shipments[0])?.[0];
   // Goods returned or exchanged keep their parcel; a cancelled parcel lists what it held.
   const goodsIn = (shipment: Order["shipments"][number]) => order?.lines.map((line) => {
     const count = order.units.filter((unit) => unit.line_id === line.id && unit.shipment_id === shipment.id && (unit.disposition === "active" || shipment.status === "cancelled")).length;
@@ -197,14 +202,13 @@ function OrderView({ locale, orderId, result }: { locale: Locale; orderId: strin
   }).filter(Boolean).join(", ");
   const money = (amount: number) => formatPrice(amount, locale, order?.currency ?? "VND");
   const deposit = order?.deposit_minor ?? 0;
-  const vi = locale === "vi";
   const time = (value: string) => new Intl.DateTimeFormat(locale === "vi" ? "vi-VN" : "en-US", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Ho_Chi_Minh" }).format(new Date(value));
 
   return <section className="checkout-page">
     <h1 ref={heading} tabIndex={-1}>{result && order ? headline : text.title}</h1>
     {!order && (failed ? <><p role="alert">{text.unavailable}</p><p><Link to="/account/order-access">{text.find}</Link></p></> : <Loading locale={locale} rows={6} />)}
     {order && <>
-      {!result && <><p role="status">{headline}</p>{order.state === "checking" && order.payment_status === "checking" ? <p>{paymentStatusNote}</p>
+      {!result && <><p role="status">{headline}{undelivered && `. ${undelivered}`}</p>{order.state === "checking" && order.payment_status === "checking" ? <p>{paymentStatusNote}</p>
         : <p><strong>{text.paymentStatus[order.payment_status][0]}</strong>{paymentStatusNote && ` — ${paymentStatusNote}`}</p>}</>}
       <p>{text.reference}: <strong>{order.id}</strong></p>
       {order.placed_at && <p>{locale === "vi" ? "Ngày đặt" : "Ordered on"}: <strong>{day(order.placed_at, locale)}</strong></p>}
@@ -250,7 +254,7 @@ function OrderView({ locale, orderId, result }: { locale: Locale; orderId: strin
           const name = order.shipments.length > 1 ? `${locale === "vi" ? "Kiện hàng" : "Shipment"} ${index + 1}` : undefined;
           const ride = trips.seen?.deliveries.find((row) => row.shipment_id === shipment.id);
           const rideName = name && `${locale === "vi" ? "Giao hàng mô phỏng" : "Simulated delivery"}, ${name.toLowerCase()}`;
-          return <li key={shipment.id}>{name && `${name} · `}{status(shipment.status)}{!["returning", "returned", "cancelled"].includes(shipment.status) && ` · ${text.promise}: ${day(shipment.promised_on, locale)}`}{shipment.tracking && <> · {text.tracking}: {trackingText(shipment.tracking, locale)}</>}{order.shipments.length > 1 && goodsIn(shipment) && <p>{goodsIn(shipment)}</p>}{deliveryNote(shipment) && <p>{deliveryNote(shipment)}</p>}
+          return <li key={shipment.id}>{name && `${name} · `}{status(shipment.status)}{!["returning", "returned", "cancelled"].includes(shipment.status) && ` · ${text.promise}: ${day(shipment.promised_on, locale)}`}{shipment.tracking && <> · {text.tracking}: {trackingText(shipment.tracking, locale)}</>}{order.shipments.length > 1 && goodsIn(shipment) && <p>{goodsIn(shipment)}</p>}{deliveryNote(shipment) && <p>{deliveryNote(shipment)?.join(" ")}</p>}
             {trips.seen && ride ? <TripCard locale={locale} path={path} row={ride} seen={trips.seen} name={rideName} cash={order.cash?.state === "cash_due" ? money(order.cash.amount_minor) : undefined} /> : <TripUnknown locale={locale} shipment={shipment} name={rideName} {...trips} />}</li>;
         })}</ul><TripNotes locale={locale} {...trips} /></>}
         {order.transfers.length > 0 && <><h2>{text.transfers}</h2><ul>{order.transfers.map((transfer) => <li key={transfer.id}>{status(transfer.status)}</li>)}</ul></>}
