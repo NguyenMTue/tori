@@ -209,6 +209,23 @@ test("a signed-in member of staff learns why the cart does not open", async ({ p
   }
 });
 
+for (const [locale, wrong, broken] of [
+  ["vi", "Email hoặc mật khẩu chưa đúng. Hãy thử lại, hoặc chọn “Quên mật khẩu?” bên dưới.", "Chưa đăng nhập được. Hãy thử lại sau ít phút."],
+  ["en", "The email address or password is not right. Try again, or choose “Forgot your password?” below.", "Could not sign you in. Try again in a few minutes."],
+] as const) test(`a refused sign-in says what to do and not whether the account exists in ${locale}`, async ({ page }) => {
+  await page.addInitScript((value) => localStorage.setItem("tori-locale", value), locale);
+  let status = 401;
+  await page.route("**/api/auth/login", (route) => route.fulfill({ status, json: { detail: "" } }));
+  await page.goto("/account/login");
+  await page.locator("input[name=email]").fill("buyer@example.test");
+  await page.locator("input[name=password]").fill("a wrong password");
+  await page.locator("form button[type=submit]").click();
+  await expect(page.getByRole("alert")).toHaveText(wrong);
+  status = 429;
+  await page.locator("form button[type=submit]").click();
+  await expect(page.getByRole("alert")).toHaveText(broken);
+});
+
 test("rescheduling opens on the day of the visit, or today when that day is over", async ({ page }) => {
   const visit = { id: "visit", name: "Quick Check", store_id: 1, store_name_en: "Hanoi", store_name_vi: "Hà Nội", service_code: "quick-check", revision: 1, state: "booked" };
   const days: (string | null)[] = [];
