@@ -77,7 +77,7 @@ for (const locale of locales) test(`a held refund tells staff and admins the nex
   await open(page, locale, `/admin/orders/${id}`, { ...deskOrder, currency: "VND", refunds });
   await expect(page.getByRole("note")).toHaveText(locale === "vi" ? "Hãy báo cho quản trị viên. Đừng tự trả tiền cho khách." : "Tell an admin. Do not repay the customer yourself.");
   await open(page, locale, `/admin/orders/${id}`, { ...deskOrder, currency: "VND", refunds }, "admin");
-  await expect(page.getByRole("note").getByRole("link", { name: "Close a refund that staff repay" })).toHaveAttribute("href", /#close-a-refund-that-staff-repay$/);
+  await expect(page.getByRole("note").getByRole("link", { name: locale === "vi" ? "Khoản hoàn tiền bị giữ" : "Held refunds" })).toHaveAttribute("href", "/admin/refunds");
   await expect(page.getByText(locale === "vi" ? "cửa hàng đang kiểm tra" : "the store is checking it")).toHaveCount(0);
   await open(page, locale, `/orders/${id}`, { ...customerOrder, refunds });
   await expect(page.getByText(locale === "vi" ? "Chưa xác nhận đã hoàn tiền — cửa hàng đang kiểm tra" : "Refund not confirmed — the store is checking it")).toBeVisible();
