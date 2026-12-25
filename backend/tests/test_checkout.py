@@ -202,7 +202,9 @@ def test_guest_cart_revision_stock_csrf_and_isolation(
         "revision": cart["revision"],
         "quantity": 2,
     }
-    assert client.put(path, json=data).status_code == 403
+    refused = client.put(path, json=data)
+    assert refused.status_code == 403
+    assert refused.headers["cache-control"] == "no-store"
     assert (
         client.put(path, headers=headers, json={**data, "quantity": 3}).json()[
             "detail"
