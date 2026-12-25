@@ -2,7 +2,9 @@ import os
 import secrets
 import subprocess
 import sys
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 from itertools import count
 from pathlib import Path
@@ -56,6 +58,7 @@ from tori.models import (
     OrderHistory,
     OrderLine,
     OrderUnit,
+    Service,
     TradeIn,
     User,
     Variant,
@@ -213,6 +216,56 @@ def test_a_test_ride_needs_the_bike_in_stock_at_that_store(
         assert quoted.status_code == 404
 
 
+@contextmanager
+def switched_off(code: str) -> Iterator[None]:
+    """What the administrator's "Turn off service" button leaves behind."""
+
+    def switch(active: bool) -> None:
+        with Session(database_engine()) as db, db.begin():
+            db.execute(
+                update(Service).where(Service.code == code).values(active=active)
+            )
+
+    switch(False)
+    try:
+        yield
+    finally:
+        switch(True)
+
+
+def test_no_bike_is_offered_while_test_rides_are_switched_off(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    client, sku, stores = checkout_data
+    day = open_day(stores[0])
+    first, second, *_ = starts(client, stores[0], day, "test-ride")
+    start_guest(client)
+    status, booking = ride(client, sku, stores[0], first, "before")
+    assert status == 201, booking
+    with switched_off("test-ride"):
+        assert client.get(f"/api/test-rides/bikes?product={sku}").json() == []
+        assert ride(client, sku, stores[0], second, "off") == (
+            409,
+            {"code": "service_unavailable"},
+        )
+        # The ride booked before can still be moved.
+        found = client.get(
+            f"/api/workshop/availability?store_id={stores[0]}&day={day}"
+            f"&service=test-ride&booking_id={booking['id']}"
+        )
+        assert found.status_code == 200, found.text
+        moved = client.post(
+            f"/api/bookings/{booking['id']}/reschedule",
+            headers=headers,
+            json={
+                "revision": booking["revision"],
+                "starts_at": found.json()["starts_at"][-1],
+            },
+        )
+        assert moved.status_code == 200, moved.text
+    assert len(client.get(f"/api/test-rides/bikes?product={sku}").json()) == 2
+
+
 def first_service(client: TestClient, order_id: UUID) -> list[dict[str, object]]:
     found = client.get(f"/api/orders/{order_id}/first-service")
     assert found.status_code == 200, found.text
@@ -308,6 +361,37 @@ def test_first_year_service_is_one_free_visit_for_a_received_bike(
     with TestClient(app, base_url=origin) as stranger:
         start_guest(stranger)
         assert stranger.get(f"/api/orders/{order_id}/first-service").status_code == 404
+
+
+def test_an_order_offers_no_first_year_service_while_it_is_switched_off(
+    shop: Shop,
+) -> None:
+    buyer, admin, sku, stores = shop
+    day = soon_day(stores[0])
+    first, second, *_ = starts(buyer, stores[0], day, "first-year-service")
+    order_id = card_order(buyer, sku, stores[0])
+    capture(order_id)
+    collect(admin, order_id)
+    [ready] = first_service(buyer, order_id)
+    unit = ready["unit_id"]
+    with switched_off("first-year-service"):
+        assert first_service(buyer, order_id) == []
+        assert book_service(buyer, order_id, unit, stores[0], first, "off") == (
+            409,
+            {"code": "service_unavailable"},
+        )
+    status, booking = book_service(buyer, order_id, unit, stores[0], first, "on")
+    assert status == 201, booking
+    with switched_off("first-year-service"):
+        # A visit booked before stays on the order and can still be moved.
+        [kept] = first_service(buyer, order_id)
+        assert kept["booking_id"] == booking["id"] and kept["can_book"] is False
+        moved = buyer.post(
+            f"/api/bookings/{booking['id']}/reschedule",
+            headers=headers,
+            json={"revision": booking["revision"], "starts_at": second},
+        )
+        assert moved.status_code == 200, moved.text
 
 
 def test_a_guest_books_the_first_year_service_with_the_contact_on_the_order(

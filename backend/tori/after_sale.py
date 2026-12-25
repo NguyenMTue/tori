@@ -27,6 +27,7 @@ from tori.models import (
     ProductTranslation,
     ReturnClaim,
     ReturnPhoto,
+    Service,
     Store,
     TradeIn,
     User,
@@ -90,6 +91,8 @@ def test_ride_bikes(
 ) -> list[TestRideBike]:
     """Bikes a store has on the floor today, so there is one to ride."""
     response.headers["Cache-Control"] = "no-store"
+    if not db.get_one(Service, "test-ride").active:
+        return []
     query = bike_stock().order_by(Product.slug, Variant.size, Inventory.store_id)
     if store_id is not None:
         query = query.where(Inventory.store_id == store_id)
@@ -224,10 +227,13 @@ def order_first_service(
     with db.begin():
         order = owner_order(db, order_id, request, allow_grant=True)
         now = database_time(db)
-        return [
+        found = [
             first_service(db, order, unit, line, now)
             for unit, line in bike_units(db, order)
         ]
+        # Switched off, only the visits already booked are left to show.
+        active = db.get_one(Service, "first-year-service").active
+        return [visit for visit in found if active or visit.booking_id]
 
 
 class FirstServiceRequest(AssessmentRequest):

@@ -328,14 +328,14 @@ def update_service(
     db: Database,
 ) -> ServiceView:
     response.headers["Cache-Control"] = "no-store"
-    if code == "repair-assessment" and not data.assessment:
+    if code in ("repair-assessment", *visit_only) and not data.assessment:
         raise HTTPException(
             422,
             detail=[
                 {
                     "type": "value_error",
                     "loc": ["body", "assessment"],
-                    "msg": "repair-assessment must remain an assessment service",
+                    "msg": f"{code} must remain an assessment service",
                 }
             ],
         )

@@ -216,6 +216,27 @@ def test_invalid_service_payloads_return_422(
     )
 
 
+@pytest.mark.parametrize(
+    "code", ["repair-assessment", "test-ride", "first-year-service"]
+)
+def test_free_visits_stay_free(
+    service_workspace: tuple[str, str, int, date], code: str
+) -> None:
+    unique, _, _, _ = service_workspace
+    client = TestClient(app, base_url=origin, client=(unique, 5000))
+    sign_in(client, unique, "admin")
+    rows = client.get("/api/admin/services").json()
+    [row] = [row for row in rows if row["code"] == code]
+    # A paid test ride would be on sale in the cart while its own page refuses it.
+    paid = client.put(
+        f"/api/admin/services/{code}",
+        json=valid_payload(row["revision"], price_vnd=100_000, assessment=False),
+        headers={"Origin": origin},
+    )
+    assert paid.status_code == 422, paid.text
+    assert paid.json()["detail"][0]["loc"] == ["body", "assessment"]
+
+
 def test_deactivated_service_cannot_be_booked_and_keeps_old_booking_price(
     service_workspace: tuple[str, str, int, date],
 ) -> None:
