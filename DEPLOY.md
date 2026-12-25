@@ -245,7 +245,7 @@ Lịch xưởng đang làm dở của đơn đã hủy khi giao xe thì chỉ ho
 - Xóa giá và ghi chú đang chờ duyệt của các yêu cầu đã từ chối hoặc của tài khoản đã xóa, vì bản trước không xóa chúng. Sau đó mở danh sách chờ duyệt và từ chối các giá không còn đúng.
 
   ```sh
-  docker exec tori-prod-postgres-1 sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "UPDATE trade_ins SET proposed_vnd = NULL, proposed_note = NULL, proposed_by = NULL WHERE status = '"'declined'"'"'
+  docker exec tori-prod-postgres-1 sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "UPDATE trade_ins SET proposed_vnd = NULL, proposed_note = NULL, proposed_by = NULL WHERE status = '"'declined'"' OR bike = '"'[deleted]'"'"'
   ```
 
 - Báo giá lại cho khách có báo giá đã hết hạn mà được báo lại trong lúc chạy bản trước: báo giá đó vẫn mang hạn cũ.
