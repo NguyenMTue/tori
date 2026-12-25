@@ -37,6 +37,7 @@ import vn.tori.shop.R
 import vn.tori.shop.data.api.BikeCard
 import vn.tori.shop.data.api.Cart
 import vn.tori.shop.data.api.CartLine
+import vn.tori.shop.data.api.Service
 import vn.tori.shop.data.optionText
 import vn.tori.shop.ui.common.Centred
 import vn.tori.shop.ui.common.Loading
@@ -108,7 +109,7 @@ fun CartScreen(
                 Line(line, state.cards[line.productSlug], !state.busy, { onQuantity(line.sku, it) }, { onOpen(line) })
                 HorizontalDivider()
             }
-            Services(cart, !state.busy, onRemoveService)
+            Services(cart, state.services, !state.busy, onRemoveService)
             Summary(cart, state, onCheckout)
         }
     }
@@ -171,15 +172,16 @@ private fun Remove(name: String, enabled: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun Services(cart: Cart, enabled: Boolean, onRemove: (String) -> Unit) {
+private fun Services(cart: Cart, names: Map<String, Service>, enabled: Boolean, onRemove: (String) -> Unit) {
     if (cart.services.isEmpty()) return
     val vi = isVietnamese()
     Heading(stringResource(R.string.workshop))
     cart.services.forEach { service ->
+        val name = names[service.service]?.let { if (vi) it.nameVi else it.nameEn } ?: stringResource(R.string.workshop)
         Column {
-            Text(service.service)
+            Text(name)
             Soft(shopTime(service.startsAt, vi))
-            Remove(service.service, enabled) { onRemove(service.id) }
+            Remove(name, enabled) { onRemove(service.id) }
         }
     }
 }

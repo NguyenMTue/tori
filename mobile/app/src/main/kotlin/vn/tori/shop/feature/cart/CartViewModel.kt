@@ -109,6 +109,9 @@ class CartViewModel(private val api: ToriApi) : ViewModel() {
             val notice = (after as? Load.Failed)?.let(::notice)
             val cart = if (notice?.refused == true) load { api.cart() }.data else after.data
             mutableState.update { it.copy(cart = cart, busy = false, notice = notice) }
+            if (cart?.services.isNullOrEmpty() || state.value.services.isNotEmpty()) return@launch
+            // Without an answer the page says "Workshop services" in their place.
+            load { api.services() }.data?.let { all -> mutableState.update { it.copy(services = all.services.associateBy(Service::code)) } }
         }
     }
 
