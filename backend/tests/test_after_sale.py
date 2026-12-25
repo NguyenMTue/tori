@@ -59,6 +59,7 @@ from tori.models import (
     Booking,
     Inventory,
     MailProof,
+    MailProofToken,
     Order,
     OrderAccessGrant,
     OrderClaim,
@@ -1944,3 +1945,90 @@ def test_an_expired_cash_order_gives_back_points_and_credit(
     expire_due(database_engine(), limit=None)
     # Do not call sync_rewards here: it would repair what this test checks.
     assert (test_rewards.points(buyer), credit_order(credit)) == (2_000, None)
+
+
+def test_a_late_payment_that_goes_back_frees_the_credit(shop: Shop) -> None:
+    buyer, _, sku, stores = shop
+    credit = quoted_credit(sku, stores[0], 1_000_000)
+    order_id = credit_purchase(buyer, sku, stores[0], credit)
+    make_overdue(order_id)
+    expire_due(database_engine(), limit=None)
+    for store in stores:
+        set_stock(sku, store, 0)
+    # The payment is still unknown, so the credit stays taken.
+    assert credit_order(credit) == order_id
+    capture(order_id, "reversal")
+    assert credit_order(credit) is None
+
+
+def test_a_customer_has_three_open_trade_ins_and_a_declined_one_is_final(
+    shop: Shop,
+) -> None:
+    from test_admin import png
+
+    buyer, admin, sku, stores = shop
+    rows = [quoted_credit(sku, stores[0], 1_000_000) for _ in range(4)]
+    with Session(database_engine()) as db, db.begin():
+        for row in rows[1:]:
+            trade = db.get_one(TradeIn, row)
+            trade.status, trade.credit_vnd = "requested", None
+        email = admin.get("/api/me").json()["email"]
+        # Someone else's request does not count.
+        trade.user_id = db.scalars(select(User.id).where(User.email == email)).one()
+
+    def ask() -> HTTPResponse:
+        photo = buyer.post("/api/trade-in-photos", headers=headers, content=png())
+        body = {"store_id": stores[0], "bike": "Old bike", "condition": "Good"}
+        return buyer.post(
+            "/api/trade-ins",
+            headers=cash_headers(uuid4().hex),
+            json={**body, "photo_ids": [photo.json()["id"]]},
+        )
+
+    assert ask().status_code == 201
+    assert ask().json()["detail"]["code"] == "trade_in_open_limit"
+    path = f"/api/admin/trade-ins/{rows[1]}"
+    body = {"revision": revision_of(rows[1]), "note": "Broken frame"}
+    declined = admin.post(f"{path}/decline", headers=headers, json=body)
+    assert declined.json()["status"] == "declined", declined.text
+    body = {"revision": revision_of(rows[1]), "credit_vnd": 1_000_000}
+    again = admin.post(f"{path}/quote", headers=headers, json=body)
+    assert again.json()["detail"]["code"] == "trade_in_closed"
+
+
+def test_opening_or_leaving_an_order_link_keeps_the_links_of_other_orders(
+    shop: Shop,
+) -> None:
+    _, _, sku, stores = shop
+    with (
+        TestClient(app, base_url=origin) as guest,
+        TestClient(app, base_url=origin) as other_guest,
+        TestClient(app) as link,
+        TestClient(app, base_url=origin) as opener,
+    ):
+        link.base_url = guest.base_url
+        mine, other = (card_order(who, sku, stores[0]) for who in (guest, other_guest))
+        order_link(link, mine)
+        tokens = [secrets.token_urlsafe(32) for _ in range(2)]
+        with Session(database_engine()) as db, db.begin():
+            later = database_time(db) + timedelta(hours=1)
+            for order_id, token in zip((mine, other), tokens, strict=True):
+                proof = MailProof(purpose="access", email="buyer@example.test")
+                proof.order_id, proof.expires_at = order_id, later
+                db.add(proof)
+                db.flush()
+                hashed = token_hash(token)
+                db.add(MailProofToken(token_hash=hashed, proof_id=proof.id))
+
+        def redeem(token: str) -> int:
+            path = "/api/order-access/redeem"
+            sent = opener.post(path, headers=headers, json={"token": token})
+            return int(sent.status_code)
+
+        assert redeem(tokens[1]) == 200
+        assert opener.get(f"/api/orders/{other}").status_code == 200
+        assert link.get(f"/api/orders/{mine}").status_code == 200
+        assert opener.delete("/api/order-access", headers=headers).status_code == 204
+        assert link.get(f"/api/orders/{mine}").status_code == 200
+        # The unopened link of my own order still works.
+        assert redeem(tokens[0]) == 200

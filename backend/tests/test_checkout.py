@@ -7814,3 +7814,148 @@ def test_a_paid_visit_needs_open_hours_to_move_and_a_no_show_to_be_corrected(
         body = {"revision": 2, "reason": "Wrong button"}
         fixed = admin.post(f"/api/admin/{path}/correct", headers=headers, json=body)
         assert fixed.json()["detail"]["code"] == "booking_correction_unavailable"
+
+
+def test_a_visit_that_has_begun_can_no_longer_be_cancelled(
+    checkout_data: tuple[TestClient, str, list[int]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = checkout_data[0]
+    order_id, start, amount = pay_mixed_workshop(checkout_data)
+    with Session(database_engine()) as db, db.begin():
+        decide_capture(db, order_id, uuid4().hex, amount, "VND")
+        visit = db.scalars(select(Booking.id).where(Booking.order_id == order_id)).one()
+    before = client.get(f"/api/bookings/{visit}").json()
+    fees = (before["no_show_fee_minor"], before["no_show_refund_minor"])
+    assert fees == (57_000, 133_000)
+    monkeypatch.setattr("tori.booking_api.database_time", lambda db: start)
+    late = client.post(
+        f"/api/bookings/{visit}/cancel",
+        headers=headers,
+        json={"revision": before["revision"]},
+    )
+    assert late.json()["detail"]["code"] == "booking_not_cancellable"
+    after = client.get(f"/api/bookings/{visit}").json()
+    assert (after["state"], after["refund_minor"]) == ("booked", 0)
+
+
+def test_a_booked_pickup_slot_keeps_its_place_and_time(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    client, sku, stores = checkout_data
+    slot_id = pickup_slot(stores[0])
+    pickup = {"pickup_store_id": stores[0], "pickup_slot_id": slot_id}
+    placed = client.post(
+        "/api/orders",
+        headers={**headers, "Idempotency-Key": "slot"},
+        json=pay_request(client, sku, 1, **pickup),
+    )
+    assert placed.status_code == 201, placed.text
+    with Session(database_engine()) as db:
+        slot = db.get_one(PickupSlot, slot_id)
+        starts, ends = slot.starts_at, slot.ends_at
+        edit = {
+            "store_id": stores[0],
+            "starts_at": starts.isoformat(),
+            "ends_at": ends.isoformat(),
+            "capacity": 1,
+            "closed": False,
+            "revision": slot.revision,
+        }
+    minute = timedelta(minutes=1)
+    path = f"/api/admin/pickup-slots/{slot_id}"
+    with TestClient(app, base_url=origin) as desk:
+        staff_login(desk, stores[0])
+        assert desk.put(path, headers=headers, json=edit).status_code == 403
+    with TestClient(app, base_url=origin) as admin:
+        staff_login(admin, None)
+        for change in (
+            {"capacity": 0},
+            {"closed": True},
+            {"store_id": stores[1]},
+            {"starts_at": (starts + minute).isoformat()},
+            {"ends_at": (ends + minute).isoformat()},
+        ):
+            refused = admin.put(path, headers=headers, json={**edit, **change})
+            assert refused.status_code == 409, change
+            assert refused.json()["detail"]["code"] == "slot_in_use"
+        more = admin.put(path, headers=headers, json={**edit, "capacity": 2})
+        assert more.json()["available"] == 1
+
+
+@pytest.mark.parametrize("delivery", [False, True])
+def test_goods_wait_for_their_unfinished_workshop_visit(
+    checkout_data: tuple[TestClient, str, list[int]], delivery: bool
+) -> None:
+    client = checkout_data[0]
+    order_id, _, amount = pay_mixed_workshop(checkout_data, delivery=delivery)
+    with Session(database_engine()) as db, db.begin():
+        decide_capture(db, order_id, uuid4().hex, amount, "VND")
+    path = f"/api/admin/orders/{order_id}"
+    if delivery:
+        [parcel] = client.get(f"/api/orders/{order_id}").json()["shipments"]
+        path += f"/shipments/{parcel['id']}/dispatch"
+    else:
+        path += "/collect"
+    with TestClient(app, base_url=origin) as admin:
+        staff_login(admin, None)
+        body = {"tracking": "TEST"} if delivery else None
+        early = admin.post(path, headers=headers, json=body)
+    assert early.json()["detail"]["code"] == "goods_needed_by_booking"
+
+
+def test_a_parcel_is_delivered_only_after_it_was_sent(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    client, sku, stores = checkout_data
+    order_id = create_paid_split_delivery(client, sku, stores)
+    parcels = client.get(f"/api/orders/{order_id}").json()["shipments"]
+    with TestClient(app, base_url=origin) as admin:
+        staff_login(admin, None)
+        path = f"/api/admin/orders/{order_id}/shipments/{parcels[0]['id']}/deliver"
+        early = admin.post(path, headers=headers)
+    assert early.json()["detail"]["code"] == "shipment_not_deliverable"
+    assert client.get(f"/api/orders/{order_id}").json()["shipments"] == parcels
+
+
+def test_workshop_hours_change_only_around_the_booked_visits(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    store = checkout_data[2][0]
+    order_id, start, amount = pay_mixed_workshop(checkout_data)
+    with Session(database_engine()) as db, db.begin():
+        decide_capture(db, order_id, uuid4().hex, amount, "VND")
+    day = f"{store}/{start.astimezone(local_time).date()}"
+    with TestClient(app, base_url=origin) as admin:
+        staff_login(admin, None)
+
+        def edit(revision: int, opens: int, closes: int) -> dict[str, Any]:
+            body = {"revision": revision, "intervals": [[opens, closes]]}
+            changed = admin.put(
+                f"/api/admin/workshop/days/{day}", headers=headers, json=body
+            )
+            return dict(changed.json().get("detail", changed.json()))
+
+        # The visit starts at 08:00, minute 480.
+        assert edit(1, 540, 1020)["code"] == "workshop_day_has_bookings"
+        assert edit(1, 480, 720) == {"revision": 2, "intervals": [[480, 720]]}
+        assert edit(1, 480, 1020)["code"] == "workshop_day_changed"
+        kept = admin.get(f"/api/admin/workshop-calendar/{day}").json()
+        assert kept["intervals"] == [[480, 720]]
+
+
+def test_a_new_quantity_replaces_the_old_one_in_the_cart(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    client, sku, _ = checkout_data
+    cart = client.get("/api/cart").json()
+    for quantity in (1, 2, 1):
+        ask = {"checkout_id": cart["checkout_id"], "revision": cart["revision"]}
+        client.put(
+            f"/api/cart/lines/{sku}",
+            headers=headers,
+            json={**ask, "quantity": quantity},
+        )
+        changed = client.get("/api/cart").json()
+        assert [line["quantity"] for line in changed["lines"]] == [quantity]
+        assert changed["revision"] == cart["revision"] + 1
+        cart = changed
