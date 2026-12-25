@@ -50,6 +50,13 @@ class AccountViewModel(private val api: ToriApi, private val onSignOut: () -> Un
                 mutableState.update { it.copy(error = answer.error) }
                 return@launch
             }
+            val before = state.value.profile.data?.email
+            if (answer is Load.Ready && before != null && before != answer.data.email) {
+                // Somebody else signed in on the shop's page inside the app.
+                mutableState.value = AccountState()
+                onSignOut()
+                onSession()
+            }
             mutableState.update { it.copy(profile = answer, error = null) }
             // The shop keeps no orders for its own staff.
             if (answer is Load.Ready && answer.data.role == "customer") {
@@ -62,7 +69,13 @@ class AccountViewModel(private val api: ToriApi, private val onSignOut: () -> Un
     }
 
     /** The shop's page inside the app signed somebody out. */
-    fun ended() = refresh()
+    fun ended() {
+        job?.cancel()
+        mutableState.value = AccountState()
+        onSignOut()
+        onSession()
+        refresh()
+    }
 
     fun signIn(email: String, password: String) = change {
         // The server trims and lowers the address itself.

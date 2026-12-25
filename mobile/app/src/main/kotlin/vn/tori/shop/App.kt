@@ -2,6 +2,7 @@ package vn.tori.shop
 
 import android.app.Application
 import android.content.Context
+import androidx.core.app.NotificationManagerCompat
 import vn.tori.shop.data.Visits
 import vn.tori.shop.data.api.ToriApi
 import vn.tori.shop.data.api.WebCookies
@@ -14,6 +15,12 @@ class App : Application() {
     val visits: Visits by lazy {
         val kept = getSharedPreferences("visits", Context.MODE_PRIVATE)
         Visits({ kept.getString("all", null) }, { kept.edit().putString("all", it).apply() }, { setAlarm(this, it) })
+    }
+
+    /** Somebody signed out: their visits go, and the reminders already shown with them. */
+    fun forgetVisits() {
+        visits.clear()
+        NotificationManagerCompat.from(this).cancelAll()
     }
 
     override fun onCreate() {
