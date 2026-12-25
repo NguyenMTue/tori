@@ -1619,7 +1619,8 @@ class ReviewChange(Base):
 
 
 class FrameSerial(Base):
-    """One row per entry. A correction adds a row; only `holds` ever changes."""
+    """One row per entry. A correction adds a row; only `holds` ever changes,
+    and account deletion clears `reason`."""
 
     __tablename__ = "frame_serials"
     __table_args__ = (
