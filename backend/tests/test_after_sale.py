@@ -49,6 +49,7 @@ from test_rewards import (
 from test_size_exchange import act, add_size, asked, done, passed
 
 from tori.account_deletion import blockers, erase
+from tori.account_export import account_data
 from tori.auth import token_hash
 from tori.db import database_engine
 from tori.main import app
@@ -1752,6 +1753,28 @@ def test_no_new_words_on_the_trade_in_of_a_deleted_account(shop: Shop) -> None:
         )
         assert late.status_code == 409, late.text
         assert late.json()["detail"]["code"] == "trade_in_closed"
+
+
+def test_the_export_tells_what_the_order_page_tells_about_the_old_bike(
+    shop: Shop,
+) -> None:
+    buyer, admin, sku, stores = shop
+    credit = quoted_credit(sku, stores[0], 2_000_000)
+    order_id = credit_purchase(buyer, sku, stores[0], credit)
+    capture(order_id)
+
+    def exported() -> dict[str, object]:
+        with Session(database_engine()) as db:
+            owner = db.get_one(User, buyer_id(sku))
+            [order] = account_data(db, owner, database_time(db))["orders"]
+            return dict(order)
+
+    assert exported()["trade_in_minor"] == 2_000_000
+    assert exported()["trade_in_refusal"] is None
+    assert refuse(admin, order_id)[0] == 200
+    page = buyer.get(f"/api/orders/{order_id}").json()["trade_in_refusal"]
+    assert page["reason"] == "The frame is cracked"
+    assert exported()["trade_in_refusal"] == page
 
 
 def test_two_orders_cannot_spend_one_credit(shop: Shop) -> None:
