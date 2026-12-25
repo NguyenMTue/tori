@@ -239,7 +239,7 @@ private fun CatalogueRoute(gear: Boolean, onOpen: (BikeCard) -> Unit, onOpen3dSa
         },
         onOpen = onOpen,
         // Until the shop's data has 3D models, testers need another way to reach 3D and AR.
-        onOpen3dSample = onOpen3dSample.takeIf { BuildConfig.DEBUG && !gear },
+        onOpen3dSample = onOpen3dSample.takeIf { BuildConfig.BUILD_TYPE != "release" && !gear },
     )
 }
 
