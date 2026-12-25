@@ -28,9 +28,11 @@ from tori.models import (
     OrderLine,
     OrderUnit,
     OutboxJob,
+    Payment,
     Shipment,
     User,
 )
+from tori.rates import local_time
 
 proof_lifetime = timedelta(minutes=30)
 # A notice opens nothing, so it may wait out a slow queue.
@@ -296,6 +298,29 @@ def backoff(failures: int) -> timedelta:
 def order_locale(order: Order) -> Locale:
     request = order.snapshot.get("request")
     return "en" if isinstance(request, dict) and request.get("locale") == "en" else "vi"
+
+
+def deposit_text(order: Order, payment: Payment, locale: Locale) -> str:
+    total, paid, rest = (
+        f"{amount:,}".replace(",", "." if locale == "vi" else ",") + " ₫"
+        for amount in (
+            order.total_minor,
+            payment.expected_minor,
+            order.total_minor - payment.expected_minor,
+        )
+    )
+    until = order.deadline.astimezone(local_time).strftime("%H:%M %d/%m/%Y")
+    if locale == "en":
+        return (
+            f"Order total: {total}. Deposit paid: {paid}. Left to pay at the store: "
+            f"{rest}. We hold the goods until {until}. If you cancel before pickup or do "
+            "not come in time, you get the whole deposit back."
+        )
+    return (
+        f"Tổng đơn hàng: {total}. Đã đặt cọc: {paid}. Còn trả tại cửa hàng: {rest}. "
+        f"Cửa hàng giữ hàng đến {until}. Nếu bạn hủy trước khi nhận hoặc không đến kịp, "
+        "bạn được hoàn lại toàn bộ tiền đặt cọc."
+    )
 
 
 def render_message(message: MailMessage) -> tuple[str, str]:
@@ -567,7 +592,11 @@ def prepare_message(db: Session, job: OutboxJob) -> MailMessage | None:
             return None
         link = f"{origin}/orders/{order.id}"
         if job.kind == "confirm_order":
-            subject, body = confirm_order_text[order_locale(order)]
+            locale = order_locale(order)
+            subject, body = confirm_order_text[locale]
+            payment = db.get(Payment, order.id)
+            if payment is not None and payment.state == "deposit_paid":
+                body = deposit_text(order, payment, locale) + "\n\n" + body
             return MailMessage(email, "confirm_order", link, subject, body)
         text = order_mail(db, job, order)
         return None if text is None else MailMessage(email, job.kind, link, *text)

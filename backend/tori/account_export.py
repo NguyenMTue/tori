@@ -147,9 +147,9 @@ def order_records(db: Database, user: User) -> list[Record]:
     )
     payments = by_order(
         db,
-        select(Payment.order_id, Payment.method, Payment.state).where(
-            Payment.order_id.in_(owned)
-        ),
+        select(
+            Payment.order_id, Payment.method, Payment.state, Payment.expected_minor
+        ).where(Payment.order_id.in_(owned)),
     )
     shipments = by_order(
         db,

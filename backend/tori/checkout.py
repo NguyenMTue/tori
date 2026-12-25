@@ -27,7 +27,9 @@ from tori.discounts import (
     AppliedCode,
     DiscountTerms,
     allocate_discount,
+    charge_maximum,
     check_charge,
+    deposit_for,
     discount_total,
     load_discounts,
     normalize_code,
@@ -92,6 +94,10 @@ PaymentMethod = Literal["card", "no_charge", "cash_pickup", "cash_delivery"]
 class PaymentMethods(BaseModel):
     cash_methods: list[CashMethod]
     cash_sign_in_required: bool
+
+
+# From the capture of the deposit; then the order closes and the deposit goes back.
+deposit_hold = timedelta(days=7)
 
 
 def cash_enabled() -> bool:
@@ -254,6 +260,8 @@ class CheckoutOffer(BaseModel):
     reward_earn_points: int = 0
     trade_in_id: UUID | None = None
     trade_in_minor: int = 0
+    # Above the limit of one charge: paid online now, the rest at the store.
+    deposit_minor: int = 0
     transfer_days: tuple[int, int] | None
     allocations: list[Allocation]
     total_minor: int
@@ -938,6 +946,8 @@ def project_checkout(
                     db, slot, now, earliest, data.pickup_store_id
                 ):
                     raise conflict("slot_unavailable", revision=cart.revision)
+                if offer.deposit_minor and slot.ends_at > now + deposit_hold:
+                    raise conflict("deposit_slot_too_late", revision=cart.revision)
     return checkout, snapshot, offer, slot, earliest
 
 
@@ -968,6 +978,7 @@ def preview_quote(
                     slot.id
                     for slot in slots
                     if slot_available(db, slot, now, earliest, data.pickup_store_id)
+                    and not (offer.deposit_minor and slot.ends_at > now + deposit_hold)
                 ),
                 None,
             )
@@ -1412,11 +1423,22 @@ def quote_view(
     currency: Literal["VND", "USD"] = (
         "USD" if data.locale == "en" and data.payment_method is None else "VND"
     )
+    deposit_minor = 0
     if data.payment_method is None:
+        if (
+            currency == "VND"
+            and total > charge_maximum
+            and data.pickup_store_id is not None
+            and not transfer
+            and not services
+        ):
+            deposit_minor = deposit_for(total)
         check_charge(
-            total,
+            deposit_minor or total,
             currency,
-            len(positive_lines(allocations))
+            1
+            if deposit_minor
+            else len(positive_lines(allocations))
             + int(fee_minor > 0)
             + sum(row.net_minor > 0 for row in services),
         )
@@ -1449,6 +1471,7 @@ def quote_view(
         reward_earn_points=reward_earn,
         trade_in_id=data.trade_in_id,
         trade_in_minor=trade_in_minor,
+        deposit_minor=deposit_minor,
         total_minor=total,
         payment_method=data.payment_method,
         services=services,
