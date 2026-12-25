@@ -14,7 +14,10 @@ sealed interface Load<out T> {
     data class Ready<T>(val data: T) : Load<T>
 
     /** [code] is the shop's own word for why it refused, such as `cart_changed`. */
-    data class Failed(val error: LoadError, val code: String? = null) : Load<Nothing>
+    data class Failed(val error: LoadError, val code: String? = null, val status: Int? = null) : Load<Nothing> {
+        /** The shop said no. After any other failure nobody knows whether a change arrived. */
+        val refused get() = status != null && status < 500
+    }
 }
 
 val <T> Load<T>.data: T? get() = (this as? Load.Ready)?.data
@@ -32,6 +35,7 @@ suspend fun <T> load(work: suspend () -> T): Load<T> = try {
             else -> LoadError.SERVER
         },
         error.shopCode(),
+        error.code(),
     )
 } catch (_: SerializationException) {
     Load.Failed(LoadError.SERVER)

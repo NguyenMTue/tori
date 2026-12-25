@@ -40,17 +40,20 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import vn.tori.shop.R
+import vn.tori.shop.data.Visit
 import vn.tori.shop.data.api.AccountOrder
 import vn.tori.shop.data.api.Load
 import vn.tori.shop.data.api.LoadError
 import vn.tori.shop.ui.common.Centred
 import vn.tori.shop.ui.common.ErrorWithRetry
 import vn.tori.shop.ui.common.Loading
+import vn.tori.shop.ui.common.PageTitle
+import vn.tori.shop.ui.common.Problem
 import vn.tori.shop.ui.common.Soft
 import vn.tori.shop.ui.common.formatMoney
 import vn.tori.shop.ui.common.isVietnamese
-import vn.tori.shop.ui.common.PageTitle
 import vn.tori.shop.ui.common.pageBar
+import vn.tori.shop.ui.common.shopTime
 
 /** [onOpenWeb] opens a page of the website in the phone's browser; the mail with the link leads there too. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -62,6 +65,8 @@ fun AccountScreen(
     onSignOut: () -> Unit,
     onOpenOrder: (id: String) -> Unit,
     onOpenWeb: (path: String) -> Unit,
+    visits: List<Visit>,
+    onOpenVisit: (Visit) -> Unit,
 ) {
     Scaffold(topBar = { TopAppBar(title = { PageTitle(stringResource(R.string.account)) }, colors = pageBar()) }) { padding ->
         when (val profile = state.profile) {
@@ -71,6 +76,7 @@ fun AccountScreen(
                 Modifier.padding(padding).imePadding().verticalScroll(rememberScrollState()).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
+                VisitList(visits, onOpenVisit)
                 val user = profile.data
                 if (user == null) {
                     SignIn(state, onSignIn, onOpenWeb)
@@ -81,6 +87,23 @@ fun AccountScreen(
                     Soft(stringResource(R.string.sign_out_note))
                     OutlinedButton(onSignOut, enabled = !state.busy) { Text(stringResource(R.string.sign_out)) }
                 }
+            }
+        }
+    }
+}
+
+/** Also for a visitor without an account: the phone is then the only way back to a booking. */
+@Composable
+private fun VisitList(visits: List<Visit>, onOpen: (Visit) -> Unit) {
+    if (visits.isEmpty()) return
+    val vi = isVietnamese()
+    Text(stringResource(R.string.visits), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+    visits.forEach { visit ->
+        Card({ onOpen(visit) }, Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(MaterialTheme.colorScheme.surface)) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(if (visit.pickup) stringResource(R.string.pickup) else if (vi) visit.title.vi else visit.title.en, style = MaterialTheme.typography.titleMedium)
+                Text(shopTime(visit.start, vi))
+                Soft(if (vi) visit.store.vi else visit.store.en)
             }
         }
     }
@@ -124,13 +147,6 @@ private fun ColumnScope.SignIn(state: AccountState, onSignIn: (String, String) -
     Soft(stringResource(R.string.sign_in_social))
     TextButton({ onOpenWeb("account/security") }) { Text(stringResource(R.string.open_security)) }
 }
-
-@Composable
-fun Problem(error: LoadError) = Problem(if (error == LoadError.OFFLINE) R.string.error_offline else R.string.error_server)
-
-@Composable
-fun Problem(text: Int) =
-    Text(stringResource(text), Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error)
 
 @Composable
 private fun ColumnScope.Orders(orders: Load<List<AccountOrder>>, onRefresh: () -> Unit, onOpen: (String) -> Unit) {

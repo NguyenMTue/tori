@@ -1,5 +1,9 @@
 package vn.tori.shop
 
+import androidx.compose.material3.Text
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
@@ -15,12 +19,16 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import vn.tori.shop.data.Visit
 import vn.tori.shop.data.api.AccountOrder
+import vn.tori.shop.data.api.Aftercare
 import vn.tori.shop.data.api.Cash
 import vn.tori.shop.data.api.Load
 import vn.tori.shop.data.api.LoadError
 import vn.tori.shop.data.api.Pickup
 import vn.tori.shop.data.api.Profile
+import vn.tori.shop.data.api.WorkshopVisit
+import vn.tori.shop.data.visitOf
 import vn.tori.shop.feature.account.AccountScreen
 import vn.tori.shop.feature.account.AccountState
 import vn.tori.shop.feature.account.OrderScreen
@@ -36,7 +44,7 @@ class AccountScreenTest {
     private val done = mutableListOf<String>()
     private val customer = Load.Ready(Profile("an@example.test", "customer"))
 
-    private fun show(state: AccountState) = rule.setContent {
+    private fun show(state: AccountState, visits: List<Visit> = emptyList()) = rule.setContent {
         ToriTheme {
             AccountScreen(
                 state,
@@ -45,12 +53,14 @@ class AccountScreenTest {
                 onSignOut = { done += "out" },
                 onOpenOrder = { done += "order $it" },
                 onOpenWeb = { done += it },
+                visits = visits,
+                onOpenVisit = { done += "visit ${it.id}" },
             )
         }
     }
 
     private fun show(state: OrderState) = rule.setContent {
-        ToriTheme { OrderScreen(state, { done += "back" }, { done += "refresh" }, { done += "page" }, { done += "pay" }, { done += "sign in" }) }
+        ToriTheme { OrderScreen(state, { done += "back" }, { done += "refresh" }, { done += "page" }, { done += "pay" }, { done += "sign in" }, { done += "request" }, { done += "visit $it" }, { Text("a reminder") }) }
     }
 
     @Test
@@ -146,6 +156,70 @@ class AccountScreenTest {
         show(orderState.copy(problem = LoadError.OFFLINE))
         rule.onNodeWithText("No connection. Check your network and try again.").assertIsDisplayed()
         rule.onNodeWithText("Confirmed").assertIsDisplayed()
+    }
+
+    @Test
+    fun `an order says where its parcel is, and that the ride is simulated`() {
+        show(orderState)
+        rule.onNode(hasText("On its way") and SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion)).performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Expected at 10:40").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("10:00 · Left the store").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Simulated delivery", substring = true).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun `a missed parcel says what comes next`() {
+        val trip = deliveries.deliveries[0].trip.copy(state = "failed", failedAt = "2026-12-28T03:40:00Z", failedReason = "Nobody home")
+        show(
+            orderState.copy(
+                order = Load.Ready(order.copy(shipments = listOf(order.shipments[0].copy(missed = 1)))),
+                deliveries = deliveries.copy(deliveries = listOf(deliveries.deliveries[0].copy(trip = trip))),
+                deliveriesLate = true,
+            ),
+        )
+        rule.onNodeWithText("We missed you on the first visit.", substring = true).performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Reason: Nobody home").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Expected at", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("Could not ask where the parcel is. Trying again.").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun `an order shows its warranty, what was asked, and the way to ask`() {
+        show(orderState)
+        rule.onNodeWithText("Body: until 28/12/2028").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Lid: no end date").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Request of 29/12/2026: Refused").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Store: The lid was open").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Sample Bottle · Clear · item 2 · Exchanged · 25/12/2026").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Return or warranty request").performScrollTo().performClick()
+        assertEquals(listOf("request"), done)
+    }
+
+    @Test
+    fun `an order with nothing to return or repair offers no request`() {
+        show(OrderState(Load.Ready(order.copy(aftercare = Aftercare())), warranty = Load.Ready(warranty.map { it.copy(canRequest = false) })))
+        rule.onNodeWithText("Return or warranty request").assertDoesNotExist()
+    }
+
+    @Test
+    fun `workshop visits open, and only a booked pickup has a reminder`() {
+        val visits = listOf(WorkshopVisit("w1", "Quick check", "2026-12-28T03:00:00Z", "booked"))
+        val state = mutableStateOf(OrderState(Load.Ready(order.copy(workshop = visits, appointment = Pickup("booked", "2026-12-28T03:00:00Z", false)))))
+        rule.setContent { ToriTheme { OrderScreen(state.value, {}, {}, {}, {}, {}, {}, { done += "visit $it" }, { Text("a reminder") }) } }
+        rule.onNodeWithText("a reminder").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Quick check", substring = true).performScrollTo().performClick()
+        assertEquals(listOf("visit w1"), done)
+        state.value = OrderState(Load.Ready(order.copy(appointment = Pickup("collected", "2026-12-28T03:00:00Z", false))))
+        rule.onNodeWithText("a reminder").assertDoesNotExist()
+    }
+
+    @Test
+    fun `a visitor without an account finds the visit again`() {
+        show(AccountState(Load.Ready(null)), visits = listOf(visitOf(booking)))
+        rule.onNodeWithText("Mon 28/12, 10:00", substring = true).assertIsDisplayed()
+        rule.onNodeWithText("Test ride: Sample City 3").performClick()
+        rule.onNodeWithText("Email address").performScrollTo().assertIsDisplayed()
+        assertEquals(listOf("visit v1"), done)
     }
 
     @Test

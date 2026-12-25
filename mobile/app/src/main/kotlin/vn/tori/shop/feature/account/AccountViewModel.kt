@@ -28,7 +28,7 @@ data class AccountState(
 )
 
 /** [onSession] runs after every sign-in and sign-out, because the cart then belongs to somebody else. */
-class AccountViewModel(private val api: ToriApi, private val onSession: () -> Unit) : ViewModel() {
+class AccountViewModel(private val api: ToriApi, private val onSignOut: () -> Unit = {}, private val onSession: () -> Unit) : ViewModel() {
     private val mutableState = MutableStateFlow(AccountState())
     val state: StateFlow<AccountState> = mutableState.asStateFlow()
 
@@ -68,6 +68,7 @@ class AccountViewModel(private val api: ToriApi, private val onSession: () -> Un
 
     fun signOut() = change {
         api.signOut()
+        onSignOut()
         null
     }
 

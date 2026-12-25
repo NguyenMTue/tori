@@ -91,6 +91,7 @@ fun BikeScreen(
     cart: CartState,
     onAdd: (sku: String) -> Unit,
     onOpenCart: () -> Unit,
+    onTestRide: () -> Unit,
 ) {
     Scaffold(topBar = { TopAppBar(title = {}, navigationIcon = { BackButton(onBack) }, colors = pageBar()) }) { padding ->
         when (val load = state.bike) {
@@ -103,7 +104,10 @@ fun BikeScreen(
             ) {
                 val bike = load.data
                 Head(bike, state, onChoose, onOpen3d)
-                Wheel(bike, state, onChoose, onRetryNearby) { Buy(it, cart, onAdd, onOpenCart) }
+                Wheel(bike, state, onChoose, onRetryNearby) {
+                    Buy(it, cart, onAdd, onOpenCart)
+                    if (!state.gear) OutlinedButton(onTestRide, Modifier.fillMaxWidth()) { Text(stringResource(R.string.ride_title)) }
+                }
                 Facts(bike, state.gear)
             }
         }

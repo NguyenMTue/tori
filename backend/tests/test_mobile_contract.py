@@ -24,11 +24,21 @@ paths = (
     "/api/me",
     "/api/me/orders",
     "/api/orders/{order_id}",
+    "/api/orders/{order_id}/trips",
+    "/api/orders/{order_id}/warranty",
+    "/api/test-rides/bikes",
+    "/api/workshop/availability",
+    "/api/bookings/{booking_id}",
     "PUT /api/cart/lines/{sku}",
     "DELETE /api/cart/lines/{sku}",
     "DELETE /api/cart/services/{service_id}",
     "POST /api/auth/login",
     "POST /api/logout",
+    "POST /api/bookings/assessment-session",
+    "POST /api/bookings/test-rides",
+    "POST /api/orders/{order_id}/returns",
+    "POST /api/orders/{order_id}/return-photos",
+    "POST /api/orders/{order_id}/warranty-requests",
 )
 
 

@@ -28,10 +28,13 @@ class AccountTest {
 
     @Volatile
     private var changes = 0
+
+    @Volatile
+    private var forgotten = 0
     private val signedIn get() = shop.requests.last().headers["Cookie"] == "__Host-tori=secret"
     private val model by lazy {
         Cookies.kept = emptyList()
-        AccountViewModel(shop.api(Cookies)) { changes++ }
+        AccountViewModel(shop.api(Cookies), onSignOut = { forgotten++ }) { changes++ }
     }
 
     private fun cookie(value: String, age: Int, body: String, code: Int): MockResponse =
@@ -70,6 +73,7 @@ class AccountTest {
         val out = settled { it.profile is Load.Ready && it.profile.data == null }
         assertEquals(Load.Loading, out.orders)
         assertEquals(2, changes)
+        assertEquals(1, forgotten)
         assertEquals(emptyList<Cookie>(), Cookies.kept)
     }
 

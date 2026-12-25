@@ -46,6 +46,7 @@ class BikeScreenTest {
                 cart = cart,
                 onAdd = { done += "add $it" },
                 onOpenCart = { done += "cart" },
+                onTestRide = { done += "ride" },
             )
         }
     }
@@ -84,7 +85,8 @@ class BikeScreenTest {
         show()
         rule.onNodeWithContentDescription("Back").performClick()
         rule.onNodeWithText("Add to cart").performScrollTo().performClick()
-        assertEquals(listOf("back", "add SC3-Green-S"), done)
+        rule.onNodeWithText("Book a free test ride").performScrollTo().performClick()
+        assertEquals(listOf("back", "add SC3-Green-S", "ride"), done)
     }
 
     @Test
@@ -98,7 +100,7 @@ class BikeScreenTest {
     @Test
     fun `a full cart says so, and nothing is added while the last change is under way`() {
         val cart = mutableStateOf(CartState(adding = "SC3-Green-S", notice = CartNotice.FULL))
-        rule.setContent { ToriTheme { BikeScreen(bikeState(), {}, {}, { _, _ -> }, {}, {}, cart.value, {}, {}) } }
+        rule.setContent { ToriTheme { BikeScreen(bikeState(), {}, {}, { _, _ -> }, {}, {}, cart.value, {}, {}, {}) } }
         rule.onNodeWithText("Your cart already holds 10 different items. Order these first.").performScrollTo().assertIsDisplayed()
         cart.value = CartState(busy = true, adding = "SC3-Green-S")
         rule.onNodeWithText("Add to cart").assertIsNotEnabled()
@@ -114,6 +116,7 @@ class BikeScreenTest {
             variants = listOf(bike.variants[0].copy(pickupOnly = true)),
         )
         show(BikeState(Load.Ready(gear), gear.variants[0], nearby = Load.Ready(nearby), gear = true))
+        rule.onNodeWithText("Book a free test ride").assertDoesNotExist()
         rule.onNodeWithText("Store pickup only").performScrollTo().assertIsDisplayed()
         rule.onNodeWithText("Delivery").assertDoesNotExist()
         rule.onNodeWithText("620 ml").performScrollTo().assertIsDisplayed()
