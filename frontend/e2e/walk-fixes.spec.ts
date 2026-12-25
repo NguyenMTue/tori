@@ -96,6 +96,14 @@ test("each page names its tab, and clothes have a plain cart button", async ({ p
   await expect.soft(page.locator(".product-buy").getByRole("button", { name: "Thêm vào giỏ", exact: true })).toBeVisible();
 });
 
+test("an unknown product leads on to both gear pages", async ({ page }) => {
+  await page.goto("/gear/no-such-gear");
+  await expect(page.getByRole("heading", { level: 1, name: "Không tìm thấy sản phẩm." })).toBeVisible();
+  const main = page.locator("main");
+  await expect(main.getByRole("link", { name: "Đồ đi xe" })).toHaveAttribute("href", "/riding-gear");
+  await expect(main.getByRole("link", { name: "Phụ tùng & dụng cụ" })).toHaveAttribute("href", "/parts-tools");
+});
+
 test("an unknown bike leads back to the list", async ({ page }) => {
   await page.goto("/bikes/no-such-bike");
   await expect(page.getByRole("heading", { name: "Không tìm thấy xe." })).toBeVisible();

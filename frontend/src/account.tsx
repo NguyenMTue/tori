@@ -160,7 +160,10 @@ function AccountForm({ locale, mode }: { locale: Locale; mode: AccountMode }) {
         await api("/auth/login", body);
         forget(false); // The tab may still show the talk of somebody before them.
         invalidate();
-        navigate(location.state?.next === "/account/security" ? "/account/security" : "/account", { replace: true });
+        const { next, ...rest } = location.state ?? {};
+        // The way back to the staff chat keeps what the visitor wanted to send.
+        if (next === "/support") navigate(next, { replace: true, state: rest });
+        else navigate(next === "/account/security" ? next : "/account", { replace: true });
       } else if (mode === "reset") {
         await api("/auth/email/reset", body);
         forget(false);
