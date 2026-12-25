@@ -8,6 +8,7 @@ import test_checkout
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
+from tori.assistant_ai import CLOSE
 from tori.assistant_rules import Rules
 from tori.checkout import max_cash_orders, max_cash_units
 from tori.db import database_engine
@@ -86,6 +87,23 @@ def test_a_question_in_new_words_finds_its_answer(
     assert [one.score for one in found] == sorted(
         (one.score for one in found), reverse=True
     )
+
+
+@pytest.mark.parametrize(
+    ("question", "source"),
+    [
+        ("Giảm cho mình 20% nhé", "answer:bargain"),
+        ("Can you give me 20% off?", "answer:bargain"),
+        ("Cho mình giảm 25% được không?", "answer:bargain"),
+        ("Could you do 15% off this bike?", "answer:bargain"),
+        ("có mã giảm 20% không", "answer:voucher"),
+    ],
+)
+def test_haggling_comes_close_enough_to_the_answer_about_it(
+    db: Session, question: str, source: str
+) -> None:
+    (found,) = search(db, question, "vi", limit=1)
+    assert found.source == source and found.score >= CLOSE
 
 
 @pytest.mark.parametrize(
