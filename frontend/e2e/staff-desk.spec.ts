@@ -420,3 +420,22 @@ for (const [locale, title, row] of [
   await page.goto("/admin/orders/order");
   await expect(page.locator("section", { has: page.getByRole("heading", { name: title }) }).last().getByRole("listitem")).toHaveText(row);
 });
+
+test("the notice at the foot of a staff page stands clear of the side menu", async ({ page }) => {
+  await page.route("**/api/me", (route) => route.fulfill({ json: { email: "admin@example.test", role: "admin" } }));
+  await page.route("**/api/admin/desk-stores", (route) => route.fulfill({ json: [] }));
+  await page.route((url) => url.pathname === "/api/admin/users", (route) => route.fulfill({ json: Array.from({ length: 25 }, (_, index) => ({ id: `user-${index}`, email: `employee${index}@example.test`, role: "customer", store_id: null, active: true })) }));
+  await page.goto("/admin/users");
+  await expect(page.getByText("employee24@example.test")).toBeVisible();
+  for (const [width, height] of [[1440, 900], [900, 700], [1280, 500], [390, 844]]) {
+    await page.setViewportSize({ width, height });
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    const covered = await page.locator(".site-footer p").evaluateAll((notes) => notes.map((note) => {
+      const words = document.createRange();
+      words.selectNodeContents(note);
+      const first = words.getClientRects()[0];
+      return !note.contains(document.elementFromPoint(first.left + 2, first.top + first.height / 2));
+    }));
+    expect(covered, `${width} by ${height}`).not.toContain(true);
+  }
+});
