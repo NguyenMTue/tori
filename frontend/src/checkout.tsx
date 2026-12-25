@@ -618,6 +618,9 @@ function CheckoutForm({ locale, cardReady, checkoutId }: { locale: Locale; cardR
         {!quote.payment_method && !!quote.deposit_minor && <p className="notice" data-tone="info">{locale === "vi"
           ? "Đơn này vượt mức tối đa của một lần thanh toán bằng thẻ, nên bạn đặt cọc trước. Tiền đặt cọc được trừ vào giá đơn hàng. Cửa hàng giữ hàng 7 ngày kể từ khi nhận được tiền cọc. Nếu bạn hủy trước khi nhận hàng hoặc không đến nhận kịp, bạn được hoàn lại toàn bộ tiền đặt cọc."
           : "This order is above the most that one card payment allows, so you pay a deposit first. The deposit is part of the price. The store holds the goods for 7 days from the moment the deposit is paid. If you cancel before pickup or do not collect in time, you get the whole deposit back."}</p>}
+        {quote.currency === "USD" && quote.total_minor > 0 && <p className="notice" data-tone="info">{locale === "vi"
+          ? `Toàn bộ ${money(quote.total_minor)} được trừ vào thẻ ngay, bằng đô la Mỹ.`
+          : `The full amount of ${money(quote.total_minor)} is charged to your card now, in US dollars.`}</p>}
         {quote.rate_stale && <p>{text.stale}</p>}
         {currencyChanged && <p role="alert">{text.changed}</p>}
         <p>{text.expiry}: <time dateTime={quote.expires_at}>{timestamp(quote.expires_at, locale)}</time></p>

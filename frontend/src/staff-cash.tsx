@@ -133,7 +133,7 @@ export function StaffCash({ locale, path, order, missed, reload }: { locale: Loc
     {due && parcel?.status === "preparing" && <p>{vi ? "Hãy xác nhận gửi kiện hàng trước." : "Dispatch the parcel first."}</p>}
     {text && <p ref={line} tabIndex={-1} role={note?.refused ? "alert" : "status"}>{text}</p>}
     {(atCounter || atDoor) && <div className="staff-actions">
-      {!!cash.deposit_minor && <Label>{vi ? "Mã phiếu thu (không bắt buộc)" : "Payment reference (optional)"}<Input value={reference} maxLength={180} onChange={(event) => setReference(event.target.value)} /></Label>}
+      {!!cash.deposit_minor && <Label className="grow">{vi ? "Mã phiếu thu (không bắt buộc)" : "Payment reference (optional)"}<Input value={reference} maxLength={180} onChange={(event) => setReference(event.target.value)} /></Label>}
       {order.trade_in && <label><input type="checkbox" checked={oldBikeChecked} onChange={(event) => setOldBikeChecked(event.target.checked)} /> {vi ? "Khách đã mang xe cũ đến và xe đúng như báo giá" : "The old bike is here and matches the quote"}</label>}
       <Button type="button" disabled={busy || !!order.trade_in && !oldBikeChecked} onClick={() => ask({ action, body: { action: "collect", amount_minor: cash.amount_minor, ...(reference.trim() && { reference: reference.trim() }), ...(order.trade_in && { trade_in_confirmed: true }) }, label: received,
       title: vi ? `Đã nhận đủ ${amount} tiền mặt?` : `Is the full ${amount} in cash received?`,

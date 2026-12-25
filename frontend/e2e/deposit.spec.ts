@@ -83,6 +83,39 @@ test("a bike above one card charge is paid with a deposit and the rest at the de
   await look(page, "order-received-real-vi");
 });
 
+test("the English checkout charges the same bike in full, in US dollars, and says so", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("tori-locale", "en"));
+  // The local shop has no exchange rate: its own offer comes back in dollars. test_deposit.py proves the real charge.
+  await page.route(/\/api\/quotes(\/preview)?$/, async (route) => {
+    const response = await route.fetch({ postData: { ...route.request().postDataJSON(), locale: "vi" } });
+    const offer = JSON.parse(await response.text(), (key, value) => key.endsWith("_minor") && typeof value === "number" ? Math.round(value / 250) : value);
+    await route.fulfill({ response, json: { ...offer, currency: "USD", deposit_minor: 0 } });
+  });
+  await page.goto("/");
+  const headers = { Origin: new URL(page.url()).origin };
+  const cart = await (await page.request.get("/api/cart")).json();
+  const line = await page.request.put(`/api/cart/lines/${bike}`, { headers, data: { checkout_id: cart.checkout_id, revision: cart.revision, quantity: 1 } });
+  expect(line.ok(), await line.text()).toBe(true);
+  await page.goto("/checkout");
+  await page.getByRole("textbox", { name: "Full name" }).fill("Dollar Buyer");
+  await page.getByRole("textbox", { name: "Email" }).fill("dollar@example.test");
+  await page.getByRole("textbox", { name: "Phone" }).fill("0900000000");
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await page.getByRole("combobox", { name: "Store", exact: true }).selectOption({ label: "Ho Chi Minh City" });
+  const review = page.getByRole("button", { name: "Review order", exact: true });
+  await review.click();
+  await page.getByRole("combobox", { name: "Pickup time" }).selectOption({ index: 1 });
+  const quoted = page.waitForResponse((response) => response.url().endsWith("/api/quotes"));
+  await review.click();
+  const quote = await (await quoted).json();
+  expect([quote.currency, quote.deposit_minor]).toEqual(["USD", 0]);
+  const full = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(quote.total_minor / 100);
+  await expect(page.locator(".checkout-totals")).toContainText(`Total${full}`);
+  await expect(page.locator(".notice[data-tone=info]")).toHaveText(`The full amount of ${full} is charged to your card now, in US dollars.`);
+  await expect(page.locator("main")).not.toContainText(/deposit/i);
+  await look(page, "checkout-en");
+});
+
 const id = "e0af9251-d199-4575-b2ca-59a20ae39ab2";
 const [total, deposit] = [108_555_058, 10_856_000];
 const rest = total - deposit;
