@@ -49,6 +49,7 @@ import vn.tori.shop.ui.common.Loading
 import vn.tori.shop.ui.common.Soft
 import vn.tori.shop.ui.common.formatMoney
 import vn.tori.shop.ui.common.isVietnamese
+import vn.tori.shop.ui.common.PageTitle
 import vn.tori.shop.ui.common.pageBar
 
 /** [onOpenWeb] opens a page of the website in the phone's browser; the mail with the link leads there too. */
@@ -62,7 +63,7 @@ fun AccountScreen(
     onOpenOrder: (id: String) -> Unit,
     onOpenWeb: (path: String) -> Unit,
 ) {
-    Scaffold(topBar = { TopAppBar(title = { Text(stringResource(R.string.account)) }, colors = pageBar()) }) { padding ->
+    Scaffold(topBar = { TopAppBar(title = { PageTitle(stringResource(R.string.account)) }, colors = pageBar()) }) { padding ->
         when (val profile = state.profile) {
             Load.Loading -> Centred(Modifier.padding(padding)) { Loading() }
             is Load.Failed -> ErrorWithRetry(profile.error, onRefresh, Modifier.padding(padding))
@@ -125,10 +126,10 @@ private fun ColumnScope.SignIn(state: AccountState, onSignIn: (String, String) -
 }
 
 @Composable
-private fun Problem(error: LoadError) = Problem(if (error == LoadError.OFFLINE) R.string.error_offline else R.string.error_server)
+fun Problem(error: LoadError) = Problem(if (error == LoadError.OFFLINE) R.string.error_offline else R.string.error_server)
 
 @Composable
-private fun Problem(text: Int) =
+fun Problem(text: Int) =
     Text(stringResource(text), Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error)
 
 @Composable

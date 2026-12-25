@@ -23,6 +23,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import vn.tori.shop.R
 import vn.tori.shop.data.api.Load
+import vn.tori.shop.data.api.LoadError
 import vn.tori.shop.data.api.OrderDetail
 import vn.tori.shop.data.api.Store
 import vn.tori.shop.data.optionText
@@ -32,6 +33,7 @@ import vn.tori.shop.ui.common.ErrorWithRetry
 import vn.tori.shop.ui.common.Loading
 import vn.tori.shop.ui.common.formatMoney
 import vn.tori.shop.ui.common.isVietnamese
+import vn.tori.shop.ui.common.PageTitle
 import vn.tori.shop.ui.common.pageBar
 import vn.tori.shop.ui.common.shopDay
 import vn.tori.shop.ui.common.shopTime
@@ -39,19 +41,27 @@ import vn.tori.shop.ui.common.shopTime
 /** What was ordered and where it is now. Changing it, and paying, is the shop's own page. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun OrderScreen(state: OrderState, onBack: () -> Unit, onRefresh: () -> Unit, onOpenPage: () -> Unit, onPay: () -> Unit) {
+fun OrderScreen(state: OrderState, onBack: () -> Unit, onRefresh: () -> Unit, onOpenPage: () -> Unit, onPay: () -> Unit, onSignIn: () -> Unit) {
     Scaffold(
         topBar = {
-            TopAppBar(title = { Text(stringResource(R.string.order)) }, navigationIcon = { BackButton(onBack) }, colors = pageBar())
+            TopAppBar(title = { PageTitle(stringResource(R.string.order)) }, navigationIcon = { BackButton(onBack) }, colors = pageBar())
         },
     ) { padding ->
         when (val order = state.order) {
             Load.Loading -> Centred(Modifier.padding(padding)) { Loading() }
-            is Load.Failed -> ErrorWithRetry(order.error, onRefresh, Modifier.padding(padding), R.string.order_missing)
+            is Load.Failed -> if (order.error == LoadError.SIGN_IN) {
+                Centred(Modifier.padding(padding)) {
+                    Problem(R.string.error_sign_in)
+                    Button(onSignIn) { Text(stringResource(R.string.sign_in)) }
+                }
+            } else {
+                ErrorWithRetry(order.error, onRefresh, Modifier.padding(padding), R.string.order_missing)
+            }
             is Load.Ready -> Column(
                 Modifier.padding(top = padding.calculateTopPadding()).verticalScroll(rememberScrollState()).padding(24.dp).navigationBarsPadding(),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
+                state.problem?.let { Problem(it) }
                 Head(order.data, onPay)
                 Goods(order.data)
                 Progress(order.data, state.pickupStore)

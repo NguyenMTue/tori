@@ -125,7 +125,7 @@ private fun ToriNav() {
                     entry<Product> { key -> ProductRoute(key.slug, key.gear, cart, ::back, ::open3d, onOpenCart = { select(Tab.CART) }) }
                     entry<Bike3d> { key -> Bike3dScreen(key.model, key.name, ::back, onOpenAr = { backStack.add(BikeAr(key.model)) }) }
                     entry<BikeAr> { key -> ArScreen(key.model, ::back) }
-                    entry<Order> { key -> OrderRoute(key.id, ::back, onOpenPage = { path, title -> backStack.add(Web(path, title)) }) }
+                    entry<Order> { key -> OrderRoute(key.id, ::back, onOpenPage = { path, title -> backStack.add(Web(path, title)) }, onSignIn = { select(Tab.ACCOUNT) }) }
                     entry<Web> { key ->
                         WebScreen(BuildConfig.ORIGIN, key.path, stringResource(R.string.api_locale), stringResource(key.title), ::back)
                     }
@@ -213,7 +213,7 @@ private fun AccountRoute(account: AccountViewModel, onOpenOrder: (String) -> Uni
 }
 
 @Composable
-private fun OrderRoute(id: String, onBack: () -> Unit, onOpenPage: (path: String, title: Int) -> Unit) {
+private fun OrderRoute(id: String, onBack: () -> Unit, onOpenPage: (path: String, title: Int) -> Unit, onSignIn: () -> Unit) {
     val api = (LocalContext.current.applicationContext as App).api
     val model = viewModel(key = id) { OrderViewModel(api, id) }
     val state by model.state.collectAsStateWithLifecycle()
@@ -225,6 +225,7 @@ private fun OrderRoute(id: String, onBack: () -> Unit, onOpenPage: (path: String
         onRefresh = model::refresh,
         onOpenPage = { onOpenPage("/orders/${Uri.encode(id)}", R.string.order) },
         onPay = { onOpenPage("/checkout?payment=${Uri.encode(id)}", R.string.checkout_title) },
+        onSignIn = onSignIn,
     )
 }
 

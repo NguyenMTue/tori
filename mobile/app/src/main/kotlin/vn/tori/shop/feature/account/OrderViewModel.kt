@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import vn.tori.shop.data.api.Load
+import vn.tori.shop.data.api.LoadError
 import vn.tori.shop.data.api.OrderDetail
 import vn.tori.shop.data.api.Store
 import vn.tori.shop.data.api.ToriApi
@@ -20,6 +21,8 @@ data class OrderState(
     val pickupStore: Store? = null,
     /** Asking again while the last answer is still on the page. */
     val refreshing: Boolean = false,
+    /** Why the page still shows an older answer. */
+    val problem: LoadError? = null,
 )
 
 class OrderViewModel(private val api: ToriApi, private val id: String) : ViewModel() {
@@ -30,9 +33,13 @@ class OrderViewModel(private val api: ToriApi, private val id: String) : ViewMod
 
     fun refresh() {
         job?.cancel()
-        mutableState.update { it.copy(order = if (it.order is Load.Failed) Load.Loading else it.order, refreshing = true) }
+        mutableState.update { it.copy(order = if (it.order is Load.Failed) Load.Loading else it.order, refreshing = true, problem = null) }
         job = viewModelScope.launch {
             val order = load { api.order(id) }
+            if (order is Load.Failed && order.error !in setOf(LoadError.MISSING, LoadError.SIGN_IN) && state.value.order.data != null) {
+                mutableState.update { it.copy(refreshing = false, problem = order.error) }
+                return@launch
+            }
             mutableState.update { it.copy(order = order, refreshing = false) }
             val storeId = order.data?.pickupStoreId ?: return@launch
             // Without the stores only the name of this one is missing.

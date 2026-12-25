@@ -44,6 +44,7 @@ import vn.tori.shop.ui.common.RateCredit
 import vn.tori.shop.ui.common.ShopImage
 import vn.tori.shop.ui.common.Soft
 import vn.tori.shop.ui.common.isVietnamese
+import vn.tori.shop.ui.common.PageTitle
 import vn.tori.shop.ui.common.pageBar
 import vn.tori.shop.ui.common.priceText
 import vn.tori.shop.ui.common.shopTime
@@ -76,7 +77,7 @@ fun CartScreen(
     onSignIn: () -> Unit,
     onCheckout: () -> Unit,
 ) {
-    Scaffold(topBar = { TopAppBar(title = { Text(stringResource(R.string.cart)) }, colors = pageBar()) }) { padding ->
+    Scaffold(topBar = { TopAppBar(title = { PageTitle(stringResource(R.string.cart)) }, colors = pageBar()) }) { padding ->
         val cart = state.cart
         if (cart == null) {
             Centred(Modifier.padding(padding)) {

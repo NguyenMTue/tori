@@ -14,6 +14,7 @@ import vn.tori.shop.data.api.Load
 import vn.tori.shop.data.api.LoadError
 import vn.tori.shop.data.api.Profile
 import vn.tori.shop.data.api.ToriApi
+import vn.tori.shop.data.api.data
 import vn.tori.shop.data.api.load
 
 data class AccountState(
@@ -22,7 +23,7 @@ data class AccountState(
     val orders: Load<List<AccountOrder>> = Load.Loading,
     /** Signing in or out. */
     val busy: Boolean = false,
-    /** Why the last sign-in or sign-out did not work. */
+    /** Why the last sign-in, sign-out or refresh did not work. */
     val error: LoadError? = null,
 )
 
@@ -45,11 +46,17 @@ class AccountViewModel(private val api: ToriApi, private val onSession: () -> Un
                 mutableState.update { AccountState(profile = Load.Ready(null), error = it.error) }
                 return@launch
             }
-            mutableState.update { it.copy(profile = answer) }
+            if (answer is Load.Failed && state.value.profile.data != null) {
+                mutableState.update { it.copy(error = answer.error) }
+                return@launch
+            }
+            mutableState.update { it.copy(profile = answer, error = null) }
             // The shop keeps no orders for its own staff.
             if (answer is Load.Ready && answer.data.role == "customer") {
                 val orders = load { api.orders() }
-                mutableState.update { it.copy(orders = orders) }
+                mutableState.update {
+                    if (orders is Load.Failed && it.orders.data != null) it.copy(error = orders.error) else it.copy(orders = orders)
+                }
             }
         }
     }

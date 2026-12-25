@@ -31,7 +31,9 @@ class OrderTest {
         assertNotNull(model.state.value.order.data)
         shop.close()
         model.refresh()
-        assertNotNull(model.settled().order.data)
+        val state = model.settled()
+        assertNotNull(state.order.data)
+        assertEquals(LoadError.OFFLINE, state.problem)
     }
 
     @Test

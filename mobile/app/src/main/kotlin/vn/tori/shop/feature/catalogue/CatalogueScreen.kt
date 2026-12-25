@@ -64,6 +64,7 @@ import vn.tori.shop.ui.common.RateCredit
 import vn.tori.shop.ui.common.ShopImage
 import vn.tori.shop.ui.common.formatVnd
 import vn.tori.shop.ui.common.isVietnamese
+import vn.tori.shop.ui.common.PageTitle
 import vn.tori.shop.ui.common.pageBar
 import vn.tori.shop.ui.common.priceText
 
@@ -81,7 +82,7 @@ fun CatalogueScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(if (state.gear) R.string.gear else R.string.bikes)) },
+                title = { PageTitle(stringResource(if (state.gear) R.string.gear else R.string.bikes)) },
                 actions = {
                     TextButton(onSwitchLanguage) { Text(stringResource(R.string.other_language)) }
                 },

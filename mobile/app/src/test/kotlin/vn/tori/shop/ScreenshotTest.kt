@@ -72,5 +72,5 @@ class ScreenshotTest {
 
     @Test
     @Config(qualifiers = "+night")
-    fun orderDark() = capture { OrderScreen(orderState, {}, {}, {}, {}) }
+    fun orderDark() = capture { OrderScreen(orderState, {}, {}, {}, {}, {}) }
 }

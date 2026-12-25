@@ -114,8 +114,8 @@ class AccountTest {
         settled { it.orders is Load.Ready }
         shop.close()
         model.refresh()
-        Thread.sleep(300)
-        assertEquals("an@example.test", model.state.value.profile.data?.email)
-        assertEquals(1, model.state.value.orders.data?.size)
+        val state = settled { it.error != null }
+        assertEquals("an@example.test", state.profile.data?.email)
+        assertEquals(1, state.orders.data?.size)
     }
 }

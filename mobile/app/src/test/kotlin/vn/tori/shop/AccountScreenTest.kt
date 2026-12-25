@@ -50,7 +50,7 @@ class AccountScreenTest {
     }
 
     private fun show(state: OrderState) = rule.setContent {
-        ToriTheme { OrderScreen(state, { done += "back" }, { done += "refresh" }, { done += "page" }, { done += "pay" }) }
+        ToriTheme { OrderScreen(state, { done += "back" }, { done += "refresh" }, { done += "page" }, { done += "pay" }, { done += "sign in" }) }
     }
 
     @Test
@@ -137,7 +137,15 @@ class AccountScreenTest {
     @Test
     fun `an order page whose session has ended leads to the sign-in`() {
         show(OrderState(Load.Failed(LoadError.SIGN_IN)))
-        rule.onNode(hasText("Sign in") and hasClickAction()).assertIsDisplayed()
+        rule.onNode(hasText("Sign in") and hasClickAction()).performClick()
+        assertEquals(listOf("sign in"), done)
+    }
+
+    @Test
+    fun `an older answer says that the connection is lost`() {
+        show(orderState.copy(problem = LoadError.OFFLINE))
+        rule.onNodeWithText("No connection. Check your network and try again.").assertIsDisplayed()
+        rule.onNodeWithText("Confirmed").assertIsDisplayed()
     }
 
     @Test

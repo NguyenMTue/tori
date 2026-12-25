@@ -29,6 +29,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -57,6 +58,10 @@ fun isVietnamese() = stringResource(R.string.api_locale) == "vi"
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun pageBar() = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background)
+
+/** The title in the bar, a heading for TalkBack. */
+@Composable
+fun PageTitle(text: String) = Text(text, Modifier.semantics { heading() })
 
 @Composable
 fun Loading(modifier: Modifier = Modifier) {
