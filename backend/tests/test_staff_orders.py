@@ -509,6 +509,76 @@ def test_the_staff_list_is_newest_first_on_every_page(
     assert shown == [*sorted(placed[2:]), placed[1], placed[0]]
 
 
+def test_an_old_payment_to_check_is_counted_and_found_behind_newer_orders(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    _, sku, stores = checkout_data
+    mark = sku[:12]
+    old = place(sku, stores[0], "kept", name=f"Lan {mark}")
+    there = place(sku, stores[1], "pending", name=f"Lan {mark}")
+    path = "/api/admin/payment-reviews"
+    with (
+        TestClient(app, base_url=origin, client=(f"adm-{sku}", 5000)) as admin,
+        TestClient(app, base_url=origin, client=(f"one-{sku}", 5000)) as one,
+        TestClient(app, base_url=origin, client=(f"two-{sku}", 5000)) as two,
+    ):
+        assert admin.get(path).status_code == 403
+        staff_login(admin, None)
+        staff_login(one, stores[0])
+        staff_login(two, stores[1])
+
+        def count(client: TestClient, **params: int) -> int:
+            answer = client.get(path, params=params)
+            assert answer.status_code == 200, answer.text
+            number: int = answer.json()["count"]
+            return number
+
+        def found(client: TestClient, **params: str | int) -> list[UUID]:
+            answer = client.get("/api/admin/orders", params=params)
+            assert answer.status_code == 200, answer.text
+            return [UUID(row["id"]) for row in answer.json()]
+
+        # The database keeps the orders of other tests, so count what is new.
+        everywhere, here, elsewhere = count(admin), count(one), count(two)
+        with Session(database_engine()) as db, db.begin():
+            db.get_one(Payment, old).review_reason = "settlement_mismatch"
+            saved = db.get_one(Order, old).snapshot
+            placed = datetime.fromisoformat(saved["reserved_at"])
+            for minutes in range(1, 31):
+                later = (placed + timedelta(minutes=minutes)).isoformat()
+                copy_order(db, old, snapshot={**saved, "reserved_at": later})
+        first = found(admin, q=mark)
+        assert len(first) == 25
+        assert old not in first
+        assert found(admin, q=mark, state="payment_review") == [old]
+        checks: dict[str, str | int] = {"q": mark, "state": "payment_review"}
+        assert found(one, **checks) == [old]
+        assert found(two, **checks) == []
+        assert found(admin, **checks, store_id=stores[1]) == []
+        assert count(admin) == everywhere + 1
+        assert (count(one), count(two)) == (here + 1, elsewhere)
+        assert count(admin, store_id=stores[0]) == here + 1
+        assert count(admin, store_id=stores[1]) == elsewhere
+        assert one.get(path, params={"store_id": stores[1]}).status_code == 404
+
+        # A held refund is one too, only for the store whose items it pays back.
+        with Session(database_engine()) as db, db.begin():
+            db.get_one(Payment, old).review_reason = None
+            order = db.get_one(Order, there)
+            unit = db.scalars(
+                select(OrderUnit).join(OrderLine).where(OrderLine.order_id == there)
+            ).one()
+            amount = db.get_one(Payment, there).expected_minor
+            decide_capture(db, there, uuid4().hex, amount, order.currency)
+            sale = capture_for_refund(db, order)
+            refund = reserve_refund(db, order, sale, uuid4().hex, [unit])
+            assert refund is not None
+            refund.status = "blocked"
+        assert found(one, **checks) == []
+        assert found(two, **checks) == [there]
+        assert (count(one), count(two)) == (here, elsewhere + 1)
+
+
 def test_the_staff_list_says_what_was_bought_and_paid(
     checkout_data: tuple[TestClient, str, list[int]],
 ) -> None:

@@ -113,6 +113,10 @@ class DeskOrderRow(DeskOrderSummary):
     payment_status: PaymentStatus | Literal["refund_due"]
 
 
+class PaymentReviews(BaseModel):
+    count: int
+
+
 class DeskUnit(BaseModel):
     last_event_id: int
     owned_bike: DeskBike | None
@@ -262,6 +266,18 @@ def refund_scope(store_id: int) -> ColumnElement[bool]:
     return or_(whole, unit_scope(store_id), Refund.booking_id.in_(visits))
 
 
+def to_check(store_id: int | None) -> ColumnElement[bool]:
+    """Orders with a payment review on their row, for a query that joins the payment."""
+    held = select(Refund.order_id).where(Refund.status.in_(("blocked", "needs_review")))
+    if store_id is not None:
+        held = (
+            held.outerjoin(RefundUnit, RefundUnit.refund_id == Refund.id)
+            .outerjoin(OrderUnit, OrderUnit.id == RefundUnit.unit_id)
+            .where(refund_scope(store_id))
+        )
+    return or_(Payment.review_reason.is_not(None), Order.id.in_(held))
+
+
 def store_refunds(
     db: Session, order_id: UUID, store_id: int | None
 ) -> list[RefundView]:
@@ -358,7 +374,8 @@ def orders(
     offset: Annotated[int, Query(ge=0, le=2_147_483_647)] = 0,
     limit: Annotated[int, Query(ge=1, le=100)] = 25,
     q: Annotated[str, Query(max_length=320)] = "",
-    state: Literal["pending", "checking", "kept", "closed"] | None = None,
+    state: Literal["pending", "checking", "kept", "closed", "payment_review"]
+    | None = None,
     store_id: Annotated[int | None, Query(gt=0, le=2_147_483_647)] = None,
 ) -> list[DeskOrderRow]:
     response.headers["Cache-Control"] = "no-store"
@@ -381,7 +398,9 @@ def orders(
             query = query.where(order_scope(actor.store_id))
         elif store_id is not None:
             query = query.where(order_scope(store_id))
-        if state is not None:
+        if state == "payment_review":
+            query = query.where(to_check(actor.store_id))
+        elif state is not None:
             query = query.where(Order.state == state)
         if term := q.strip():
             query = query.where(order_match(term))
@@ -428,6 +447,31 @@ def orders(
                 payment,
             ) in rows
         ]
+
+
+@router.get("/payment-reviews")
+def payment_reviews(
+    request: Request,
+    response: Response,
+    db: Database,
+    store_id: Annotated[int | None, Query(gt=0, le=2_147_483_647)] = None,
+) -> PaymentReviews:
+    """How many orders the list shows under state=payment_review."""
+    response.headers["Cache-Control"] = "no-store"
+    with db.begin():
+        actor = staff_user(request, db)
+        if store_id is not None:
+            require_store(actor, store_id)
+        query = (
+            select(func.count())
+            .select_from(Order)
+            .outerjoin(Payment, Payment.order_id == Order.id)
+            .where(to_check(actor.store_id))
+        )
+        scope = actor.store_id if actor.store_id is not None else store_id
+        if scope is not None:
+            query = query.where(order_scope(scope))
+        return PaymentReviews(count=db.scalar(query) or 0)
 
 
 @router.get("/orders/{order_id}")

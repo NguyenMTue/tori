@@ -137,22 +137,28 @@ export function StaffOrders({ locale }: { locale: Locale }) {
   const { data: stores } = useAdminData<Store[]>("/admin/desk-stores");
   const query = new URLSearchParams([["offset", String(offset)], ...Object.entries(filters).filter(([, value]) => value)]);
   const { data, error } = useAdminData<Row[]>(`/admin/orders?${query}`);
+  const { data: checks, error: checksFailed } = useAdminData<{ count: number }>(`/admin/payment-reviews${filters.store_id && `?store_id=${filters.store_id}`}`);
+  const search = useRef<HTMLInputElement>(null);
   const filter = (change: Partial<typeof filters>) => setList({ filters: { ...filters, ...change }, offset: 0 });
   return <>
     <h1>{vi ? "Đơn hàng" : "Orders"}</h1>
     <OpenWarrantyRequests locale={locale}>
       <form className="staff-actions" role="search" onSubmit={(event) => { event.preventDefault(); filter({ q: String(new FormData(event.currentTarget).get("q")).trim() }); }}>
-        <Label className="grow">{vi ? "Tìm theo mã đơn, tên, điện thoại hoặc email" : "Search by order number, name, phone or email"}<Input type="search" name="q" maxLength={320} defaultValue={filters.q} /></Label>
+        <Label className="grow">{vi ? "Tìm theo mã đơn, tên, điện thoại hoặc email" : "Search by order number, name, phone or email"}<Input type="search" name="q" ref={search} maxLength={320} defaultValue={filters.q} /></Label>
         <Button type="submit">{vi ? "Tìm" : "Search"}</Button>
         <Label>{vi ? "Trạng thái" : "Status"}<NativeSelect value={filters.state} onChange={(event) => filter({ state: event.target.value })}>
           <NativeSelectOption value="">{vi ? "Tất cả" : "All"}</NativeSelectOption>
           {["pending", "checking", "kept", "closed"].map((state) => <NativeSelectOption key={state} value={state}>{statusLabel(state, locale)}</NativeSelectOption>)}
+          <NativeSelectOption value="payment_review">{vi ? "Cần kiểm tra thanh toán" : "Payment needs review"}</NativeSelectOption>
         </NativeSelect></Label>
         {stores && stores.length > 1 && <Label>{vi ? "Cửa hàng" : "Store"}<NativeSelect value={filters.store_id} onChange={(event) => filter({ store_id: event.target.value })}>
           <NativeSelectOption value="">{vi ? "Tất cả" : "All"}</NativeSelectOption>
           {stores.map((store) => <NativeSelectOption key={store.id} value={store.id}>{vi ? store.name_vi : store.name_en}</NativeSelectOption>)}
         </NativeSelect></Label>}
       </form>
+      {checksFailed ? <p role="note">{vi ? "Không đếm được các đơn cần kiểm tra thanh toán. Hãy tải lại trang." : "Could not count the orders whose payment needs review. Reload the page."}</p>
+        : !!checks?.count && <p role="note">{vi ? `${checks.count} đơn cần kiểm tra thanh toán.` : checks.count === 1 ? "1 order has a payment that needs review." : `${checks.count} orders have a payment that needs review.`}{" "}
+          <Button type="button" variant="link" onClick={() => { if (search.current) search.current.value = ""; filter({ q: "", state: "payment_review" }); }}>{vi ? "Xem các đơn này" : "Show these orders"}</Button></p>}
       {error ? <p role="alert">{vi ? "Không tải được đơn hàng." : "Could not load orders."}</p>
         : !data ? <Loading locale={locale} rows={8} />
         : data.length ? <ul className="admin-product-list staff-list">{data.map((row) =>

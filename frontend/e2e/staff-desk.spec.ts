@@ -260,6 +260,44 @@ test("a refused role grant says what to do next", async ({ page }) => {
   }
 });
 
+for (const [locale, notice, show, status] of [
+  ["vi", "2 đơn cần kiểm tra thanh toán.", "Xem các đơn này", "Trạng thái"],
+  ["en", "2 orders have a payment that needs review.", "Show these orders", "Status"],
+] as const) {
+  test(`${locale}: the order list says how many payments need review and shows them`, async ({ page }) => {
+    const asked: string[] = [];
+    let count = 2;
+    await page.addInitScript((value) => localStorage.setItem("tori-locale", value), locale);
+    await page.route("**/api/me", (route) => route.fulfill({ json: { email: "admin@example.test", role: "admin" } }));
+    await page.route("**/api/admin/desk-stores", (route) => route.fulfill({ json: [{ id: 1, name_vi: "Hà Nội", name_en: "Hanoi" }, { id: 2, name_vi: "Huế", name_en: "Hue" }] }));
+    await page.route((url) => url.pathname === "/api/admin/payment-reviews", (route) => route.fulfill({ json: { count: new URL(route.request().url()).searchParams.get("store_id") === "2" ? 0 : count } }));
+    await page.route((url) => url.pathname === "/api/admin/orders", (route) => {
+      asked.push(new URL(route.request().url()).searchParams.toString());
+      return route.fulfill({ json: [{ id: orderId, state: "kept", payment_reviews: [], currency: "VND" }] });
+    });
+    await page.goto("/admin/orders");
+    const note = page.getByRole("note").filter({ hasText: notice });
+    await expect(note).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
+    const search = page.getByRole("searchbox");
+    await search.fill("Lan");
+    await search.press("Enter");
+    await expect.poll(() => asked.at(-1)).toBe("offset=0&q=Lan");
+    await note.getByRole("button", { name: show }).click();
+    await expect.poll(() => asked.at(-1)).toBe("offset=0&state=payment_review");
+    await expect(search).toHaveValue("");
+    await expect(page.getByRole("combobox", { name: status })).toHaveValue("payment_review");
+    // The number follows the store of the list, and none is no notice.
+    await page.getByRole("combobox", { name: locale === "vi" ? "Cửa hàng" : "Store" }).selectOption("2");
+    await expect.poll(() => asked.at(-1)).toBe("offset=0&state=payment_review&store_id=2");
+    await expect(note).toHaveCount(0);
+    count = 0;
+    await page.reload();
+    await expect(page.locator(".staff-list li")).toHaveCount(1);
+    await expect(page.getByRole("note")).toHaveCount(0);
+  });
+}
+
 test("the order list shows the day in Vietnam, and the total where the server gives it", async ({ page }) => {
   await page.route("**/api/me", (route) => route.fulfill({ json: { email: "admin@example.test", role: "admin" } }));
   await page.route("**/api/admin/desk-stores", (route) => route.fulfill({ json: [{ id: 1, name_vi: "Hà Nội", name_en: "Hanoi" }] }));
