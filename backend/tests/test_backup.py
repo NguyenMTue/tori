@@ -189,7 +189,7 @@ def exists(name: str) -> bool:
     try:
         with engine.connect() as db:
             found = text("SELECT count(*) FROM pg_database WHERE datname = :name")
-            return db.scalar(found, {"name": name}) == 1
+            return bool(db.scalar(found, {"name": name}))
     finally:
         engine.dispose()
 
