@@ -105,13 +105,13 @@ function DrawnRoad({ share, moving, label, store, target }: { share: number; mov
   const [a, b, c] = half ? [320, 390, 290] : [330, 250, 320];
   const y = (1 - t) ** 2 * a + 2 * t * (1 - t) * b + t * t * c;
   return <div className="trip-drawn" role="img" aria-label={label}>
-    <svg viewBox="0 100 600 400" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+    <svg viewBox="0 110 600 280" aria-hidden="true">
       <g className="trip-houses"><path d="M60 270h50v-90h-50zM118 262h34v-130h-34zM430 290h44V170h-44zM482 286h60V210h-60z" /></g>
       <g className="trip-trees"><circle cx="232" cy="255" r="24" /><circle cx="392" cy="272" r="18" /></g>
       <path className="trip-ground" d="M0 330Q150 250 300 320T600 290V600H0Z" /><path className="trip-lane" d="M0 352Q150 272 300 342T600 312" />
-      <text x="24" y="420">{store}</text><text x="576" y="420" textAnchor="end">{target}</text>
       <g className="trip-bird" data-moving={moving || undefined} style={{ transform: `translate(${at - 48}px, ${y - 72}px)` }}><svg width="96" height="96"><Courier /></svg></g>
     </svg>
+    <div className="trip-ends"><span>{store}</span><span>{target}</span></div>
   </div>;
 }
 
@@ -163,11 +163,12 @@ export function TripCard({ locale, path, row, seen, name, desk, cashDue }: { loc
   const arrives = riding ? Date.parse(seen.server_time) + trip.remaining_seconds * 1000 : undefined;
   const times: Record<string, string | null | undefined> = { ...Object.fromEntries(trip.steps.map(({ step, at }) => [step, at])), delivered: row.delivered_at };
   const steps = Object.entries(text.steps);
-  const current = trip.state === "delivered" ? steps.length - 1 : { left: 0, on_way: 1, near: 2, arrived: 2 }[trip.step];
+  // At the door the ride is over and nothing is delivered yet: between two steps, so none is the current one.
+  const current = trip.state === "delivered" ? steps.length - 1 : { left: 0, on_way: 1, near: 2, arrived: 2.5 }[trip.step];
   const moving = motion && !!trip.rate;
 
   return <section className="trip" aria-label={name ?? text.label}>
-    <div className="trip-view">
+    <div className="trip-view" data-map={map || undefined}>
       {map ? <MapBoundary onFail={fail}><Suspense fallback={<p role="status">{text.loading}</p>}>
         {road ? <TripMap key={`${trip.id}:${locale}:${theme}`} locale={locale} road={road} share={share} moving={moving} tilted={tilted} store={text.store} target={target} onFail={fail} /> : <p role="status">{text.loading}</p>}
       </Suspense></MapBoundary> : <DrawnRoad share={share()} moving={moving} label={text.picture} store={text.store} target={target} />}
@@ -185,7 +186,7 @@ export function TripCard({ locale, path, row, seen, name, desk, cashDue }: { loc
         <span>{label}{index < current && <span className="sr-only"> ({text.done})</span>}</span>{times[step] && <time dateTime={times[step]}>{clock(times[step])}</time>}
       </li>)}</ol>
       <div className="toolbar">
-        {map && <Button type="button" onClick={() => setTilted(!tilted)}>{tilted ? text.flat : text.tilt}</Button>}
+        {map && <Button type="button" variant="outline" onClick={() => setTilted(!tilted)}>{tilted ? text.flat : text.tilt}</Button>}
         {trip.position && <Button type="button" variant="outline" onClick={() => { setBroken(false); setMapOpen(!map); }}>{map ? text.drawn : text.map}</Button>}
         {riding && <Button type="button" variant="outline" onClick={() => setMotion(!motion)}>{motion ? text.stop : text.go}</Button>}
       </div>

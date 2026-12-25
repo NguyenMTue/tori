@@ -22,7 +22,7 @@ export function TripDesk({ locale, path, shipment, seen, name, cashDue, busy, er
   const wait = !!seen && stale === seen;
   const steer = (action: string, more = {}) => void send({ action, revision: trip?.revision, ...more });
   const riding = trip?.state === "moving" || trip?.state === "paused";
-  if (shipment.status === "shipped" && shipment.tracking && !trip) return <p>{vi ? "Kiện hàng đã có mã vận đơn nên không giao mô phỏng được." : "The parcel has a tracking number, so its delivery cannot be simulated."}</p>;
+  if (shipment.status === "shipped" && shipment.tracking && !trip) return <p className="trip-note">{vi ? "Kiện hàng đã có mã vận đơn nên không giao mô phỏng được." : "The parcel has a tracking number, so its delivery cannot be simulated."}</p>;
   return <>
     {seen && row && <TripCard locale={locale} path={path} row={row} seen={seen} name={name} desk cashDue={cashDue} />}
     {riding && <div className="staff-actions" role="group" aria-label={vi ? "Điều khiển mô phỏng" : "Simulation controls"}>
