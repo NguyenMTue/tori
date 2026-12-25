@@ -43,6 +43,7 @@ import vn.tori.shop.ui.common.LineUp
 import vn.tori.shop.ui.common.Loading
 import vn.tori.shop.ui.common.RateCredit
 import vn.tori.shop.ui.common.Soft
+import vn.tori.shop.ui.common.formatVnd
 import vn.tori.shop.ui.common.isVietnamese
 import vn.tori.shop.ui.common.PageTitle
 import vn.tori.shop.ui.common.pageBar
@@ -162,9 +163,9 @@ private fun Step(sign: String, description: String, enabled: Boolean, onClick: (
     OutlinedButton(onClick, enabled = enabled) { Text(sign, Modifier.semantics { contentDescription = description }) }
 
 @Composable
-private fun Remove(name: String, enabled: Boolean, onClick: () -> Unit) {
+private fun Remove(name: String, enabled: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val description = stringResource(R.string.remove_item, name)
-    TextButton(onClick, enabled = enabled) { Text(stringResource(R.string.remove), Modifier.semantics { contentDescription = description }) }
+    TextButton(onClick, modifier, enabled) { Text(stringResource(R.string.remove), Modifier.semantics { contentDescription = description }) }
 }
 
 @Composable
@@ -177,7 +178,7 @@ private fun Services(cart: Cart, names: Map<String, Service>, enabled: Boolean, 
         Column {
             Text(name)
             Soft(shopTime(service.startsAt, vi))
-            Remove(name, enabled) { onRemove(service.id) }
+            Remove(name, enabled, LineUp) { onRemove(service.id) }
         }
     }
 }
@@ -200,6 +201,9 @@ private fun Summary(cart: Cart, state: CartState, onCheckout: () -> Unit) {
         }
     }
     Soft(stringResource(R.string.subtotal_note))
+    // The server decides by the same sum, in either language.
+    cart.cardLimitVnd?.takeIf { limit -> cart.lines.sumOf { (it.unitVnd ?: 0) * it.quantity } > limit }
+        ?.let { Text(stringResource(R.string.deposit_rule, formatVnd(it, vi))) }
     RateCredit(cart.usdRate)
     val problems = cart.lines.mapNotNull { line ->
         val name = line.name(vi)

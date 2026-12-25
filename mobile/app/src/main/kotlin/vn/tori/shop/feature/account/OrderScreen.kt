@@ -161,6 +161,7 @@ private fun Payment(order: OrderDetail) {
         "deposit_paid" -> R.string.payment_deposit_paid to null
         "paid" -> R.string.payment_paid to R.string.payment_paid_note
         "no_charge" -> R.string.payment_no_charge to R.string.payment_no_charge_note
+        "partly_refunded" -> R.string.payment_partly_refunded to R.string.payment_partly_refunded_note
         "refunded" -> R.string.payment_refunded to R.string.payment_refunded_note
         else -> return
     }

@@ -142,6 +142,8 @@
     <string name="payment_paid_note">No further payment is needed for this order.</string>
     <string name="payment_no_charge">No payment needed</string>
     <string name="payment_no_charge_note">This order does not require payment.</string>
+    <string name="payment_partly_refunded">Partly refunded</string>
+    <string name="payment_partly_refunded_note">The refunded amount is under Refunds below.</string>
     <string name="payment_refunded">Refunded</string>
     <string name="payment_refunded_note">The money has been refunded.</string>
     <string name="order_cash">Not paid yet. Pay %1$s in cash when you receive the order.</string>
@@ -150,6 +152,7 @@
     <string name="order_trade_in">Trade-in credit: %1$s</string>
     <string name="order_cash_until">Pay at the counter of the pickup store by %1$s. After that the order is cancelled.</string>
     <string name="order_cash_courier">The courier takes the cash before handing over the parcel.</string>
+    <string name="deposit_rule">Orders above %1$s: 10%% deposit online in Vietnamese dong, store pickup only, goods held 7 days.</string>
     <string name="deposit_paid">Deposit of %1$s paid. Pay the remaining %2$s at the store. If you cancel before pickup or do not come in time, you get the whole deposit back.</string>
     <string name="deposit_note">The deposit by card is %1$s, the remaining %2$s is paid at the store. The store holds the goods for 7 days from the moment the deposit is paid.</string>
     <string name="deposit_back">You get the whole deposit of %1$s back and do not have to pay the rest.</string>

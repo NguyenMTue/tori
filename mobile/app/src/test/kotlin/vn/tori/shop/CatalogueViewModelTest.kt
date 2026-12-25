@@ -75,6 +75,9 @@ class CatalogueViewModelTest {
     fun `too many requests, a broken answer and no connection are told apart`() {
         answer = { reply("{}", 429) }
         assertEquals(Load.Failed(LoadError.BUSY, status = 429), shown().bikes)
+        // A server that is starting again answers with a page, not with JSON.
+        answer = { MockResponse.Builder().code(503).setHeader("Retry-After", "5").body("<html>").build() }
+        assertEquals(Load.Failed(LoadError.SERVER, status = 503), shown().bikes)
         answer = { reply("""{"not":"a list"}""") }
         assertEquals(Load.Failed(LoadError.SERVER), shown().bikes)
         val unreachable = model()

@@ -142,6 +142,24 @@ class CartScreenTest {
     }
 
     @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `the button below a workshop service lines up with its name`() {
+        show(CartState(cart.copy(lines = emptyList(), services = listOf(CartService("v1", "quick-check", "2026-12-28T03:00:00Z")))))
+        val above = rule.onNodeWithText("Mon 28/12, 10:00").getUnclippedBoundsInRoot().left
+        rule.onNodeWithText("Remove", useUnmergedTree = true).assertLeftPositionInRootIsEqualTo(above)
+    }
+
+    @Test
+    fun `only a cart above the shop's limit names the deposit`() {
+        val state = mutableStateOf(CartState(cart.copy(cardLimitVnd = 13_300_000)))
+        rule.setContent { ToriTheme { CartScreen(state.value, {}, { _, _ -> }, {}, {}, {}, {}, {}) } }
+        rule.onNodeWithText("deposit", substring = true).assertDoesNotExist()
+        state.value = CartState(cart.copy(cardLimitVnd = 13_299_999))
+        rule.onNodeWithText("Orders above ₫13,299,999: 10% deposit online in Vietnamese dong, store pickup only, goods held 7 days.")
+            .performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
     fun `a workshop service is shown by its name`() {
         val service = CartService("v1", "quick-check", "2026-12-28T03:00:00Z")
         show(CartState(cart.copy(services = listOf(service)), services = mapOf("quick-check" to Service("quick-check", "Kiểm tra nhanh", "Quick check"))))

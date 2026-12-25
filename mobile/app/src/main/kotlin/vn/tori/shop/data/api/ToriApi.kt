@@ -175,6 +175,8 @@ data class BikeDetail(
     val specs: JsonObject,
     @SerialName("usd_rate") val usdRate: UsdRate?,
     val variants: List<Variant>,
+    /** Above this sum the shop takes a deposit and does not deliver. */
+    @SerialName("card_limit_vnd") val cardLimitVnd: Long? = null,
 )
 
 /** A photo the shop's staff added; [alt] says what it shows. */
@@ -232,6 +234,8 @@ data class Cart(
     val lines: List<CartLine>,
     val services: List<CartService> = emptyList(),
     @SerialName("usd_rate") val usdRate: UsdRate? = null,
+    /** Above this sum the shop takes a deposit and does not deliver. */
+    @SerialName("card_limit_vnd") val cardLimitVnd: Long? = null,
 ) {
     val count get() = lines.sumOf { it.quantity } + services.size
 }

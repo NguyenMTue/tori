@@ -306,6 +306,7 @@ class AccountScreenTest {
         }
         says(""""payment_status":"paid"""", "Paid", "No further payment is needed for this order.")
         says(""""payment_status":"no_charge"""", "No payment needed", "This order does not require payment.")
+        says(""""payment_status":"partly_refunded"""", "Partly refunded", "The refunded amount is under Refunds below.")
         says(""""payment_status":"refunded"""", "Refunded", "The money has been refunded.")
         // The bank is asked again about an order that is already confirmed.
         says(""""payment_status":"checking"""", "Payment being checked", "Wait for confirmation; do not pay again.")
@@ -324,6 +325,30 @@ class AccountScreenTest {
         show(OrderState(Load.Ready(sent(""""state":"pending","payment_status":"something_new""""))))
         rule.onNodeWithText("Payment pending").assertIsDisplayed()
         listOf("aid", "efunded", "something_new", "Resume card payment").forEach { rule.onNodeWithText(it, substring = true).assertDoesNotExist() }
+    }
+
+    @Test
+    fun `words from a newer server never break the page`() {
+        val time = "2026-12-28T03:00:00Z"
+        val state = OrderState(
+            Load.Ready(
+                sent(
+                    """"state":"new_state","payment_status":"new_status","pickup_store_id":9,"new_field":{"a":[1]},
+                    "cash":{"method":"new_method","state":"new_cash","amount_minor":5},
+                    "appointment":{"state":"new_pickup","starts_at":"$time","ready":false},
+                    "lines":[{"id":"l1","name":"Sample Bottle","options":{"new_option":"x"},"quantity":1}],
+                    "units":[{"id":"u1","line_id":"l1","shipment_id":"s1","disposition":"new_disposition"}],
+                    "shipments":[{"id":"s1","status":"new_parcel","promised_on":"2026-12-28","tracking":null,"cash_delivery_attempts":0}],
+                    "workshop":[{"id":"w1","name":"Quick check","starts_at":"$time","state":"new_visit"}],
+                    "refunds":[{"amount_minor":5,"status":"new_refund"}],
+                    "aftercare":{"return_claims":[{"unit_id":"u1","status":"new_claim","requested_at":"$time"}]}""",
+                ),
+            ),
+            deliveries = deliveries.copy(deliveries = deliveries.deliveries.map { it.copy(status = "new_ride", trip = it.trip.copy(state = "new_trip", step = "new_step", pace = "new_pace")) }),
+            warranty = Load.Ready(warranty.map { unit -> unit.copy(requests = unit.requests.map { it.copy(status = "new_request") }) }),
+        )
+        show(state)
+        listOf("new_state", "new_pickup", "new_parcel", "new_visit", "new_refund", "new_claim", "new_request").forEach(::said)
     }
 
     @Test
