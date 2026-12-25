@@ -495,21 +495,23 @@ def test_only_administrators_read_the_report(
         assert admin.get(f"{path}/report?period=1y").status_code == 422
 
 
-def split(admin: TestClient) -> Counter[tuple[str, str | int | None, str]]:
+def split(admin: TestClient) -> Counter[tuple[str, str | int, str]]:
     """What the last 30 days hold for each store and kind, as administrators see it."""
-    found: Counter[tuple[str, str | int | None, str]] = Counter()
+    found: Counter[tuple[str, str | int, str]] = Counter()
     for row in admin.get(f"{path}/report").json()["currencies"]:
         if row["currency"] == "VND":
-            for name, key in (("stores", "store_id"), ("kinds", "kind")):
+            for name in ("stores", "kinds"):
                 for part in row[name]:
+                    # Money of no store has a row for each kind.
+                    key = part.get("store_id") or part["kind"]
                     for sum_ in ("captured_sales_minor", "settled_sale_refunds_minor"):
-                        found[name, part[key], sum_] = part[sum_]
+                        found[name, key, sum_] = part[sum_]
     return found
 
 
 def change(
-    before: Counter[tuple[str, str | int | None, str]], admin: TestClient
-) -> dict[tuple[str, str | int | None, str], int]:
+    before: Counter[tuple[str, str | int, str]], admin: TestClient
+) -> dict[tuple[str, str | int, str], int]:
     after = split(admin)
     after.subtract(before)
     return {key: amount for key, amount in after.items() if amount}
@@ -535,7 +537,7 @@ def test_an_exchanged_item_counts_once(shop: Shop) -> None:
     deliver(admin, order_id, detail["shipments"][0]["id"])
     paid = {
         ("stores", sender, "captured_sales_minor"): price,
-        ("stores", None, "captured_sales_minor"): fee,
+        ("stores", "delivery", "captured_sales_minor"): fee,
         ("kinds", "bike", "captured_sales_minor"): price,
         ("kinds", "delivery", "captured_sales_minor"): fee,
     }
