@@ -1,3 +1,4 @@
+import shutil
 from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta
 
@@ -225,11 +226,11 @@ def test_demo_activity_is_opt_in_quiet_and_added_once(
         assert db.scalar(select(func.count()).select_from(FrameSerial)) == db.scalar(
             select(func.count()).select_from(HandoverEvent)
         )
-        assert set(db.scalars(select(TradeIn.status))) == {
-            "requested",
-            "quoted",
-            "declined",
-        }
+        # Without ImageMagick the shop takes no photos, so no trade-ins either.
+        photos = shutil.which("magick") or shutil.which("convert")
+        assert set(db.scalars(select(TradeIn.status))) == (
+            {"requested", "quoted", "declined"} if photos else set()
+        )
         assert db.scalar(select(func.count()).select_from(SupportThread)) == 10
         check_daily_stock(db)
         still_due = select(Order.deadline).join(Payment, Payment.order_id == Order.id)

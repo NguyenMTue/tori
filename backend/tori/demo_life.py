@@ -7,6 +7,7 @@ that still has microseconds is one a crash left unmoved, and a rerun takes it on
 Repairs are labour only: a part needs reviewed fit evidence, and the seed has none.
 """
 
+import shutil
 import struct
 import zlib
 from datetime import datetime, time, timedelta
@@ -553,9 +554,14 @@ class Life:
             for number, plan in enumerate(settled[: len(warranty_paths)])
         ]
         steps += [("chats", self.chat, (number,)) for number in range(len(chats))]
-        steps += [
-            ("trade_ins", self.trade_in, (number,)) for number in range(len(old_bikes))
-        ]
+        # A trade-in needs a photo, and the shop takes none without ImageMagick.
+        if shutil.which("magick") or shutil.which("convert"):
+            steps += [
+                ("trade_ins", self.trade_in, (number,))
+                for number in range(len(old_bikes))
+            ]
+        else:
+            print("ImageMagick is missing, so no trade-ins; a rerun with it adds them.")
         for name, step, details in steps:
             try:
                 added[name] += step(*details)

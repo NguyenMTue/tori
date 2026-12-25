@@ -210,7 +210,9 @@ def test_demo_activity_rerun_takes_a_half_done_repair_and_warranty_on(
             TradeIn.requested_at,
         ):
             times = [at for at in db.scalars(select(column)) if at is not None]
-            assert times and all(at.microsecond == 0 for at in times)
+            # Trade-ins need ImageMagick for their photo.
+            assert times or column is TradeIn.requested_at
+            assert all(at.microsecond == 0 for at in times)
         assert set(db.scalars(select(RepairQuote.version))) == {1}
     added, stuck, _, _ = seed_activity(engine, orders=60)
     assert stuck == [] and not any(added.values())
