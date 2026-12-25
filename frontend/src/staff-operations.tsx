@@ -1,6 +1,8 @@
 import { useRef, useState } from "react";
 import { Link, useLocation, useSearchParams } from "react-router";
 import { Button } from "./components/ui/button";
+import { Input } from "./components/ui/input";
+import { Label } from "./components/ui/label";
 import type { Locale } from "./api";
 import { statusLabel } from "./staff-status";
 import { request, RequestError, useAdminData } from "./staff-request";
@@ -111,12 +113,18 @@ function UserRole({ row, stores, email, locale, mutation }: { row: User; stores:
 export function StaffUsers({ locale, email }: { locale: Locale; email: string }) {
   const vi = locale === "vi";
   const [offset, setOffset] = useState(0);
+  const [q, setQ] = useState("");
   const mutation = useMutation(locale);
   const stores = useAdminData<Store[]>("/admin/desk-stores");
-  const users = useAdminData<User[]>(`/admin/users?offset=${offset}&v=${mutation.version}`);
+  const users = useAdminData<User[]>(`/admin/users?offset=${offset}${q && `&q=${encodeURIComponent(q)}`}&v=${mutation.version}`);
   return <><h1>{vi ? "Người dùng và vai trò" : "Users and roles"}</h1>
+    <form className="staff-actions" role="search" onSubmit={(event) => { event.preventDefault(); setQ(String(new FormData(event.currentTarget).get("q")).trim()); setOffset(0); }}>
+      <Label className="grow">{vi ? "Tìm theo email hoặc tên trên đơn hàng" : "Search by email or by the name on an order"}<Input type="search" name="q" maxLength={320} /></Label>
+      <Button type="submit">{vi ? "Tìm" : "Search"}</Button>
+    </form>
     {!stores.data || !users.data ? <LoadStatus locale={locale} error={stores.error || users.error} /> : <div className="staff-panels">
       {users.data.map((row) => <UserRole key={`${row.id}:${row.role}:${row.store_id}:${mutation.saves}`} row={row} stores={stores.data!} locale={locale} email={email} mutation={{ ...mutation, busy: mutation.busy || users.refreshing }} />)}
+      {!users.data.length && <p>{vi ? "Không tìm thấy người dùng." : "No users found."}</p>}
       <PageButtons locale={locale} offset={offset} go={setOffset} size={25} more={users.data.length === 25} />
     </div>}
   </>;

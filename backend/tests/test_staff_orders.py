@@ -33,6 +33,7 @@ from tori.models import (
     Refund,
     Service,
     Shipment,
+    User,
     Variant,
     WorkshopDay,
 )
@@ -447,6 +448,27 @@ def test_order_date_on_the_list_and_the_customer_page_and_total_for_administrato
             }
         assert shown(admin, listed) == (None, total)
         assert shown(buyer, f"/api/orders/{order_id}") == (None, total)
+
+
+def test_accounts_are_found_by_email_and_by_the_name_on_an_order(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    buyer, sku, stores = checkout_data
+    mark = sku[:12]
+    email = sign_in(buyer)
+    order_id = place(sku, stores[0], "kept", name=f"Đặng Ánh {mark}")
+    with Session(database_engine()) as db, db.begin():
+        user = db.scalars(select(User).where(User.email == email)).one()
+        db.get_one(Order, order_id).principal = user.id
+    with TestClient(app, base_url=origin, client=(f"adm-{sku}", 5000)) as admin:
+        staff_login(admin, None)
+
+        def found(q: str) -> list[str]:
+            answer = admin.get("/api/admin/users", params={"q": q})
+            return [row["email"] for row in answer.json()]
+
+        assert found(f"  {email.upper()} ") == found(f"dang anh {mark}") == [email]
+        assert found(f"%{mark}") == []
 
 
 def test_the_staff_list_is_newest_first_on_every_page(

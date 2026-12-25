@@ -297,6 +297,27 @@ for (const [locale, text] of [
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
 });
 
+for (const locale of ["vi", "en"]) test(`the accounts are searched on the server in ${locale}`, async ({ page }) => {
+  const asked: (string | null)[] = [];
+  await page.addInitScript((value) => localStorage.setItem("tori-locale", value), locale);
+  await page.route("**/api/me", (route) => route.fulfill({ json: { email: "admin@example.test", role: "admin" } }));
+  await page.route("**/api/admin/desk-stores", (route) => route.fulfill({ json: [] }));
+  await page.route((url) => url.pathname === "/api/admin/users", (route) => {
+    const q = new URL(route.request().url()).searchParams.get("q");
+    asked.push(q);
+    return route.fulfill({ json: q === "nobody" ? [] : [{ id: orderId, email: "employee@example.test", role: "customer", store_id: null, active: true }] });
+  });
+  await page.goto("/admin/users");
+  const search = page.getByRole("searchbox", { name: locale === "vi" ? "Tìm theo email hoặc tên trên đơn hàng" : "Search by email or by the name on an order" });
+  await search.fill("Nguyễn & Ánh");
+  await search.press("Enter");
+  await expect.poll(() => asked.at(-1)).toBe("Nguyễn & Ánh");
+  await expect(page.getByRole("heading", { name: "employee@example.test" })).toBeVisible();
+  await search.fill("nobody");
+  await search.press("Enter");
+  await expect(page.getByText(locale === "vi" ? "Không tìm thấy người dùng." : "No users found.")).toBeVisible();
+});
+
 test("the buttons of a full support queue show all of their text", async ({ page }) => {
   await page.route("**/api/me", (route) => route.fulfill({ json: { email: "admin@example.test", role: "admin" } }));
   const threads = Array.from({ length: 6 }, (_, index) => ({ id: `${index}0000000-0000-4000-8000-000000000000`, created_at: "2026-12-24T03:05:00Z", assigned: false, closed: false, position: index + 1 }));
