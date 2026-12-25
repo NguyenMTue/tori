@@ -2128,4 +2128,6 @@ def test_store_cash_is_refused_after_its_deadline(
             json={"action": "collect", "amount_minor": amount},
         )
     assert late.json()["detail"]["code"] == "cash_deadline_passed", late.text
-    assert expire_due(database_engine(), cash_only=True) == 1
+    expire_due(database_engine(), cash_only=True)
+    after = buyer.get(f"/api/orders/{order_id}").json()
+    assert after["cash"]["state"] == "void"
