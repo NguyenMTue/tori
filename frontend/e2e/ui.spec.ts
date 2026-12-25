@@ -3,8 +3,10 @@ import { createServer } from "vite";
 
 /** Opens the shop's own components on a page of their own, with the real theme. */
 const test = base.extend({
-  baseURL: async ({}, use) => {
+  baseURL: async ({}, use, info) => {
     const server = await createServer({
+      // Parallel workers would otherwise rewrite one shared dependency cache under each other.
+      cacheDir: `node_modules/.vite-e2e-${info.parallelIndex}`,
       plugins: [{ name: "ui-fixture", transformIndexHtml: { order: "pre", handler: (html) => html.replace("/src/main.tsx", "/e2e/ui.fixture.tsx") } }],
       server: { host: "127.0.0.1", port: 0 },
     });

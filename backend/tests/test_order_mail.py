@@ -20,6 +20,8 @@ from test_checkout import (
     staff_login,
 )
 
+from tori.account_mail import mails_per_recipient, recipient_allowed
+from tori.auth import half_hour
 from tori.db import database_engine
 from tori.main import app
 from tori.models import (
@@ -128,6 +130,40 @@ def test_old_waiting_jobs_are_closed_without_mail(
     assert status(key) == "done"
 
 
+@pytest.mark.parametrize(
+    "locale, subject, body",
+    [
+        (
+            "vi",
+            "Hàng trong đơn Tori của bạn đã có tại cửa hàng nhận",
+            (
+                "Hàng của bạn đã có tại cửa hàng nhận. "
+                "Mở đơn hàng để chọn hoặc xem giờ nhận."
+            ),
+        ),
+        (
+            "en",
+            "The goods of your Tori order are at the pickup store",
+            (
+                "Your goods are at the pickup store. "
+                "Open your order to choose or check your pickup time."
+            ),
+        ),
+    ],
+)
+def test_pickup_mail_promises_only_that_the_goods_are_there(
+    mailed_order: tuple[UUID, UUID], locale: str, subject: str, body: str
+) -> None:
+    """A transfer sends it too, while the workshop may still work on the goods."""
+    order_id, _ = mailed_order
+    with Session(database_engine()) as db, db.begin():
+        order = db.get_one(Order, order_id)
+        order.snapshot = {**order.snapshot, "request": {"locale": locale}}
+    queue_job(order_id, "invite_pickup", timedelta(minutes=1))
+    [message] = order_mails(order_id)
+    assert (message.subject, message.body) == (subject, body)
+
+
 def test_shipped_mail_follows_the_order_language(
     mailed_order: tuple[UUID, UUID],
 ) -> None:
@@ -203,4 +239,38 @@ def test_overtaken_ready_mail_is_not_sent(
             assert booked.status_code == 200, booked.text
             done = admin.post(f"/api/admin/orders/{order_id}/collect", headers=headers)
         assert done.status_code == 200, done.text
+    assert purposes(order_id) == ["confirm_order"]
+
+
+def test_a_card_capture_confirms_past_the_inbox_cap(
+    checkout_data: tuple[TestClient, str, list[int]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, sku, stores = checkout_data
+    # One window for the whole test, also across a :00 or :30 boundary.
+    window = half_hour()
+    monkeypatch.setattr("tori.account_mail.half_hour", lambda: window)
+    email = f"{sku}@example.test"
+    body = {
+        **pay_request(
+            client,
+            sku,
+            1,
+            pickup_store_id=stores[0],
+            pickup_slot_id=pickup_slot(stores[0]),
+        ),
+        "email": email,
+    }
+    placed = client.post(
+        "/api/orders", headers={**headers, "Idempotency-Key": "capped"}, json=body
+    )
+    assert placed.status_code == 201, placed.text
+    order_id = UUID(placed.json()["order_id"])
+    with Session(database_engine()) as db, db.begin():
+        order = db.get_one(Order, order_id)
+        for _ in range(mails_per_recipient):
+            assert recipient_allowed(db, email, f"order_mail:{order.principal}")
+        total = order.total_minor
+    with Session(database_engine()) as db, db.begin():
+        assert decide_capture(db, order_id, f"capped-{sku}", total, "VND") == "sale"
+    # A paid order always confirms: the cap is for orders that cost nothing to place.
     assert purposes(order_id) == ["confirm_order"]
