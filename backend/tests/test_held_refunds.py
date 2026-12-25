@@ -338,6 +338,42 @@ def test_a_worker_that_checked_before_the_repayment_sends_nothing(
     assert refund_state(refund_id) == ("succeeded", None)
 
 
+@pytest.mark.parametrize("wrong", ["other_capture", "more_refunds"])
+def test_a_mismatch_seen_late_does_not_reopen_a_refund_paid_by_hand(
+    checkout_data: Data, provider: RefundProvider, wrong: str
+) -> None:
+    client = checkout_data[0]
+    _, refund_id = refused(checkout_data, provider)
+    staff_login(client, None)
+    check, answers = provider.check_charge, list[int]()
+
+    def pay_meanwhile(intent_id: str):  # type: ignore[no-untyped-def]
+        provider.check_charge = check  # type: ignore[method-assign]
+        answers.append(by_hand(client, refund_id).status_code)
+        if wrong == "other_capture":
+            return replace(check(intent_id), captured_minor=price - 1)
+        with Session(database_engine()) as db, db.begin():
+            paid = db.get_one(Refund, refund_id)
+            db.add(
+                Refund(
+                    order_id=paid.order_id,
+                    intent_id=paid.intent_id,
+                    operation=uuid4().hex,
+                    amount_minor=1,
+                )
+            )
+        return check(intent_id)
+
+    provider.check_charge = pay_meanwhile  # type: ignore[method-assign]
+    submit_refund(database_engine(), provider, refund_id)
+    assert answers == [200]
+    assert refund_state(refund_id) == ("succeeded", None)
+    pass_time(refund_id, timedelta(days=1))
+    refund_tick(database_engine(), provider)
+    assert provider.sent == []
+    assert refund_state(refund_id) == ("succeeded", None)
+
+
 @pytest.mark.parametrize("news", ["dispute", "dashboard", "unreachable"])
 def test_the_provider_is_asked_before_a_repayment_by_hand(
     checkout_data: Data, provider: RefundProvider, news: str

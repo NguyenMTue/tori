@@ -258,7 +258,9 @@ def prepare_submission(
             or observed.captured_minor != lease.captured_minor
             or sum(row.amount_minor for row in refunds.values()) > lease.captured_minor
         ):
-            hold_refund(refund, "blocked", "capture_mismatch")
+            # Staff can close the refund while the provider is still being asked.
+            if refund.status != "succeeded":
+                hold_refund(refund, "blocked", "capture_mismatch")
             return None
         attempts = list(
             db.scalars(
