@@ -7734,3 +7734,83 @@ def test_handover_reviewed_parts(
         assert host
         host.revision += 1
     assert client.get(path).json() == []
+
+
+def test_a_collected_order_cannot_be_cancelled_for_a_refund(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    client, sku, (store, _) = checkout_data
+    where = {"pickup_store_id": store, "pickup_slot_id": pickup_slot(store)}
+    key = {**headers, "Idempotency-Key": "taken"}
+    body = pay_request(client, sku, 1, **where)
+    order_id = client.post("/api/orders", headers=key, json=body).json()["order_id"]
+    path = f"/api/orders/{order_id}"
+    with Session(database_engine()) as db, db.begin():
+        decide_capture(db, UUID(order_id), uuid4().hex, 6_500_125, "VND")
+        db.get_one(Appointment, UUID(order_id)).state = "collected"
+    cancel = {"revision": client.get(path).json()["revision"]}
+    refused = client.post(f"{path}/cancel", headers=key, json=cancel)
+    assert refused.status_code == 409, refused.text
+    assert client.get(path).json()["refunds"] == []
+
+
+def test_a_sent_parcel_cannot_be_cancelled_for_a_refund(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    client, sku, stores = checkout_data
+    order_id = create_paid_split_delivery(client, sku, stores)
+    with Session(database_engine()) as db, db.begin():
+        rows = select(Shipment).where(Shipment.order_id == order_id)
+        sent, waiting = db.scalars(rows)
+        sent.status, sent.shipped_at = "shipped", database_time(db)
+        ids = [str(sent.id), str(waiting.id)]
+    before = client.get(f"/api/orders/{order_id}").json()
+    for chosen in (ids[:1], ids, [ids[1], ids[1]], []):
+        refused = client.post(
+            f"/api/orders/{order_id}/cancel",
+            headers={**headers, "Idempotency-Key": uuid4().hex},
+            json={"revision": before["revision"], "shipment_ids": chosen},
+        )
+        assert refused.status_code == 409, refused.text
+    after = client.get(f"/api/orders/{order_id}").json()
+    assert (after["refunds"], after["shipments"]) == ([], before["shipments"])
+
+
+def test_a_cancelled_transfer_cannot_be_sent(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    client, sku, stores = checkout_data
+    body = pay_request(client, sku, 2, pickup_store_id=stores[0])
+    key = {**headers, "Idempotency-Key": "move"}
+    order_id = client.post("/api/orders", headers=key, json=body).json()["order_id"]
+    with Session(database_engine()) as db, db.begin():
+        decide_capture(db, UUID(order_id), uuid4().hex, 13_000_250, "VND")
+    detail = client.get(f"/api/orders/{order_id}").json()
+    move = f"/api/admin/orders/{order_id}/transfers/{detail['transfers'][0]['id']}"
+    with TestClient(app, base_url=origin) as admin:
+        staff_login(admin, None)
+        assert admin.post(f"{move}/receive", headers=headers).status_code == 409
+        cancel = {"revision": detail["revision"]}
+        done = client.post(f"/api/orders/{order_id}/cancel", headers=key, json=cancel)
+        assert done.status_code == 200, done.text
+        assert admin.post(f"{move}/dispatch", headers=headers).status_code == 409
+
+
+def test_a_paid_visit_needs_open_hours_to_move_and_a_no_show_to_be_corrected(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    order_id, start, amount = pay_mixed_workshop(checkout_data)
+    with Session(database_engine()) as db, db.begin():
+        decide_capture(db, order_id, uuid4().hex, amount, "VND")
+        visit = db.scalars(select(Booking).where(Booking.order_id == order_id)).one()
+        path = f"bookings/{visit.id}"
+    early = {"revision": 2, "starts_at": (start - timedelta(minutes=30)).isoformat()}
+    moved = checkout_data[0].post(
+        f"/api/{path}/reschedule", headers=headers, json=early
+    )
+    assert moved.json()["detail"]["code"] == "workshop_unavailable"
+    with TestClient(app, base_url=origin) as admin:
+        staff_login(admin, None)
+        body = {"revision": 2, "reason": "Wrong button"}
+        fixed = admin.post(f"/api/admin/{path}/correct", headers=headers, json=body)
+        assert fixed.json()["detail"]["code"] == "booking_correction_unavailable"

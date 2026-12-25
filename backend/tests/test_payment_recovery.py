@@ -1546,3 +1546,20 @@ def test_decide_capture_rejects_mismatched_amount_currency_or_reused_intent(
             ).all()
             == []
         )
+
+
+def test_a_killed_refund_worker_loses_its_lease_and_may_not_send(
+    checkout_data: Data,
+) -> None:
+    provider, engine = RefundProvider(), database_engine()
+    intent, [refund_id] = refund_for(checkout_data, price)
+    charge = provider.check_charge(intent)
+    killed = lease_refund(engine, refund_id)
+    assert killed is not None and lease_refund(engine, refund_id) is None
+    with Session(engine) as db, db.begin():
+        db.get_one(Payment, killed.order_id).refund_lease_until = database_time(db)
+    assert prepare_submission(engine, killed, charge) is None
+    second = lease_refund(engine, refund_id)
+    assert second is not None
+    assert prepare_submission(engine, killed, charge) is None
+    assert prepare_submission(engine, second, charge) is not None

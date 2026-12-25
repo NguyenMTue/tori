@@ -58,6 +58,7 @@ from tori.models import (
     Assessment,
     Booking,
     Inventory,
+    MailProof,
     Order,
     OrderAccessGrant,
     OrderClaim,
@@ -1860,3 +1861,86 @@ if "psql" in " ".join(sys.argv):
         assert result.returncode == 1
         assert "cannot handle the trade-ins" in result.stderr
         assert active.read_text() == "new\nold\n"
+
+
+def test_an_order_link_opens_only_its_own_order_until_it_expires(shop: Shop) -> None:
+    buyer, _, sku, stores = shop
+    with TestClient(app, base_url=origin) as guest, TestClient(app) as link:
+        link.base_url = guest.base_url
+        mine, other = (card_order(who, sku, stores[0]) for who in (guest, buyer))
+        order_link(link, mine)
+        assert link.get(f"/api/orders/{mine}").status_code == 200
+        assert link.get(f"/api/orders/{other}").status_code == 404
+        with Session(database_engine()) as db, db.begin():
+            for grant in db.scalars(select(OrderAccessGrant)):
+                grant.expires_at = database_time(db)
+        assert link.get(f"/api/orders/{mine}").status_code == 404
+
+
+def test_the_contact_mailbox_cannot_claim_an_order_of_an_account(shop: Shop) -> None:
+    buyer, _, sku, stores = shop
+    order_id = card_order(buyer, sku, stores[0])
+    ask = {"email": "buyer@example.test", "order_id": str(order_id)}
+    with TestClient(app, base_url=origin, client=(sku, 5001)) as other:
+        sign_in(other)
+        for path in ("/api/order-access", "/api/order-claims/request"):
+            assert other.post(path, headers=headers, json=ask).status_code == 202
+    with Session(database_engine()) as db:
+        sent = select(MailProof.id).where(MailProof.order_id == order_id)
+        assert db.scalars(sent).all() == []
+
+
+def test_trade_ins_and_photos_stay_with_their_owner_and_store(shop: Shop) -> None:
+    from test_admin import png
+
+    ann, desk, sku, (near, far) = shop
+    ask = {"store_id": near, "bike": "Old bike", "condition": "Good"}
+    rows = []
+    with TestClient(app, base_url=origin, client=(f"ben-{sku}", 5000)) as ben:
+        sign_in(ben)
+        for who in (ann, ben, ben):
+            up = who.post("/api/trade-in-photos", headers=headers, content=png())
+            rows.append(up.json()["id"])
+        for i, who in enumerate((ann, ben)):
+            body = {**ask, "photo_ids": [rows[i]]}
+            made = who.post("/api/trade-ins", headers=cash_headers("k"), json=body)
+            assert made.json()["photo_ids"] == [rows[i]], made.text
+            rows.append(made.json()["id"])
+    a_photo, b_photo, b_spare, a_id, b_id = rows
+    assert [row["id"] for row in ann.get("/api/me/trade-ins").json()] == [a_id]
+    for trade, photo in ((b_id, b_photo), (a_id, b_photo), (b_id, a_photo)):
+        assert ann.get(f"/api/trade-ins/{trade}/photos/{photo}").status_code == 404
+    body = {**ask, "photo_ids": [b_spare]}
+    stolen = ann.post("/api/trade-ins", headers=cash_headers("s"), json=body)
+    assert stolen.status_code == 409
+    path = f"/api/admin/trade-ins/{a_id}/photos"
+    assert desk.get(f"{path}/{a_photo}").status_code == 200
+    assert desk.get(f"{path}/{b_photo}").status_code == 404
+    with TestClient(app, base_url=origin) as far_desk:
+        staff_login(far_desk, far)
+        assert far_desk.get(f"{path}/{a_photo}").status_code == 404
+
+
+@pytest.mark.parametrize("paid_with", ["reward_points", "trade_in_id"])
+def test_an_expired_cash_order_gives_back_points_and_credit(
+    shop: Shop, paid_with: str
+) -> None:
+    buyer, _, sku, stores = shop
+    test_rewards.grant(sku, 2_000)
+    credit = quoted_credit(sku, stores[0], 1_000_000)
+    cash = {"payment_method": "cash_pickup"}
+    terms: dict[str, int | str] = {
+        **cash,
+        "pickup_store_id": stores[0],
+        "pickup_slot_id": pickup_slot(stores[0]),
+        paid_with: 1_500 if paid_with == "reward_points" else str(credit),
+    }
+    body = {**pay_request(buyer, sku, 1, **terms), **cash}
+    placed = buyer.post("/api/orders", headers=cash_headers("late"), json=body)
+    order_id = UUID(placed.json()["order_id"])
+    held = (test_rewards.points(buyer), credit_order(credit))
+    assert held in ((500, None), (2_000, order_id))
+    test_checkout.make_overdue(order_id)
+    expire_due(database_engine(), limit=None)
+    # Do not call sync_rewards here: it would repair what this test checks.
+    assert (test_rewards.points(buyer), credit_order(credit)) == (2_000, None)
