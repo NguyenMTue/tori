@@ -149,7 +149,13 @@ class RefundView(BaseModel):
 
 
 PaymentStatus = Literal[
-    "unpaid", "checking", "deposit_paid", "paid", "no_charge", "refunded"
+    "unpaid",
+    "checking",
+    "deposit_paid",
+    "paid",
+    "no_charge",
+    "partly_refunded",
+    "refunded",
 ]
 
 
@@ -184,6 +190,12 @@ def customer_payment_status(
     ):
         return "refunded"
     if payment.state in ("captured", "cash_received"):
+        # The shop keeps the rest, for example the delivery fee; none of it is on its way.
+        if (
+            succeeded_refunds
+            and sum(refund.amount_minor for refund in effective_refunds) < paid_minor
+        ):
+            return "partly_refunded"
         return "paid"
     if payment.method in ("cash_pickup", "cash_delivery"):
         return "unpaid"
@@ -975,8 +987,17 @@ def stores(db: Database) -> list[StoreView]:
 def pickup_slots(store_id: int, db: Database) -> list[SlotView]:
     if store_id < 1 or store_id > 2_147_483_647:
         raise HTTPException(422, detail={"code": "unknown_store"})
-    rows = db.scalars(
-        select(PickupSlot)
+    taken = (
+        select(func.count())
+        .select_from(Appointment)
+        .where(
+            Appointment.slot_id == PickupSlot.id,
+            Appointment.state.in_(("held", "booked")),
+        )
+        .scalar_subquery()
+    )
+    rows = db.execute(
+        select(PickupSlot, taken)
         .where(
             PickupSlot.store_id == store_id,
             PickupSlot.starts_at > func.clock_timestamp(),
@@ -993,9 +1014,9 @@ def pickup_slots(store_id: int, db: Database) -> list[SlotView]:
             ends_at=slot.ends_at,
             closed=slot.closed,
             capacity=slot.capacity,
-            available=max(0, slot.capacity - occupied(db, slot.id)),
+            available=max(0, slot.capacity - count),
         )
-        for slot in rows
+        for slot, count in rows
     ]
 
 

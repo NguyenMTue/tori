@@ -24,6 +24,7 @@ from tori.account_mail import (
 from tori.admin_audit import audit_change
 from tori.aftercare import capture_for_refund, reserve_refund
 from tori.auth import client_address, count_attempt, rate_limit
+from tori.catalogue import RateView
 from tori.checkout import (
     CartRevision,
     conflict,
@@ -67,7 +68,7 @@ from tori.models import (
 )
 from tori.order_access import account_deleted
 from tori.orders import IdempotencyKey, lock_variants
-from tori.rates import Day, Moment, database_time, local_time
+from tori.rates import Day, Moment, database_time, latest_rate, local_time
 from tori.workshop import (
     FittedReturnTerms,
     capacity_states,
@@ -115,6 +116,7 @@ class WorkshopStore(BaseModel):
 
 
 class ServiceCatalogue(BaseModel):
+    usd_rate: RateView | None
     services: list[ServiceView]
     stores: list[WorkshopStore]
     fitted_return_terms: FittedReturnTerms = Field(default_factory=FittedReturnTerms)
@@ -144,7 +146,9 @@ visit_only = ("test-ride", "first-year-service")
 
 @router.get("/services")
 def list_services(db: Database) -> ServiceCatalogue:
+    rate = latest_rate(db, database_time(db).astimezone(local_time).date())
     return ServiceCatalogue(
+        usd_rate=RateView.model_validate(rate) if rate else None,
         services=[
             ServiceView.model_validate(service)
             for service in db.scalars(
