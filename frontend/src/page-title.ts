@@ -16,7 +16,10 @@ const names: Record<string, Record<Locale, string>> = {
   me: { vi: "Xe của tôi", en: "My bikes" },
   orders: { vi: "Đơn hàng", en: "Order" },
   privacy: { vi: "Quyền riêng tư", en: "Privacy" },
+  returns: { vi: "Đổi trả", en: "Returns" },
+  shipping: { vi: "Giao hàng", en: "Shipping" },
   support: { vi: "Hỗ trợ", en: "Support" },
+  terms: { vi: "Điều khoản", en: "Terms" },
   "test-ride": { vi: "Đặt lịch thử xe", en: "Book a test ride" },
 };
 

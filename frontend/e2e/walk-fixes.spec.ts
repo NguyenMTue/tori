@@ -82,6 +82,11 @@ test("each page names its tab, and clothes have a plain cart button", async ({ p
   await expect.soft(page).toHaveTitle("Tori");
   await page.goto("/stores");
   await expect.soft(page).toHaveTitle("Cửa hàng | Tori");
+  for (const [path, title] of [["/terms", "Điều khoản"], ["/shipping", "Giao hàng"], ["/returns", "Đổi trả"], ["/no-such-page", "Không tìm thấy trang."]]) {
+    await page.goto(path);
+    await expect.soft(page).toHaveTitle(`${title} | Tori`);
+  }
+  await expect.soft(page.locator("main").getByRole("link", { name: "Xem tất cả xe" })).toHaveAttribute("href", "/bikes");
   await page.goto("/bikes/giant-talon-1");
   await expect.soft(page).toHaveTitle(/Talon 1.* \| Tori$/);
   await page.locator(".back-link").click();
