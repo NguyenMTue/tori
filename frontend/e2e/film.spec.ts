@@ -167,6 +167,24 @@ test("a bike does not start its 3D while the cart is changing", async ({ page })
   await expect(page.locator(".model.loaded")).toBeVisible({ timeout: 30_000 });
 });
 
+test("3D that the visitor opens does not wait for the cart, and no 3D waits for ever", async ({ page }) => {
+  test.slow();
+  let asked = () => {};
+  const changing = new Promise<void>((resolve) => { asked = resolve; });
+  await page.route("**/api/cart/lines/*", () => { asked(); }); // It never answers.
+  await page.route("**/*.glb", async (route) => { await changing; await route.continue(); });
+  await page.goto("/bikes/specialized-sirrus-x-2-0");
+  const model = page.waitForResponse(/\.glb/);
+  await page.getByRole("button", { name: "Thêm vào giỏ", exact: true }).click();
+  await (await model).finished();
+  const canvas = page.locator(".model-canvas canvas");
+  await expect(canvas).toBeAttached({ timeout: 20_000 });
+  await page.getByRole("button", { name: "Quay lại ảnh xe" }).click();
+  await expect(canvas).toHaveCount(0);
+  await page.getByRole("button", { name: "Mở mô hình 3D" }).click();
+  await expect(canvas).toBeAttached({ timeout: 6_000 });
+});
+
 test("the button of a part stands on that part of the drawn bike, also after the view is turned", async ({ page }) => {
   test.slow();
   // Without motion the view jumps to where the visitor turns it.
