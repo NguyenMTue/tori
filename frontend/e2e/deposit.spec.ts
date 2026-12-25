@@ -113,6 +113,23 @@ test("the English checkout charges the same bike in full, in US dollars, and say
   const full = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(quote.total_minor / 100);
   await expect(page.locator(".checkout-totals")).toContainText(`Total${full}`);
   await expect(page.locator(".notice[data-tone=info]")).toHaveText(`The full amount of ${full} is charged to your card now, in US dollars.`);
+for (const locale of ["vi", "en"] as const) test(`the product page and the cart name the deposit before the checkout in ${locale}`, async ({ page }) => {
+  await page.addInitScript((value) => localStorage.setItem("tori-locale", value), locale);
+  const rule = locale === "vi" ? `Đơn trên ${vnd(99_999_999)}: đặt cọc 10% qua mạng, chỉ nhận tại cửa hàng, giữ hàng 7 ngày.`
+    : `Orders above ${vnd(99_999_999, "en")}: 10% deposit online in Vietnamese dong, store pickup only, goods held 7 days.`;
+  const add = page.getByRole("button", { name: locale === "vi" ? "Thêm vào giỏ" : "Add to cart", exact: true });
+  await page.goto("/bikes/giant-escape-disc-2");
+  await expect(add).toBeVisible();
+  await expect(page.getByText(rule)).toHaveCount(0);
+  await page.goto("/bikes/brompton-t-line-explore-12-speed");
+  await expect(page.locator(".promises")).toContainText(rule);
+  await add.click();
+  await expect(page.getByText(locale === "vi" ? "Đã thêm vào giỏ hàng." : "Added to your cart.")).toBeVisible();
+  await page.goto("/cart");
+  await expect(page.locator(".cart-summary")).toContainText(rule);
+  await expect(page.locator(".cart-summary")).toContainText(locale === "vi" ? "Không có cho giỏ hàng này" : "Not available for this cart");
+});
+
   await expect(page.locator("main")).not.toContainText(/deposit/i);
   await look(page, "checkout-en");
 });

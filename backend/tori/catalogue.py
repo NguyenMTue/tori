@@ -14,6 +14,7 @@ from sqlalchemy.orm import InstrumentedAttribute
 
 from tori.availability import StoreCode, sellable_quantity
 from tori.db import Database
+from tori.discounts import charge_maximum
 from tori.models import (
     Bike,
     ExchangeRate,
@@ -106,6 +107,7 @@ class BikeDetail(BaseModel):
     revision: int
     specs: dict[str, Any]
     usd_rate: RateView | None
+    card_limit_vnd: int = charge_maximum
     variants: list[VariantView]
     media: MediaView | None
     photos: list["PublicPhoto"]

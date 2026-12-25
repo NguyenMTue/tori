@@ -152,6 +152,7 @@ class CartView(BaseModel):
     revision: int
     server_time: datetime
     usd_rate: RateView | None = None
+    card_limit_vnd: int = charge_maximum
     lines: list[CartItem]
     services: list[CartServiceView] = Field(default_factory=list)
 
