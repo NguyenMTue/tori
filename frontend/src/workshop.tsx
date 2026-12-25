@@ -405,7 +405,7 @@ function PartFields({ locale, store, description, part, fit, update }: { locale:
   const text = language(locale);
   return <>
     <DeskPicker<ShelfPart> locale={locale} label={text("Find a part in this store", "Tìm phụ tùng tại cửa hàng này")} placeholder={text("Name, code or bike code", "Tên, mã hoặc mã xe")}
-      empty={text("No part in stock matches.", "Không có phụ tùng còn hàng nào khớp.")} path={`/admin/repair-parts/${store}?locale=${locale}&`}
+      empty={text("No part in stock matches.", "Không có phụ tùng còn hàng nào khớp.")} limit={20} path={`/admin/repair-parts/${store}?locale=${locale}&`}
       code={(item) => [item.variant_id, item.lot, item.fit_evidence_id ?? ""].join("/")} value={[part.variant_id, part.lot, fit ?? ""].join("/")}
       name={(item) => [item.name, optionText(item.options, locale), item.sku, `${text("Lot", "Lô")} ${item.lot}`, `${text("In stock", "Còn")} ${item.available}`, item.fits ? `${text("Fits", "Lắp vừa")} ${item.fits}` : text("No fit evidence", "Chưa có bằng chứng lắp vừa")].filter(Boolean).join(" · ")}
       onPick={(item) => update({ description: description || item.name, part: { ...part, variant_id: item.variant_id, lot: item.lot }, fit_evidence_id: item.fit_evidence_id ?? undefined })} />

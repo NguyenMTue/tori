@@ -32,8 +32,10 @@ export function PageButtons({ locale, offset, go, size, more }: { locale: Locale
 }
 
 /** Searches on the server and fills in the fields below it, which still take a typed code. */
-export function DeskPicker<Item>({ label, placeholder, empty, path, code, name, value, onPick, locale }: {
+export function DeskPicker<Item>({ label, placeholder, empty, path, code, name, value, onPick, locale, limit }: {
   label: string; placeholder: string; empty: string; path: string; code: (item: Item) => string; name: (item: Item) => string; value: string; onPick: (item: Item) => void; locale: Locale;
+  /** How many matches the server sends at most. */
+  limit?: number;
 }) {
   const vi = locale === "vi";
   const [term, setTerm] = useState("");
@@ -55,6 +57,7 @@ export function DeskPicker<Item>({ label, placeholder, empty, path, code, name, 
       <ComboboxContent>
         <ComboboxEmpty>{error ? vi ? "Không thể tải dữ liệu. Hãy nhập mã bên dưới." : "Could not load data. Type the code below." : data ? empty : vi ? "Đang tìm…" : "Searching…"}</ComboboxEmpty>
         <ComboboxList>{(item: Item) => <ComboboxItem key={code(item)} value={item} className="min-h-11 text-base">{name(item)}</ComboboxItem>}</ComboboxList>
+        {data && data.length === limit && <p role="status" className="px-3 py-2">{vi ? `Chỉ hiện ${limit} kết quả đầu. Gõ thêm để thu hẹp.` : `Only the first ${limit} are shown. Type more to narrow.`}</p>}
       </ComboboxContent>
     </Combobox></label>
     <p role="status">{picked && code(picked) === value && <>{vi ? "Đã chọn" : "Chosen"}: {name(picked)}</>}</p>

@@ -6,13 +6,14 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import DateTime, and_, cast, func, or_, select
 from sqlalchemy.orm import Session
 
 from tori.admin_audit import audit_change
 from tori.auth import count_attempt, require_origin, token_hash
 from tori.checkout import lock_login_user
 from tori.db import Database
+from tori.fulfilment import order_cancelled
 from tori.models import (
     Order,
     OrderAccessGrant,
@@ -53,6 +54,8 @@ class Thread(BaseModel):
     # Only for the desk, and only when its store may open the order.
     customer_name: str | None = None
     order_id: UUID | None = None
+    # An account's chat names no order: this one is the newest its desk may open.
+    newest_order: bool = False
 
 
 class Inbox(BaseModel):
@@ -161,16 +164,41 @@ def require_bot_allowed(db: Session, customer_id: UUID, thread_id: UUID) -> None
 def desk_contacts(
     db: Session, person: Actor, threads: list[SupportThread]
 ) -> dict[UUID, tuple[str | None, UUID | None]]:
-    """Per thread the name and number of its order, else of the customer's newest one."""
+    """Per thread the name and number of its order, else of the customer's newest one.
+
+    An order that was never paid or was cancelled counts only when no other is left.
+    """
     if not person.operator:
         return {}
+    unpaid = or_(
+        Order.state == "closed",
+        (Order.state == "pending") & (Order.deadline <= func.clock_timestamp()),
+    )
+    placed_at = cast(Order.snapshot["reserved_at"].astext, DateTime(timezone=True))
     query = (
-        select(SupportThread.id, Order.snapshot["contact"]["name"].astext, Order.id)
-        .outerjoin(OrderClaim, OrderClaim.user_id == SupportThread.customer_id)
-        .join(Order, Order.id.in_((SupportThread.order_id, OrderClaim.order_id)))
+        select(
+            SupportThread.id,
+            Order.snapshot["contact"]["name"].astext,
+            Order.id,
+        )
+        .select_from(Order)
+        .outerjoin(OrderClaim)
+        .join(
+            SupportThread,
+            or_(
+                SupportThread.order_id == Order.id,
+                SupportThread.customer_id
+                == func.coalesce(OrderClaim.user_id, Order.principal),
+            ),
+        )
         .where(SupportThread.id.in_([thread.id for thread in threads]))
         .distinct(SupportThread.id)
-        .order_by(SupportThread.id, Order.deadline.desc(), Order.id)
+        .order_by(
+            SupportThread.id,
+            or_(unpaid, order_cancelled()),
+            placed_at.desc().nulls_last(),
+            Order.id,
+        )
     )
     if person.store_id is not None:
         query = query.where(order_scope(person.store_id))
@@ -229,6 +257,7 @@ def inbox(person: Principal, db: Database) -> Inbox:
             position=position,
             customer_name=contacts.get(row.id, (None, None))[0],
             order_id=contacts.get(row.id, (None, None))[1],
+            newest_order=row.id in contacts and row.order_id is None,
         )
         for row, position, helper in rows
     ]

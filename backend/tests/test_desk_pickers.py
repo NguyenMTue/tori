@@ -1,6 +1,6 @@
 """What the staff desk offers to pick from, per store."""
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 from uuid import UUID, uuid4
 
 import pytest
@@ -12,15 +12,17 @@ from sqlalchemy.orm import Session
 from test_abuse_limits import visitor
 from test_checkout import headers, staff_login
 from test_returns import Shop, ask_with_photos, bought
-from test_rewards import buyer_id
+from test_rewards import buyer_id, capture, card_order
 
 from tori.db import database_engine
 from tori.models import (
     Booking,
     BookingUnit,
+    Checkout,
     HardwareFitEvidence,
     Order,
     OrderClaim,
+    OrderLine,
     OrderUnit,
     ReturnClaim,
     Service,
@@ -54,6 +56,9 @@ def test_parts_to_pick_are_those_on_the_shelf_of_the_own_store(
         assert lots(sku.lower())["tested-attachment"] == int(pin)
         assert lots(sku)["replacement"] is None
         assert lots("no such part") == {}
+        for refused in (path, "/api/admin/orders"):
+            answer = clerk.get(refused, params={"q": "a\x00b"})
+            assert answer.status_code == 422, refused
         # What the server would refuse for the quote is not offered as evidence.
         with Session(database_engine()) as db, db.begin():
             evidence = db.get_one(HardwareFitEvidence, int(pin))
@@ -149,6 +154,7 @@ def test_open_returns_are_listed_for_the_store_that_takes_them(shop: Shop) -> No
             sku,
             "requested",
         )
+        assert row["store_id"] == stores[0]
         assert listed(stranger) == []
         assert listed(admin) == [row]
         assert buyer.get("/api/admin/returns").status_code in (401, 403)
@@ -160,12 +166,12 @@ def test_open_returns_are_listed_for_the_store_that_takes_them(shop: Shop) -> No
 def test_support_threads_name_the_customer_to_the_store_of_the_order(
     shop: Shop,
 ) -> None:
-    buyer, admin, sku, stores = shop
+    buyer, admin, _, stores = shop
     order_id = bought(shop)
     with Session(database_engine()) as db, db.begin():
         name = db.get_one(Order, order_id).snapshot["contact"]["name"]
-        if db.get(OrderClaim, order_id) is None:
-            db.add(OrderClaim(order_id=order_id, user_id=buyer_id(sku)))
+        # An ordinary order belongs to its account without a claim.
+        assert db.get(OrderClaim, order_id) is None
         guest = SupportThread(order_id=order_id, first_id=uuid4())
         db.add(guest)
         db.flush()
@@ -183,15 +189,92 @@ def test_support_threads_name_the_customer_to_the_store_of_the_order(
             (rows[item]["customer_name"], rows[item]["order_id"]) for item in threads
         ]
 
+    def newest(client: TestClient) -> list[bool]:
+        rows = {row["id"]: row for row in client.get(root).json()["threads"]}
+        return [rows[item]["newest_order"] for item in threads]
+
     try:
         with visitor(uuid4().hex) as clerk, visitor(uuid4().hex) as stranger:
             staff_login(clerk, stores[0])
             staff_login(stranger, stores[1])
             assert named(clerk) == named(admin) == [(name, str(order_id))] * 2
             assert named(stranger) == [(None, None)] * 2
+            # The chat of an account names no order, so the desk says which one it is.
+            assert newest(clerk) == [False, True]
         # The customer's own list stays as it was.
-        assert named(buyer) == [(None, None)] * 2
+        (own,) = buyer.get(root).json()["threads"]
+        assert own["id"] == threads[1]
+        assert (own["customer_name"], own["order_id"]) == (None, None)
     finally:
         with Session(database_engine()) as db, db.begin():
             for item in threads:
                 db.get_one(SupportThread, UUID(item)).closed = True
+
+
+def test_support_thread_links_the_newest_order_that_still_stands(shop: Shop) -> None:
+    buyer, admin, sku, stores = shop
+    first = bought(shop)
+    account = buyer_id(sku)
+    sent = buyer.post(
+        "/api/support/threads",
+        headers=headers,
+        json={"client_id": str(uuid4()), "body": "Hello"},
+    )
+    assert sent.status_code == 200, sent.text
+
+    def linked() -> UUID:
+        rows = admin.get("/api/support/threads").json()["threads"]
+        (order,) = [row["order_id"] for row in rows if row["id"] == sent.json()["id"]]
+        return UUID(order)
+
+    def add(days: int, payable: int, state: str, owner: UUID = account) -> UUID:
+        """An order placed and payable so many days after the first one."""
+        with Session(database_engine()) as db, db.begin():
+            source = db.get_one(Order, first)
+            at = datetime.fromisoformat(source.snapshot["reserved_at"])
+            checkout = Checkout(user_id=account, is_current=False)
+            db.add(checkout)
+            db.flush()
+            order = Order(
+                checkout_id=checkout.id,
+                quote_id=source.quote_id,
+                principal=owner,
+                request_key=uuid4().hex,
+                request_digest="",
+                state=state,
+                deadline=at + timedelta(days=payable),
+                currency=source.currency,
+                total_minor=source.total_minor,
+                snapshot=source.snapshot
+                | {"reserved_at": (at + timedelta(days=days)).isoformat()},
+            )
+            db.add(order)
+            db.flush()
+            return order.id
+
+    try:
+        # An older order may be payable for longer: that does not make it the newest.
+        add(-1, 30, "kept")
+        assert linked() == first
+        cancelled = card_order(buyer, sku, stores[0], 1)
+        capture(cancelled)
+        assert linked() == cancelled
+        with Session(database_engine()) as db, db.begin():
+            for unit in db.scalars(
+                select(OrderUnit).join(OrderLine).where(OrderLine.order_id == cancelled)
+            ):
+                unit.disposition = "cancelled"
+        assert linked() == first
+        # Never paid: closed, or past its deadline and not closed yet.
+        add(2, 30, "closed")
+        add(3, -1, "pending")
+        assert linked() == first
+        # A claimed guest order belongs to the account that claimed it.
+        guest = add(4, 30, "kept", uuid4())
+        assert linked() == first
+        with Session(database_engine()) as db, db.begin():
+            db.add(OrderClaim(order_id=guest, user_id=account))
+        assert linked() == guest
+    finally:
+        with Session(database_engine()) as db, db.begin():
+            db.get_one(SupportThread, UUID(sent.json()["id"])).closed = True

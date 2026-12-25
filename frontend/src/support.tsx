@@ -9,7 +9,7 @@ import { Switch } from "./components/ui/switch";
 import { Loading, Nothing, useNavCount, WaitButton } from "./states";
 import "./support.css";
 
-type Thread = { id: string; created_at: string; assigned: boolean; closed: boolean; position: number | null; customer_name?: string | null; order_id?: string | null };
+type Thread = { id: string; created_at: string; assigned: boolean; closed: boolean; position: number | null; customer_name?: string | null; order_id?: string | null; newest_order?: boolean };
 type Inbox = { role: string; order_id: string | null; threads: Thread[]; open: boolean; next_open: string | null };
 type Message = { seq: number; staff: boolean; body: string; sent_at: string };
 type Shift = { start: string; end: string } | null;
@@ -139,6 +139,13 @@ export function Support({ locale }: { locale: Locale }) {
     }
   }
 
+  /** The chat of an account names no order, so staff must not read the newest one as its subject. */
+  function orderLabel(t: Thread) {
+    if (!t.newest_order) return vi ? "Đơn hàng" : "Order";
+    if (inbox?.role === "admin") return vi ? "Đơn mới nhất" : "Latest order";
+    return vi ? "Đơn mới nhất tại cửa hàng của bạn" : "Latest order at your store";
+  }
+
   function status(t: Thread) {
     if (t.closed) return vi ? "Đã kết thúc" : "Closed";
     if (t.assigned) return operator ? (vi ? "Bạn đang hỗ trợ" : "Assigned to you") : (vi ? "Đã có nhân viên tiếp nhận" : "A team member has joined");
@@ -181,7 +188,7 @@ export function Support({ locale }: { locale: Locale }) {
             {inbox.order_id && <p>{vi ? "Đơn hàng " : "Order "}{inbox.order_id}</p>}
             {!operator && <p>{vi ? "Gửi câu hỏi để vào hàng chờ. Không gửi mật khẩu hay thông tin thẻ." : "Send a question to join the queue. Keep passwords and card details private."}</p>}
           </div>}
-          {operator && thread?.order_id && <p>{thread.customer_name && <>{thread.customer_name} · </>}<Link to={`/admin/orders/${thread.order_id}`} state={{ from: "/admin/support" }}>{vi ? "Đơn hàng" : "Order"} <span className="staff-id">{thread.order_id}</span></Link></p>}
+          {operator && thread?.order_id && <p>{thread.customer_name && <>{thread.customer_name} · </>}<Link to={`/admin/orders/${thread.order_id}`} state={{ from: "/admin/support" }}>{orderLabel(thread)} <span className="staff-id">{thread.order_id}</span></Link></p>}
           {thread && <div className="support-log" role="log" ref={log} tabIndex={0} onScroll={event => scrolled(event.currentTarget)}>
             {messages.map(m => <article key={m.seq} data-own={m.staff === operator}>
               <small>{m.staff ? (vi ? "Nhân viên" : "Team") : (vi ? "Khách hàng" : "Customer")} · {format.format(new Date(m.sent_at))}</small>

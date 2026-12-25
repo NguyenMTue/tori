@@ -566,6 +566,7 @@ class OpenReturn(BaseModel):
     status: str
     exchange: bool
     requested_at: datetime
+    store_id: int
 
 
 @router.get("/returns")
@@ -580,8 +581,18 @@ def open_returns(
     with db.begin():
         actor = staff_user(request, db)
         query = (
-            select(ReturnClaim, Order.snapshot["contact"]["name"].astext, OrderLine)
+            select(
+                ReturnClaim,
+                Order.snapshot["contact"]["name"].astext,
+                OrderLine,
+                func.coalesce(
+                    OrderUnit.pickup_store_id,
+                    Shipment.store_id,
+                    OrderUnit.source_store_id,
+                ),
+            )
             .join(OrderUnit, OrderUnit.id == ReturnClaim.unit_id)
+            .outerjoin(Shipment, Shipment.id == OrderUnit.shipment_id)
             .join(OrderLine, OrderLine.id == OrderUnit.line_id)
             .join(Order, Order.id == ReturnClaim.order_id)
             .where(ReturnClaim.status.in_(("requested", "approved", "received")))
@@ -598,8 +609,9 @@ def open_returns(
                 status=claim.status,
                 exchange=claim.exchange_variant_id is not None,
                 requested_at=claim.requested_at,
+                store_id=store,
             )
-            for claim, customer, line in db.execute(
+            for claim, customer, line, store in db.execute(
                 query.order_by(ReturnClaim.requested_at, ReturnClaim.id)
                 .offset(offset)
                 .limit(50)
