@@ -95,7 +95,7 @@ main:has(.ride-bench) { max-width: none; padding-inline: 0; }
 .bench-stage[data-mode="live"] .bench-still { opacity: 0; transition: opacity .27s ease-out; }
 .bench-stage[data-mode="live"] .bench-still-part { visibility: hidden; }
 .bench-plane:has(.bench-canvas[data-opening="true"]) .bench-point { visibility: hidden; }
-/* The photo stands with its wheels where the drawing has them, so the mount points meet it. */
+/* The photo stands with its wheels where the drawing has them. */
 .bench-own {
   position: absolute; left: 49.5%; bottom: 7cqh;
   width: calc(min(81cqh, var(--axles, 25.6cqw)) * var(--span));

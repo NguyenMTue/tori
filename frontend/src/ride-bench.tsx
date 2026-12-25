@@ -228,7 +228,8 @@ export function RideBench({ locale, currency }: Display) {
               <img src="/bench/city.webp" alt={vi ? "Hình minh họa xe đạp" : "Bicycle illustration"} width="1440" height="454" fetchPriority="high" />
             </picture>}
             <div className="bench-canvas" ref={canvas} />
-            {points.map((point) => {
+            {/* The points keep the places of the drawing; on a photo they would hang in the air. The list below has the same items. */}
+            {!own && points.map((point) => {
               const item = picked.find(({ place }) => place === point.mount)
                 ?? items.find(({ place, visible }) => visible && place === point.mount);
               if (!item) return null;
