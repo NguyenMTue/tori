@@ -1,14 +1,19 @@
+from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 import test_checkout
+import test_rewards
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
-from test_checkout import origin, staff_login
+from test_cash import cash_headers, delivery_zone
+from test_checkout import origin, pay_request, staff_login
+from test_rewards import capture, decide_return, deliver
+from test_size_exchange import act, add_size, asked, done, passed
 
 from tori.account_mail import demo_activity_domain
 from tori.db import database_engine
@@ -37,6 +42,8 @@ from tori.staff_operations import all_time_revenue
 
 pytestmark = test_checkout.pytestmark
 checkout_data = test_checkout.checkout_data
+shop = test_rewards.shop
+Shop = tuple[TestClient, TestClient, str, list[int]]
 path = "/api/admin/revenue"
 # So far ahead that no other test has money in these periods.
 today = date(2071, 3, 10)
@@ -383,3 +390,80 @@ def test_only_administrators_read_the_report(
         assert shown.headers["cache-control"] == "no-store"
         assert shown.json()["step_days"] == 7
         assert admin.get(f"{path}/report?period=1y").status_code == 422
+
+
+def split(admin: TestClient) -> Counter[tuple[str, str | int | None, str]]:
+    """What the last 30 days hold for each store and kind, as administrators see it."""
+    found: Counter[tuple[str, str | int | None, str]] = Counter()
+    for row in admin.get(f"{path}/report").json()["currencies"]:
+        if row["currency"] == "VND":
+            for name, key in (("stores", "store_id"), ("kinds", "kind")):
+                for part in row[name]:
+                    for sum_ in ("captured_sales_minor", "settled_sale_refunds_minor"):
+                        found[name, part[key], sum_] = part[sum_]
+    return found
+
+
+def change(
+    before: Counter[tuple[str, str | int | None, str]], admin: TestClient
+) -> dict[tuple[str, str | int | None, str], int]:
+    after = split(admin)
+    after.subtract(before)
+    return {key: amount for key, amount in after.items() if amount}
+
+
+def test_an_exchanged_item_counts_once(shop: Shop) -> None:
+    buyer, admin, sku, stores = shop
+    near, sender = stores
+    delivery_zone(sku, sender)
+    large = add_size(sku, "L", [sender, near])
+    before = split(admin)
+    body = pay_request(
+        buyer, sku, 1, delivery_locality=sku, delivery_address="Test address"
+    )
+    placed = buyer.post("/api/orders", headers=cash_headers("swap"), json=body)
+    assert placed.status_code == 201, placed.text
+    order_id = UUID(placed.json()["order_id"])
+    capture(order_id)
+    path = f"/api/orders/{order_id}"
+    detail = buyer.get(path).json()
+    fee, price = detail["fee_minor"], detail["units"][0]["net_minor"]
+    assert fee > 0 and detail["total_minor"] == price + fee
+    deliver(admin, order_id, detail["shipments"][0]["id"])
+    paid = {
+        ("stores", sender, "captured_sales_minor"): price,
+        ("stores", None, "captured_sales_minor"): fee,
+        ("kinds", "bike", "captured_sales_minor"): price,
+        ("kinds", "delivery", "captured_sales_minor"): fee,
+    }
+    assert change(before, admin) == paid
+
+    claim = asked(buyer, order_id, large)
+    done(act(admin, order_id, claim, "approve"))
+    done(act(admin, order_id, claim, "receive", **passed))
+    done(act(admin, order_id, claim, "exchange"))
+    assert len(buyer.get(path).json()["units"]) == 2
+    assert change(before, admin) == paid
+
+    # The item that was handed over carries the price, so its return counts too.
+    [new] = buyer.get(path).json()["aftercare"]["return_units"]
+    back = buyer.post(
+        f"{path}/returns",
+        headers=cash_headers("back"),
+        json={
+            "unit_ids": [new["unit_id"]],
+            "reason": "Neither fits",
+            "issue": "change_of_mind",
+        },
+    )
+    claim = back.json()["claim_ids"][0]
+    assert decide_return(admin, order_id, claim, "approve", "receive", "settle")
+    with Session(database_engine()) as db, db.begin():
+        db.scalars(
+            select(Refund).where(Refund.order_id == order_id)
+        ).one().status = "succeeded"
+    assert change(before, admin) == {
+        **paid,
+        ("stores", sender, "settled_sale_refunds_minor"): price,
+        ("kinds", "bike", "settled_sale_refunds_minor"): price,
+    }

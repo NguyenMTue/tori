@@ -45,6 +45,7 @@ from tori.models import (
     Refund,
     RefundAttempt,
     RefundUnit,
+    ReturnClaim,
     Shipment,
     Store,
     User,
@@ -194,7 +195,13 @@ def money(demo: bool) -> CTE:
         .join(Variant, Variant.id == OrderLine.variant_id)
         .join(Product, Product.id == Variant.product_id)
         .outerjoin(Shipment, Shipment.id == OrderUnit.shipment_id)
-        .where(OrderLine.order_id.in_(select(sales.c.order_id)))
+        .where(
+            OrderLine.order_id.in_(select(sales.c.order_id)),
+            # The item given in exchange carries the price from here on.
+            OrderUnit.id.not_in(
+                select(ReturnClaim.unit_id).where(ReturnClaim.status == "exchanged")
+            ),
+        )
         .cte("sold_units")
     )
     nothing = literal(0, BigInteger)
