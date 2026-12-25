@@ -836,12 +836,18 @@ async def conversation(
         mode = "stopped"
         try:
             yield ServerSentEvent(event="status", data={"stage": "thinking"})
+            ends = asyncio.get_running_loop().time() + DEADLINE
             async with (
-                asyncio.timeout(DEADLINE),
                 provider(key) as client,
                 aclosing(rounds(client, turn)) as events,
             ):
-                async for event in events:
+                while True:
+                    # Not around the yield: there the deadline would end the server's
+                    # wait for a slow connection, and the visitor would hear nothing.
+                    async with asyncio.timeout_at(ends):
+                        event = await anext(events, None)
+                    if event is None:
+                        break
                     if event.event == "text":
                         answer.append(str(event.data))
                     yield event

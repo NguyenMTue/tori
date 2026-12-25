@@ -1544,7 +1544,7 @@ def test_every_call_is_booked_and_the_unused_part_given_back(
     server = WatchedServer(script, 0 if ending == "whole" else calls, ending)
     use_server(monkeypatch, server)
     if ending == "timeout":
-        monkeypatch.setattr(assistant_ai, "DEADLINE", 1.5)
+        monkeypatch.setattr(assistant_ai, "DEADLINE", 3)
     most = assistant_ai.MAX_TURN_COST
     with empty_day(monkeypatch), caps(daily_nanodollars=most, monthly_nanodollars=most):
         answer = ask(client, "Chào shop")
@@ -2049,6 +2049,70 @@ def test_disconnect_cancels_model_and_counts_turn(
     with Session(database_engine()) as db:
         newest = db.scalars(select(AssistantTurn).order_by(AssistantTurn.at.desc()))
         assert next(iter(newest)).mode == "stopped"
+
+
+def test_the_deadline_is_told_also_to_a_slow_connection(
+    shop: Data, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, _, _ = shop
+    start_guest(client)
+    token = client.cookies.get(guest_cookie)
+    server = Server([["Xin chào.\n" * 40, look_up], ["Mời bạn."]])
+    use_server(monkeypatch, server)
+    monkeypatch.setattr(assistant_ai, "DEADLINE", 1.5)
+    before = spend()
+    told: list[bytes] = []
+    question = iter(
+        [
+            {
+                "type": "http.request",
+                "body": '{"locale":"vi","message":"Chào shop"}'.encode(),
+                "more_body": False,
+            }
+        ]
+    )
+
+    async def receive() -> Message:
+        for message in question:
+            return message
+        return await asyncio.Future[Message]()
+
+    async def send(message: Message) -> None:
+        body = message.get("body", b"")
+        if b"event: text" in body and not any(b"event: text" in one for one in told):
+            await asyncio.sleep(2)  # The deadline passes while the answer waits.
+        told.append(body)
+
+    asyncio.run(
+        asyncio.wait_for(
+            app(
+                {
+                    "type": "http",
+                    "asgi": {"version": "3.0", "spec_version": "2.3"},
+                    "http_version": "1.1",
+                    "method": "POST",
+                    "path": "/api/chat/stream",
+                    "root_path": "",
+                    "scheme": "https",
+                    "query_string": b"",
+                    "server": ("tori.test", 443),
+                    "headers": [
+                        (b"origin", origin.encode()),
+                        (b"content-type", b"application/json"),
+                        (b"cookie", f"{guest_cookie}={token}".encode()),
+                    ],
+                },
+                receive,
+                send,
+            ),
+            timeout=8,
+        )
+    )
+    events = events_of(b"".join(told).decode())
+    assert of(events, "notice") == [{"code": "timeout"}]
+    assert of(events, "done")[0]["mode"] == "fallback"
+    # The second call was never made, so it costs nothing.
+    assert len(server.requests) == 1 and spend() - before == 250_000
 
 
 def test_every_wrong_sentence_is_counted_without_its_text(
