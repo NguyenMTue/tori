@@ -348,13 +348,10 @@ def slot_window(slot: PickupSlot) -> list[str]:
 
 
 def same_cart(previous: CartView, current: CartView) -> bool:
+    # Stock counts move with every other order; the offer compares what they allow.
     omit = {"stock", "unit_usd_minor"}
     for before, after in zip(previous.lines, current.lines, strict=False):
         if before.model_dump(exclude=omit) != after.model_dump(exclude=omit):
-            return False
-        if [(s.store_id, s.available) for s in before.stock] != [
-            (s.store_id, s.available) for s in after.stock
-        ]:
             return False
     return (
         len(previous.lines) == len(current.lines)
