@@ -23,7 +23,7 @@ export function refundNote(refunds: { amount_minor: number; status: string }[], 
   return {
     amount: vi ? `Bạn được hoàn ${money(all)}${done ? `, đã hoàn ${money(done)}` : ""}` : `You get ${money(all)} back${done ? `, ${money(done)} is already refunded` : ""}`,
     how: [
-      sum("due", "checking") > 0 && (vi ? "Tiền đang được gửi về thẻ bạn đã dùng; bao lâu tiền đến là tùy ngân hàng của bạn." : "The money is being sent to the card you used; how long it takes depends on your bank."),
+      sum("due", "checking") > 0 && (vi ? "Chưa hoàn tiền. Tiền sẽ về thẻ bạn đã dùng; sau khi gửi, bao lâu tiền đến là tùy ngân hàng của bạn." : "Not refunded yet. The money goes back to the card you used; once sent, how long it takes depends on your bank."),
       cash > 0 && (vi ? `Cửa hàng trả lại ${money(cash)} bằng tiền mặt.` : `The store pays ${money(cash)} back in cash.`),
       sum("blocked", "needs_review") > 0 && (vi ? "Cửa hàng đang kiểm tra khoản hoàn này, rồi gửi lại hoặc trả bạn bằng cách khác." : "The store is checking this refund, then sends it again or pays you another way."),
     ].filter(Boolean).join(" "),

@@ -146,7 +146,7 @@ for (const locale of locales) test(`an order that ended says one thing about its
     late: { state: "closed", cancelled: false, units: [unit] },
     returned: { state: "kept", cancelled: false, units: [unit] },
   };
-  const card = vi ? "Tiền đang được gửi về thẻ bạn đã dùng" : "The money is being sent to the card you used";
+  const card = vi ? "Chưa hoàn tiền. Tiền sẽ về thẻ bạn đã dùng" : "Not refunded yet. The money goes back to the card you used";
   const all = vi ? "Bạn được hoàn 850.000 ₫" : "You get ₫850,000 back";
   const paid: Record<string, [order: object, words: string[]]> = {
     unpaid: [{ payment_status: "unpaid", state: "closed" }, [vi ? "Bạn không cần trả gì cho đơn này." : "You do not need to pay anything for this order."]],
