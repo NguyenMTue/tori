@@ -143,6 +143,10 @@ def test_address_book_crud_default_and_ordering(
     assert promoted.status_code == 200
     assert promoted.json()["is_default"] is True
 
+    promoted_again = buyer.post(f"/api/me/addresses/{first_data['id']}/default")
+    assert promoted_again.status_code == 200
+    assert promoted_again.json()["is_default"] is True
+
     items = buyer.get("/api/me/addresses").json()
     assert [(row["id"], row["is_default"]) for row in items] == [
         (first_data["id"], True),
@@ -164,6 +168,37 @@ def test_address_book_crud_default_and_ordering(
     assert updated.status_code == 200
     assert updated.json()["recipient_name"] == "Trần Bình"
     assert updated.json()["is_default"] is True
+
+    updated_default_again = buyer.put(
+        f"/api/me/addresses/{second_data['id']}",
+        json=sample_payload(
+            loc_b,
+            label="Công ty",
+            recipient_name="Trần Bình",
+            phone="0911222333",
+            ward="Phường Sài Gòn",
+            street="100 Nguyễn Huệ",
+            is_default=True,
+        ),
+    )
+    assert updated_default_again.status_code == 200
+    assert updated_default_again.json()["is_default"] is True
+
+    updated_optional_none = buyer.put(
+        f"/api/me/addresses/{first_data['id']}",
+        json=sample_payload(
+            loc_a,
+            label=None,
+            ward=None,
+            street="14 Lê Lợi",
+            is_default=False,
+        ),
+    )
+    assert updated_optional_none.status_code == 200
+    assert updated_optional_none.json()["label"] is None
+    assert updated_optional_none.json()["ward"] is None
+    assert updated_optional_none.json()["street"] == "14 Lê Lợi"
+    assert updated_optional_none.json()["is_default"] is False
 
     items = buyer.get("/api/me/addresses").json()
     assert [(row["id"], row["is_default"]) for row in items] == [

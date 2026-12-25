@@ -243,15 +243,17 @@ function CheckoutForm({ locale, cardReady, checkoutId }: { locale: Locale; cardR
   }, []);
   useEffect(() => {
     let active = true;
-    void Promise.all([
-      shopRequest<SavedAddress[]>("/me/addresses"),
-      shopRequest<{ email: string; role: string }>("/me").catch(() => null),
-    ]).then(([saved, user]) => {
-      if (!active) return;
-      setSavedAddresses(saved);
-      setPickedAddressId((saved.find((item) => item.is_default) ?? saved[0])?.id ?? "");
-      if (user?.email) setProfileEmail(user.email);
-    }, () => undefined);
+    void shopRequest<{ email: string; role: string }>("/me")
+      .then((user) => {
+        if (!active || user.role !== "customer") return;
+        setProfileEmail(user.email);
+        return shopRequest<SavedAddress[]>("/me/addresses").then((saved) => {
+          if (!active) return;
+          setSavedAddresses(saved);
+          setPickedAddressId((saved.find((item) => item.is_default) ?? saved[0])?.id ?? "");
+        });
+      })
+      .catch(() => undefined);
     return () => { active = false; };
   }, []);
   useEffect(() => {
