@@ -1,12 +1,12 @@
 /* The product page: the product stands on the wheel, its sizes sit on the rim. Shared parts are in tokens.css. */
 main:has(> .product) { max-width: none; padding: 0 0 var(--s-5); }
-main:has(> .product) > :not(.product, .reviews), .product .bike-parts > section, .product-facts {
+main:has(> .product) > :not(.product, .reviews, .chat-about), .product .bike-parts > section, .product-facts {
   width: 100%;
   max-width: var(--page);
   margin-inline: auto;
   padding-inline: var(--edge);
 }
-main:has(> .product) > .reviews { width: calc(100% - 2 * var(--edge)); max-width: calc(var(--page) - 2 * var(--edge)); margin-inline: auto; }
+main:has(> .product) > :is(.reviews, .chat-about) { width: calc(100% - 2 * var(--edge)); max-width: calc(var(--page) - 2 * var(--edge)); margin-inline: auto; }
 .product { min-width: 0; overflow-wrap: break-word; }
 .product-top { position: relative; overflow: clip; background: var(--sky); }
 .product-head { position: absolute; left: max(var(--edge), 50vw - var(--page) / 2 + var(--edge)); top: .5rem; z-index: 3; display: grid; justify-items: start; gap: .6rem; width: clamp(13rem, 21vw, 20rem); }
