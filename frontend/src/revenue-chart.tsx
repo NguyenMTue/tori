@@ -17,10 +17,10 @@ export function RevenueChart({ locale, currency, money, points }: { locale: Loca
       <XAxis dataKey="name" tick={tick} tickLine={false} axisLine={false} tickMargin={8} minTickGap={16} tickFormatter={(name: string) => name.split(" – ")[0]} />
       <YAxis width="auto" tick={tick} tickLine={false} axisLine={false} tickFormatter={(minor: number) => short.format(minor / (currency === "VND" ? 1 : 100))} />
       {/* The live region tells a screen reader the bar that the arrow keys reach. */}
-      <ChartTooltip isAnimationActive={false} content={({ active, payload }) => <div role="status"><ChartTooltipContent active={active} payload={payload} className="revenue-tip" formatter={(_, __, ___, ____, point) => <>
+      <ChartTooltip isAnimationActive={false} content={({ active, payload }) => <div role="status"><ChartTooltipContent active={active} payload={payload} className="revenue-tip" formatter={(_, __, ___, ____, point) => <div>
         <span>{taken}<b>{money((point as unknown as Point).captured_sales_minor)}</b></span>
         <span>{vi ? "Đã hoàn" : "Refunded"}<b>{money((point as unknown as Point).settled_sale_refunds_minor)}</b></span>
-      </>} labelFormatter={(_, payload) => payload[0]?.payload.name} /></div>} />
+      </div>} labelFormatter={(_, payload) => payload[0]?.payload.name} /></div>} />
       <ChartLegend verticalAlign="top" itemSorter={null} content={<ChartLegendContent />} />
       <Bar dataKey="captured_sales_minor" fill="var(--inverse)" maxBarSize={40} isAnimationActive={false} minPointSize={(taken) => taken ? 3 : 0} />
     </BarChart>
