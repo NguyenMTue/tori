@@ -21,7 +21,7 @@ const sections = {
 const names = {
   accessory: { vi: "Phụ kiện", en: "Accessories" },
   helmet: { vi: "Mũ bảo hiểm", en: "Helmets" },
-  wear: { vi: "Trang phục", en: "Apparel" },
+  wear: { vi: "Trang phục", en: "Clothing" },
   electronics: { vi: "Thiết bị điện tử", en: "Electronics" },
   part: { vi: "Phụ tùng", en: "Parts" },
   tool: { vi: "Dụng cụ", en: "Tools" },

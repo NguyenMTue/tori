@@ -1,4 +1,5 @@
 import type { Locale } from "./api";
+import { specName, specWords } from "./spec-words";
 
 // Makers name the same part in many ways. The first name a bike has wins.
 const parts: { vi: string; en: string; names: RegExp[] }[] = [
@@ -13,13 +14,24 @@ const parts: { vi: string; en: string; names: RegExp[] }[] = [
 ];
 
 export function specValue(value: unknown, locale: Locale): string | undefined {
-  if (typeof value === "string") return value.trim() || undefined;
+  if (typeof value === "string") return specWords(value.trim(), locale) || undefined;
   if (typeof value === "number") return new Intl.NumberFormat(locale === "vi" ? "vi-VN" : "en-US").format(value);
   if (typeof value === "boolean") return value ? (locale === "vi" ? "Có" : "Yes") : (locale === "vi" ? "Không" : "No");
   if (Array.isArray(value) && value.length) {
     const members = value.map((item) => specValue(item, locale));
     if (members.every((item) => item !== undefined)) return members.join(", ");
   }
+}
+
+/** Every line of the maker under the page's names; lines of one part stand together. */
+export function namedSpecs(specs: Record<string, unknown> | null | undefined, locale: Locale) {
+  const lines = new Map<string, string>();
+  for (const [key, raw] of Object.entries(specs ?? {})) {
+    const value = specValue(raw, locale);
+    const name = specName(key, locale);
+    if (value) lines.set(name, lines.has(name) ? `${lines.get(name)}, ${value}` : value);
+  }
+  return lines;
 }
 
 /** Some makers list the rims, hubs and tyres of both wheels in one line; only its tyres are the tyres. */
