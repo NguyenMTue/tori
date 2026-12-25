@@ -310,46 +310,6 @@ def test_first_year_service_is_one_free_visit_for_a_received_bike(
         assert stranger.get(f"/api/orders/{order_id}/first-service").status_code == 404
 
 
-def test_a_guest_books_the_first_year_service_with_the_contact_on_the_order(
-    shop: Shop,
-) -> None:
-    _, admin, sku, stores = shop
-    day = soon_day(stores[0])
-    with (
-        TestClient(app, base_url=origin, client=(f"guest-{sku}", 5000)) as guest,
-        TestClient(app, base_url=origin, client=(f"other-{sku}", 5000)) as stranger,
-    ):
-        first, second, *_ = starts(guest, stores[0], day, "first-year-service")
-        order_id = card_order(guest, sku, stores[0])
-        capture(order_id)
-        collect(admin, order_id)
-        unit = first_service(guest, order_id)[0]["unit_id"]
-
-        # Somebody else's order lends nobody its contact.
-        start_guest(stranger)
-        assert book_service(stranger, order_id, unit, stores[0], first, "one") == (
-            404,
-            {"code": "order_not_found"},
-        )
-        status, booking = book_service(guest, order_id, unit, stores[0], first, "one")
-        assert status == 201, booking
-        assert "contact" not in booking
-        again = book_service(guest, order_id, unit, stores[0], first, "one")
-        assert again == (201, booking)
-        assert book_service(guest, order_id, unit, stores[0], second, "two") == (
-            409,
-            {"code": "first_service_unavailable"},
-        )
-        # The visit belongs to the guest who booked it.
-        path = f"/api/bookings/{booking['id']}"
-        assert guest.get(path).status_code == 200
-        assert stranger.get(path).status_code == 404
-    with Session(database_engine()) as db:
-        visit = db.get_one(Assessment, UUID(str(booking["id"])))
-        assert visit.principal == db.get_one(Order, order_id).principal
-        assert visit.request_data["contact"] == "buyer@example.test"
-
-
 def order_link(client: TestClient, order_id: UUID) -> None:
     """The browser that opened the link mailed for this order."""
     token = secrets.token_urlsafe(32)
@@ -364,31 +324,100 @@ def order_link(client: TestClient, order_id: UUID) -> None:
     client.cookies.set(grant_cookie, token)
 
 
-def test_the_mailed_order_link_books_the_first_year_service(shop: Shop) -> None:
-    _, admin, sku, stores = shop
+def guest_visit(order_id: UUID, unit: object, store: int, start: str) -> UUID:
+    """A visit that a guest booked before booking asked for an account."""
+    with Session(database_engine()) as db, db.begin():
+        order = db.get_one(Order, order_id)
+        begins = datetime.fromisoformat(start)
+        booking = Booking(
+            id=uuid4(),
+            service_code="first-year-service",
+            service_revision=1,
+            name="First-Year Service",
+            gross_minor=0,
+            discount_minor=0,
+            store_id=store,
+            day=begins.astimezone(local_time).date(),
+            starts_at=begins,
+            ends_at=begins + timedelta(minutes=30),
+            state="booked",
+            net_minor=0,
+            policy={
+                "move_hours": 24,
+                "no_show_fee_minor": 0,
+                "visit": {"order_id": str(order_id), "unit_id": str(unit)},
+            },
+        )
+        db.add(booking)
+        db.flush()
+        db.add(
+            Assessment(
+                booking_id=booking.id,
+                principal=order.principal,
+                request_key=uuid4().hex,
+                request_data={"contact": "buyer@example.test"},
+                response_data={},
+            )
+        )
+        return booking.id
+
+
+def test_only_the_signed_in_owner_books_opens_and_cancels_the_first_year_service(
+    shop: Shop,
+) -> None:
+    buyer, admin, sku, stores = shop
     day = soon_day(stores[0])
     with (
         TestClient(app, base_url=origin, client=(f"guest-{sku}", 5000)) as guest,
         TestClient(app, base_url=origin, client=(f"link-{sku}", 5000)) as link,
+        TestClient(app, base_url=origin, client=(f"desk-{sku}", 5000)) as desk,
     ):
-        start = starts(guest, stores[0], day, "first-year-service")[0]
+        first, *_, last = starts(guest, stores[0], day, "first-year-service")
         order_id = card_order(guest, sku, stores[0])
         capture(order_id)
         collect(admin, order_id)
         unit = first_service(guest, order_id)[0]["unit_id"]
-
         order_link(link, order_id)
         start_guest(link)
-        status, booking = book_service(link, order_id, unit, stores[0], start, "one")
+        refused = (401, {"code": "order_owner_sign_in_required"})
+        for client in (guest, link):
+            assert first_service(client, order_id)[0]["needs_account"] is True
+            assert (
+                book_service(client, order_id, unit, stores[0], first, "one") == refused
+            )
+
+        # A visit from before the rule stays, but the guest cannot touch it.
+        visit = guest_visit(order_id, unit, stores[0], first)
+        path = f"/api/bookings/{visit}"
+        body = {"revision": 1}
+        for client in (guest, link):
+            assert client.get(path).status_code == 401
+            gone = client.post(f"{path}/cancel", headers=headers, json=body)
+            assert gone.status_code == 401
+        assert buyer.get(path).status_code == 404
+        # The account that claims the order may open and cancel it.
+        with Session(database_engine()) as db, db.begin():
+            db.add(OrderClaim(order_id=order_id, user_id=buyer_id(sku)))
+        assert buyer.get(path).json()["state"] == "booked"
+        done = buyer.post(f"{path}/cancel", headers=headers, json=body)
+        assert done.status_code == 200, done.text
+        assert first_service(buyer, order_id)[0]["needs_account"] is False
+        status, booking = book_service(buyer, order_id, unit, stores[0], last, "two")
         assert status == 201, booking
-        # The visit belongs to the browser that booked it, not to the one that ordered.
-        path = f"/api/bookings/{booking['id']}"
-        assert link.get(path).status_code == 200
-        assert guest.get(path).status_code == 404
-    with Session(database_engine()) as db:
-        visit = db.get_one(Assessment, UUID(str(booking["id"])))
-        assert visit.principal != db.get_one(Order, order_id).principal
-        assert visit.request_data["contact"] == "buyer@example.test"
+
+        # Staff can cancel a guest's visit.
+        order_id = card_order(guest, sku, stores[0])
+        capture(order_id)
+        collect(admin, order_id)
+        unit = first_service(guest, order_id)[0]["unit_id"]
+        visit = guest_visit(order_id, unit, stores[0], first)
+        staff_login(desk, stores[0])
+        ended = desk.post(
+            f"/api/admin/bookings/{visit}/cancel",
+            headers=headers,
+            json={"revision": 1, "reason": "Asked by phone"},
+        )
+        assert ended.status_code == 200, ended.text
 
 
 def test_the_visit_for_a_claimed_order_is_exported_and_erased_with_the_account(
@@ -399,37 +428,18 @@ def test_the_visit_for_a_claimed_order_is_exported_and_erased_with_the_account(
     with (
         TestClient(app, base_url=origin, client=(f"guest-{sku}", 5000)) as guest,
         TestClient(app, base_url=origin, client=(f"other-{sku}", 5000)) as stranger,
-        TestClient(app, base_url=origin, client=(f"member-{sku}", 5000)) as member,
     ):
-        member_email = sign_in(member)
         for client in (guest, stranger):
             order_id = card_order(client, sku, stores[0])
             capture(order_id)
             collect(admin, order_id)
             orders.append(order_id)
-        # Another account books through the order's link and gives the visit back.
-        order_link(member, orders[0])
-        for client, order_id in (
-            (member, orders[0]),
-            (guest, orders[0]),
-            (stranger, orders[1]),
-        ):
+        for client, order_id in ((guest, orders[0]), (stranger, orders[1])):
             unit = first_service(client, order_id)[0]["unit_id"]
             day = soon_day(stores[0])
             start = starts(client, stores[0], day, "first-year-service")[0]
-            status, booking = book_service(
-                client, order_id, unit, stores[0], start, "one"
-            )
-            assert status == 201, booking
-            visits.append(UUID(str(booking["id"])))
-            if client is member:
-                cancelled = member.post(
-                    f"/api/bookings/{booking['id']}/cancel",
-                    headers=headers,
-                    json={"revision": booking["revision"]},
-                )
-                assert cancelled.status_code == 200, cancelled.text
-    members, mine, strangers = visits
+            visits.append(guest_visit(order_id, unit, stores[0], start))
+    mine, strangers = visits
     # The account's address is not the one on the order.
     owner = buyer_id(sku)
     with Session(database_engine()) as db, db.begin():
@@ -458,9 +468,9 @@ def test_the_visit_for_a_claimed_order_is_exported_and_erased_with_the_account(
     with Session(database_engine()) as db:
         contacts = [
             db.get_one(Assessment, visit).request_data["contact"]
-            for visit in (mine, members, strangers)
+            for visit in (mine, strangers)
         ]
-    assert contacts == [None, member_email, "buyer@example.test"]
+    assert contacts == [None, "buyer@example.test"]
 
 
 def test_first_year_service_ends_a_year_after_the_bike_arrived(shop: Shop) -> None:
@@ -502,6 +512,83 @@ def quoted_credit(sku: str, store: int, credit_vnd: int) -> UUID:
         db.add(row)
         db.flush()
         return row.id
+
+
+def test_trade_in_credit_is_for_orders_collected_at_a_store(shop: Shop) -> None:
+    buyer, _, sku, stores = shop
+    credit = str(quoted_credit(sku, stores[0], 1_000_000))
+    refused = (409, "trade_in_pickup_only")
+    for terms in ({"delivery_locality": "hcmc", "delivery_address": "1 Test"}, {}):
+        status, body = quote(buyer, sku, trade_in_id=credit, **terms)
+        assert (status, body["code"]) == refused
+    assert (
+        quote(
+            buyer,
+            sku,
+            trade_in_id=credit,
+            pickup_store_id=stores[0],
+            pickup_slot_id=pickup_slot(stores[0]),
+        )[0]
+        == 201
+    )
+
+
+def expire_credit(trade_in_id: UUID) -> None:
+    with Session(database_engine()) as db, db.begin():
+        db.get_one(TradeIn, trade_in_id).expires_at = database_time(db)
+
+
+def test_a_quoted_credit_ends_after_thirty_days(shop: Shop) -> None:
+    buyer, admin, sku, stores = shop
+    credit = quoted_credit(sku, stores[0], 1_000_000)
+    path = f"/api/admin/trade-ins/{credit}/quote"
+    body = {"revision": 1, "credit_vnd": 1_000_000}
+    quoted = admin.post(path, headers=headers, json=body).json()
+    ends = datetime.fromisoformat(quoted["expires_at"])
+    assert ends - datetime.fromisoformat(quoted["updated_at"]) == timedelta(days=30)
+    placed = credit_purchase(buyer, sku, stores[0], credit)
+    # An order that already holds the credit keeps it, also when it is paid later.
+    expire_credit(credit)
+    capture(placed)
+    assert credit_order(credit) == placed
+    cancel(buyer, placed)
+    # A quote made in time does not carry the credit past its last day.
+    [mine] = buyer.get("/api/me/trade-ins").json()
+    assert (mine["usable"], mine["order_id"]) == (False, None)
+    with Session(database_engine()) as db, db.begin():
+        db.get_one(TradeIn, credit).expires_at = database_time(db) + timedelta(days=1)
+    order = pay_request(
+        buyer,
+        sku,
+        1,
+        pickup_store_id=stores[0],
+        pickup_slot_id=pickup_slot(stores[0]),
+        trade_in_id=str(credit),
+    )
+    expire_credit(credit)
+    late = buyer.post("/api/orders", headers=cash_headers(uuid4().hex), json=order)
+    assert (late.status_code, late.json()["detail"]["code"]) == (
+        409,
+        "trade_in_expired",
+    )
+    assert credit_order(credit) is None
+    # Staff can quote it again.
+    again = admin.post(
+        path, headers=headers, json={**body, "revision": mine["revision"]}
+    )
+    assert again.json()["usable"] is True, again.text
+
+
+def test_a_quote_without_a_date_ends_thirty_days_after_its_last_change(
+    shop: Shop,
+) -> None:
+    _, _, sku, stores = shop
+    credit = quoted_credit(sku, stores[0], 1_000_000)
+    with Session(database_engine()) as db, db.begin():
+        usable_trade_in(db, buyer_id(sku), credit, 1)
+        db.get_one(TradeIn, credit).updated_at -= timedelta(days=30)
+        with pytest.raises(HTTPException, match="trade_in_expired"):
+            usable_trade_in(db, buyer_id(sku), credit, 1)
 
 
 def credit_order(trade_in_id: UUID) -> UUID | None:

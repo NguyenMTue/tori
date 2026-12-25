@@ -564,7 +564,12 @@ def start_order(
     # Locked until the order holds it, so one credit never pays for two orders.
     credit = (
         usable_trade_in(
-            db, checkout.user_id, terms.trade_in_id, cart.revision, lock=True
+            db,
+            checkout.user_id,
+            terms.trade_in_id,
+            cart.revision,
+            pickup=terms.pickup_store_id is not None,
+            lock=True,
         )
         if terms.trade_in_id is not None
         else None

@@ -15,7 +15,13 @@ from tori.availability import sellable_quantity, sellable_variant
 from tori.booking_api import AssessmentRequest, BookingDetail, create_visit
 from tori.checkout import conflict, lock_login_user
 from tori.db import Database
-from tori.fulfilment import mutation, owner_order, require_store, staff_user
+from tori.fulfilment import (
+    mutation,
+    owned_by_account,
+    owner_order,
+    require_store,
+    staff_user,
+)
 from tori.handover import received, swap
 from tori.models import (
     Booking,
@@ -37,6 +43,7 @@ from tori.product_photos import read_body
 from tori.rates import database_time
 from tori.return_photos import count_upload, finish_upload, photo_response
 from tori.staff_desk import order_scope
+from tori.trade_in_credit import quote_ends, quote_validity
 
 router = APIRouter()
 
@@ -159,6 +166,8 @@ class FirstService(BaseModel):
     booking_id: UUID | None
     booking_state: str | None
     can_book: bool
+    # Only the signed-in owner of the order books, opens and cancels the visit.
+    needs_account: bool = False
 
 
 def first_service(
@@ -224,10 +233,17 @@ def order_first_service(
     with db.begin():
         order = owner_order(db, order_id, request, allow_grant=True)
         now = database_time(db)
-        return [
+        found = [
             first_service(db, order, unit, line, now)
             for unit, line in bike_units(db, order)
         ]
+        if not owned_by_account(db, order, request):
+            for service in found:
+                service.needs_account = (
+                    service.can_book or service.booking_state == "booked"
+                )
+                service.can_book = False
+        return found
 
 
 class FirstServiceRequest(AssessmentRequest):
@@ -245,7 +261,7 @@ def book_first_service(
 ) -> BookingDetail:
     def check(db: Database, request: Request) -> dict[str, str]:
         # The order lock keeps a second booking for the same bike out.
-        order = owner_order(db, order_id, request, allow_grant=True)
+        order = owner_order(db, order_id, request)
         now = database_time(db)
         found = next(
             (
@@ -327,6 +343,7 @@ class TradeInView(BaseModel):
     order_id: UUID | None
     requested_at: datetime
     updated_at: datetime
+    expires_at: datetime | None
     revision: int
     photo_ids: list[UUID] = Field(default_factory=list)
     usable: bool = False
@@ -347,7 +364,12 @@ def trade_in_view(db: Session, row: TradeIn) -> TradeInView:
             .order_by(ReturnPhoto.created_at, ReturnPhoto.id)
         )
     )
-    view.usable = row.status == "quoted" and row.order_id is None
+    view.expires_at = quote_ends(row)
+    view.usable = (
+        view.expires_at is not None
+        and row.order_id is None
+        and database_time(db) < view.expires_at
+    )
     return view
 
 
@@ -561,6 +583,9 @@ def decide_trade_in(
             row.credit_vnd = None
             row.note = data.note
         row.updated_at = database_time(db)
+        row.expires_at = (
+            row.updated_at + quote_validity if row.status == "quoted" else None
+        )
         row.revision += 1
         audit_change(
             db,

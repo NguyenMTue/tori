@@ -12,7 +12,7 @@ import { useStores } from "./use-stores";
 import { ViewTabs } from "./view-tabs";
 
 export type TradeIn = { id: string; store_id: number; bike: string; condition: string; status: "requested" | "quoted" | "declined"; credit_vnd: number | null; note: string | null;
-  order_id: string | null; requested_at: string; revision: number; photo_ids: string[]; usable: boolean; customer_email?: string; order_open?: boolean };
+  order_id: string | null; requested_at: string; expires_at?: string | null; revision: number; photo_ids: string[]; usable: boolean; customer_email?: string; order_open?: boolean };
 
 const states: Record<TradeIn["status"], [string, string]> = { requested: ["Waiting for a quote", "Đang chờ báo giá"], quoted: ["Quoted", "Đã báo giá"], declined: ["Declined", "Đã từ chối"] };
 const failures: Record<string, [string, string]> = {
@@ -33,15 +33,14 @@ const failure = (cause: unknown, locale: Locale) => {
   if (cause instanceof ShopApiError && cause.status === 429) return text("You have uploaded too many photos. Try again in a minute.", "Bạn đã tải lên quá nhiều ảnh. Hãy thử lại sau một phút.");
   return text("Could not complete this request. Nothing was changed; try again.", "Không thể hoàn tất yêu cầu. Chưa có gì thay đổi, hãy thử lại.");
 };
-// Staff check the old bike when the customer collects the new one; a delivered order has no such check.
+// Staff check the old bike when the customer collects the new one, so the credit needs a pickup order.
 const collectNote = (locale: Locale, pickup?: boolean) => pickup
   ? language(locale)("Bring the old bike when you come to collect the new one.", "Mang xe cũ khi đến nhận xe mới.")
-  : language(locale)("If you collect the new bike at a store, bring the old bike.", "Nếu nhận xe mới tại cửa hàng, hãy mang theo xe cũ.");
-/** Leave `pickup` out while the customer has not chosen between pickup and delivery. */
+  : language(locale)("The credit is only for an order you collect at a store. Bring the old bike.", "Khoản thu cũ chỉ dùng cho đơn nhận tại cửa hàng. Hãy mang theo xe cũ.");
+/** `pickup`: the customer is placing an order to collect at a store. */
 export const handoverNote = (locale: Locale, pickup?: boolean) => {
   const text = language(locale);
-  const check = pickup === false ? "" : `${collectNote(locale, pickup)} `;
-  return check + text("The credit is for bikes on one order, never cash.", "Khoản thu cũ chỉ trừ vào giá xe trên một đơn hàng, không đổi ra tiền mặt.");
+  return `${collectNote(locale, pickup)} ` + text("The credit is for bikes on one order, never cash.", "Khoản thu cũ chỉ trừ vào giá xe trên một đơn hàng, không đổi ra tiền mặt.");
 };
 
 async function upload(file: File) {
@@ -55,7 +54,10 @@ function Details({ row, locale, photo }: { row: TradeIn; locale: Locale; photo: 
   const used = text("Used on an order", "Đã dùng cho đơn hàng");
   return <>
     <p><strong>{row.bike}</strong> · {text(...states[row.status])}{row.credit_vnd !== null && <> · {formatPrice(row.credit_vnd, locale, "VND")}</>}{row.order_id && <> · {row.order_open ? <Link to={`/admin/orders/${row.order_id}`}>{used}</Link> : used}</>}</p>
-    {row.status === "quoted" && !row.order_id && <p>{collectNote(locale)}</p>}
+    {row.status === "quoted" && !row.order_id && (row.usable ? <>
+      {row.expires_at && <p>{text("Valid until", "Có hiệu lực đến")} {new Intl.DateTimeFormat(locale === "vi" ? "vi-VN" : "en-US", { timeZone: "Asia/Ho_Chi_Minh", dateStyle: "medium", timeStyle: "short" }).format(new Date(row.expires_at))}</p>}
+      <p>{collectNote(locale)}</p>
+    </> : <p>{text("This quote is over. The credit needs a new quote from the store.", "Báo giá đã hết hạn. Cần cửa hàng báo giá lại để dùng khoản thu cũ.")}</p>)}
     <p>{row.condition}</p>
     {row.note && <p>{text("Store note", "Ghi chú của cửa hàng")}: {row.note}</p>}
     <span className="flex flex-wrap gap-2">{row.photo_ids.map((id, index) => <a key={id} href={photo(id)} target="_blank" rel="noreferrer">
@@ -77,7 +79,7 @@ export function TradeIns({ locale }: { locale: Locale }) {
   useEffect(() => { void load(); }, []);
   return <section aria-labelledby="trade-in-title">
     <h2 id="trade-in-title">{text("Trade in your bike", "Thu cũ đổi mới")}</h2>
-    <p>{text("Send photos of your old bike. The store quotes a credit for a new bike.", "Gửi ảnh xe cũ. Cửa hàng báo giá khoản thu cũ để trừ vào giá xe mới.")} {handoverNote(locale)}</p>
+    <p>{text("Send photos of your old bike. The store quotes a credit for a new bike, valid for 30 days. After that you can ask again.", "Gửi ảnh xe cũ. Cửa hàng báo giá khoản thu cũ để trừ vào giá xe mới, có hiệu lực 30 ngày. Hết hạn, bạn có thể gửi yêu cầu lại.")} {handoverNote(locale)}</p>
     {!rows ? <Loading locale={locale} rows={2} /> : !rows.length ? null
       : <ul>{rows.map((row) => <li key={row.id}><Details row={row} locale={locale} photo={(id) => `/api/trade-ins/${row.id}/photos/${id}`} /></li>)}</ul>}
     <form className="checkout-fields" onSubmit={async (event) => {

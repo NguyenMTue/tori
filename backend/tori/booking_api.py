@@ -29,6 +29,7 @@ from tori.checkout import (
 )
 from tori.db import Database
 from tori.fulfilment import (
+    account_order,
     mutation,
     owner_order,
     record,
@@ -449,16 +450,14 @@ def create_visit(
     response.headers["Cache-Control"] = "no-store"
     rate_limit(db, request, assessment=True)
     with db.begin():
+        if order_id is not None:
+            account_order(db, order_id, request)
         principals = assessment_principals(db, request)
         if data.contact is None:
             user = db.get(User, principals[0])
             if user is not None:
                 data.contact = user.email
-            elif order_id is not None:
-                # Whoever may open the order; the answer never shows them the contact.
-                order = owner_order(db, order_id, request, allow_grant=True)
-                data.contact = (order.snapshot.get("contact") or {}).get("email")
-            if data.contact is None:
+            else:
                 raise HTTPException(422, detail={"code": "contact_required"})
         payload = data.model_copy(
             update={"starts_at": data.starts_at.astimezone(UTC)}
@@ -580,7 +579,17 @@ def booking_access(
         assessment = db.get(Assessment, booking_id)
         if assessment is None:
             raise HTTPException(404, detail={"code": "booking_not_found"})
-        if not staff and assessment.principal not in assessment_principals(db, request):
+        visit_order = db.scalar(
+            select(Booking.policy["visit"]["order_id"].astext).where(
+                Booking.id == booking_id
+            )
+        )
+        if staff:
+            pass
+        elif visit_order is not None:
+            # The free first-year service belongs to the order, whoever booked it.
+            account_order(db, UUID(visit_order), request)
+        elif assessment.principal not in assessment_principals(db, request):
             raise HTTPException(404, detail={"code": "booking_not_found"})
     elif not staff:
         owner_order(db, order_id, request, allow_grant=allow_grant)

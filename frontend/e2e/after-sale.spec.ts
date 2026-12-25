@@ -120,8 +120,8 @@ for (const [locale, compare, ride] of [["vi", "So với xe khác", "Đặt lịc
   });
 }
 
-// The real API, not a mock: only it knows whether a guest's request without a contact is enough.
-test("a guest books the free first-year service without typing a contact", async ({ page, browser, baseURL }) => {
+// The real API, not a mock: only it knows that a guest is not the owner of the order.
+test("a guest reads that the free first-year service needs an account", async ({ page, browser, baseURL }) => {
   const headers = { Origin: baseURL! };
   const sent = async (request: APIRequestContext, method: "PUT" | "POST", path: string, data?: object) => {
     const response = await request.fetch(`/api${path}`, { method, headers: { ...headers, "Idempotency-Key": randomUUID() }, data });
@@ -142,15 +142,8 @@ test("a guest books the free first-year service without typing a contact", async
   await staff.close();
 
   await page.goto(`/orders/${order_id}`);
-  await page.getByRole("button", { name: "Đặt lịch bảo dưỡng" }).click();
-  await page.getByRole("combobox", { name: "Cửa hàng", exact: true }).selectOption(String(store));
-  // Open in the demo data, and later than the workshop days other specs book.
-  await page.getByLabel("Ngày hẹn").fill(new Date(Date.now() + 10 * 86_400_000).toLocaleDateString("sv-SE", { timeZone: "Asia/Ho_Chi_Minh" }));
-  await page.getByLabel("Giờ Việt Nam").selectOption({ index: 1 });
-  await page.getByRole("button", { name: "Xác nhận giờ hẹn" }).click();
-  await expect(page).toHaveURL(/\/workshop\/bookings\/[0-9a-f-]{36}$/);
-  await expect(page.getByText(/^Bảo dưỡng năm đầu miễn phí\. Nếu vắng mặt/)).toBeVisible();
-  await expect(page.getByText(/Brompton C Line/)).toBeVisible();
+  await expect(page.getByText(/^Để đặt, mở hoặc hủy lịch này, hãy đăng nhập và thêm đơn hàng này vào tài khoản/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Đặt lịch bảo dưỡng" })).toHaveCount(0);
 });
 
 test("asks for a trade-in quote with a photo and sees the quoted credit", async ({ page, baseURL }, testInfo) => {
@@ -177,7 +170,7 @@ test("asks for a trade-in quote with a photo and sees the quoted credit", async 
   await page.getByRole("button", { name: "Ask for a quote" }).click();
   await expect(page.getByText("Request sent. The store's quote will show here.", { exact: true })).toBeVisible();
   await expect(page.getByText(/Old Trek · Quoted · ₫2,000,000/)).toBeVisible();
-  await expect(page.getByText("If you collect the new bike at a store, bring the old bike.", { exact: true })).toBeVisible();
+  await expect(page.getByText("The credit is only for an order you collect at a store. Bring the old bike.", { exact: true })).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("trade-in.png"), fullPage: true });
   expect(asked).toEqual([{ store_id: 1, bike: "Old Trek", condition: "Scratched", photo_ids: ["photo"] }]);
 });

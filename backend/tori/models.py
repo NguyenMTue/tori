@@ -1196,6 +1196,11 @@ class TradeIn(Base):
         ),
         CheckConstraint("status <> 'declined' OR note IS NOT NULL", name="refusal"),
         CheckConstraint("order_id IS NULL OR status = 'quoted'", name="spent"),
+        CheckConstraint(
+            "(proposed_vnd IS NULL) = (proposed_by IS NULL) AND "
+            "(proposed_vnd IS NULL OR proposed_vnd BETWEEN 1 AND 99999999)",
+            name="proposal",
+        ),
         Index(
             "uq_trade_ins_order_id",
             "order_id",
@@ -1215,6 +1220,12 @@ class TradeIn(Base):
     note: Mapped[str | None] = mapped_column(Text)
     # The order that holds the credit; cleared again if that order never goes through.
     order_id: Mapped[UUID | None] = mapped_column(ForeignKey("orders.id"))
+    # The last moment a quote can go into a new order; see trade_in_credit.quote_ends.
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # A large quote that waits for an administrator.
+    proposed_vnd: Mapped[int | None] = mapped_column(BigInteger)
+    proposed_note: Mapped[str | None] = mapped_column(Text)
+    proposed_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
     requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     revision: Mapped[int] = mapped_column(server_default="1")

@@ -1,5 +1,6 @@
 """Trade-in credit at checkout: held by one order, given back if that order fails."""
 
+from datetime import datetime, timedelta
 from uuid import UUID
 
 from fastapi import HTTPException
@@ -9,6 +10,15 @@ from sqlalchemy.orm import Session
 from tori.models import Order, OrderLine, OrderUnit, ReturnClaim, TradeIn
 from tori.rates import database_time
 
+quote_validity = timedelta(days=30)
+
+
+def quote_ends(row: TradeIn) -> datetime | None:
+    if row.status != "quoted":
+        return None
+    # The release before this rule writes quotes without a date.
+    return row.expires_at or row.updated_at + quote_validity
+
 
 def usable_trade_in(
     db: Session,
@@ -16,8 +26,14 @@ def usable_trade_in(
     trade_in_id: UUID,
     revision: int,
     *,
+    pickup: bool = True,
     lock: bool = False,
 ) -> TradeIn:
+    # Only a store can check the old bike before the new one leaves.
+    if not pickup:
+        raise HTTPException(
+            409, detail={"code": "trade_in_pickup_only", "revision": revision}
+        )
     row = db.get(TradeIn, trade_in_id, with_for_update=lock)
     if (
         row is None
@@ -28,6 +44,11 @@ def usable_trade_in(
     ):
         raise HTTPException(
             409, detail={"code": "trade_in_unavailable", "revision": revision}
+        )
+    ends = quote_ends(row)
+    if ends is None or database_time(db) >= ends:
+        raise HTTPException(
+            409, detail={"code": "trade_in_expired", "revision": revision}
         )
     return row
 

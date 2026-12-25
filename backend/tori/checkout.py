@@ -811,7 +811,13 @@ def project_checkout(
     ):
         raise conflict("reward_balance_changed", revision=cart.revision)
     credit = (
-        usable_trade_in(db, checkout.user_id, data.trade_in_id, cart.revision)
+        usable_trade_in(
+            db,
+            checkout.user_id,
+            data.trade_in_id,
+            cart.revision,
+            pickup=data.pickup_store_id is not None,
+        )
         if data.trade_in_id is not None
         else None
     )

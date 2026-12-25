@@ -322,6 +322,24 @@ def owner_order(
     raise HTTPException(404, detail={"code": "order_not_found"})
 
 
+def account_order(db: Database, order_id: UUID, request: Request) -> Order:
+    """The order, for the signed-in account that owns it; a guest link is not enough."""
+    order = owner_order(db, order_id, request, allow_grant=True)
+    if not owned_by_account(db, order, request):
+        raise HTTPException(401, detail={"code": "order_owner_sign_in_required"})
+    return order
+
+
+def owned_by_account(db: Database, order: Order, request: Request) -> bool:
+    user = lock_login_user(request, db)
+    claim = db.get(OrderClaim, order.id)
+    return (
+        user is not None
+        and user.role == "customer"
+        and user.id == (claim.user_id if claim is not None else order.principal)
+    )
+
+
 def staff_user(request: Request, db: Database, *, admin_only: bool = False) -> User:
     user = lock_login_user(request, db)
     if user is None or not (
