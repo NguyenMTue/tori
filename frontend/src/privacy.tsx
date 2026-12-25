@@ -9,10 +9,10 @@ export const privacyText = {
     sections: [
       ["Dữ liệu chúng tôi giữ", [
         "Tài khoản: địa chỉ email và mật khẩu ở dạng không đọc ngược lại được. Nếu bạn đăng nhập bằng Google hoặc Facebook, chúng tôi giữ mã tài khoản của bạn ở dịch vụ đó.",
-        "Đơn hàng và lịch hẹn: họ tên, số điện thoại, email, địa chỉ giao hàng, món hàng, số tiền và số khung của xe đã mua; với lịch đạp thử xe hoặc đánh giá sửa chữa là số điện thoại hoặc email bạn để lại.",
+        "Đơn hàng và lịch hẹn: họ tên, số điện thoại, email, địa chỉ giao hàng, món hàng, số tiền và số khung của xe đã mua; với lịch thử xe hoặc kiểm tra xe là số điện thoại hoặc email bạn để lại.",
         "Nội dung bạn gửi: đánh giá và tên hiển thị nếu bạn ghi, tin nhắn hỗ trợ, lý do trả hàng kèm ảnh, mô tả và ảnh xe cũ khi hỏi thu cũ, yêu cầu bảo hành, câu hỏi cho trợ lý, cấu hình xe đã lưu và phiếu bầu.",
         "Thiết bị đang đăng nhập: tên trình duyệt, hệ điều hành, lúc đăng nhập và lúc dùng lần cuối. Danh sách này không có vị trí hay địa chỉ mạng.",
-        "Địa chỉ mạng chỉ dùng để chặn việc thử quá nhiều lần, rồi bị xóa sau khoảng nửa giờ, hoặc một ngày với lịch hẹn miễn phí tại cửa hàng (đánh giá sửa chữa, đạp thử xe, bảo dưỡng năm đầu). Để đếm số câu hỏi cho trợ lý trong ngày, chúng tôi giữ một mã thay cho địa chỉ và xóa mã đó khi hết ngày.",
+        "Địa chỉ mạng chỉ dùng để chặn việc thử quá nhiều lần, rồi bị xóa sau khoảng nửa giờ, hoặc một ngày với lịch hẹn miễn phí tại cửa hàng (kiểm tra xe, thử xe, bảo dưỡng năm đầu). Để đếm số câu hỏi cho trợ lý trong ngày, chúng tôi giữ một mã thay cho địa chỉ và xóa mã đó khi hết ngày.",
       ]],
       ["Ai nhận được dữ liệu", [
         "Nhân viên cửa hàng xem đơn hàng, lịch hẹn và tin nhắn hỗ trợ để phục vụ bạn.",
@@ -32,7 +32,7 @@ export const privacyText = {
         "Bị xóa: email, mật khẩu, họ tên, số điện thoại, địa chỉ, liên kết Google và Facebook, thiết bị đăng nhập, giỏ hàng, cấu hình xe, tin nhắn hỗ trợ, ảnh trả hàng, mô tả và ảnh xe cũ, nội dung yêu cầu bảo hành và thư chưa gửi.",
         "Được giữ nhưng không còn tên: đơn hàng, thanh toán, hoàn tiền, lịch hẹn, các bước bảo hành, số khung xe, khoản thu cũ, sổ điểm và phiếu bầu. Chúng tôi cần các mục này để đối soát và để kết quả bầu không đổi. Lý do và ghi chú nhân viên viết khi xử lý bị xóa. Mã tham chiếu thanh toán do nhân viên nhập được giữ nguyên để tra lại khoản tiền. Mô tả việc sửa xe và vị trí lắp phụ tùng cũng được giữ nguyên; nhân viên được nhắc không ghi tên hay số điện thoại vào đó. Điểm còn lại không dùng được nữa.",
         "Tên hiển thị của đánh giá bị xóa cùng tài khoản, còn nội dung và số sao vẫn hiển thị. Nếu không muốn giữ nội dung đó, hãy tự xóa đánh giá trước ở trang sản phẩm.",
-        "Đơn mua không cần tài khoản được xử lý như đơn của tài khoản khi email trong đơn là email đã xác minh của tài khoản, trừ đơn đã được thêm vào tài khoản khác. Đơn dùng email khác thì không bị xóa theo; hãy thêm đơn đó vào tài khoản trước. Lịch đánh giá sửa chữa hoặc đạp thử xe đặt không cần tài khoản chỉ bị xóa liên hệ khi đó là email đã xác minh của tài khoản; nếu bạn để lại số điện thoại, chúng tôi không biết lịch đó là của bạn. Stripe và các dịch vụ trên giữ hồ sơ riêng của họ.",
+        "Đơn mua không cần tài khoản được xử lý như đơn của tài khoản khi email trong đơn là email đã xác minh của tài khoản, trừ đơn đã được thêm vào tài khoản khác. Đơn dùng email khác thì không bị xóa theo; hãy thêm đơn đó vào tài khoản trước. Lịch hẹn kiểm tra xe hoặc thử xe đặt không cần tài khoản chỉ bị xóa liên hệ khi đó là email đã xác minh của tài khoản; nếu bạn để lại số điện thoại, chúng tôi không biết lịch đó là của bạn. Stripe và các dịch vụ trên giữ hồ sơ riêng của họ.",
       ]],
     ] as const,
     actions: "Tải hoặc xóa dữ liệu của bạn", support: "Hỏi chúng tôi ở trang Hỗ trợ",
