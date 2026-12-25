@@ -11,7 +11,6 @@ import { saved } from "./staff-saved";
 
 type Stock = { sku: string; lot: string; on_hand: number; held: number; revision: number };
 type User = { id: string; email: string; role: string; store_id: number | null; active: boolean };
-type Revenue = { currency: string; captured_sales_minor: number; settled_sale_refunds_minor: number; net_minor: number };
 type Slot = { id: number; starts_at: string; ends_at: string; capacity: number; revision: number; closed: boolean; appointments: { order_id: string; state: string }[] };
 type Workshop = { revision: number; intervals: number[][]; bookings: { id: string; order_id: string | null; name: string; name_en?: string; name_vi?: string; starts_at: string; ends_at: string; state: string; revision: number }[] };
 
@@ -118,21 +117,6 @@ export function StaffUsers({ locale, email }: { locale: Locale; email: string })
       {users.data.map((row) => <UserRole key={`${row.id}:${row.role}:${row.store_id}:${mutation.saves}`} row={row} stores={stores.data!} locale={locale} email={email} mutation={{ ...mutation, busy: mutation.busy || users.refreshing }} />)}
       <PageButtons locale={locale} offset={offset} go={setOffset} size={25} more={users.data.length === 25} />
     </div>}
-  </>;
-}
-
-export function StaffRevenue({ locale }: { locale: Locale }) {
-  const vi = locale === "vi";
-  const { data, error } = useAdminData<Revenue[]>("/admin/revenue");
-  return <><h1>{vi ? "Doanh thu" : "Revenue"}</h1><p>{vi ? "Tổng giao dịch bán hàng đã thu, trừ các khoản hoàn tiền đã hoàn tất, theo đơn vị tiền tệ." : "Captured sales less settled refunds, by currency, for all time."}</p>
-    {!data ? <LoadStatus locale={locale} error={error} /> : !data.length ? <Nothing next={vi ? "Doanh thu hiện ở đây sau đơn đầu tiên đã thanh toán." : "Revenue appears here after the first paid order."}>{vi ? "Chưa có khoản thu." : "No captured sales."}</Nothing> : <div className="staff-panels">{data.map((row) => {
-      const money = (amount: number) => new Intl.NumberFormat(locale, { style: "currency", currency: row.currency }).format(amount / (row.currency === "VND" ? 1 : 100));
-      return <section className="admin-panel" key={row.currency}><h2>{row.currency}</h2><dl>
-        <dt>{vi ? "Đã thu" : "Captured"}</dt><dd>{money(row.captured_sales_minor)}</dd>
-        <dt>{vi ? "Đã hoàn tiền" : "Refunded"}</dt><dd>{money(row.settled_sale_refunds_minor)}</dd>
-        <dt>{vi ? "Doanh thu ròng" : "Net"}</dt><dd>{money(row.net_minor)}</dd>
-      </dl></section>;
-    })}</div>}
   </>;
 }
 
