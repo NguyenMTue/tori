@@ -23,14 +23,27 @@ class WebTest {
 
     @Test
     fun `the shop and a bank stay in the page, a social sign-in and other apps do not open`() {
-        assertEquals(Way.STAY, way(origin, "$origin/checkout"))
-        assertEquals(Way.STAY, way(origin, "https://bank.example/3ds"))
-        assertEquals(Way.NO_SOCIAL, way(origin, "$origin/api/auth/google/start"))
-        assertEquals(Way.NOWHERE, way(origin, "http://bank.example/"))
-        assertEquals(Way.NOWHERE, way(origin, "intent://scan/#Intent;end"))
+        assertEquals(Way.STAY, way(origin, "$origin/checkout", "$origin/checkout"))
+        assertEquals(Way.STAY, way(origin, "$origin/checkout", "https://bank.example/3ds"))
+        assertEquals(Way.STAY, way(origin, "https://bank.example/3ds", "https://bank.example/2"))
+        assertEquals(Way.STAY, way(origin, "https://bank.example/3ds", "$origin/checkout?payment=o1"))
+        assertEquals(Way.NO_SOCIAL, way(origin, "$origin/checkout", "$origin/api/auth/google/start"))
+        assertEquals(Way.NOWHERE, way(origin, "$origin/checkout", "http://bank.example/"))
+        assertEquals(Way.NOWHERE, way(origin, "$origin/checkout", "intent://scan/#Intent;end"))
         // The shop on this computer has no https; another port or a longer name is not the shop.
-        assertEquals(Way.STAY, way("http://localhost:5173", "http://localhost:5173/checkout"))
-        assertEquals(Way.NOWHERE, way("http://localhost:5173", "http://localhost:51730/"))
+        assertEquals(Way.STAY, way("http://localhost:5173", "http://localhost:5173/checkout", "http://localhost:5173/checkout"))
+        assertEquals(Way.NOWHERE, way("http://localhost:5173", "http://localhost:5173/checkout", "http://localhost:51730/"))
+    }
+
+    @Test
+    fun `another site opens in the phone's browser, except from the checkout`() {
+        val maps = "https://maps.example/dir"
+        assertEquals(Way.BROWSER, way(origin, "$origin/orders/o1", maps))
+        assertEquals(Way.BROWSER, way(origin, "$origin/orders/o1?next=/checkout", maps))
+        assertEquals(Way.BROWSER, way(origin, "$origin/", maps))
+        assertEquals(Way.STAY, way(origin, "$origin/checkout?payment=o1#pay", maps))
+        assertEquals(Way.STAY, way(origin, "$origin/orders/o1", "$origin/api/orders/o1/return-photos/p1"))
+        assertEquals(Way.NOWHERE, way(origin, "$origin/orders/o1", "http://maps.example/"))
     }
 
     @Test

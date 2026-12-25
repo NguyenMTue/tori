@@ -45,12 +45,14 @@ import vn.tori.shop.data.api.BikeCard
 import vn.tori.shop.data.api.LoadError
 import vn.tori.shop.data.api.UsdRate
 import vn.tori.shop.data.api.assetUrl
+import vn.tori.shop.data.instantOf
 import java.text.NumberFormat
 import java.time.Instant
 import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.time.format.DateTimeParseException
 import java.util.Currency
 import java.util.Locale
 
@@ -206,14 +208,14 @@ fun formatVnd(amount: Long, vi: Boolean): String =
 /** What a customer paid or will pay, in the currency of the order. */
 fun formatMoney(minor: Long, currency: String, vi: Boolean) = if (currency == "USD") formatUsd(minor) else formatVnd(minor, vi)
 
-/** Always the shop's own clock, wherever the phone is. [time] is what the server sent. */
-fun shopTime(time: String, vi: Boolean) = shopTime(OffsetDateTime.parse(time).toInstant(), vi)
+/** Always the shop's own clock, wherever the phone is. [time] is what the server sent; what cannot be read is shown as it came. */
+fun shopTime(time: String, vi: Boolean): String = instantOf(time)?.let { shopTime(it, vi) } ?: time
 
 fun shopTime(time: Instant, vi: Boolean): String =
     DateTimeFormatter.ofPattern("EEE d/M, HH:mm", language(vi)).format(time.atZone(shopZone))
 
 /** Only the hour, by the shop's clock. */
-fun shopClock(time: String): String = clock.format(OffsetDateTime.parse(time).atZoneSameInstant(shopZone))
+fun shopClock(time: String): String = instantOf(time)?.let { shopClock(it) } ?: time
 
 fun shopClock(time: Instant): String = clock.format(time.atZone(shopZone))
 
@@ -222,9 +224,11 @@ fun shopToday(): LocalDate = LocalDate.now(shopZone)
 fun shopWeekday(day: LocalDate, vi: Boolean): String = DateTimeFormatter.ofPattern("EEE d/M", language(vi)).format(day)
 
 /** A day with its year: a date such as "2026-12-28", or a time by the shop's clock. */
-fun shopDay(value: String, vi: Boolean): String {
+fun shopDay(value: String, vi: Boolean): String = try {
     val day = if ('T' in value) OffsetDateTime.parse(value).atZoneSameInstant(shopZone).toLocalDate() else LocalDate.parse(value)
-    return DateTimeFormatter.ofPattern("d/M/yyyy", language(vi)).format(day)
+    DateTimeFormatter.ofPattern("d/M/yyyy", language(vi)).format(day)
+} catch (_: DateTimeParseException) {
+    value
 }
 
 private val clock = DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT)

@@ -194,6 +194,7 @@
     <string name="refund_checking">Verifying refund, not yet confirmed</string>
     <string name="refund_review">Refund not confirmed, the store is checking it</string>
     <string name="refund_done">Refunded</string>
+    <string name="refund_with_fee">Includes delivery fee</string>
     <string name="ride_title">Book a free test ride</string>
     <string name="ride_note">Free, 30 minutes, at the store. You do not need an account.</string>
     <string name="ride_none">No store has this bike to ride right now.</string>

@@ -1,13 +1,11 @@
 package vn.tori.shop
 
-import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.net.Uri
 import android.os.Bundle
 import android.webkit.CookieManager
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -15,7 +13,6 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
-import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
@@ -76,6 +73,7 @@ import vn.tori.shop.feature.visit.TestRideViewModel
 import vn.tori.shop.feature.visit.VisitScreen
 import vn.tori.shop.feature.visit.VisitViewModel
 import vn.tori.shop.feature.web.WebScreen
+import vn.tori.shop.feature.web.openInBrowser
 import vn.tori.shop.ui.common.Tab
 import vn.tori.shop.ui.common.Tabs
 import vn.tori.shop.ui.common.shopToday
@@ -143,7 +141,7 @@ private fun ToriNav(opened: String?, onOpened: () -> Unit) {
     val app = context.applicationContext as App
     val api = app.api
     val cart = viewModel { CartViewModel(api) }
-    val account = viewModel { AccountViewModel(api, onSignOut = app::forgetVisits, onSession = cart::restart) }
+    val account = viewModel { AccountViewModel(api, app::owner, onSignOut = app::forgetVisits, onSession = cart::restart) }
     val cartState by cart.state.collectAsStateWithLifecycle()
 
     val backStack = rememberNavBackStack(Main(Tab.BIKES))
@@ -239,7 +237,7 @@ private fun CatalogueRoute(gear: Boolean, onOpen: (BikeCard) -> Unit, onOpen3dSa
         },
         onOpen = onOpen,
         // Until the shop's data has 3D models, testers need another way to reach 3D and AR.
-        onOpen3dSample = onOpen3dSample.takeIf { BuildConfig.DEBUG && !gear },
+        onOpen3dSample = onOpen3dSample.takeIf { BuildConfig.BUILD_TYPE != "release" && !gear },
     )
 }
 
@@ -394,12 +392,5 @@ private fun VisitRoute(id: String, onBack: () -> Unit, onOpenPage: () -> Unit) {
     VisitScreen(state, onBack, model::refresh, onOpenPage, reminder = { state.data?.let { ReminderSwitch(app.visits, visitOf(it)) } })
 }
 
-/** In the phone's browser, where the links of the shop's mails open too. It does not share the app's sign-in. */
-private fun Context.openShopPage(path: String) {
-    val page = BuildConfig.ORIGIN.toUri().buildUpon().appendEncodedPath(path).build()
-    try {
-        CustomTabsIntent.Builder().build().launchUrl(this, page)
-    } catch (_: ActivityNotFoundException) {
-        Toast.makeText(this, R.string.browser_none, Toast.LENGTH_LONG).show()
-    }
-}
+/** In the phone's browser, where the links of the shop's mails open too. */
+private fun Context.openShopPage(path: String) = openInBrowser(BuildConfig.ORIGIN.toUri().buildUpon().appendEncodedPath(path).build())
