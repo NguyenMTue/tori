@@ -1,4 +1,7 @@
+import hmac
 import logging
+import os
+import secrets
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from typing import Annotated
@@ -6,7 +9,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
-from sqlalchemy import delete, exists, func, select, text, update
+from sqlalchemy import Engine, delete, exists, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
@@ -17,6 +20,7 @@ from tori.auth import current_user, require_origin
 from tori.db import Database, database_engine
 from tori.models import (
     Assessment,
+    AssistantAddressKey,
     AssistantDailySpend,
     AssistantDailyTurn,
     AssistantSetting,
@@ -55,10 +59,31 @@ def month_spend(db: Session, day: date) -> int:
     )
 
 
+def drop_days_before(db: Session, day: date) -> None:
+    for table in (AssistantDailyTurn, AssistantAddressKey):
+        db.execute(delete(table).where(table.day < day))
+
+
+def drop_past_days(engine: Engine) -> None:
+    """Counts and the key of a day go soon after it, also when nobody asks again."""
+    with Session(engine) as db, db.begin():
+        db.execute(text("SET LOCAL statement_timeout = '2s'"))
+        drop_days_before(db, database_time(db).astimezone(local_time).date())
+
+
+def address_id(db: Session, day: date, address: str) -> UUID:
+    """A name for the address that only this day's key can make again."""
+    row = db.get(AssistantAddressKey, day)
+    if row is None:  # The caller holds the lock on the settings, so one is made.
+        row = AssistantAddressKey(day=day, key=secrets.token_bytes(32))
+        db.add(row)
+    return UUID(bytes=hmac.digest(row.key, address.encode(), "sha256")[:16])
+
+
 def prune(db: Session, day: date) -> None:
     """Once a day: drop the counts of past days, old turns and ended guest sessions."""
     now = func.clock_timestamp()
-    db.execute(delete(AssistantDailyTurn).where(AssistantDailyTurn.day < day))
+    drop_days_before(db, day)
     db.execute(delete(AssistantTurn).where(AssistantTurn.at < now - KEEP_TURNS))
     # A batch a day: old empty carts must not use up the two seconds a visitor waits.
     ended = select(GuestSession.id).where(GuestSession.expires_at <= now)
@@ -89,7 +114,7 @@ def prune(db: Session, day: date) -> None:
     )
 
 
-def reserve(principal: UUID, maximum: int) -> Reservation | str:
+def reserve(principal: UUID, address: str, maximum: int) -> Reservation | str:
     with Session(database_engine()) as db, db.begin():
         db.execute(text("SET LOCAL statement_timeout = '2s'"))
         # One admission at a time, before the clock is read: two admissions on both
@@ -117,13 +142,23 @@ def reserve(principal: UUID, maximum: int) -> Reservation | str:
             monthly is not None and month_spend(db, day) + maximum > monthly
         ):
             return "budget"
-        usage = db.get(AssistantDailyTurn, (day, principal))
-        if usage is None:
-            db.add(AssistantDailyTurn(day=day, principal=principal, turns=1))
-        elif usage.turns >= DAILY_TURNS:
-            return "turn_limit"
-        else:
-            usage.turns += 1
+        network = address_id(db, day, address)
+        network_turns = int(os.environ.get("TORI_CHAT_PER_DAY", "200"))
+        for who, limit, reason in (
+            (principal, DAILY_TURNS, "turn_limit"),
+            (network, network_turns, "address_limit"),
+        ):
+            usage = db.get(AssistantDailyTurn, (day, who))
+            if (usage.turns if usage else 0) >= limit:
+                return reason
+        db.execute(
+            insert(AssistantDailyTurn)
+            .values([(day, who, 1) for who in (principal, network)])
+            .on_conflict_do_update(
+                index_elements=[AssistantDailyTurn.day, AssistantDailyTurn.principal],
+                set_={"turns": AssistantDailyTurn.turns + 1},
+            )
+        )
         spend.nanodollars += maximum
     return Reservation(day, maximum)
 

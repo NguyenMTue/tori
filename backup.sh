@@ -14,8 +14,9 @@ trap 'rm -rf -- "$temporary"' EXIT
 compose() {
     docker compose --env-file "${TORI_ENV_FILE:-.env.prod}" -f compose.prod.yaml "$@"
 }
+# Without the assistant's keys: a backup outlives the day, and must not name addresses.
 compose exec -T postgres sh -ec \
-    'PGPASSWORD="$POSTGRES_PASSWORD" pg_dump -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" --format=custom' \
+    'PGPASSWORD="$POSTGRES_PASSWORD" pg_dump -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" --format=custom --exclude-table-data=assistant_address_keys' \
     > "$temporary/database.dump"
 # After the database: photo files are never changed or removed, so every row has its file.
 compose run --rm -T photos -cf - . > "$temporary/photos.tar"
