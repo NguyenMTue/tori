@@ -200,3 +200,10 @@ for (const locale of locales) test(`delivery dates are in the page's format in $
   await open(page, locale, `/admin/orders/${id}`, { ...deskOrder, shipments: [parcel] });
   await expect(page.getByText(date)).toBeVisible();
 });
+
+test("the button that refreshes an order stands apart from the button of a form above it", async ({ page }) => {
+  await open(page, "vi", `/orders/${id}`, { ...customerOrder, aftercare: { ...customerOrder.aftercare, cancel_pickup: true } });
+  // Offsets leave out the animation that moves the form in.
+  expect(await page.locator("form", { has: page.getByRole("button", { name: "Hủy toàn bộ hàng nhận tại cửa hàng" }) }).evaluate((form: HTMLFormElement) =>
+    (form.nextElementSibling as HTMLElement).offsetTop - form.offsetTop - form.offsetHeight)).toBeGreaterThanOrEqual(8);
+});
