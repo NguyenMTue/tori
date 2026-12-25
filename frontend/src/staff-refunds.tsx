@@ -92,7 +92,7 @@ export function StaffRefunds({ locale }: { locale: Locale }) {
   return <>
     <h1>{vi ? "Khoản hoàn tiền bị giữ" : "Held refunds"}</h1>
     <p>{vi ? "Cửa hàng chưa hoàn được các khoản này. Chỉ trả tiền cho khách sau khi trang này báo đã đóng khoản đó." : "The shop could not send these refunds. Pay a customer only after this page says that refund is closed."}</p>
-    <div ref={status} role="status" tabIndex={-1} className={notice && "notice"}>{notice && <p>{notice.text}{notice.order && <> <Link to={`/admin/orders/${notice.order}`}>{vi ? "Mở đơn hàng" : "Open the order"}</Link></>}</p>}</div>
+    <div ref={status} role="status" tabIndex={-1} className={notice && "notice"} data-tone={notice?.order && "success"}>{notice && <p>{notice.text}{notice.order && <> <Link to={`/admin/orders/${notice.order}`}>{vi ? "Mở đơn hàng" : "Open the order"}</Link></>}</p>}</div>
     {!data ? <LoadStatus locale={locale} error={error} /> : !data.length ? <p>{vi ? "Không có khoản nào bị giữ." : "No refund is held."}</p> : <div className="staff-panels">
       {data.map((row) => { const amount = formatPrice(row.amount_minor, locale, row.currency); return <section className="admin-panel" key={row.id} aria-labelledby={row.id}>
         <h2 id={row.id}>{amount}</h2>

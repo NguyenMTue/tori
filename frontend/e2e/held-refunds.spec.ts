@@ -63,9 +63,11 @@ for (const [locale, words] of [
   // The answer was lost: the same click is sent again, unchanged, and nobody may pay yet.
   await expect(page.getByRole("status")).toBeFocused();
   await expect(page.getByRole("status")).not.toContainText(words.done);
+  await expect(page.getByRole("status")).not.toHaveAttribute("data-tone", "success");
   await close.press("Enter");
   await dialog.getByRole("button", { name: words.close }).press("Enter");
   await expect(page.getByRole("status")).toContainText(words.done);
+  await expect(page.getByRole("status")).toHaveAttribute("data-tone", "success");
   await expect(page.getByRole("status")).toBeFocused();
   await expect(page.getByText(words.none)).toBeVisible();
   expect(sent).toHaveLength(2);
