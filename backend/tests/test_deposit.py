@@ -1,13 +1,18 @@
 """A card order above the limit of one charge: a deposit online, the rest at the store."""
 
+import time
+from collections import Counter
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from uuid import UUID
 
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
+from test_after_sale import credit_order, credit_purchase, quoted_credit, refuse
 from test_cash import (
     cash_headers,
     history,
@@ -25,8 +30,11 @@ from test_checkout import (
     pickup_slot,
     staff_login,
 )
+from test_rewards import card_order, grant, ledger, points
+from test_rewards import shop as shop_with_points
 
 from tori.account_mail import prepare_message
+from tori.aftercare import capture_for_refund, reserve_refund
 from tori.assistant_tools import own_orders
 from tori.db import database_engine
 from tori.discounts import deposit_for
@@ -35,11 +43,14 @@ from tori.models import (
     Appointment,
     CaptureDecision,
     Order,
+    OrderLine,
+    OrderUnit,
     OutboxJob,
     Payment,
     PickupSlot,
     Refund,
     RefundUnit,
+    TradeIn,
     Variant,
 )
 from tori.orders import close_without_capture, decide_capture, expire_due
@@ -49,6 +60,9 @@ from tori.revenue import money
 price = 120_158_574
 deposit = 12_016_000
 rest = price - deposit
+
+
+reward_shop = shop_with_points
 
 
 @pytest.fixture
@@ -120,6 +134,28 @@ def collect(desk: TestClient, order_id: UUID, amount: int = rest) -> int:
             json={"action": "collect", "amount_minor": amount, "reference": "slip 7"},
         ).status_code
     )
+
+
+def end(client: TestClient, desk: TestClient, order_id: UUID, ending: str) -> None:
+    """Close an order before pickup; the repeat must change nothing."""
+    for _ in range(2):
+        if ending == "cancel":
+            revision = client.get(f"/api/orders/{order_id}").json()["revision"]
+            client.post(
+                f"/api/orders/{order_id}/cancel",
+                headers=cash_headers("cancel"),
+                json={"revision": revision, "shipment_ids": []},
+            )
+        elif ending == "refuse":
+            refused = desk.post(
+                f"/api/admin/orders/{order_id}/cash/pickup",
+                headers=cash_headers("refuse"),
+                json={"action": "refuse", "reason": "The bike is damaged"},
+            )
+            assert refused.status_code == 200, refused.text
+        else:
+            make_overdue(order_id)
+            expire_due(database_engine(), cash_only=True)
 
 
 def test_deposit_is_a_tenth_rounded_up() -> None:
@@ -255,24 +291,7 @@ def test_every_end_before_pickup_returns_the_whole_deposit_once(
     before = on_hand(sku)
     order_id = order_bike(client, sku, store)
     capture(order_id)
-    for _ in range(2):
-        if ending == "cancel":
-            revision = client.get(f"/api/orders/{order_id}").json()["revision"]
-            client.post(
-                f"/api/orders/{order_id}/cancel",
-                headers=cash_headers("cancel"),
-                json={"revision": revision, "shipment_ids": []},
-            )
-        elif ending == "refuse":
-            refused = desk.post(
-                f"/api/admin/orders/{order_id}/cash/pickup",
-                headers=cash_headers("refuse"),
-                json={"action": "refuse", "reason": "The bike is damaged"},
-            )
-            assert refused.status_code == 200, refused.text
-        else:
-            make_overdue(order_id)
-            expire_due(database_engine(), cash_only=True)
+    end(client, desk, order_id, ending)
     assert state(order_id) == ("closed", "void")
     assert refunds(order_id) == [("stripe", deposit, "due")]
     assert on_hand(sku) == before
@@ -398,3 +417,258 @@ def test_returns_use_the_card_first_and_the_reports_agree(
         assert sorted(part or price for part in parts) == sorted(
             [paid, price - paid, price]
         )
+
+
+@pytest.mark.parametrize(
+    ("reduction", "ending"),
+    [
+        ("trade_in", "cancel"),
+        ("trade_in", "expire"),
+        ("trade_in", "old bike"),
+        ("points", "cancel"),
+        ("points", "expire"),
+    ],
+)
+def test_credit_and_points_lower_the_deposit_and_come_back_once(
+    reward_shop: tuple[TestClient, TestClient, str, list[int]],
+    monkeypatch: pytest.MonkeyPatch,
+    reduction: str,
+    ending: str,
+) -> None:
+    client, admin, sku, stores = reward_shop
+    monkeypatch.setenv("STRIPE_SECRET_KEY", "sk_test_fixture")
+    set_price(sku, price)
+    grant(sku, 2_000)
+    if reduction == "trade_in":
+        off = 5_000_000
+        credit = quoted_credit(sku, stores[0], off)
+        order_id = credit_purchase(client, sku, stores[0], credit)
+        assert credit_order(credit) == order_id
+    else:
+        off = 15_000
+        order_id = card_order(client, sku, stores[0], reward_points=1_500)
+        assert points(client) == 500
+    detail = client.get(f"/api/orders/{order_id}").json()
+    paid = deposit_for(price - off)
+    assert (detail["total_minor"], detail["deposit_minor"]) == (price - off, paid)
+    assert capture(order_id, paid) == "sale"
+    if ending == "old bike":
+        pickup = admin.get(f"/api/admin/orders/{order_id}").json()["pickup"]
+        assert pickup["trade_in_refund_minor"] == paid
+        assert [refuse(admin, order_id)[0] for _ in range(2)] == [200, 200]
+    else:
+        end(client, admin, order_id, ending)
+    assert state(order_id) == ("closed", "void")
+    assert refunds(order_id) == [("stripe", paid, "due")]
+    assert points(client) == 2_000
+    if reduction == "trade_in":
+        assert credit_order(credit) is None
+        with Session(database_engine()) as db:
+            row = db.get(TradeIn, credit)
+            # Taken by the order, then given back: one change each.
+            assert row is not None and (row.status, row.revision) == ("quoted", 3)
+    else:
+        assert ledger(order_id) == [("redeem", -1_500), ("restore", 1_500)]
+
+
+def test_expiry_wins_over_a_collection_that_waited_past_the_deadline(
+    shop: tuple[TestClient, str, int], desk: TestClient
+) -> None:
+    client, sku, store = shop
+    before = on_hand(sku)
+    order_id = order_bike(client, sku, store)
+    capture(order_id)
+    with ThreadPoolExecutor() as pool:
+        with Session(database_engine()) as db, db.begin():
+            order = db.get(Order, order_id, with_for_update=True)
+            assert order is not None
+            # Sent in time, but another change of the order holds it up.
+            asked = pool.submit(collect, desk, order_id)
+            time.sleep(0.3)
+            assert not asked.done()
+            order.deadline = database_time(db) - timedelta(seconds=1)
+        swept = pool.submit(expire_due, database_engine(), cash_only=True)
+        assert asked.result(timeout=20) == 409
+        swept.result(timeout=20)
+    # The sweep passes over an order that is busy; the next one takes it.
+    expire_due(database_engine(), cash_only=True)
+    assert state(order_id) == ("closed", "void")
+    assert refunds(order_id) == [("stripe", deposit, "due")]
+    assert on_hand(sku) == before
+
+
+def test_collection_at_the_deadline_has_one_outcome(
+    shop: tuple[TestClient, str, int], desk: TestClient
+) -> None:
+    client, sku, store = shop
+    order_id = order_bike(client, sku, store)
+    capture(order_id)
+    with Session(database_engine()) as db, db.begin():
+        order = db.get(Order, order_id)
+        assert order is not None
+        order.deadline = database_time(db) + timedelta(milliseconds=60)
+    with ThreadPoolExecutor() as pool:
+        asked = pool.submit(collect, desk, order_id)
+        for _ in range(30):
+            expire_due(database_engine(), cash_only=True)
+            time.sleep(0.01)
+        answer = asked.result(timeout=20)
+    expire_due(database_engine(), cash_only=True)
+    assert (answer, state(order_id), refunds(order_id)) in (
+        (200, ("kept", "cash_received"), []),
+        (409, ("closed", "void"), [("stripe", deposit, "due")]),
+    )
+
+
+@pytest.mark.parametrize("stock", ["free", "gone"])
+@pytest.mark.parametrize("closed", [False, True])
+def test_late_capture_keeps_the_order_only_while_open_and_in_stock(
+    shop: tuple[TestClient, str, int], stock: str, closed: bool
+) -> None:
+    client, sku, store = shop
+    order_id = order_bike(client, sku, store)
+    make_overdue(order_id)
+    expire_due(database_engine())
+    assert state(order_id)[0] == "checking"
+    if closed:
+        with Session(database_engine()) as db, db.begin():
+            close_without_capture(db, order_id)
+    if stock == "gone":
+        restock(sku, 0)
+    before = on_hand(sku)
+    kept = stock == "free" and not closed
+    for _ in range(2):  # the same event twice
+        assert capture(order_id) == ("sale" if kept else "reversal")
+    if kept:
+        assert state(order_id) == ("kept", "deposit_paid")
+        assert refunds(order_id) == []
+        with Session(database_engine()) as db:
+            order = db.get(Order, order_id)
+            assert order is not None
+            # The seven days start at the payment, not at the order.
+            assert order.deadline > database_time(db) + timedelta(days=6, hours=23)
+    else:
+        assert state(order_id)[0] == "closed"
+        assert refunds(order_id) == [("stripe", deposit, "due")]
+        assert on_hand(sku) == before
+
+
+@pytest.mark.parametrize("keys", [("rest", "rest"), ("rest", "rest-2")])
+def test_a_double_click_records_the_rest_once(
+    shop: tuple[TestClient, str, int], desk: TestClient, keys: tuple[str, str]
+) -> None:
+    client, sku, store = shop
+    order_id = order_bike(client, sku, store)
+    capture(order_id)
+    path = f"/api/admin/orders/{order_id}/cash/pickup"
+    body: dict[str, object] = {"action": "collect", "amount_minor": rest}
+    statuses = together(*((desk, path, key, body) for key in keys))
+    assert statuses == ([200, 200] if keys[0] == keys[1] else [200, 409])
+    assert state(order_id) == ("kept", "cash_received")
+    assert len(history(order_id, "collect")) == 1
+    with Session(database_engine()) as db:
+        taken = db.scalars(
+            select(CaptureDecision.amount_minor).where(
+                CaptureDecision.order_id == order_id, CaptureDecision.source == "cash"
+            )
+        ).all()
+    assert taken == [rest]
+
+
+def sold(order_id: UUID) -> int:
+    with Session(database_engine()) as db:
+        now = database_time(db)
+        rows = money(True, now - timedelta(days=1), now + timedelta(days=9))
+        return int(
+            db.scalar(select(func.sum(rows.c.sale)).where(rows.c.order_id == order_id))
+            or 0
+        )
+
+
+def refunded() -> Counter[str]:
+    """Refunds of the whole shop by kind: the report names no order for them."""
+    with Session(database_engine()) as db:
+        now = database_time(db)
+        rows = money(True, now - timedelta(days=1), now + timedelta(days=9))
+        return Counter(
+            {
+                kind: int(amount)
+                for kind, amount in db.execute(
+                    select(rows.c.kind, func.sum(rows.c.refund)).group_by(rows.c.kind)
+                )
+            }
+        )
+
+
+def paid_back(order_id: UUID) -> None:
+    with Session(database_engine()) as db, db.begin():
+        db.execute(
+            update(Refund).where(Refund.order_id == order_id).values(status="succeeded")
+        )
+
+
+def test_a_returned_deposit_is_in_the_report_as_a_refund_of_the_bike(
+    shop: tuple[TestClient, str, int], desk: TestClient
+) -> None:
+    client, sku, store = shop
+    order_id = order_bike(client, sku, store)
+    capture(order_id)
+    before = refunded()
+    end(client, desk, order_id, "cancel")
+    assert refunded() == before  # not paid back yet
+    paid_back(order_id)
+    assert sold(order_id) == deposit
+    assert refunded() - before == {"bike": deposit}
+
+
+def test_partial_returns_never_give_back_more_than_each_payment(
+    shop: tuple[TestClient, str, int], desk: TestClient
+) -> None:
+    client, sku, store = shop
+    restock(sku, 3)
+    order_id = order_bike(client, sku, store, 3)
+    total = 3 * price
+    paid = deposit_for(total)
+    capture(order_id, paid)
+    assert collect(desk, order_id, total - paid) == 200
+    small = 1_000_000
+    with Session(database_engine()) as db, db.begin():
+        # One cheap item, so that the first return leaves some of the card payment.
+        units = db.scalars(
+            select(OrderUnit)
+            .join(OrderLine)
+            .where(OrderLine.order_id == order_id)
+            .order_by(OrderUnit.id)
+        ).all()
+        for unit, amount in zip(units, (small, 2 * price - small), strict=False):
+            unit.gross_minor = unit.net_minor = amount
+        unit_ids = [unit.id for unit in units]
+    expected = [
+        [("stripe", small, "due")],
+        [("stripe", paid - small, "due"), ("cash", 2 * price - paid, "cash_due")],
+        [("cash", price, "cash_due")],
+    ]
+    done: list[tuple[str, int, str]] = []
+    for index, parts in enumerate(expected):
+        with Session(database_engine()) as db, db.begin():
+            order = db.get(Order, order_id, with_for_update=True)
+            assert order is not None
+            unit = db.get_one(OrderUnit, unit_ids[index])
+            first = capture_for_refund(db, order)
+            reserve_refund(db, order, first, f"{order_id}:part{index}", [unit])
+        done += parts
+        assert sorted(refunds(order_id)) == sorted(done)
+    # Both payments are used up: not one dong more goes back.
+    with Session(database_engine()) as db, db.begin():
+        order = db.get(Order, order_id, with_for_update=True)
+        assert order is not None
+        unit = db.get_one(OrderUnit, unit_ids[0])
+        with pytest.raises(HTTPException) as refused:
+            reserve_refund(
+                db, order, capture_for_refund(db, order), f"{order_id}:more", [unit]
+            )
+        assert "refund_balance_unavailable" in str(refused.value.detail)
+    before = refunded()
+    paid_back(order_id)
+    assert sold(order_id) == total
+    assert refunded() - before == {"bike": total}
