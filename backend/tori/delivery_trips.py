@@ -285,7 +285,7 @@ def delivery_view(
 
 
 def deliveries(db: Database, order: Order, store_id: int | None) -> DeliveriesView:
-    """The parcels with a simulated ride. One on its way back shows only a missed visit."""
+    """The parcels with a simulated ride, also those that came back unsold."""
     now = database_time(db)
     shipments = select(Shipment).where(Shipment.order_id == order.id)
     if store_id is not None:
@@ -295,13 +295,7 @@ def deliveries(db: Database, order: Order, store_id: int | None) -> DeliveriesVi
         deliveries=[
             delivery_view(db, shipment, trip, now)
             for shipment in db.scalars(shipments.order_by(Shipment.id))
-            if order.state == "kept"
-            and (trip := last_trip(db, shipment.id)) is not None
-            and (
-                shipment.status in ("shipped", "delivered")
-                or shipment.status == "returning"
-                and trip.failed_at is not None
-            )
+            if (trip := last_trip(db, shipment.id)) is not None
         ],
     )
 
@@ -538,6 +532,9 @@ def start(
         order = staff_order(db, order_id)
         shipment = locked_shipment(db, order_id, shipment_id, actor)
         require_accepted(order)
+        # No screen records the cash at the door, so the ride could never end well.
+        if db.get_one(Payment, order.id).method == "cash_delivery":
+            raise conflict("cash_not_simulated", revision=order.revision)
         trip = last_trip(db, shipment.id)
         if trip is None:
             # A number means that somebody really carries it.

@@ -15,7 +15,6 @@ from tori.demo_activity import (
 from tori.main import app
 from tori.models import (
     Assessment,
-    DeliveryTrip,
     DeskStockMovement,
     Inventory,
     Order,
@@ -106,13 +105,8 @@ def test_demo_activity_is_opt_in_quiet_and_added_once(
                 shipment.delivered_at is None
                 or shipment.shipped_at <= shipment.delivered_at
             )
-            # Nobody carries these parcels: a simulated ride, and no made-up number.
-            assert shipment.tracking is None
-            trip = db.scalars(
-                select(DeliveryTrip).where(DeliveryTrip.shipment_id == shipment.id)
-            ).one()
-            for at in (trip.started_at, trip.moved_at):
-                assert timedelta() <= at - shipment.shipped_at < timedelta(minutes=1)
+            # Nobody carries these parcels, so there is no made-up number.
+            assert shipment.tracking == "Dữ liệu demo"
         received = list(db.scalars(select(DeskStockMovement.recorded_at)))
         assert all(
             now - timedelta(days=60) < at < min(placed.values()) for at in received

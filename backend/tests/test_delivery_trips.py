@@ -26,6 +26,7 @@ from test_checkout import (
     staff_login,
 )
 
+from tori.account_export import order_records
 from tori.account_mail import MailMessage
 from tori.admin_audit import audit_change
 from tori.auth import token_hash
@@ -41,6 +42,7 @@ from tori.models import (
     GuestSession,
     Order,
     OrderAccessGrant,
+    OutboxJob,
     Shipment,
     ShippingWeightBand,
     Store,
@@ -102,6 +104,25 @@ def simulated_mails(order_id: UUID) -> list[MailMessage]:
     return mails
 
 
+def cash_ride(path: str, attempt: int = 1) -> None:
+    """A ride of a cash order, as an earlier version let staff start it."""
+    with Session(database_engine()) as db, db.begin():
+        now = database_time(db)
+        shipment = db.get_one(Shipment, UUID(path.rsplit("/", 1)[1]))
+        shipment.status, shipment.shipped_at = "shipped", now
+        db.add(
+            DeliveryTrip(
+                shipment_id=shipment.id,
+                attempt=attempt,
+                pace="demo",
+                duration_seconds=120,
+                started_at=now,
+                base_seconds=0,
+                moved_at=now,
+            )
+        )
+
+
 def rewind(seconds: float) -> None:
     """Let this much time pass for every trip on the road."""
     with Session(database_engine()) as db, db.begin():
@@ -135,7 +156,7 @@ def test_the_customer_follows_a_trip_that_never_delivers_by_itself(
         [parcel] = buyer.get(f"/api/orders/{order_id}").json()["shipments"]
         assert parcel["status"] == "shipped" and parcel["tracking"] is None
         [sent] = simulated_mails(order_id)
-        assert sent.purpose == "notify_shipped"
+        assert sent.purpose == "notify_shipped_simulated"
         rewind(60)
         answer = buyer.get(seen)
         assert answer.headers["Cache-Control"] == "no-store"
@@ -432,7 +453,7 @@ def test_a_failed_attempt_with_cash_counts_as_a_missed_visit(
     with client("staff") as staff, client("two") as two:
         staff_login(staff, stores[0])
         staff_login(two, stores[0])
-        steer(staff, path, action="start", pace="demo")
+        cash_ride(path)
         fail: dict[str, object] = {"action": "fail", "revision": 1, "reason": "Vắng"}
         # Two people report the same visit: it counts once.
         assert 200 in together(
@@ -440,7 +461,7 @@ def test_a_failed_attempt_with_cash_counts_as_a_missed_visit(
         )
         assert len(history(order_id, "cash:absent:")) == 1
         # Arriving never takes the money: the order is still unpaid at the door.
-        steer(staff, path, action="start", pace="demo")
+        cash_ride(path, attempt=2)
         rewind(5000)
         assert buyer.get(f"/api/orders/{order_id}").json()["cash"]["state"] == (
             "cash_due"
@@ -485,7 +506,7 @@ def test_a_failure_lands_only_on_the_ride_staff_saw(
     monkeypatch.setattr("tori.delivery_trips.cash_delivery", count_then_act)
     with client("staff") as staff:
         staff_login(staff, stores[0])
-        steer(staff, path, action="start", pace="demo")
+        cash_ride(path)
         steer(staff, path, action="fail", revision=1, reason="Vắng")
     with Session(database_engine()) as db:
         trip = db.scalars(
@@ -550,3 +571,113 @@ def test_reading_a_trip_waits_for_no_lock(
                 (staff, f"{desk}/{trip}/road"),
             ):
                 assert pool.submit(reader.get, page).result(20).status_code == 200
+
+
+@pytest.mark.parametrize("checkout_data", ["accessory"], indirect=True)
+def test_a_cash_order_starts_no_ride(
+    checkout_data: tuple[TestClient, str, list[int]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No screen records the cash at the door, so its ride could never end well."""
+    buyer, sku, stores = checkout_data
+    monkeypatch.setenv("TORI_CASH_ENABLED", "1")
+    sign_in(buyer)
+    set_price(sku, 200_000)
+    delivery_zone(sku, stores[0])
+    order_id, path, _ = delivery_order(buyer, sku)
+    with client("staff") as staff:
+        staff_login(staff, stores[0])
+        refused = steer(staff, path, 409, action="start", pace="demo")
+        assert refused["code"] == "cash_not_simulated"
+        # Refused before anything happened: the parcel is still in the store.
+        [parcel] = buyer.get(f"/api/orders/{order_id}").json()["shipments"]
+        assert parcel["status"] == "preparing"
+        assert history(order_id, "dispatch:") == []
+        # A ride from before stays readable and can end; it gets no second attempt.
+        cash_ride(path)
+        [row] = buyer.get(f"/api/orders/{order_id}/trips").json()["deliveries"]
+        assert row["trip"]["state"] == "moving"
+        desk = staff.get(f"/api/admin/orders/{order_id}/trips").json()
+        assert desk["deliveries"][0]["trip"]["state"] == "moving"
+        steer(staff, path, action="fail", revision=1, reason="Vắng")
+        again = steer(staff, path, 409, action="start", pace="demo")
+        assert again["code"] == "cash_not_simulated"
+
+
+@pytest.mark.parametrize("checkout_data", ["accessory"], indirect=True)
+def test_a_refused_parcel_keeps_its_ride_as_it_was(
+    checkout_data: tuple[TestClient, str, list[int]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The ride ends where the parcel turned back, also an hour later."""
+    buyer, sku, stores = checkout_data
+    monkeypatch.setenv("TORI_CASH_ENABLED", "1")
+    email = sign_in(buyer)
+    set_price(sku, 200_000)
+    delivery_zone(sku, stores[0])
+    order_id, path, _ = delivery_order(buyer, sku)
+    seen, desk = f"/api/orders/{order_id}/trips", f"/api/admin/orders/{order_id}/trips"
+    with client("staff") as staff:
+        staff_login(staff, stores[0])
+        cash_ride(path)
+        rewind(60)
+        turns: tuple[tuple[str, dict[str, object]], ...] = (
+            ("returning", {"action": "refuse", "reason": "Khách từ chối"}),
+            (
+                "returned",
+                {"action": "return", "condition": "saleable", "reason": "Nguyên hộp"},
+            ),
+        )
+        for status, body in turns:
+            answer = staff.post(
+                f"{path}/cash",
+                headers={**headers, "Idempotency-Key": status},
+                json=body,
+            )
+            assert answer.status_code == 200, answer.text
+            rewind(3600)
+            with Session(database_engine()) as db:
+                user = db.scalars(select(User).where(User.email == email)).one()
+                [order] = order_records(db, user)
+            [exported] = order["shipments"][0]["simulated_trips"]
+            # Still named as a simulation, with no reason staff did not write for it.
+            views = [(exported["state"], exported["steps"])]
+            for reader, page in ((buyer, seen), (staff, desk)):
+                [row] = reader.get(page).json()["deliveries"]
+                assert row["status"] == status and row["trip"]["failed_reason"] is None
+                views.append((row["trip"]["state"], row["trip"]["steps"]))
+            for state, steps in views:
+                assert state == "returning"
+                reached = {step["step"] for step in steps if step["at"] is not None}
+                assert reached == {"left", "on_way"}
+
+
+# What the mail worker of the release before this one takes from the queue.
+kinds_before = (
+    "send_mail_proof",
+    "confirm_order",
+    "notify_shipped",
+    "notify_delivered",
+    "invite_pickup",
+    "notify_fit_withdrawal",
+)
+
+
+@pytest.mark.parametrize("checkout_data", ["accessory"], indirect=True)
+def test_an_older_mail_worker_leaves_the_mail_of_a_ride_alone(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    """After a rollback it would write to the buyer about a tracking number."""
+    buyer, sku, stores = checkout_data
+    order_id, path, store, _ = hanoi_order(buyer, sku, stores)
+    with client("staff") as staff:
+        staff_login(staff, store)
+        steer(staff, path, action="start", pace="demo")
+    with Session(database_engine()) as db:
+        sent = db.scalars(
+            select(OutboxJob.kind).where(
+                OutboxJob.order_id == order_id, OutboxJob.kind.contains("shipped")
+            )
+        ).all()
+    assert sent == ["notify_shipped_simulated"]
+    assert not set(sent) & set(kinds_before)
