@@ -3758,6 +3758,37 @@ def test_a_repeated_sign_in_keeps_the_guest_order(
     assert kept == (200 if newer == "live" else 404)
 
 
+def test_photos_of_a_guest_order_end_with_the_session(
+    checkout_data: tuple[TestClient, str, list[int]],
+    full_cap: None,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    buyer, sku, stores = checkout_data
+    monkeypatch.setenv("TORI_PRODUCT_PHOTO_DIR", str(tmp_path))
+    with Session(database_engine()) as db, db.begin():
+        product_id = db.scalars(select(Product.id).where(Product.slug == sku)).one()
+        shown = ProductPhoto(
+            product_id=product_id, position=0, alt_vi="Ảnh", alt_en="Photo"
+        )
+        db.add(shown)
+        db.flush()
+        photo_id = shown.id
+    (tmp_path / f"{photo_id}.jpg").write_bytes(b"fixture")
+    photo = f"/api/catalogue/photos/{photo_id}"
+    order_path, open_link = guest_order_by_mail(buyer, sku, stores[0])
+    open_link()
+    with Session(database_engine()) as db, db.begin():
+        db.get_one(ProductPhoto, photo_id).retired = True
+    member = member_login()
+    login = buyer.post("/api/auth/login", headers=headers, json=member)
+    assert login.status_code == 200, login.text
+    assert buyer.get(photo).status_code == 200
+    end_sessions(member["email"])
+    assert buyer.get(order_path).status_code == 401
+    assert buyer.get(photo).status_code == 404
+
+
 def test_a_new_password_keeps_the_guest_of_this_browser(
     checkout_data: tuple[TestClient, str, list[int]],
 ) -> None:

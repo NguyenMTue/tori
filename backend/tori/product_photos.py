@@ -306,7 +306,7 @@ def may_see_hidden(db: Session, request: Request, photo_id: UUID) -> bool:
         try:
             user = current_user(request, Response(), db)
         except HTTPException:
-            pass
+            return False
     if user is not None and user.role in ("admin", "staff"):
         return True
     principals: list[UUID] = []
