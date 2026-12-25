@@ -25,11 +25,12 @@ export const policyCopy = {
           "Khách có tài khoản gửi mô tả và 1–3 ảnh xe cũ. Cửa hàng xem ảnh rồi báo khoản thu cũ, có hiệu lực 30 ngày; hết hạn, bạn có thể gửi yêu cầu lại.",
           "Khoản thu cũ dùng một lần, chỉ trừ vào giá xe đạp trên một đơn nhận tại cửa hàng, không vượt quá giá xe và không đổi ra tiền mặt.",
           "Bạn mang xe cũ đến khi nhận xe mới. Nếu không mang xe cũ hoặc xe không đúng báo giá, cửa hàng không giao xe mới, hủy đơn và hoàn lại tiền bạn đã trả, trừ tiền dịch vụ xưởng đã bắt đầu hoặc đã làm xong.",
+          "Nếu cửa hàng đã nhận xe cũ mà sau đó bạn không giữ xe mới nào đã dùng khoản thu cũ, khoản thu cũ có hiệu lực thêm 30 ngày kể từ ngày được trả lại. Đơn sau dùng khoản này không cần mang xe cũ nữa.",
         ]],
         ["Dịch vụ xưởng và bảo hành", [
           "Lịch hẹn xưởng có thể tự đổi trực tuyến đến 24 giờ trước giờ hẹn; sau đó hãy nhờ xưởng hỗ trợ. Hủy trước giờ hẹn được hoàn toàn bộ tiền dịch vụ.",
           "Phí vắng hẹn là 30% số tiền dịch vụ đã trả và chỉ áp dụng khi nhân viên ghi nhận lý do từ 15 phút sau giờ hẹn.",
-          "Chạy thử xe, đánh giá sửa chữa và một lần bảo dưỡng trong năm đầu cho mỗi xe đã mua là miễn phí. Vắng hẹn bảo dưỡng năm đầu được tính là đã dùng lượt đó, trừ khi cửa hàng điều chỉnh.",
+          "Chạy thử xe, đánh giá sửa chữa và một lần bảo dưỡng trong năm đầu cho mỗi xe đã mua là miễn phí. Vắng hẹn bảo dưỡng năm đầu được tính là đã dùng lượt đó, trừ khi cửa hàng điều chỉnh. Khi trả xe xong, lịch bảo dưỡng năm đầu đã đặt cho xe đó bị hủy; đổi cỡ thì lịch vẫn giữ.",
           "Thông tin bảo hành trên trang sản phẩm được tóm tắt từ trang chính thức của từng hãng. Tori không cam kết bảo hành vượt ngoài những gì được ghi nhận.",
         ]],
         ["Tài khoản, đánh giá và trợ lý AI", [
@@ -61,11 +62,12 @@ export const policyCopy = {
           "Customers with an account send a description and 1–3 photos of the old bike. The store looks at the photos and quotes a credit, valid for 30 days; after that you can ask again.",
           "A credit is used once, only against the price of bikes on one store pickup order, never above that price and never paid out as money.",
           "Bring the old bike when you collect the new one. If it is missing or does not match the quote, the store does not hand over the new bike, cancels the order and refunds what you paid, except for workshop services already started or done.",
+          "If the store has taken the old bike and you then keep no new bike that the credit paid for, it is valid for 30 new days from the day it comes back. A later order that uses it does not need the old bike again.",
         ]],
         ["Workshop services and warranty", [
           "Workshop bookings can be rescheduled online up to 24 hours before start; after that, ask the workshop. Cancelling before start receives a full service refund.",
           "A 30% no-show fee applies only when staff record a reason at least 15 minutes after the scheduled start.",
-          "Test rides, repair assessments and one service in the first year for each bike you bought are free. A missed first-year visit uses it up unless the store corrects it.",
+          "Test rides, repair assessments and one service in the first year for each bike you bought are free. A missed first-year visit uses it up unless the store corrects it. Once a bike is returned, its booked first-year visit is cancelled; a size exchange keeps it.",
           "Warranty information on product pages is summarised from each brand’s official page. Tori does not grant extra warranty promises beyond what is recorded.",
         ]],
         ["Accounts, reviews and AI assistant", [
@@ -92,7 +94,7 @@ export const policyCopy = {
           "Nhận tại cửa hàng không mất phí tại hai cửa hàng mẫu: Hà Nội và TP.HCM (địa chỉ cụ thể và giờ mở cửa chưa được công bố).",
           "Khi hàng đã có sẵn tại cửa hàng bạn chọn, bạn chọn khung giờ nhận ngay khi thanh toán (đơn có xe đạp cần ít nhất 24 giờ chuẩn bị trước khi nhận).",
           "Khi cần chuyển hàng từ cửa hàng còn lại, thời gian chuyển dự kiến là 3–5 ngày; bạn chọn giờ nhận sau khi cửa hàng xác nhận hàng đã về.",
-          "Đơn dùng khoản thu cũ chỉ nhận tại cửa hàng; hãy mang xe cũ theo khi đến nhận.",
+          "Đơn dùng khoản thu cũ chỉ nhận tại cửa hàng; hãy mang xe cũ theo khi đến nhận, trừ khi cửa hàng đã nhận xe đó.",
         ]],
         ["Hủy trước khi giao hoặc nhận", [
           "Với đơn giao hàng, bạn có thể hủy từng kiện hàng khi kiện còn đang chuẩn bị (chưa gửi đi). Phí giao hàng chỉ được hoàn khi mọi kiện trong đơn đều bị hủy trước khi gửi.",
@@ -117,7 +119,7 @@ export const policyCopy = {
           "Store pickup is free at the two demo stores: Hanoi and Ho Chi Minh City (physical street addresses and opening hours have not been published).",
           "When items are already in stock at your chosen store, you pick a pickup window during checkout (orders including a bicycle require at least 24 hours of preparation before pickup).",
           "When items must transfer from the other store, transfer takes an estimated 3–5 days, and you choose a pickup window after the store confirms arrival.",
-          "Orders that use a trade-in credit are store pickup only; bring the old bike when you collect.",
+          "Orders that use a trade-in credit are store pickup only; bring the old bike when you collect, unless the store already has it.",
         ]],
         ["Cancelling before dispatch or pickup", [
           "For delivery orders, you may cancel individual shipments while they are still preparing (before dispatch). The delivery fee is refunded only if every shipment in the order is cancelled before dispatch.",
@@ -151,7 +153,7 @@ export const policyCopy = {
           "Phí giao hàng không được hoàn khi trả hàng (chỉ hoàn khi hủy toàn bộ các kiện trước lúc gửi đi).",
           "Với đơn thanh toán bằng thẻ, tiền hoàn được xử lý qua Stripe ở chế độ thử (không hoàn tiền thẻ thật); với đơn thanh toán bằng tiền mặt, việc hoàn tiền do nhân viên cửa hàng xử lý. Điểm thưởng đã tích từ món trả hàng sẽ bị thu lại.",
           "Nếu Stripe từ chối hoặc trả lại khoản hoàn, khoản đó chờ quản trị viên xem lại: gửi lại qua Stripe, hoặc đóng lại rồi trả cho bạn bằng cách khác. Trạng thái nằm ở mục Hoàn tiền của trang đơn hàng.",
-          "Tiền hoàn là số bạn thực trả, không gồm phần đã trừ bằng khoản thu cũ. Khi bạn không giữ xe nào đã dùng khoản thu cũ, khoản đó dùng lại được cho đơn khác đến hết hạn báo giá ban đầu.",
+          "Tiền hoàn là số bạn thực trả, không gồm phần đã trừ bằng khoản thu cũ. Khi bạn không giữ xe nào đã dùng khoản thu cũ, khoản đó dùng lại được cho đơn khác đến hết hạn báo giá ban đầu, hoặc thêm 30 ngày nếu cửa hàng đã nhận xe cũ.",
         ]],
       ] as const,
       support: "Hỏi chúng tôi ở trang Hỗ trợ",
@@ -177,7 +179,7 @@ export const policyCopy = {
           "Delivery fees are not refunded for returns (only when cancelling all shipments before dispatch).",
           "For card payments, approved refunds return via Stripe in test mode (no real card credit); for cash orders, store staff handle the refund. Reward points earned on returned items are taken back.",
           "If Stripe refuses or bounces a refund, it waits for an administrator, who sends it through Stripe again or closes it and pays you another way. The status is under Refunds on the order page.",
-          "A refund is what you actually paid, without the part covered by a trade-in credit. Once you keep no bike that the credit paid for, you can use it on another order until its original quote ends.",
+          "A refund is what you actually paid, without the part covered by a trade-in credit. Once you keep no bike that the credit paid for, you can use it on another order until its original quote ends, or for 30 new days if the store already has the old bike.",
         ]],
       ] as const,
       support: "Ask us on the Support page",
