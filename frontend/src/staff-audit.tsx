@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { Link } from "react-router";
-import { formatPrice, type Locale } from "./api";
+import { formatPrice, type Currency, type Locale } from "./api";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
 import { NativeSelect } from "./components/ui/native-select";
@@ -41,6 +41,8 @@ const actions: Record<string, [string, string]> = {
   "cash.pickup": ["Thu tiền khi nhận tại cửa hàng", "Cash at pickup"],
   "cash.delivery": ["Thu tiền khi giao hàng", "Cash on delivery"],
   "cash.refund": ["Hoàn tiền mặt", "Cash refund"],
+  "refund.retry": ["Gửi lại khoản hoàn tiền", "Send refund again"],
+  "refund.paid_by_hand": ["Đóng khoản hoàn tiền để tự trả", "Close refund paid by hand"],
   "return.approved": ["Duyệt yêu cầu trả, đổi hàng", "Approve return or exchange"],
   "return.rejected": ["Từ chối yêu cầu trả, đổi hàng", "Refuse return or exchange"],
   "return.received": ["Nhận lại hàng để kiểm tra", "Receive returned item"],
@@ -72,6 +74,7 @@ const actions: Record<string, [string, string]> = {
 };
 
 type Entry = { id: number; occurred_at: string; actor_id: string; actor_email: string | null; action: string; subject_id: string | null; store_id: number | null; order_id?: string | null;
+  refund?: { amount_minor: number; currency: Currency; reason: string | null } | null;
   details?: { old_vnd?: number | null; new_vnd?: number | null } | null };
 type AuditPage = { entries: Entry[]; next_before: number | null };
 
@@ -126,6 +129,7 @@ export function StaffAudit({ locale }: { locale: Locale }) {
           <p>{vi ? "Người thực hiện" : "Actor"}: {entry.actor_email ?? entry.actor_id}</p>
           {entry.subject_id && <p>{vi ? "Mã đối tượng" : "Subject ID"}: {entry.subject_id}</p>}
           {entry.order_id && <p>{vi ? "Đơn hàng" : "Order"}: <Link to={`/admin/orders/${entry.order_id}`}>{entry.order_id}</Link></p>}
+          {entry.refund && <p>{vi ? "Hoàn tiền" : "Refund"}: {[formatPrice(entry.refund.amount_minor, locale, entry.refund.currency), entry.refund.reason].filter(Boolean).join(" · ")}</p>}
           {entry.store_id !== null && <p>{vi ? "Cửa hàng" : "Store"}: {store ? storeName(store, locale) : entry.store_id}</p>}
           {entry.details?.new_vnd !== undefined && <p>{vi ? "Khoản thu cũ" : "Trade-in credit"}: {amount(entry.details.old_vnd)} → {amount(entry.details.new_vnd)}</p>}
         </li>; })}

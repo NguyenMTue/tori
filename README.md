@@ -179,7 +179,7 @@ Tori flags a payment for review when a Stripe record cannot be read or does not 
 
 ### Close a refund that staff repay
 
-Tori has no button for this. Do it before any rollback. Close the refund first and pay the customer right after. Tori never sends a closed refund, and only one person can close it, so at no moment can two sides both pay.
+An administrator does this on the page "Held refunds" (`/admin/refunds`), which asks Stripe first, closes the refund and writes the change log. The commands below do the same without the page, and without asking Stripe. Do it before any rollback. Close the refund first and pay the customer right after. Tori never sends a closed refund, and only one person can close it, so at no moment can two sides both pay.
 
 1. List the refunds of the order that may be closed. `amount_minor` is in the smallest unit of the currency: whole dong for VND, cents for USD. If the refund is not listed, do not repay it: the shop may still send it itself.
 
@@ -195,7 +195,7 @@ UPDATE refunds SET status = 'succeeded', review_reason = NULL WHERE id = '<refun
 
 3. Only after the answer `UPDATE 1`, and once it is committed, pay the customer that amount, right away. After `UPDATE 0`, do not repay: the shop may still send the refund itself, or a colleague has already closed it.
 
-From step 2 on, the flag is gone, the customer's page shows the refund as done, and revenue counts it. Tori does not remind you of the payment, so do not leave step 3 for later.
+From step 2 on, the refund leaves the page, the customer's page shows the refund as done, and revenue counts it. Tori does not remind you of the payment, so do not leave step 3 for later.
 
 ### Recover a record that stays missing or wrong
 

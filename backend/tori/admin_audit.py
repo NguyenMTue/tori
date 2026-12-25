@@ -46,6 +46,8 @@ AuditAction = Literal[
     "pickup.slot",
     "repair.quote",
     "repair.work",
+    "refund.paid_by_hand",
+    "refund.retry",
     "return.approved",
     "return.completed",
     "return.exchanged",

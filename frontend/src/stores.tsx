@@ -137,6 +137,7 @@ export function Stores({ locale }: { locale: Locale }) {
 
   return <>
     <h1>{vi ? "Cửa hàng" : "Stores"}</h1>
+    <p>{vi ? "Đây là cửa hàng mô phỏng cho đồ án môn học, các địa điểm chỉ mang tính gần đúng." : "This is a simulated shop for coursework, and the places are approximate."}</p>
     {loading ? <Loading locale={locale} rows={6} /> : stores.length === 0 && <>
       <p role="alert">{vi ? "Thông tin cửa hàng và tồn kho chưa xác nhận." : "Store information and stock are unconfirmed."}</p>
       <Button variant="outline" onClick={() => { setStoreList(undefined); setRetry(retry + 1); }}>{vi ? "Thử lại" : "Try again"}</Button>

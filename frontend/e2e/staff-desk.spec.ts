@@ -83,6 +83,7 @@ for (const { locale, headline, refunds, reason } of [
     await expect(page.getByText(`${orderId} · ${headline}`)).toBeVisible();
     await expect(page.getByRole("alert")).toContainText(reason);
     await expect(page.getByRole("main").getByRole("listitem")).toHaveText(refunds);
+    await expect(page.getByRole("note").getByRole("link")).toHaveAttribute("href", "/admin/refunds");
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
   });
 }

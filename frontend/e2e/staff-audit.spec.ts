@@ -11,6 +11,7 @@ for (const [locale, known] of [["vi", "Sửa sản phẩm"], ["en", "Edit produc
     { ...entry, id: 2, action: "future.action" },
     { ...entry, id: 1, action: "product.edit" },
     { ...entry, id: 0, action: "return.rejected", store_id: 2, order_id: "fc9aa5b0-0000-4daf-8a83-56dace17bf45" },
+    { ...entry, id: -1, action: "refund.paid_by_hand", refund: { amount_minor: 350_000, currency: "VND", reason: "Ref 42" } },
   ] } }));
   await page.goto("/admin/audit");
   const rows = page.getByRole("listitem").filter({ hasText: "staff@example.test" });
@@ -20,6 +21,7 @@ for (const [locale, known] of [["vi", "Sửa sản phẩm"], ["en", "Edit produc
   await expect(rows.nth(2)).toContainText(locale === "vi" ? "Cửa hàng: Hà Nội" : "Store: Hanoi");
   await expect(rows.nth(2).locator("time")).toHaveText(locale === "vi" ? "13:00 22 thg 12, 2026" : /^Dec 22, 2026, 1:00\sPM$/);
   await expect(rows.nth(2).getByRole("link")).toHaveAttribute("href", "/admin/orders/fc9aa5b0-0000-4daf-8a83-56dace17bf45");
+  await expect(rows.nth(3)).toContainText(locale === "vi" ? "Hoàn tiền: 350.000\u00a0₫ · Ref 42" : "Refund: ₫350,000 · Ref 42");
 });
 
 test("change log filters and pages with the keyboard", async ({ page }, info) => {

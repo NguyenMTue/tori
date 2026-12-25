@@ -44,7 +44,7 @@ const states: Record<string, string> = {
   wrong_fit: "Không vừa", ineligible: "Không đủ điều kiện",
 };
 
-const reviewReasons: Record<string, { vi: string; en: string }> = {
+export const reviewReasons: Record<string, { vi: string; en: string }> = {
   invalid_provider_record: { vi: "Dữ liệu Stripe không khớp với đơn hàng", en: "The Stripe record does not match the order" },
   settlement_mismatch: { vi: "Stripe đã thu số tiền khác với đơn hàng", en: "Stripe collected a different amount than the order" },
   payment_unresolved: { vi: "Stripe chưa có kết quả thanh toán cuối cùng", en: "Stripe has no final payment result yet" },
@@ -96,8 +96,8 @@ const held = ({ status }: { status: string }) => status === "blocked" || status 
 function HeldRefund({ locale, role }: { locale: Locale; role: string }) {
   const vi = locale === "vi";
   if (role !== "admin") return <p role="note">{vi ? "Hãy báo cho quản trị viên. Đừng tự trả tiền cho khách." : "Tell an admin. Do not repay the customer yourself."}</p>;
-  return <p role="note">{vi ? "Trước khi trả tiền cho khách bằng cách khác, hãy làm theo mục " : "Before you repay the customer another way, follow the section "}
-    <a href="https://github.com/dinh144/tori#close-a-refund-that-staff-repay" target="_blank" rel="noreferrer">“Close a refund that staff repay”</a>{vi ? " trong README." : " in the README."}</p>;
+  return <p role="note">{vi ? "Đừng tự trả tiền cho khách khi chưa đóng khoản này. Hãy mở trang " : "Do not repay the customer before this refund is closed. Open "}
+    <Link to="/admin/refunds">{vi ? "Khoản hoàn tiền bị giữ" : "Held refunds"}</Link>.</p>;
 }
 
 export function StaffOrders({ locale }: { locale: Locale }) {

@@ -9,6 +9,7 @@ for (const colorScheme of ["light", "dark"] as const) {
         await page.goto("/");
         await page.getByRole("link", { name: `${city} Thử xe và nhận xe` }).click();
         await expect(page.getByRole("tab", { name: store, exact: true })).toHaveAttribute("aria-selected", "true");
+        await expect(page.getByText("Đây là cửa hàng mô phỏng cho đồ án môn học, các địa điểm chỉ mang tính gần đúng.")).toBeVisible();
       }
       await page.getByRole("link", { name: "Đặt lịch xưởng" }).click();
       await expect(page.getByRole("heading", { name: "Xưởng xe", exact: true })).toBeVisible();

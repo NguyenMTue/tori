@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager, suppress
 from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from psycopg.errors import UntranslatableCharacter
 from sqlalchemy import Engine
 from sqlalchemy.exc import DataError
 from starlette.middleware.base import RequestResponseEndpoint
@@ -37,6 +38,7 @@ from tori.fit_withdrawal import router as fit_withdrawal_router
 from tori.fulfilment import router as fulfilment_router
 from tori.handover import router as handover_router
 from tori.hardware_fit import router as hardware_fit_router
+from tori.held_refunds import router as held_refunds_router
 from tori.journal import router as journal_router
 from tori.launch import router as launch_router
 from tori.order_access import router as order_access_router
@@ -120,6 +122,7 @@ app.include_router(payments_router, prefix="/api")
 app.include_router(aftercare_router, prefix="/api")
 app.include_router(return_photos_router, prefix="/api")
 app.include_router(cash_router, prefix="/api")
+app.include_router(held_refunds_router, prefix="/api")
 app.include_router(repair_router, prefix="/api")
 app.include_router(booking_router, prefix="/api")
 app.include_router(staff_desk_router, prefix="/api")
@@ -182,9 +185,12 @@ async def validation_error(request: Request, error: RequestValidationError) -> R
 
 @app.exception_handler(DataError)
 async def nul_text(request: Request, error: DataError) -> Response:
-    # psycopg refuses NUL in text parameters before the query is sent; the session
-    # rolls back, so this is bad input, not a server fault. Other data errors stay 500.
-    if "cannot contain NUL" not in str(error.orig):
+    # psycopg refuses NUL in text parameters before the query is sent, and PostgreSQL
+    # refuses it in JSON; the session rolls back, so this is bad input, not a server
+    # fault. Other data errors stay 500.
+    if not isinstance(
+        error.orig, UntranslatableCharacter
+    ) and "cannot contain NUL" not in str(error.orig):
         raise error
     return JSONResponse(
         status_code=422,
