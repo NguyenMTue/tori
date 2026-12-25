@@ -59,6 +59,10 @@ test("an admin opens an item, a buyer votes and takes it back, and the reason sh
   const buyer = await (await browser.newContext({ baseURL })).newPage();
   await buyer.goto("/launch");
   await expect(buyer.getByText(name)).toHaveCount(0);
+  // A photo that is refused says so below its own field.
+  await page.route("**/photo", (route) => route.fulfill({ status: 413, json: { detail: "Too large" } }));
+  await managed.getByLabel(`Ảnh của ${name}`).setInputFiles({ name: "big.jpg", mimeType: "image/jpeg", buffer: Buffer.from("x") });
+  await expect(managed.getByRole("alert")).toHaveText("Ảnh vượt quá 8 MB.");
   await page.getByRole("button", { name: `Mở bình chọn: ${name}` }).click();
   await expect(managed).toContainText("Bầu đến");
 
@@ -76,6 +80,10 @@ test("an admin opens an item, a buyer votes and takes it back, and the reason sh
   expect(await buyer.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(buyer.viewportSize()!.width);
   await buyer.screenshot({ path: info.outputPath("vote.png"), fullPage: true });
 
+  // Closing cannot be taken back, so it asks first.
+  await managed.getByRole("button", { name: "Đóng, Tori sẽ nhập" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Hủy" }).click();
+  await expect(managed).toContainText("Bầu đến");
   await managed.getByText("Đóng vì không nhập được").click();
   await managed.getByLabel("Lý do tiếng Việt").fill("Nhà cung cấp ngừng bán.");
   await managed.getByLabel("Lý do tiếng Anh").fill("The supplier stopped selling it.");
