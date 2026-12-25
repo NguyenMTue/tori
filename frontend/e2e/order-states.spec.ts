@@ -207,3 +207,9 @@ test("the button that refreshes an order stands apart from the button of a form 
   expect(await page.locator("form", { has: page.getByRole("button", { name: "Hủy toàn bộ hàng nhận tại cửa hàng" }) }).evaluate((form: HTMLFormElement) =>
     (form.nextElementSibling as HTMLElement).offsetTop - form.offsetTop - form.offsetHeight)).toBeGreaterThanOrEqual(8);
 });
+
+for (const locale of locales) test(`an order names its workshop visit in the page's language in ${locale}`, async ({ page }) => {
+  const visit = { id: "visit", name: "Quick Check", name_en: "Quick Check", name_vi: "Kiểm tra nhanh", starts_at: "2099-06-01T03:00:00Z", state: "booked", net_minor: 190000 };
+  await open(page, locale, `/orders/${id}`, { ...customerOrder, workshop: [visit] });
+  await expect(page.getByRole("listitem").filter({ hasText: locale === "vi" ? "Kiểm tra nhanh" : "Quick Check" })).toBeVisible();
+});

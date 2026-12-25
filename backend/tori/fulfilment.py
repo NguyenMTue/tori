@@ -49,7 +49,13 @@ from tori.orders import (
 from tori.rates import calendar_date, database_time
 from tori.rewards import sync_rewards
 from tori.trade_in_credit import sync_trade_in
-from tori.workshop import earliest_pickup, has_dependent_work, occupied, slot_available
+from tori.workshop import (
+    earliest_pickup,
+    has_dependent_work,
+    occupied,
+    service_names,
+    slot_available,
+)
 
 router = APIRouter()
 mutation = [Depends(require_origin)]
@@ -117,6 +123,8 @@ class WorkshopView(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: UUID
     name: str
+    name_en: str = ""
+    name_vi: str = ""
     starts_at: datetime
     state: str
     net_minor: int
@@ -637,7 +645,9 @@ def get_order(
             else None,
             pickup_store_id=pickup_store(order),
             workshop=[
-                WorkshopView.model_validate(booking)
+                WorkshopView.model_validate(booking).model_copy(
+                    update=service_names(db, booking)
+                )
                 for booking in db.scalars(
                     select(Booking)
                     .where(Booking.order_id == order.id)
