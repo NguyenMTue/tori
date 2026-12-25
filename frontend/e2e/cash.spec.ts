@@ -125,7 +125,7 @@ for (const locale of ["vi", "en"] as const) test(`a third unit of one item is re
   if (!vi) await page.getByRole("combobox", { name: "Ngôn ngữ" }).selectOption({ label: "English · USD" });
   refused = true;
   await page.getByRole("button", { name: vi ? "Đặt hàng, trả tiền khi nhận" : "Place order, pay on receipt" }).click();
-  const sentence = vi ? "Khi trả tiền mặt, bạn được mua tối đa 2 cái cho mỗi sản phẩm, tính cả các đơn chưa trả tiền. Muốn mua nhiều hơn, hãy trả bằng thẻ." : "With cash you can buy at most 2 of each item, counting your unpaid orders. To buy more, pay online by card.";
+  const sentence = vi ? "Khi trả tiền mặt, bạn được mua tối đa 2 cái cho mỗi cỡ hoặc màu của một sản phẩm, tính cả các đơn chưa trả tiền. Muốn mua nhiều hơn, hãy trả bằng thẻ." : "With cash you can buy at most 2 of one size or colour of a product, counting your unpaid orders. To buy more, pay online by card.";
   await expect(page.getByRole("alert").filter({ hasText: sentence })).toBeVisible();
   // Once above the button and once in the choice.
   await expect(page.getByText(sentence)).toHaveCount(2);
