@@ -26,6 +26,8 @@ for (const locale of ["vi", "en"]) {
     await page.goto("/admin/orders");
     const row = page.getByRole("link", { name: code });
     await expect(row).toBeVisible();
+    const note = page.getByRole("main").getByRole("status");
+    await expect(note).toHaveText(answer === "failed" ? vi ? "Không tải được yêu cầu bảo hành." : "Could not load the warranty requests." : vi ? "Đang tải yêu cầu bảo hành…" : "Loading the warranty requests…");
     const search = page.getByRole("searchbox");
     await search.fill("0901");
     if (answer === "failed") return;
@@ -34,6 +36,7 @@ for (const locale of ["vi", "en"]) {
     release();
     await expect(page.getByRole("link", { name: "Escape" })).toBeVisible();
     expect(await row.boundingBox()).toEqual(place);
+    await expect(note).toHaveText(vi ? "Yêu cầu bảo hành đang mở ở cuối trang." : "Open warranty requests are below.");
     await expect(search).toHaveValue("0901");
   });
 
@@ -140,7 +143,7 @@ for (const locale of ["vi", "en"]) {
     let sent = 0;
     await page.route(`**/api/admin/bookings/${visit.id}/*`, (route) => {
       if (route.request().method() === "POST") sent++;
-      return route.request().method() === "POST" ? route.fulfill({ status: 422, json: { detail: [] } }) : route.fulfill({ status: 404, json: { detail: { code: "repair_quote_not_found" } } });
+      return route.request().method() === "POST" ? route.fulfill({ status: 422, json: { detail: [] } }) : route.fulfill({ json: null });
     });
     await page.goto("/admin/workshop/assessments");
     await page.getByRole("button", { name: /0a1b2c3d|0901234567/ }).click();
