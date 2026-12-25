@@ -6,6 +6,8 @@ export type Display = { locale: Locale; currency: Currency };
 export interface UsdRate {
   source: string;
   effective_on: string;
+  /** The exact decimal the server converts with; missing from a server older than this page. */
+  vnd_per_usd?: string;
 }
 
 export interface BikeCard {
