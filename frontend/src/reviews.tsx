@@ -33,7 +33,7 @@ export function Entry({ review, vi }: { review: Review; vi: boolean }) {
 function Fields({ vi, review, disabled }: { vi: boolean; review?: Own; disabled: boolean }) {
   return <>
     <label>{vi ? "Số sao" : "Rating"}
-      <NativeSelect name="rating" defaultValue={review?.rating ?? ""} required disabled={disabled}>
+      <NativeSelect name="rating" defaultValue={review?.rating ?? ""} required disabled={disabled} autoFocus={!!review}>
         <NativeSelectOption value="" disabled>{vi ? "Chọn số sao" : "Choose a rating"}</NativeSelectOption>
         {[5, 4, 3, 2, 1].map(n => <NativeSelectOption key={n} value={n}>{n} / 5</NativeSelectOption>)}
       </NativeSelect>
@@ -54,7 +54,9 @@ export function ProductReviews({ slug, locale }: Props) {
   const path = "/products/" + encodeURIComponent(slug);
   const [offset, setOffset] = useState(0);
   const [version, setVersion] = useState(0);
-  const { data: page, error } = useAdminData<Page>(`${path}/reviews?limit=${pageSize}&offset=${offset}&v=${version}`);
+  const { data: answer, error } = useAdminData<Page>(`${path}/reviews?limit=${pageSize}&offset=${offset}&v=${version}`);
+  // The release before this one answers with a bare list; a page left open can meet it after a rollback.
+  const page = Array.isArray(answer) ? undefined : answer;
   // The score stays on the page while the next one loads.
   const [last, setLast] = useState<Page>();
   if (page && page !== last) setLast(page);
@@ -63,6 +65,8 @@ export function ProductReviews({ slug, locale }: Props) {
   const [lines, setLines] = useState<Purchase[] | null>();
   const [own, setOwn] = useState<Own[]>([]);
   const [editing, setEditing] = useState<string>();
+  // Its edit button takes the focus back when the form closes.
+  const [edited, setEdited] = useState<string>();
   const [status, setStatus] = useState<"idle" | "failed" | "sending" | "saved" | "changed" | "deleted" | "error" | "stale" | "limit">("idle");
   useEffect(() => {
     const controller = new AbortController();
@@ -117,7 +121,7 @@ export function ProductReviews({ slug, locale }: Props) {
   const total = data ? data.real.count + data.samples : 0;
   return <section className="reviews" aria-labelledby="review-title">
     <div>
-      <h2 id="review-title">{vi ? "Đánh giá từ người mua" : "Buyer reviews"}</h2>
+      <h2 id="review-title">{vi ? "Đánh giá" : "Reviews"}</h2>
       {data?.real.average != null && <p className="review-score"><Star aria-hidden fill="currentColor" />
         {data.real.average.toLocaleString(locale, { maximumFractionDigits: 1 })} / 5
         <small>({data.real.count})</small></p>}
@@ -138,7 +142,7 @@ export function ProductReviews({ slug, locale }: Props) {
           <p dir="auto">{review.rating}/5 · {review.body}</p>
           {review.hidden && <p>{vi ? "Cửa hàng đã ẩn đánh giá này. Bạn vẫn có thể xóa." : "The shop has hidden this review. You can still delete it."}</p>}
           <div className="review-actions">
-            {!review.hidden && <Button type="button" variant="outline" disabled={sending} onClick={() => { setStatus("idle"); setEditing(review.id); }}>{vi ? "Sửa đánh giá" : "Edit review"}</Button>}
+            {!review.hidden && <Button type="button" variant="outline" disabled={sending} autoFocus={edited === review.id} onClick={() => { setStatus("idle"); setEditing(review.id); setEdited(review.id); }}>{vi ? "Sửa đánh giá" : "Edit review"}</Button>}
             <ConfirmButton locale={locale} disabled={sending} label={vi ? "Xóa đánh giá" : "Delete review"} title={vi ? "Xóa đánh giá của bạn?" : "Delete your review?"}
               text={vi ? "Nội dung bị xóa hẳn và không còn hiện ở trang sản phẩm." : "Its text is erased and no longer shown on the product page."}
               onConfirm={() => void send("deleted", "/me/reviews/" + review.id, { method: "DELETE" })} />
@@ -162,7 +166,7 @@ export function ProductReviews({ slug, locale }: Props) {
       {status === "failed" && <p role="alert">{vi ? "Không kiểm tra được lần mua." : "Could not check your purchases."}</p>}
     </div>
     <div ref={list} tabIndex={-1} role="region" aria-label={vi ? "Danh sách đánh giá" : "Review list"}>
-      {error ? <p role="alert">{vi ? "Không tải được đánh giá." : "Could not load reviews."}</p>
+      {error || Array.isArray(answer) ? <p role="alert">{vi ? "Không tải được đánh giá." : "Could not load reviews."}</p>
         : !page ? <Loading locale={locale} rows={2} />
         : !page.items.length ? <p>{vi ? "Chưa có đánh giá nào cho sản phẩm này." : "No reviews for this product yet."}</p>
         : page.items.map(review => <Entry key={review.id} review={review} vi={vi} />)}

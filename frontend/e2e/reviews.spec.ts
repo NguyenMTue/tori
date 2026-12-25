@@ -65,6 +65,8 @@ for (const locale of ["vi", "en"]) {
       await page.goto("/bikes/giant-escape-disc-2");
       const empty = section.getByText(vi ? "Chưa có đánh giá nào cho sản phẩm này." : "No reviews for this product yet.");
       await expect(empty).toBeVisible();
+      // The list can hold samples, so the heading must not say that buyers wrote it all.
+      await expect(section.getByRole("heading", { level: 2, name: vi ? "Đánh giá" : "Reviews", exact: true })).toBeVisible();
       const rating = section.getByRole("combobox", { name: vi ? "Số sao" : "Rating" });
       await rating.focus();
       await page.keyboard.press("ArrowDown");
@@ -116,6 +118,16 @@ for (const locale of ["vi", "en"]) {
       }
     });
   }
+}
+
+// After a rollback an open page still asks the older API, which answers with a bare list.
+for (const answer of [[], [{ rating: 5, body: "Cũ" }]]) {
+  test(`the product page survives the older review list of ${answer.length}`, async ({ page }) => {
+    await page.route("**/api/products/giant-escape-disc-2/reviews?*", route => route.fulfill({ json: answer }));
+    await page.goto("/bikes/giant-escape-disc-2");
+    await expect(page.locator(".reviews").getByText("Không tải được đánh giá.")).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  });
 }
 
 test("a buyer reviews a received accessory and a visitor sees it", async ({ page, browser, baseURL }, info) => {
@@ -178,7 +190,13 @@ test("a buyer reviews a received accessory and a visitor sees it", async ({ page
   }
 
   const own = section.locator(".review-own").filter({ hasText: body });
-  await own.getByRole("button", { name: "Sửa đánh giá" }).click();
+  const edit = own.getByRole("button", { name: "Sửa đánh giá" });
+  await edit.click();
+  // The button that was pressed is gone, so the keyboard goes on in the form, and back when it closes.
+  await expect(section.locator(".review-own").getByRole("combobox", { name: "Số sao" })).toBeFocused();
+  await section.getByRole("button", { name: "Hủy" }).click();
+  await expect(edit).toBeFocused();
+  await edit.click();
   await section.locator(".review-own").getByRole("textbox", { name: "Nhận xét của bạn" }).fill(body + " đã sửa");
   await section.getByRole("button", { name: "Lưu đánh giá" }).click();
   await expect(section.getByText("Đã lưu đánh giá.")).toBeVisible();
