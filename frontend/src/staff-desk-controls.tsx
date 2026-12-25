@@ -5,6 +5,14 @@ import { Loading } from "./states";
 
 export type Store = { id: number; name_vi: string; name_en: string };
 
+/** What the shop sells, in both languages. */
+export const kinds = {
+  bike: ["Xe đạp", "Bikes"], accessory: ["Phụ kiện", "Accessories"],
+  helmet: ["Mũ bảo hiểm", "Helmets"], part: ["Phụ tùng", "Parts"],
+  tool: ["Dụng cụ", "Tools"], wear: ["Trang phục", "Clothing"],
+  electronics: ["Thiết bị điện tử", "Electronics"],
+};
+
 export function LoadStatus({ locale, error }: { locale: Locale; error?: boolean }) {
   return error ? <p role="alert">{locale === "vi" ? "Không thể tải dữ liệu." : "Could not load data."}</p>
     : <Loading locale={locale} />;

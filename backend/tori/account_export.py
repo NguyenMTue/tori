@@ -7,18 +7,31 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, Request, Response
-from sqlalchemy import ColumnElement, Select, Text, and_, cast, false, func, or_, select
+from sqlalchemy import (
+    ColumnElement,
+    Select,
+    SQLColumnExpression,
+    Text,
+    and_,
+    cast,
+    false,
+    func,
+    or_,
+    select,
+)
 from sqlalchemy.dialects.postgresql import array
 
 from tori.account_security import limit_account, mutation, require_recent_sign_in
 from tori.address import ideographic_stops, normalize_email
 from tori.checkout import QuoteView
 from tori.db import Database
+from tori.delivery_trips import trip_view
 from tori.models import (
     Appointment,
     Assessment,
     Booking,
     Checkout,
+    DeliveryTrip,
     FrameSerial,
     Identity,
     LaunchItem,
@@ -64,7 +77,7 @@ def owned_orders(user: User) -> Select[UUID]:
     )
 
 
-def under_address(contact: ColumnElement[str], user: User) -> ColumnElement[bool]:
+def under_address(contact: SQLColumnExpression[str], user: User) -> ColumnElement[bool]:
     """A guest's typed contact is the account's address, as `Mailbox` would store it."""
     # The database's own lower() turns 'İ' into 'i'; ICU lowercases like Python.
     typed = func.lower(func.btrim(contact).collate("und-x-icu"))
@@ -142,6 +155,7 @@ def order_records(db: Database, user: User) -> list[Record]:
         db,
         select(
             Shipment.order_id,
+            Shipment.id,
             Shipment.status,
             Shipment.tracking,
             Shipment.promised_on,
@@ -151,6 +165,29 @@ def order_records(db: Database, user: User) -> list[Record]:
         .where(Shipment.order_id.in_(owned))
         .order_by(Shipment.id),
     )
+    # What the tracker showed for each ride; a missed one stays missed.
+    trips = defaultdict(list)
+    now = database_time(db)
+    for trip, shipment, store in db.execute(
+        select(DeliveryTrip, Shipment, Store.code)
+        .join(Shipment, Shipment.id == DeliveryTrip.shipment_id)
+        .join(Store, Store.id == Shipment.store_id)
+        .where(Shipment.order_id.in_(owned))
+        .order_by(DeliveryTrip.attempt)
+    ):
+        view = trip_view(trip, shipment, store, now)
+        trips[shipment.id].append(
+            {
+                "attempt": view.attempt,
+                "state": "failed" if view.failed_at else view.state,
+                "steps": [step.model_dump() for step in view.steps],
+                "failed_at": view.failed_at,
+                "failed_reason": view.failed_reason,
+            }
+        )
+    for rows in shipments.values():
+        for row in rows:
+            row["simulated_trips"] = trips[row.pop("id")]
     pickups = by_order(
         db,
         select(
@@ -401,10 +438,13 @@ def account_data(db: Database, user: User, now: datetime) -> Record:
                 OrderLine.name,
                 Review.rating,
                 Review.body,
+                Review.display_name,
+                (~Review.shown).label("hidden"),
+                Review.sample.label("sample"),
                 Review.created_at,
             )
             .join(OrderLine, OrderLine.id == Review.line_id)
-            .where(Review.author_id == user.id)
+            .where(Review.author_id == user.id, Review.deleted_at.is_(None))
             .order_by(Review.created_at, Review.id),
         ),
         "support": support_records(db, user),

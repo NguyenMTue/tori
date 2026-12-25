@@ -140,15 +140,21 @@ order action tools. A cart proposal needs a request that names the cart, or a si
 SKU.
 
 The model makes at most four calls per turn within 20 seconds. PostgreSQL
-reserves a conservative upper bound (US$0.048) for each turn and records the
-spend per shop day and month. An answer costs about US$0.001. There is no spending cap by
-default; an admin can set or remove a daily and a monthly cap, and switch the assistant off, at
-`/admin/assistant`. Each account or guest session gets 30 admitted turns a day,
-including timed-out and interrupted turns, and each network address can send 12
-questions a minute (`TORI_CHAT_PER_MINUTE`; raise it when a class shares one address). Complete
-calls settle from reported input, cache and output usage; interrupted calls without final usage
-are charged their reservation. Set a provider spending limit too if the same key is used
-outside Tori.
+reserves a conservative upper bound (US$0.048) for each turn, also for the calls after the
+first one, and records the spend per shop day and month. An answer costs about US$0.001. The
+caps are US$2 a day and US$20 a month until an admin changes them at `/admin/assistant`; an
+empty field there means no cap, and the same page switches the assistant off. Each account or
+guest session gets 30 admitted turns a day, including timed-out and interrupted turns. Each
+network address (an IPv6 /64 counts as one) can send 12 questions a minute
+(`TORI_CHAT_PER_MINUTE`) and gets 200 admitted turns a day (`TORI_CHAT_PER_DAY`); raise both
+when a class shares one address. One address can also book at most a quarter of the daily cap,
+so that it cannot use up the day for everyone else; only its first question is let in when a
+quarter is less than one reservation. The daily count holds a keyed hash of the address, never
+the address. Its key is random for each day, stays out of the backups, and is deleted with the
+counts when the day ends. Complete calls settle from reported input, cache and output usage;
+an interrupted call without final usage is charged the most that one call can cost (US$0.012),
+and the rest of the reservation is given back. Set a provider spending limit too if the same key
+is used outside Tori.
 
 Each turn records its result, tools, stop reasons, time, cost and thumbs up or
 down, and the kind of each held sentence, without the text or the person;
@@ -201,7 +207,7 @@ Tori flags a payment for review when a Stripe record cannot be read or does not 
 
 ### Close a refund that staff repay
 
-Tori has no button for this. Do it before any rollback. Close the refund first and pay the customer right after. Tori never sends a closed refund, and only one person can close it, so at no moment can two sides both pay.
+An administrator does this on the page "Held refunds" (`/admin/refunds`), which asks Stripe first, closes the refund and writes the change log. The commands below do the same without the page, and without asking Stripe. Do it before any rollback. Close the refund first and pay the customer right after. Tori never sends a closed refund, and only one person can close it, so at no moment can two sides both pay.
 
 1. List the refunds of the order that may be closed. `amount_minor` is in the smallest unit of the currency: whole dong for VND, cents for USD. If the refund is not listed, do not repay it: the shop may still send it itself.
 
@@ -217,7 +223,7 @@ UPDATE refunds SET status = 'succeeded', review_reason = NULL WHERE id = '<refun
 
 3. Only after the answer `UPDATE 1`, and once it is committed, pay the customer that amount, right away. After `UPDATE 0`, do not repay: the shop may still send the refund itself, or a colleague has already closed it.
 
-From step 2 on, the flag is gone, the customer's page shows the refund as done, and revenue counts it. Tori does not remind you of the payment, so do not leave step 3 for later.
+From step 2 on, the refund leaves the page, the customer's page shows the refund as done, and revenue counts it. Tori does not remind you of the payment, so do not leave step 3 for later.
 
 ### Recover a record that stays missing or wrong
 
@@ -321,6 +327,10 @@ earlier first, then shows undated preparation and transfers; bookings for later
 days are not listed until their day. Open the order to
 use its existing fulfillment actions. An unpaid cash order shows the amount
 and deadline, and is not offered as collected until the cash is recorded.
+Record the cash in the “Cash” section of the order page: at pickup, at the door
+together with the delivery, or as a missed visit, a refusal or a returned parcel. A simulated ride of a cash
+order ends there too, not with “Mark delivered”.
+Only an administrator can record there that a cash refund was paid back.
 
 Set `TORI_LOW_STOCK_THRESHOLD` on the API to classify a positive sellable
 balance at or below that number as low. The default `0` disables the low

@@ -44,7 +44,7 @@ export function Support({ locale }: { locale: Locale }) {
   const operator = inbox?.role === "staff" || inbox?.role === "admin";
   const thread = inbox?.threads.find(t => t.id === selected);
   useNavCount("support", inbox?.threads.filter(t => !t.assigned && !t.closed).length);
-  const format = new Intl.DateTimeFormat(vi ? "vi-VN" : "en-GB", {
+  const format = new Intl.DateTimeFormat(vi ? "vi-VN" : "en-US", {
     timeZone: "Asia/Ho_Chi_Minh", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit",
   });
 

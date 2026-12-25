@@ -67,4 +67,13 @@ compose exec -T postgres sh -ec '
 ALTER DATABASE :"live" RENAME TO :"old";
 ALTER DATABASE :"new" RENAME TO :"live";
 SQL
+# The old database outlives the day too, so it must not name addresses either. The
+# release that used it can be older than one of these tables.
+compose exec -T postgres sh -ec '
+    PGPASSWORD="$POSTGRES_PASSWORD" psql -h 127.0.0.1 -U "$POSTGRES_USER" -d "$1" -qX -v ON_ERROR_STOP=1
+' sh "before_$database" <<'SQL' || { echo "Restored, but before_$database still holds network addresses. Remove it soon." >&2; exit 1; }
+SELECT format('TRUNCATE %I', name)
+FROM unnest(ARRAY['assistant_address_keys', 'assistant_daily_turns', 'login_limits']) AS name
+WHERE to_regclass(name) IS NOT NULL \gexec
+SQL
 echo "Restored. The replaced database is kept as before_$database."

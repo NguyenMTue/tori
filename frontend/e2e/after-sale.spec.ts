@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { painted } from "./painted";
 
 const slot = "2099-06-01T08:00:00+07:00";
 const stores = [{ id: 1, code: "hanoi", name_vi: "Tori Hà Nội", name_en: "Tori Hanoi" }, { id: 2, code: "hcmc", name_vi: "Tori TP. HCM", name_en: "Tori HCMC" }];
@@ -42,6 +43,7 @@ test("books a free test ride for a bike a store has on the floor", async ({ page
   await page.getByLabel("Date", { exact: true }).fill("2099-06-01");
   await page.getByLabel("Time (Vietnam)").selectOption(slot);
   await page.getByLabel(/^Phone number or email/).fill("0901234567");
+  await painted(page);
   await page.screenshot({ path: testInfo.outputPath("test-ride.png") });
   await page.getByRole("button", { name: "Confirm time" }).click();
   await expect(page).toHaveURL(/\/workshop\/bookings\/visit$/);
@@ -81,6 +83,7 @@ test("shows handlebar heights in Vietnamese on the visit and at the staff desk",
   await page.addInitScript(() => { localStorage.setItem("tori-locale", "vi"); });
   await page.goto("/workshop/bookings/visit");
   await expect(page.getByText("C Line · Tay lái Cao", { exact: true })).toBeVisible();
+  await expect(page.getByText(/^08:00\s?[–-]\s?08:30 1 thg 6, 2099 · Giờ Việt Nam$/)).toBeVisible();
   await page.goto("/admin/workshop/assessments");
   await page.getByRole("button", { name: /Đạp thử xe/ }).click();
   await expect(page.getByRole("heading", { name: /^Đạp thử xe/ })).toBeVisible();
@@ -114,7 +117,7 @@ test("books the free first-year service from the order page", async ({ page, bas
     if (path === "/bookings/visit") return { json: visit("first-year-service", { name: "First-Year Service", visit: { name: "Sirrus", size: "M" } }) };
   });
   await page.goto("/orders/order");
-  await expect(page.getByText(/Sirrus · Size M · Free until/)).toBeVisible();
+  await expect(page.getByText(/Sirrus · Size M · Free until Jan 1, 2100/)).toBeVisible();
   await expect(page.locator('dt:text-is("Trade-in credit") + dd')).toHaveText("₫2,000,000");
   await page.getByRole("button", { name: "Book free service" }).click();
   await page.getByRole("combobox", { name: "Store", exact: true }).selectOption("2");
@@ -140,8 +143,8 @@ for (const [locale, compare, ride] of [["vi", "So với xe khác", "Đặt lịc
   });
 }
 
-// The real API, not a mock: only it knows whether a guest's request without a contact is enough.
-test("a guest books the free first-year service without typing a contact", async ({ page, browser, baseURL }) => {
+// The real API, not a mock: only it knows that a guest is not the owner of the order.
+test("a guest reads that the free first-year service needs an account", async ({ page, browser, baseURL }) => {
   const headers = { Origin: baseURL! };
   const sent = async (request: APIRequestContext, method: "PUT" | "POST", path: string, data?: object) => {
     const response = await request.fetch(`/api${path}`, { method, headers: { ...headers, "Idempotency-Key": randomUUID() }, data });
@@ -162,15 +165,24 @@ test("a guest books the free first-year service without typing a contact", async
   await staff.close();
 
   await page.goto(`/orders/${order_id}`);
-  await page.getByRole("button", { name: "Đặt lịch bảo dưỡng" }).click();
-  await page.getByRole("combobox", { name: "Cửa hàng", exact: true }).selectOption(String(store));
-  // Open in the demo data, and later than the workshop days other specs book.
-  await page.getByLabel("Ngày hẹn").fill(new Date(Date.now() + 10 * 86_400_000).toLocaleDateString("sv-SE", { timeZone: "Asia/Ho_Chi_Minh" }));
-  await page.getByLabel("Giờ Việt Nam").selectOption({ index: 1 });
-  await page.getByRole("button", { name: "Xác nhận giờ hẹn" }).click();
-  await expect(page).toHaveURL(/\/workshop\/bookings\/[0-9a-f-]{36}$/);
-  await expect(page.getByText(/^Bảo dưỡng năm đầu miễn phí\. Nếu vắng mặt/)).toBeVisible();
-  await expect(page.getByText(/Brompton C Line/)).toBeVisible();
+  await expect(page.getByText(/^Để đặt, mở hoặc hủy lịch này, hãy đăng nhập và thêm đơn hàng này vào tài khoản/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Đặt lịch bảo dưỡng" })).toHaveCount(0);
+  await page.getByRole("link", { name: "Thêm đơn hàng vào tài khoản" }).click();
+  await expect(page.getByRole("heading", { name: "Thêm đơn hàng vào tài khoản" })).toBeVisible();
+  await expect(page.getByText(/^Hãy đăng nhập trước\. Sau đó nhập email và mã của đơn hàng/)).toBeVisible();
+  await expect(page.getByLabel("Mã đơn hàng")).toBeVisible();
+});
+
+for (const locale of ["vi", "en"] as const) test(`the page of a first-year visit tells a guest to sign in and claim the order (${locale})`, async ({ page, baseURL }) => {
+  const vi = locale === "vi";
+  await mock(page, baseURL, (path) => path === "/bookings/visit" ? { status: 401, json: { detail: { code: "order_owner_sign_in_required" } } } : undefined);
+  await page.addInitScript((value) => { localStorage.setItem("tori-locale", value); }, locale);
+  await page.goto("/workshop/bookings/visit");
+  await expect(page.getByText(vi ? /^Để đặt, mở hoặc hủy lịch này, hãy đăng nhập và thêm đơn hàng/ : /^To book, open or cancel this visit, sign in and claim this order/)).toBeVisible();
+  await expect(page.getByRole("main").getByRole("alert")).toHaveCount(0);
+  const main = page.getByRole("main");
+  await expect(main.getByRole("link", { name: vi ? "Đăng nhập" : "Sign in", exact: true })).toHaveAttribute("href", "/account/login");
+  await expect(main.getByRole("link", { name: vi ? "Thêm đơn hàng vào tài khoản" : "Claim a guest order" })).toHaveAttribute("href", "/account/claim");
 });
 
 test("asks for a trade-in quote with a photo and sees the quoted credit", async ({ page, baseURL }, testInfo) => {
@@ -197,7 +209,7 @@ test("asks for a trade-in quote with a photo and sees the quoted credit", async 
   await page.getByRole("button", { name: "Ask for a quote" }).click();
   await expect(page.getByText("Request sent. The store's quote will show here.", { exact: true })).toBeVisible();
   await expect(page.getByText(/Old Trek · Quoted · ₫2,000,000/)).toBeVisible();
-  await expect(page.getByText("If you collect the new bike at a store, bring the old bike.", { exact: true })).toBeVisible();
+  await expect(page.getByText("The credit is only for an order you collect at a store. Bring the old bike.", { exact: true })).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("trade-in.png"), fullPage: true });
   expect(asked).toEqual([{ store_id: 1, bike: "Old Trek", condition: "Scratched", photo_ids: ["photo"] }]);
 });
@@ -214,22 +226,171 @@ test("store staff quote a trade-in credit", async ({ page, baseURL }, testInfo) 
   await expect(page.getByText("buyer@example.test")).toBeVisible();
   await expect(page.getByRole("img", { name: "Photo 1" })).toHaveAttribute("src", "/api/admin/trade-ins/t1/photos/photo");
   await page.getByLabel("Credit (VND)").fill("2000000");
+  await painted(page);
   await page.screenshot({ path: testInfo.outputPath("trade-in-desk.png") });
   await page.getByRole("button", { name: "Send quote" }).click();
   await expect(page.getByText("Saved.")).toBeVisible();
   expect(decided).toEqual([{ revision: 1, credit_vnd: 2_000_000, note: null }]);
 });
 
+test("a large quote waits until an administrator approves or refuses it", async ({ page, baseURL }) => {
+  let row: Record<string, unknown> = { id: "t1", store_id: 1, bike: "Old Trek", condition: "Scratched", status: "requested", credit_vnd: null, note: null, order_id: null, requested_at: slot, updated_at: slot, revision: 1, photo_ids: [], usable: false, customer_email: "buyer@example.test", proposed_vnd: null, proposed_note: null };
+  let role = "staff";
+  const sent: unknown[] = [];
+  await mock(page, baseURL, (path, _method, body) => {
+    if (path === "/me") return { json: { role, email: "desk@example.test" } };
+    if (path === "/admin/trade-ins") return { json: [row] };
+    const action = path.match(/^\/admin\/trade-ins\/t1\/(\w+)$/)?.[1];
+    if (!action) return;
+    sent.push([action, body]);
+    row = { ...row, revision: Number(row.revision) + 1, ...(action === "quote" ? { proposed_vnd: 21_000_000, proposed_note: "Carbon" } : action === "reject" ? { proposed_vnd: null, proposed_note: "Too high" } : { status: "quoted", credit_vnd: 21_000_000, proposed_vnd: null, proposed_note: null }) };
+    return { json: row };
+  });
+  await page.goto("/admin/trade-ins");
+  await page.getByLabel("Credit (VND)").fill("21000000");
+  await page.getByLabel("Note to the customer").fill("Carbon");
+  await page.getByRole("button", { name: "Send quote" }).click();
+  await expect(page.getByText("Sent to an administrator. The customer sees nothing yet.")).toBeVisible();
+  await expect(page.getByText("Waiting for an administrator: ₫21,000,000 · Carbon")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Approve" })).toHaveCount(0);
+  role = "admin";
+  await page.goto("/admin/trade-ins");
+  await page.getByRole("tab", { name: "To approve" }).click();
+  await page.getByLabel("Reason for the staff").fill("Too high");
+  await page.getByRole("button", { name: "Refuse" }).click();
+  await expect(page.getByText("An administrator refused the last quote: Too high")).toBeVisible();
+  row = { ...row, proposed_vnd: 21_000_000, proposed_note: "Carbon" };
+  await page.goto("/admin/trade-ins");
+  await page.getByRole("button", { name: "Approve" }).click();
+  await expect(page.getByText("Saved.")).toBeVisible();
+  expect(sent).toEqual([
+    ["quote", { revision: 1, credit_vnd: 21_000_000, note: "Carbon" }],
+    ["reject", { revision: 2, note: "Too high" }],
+    ["approve", { revision: 3, note: null }],
+  ]);
+});
+
+for (const locale of ["vi", "en"] as const) test(`the customer reads until when a quote holds and that an old one is over (${locale})`, async ({ page, baseURL }) => {
+  const quoted = { store_id: 1, condition: "Scratched", status: "quoted", credit_vnd: 2_000_000, note: null, order_id: null, requested_at: slot, updated_at: slot, revision: 2, photo_ids: [] };
+  await mock(page, baseURL, (path) => {
+    if (path === "/me") return { json: { role: "customer", email: "buyer@example.test" } };
+    if (path === "/me/orders") return { json: [] };
+    if (path === "/me/trade-ins") return { json: [
+      { ...quoted, id: "valid", bike: "Old Trek", expires_at: "2027-01-24T03:30:00Z", usable: true },
+      { ...quoted, id: "over", bike: "Old Giant", expires_at: "2026-12-01T03:30:00Z", usable: false },
+    ] };
+  });
+  await page.addInitScript((value) => { localStorage.setItem("tori-locale", value); }, locale);
+  await page.goto("/account");
+  const valid = page.getByRole("listitem").filter({ hasText: "Old Trek" });
+  const over = page.getByRole("listitem").filter({ hasText: "Old Giant" });
+  await expect(valid.getByText(locale === "vi" ? /Có hiệu lực đến 10:30.*24 thg 1, 2027/ : /Valid until Jan 24, 2027.*10:30 AM/)).toBeVisible();
+  await expect(valid.getByText(locale === "vi" ? "Báo giá đã hết hạn" : "This quote is over")).toHaveCount(0);
+  await expect(over.getByText(locale === "vi" ? "Báo giá đã hết hạn. Cần cửa hàng báo giá lại để dùng khoản thu cũ." : "This quote is over. The credit needs a new quote from the store.")).toBeVisible();
+  await expect(over.getByText(locale === "vi" ? "Có hiệu lực đến" : "Valid until")).toHaveCount(0);
+});
+
+for (const locale of ["vi", "en"] as const) test(`staff check the old bike before the handover or cancel with the refund named (${locale})`, async ({ page, baseURL }) => {
+  const vi = locale === "vi";
+  const sent: unknown[] = [];
+  const order = { id: "order", state: "kept", currency: "VND", payment_reviews: [], operator_store_id: 2, cash: null, shipments: [], transfers: [], returns: [], units: [], pickup: { store_id: 2, starts_at: slot, state: "booked", trade_in_refund_minor: 4_500_000,
+    trade_in_visits: [{ id: "v1", name: "Fitting", starts_at: slot, ends: true }, { id: "v2", name: "Quick check", starts_at: slot, ends: false }] },
+    trade_in: { id: "t1", bike: "Old Trek", condition: "Scratched", photo_ids: [], amount_minor: 2_000_000, currency: "VND", store_id: 1 } };
+  await mock(page, baseURL, (path, _method, body) => {
+    if (path === "/me") return { json: { role: "staff", email: "staff@example.test" } };
+    if (path === "/stores") return { json: stores };
+    if (path === "/admin/orders/order") return { json: order };
+    if (path === "/admin/orders/order/collect" || path === "/admin/orders/order/trade-in-refusal") { sent.push(body); return { json: {} }; }
+  });
+  await page.addInitScript((value) => { localStorage.setItem("tori-locale", value); }, locale);
+  await page.goto("/admin/orders/order");
+  const collected = page.getByRole("button", { name: vi ? "Xác nhận đã nhận hàng" : "Mark collected" });
+  await expect(collected).toBeDisabled();
+  const refuse = page.getByRole("button", { name: vi ? "Không giao xe và hủy đơn" : "Do not hand over, cancel the order" });
+  await expect(refuse).toBeDisabled();
+  await page.getByLabel(vi ? "Vấn đề" : "Problem").selectOption("does_not_match");
+  await page.getByLabel(vi ? "Khách còn giữ xe cũ không?" : "Does the customer still have the old bike?").selectOption("yes");
+  await page.getByLabel(vi ? "Lý do (khách đọc được)" : "Reason (the customer reads it)").fill("Cracked");
+  await refuse.click();
+  const question = page.getByRole("alertdialog");
+  await expect(question).toContainText(vi ? "4.500.000" : "4,500,000");
+  await expect(question).toContainText(vi ? "Không thể hoàn tác" : "cannot be undone");
+  await expect(question).toContainText(vi ? /bị hủy và hoàn tiền cùng đơn: Fitting \([^)]+\)\. .*vẫn giữ và không hoàn tiền: Quick check \(/ : /cancelled and refunded with the order: Fitting \([^)]+\)\. .*kept and not refunded: Quick check \(/);
+  expect(sent).toEqual([]);
+  await question.getByRole("button", { name: vi ? "Không giao xe và hủy đơn" : "Do not hand over, cancel the order" }).click();
+  await expect.poll(() => sent).toEqual([{ problem: "does_not_match", reason: "Cracked", customer_has_bike: true }]);
+  await page.getByRole("checkbox", { name: vi ? "Khách đã mang xe cũ đến và xe đúng như báo giá" : "The old bike is here and matches the quote" }).check();
+  await collected.click();
+  await expect.poll(() => sent.at(-1)).toEqual({ trade_in_confirmed: true });
+});
+
+for (const locale of ["vi", "en"] as const) test(`cash for a bike with an old bike in part payment waits for the check of the old one (${locale})`, async ({ page, baseURL }) => {
+  const vi = locale === "vi";
+  const sent: unknown[] = [];
+  const order = { id: "order", state: "kept", currency: "VND", payment_reviews: [], operator_store_id: 2, cash: { state: "cash_due", amount_minor: 4_500_000 }, shipments: [], transfers: [], returns: [], units: [], pickup: { store_id: 2, starts_at: slot, state: "booked", trade_in_refund_minor: 0, trade_in_visits: [] },
+    trade_in: { id: "t1", bike: "Old Trek", condition: "Scratched", photo_ids: [], amount_minor: 2_000_000, currency: "VND", store_id: 1 } };
+  await mock(page, baseURL, (path, _method, body) => {
+    if (path === "/me") return { json: { role: "staff", email: "staff@example.test" } };
+    if (path === "/stores") return { json: stores };
+    if (path === "/admin/orders/order") return { json: order };
+    if (path === "/admin/orders/order/cash/pickup") { sent.push(body); return { json: {} }; }
+  });
+  await page.addInitScript((value) => { localStorage.setItem("tori-locale", value); }, locale);
+  await page.goto("/admin/orders/order");
+  const cash = page.getByRole("region", { name: vi ? "Tiền mặt" : "Cash" });
+  const take = cash.getByRole("button", { name: vi ? /^Đã thu / : /^Received / });
+  await expect(take).toBeDisabled();
+  // One box only: the pickup panel has no collection of its own while cash is due.
+  await page.getByRole("checkbox", { name: vi ? "Khách đã mang xe cũ đến và xe đúng như báo giá" : "The old bike is here and matches the quote" }).check();
+  await take.click();
+  await page.getByRole("alertdialog").getByRole("button", { name: vi ? /^Đã thu / : /^Received / }).click();
+  await expect.poll(() => sent).toEqual([{ action: "collect", amount_minor: 4_500_000, trade_in_confirmed: true }]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+const refused = {
+  vi: { cancelled: "Cửa hàng đã hủy đơn hàng này khi bạn đến nhận xe.", why: "xe cũ không đúng như báo giá", absent: "bạn không mang xe cũ đến", reason: "Lý do: Khung bị nứt", refund: /Bạn được hoàn tổng cộng 4\.650\.000\s₫/, nothing: "Không có khoản tiền nào phải hoàn.", kept: "Bạn dùng lại được khoản thu cũ", ended: "Khoản thu cũ đã kết thúc", gone: /Lịch xưởng đã hủy và được hoàn tiền: Lắp phụ kiện/, stays: /Lịch xưởng đã tiếp nhận hoặc đã xong, vẫn giữ và không hoàn tiền: Kiểm tra nhanh/, state: "Xưởng đã hủy", headline: "Đã hủy" },
+  en: { cancelled: "The store cancelled this order when you came to collect the bike.", why: "the old one did not match its quote", absent: "you did not bring the old one", reason: "Reason: Khung bị nứt", refund: /You get back ₫4,650,000 in total/, nothing: "There is no money to refund.", kept: "You can use the credit on another order", ended: "The trade-in credit has ended", gone: /Workshop visits cancelled and refunded: Lắp phụ kiện/, stays: /Workshop visits already checked in or done, kept and not refunded: Kiểm tra nhanh/, state: "Cancelled by shop", headline: "Cancelled" },
+};
+for (const locale of ["vi", "en"] as const) for (const paid of [true, false]) test(`the customer reads that the order was cancelled at the handover, ${paid ? "with the refund and the visits" : "with nothing to refund"} (${locale})`, async ({ page, baseURL }) => {
+  const words = refused[locale];
+  const work = (id: string, name: string, state: string) => ({ id, name, state, starts_at: slot, net_minor: 150_000 });
+  const order = { id: "3f0e8c1a-5b7d-4a52-9c7e-2d1f6b8a9e40", state: "kept", cancelled: true, currency: "VND", total_minor: paid ? 4_800_000 : 4_500_000, cash: paid ? null : { method: "cash_pickup", state: "void", amount_minor: 4_500_000 }, fee_minor: 0, discount_minor: 0, trade_in_minor: 2_000_000,
+    trade_in_refusal: { problem: paid ? "does_not_match" : "not_brought", reason: "Khung bị nứt", credit_kept: paid },
+    refunds: paid ? [{ amount_minor: 4_500_000, status: "due", includes_delivery_fee: false }, { amount_minor: 150_000, status: "due", includes_delivery_fee: false }] : [],
+    shipments: [], transfers: [], lines: [], units: [], appointment: { slot_id: 1, state: "released", starts_at: slot, ready: false }, pickup_store_id: 2, can_book: false, workshop_management: true,
+    workshop: paid ? [work("v1", "Lắp phụ kiện", "cancelled_by_shop"), work("v2", "Kiểm tra nhanh", "checked_in")] : [] };
+  await mock(page, baseURL, (path) => {
+    if (path === "/stores") return { json: stores };
+    if (path === `/orders/${order.id}`) return { json: order };
+  });
+  await page.addInitScript((value) => { localStorage.setItem("tori-locale", value); }, locale);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`/orders/${order.id}`);
+  const notice = page.locator(".notice").filter({ hasText: words.cancelled });
+  await expect(notice).toContainText(paid ? words.why : words.absent);
+  await expect(notice).toContainText(words.reason);
+  await expect(notice).toContainText(paid ? words.refund : words.nothing);
+  await expect(notice).toContainText(paid ? words.kept : words.ended);
+  await expect(page.getByRole("status").filter({ hasText: words.headline })).toBeVisible();
+  if (paid) {
+    await expect(notice).toContainText(words.gone);
+    await expect(notice).toContainText(words.stays);
+    await expect(page.getByRole("listitem").filter({ hasText: "Lắp phụ kiện" })).toContainText(words.state);
+  } else await expect(notice).not.toContainText(locale === "vi" ? "Lịch xưởng" : "Workshop");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
+
 const desk = {
-  vi: { panel: "Thu cũ đổi mới", credit: /^Old Trek 2019 · 2\.000\.000\s₫$/, store: "Cửa hàng báo giá: Tori Hà Nội", used: "Đã dùng cho đơn hàng", quoted: "Đã báo giá", collected: "Xác nhận đã nhận hàng" },
-  en: { panel: "Trade-in", credit: "Old Trek 2019 · ₫2,000,000", store: "Quoted by: Tori Hanoi", used: "Used on an order", quoted: "Quoted", collected: "Mark collected" },
+  vi: { panel: "Thu cũ đổi mới", credit: /^Old Trek 2019 · 2\.000\.000\s₫$/, store: "Cửa hàng báo giá: Tori Hà Nội", used: "Đã dùng cho đơn hàng", quoted: "Đã báo giá", collected: "Xác nhận đã nhận hàng", photo: "Ảnh 2" },
+  en: { panel: "Trade-in", credit: "Old Trek 2019 · ₫2,000,000", store: "Quoted by: Tori Hanoi", used: "Used on an order", quoted: "Quoted", collected: "Mark collected", photo: "Photo 2" },
 };
 for (const locale of ["vi", "en"] as const) {
   test(`the desk order shows its trade-in and the used credit links to it (${locale})`, async ({ page, baseURL }, testInfo) => {
     const text = desk[locale];
     const row = { id: "t1", store_id: 1, bike: "Old Trek 2019", condition: "Scratched", status: "quoted", credit_vnd: 2_000_000, note: null, order_id: "order", order_open: true, requested_at: slot, revision: 2, photo_ids: [], usable: false, customer_email: "open@example.test" };
     const order = { id: "order", state: "kept", payment_reviews: [], operator_store_id: 2, cash: null, shipments: [], transfers: [], returns: [], pickup: { store_id: 2, starts_at: slot, state: "booked" },
-      units: [{ id: "unit", last_event_id: 1, owned_bike: null, name: "Sirrus", sku: "SIR-M", size: "M", finish: "Gloss", disposition: "active" }], trade_in: { bike: "Old Trek 2019", amount_minor: 2_000_000, currency: "VND", store_id: 1 } };
+      units: [{ id: "unit", last_event_id: 1, owned_bike: null, name: "Sirrus", sku: "SIR-M", size: "M", finish: "Gloss", disposition: "active" }], trade_in: { id: "t1", bike: "Old Trek 2019", condition: "Scratched top tube", photo_ids: ["p1", "p2"], amount_minor: 2_000_000, currency: "VND", store_id: 1 } };
     await mock(page, baseURL, (path) => {
       if (path === "/me") return { json: { role: "staff", email: "staff@example.test" } };
       if (path === "/stores") return { json: stores };
@@ -248,6 +409,9 @@ for (const locale of ["vi", "en"] as const) {
     const panel = page.locator("section").filter({ has: page.getByRole("heading", { name: text.panel, exact: true }) });
     await expect(panel.getByText(text.credit)).toBeVisible();
     await expect(panel.getByText(text.store, { exact: true })).toBeVisible();
+    // Staff compare the bike in front of them with what the other store saw.
+    await expect(panel.getByText("Scratched top tube")).toBeVisible();
+    await expect(panel.getByRole("link", { name: text.photo })).toHaveAttribute("href", "/api/admin/trade-ins/t1/photos/p2");
     await expect(page.getByRole("button", { name: text.collected })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(await page.evaluate(() => innerWidth));
     await page.screenshot({ path: testInfo.outputPath(`desk-order-${locale}.png`), fullPage: true });

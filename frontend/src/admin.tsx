@@ -1,6 +1,7 @@
 import { Support } from "./support";
 import { StaffAudit } from "./staff-audit";
 import { StaffDeletions } from "./staff-deletions";
+import { StaffRefunds } from "./staff-refunds";
 import { AdminJournalEditor } from "./admin-journal-editor";
 import { AdminJournalList } from "./admin-journal-list";
 import { AdminJournalPreview } from "./admin-journal-preview";
@@ -20,7 +21,7 @@ import { AdminRewards } from "./admin-rewards";
 import { useChat } from "./chat";
 import { clearDraft } from "./checkout-draft";
 import { StaffOrder, StaffOrders } from "./staff-orders";
-import { ReviewDesk } from "./review-desk";
+import { AllReviews, ReviewDesk } from "./review-desk";
 import { StaffCategories, type Category } from "./staff-categories";
 import { StaffProductPhotos } from "./staff-product-photos";
 import { Button } from "./components/ui/button";
@@ -28,7 +29,7 @@ import { Input } from "./components/ui/input";
 import { Toaster } from "./components/ui/toast";
 import { NativeSelect } from "./components/ui/native-select";
 import { StaffPickupQueue } from "./staff-pickup-queue";
-import { StaffCalendar, StaffRevenue, StaffStock, StaffUsers } from "./staff-operations";
+import { StaffCalendar, StaffStock, StaffUsers } from "./staff-operations";
 import { AdminDiscounts } from "./admin-discounts";
 import { AdminServices } from "./admin-services";
 import { request, RequestError, useAdminData } from "./staff-request";
@@ -36,6 +37,8 @@ import { AssessmentDesk } from "./workshop";
 import { TradeInDesk } from "./trade-in";
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "./components/ui/table";
 import { Loading, NavCount, Nothing, Rows, WaitButton } from "./states";
+import { kinds } from "./staff-desk-controls";
+import { StaffRevenue } from "./staff-revenue";
 import "./staff-desk.css";
 
 type Profile = { email: string; role: string };
@@ -47,13 +50,6 @@ type Product = Omit<Card, "name"> & {
   provenance: { id?: string; price?: { vnd: number; source: { accessed_on: string } } | null; official_logo?: object | null };
   translations: Partial<Record<Locale, Translation>>;
   stock: { sku: string; store: string; available: number }[];
-};
-
-const kinds = {
-  bike: ["Xe đạp", "Bikes"], accessory: ["Phụ kiện", "Accessories"],
-  helmet: ["Mũ bảo hiểm", "Helmets"], part: ["Phụ tùng", "Parts"],
-  tool: ["Dụng cụ", "Tools"], wear: ["Trang phục", "Clothing"],
-  electronics: ["Thiết bị điện tử", "Electronics"],
 };
 
 function ProductList({ locale }: { locale: Locale }) {
@@ -346,6 +342,8 @@ export function Admin({ locale, dark, setDark }: { locale: Locale; dark: boolean
           <Route path="/admin/workshop-calendar" element={<StaffCalendar key="workshop" locale={locale} role={profile.role} mode="workshop" />} />
           <Route path="/admin/users" element={profile.role === "admin" ? <StaffUsers locale={locale} email={profile.email} /> : <h1>{vi ? "Bạn không có quyền truy cập" : "Access denied"}</h1>} />
           <Route path="/admin/account-deletions" element={profile.role === "admin" ? <StaffDeletions locale={locale} /> : <h1>{vi ? "Bạn không có quyền truy cập" : "Access denied"}</h1>} />
+          <Route path="/admin/refunds" element={profile.role === "admin" ? <StaffRefunds locale={locale} /> : <h1>{vi ? "Bạn không có quyền truy cập" : "Access denied"}</h1>} />
+          <Route path="/admin/reviews" element={profile.role === "admin" ? <AllReviews locale={locale} /> : <h1>{vi ? "Bạn không có quyền truy cập" : "Access denied"}</h1>} />
           <Route path="/admin/revenue" element={profile.role === "admin" ? <StaffRevenue locale={locale} /> : <h1>{vi ? "Bạn không có quyền truy cập" : "Access denied"}</h1>} />
           <Route path="/admin/assistant" element={profile.role === "admin" ? <AssistantSettings locale={locale} /> : <h1>{vi ? "Bạn không có quyền truy cập" : "Access denied"}</h1>} />
           <Route path="/admin/discounts" element={profile.role === "admin" ? <AdminDiscounts locale={locale} /> : <h1>{vi ? "Bạn không có quyền truy cập" : "Access denied"}</h1>} />
@@ -362,7 +360,7 @@ export function Admin({ locale, dark, setDark }: { locale: Locale; dark: boolean
           <Route path="/admin/rewards" element={profile.role === "admin" ? <AdminRewards locale={locale} /> : <h1>{vi ? "Bạn không có quyền truy cập" : "Access denied"}</h1>} />
           <Route path="/admin/csv" element={<AdminCsv locale={locale} canImport={profile.role === "admin"} />} />
           <Route path="/admin/workshop/assessments" element={<AssessmentDesk locale={locale} />} />
-          <Route path="/admin/trade-ins" element={<TradeInDesk locale={locale} />} />
+          <Route path="/admin/trade-ins" element={<TradeInDesk locale={locale} admin={profile.role === "admin"} />} />
           <Route path="/admin/support" element={<Support locale={locale} />} />
           <Route path="*" element={<Navigate to="/admin/products" replace />} />
         </Routes>}

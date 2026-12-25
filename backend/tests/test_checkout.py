@@ -890,7 +890,8 @@ def pay_request(
         "quote_id": str(response.json()["quote_id"]),
         "email": "buyer@example.test",
         "name": "Buyer",
-        "phone": "000123",
+        # Its own number: open cash orders are counted per phone.
+        "phone": f"+1000123{uuid4().int % 10**8:08d}",
     }
 
 
@@ -1991,6 +1992,22 @@ def test_transfer_invites_once_and_reserves_booking_only_after_arrival(
             == "collected"
         )
         assert steps(destination, stores[0]) == {}
+        [moved] = [unit["id"] for unit in detail["units"] if unit["transfer_id"]]
+        for desk, allowed in ((source, False), (destination, True)):
+            units = desk.get(f"/api/admin/orders/{order_id}").json()["units"]
+            shown = {unit["id"]: unit["can_hand_over"] for unit in units}
+            assert shown[moved] is allowed
+            saved = desk.post(
+                f"/api/admin/orders/{order_id}/handover",
+                headers=headers,
+                json={
+                    "bike_unit_id": moved,
+                    "unit_id": moved,
+                    "kind": "inspection",
+                    "previous": 0,
+                },
+            )
+            assert saved.status_code == (201 if allowed else 404), saved.text
     with Session(engine) as db:
         invites = db.scalars(
             select(OutboxJob.operation_key).where(
@@ -6852,7 +6869,7 @@ def test_verified_reviews(checkout_data: tuple[TestClient, str, list[int]]) -> N
     buyer = TestClient(app, base_url=origin, client=(sku, 5000))
     path = f"/api/products/{sku}/reviews"
     eligible = f"/api/me/products/{sku}/review-lines"
-    assert buyer.get(path).json() == []
+    assert buyer.get(path).json()["items"] == []
     email = f"{sku}@example.test"
     with Session(database_engine()) as db, db.begin():
         db.add(User(email=email, password_hash=passwords.hash("local-test")))
@@ -6953,7 +6970,11 @@ def test_verified_reviews(checkout_data: tuple[TestClient, str, list[int]]) -> N
     with ThreadPoolExecutor(max_workers=2) as pool:
         attempts = [pool.submit(submit) for _ in range(2)]
         assert sorted(f.result() for f in attempts) == [201, 409]
-    assert buyer.get(path).json() == [review]
+    shown = buyer.get(path).json()
+    assert [(row["rating"], row["body"]) for row in shown["items"]] == [
+        (4, data["body"])
+    ]
+    assert shown["real"] == {"count": 1, "average": 4.0}
     assert buyer.get(eligible).json() == []
     buyer.close()
 
@@ -7017,7 +7038,8 @@ def test_verified_reviews_claim_and_collection(
         for clerk in (staff, other):
             assert clerk.get(eligible).json() == []
             assert clerk.post(path, headers=headers, json=data).status_code == 401
-            assert clerk.get(path).json() == [{"rating": 5, "body": "Test"}]
+            [row] = clerk.get(path).json()["items"]
+            assert (row["rating"], row["body"]) == (5, "Test")
         desk = f"/api/admin/products/{sku}/reviews"
         with TestClient(app, base_url=origin, client=(uuid4().hex, 5000)) as admin:
             staff_login(admin, None)
@@ -7037,7 +7059,7 @@ def test_verified_reviews_claim_and_collection(
                 == 422
             )
             assert admin.patch(action, headers=headers, json=change).status_code == 204
-            assert guest.get(path).json() == []
+            assert guest.get(path).json()["items"] == []
             assert buyer.post(path, headers=headers, json=data).status_code == 409
             assert (
                 admin.patch(
@@ -7045,7 +7067,8 @@ def test_verified_reviews_claim_and_collection(
                 ).status_code
                 == 204
             )
-            assert guest.get(path).json() == [{"rating": 5, "body": "Test"}]
+            [shown] = guest.get(path).json()["items"]
+            assert (shown["rating"], shown["body"]) == (5, "Test")
             with Session(database_engine()) as db:
                 audit = db.scalars(
                     select(ReviewChange)
@@ -7185,6 +7208,8 @@ def test_handover_ownership_and_scope(
         assert staff.get(path).status_code == 401
     with TestClient(app, base_url=origin, client=(uuid4().hex, 50000)) as staff:
         staff_login(staff, stores[0])
+        units = staff.get(f"/api/admin/orders/{order_id}").json()["units"]
+        assert {row["can_hand_over"] for row in units} == {True}
         with ThreadPoolExecutor(2) as pool:
             assert sorted(
                 pool.map(

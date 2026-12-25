@@ -6,6 +6,8 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 from urllib.parse import parse_qs, urlsplit
 from uuid import UUID, uuid4
 
@@ -41,6 +43,7 @@ from tori.account_export import guest_visits, linked_orders
 from tori.account_mail import queue_proof
 from tori.auth import login_provider, passwords
 from tori.db import Base, database_engine
+from tori.held_refunds import refund_provider
 from tori.login_providers import VerifiedIdentity
 from tori.main import app
 from tori.models import (
@@ -49,10 +52,14 @@ from tori.models import (
     Assessment,
     Booking,
     CartLine,
+    DeliveryTrip,
+    DeskRoleChange,
     FitNotice,
     FrameSerial,
+    HandoverEvent,
     HardwareFitEvidence,
     Identity,
+    MailProof,
     Order,
     OrderClaim,
     OrderHistory,
@@ -73,8 +80,9 @@ from tori.models import (
     WarrantyRequest,
 )
 from tori.models import Session as LoginSession
-from tori.orders import close_without_capture
+from tori.orders import close_without_capture, decide_capture
 from tori.rates import database_time
+from tori.refunds import ChargeSnapshot
 
 pytestmark = test_checkout.pytestmark
 checkout_data = test_checkout.checkout_data
@@ -181,9 +189,10 @@ def test_confirmed_deletion_removes_the_person_and_keeps_the_accounts(
         # Points are part of the books: the database refuses to change them.
         kept = select(func.count()).where(RewardEntry.user_id == person.id)
         assert db.scalar(kept) == 1
-    # The review was public without a name, and stays so.
-    reviews = shop.admin.get(f"/api/products/{shop.sku}/reviews").json()
-    assert {"rating": 5, "body": person.review} in reviews
+    # What the review says stays public; the name its author chose does not.
+    reviews = shop.admin.get(f"/api/products/{shop.sku}/reviews").json()["items"]
+    [kept_review] = [row for row in reviews if row["body"] == person.review]
+    assert (kept_review["rating"], kept_review["display_name"]) == (5, None)
 
     assert person.client.get("/api/me").status_code == 401
     login = {"email": person.email, "password": "local-test"}
@@ -257,6 +266,122 @@ def test_warranty_words_go_and_the_claim_and_frame_stay(shop: Shop) -> None:
     assert warranty_rows(other) == theirs
 
 
+def staff_words(shop: Shop, person: Person) -> None:
+    """A substitute the customer agreed to, and a frame serial corrected later."""
+    with Session(database_engine()) as db, db.begin():
+        unit = db.scalars(
+            select(OrderUnit.id)
+            .join(OrderLine)
+            .where(OrderLine.order_id == person.order)
+        ).first()
+        assert unit is not None
+        desk = {"actor_id": shop.staff_id, "store_id": shop.stores[0]}
+        facts = {"sku": shop.sku, "revision": 1, "lot": "B2", "position": None}
+        consent = {"consent_reference": f"Agreed by phone, {person.mark}"}
+        serial = uuid4().hex[:12].upper()
+        for row in (
+            HandoverEvent(
+                bike_unit_id=unit,
+                unit_id=unit,
+                facts={**facts, "kind": "inspection"},
+                **desk,
+            ),
+            HandoverEvent(
+                bike_unit_id=unit,
+                unit_id=unit,
+                facts={**facts, "kind": "replacement", **consent},
+                **desk,
+            ),
+            FrameSerial(unit_id=unit, brand="Tori", serial=serial, holds=False, **desk),
+            FrameSerial(
+                unit_id=unit,
+                brand="Tori",
+                serial=f"{serial}-2",
+                reason=f"Misread, {person.mark} called",
+                **desk,
+            ),
+        ):
+            db.add(row)
+            db.flush()
+
+
+def desk_rows(person: Person) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    with Session(database_engine()) as db:
+        handovers, frames = (
+            [
+                dict(row)
+                for row in db.execute(
+                    select(*table.columns)
+                    .join(OrderUnit, OrderUnit.id == table.c.unit_id)
+                    .join(OrderLine)
+                    .where(OrderLine.order_id == person.order)
+                    .order_by(table.c.id)
+                ).mappings()
+            ]
+            for table in map(
+                Base.metadata.tables.__getitem__, ("handover_events", "frame_serials")
+            )
+        )
+        return handovers, frames
+
+
+@accessory
+def test_staff_words_on_a_handover_and_a_frame_go_and_the_steps_stay(
+    shop: Shop,
+) -> None:
+    other, person = customer_life(shop), customer_life(shop)
+    staff_words(shop, other)
+    staff_words(shop, person)
+    assert {"handover_events", "frame_serials"} <= traces(person.mark)
+    theirs = desk_rows(other)
+    (inspected, replaced), (misread, corrected) = desk_rows(person)
+
+    requested(person.client)
+    assert confirm(shop.admin, person) == (204, None)
+
+    assert traces(person.mark) == set()
+    # The key stays: it marks the substitute whose warranty terms count.
+    facts = {**replaced["facts"], "consent_reference": "[deleted]"}
+    assert desk_rows(person) == (
+        [inspected, {**replaced, "facts": facts}],
+        [misread, {**corrected, "reason": "[deleted]"}],
+    )
+    assert desk_rows(other) == theirs
+
+
+@accessory
+def test_handover_and_frame_history_still_refuse_any_other_change(shop: Shop) -> None:
+    person = customer_life(shop)
+    staff_words(shop, person)
+    before = desk_rows(person)
+    (inspected, replaced), (misread, corrected) = before
+    erased = """facts = facts || '{"consent_reference": "[deleted]"}'"""
+    other = """facts = facts || '{"consent_reference": "Someone else"}'"""
+    handover, frame_row = "UPDATE handover_events SET", "UPDATE frame_serials SET"
+    for change, row in (
+        (f"{handover} facts = facts - 'consent_reference'", replaced),
+        (f"{handover} {other}", replaced),
+        (f"""{handover} {erased} || '{{"lot": "C3"}}'""", replaced),
+        (f"{handover} {erased}, recorded_at = now()", replaced),
+        (f"{handover} {erased}", inspected),
+        ("DELETE FROM handover_events", replaced),
+        (f"{frame_row} reason = 'Someone else'", corrected),
+        (f"{frame_row} reason = NULL", corrected),
+        (f"{frame_row} reason = '[deleted]', serial = 'OTHER'", corrected),
+        (f"{frame_row} reason = '[deleted]'", misread),
+        (f"{frame_row} holds = true", misread),
+        ("DELETE FROM frame_serials", corrected),
+    ):
+        with (
+            pytest.raises(DBAPIError, match="append-only|immutable"),
+            Session(database_engine()) as db,
+            db.begin(),
+        ):
+            # text() would read a colon in the JSON as a parameter.
+            db.connection().exec_driver_sql(f"{change} WHERE id = %s", (row["id"],))
+    assert desk_rows(person) == before
+
+
 @accessory
 def test_staff_words_on_a_cash_order_go_and_the_amounts_stay(shop: Shop) -> None:
     other, person = customer_life(shop), customer_life(shop)
@@ -274,7 +399,7 @@ def test_staff_words_on_a_cash_order_go_and_the_amounts_stay(shop: Shop) -> None
                 "failed_attempts": 0,
                 "reason": f"Nobody home, call {buyer.mark}",
             },
-            {"action": "collect", "amount_minor": amount},
+            {"action": "collect", "amount_minor": amount, "reference": "SLIP-0042"},
         ):
             done = shop.staff.post(
                 f"{shipment}/cash", headers=cash_headers(uuid4().hex), json=step
@@ -360,9 +485,82 @@ def test_staff_words_on_a_cash_order_go_and_the_amounts_stay(shop: Shop) -> None
     ]
     assert [history(order, step) for order in theirs for step in steps] == their_steps
     assert amounts(mine) == owed
+    # The payment reference stays, so that the money can be traced.
     for order, amount in (kept, paid):
-        collected = {"store_id": shop.stores[0], "amount_minor": amount}
+        collected = {
+            "store_id": shop.stores[0],
+            "amount_minor": amount,
+            "reference": "SLIP-0042",
+        }
         assert history(order, "deliver:") == [(shop.staff_id, collected)]
+
+
+@accessory
+def test_reasons_of_refunds_paid_by_hand_go_and_never_come_back(
+    shop: Shop, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    person = customer_life(shop)
+
+    def refunded() -> tuple[UUID, UUID, int]:
+        order_id = test_account_data.place(person.client, shop, person.mark, None)
+        with Session(database_engine()) as db, db.begin():
+            order = db.get_one(Order, order_id)
+            total = order.total_minor
+            decide_capture(db, order_id, f"pi_{uuid4().hex}", total, order.currency)
+        detail = person.client.get(f"/api/orders/{order_id}").json()
+        cancelled = person.client.post(
+            f"/api/orders/{order_id}/cancel",
+            headers=cash_headers(uuid4().hex),
+            json={
+                "revision": detail["revision"],
+                "shipment_ids": [row["id"] for row in detail["shipments"]],
+            },
+        )
+        assert cancelled.status_code == 200, cancelled.text
+        with Session(database_engine()) as db, db.begin():
+            refund = db.scalars(select(Refund).where(Refund.order_id == order_id)).one()
+            assert refund.amount_minor == total
+            refund.status = "succeeded"
+            return order_id, refund.id, total
+
+    def close_by_hand(refund_id: UUID, total: int) -> None:
+        with Session(database_engine()) as db, db.begin():
+            refund = db.get_one(Refund, refund_id)
+            refund.status, refund.review_reason = "needs_review", "refund_bounced"
+        asked = SimpleNamespace(
+            check_charge=lambda intent: ChargeSnapshot(intent, "VND", total, False, ())
+        )
+        monkeypatch.setitem(app.dependency_overrides, refund_provider, lambda: asked)
+        closed = shop.admin.post(
+            f"/api/admin/refunds/{refund_id}/paid-by-hand",
+            headers=cash_headers(uuid4().hex),
+            json={"amount_minor": total, "reason": f"Transfer to {person.mark}"},
+        )
+        assert closed.status_code == 200, closed.text
+
+    def logged(refund_id: UUID) -> object:
+        page = shop.admin.get("/api/admin/audit?action=refund.paid_by_hand").json()
+        [entry] = [e for e in page["entries"] if e["subject_id"] == str(refund_id)]
+        return entry["refund"]["reason"]
+
+    before, before_refund, total = refunded()
+    after, after_refund, _ = refunded()
+    close_by_hand(before_refund, total)
+    assert logged(before_refund) == f"Transfer to {person.mark}"
+
+    requested(person.client)
+    assert confirm(shop.admin, person) == (204, None)
+    assert traces(person.mark) == set()
+    assert logged(before_refund) == "[deleted]"
+
+    # Stripe can take a refund back long after the account is gone.
+    close_by_hand(after_refund, total)
+    assert traces(person.mark) == set()
+    assert logged(after_refund) == "[deleted]"
+    for order_id in (before, after):
+        assert history(order_id, "cash:by_hand:") == [
+            (shop.admin_id, {"amount_minor": total, "reason": "[deleted]"})
+        ]
 
 
 @accessory
@@ -424,6 +622,79 @@ def test_staff_words_on_a_workshop_visit_go_and_the_rest_stays(shop: Shop) -> No
         assert notice.staff_attestation == {**attested, "reason": ""}
         assert notice.resolution == {**resolved, "reason": ""}
         assert notice.reason == "Measured again"
+
+
+@accessory
+def test_a_simulated_delivery_is_exported_and_then_loses_its_words(
+    shop: Shop,
+) -> None:
+    person = customer_life(shop)
+    order = test_account_data.place(person.client, shop, person.mark, "cash_delivery")
+    detail = person.client.get(f"/api/orders/{order}").json()
+    shipment_id = detail["shipments"][0]["id"]
+    shipment = f"/api/admin/orders/{order}/shipments/{shipment_id}"
+    ride = {"action": "start", "pace": "demo"}
+    started = shop.staff.post(f"{shipment}/trip", json=ride)
+    assert started.status_code == 200, started.text
+    steered = shop.staff.post(
+        f"{shipment}/trip",
+        json={
+            "action": "fail",
+            "trip_id": started.json()["trip"]["id"],
+            "revision": 1,
+            "reason": f"Nobody home, call {person.mark}",
+        },
+    )
+    assert steered.status_code == 200, steered.text
+    again = shop.staff.post(f"{shipment}/trip", json=ride)
+    assert again.json()["trip"]["attempt"] == 2, again.text
+    paid = shop.staff.post(
+        f"{shipment}/cash",
+        headers=cash_headers("collect"),
+        json={"action": "collect", "amount_minor": detail["total_minor"]},
+    )
+    assert paid.status_code == 200, paid.text
+    with Session(database_engine()) as db, db.begin():
+        # The ward stands for the address; this test's address has no road on file.
+        db.execute(
+            update(DeliveryTrip)
+            .where(DeliveryTrip.shipment_id == shipment_id)
+            .values(place="Phường Cầu Giấy")
+        )
+
+    exported = person.client.post("/api/me/export").json()
+    [row] = [row for row in exported["orders"] if row["id"] == str(order)]
+    [sent] = row["shipments"]
+    assert [trip["attempt"] for trip in sent["simulated_trips"]] == [1, 2]
+    missed, delivered = sent["simulated_trips"]
+    assert missed["state"] == "failed" and missed["failed_at"] is not None
+    assert missed["failed_reason"] == f"Nobody home, call {person.mark}"
+    assert [step["step"] for step in missed["steps"]] == [
+        "left",
+        "on_way",
+        "near",
+        "arrived",
+    ]
+    assert delivered["state"] == "delivered" and delivered["failed_reason"] is None
+    assert {"delivery_trips", "order_history"} <= traces(person.mark)
+
+    requested(person.client)
+    assert confirm(shop.admin, person) == (204, None)
+    assert traces(person.mark) == set()
+    with Session(database_engine()) as db:
+        trips = db.execute(
+            select(DeliveryTrip.place, DeliveryTrip.failed_reason)
+            .where(DeliveryTrip.shipment_id == shipment_id)
+            .order_by(DeliveryTrip.attempt)
+        ).all()
+        assert [tuple(trip) for trip in trips] == [(None, "[deleted]"), (None, None)]
+        [miss] = db.scalars(
+            select(OrderHistory.details).where(
+                OrderHistory.order_id == order,
+                OrderHistory.operation.startswith("cash:absent:"),
+            )
+        )
+        assert miss == {"store_id": shop.stores[0], "reason": "[deleted]"}
 
 
 @accessory
@@ -1060,6 +1331,113 @@ def test_confirming_needs_a_recent_sign_in(shop: Shop) -> None:
     assert shop.admin.post(path).status_code == 204
 
 
+def test_an_admin_with_only_a_provider_sign_in_sets_a_password_and_confirms(
+    shop: Shop,
+) -> None:
+    """The way out that the desk names in its refusal."""
+    client = visitor(uuid4().hex)
+    email = sign_in(client)
+    requested(client)
+    [row] = [row for row in desk_pages(shop.admin) if row["email"] == email]
+    path = f"{desk_url}/{row['id']}/confirm"
+    with Session(database_engine()) as db, db.begin():
+        admin = db.get_one(User, shop.admin_id)
+        admin_email, admin.password_hash = admin.email, None
+        db.execute(
+            update(LoginSession)
+            .where(LoginSession.user_id == admin.id)
+            .values(proved_at=None)
+        )
+    assert shop.admin.post(path).status_code == 401
+    assert shop.admin.post("/api/me/password/link").status_code == 204
+    [message] = mails(admin_email)
+    token = message.link.partition("#token=")[2]
+    login = {"email": admin_email, "password": "a new password"}
+    saved = shop.admin.post(
+        "/api/auth/email/reset", json={"token": token, "password": login["password"]}
+    )
+    assert saved.status_code == 204, saved.text
+    assert shop.admin.post("/api/auth/login", json=login).status_code == 200
+    assert shop.admin.post(path).status_code == 204
+
+
+def test_granting_a_desk_role_needs_a_recent_sign_in(shop: Shop) -> None:
+    client = visitor(uuid4().hex)
+    email = sign_in(client)
+    admin_email = shop.admin.get("/api/me").json()["email"]
+    with Session(database_engine()) as db:
+        user_id = db.scalars(select(User.id).where(User.email == email)).one()
+    path = f"/api/admin/users/{user_id}/role"
+    staff = {"role": "staff", "store_id": shop.stores[0]}
+    before = {"previous_role": "customer", "previous_store_id": None}
+
+    def set_admin_password(password_hash: str | None) -> None:
+        with Session(database_engine()) as db, db.begin():
+            db.get_one(User, shop.admin_id).password_hash = password_hash
+
+    def refused(status: int, code: str) -> None:
+        for grant in (staff, {"role": "admin", "store_id": None}):
+            late = shop.admin.put(path, json={**grant, **before, "reason": "New hire"})
+            assert late.status_code == status
+            assert late.json()["detail"] == {"code": code}
+        with Session(database_engine()) as db:
+            assert db.get_one(User, user_id).role == "customer"
+            assert db.scalars(changes).all() == []
+        # A refused grant leaves the person signed in and the admin's list open.
+        assert client.get("/api/me").status_code == 200
+        assert shop.admin.get("/api/admin/users").status_code == 200
+
+    def take_away() -> None:
+        taken = shop.admin.put(
+            path,
+            json={
+                "role": "customer",
+                "store_id": None,
+                "previous_role": "staff",
+                "previous_store_id": shop.stores[0],
+                "reason": "Left the shop",
+            },
+        )
+        assert taken.status_code == 200, taken.text
+        assert taken.json()["role"] == "customer"
+
+    changes = select(DeskRoleChange.id).where(DeskRoleChange.user_id == user_id)
+    signed_in_ago(admin_email, 16)
+    refused(401, "recent_sign_in_required")
+    with Session(database_engine()) as db:
+        password_hash = db.get_one(User, shop.admin_id).password_hash
+    # Signing in again cannot help an admin who has only Google or Facebook.
+    set_admin_password(None)
+    refused(409, "password_not_set")
+    set_admin_password(password_hash)
+    login = {"email": admin_email, "password": "local-test"}
+    assert shop.admin.post("/api/auth/login", json=login).status_code == 200
+    signed_in_ago(admin_email, 14)
+    granted = shop.admin.put(path, json={**staff, **before, "reason": "New hire"})
+    assert granted.status_code == 200, granted.text
+    assert granted.json()["role"] == "staff"
+    # So does moving someone who already works here, or making them an admin.
+    signed_in_ago(admin_email, 16)
+    store = {"previous_role": "staff", "previous_store_id": shop.stores[0]}
+    for grant in (
+        {"role": "staff", "store_id": shop.stores[1]},
+        {"role": "admin", "store_id": None},
+    ):
+        late = shop.admin.put(path, json={**grant, **store, "reason": "New post"})
+        assert late.status_code == 401
+        assert late.json()["detail"] == {"code": "recent_sign_in_required"}
+        with Session(database_engine()) as db:
+            kept = db.get_one(User, user_id)
+            assert (kept.role, kept.store_id) == ("staff", shop.stores[0])
+            assert len(db.scalars(changes).all()) == 1
+    # Taking the role away does not wait for a password, not even a first one.
+    set_admin_password(None)
+    take_away()
+    with Session(database_engine()) as db:
+        assert db.get_one(User, user_id).role == "customer"
+        assert len(db.scalars(changes).all()) == 2
+
+
 def test_a_reset_mail_cannot_bring_the_address_back(shop: Shop) -> None:
     client = visitor(uuid4().hex)
     email = sign_in(client)
@@ -1286,3 +1664,69 @@ def test_an_ideographic_stop_in_a_guest_contact_is_a_dot(shop: Shop) -> None:
     with Session(database_engine()) as db:
         user = db.scalars(select(User).where(User.email == owner)).one()
         assert UUID(booked.json()["id"]) in db.scalars(guest_visits(user)).all()
+
+
+@accessory
+def test_a_proof_in_the_older_spelling_opens_its_order_and_goes_with_the_account(
+    shop: Shop,
+) -> None:
+    mark = f"pii-{uuid4().hex[:24]}"
+    client, guest = visitor(uuid4().hex), visitor(uuid4().hex)
+    email = sign_in(client, email=f"{mark}@example.test")
+    old = f"{mark}@example\u3002test"
+    order_id = test_account_data.place(guest, shop, mark, None)
+
+    def queue_old(purpose: str, order_id: UUID | None = None) -> None:
+        with Session(database_engine()) as db, db.begin():
+            proof_id = queue_proof(db, purpose, email, order_id=order_id)
+            db.flush()
+            db.get_one(MailProof, proof_id).email = old
+
+    queue_old("access", order_id)
+    [link] = [message.link for message in mails(old)]
+    token = link.partition("#token=")[2]
+    opened = guest.post("/api/order-access/redeem", json={"token": token})
+    assert opened.status_code == 200, opened.text
+    with Session(database_engine()) as db, db.begin():
+        close_without_capture(db, order_id)
+
+    queue_old("verify")
+    requested(client)
+    [row] = [row for row in desk_pages(shop.admin) if row["email"] == email]
+    done = shop.admin.post(f"{desk_url}/{row['id']}/confirm")
+    assert done.status_code == 204, done.text
+    assert traces(mark) == set()
+
+
+@pytest.mark.parametrize("stored", ["now", "before the dots"])
+@pytest.mark.parametrize("stops", [(".", "\u3002"), ("\u3002", ".")])
+def test_deletion_leaves_the_proofs_of_an_account_in_another_spelling(
+    shop: Shop, stops: tuple[str, str], stored: str
+) -> None:
+    """The dots migration keeps both accounts when two spellings were taken."""
+    mark = f"pii-{uuid4().hex[:24]}"
+    leaving, staying = (f"{mark}@example{stop}test" for stop in stops)
+    with Session(database_engine()) as db:
+        users = [User(email=email) for email in (leaving, staying)]
+        db.add_all(users)
+        db.flush()
+        kept = users[1].id
+        for user in users:
+            # A sign-in with a provider asks for the address and names no account.
+            for purpose, owner in (("reset", user.id), ("social_existing", None)):
+                proof_id = queue_proof(db, purpose, user.email, user_id=owner)
+                db.flush()
+                if stored == "before the dots":
+                    db.get_one(MailProof, proof_id).email = user.email
+        erase(db, users[0], *lock_history(db, users[0]))
+        db.flush()
+        left = select(MailProof.user_id, MailProof.email).where(
+            MailProof.email.contains(mark)
+        )
+        dots = f"{mark}@example.test"
+        # Without an account a proof goes with the spelling it is stored in.
+        assert {tuple(row) for row in db.execute(left)} == (
+            {(kept, staying), (None, staying)}
+            if stored == "before the dots" or staying == dots
+            else {(kept, dots)}
+        )

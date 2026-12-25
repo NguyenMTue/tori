@@ -47,7 +47,8 @@ function post<T>(path: string, data: object, key?: string): Promise<T> {
 const language = (locale: Locale): Text => (english, vietnamese) => locale === "en" ? english : vietnamese;
 const money = (locale: Locale, amount: number) => formatPrice(amount, locale, "VND");
 const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Ho_Chi_Minh", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
-const when = (locale: Locale, date: string, dateStyle?: "medium") => new Intl.DateTimeFormat(locale === "vi" ? "vi-VN" : "en-GB", { timeZone: "Asia/Ho_Chi_Minh", dateStyle, timeStyle: "short" }).format(new Date(date));
+const clock = (locale: Locale, dateStyle?: "medium") => new Intl.DateTimeFormat(locale === "vi" ? "vi-VN" : "en-US", { timeZone: "Asia/Ho_Chi_Minh", dateStyle, timeStyle: "short" });
+const when = (locale: Locale, date: string, dateStyle?: "medium") => clock(locale, dateStyle).format(new Date(date));
 
 const switchedOff = (text: Text) => text("The workshop is not taking bookings for this service right now.", "Xưởng hiện tạm ngừng nhận lịch cho dịch vụ này.");
 
@@ -159,7 +160,7 @@ export function Workshop({ locale }: { locale: Locale }) {
   </section>;
 }
 
-const bookingStates: Record<string, [string, string]> = {
+export const bookingStates: Record<string, [string, string]> = {
   booked: ["Booked", "Đã đặt"], checked_in: ["Checked in", "Đã tiếp nhận"], completed: ["Completed", "Đã hoàn tất"],
   cancelled_by_customer: ["Cancelled", "Đã hủy"], cancelled_by_shop: ["Cancelled by shop", "Xưởng đã hủy"],
   no_show: ["Missed", "Vắng mặt"], corrected: ["Corrected", "Đã điều chỉnh"], released: ["Released", "Đã giải phóng"],
@@ -225,7 +226,8 @@ export function WorkshopBooking({ locale }: { locale: Locale }) {
   return <section className="workshop-page">
     <Link to="/workshop">{text("Back to workshop", "Quay lại xưởng")}</Link>
     <h1>{text("Workshop booking", "Lịch hẹn xưởng")}</h1>
-    {error != null && <p role="alert">{errorCopy(error, text)}</p>}
+    {error instanceof ApiError && error.code === "order_owner_sign_in_required" ? <NeedsAccount text={text} />
+      : error != null && <p role="alert">{errorCopy(error, text)}</p>}
     {!booking && error == null && <Loading locale={locale} />}
     {booking && <article className="workshop-panel">
       <h2>{booking[`name_${locale}`] || booking.name}</h2>
@@ -233,7 +235,7 @@ export function WorkshopBooking({ locale }: { locale: Locale }) {
       {booking.service_code === "test-ride" && <p>{text("Free.", "Miễn phí.")}</p>}
       {booking.service_code === "first-year-service" && <p>{text("Free first-year service. A missed visit uses it unless the store corrects it.", "Bảo dưỡng năm đầu miễn phí. Nếu vắng mặt, lượt này được tính là đã dùng trừ khi cửa hàng điều chỉnh.")}</p>}
       <p>{booking[`store_name_${locale}`]}</p>
-      <p>{when(locale, booking.starts_at, "medium")}–{when(locale, booking.ends_at)} · {text("Vietnam time", "Giờ Việt Nam")}</p>
+      <p>{clock(locale, "medium").formatRange(new Date(booking.starts_at), new Date(booking.ends_at))} · {text("Vietnam time", "Giờ Việt Nam")}</p>
       <p role="status">{bookingStates[booking.state] ? text(...bookingStates[booking.state]) : text("Pending", "Đang chờ")}</p>
       {booking.state === "booked" && <div className="workshop-actions">
         <Button variant="outline" type="button" disabled={busy} onClick={() => setMove(!move)}>{text("Reschedule", "Đổi lịch")}</Button>
@@ -445,7 +447,12 @@ export function TestRide({ locale }: { locale: Locale }) {
   </section>;
 }
 
-type FirstVisit = { unit_id: string; name: string; size: string | null; received_at: string | null; until: string | null; booking_id: string | null; booking_state: string | null; can_book: boolean; paused: boolean };
+/** The free first-year visit is for the account that owns the order. */
+function NeedsAccount({ text }: { text: Text }) {
+  return <p>{text("To book, open or cancel this visit, sign in and claim this order for your account.", "Để đặt, mở hoặc hủy lịch này, hãy đăng nhập và thêm đơn hàng này vào tài khoản của bạn.")} <Link to="/account/login">{text("Sign in", "Đăng nhập")}</Link> · <Link to="/account/claim">{text("Claim a guest order", "Thêm đơn hàng vào tài khoản")}</Link></p>;
+}
+
+type FirstVisit = { unit_id: string; name: string; size: string | null; received_at: string | null; until: string | null; booking_id: string | null; booking_state: string | null; needs_account?: boolean; can_book: boolean; paused?: boolean };
 
 /** The free first-year service of each bike on an order. */
 export function FirstService({ locale, path }: { locale: Locale; path: string }) {
@@ -462,8 +469,10 @@ export function FirstService({ locale, path }: { locale: Locale; path: string })
     <h2 id="first-service">{text("Free first-year service", "Bảo dưỡng năm đầu miễn phí")}</h2>
     <p>{text("One free workshop service per bike in the first year after you receive it.", "Mỗi xe được một lần bảo dưỡng miễn phí tại xưởng trong năm đầu kể từ ngày nhận xe.")}</p>
     <ul>{units.map((unit) => <li key={unit.unit_id}>
-      {[unit.name, options(unit, locale)].filter(Boolean).join(" · ")} · {unit.until ? `${text("Free until", "Miễn phí đến")} ${new Intl.DateTimeFormat(locale === "vi" ? "vi-VN" : "en-GB", { timeZone: "Asia/Ho_Chi_Minh", dateStyle: "medium" }).format(new Date(unit.until))}` : text("Starts when you receive the bike", "Bắt đầu khi bạn nhận xe")}
-      {unit.booking_id && <> · {bookingStates[unit.booking_state ?? ""] ? text(...bookingStates[unit.booking_state ?? ""]) : ""} · <Link to={`/workshop/bookings/${unit.booking_id}`}>{text("View visit", "Xem lịch hẹn")}</Link></>}
+      {[unit.name, options(unit, locale)].filter(Boolean).join(" · ")} · {unit.until ? `${text("Free until", "Miễn phí đến")} ${new Intl.DateTimeFormat(locale === "vi" ? "vi-VN" : "en-US", { timeZone: "Asia/Ho_Chi_Minh", dateStyle: "medium" }).format(new Date(unit.until))}` : text("Starts when you receive the bike", "Bắt đầu khi bạn nhận xe")}
+      {unit.booking_id && <> · {bookingStates[unit.booking_state ?? ""] ? text(...bookingStates[unit.booking_state ?? ""]) : ""}</>}
+      {unit.needs_account && <NeedsAccount text={text} />}
+      {unit.booking_id && !unit.needs_account && <> · <Link to={`/workshop/bookings/${unit.booking_id}`}>{text("View visit", "Xem lịch hẹn")}</Link></>}
       {unit.can_book && <> · <Button variant="outline" aria-expanded={open === unit.unit_id} onClick={() => setOpen(open === unit.unit_id ? "" : unit.unit_id)}>{text("Book free service", "Đặt lịch bảo dưỡng")}</Button></>}
       {unit.paused && <> · {switchedOff(text)}</>}
       {open === unit.unit_id && stores && <SlotPicker locale={locale} service="first-year-service" stores={stores} busy={busy} onPick={async (store_id, starts_at, service_revision) => {

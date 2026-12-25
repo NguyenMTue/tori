@@ -1,9 +1,11 @@
-from datetime import timedelta
+from datetime import date, timedelta
+from uuid import UUID
 
 import demo_helpers
 import pytest
-from demo_helpers import run
-from sqlalchemy import select
+from demo_helpers import activity_counts, run
+from fastapi.testclient import TestClient
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from tori.account_mail import is_demo_activity
@@ -11,16 +13,16 @@ from tori.db import database_engine
 from tori.demo_activity import (
     Activity,
     backdated,
-    open_outcomes,
-    plan_orders,
     reached,
     seed_activity,
 )
+from tori.demo_history import Plan, open_outcomes, plan_history
 from tori.main import app
 from tori.models import (
     DeskStockMovement,
     Order,
     OrderAction,
+    Variant,
 )
 from tori.rates import database_time
 
@@ -37,8 +39,9 @@ def test_demo_activity_leaves_a_real_order_under_a_demo_key_alone(
     status, output = run("tori.demo")
     assert status == 0, output
     engine = database_engine()
-    activity = Activity(engine, app)
-    plans, _ = plan_orders(engine, activity.stores)
+    history = plan_history(engine, date.today(), orders=60)
+    activity = Activity(engine, app, history)
+    plans = history.orders
     index, plan = 36, plans[36]
     assert plan.key == "demo-activity-order-037"
     assert plan.outcome not in open_outcomes
@@ -51,7 +54,7 @@ def test_demo_activity_leaves_a_real_order_under_a_demo_key_alone(
         before = db.get_one(Order, real_id)
         snapshot, deadline = before.snapshot, before.deadline
 
-    status, output = run("tori.demo", "--activity")
+    status, output = run("tori.demo", "--activity", "--allow-orders", "--orders", "60")
     assert status == 1, output
     assert "so they were skipped: demo-activity-order-037" in output
     with Session(engine) as db:
@@ -78,22 +81,75 @@ def test_demo_activity_rerun_moves_a_receipt_a_crash_left_at_seed_time(
     assert status == 0, output
     add_receipt = Activity.add_receipt
 
-    def crash(self: Activity, store: str, sku: str, reason: str) -> None:
-        add_receipt(self, store, sku, reason)
+    def crash(self: Activity, store: str, sku: str, units: int, reason: str) -> None:
+        add_receipt(self, store, sku, units, reason)
         raise RuntimeError("stopped before the receipt was moved back")
 
     engine = database_engine()
     monkeypatch.setattr(Activity, "add_receipt", crash)
     with pytest.raises(RuntimeError):
-        seed_activity(engine)
+        seed_activity(engine, orders=60)
     monkeypatch.setattr(Activity, "add_receipt", add_receipt)
 
-    status, output = run("tori.demo", "--activity")
+    status, output = run("tori.demo", "--activity", "--orders", "60")
     assert status == 0, output
     with Session(engine) as db:
         now = database_time(db)
         received = list(db.scalars(select(DeskStockMovement.recorded_at)))
-        assert len(received) == 40
-        assert all(
-            now - timedelta(days=60) < at < now - timedelta(days=58) for at in received
+        assert len(received) == len(
+            plan_history(engine, date.today(), orders=60).receipts
         )
+        assert all(at < now - timedelta(days=90) for at in received)
+
+
+def test_demo_activity_refuses_a_rerun_with_another_plan(
+    empty_database: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TORI_CASH_ENABLED", "0")
+    status, output = run("alembic", "upgrade", "head")
+    assert status == 0, output
+    status, output = run("tori.demo")
+    assert status == 0, output
+    engine = database_engine()
+    plans = plan_history(engine, date.today(), orders=20).orders
+    place = Activity.place
+
+    def crash(self: Activity, plan: Plan, index: int) -> tuple[TestClient, UUID, int]:
+        if index == 5:
+            raise RuntimeError("stopped before the sixth order")
+        return place(self, plan, index)
+
+    monkeypatch.setattr(Activity, "place", crash)
+    with pytest.raises(RuntimeError):
+        seed_activity(engine, orders=20)
+    monkeypatch.setattr(Activity, "place", place)
+
+    def archive(archived: bool) -> None:
+        with Session(engine) as db, db.begin():
+            db.execute(
+                update(Variant)
+                .where(Variant.sku == next(iter(plans[0].basket)))
+                .values(archived=archived)
+            )
+
+    def refuses_other_plans() -> None:
+        before = activity_counts()
+        refused = "does not match.*nothing was changed"
+        with pytest.raises(SystemExit, match=refused):
+            seed_activity(engine, orders=100)
+        with pytest.raises(SystemExit, match=refused):
+            seed_activity(engine, seed=7, orders=20)
+        archive(True)
+        with pytest.raises(SystemExit, match=refused):
+            seed_activity(engine, orders=20)
+        archive(False)
+        assert activity_counts() == before
+
+    refuses_other_plans()
+    # The same arguments and catalogue finish the interrupted run.
+    added, stuck, taken, _ = seed_activity(engine, orders=20)
+    assert added["orders"] == len(plans) - 5
+    assert added["stock_moves"] == 0 and stuck == [] and taken == []
+    refuses_other_plans()
+    added, _, _, _ = seed_activity(engine, orders=20)
+    assert not any(added.values())
