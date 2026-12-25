@@ -508,7 +508,7 @@ def share_tags(section: Literal["bikes", "gear"], slug: str, db: Database) -> Re
         f"<title>{name} | Tori</title>",
         f'<meta property="og:title" content="{name}" />',
         f'<meta property="og:description" content="{escape(about)}" />',
-        f'<meta property="og:url" content="{origin}/{address}/{product.slug}" />',
+        f'<meta property="og:url" content="{origin}/{address}/{escape(product.slug)}" />',
     ]
     # The shop's own picture comes last, for a reader that cannot open the first.
     for image in filter(None, (poster, "/og.png")):
