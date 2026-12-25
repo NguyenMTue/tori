@@ -106,7 +106,7 @@ export function StaffAudit({ locale }: { locale: Locale }) {
     {error ? <p role="alert">{vi ? "Không thể tải nhật ký." : "Could not load the change log."}</p> : !data ? <Loading locale={locale} rows={8} /> :
       data.entries.length ? <ul className="my-4 grid list-none gap-2 p-0 wrap-anywhere">
         {data.entries.map((entry) => <li className="admin-panel" key={entry.id}>
-          <strong>{actions[entry.action][vi ? 0 : 1]}</strong>
+          <strong>{actions[entry.action]?.[vi ? 0 : 1] ?? entry.action}</strong>
           <p><time dateTime={entry.occurred_at}>{new Date(entry.occurred_at).toLocaleString(locale, { timeZone: "Asia/Ho_Chi_Minh", timeZoneName: "short" })}</time></p>
           <p>{vi ? "Người thực hiện" : "Actor"}: {entry.actor_email ?? entry.actor_id}</p>
           {entry.subject_id && <p>{vi ? "Mã đối tượng" : "Subject ID"}: {entry.subject_id}</p>}
