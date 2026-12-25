@@ -1361,6 +1361,28 @@ def test_a_credit_whose_old_bike_the_store_took_comes_back_usable(
     assert left == timedelta(days=30)
 
 
+def test_giving_a_credit_back_does_not_wait_for_the_customer(shop: Shop) -> None:
+    buyer, admin, sku, stores = shop
+    credit = quoted_credit(sku, stores[0], 2_000_000)
+    order_id = credit_purchase(buyer, sku, stores[0], credit)
+    capture(order_id)
+    collect_checked(admin, order_id)
+    claim = asked(buyer, order_id, None)
+    done(act(admin, order_id, claim, "approve"))
+    done(act(admin, order_id, claim, "receive", **passed))
+    # A customer's request holds the account and then waits for the order: if the desk,
+    # which holds the order, waited for the account, neither could go on.
+    with (
+        ThreadPoolExecutor(max_workers=1) as pool,
+        Session(database_engine()) as db,
+        db.begin(),
+    ):
+        db.get_one(User, buyer_id(sku), with_for_update=True)
+        settled = pool.submit(act, admin, order_id, claim, "settle")
+        done(settled.result(timeout=10))
+    assert credit_order(credit) is None
+
+
 def test_the_desk_order_shows_the_trade_in_it_was_paid_with(shop: Shop) -> None:
     buyer, admin, sku, stores = shop
     credit = quoted_credit(sku, stores[1], 9_000_000)

@@ -113,10 +113,12 @@ def sync_trade_in(db: Session, order: Order, *, unpaid: bool = False) -> None:
         )
         if db.scalar(select(kept.exists())):
             return
+    # Read before the changes: a query between them would split them into two updates,
+    # and the second one locks the customer, who may wait for this order.
+    pickup = db.get(Appointment, order.id)
     now = database_time(db)
     # A quote without a date counts from updated_at: the change must not extend it.
     row.expires_at = quote_ends(row)
-    pickup = db.get(Appointment, order.id)
     if pickup is not None and pickup.state == "collected":
         # The store took the old bike, so the customer cannot ask for a new quote.
         row.expires_at = now + quote_validity
