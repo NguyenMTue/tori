@@ -15,6 +15,7 @@ import { DeliveryFees } from "./delivery-fees";
 import type { Locale } from "./api";
 import { AdminMenu, AdminNav } from "./admin-nav";
 import { AdminCsv } from "./admin-csv";
+import { AdminLaunch } from "./admin-launch";
 import { AdminRewards } from "./admin-rewards";
 import { clearDraft } from "./checkout-draft";
 import { StaffOrder, StaffOrders } from "./staff-orders";
@@ -28,6 +29,7 @@ import { NativeSelect } from "./components/ui/native-select";
 import { StaffPickupQueue } from "./staff-pickup-queue";
 import { StaffCalendar, StaffRevenue, StaffStock, StaffUsers } from "./staff-operations";
 import { AdminDiscounts } from "./admin-discounts";
+import { AdminServices } from "./admin-services";
 import { request, RequestError, useAdminData } from "./staff-request";
 import { AssessmentDesk } from "./workshop";
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "./components/ui/table";
@@ -341,6 +343,7 @@ export function Admin({ locale, dark, setDark }: { locale: Locale; dark: boolean
           <Route path="/admin/revenue" element={profile.role === "admin" ? <StaffRevenue locale={locale} /> : <h1>{vi ? "Bạn không có quyền truy cập" : "Access denied"}</h1>} />
           <Route path="/admin/assistant" element={profile.role === "admin" ? <AssistantSettings locale={locale} /> : <h1>{vi ? "Bạn không có quyền truy cập" : "Access denied"}</h1>} />
           <Route path="/admin/discounts" element={profile.role === "admin" ? <AdminDiscounts locale={locale} /> : <h1>{vi ? "Bạn không có quyền truy cập" : "Access denied"}</h1>} />
+          <Route path="/admin/services" element={profile.role === "admin" ? <AdminServices locale={locale} /> : <h1>{vi ? "Bạn không có quyền truy cập" : "Access denied"}</h1>} />
           <Route path="/admin/audit" element={profile.role === "admin" ? <StaffAudit locale={locale} /> : <h1>{vi ? "Bạn không có quyền truy cập" : "Access denied"}</h1>} />
           <Route path="/admin/products" element={<ProductList locale={locale} />} />
           <Route path="/admin/products/:slug" element={<ProductEditor locale={locale} role={profile.role} />} />
@@ -349,6 +352,7 @@ export function Admin({ locale, dark, setDark }: { locale: Locale; dark: boolean
           {profile.role === "admin" && <Route path="/admin/journal" element={<AdminJournalList locale={locale} />} />}
           {profile.role === "admin" && <Route path="/admin/journal/edit/:slug?" element={<AdminJournalEditor locale={locale} />} />}
           {profile.role === "admin" && <Route path="/admin/journal/preview/:slug" element={<AdminJournalPreview locale={locale} />} />}
+          <Route path="/admin/launch" element={profile.role === "admin" ? <AdminLaunch locale={locale} /> : <h1>{vi ? "Bạn không có quyền truy cập" : "Access denied"}</h1>} />
           <Route path="/admin/rewards" element={profile.role === "admin" ? <AdminRewards locale={locale} /> : <h1>{vi ? "Bạn không có quyền truy cập" : "Access denied"}</h1>} />
           <Route path="/admin/csv" element={<AdminCsv locale={locale} canImport={profile.role === "admin"} />} />
           <Route path="/admin/workshop/assessments" element={<AssessmentDesk locale={locale} />} />

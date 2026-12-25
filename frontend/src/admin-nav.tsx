@@ -17,6 +17,7 @@ const groups: { vi: string; en: string; items: Item[] }[] = [
   { vi: "Xưởng", en: "Workshop", items: [
     ["workshop/assessments", "Lịch kiểm tra xe", "Repair assessments"],
     ["workshop-calendar", "Lịch xưởng", "Workshop calendar"],
+    ["services", "Dịch vụ sửa xe", "Repair services", true],
   ] },
   { vi: "Kho và giao hàng", en: "Stock and delivery", items: [
     ["stock", "Kho hàng", "Inventory"],
@@ -29,6 +30,7 @@ const groups: { vi: string; en: string; items: Item[] }[] = [
     ["discounts", "Mã giảm giá", "Discounts", true],
     ["rewards", "Điểm thưởng", "Rewards", true],
     ["journal", "Nhật ký", "Journal", true],
+    ["launch", "Bình chọn", "Voting", true],
   ] },
   { vi: "Quản lý", en: "Management", items: [
     ["revenue", "Doanh thu", "Revenue", true],

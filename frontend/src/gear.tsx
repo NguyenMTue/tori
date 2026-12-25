@@ -11,6 +11,7 @@ import { ProductQuestions } from "./assistant";
 import { ProductWarranty } from "./warranty";
 import { ProductReviews } from "./reviews";
 import { ProductShape } from "./states";
+import { usePageTitle } from "./page-title";
 
 const sections = {
   "riding-gear": ["accessory", "helmet", "wear", "electronics"],
@@ -65,6 +66,7 @@ export function GearPage({ locale, currency }: Display) {
   }, [key, slug, locale]);
 
   const product = result?.key === key ? result.product : undefined;
+  usePageTitle(typeof product === "object" ? product.name : product === "missing" ? text.missing : undefined);
   if (product === undefined) return <ProductShape locale={locale} />;
   if (product === "error") return <p role="alert">{text.error}</p>;
   if (product === "missing" || product.kind === "bike") return <h1>{text.missing}</h1>;
@@ -75,7 +77,7 @@ export function GearPage({ locale, currency }: Display) {
   const [path, name] = product.kind === "part" || product.kind === "tool" ? gearEntries[1] : gearEntries[0];
   return <>
     <article className="product">
-      <ProductStage product={product} variant={variant} choose={(sku) => setSelection({ slug, sku })} shown={shown} gear locale={locale} currency={currency}
+      <ProductStage product={product} variant={variant} choose={(sku) => setSelection({ slug, sku })} shown={shown} gear worn={product.kind === "wear"} locale={locale} currency={currency}
         back={<Link className="back-link" to={`/${path}?kind=${product.kind}`}>← {names[product.kind][locale]}<span className="sr-only">, {name[locale]}</span></Link>}
         photos={(stand) => <Viewer key={media?.id ?? media?.poster_path ?? slug} media={media} name={product.name} locale={locale} gear stand={stand} />} />
       <ProductFacts product={product} gear locale={locale} />

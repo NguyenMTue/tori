@@ -629,7 +629,11 @@ def parts(
             )
         services = [
             {"code": s.code, "en": s.name_en, "vi": s.name_vi}
-            for s in db.scalars(select(Service).where(Service.code.in_(point.services)))
+            for s in db.scalars(
+                select(Service).where(
+                    Service.code.in_(point.services), Service.active.is_(True)
+                )
+            )
         ]
         result.append(
             {
