@@ -6,6 +6,7 @@ import { changeCartLine, formatPrice, getCart, getProducts, priceText, removeCar
 import type { Cart, CartLine, Currency, Locale, ProductCard } from "./api";
 import { cutouts, finishCutout } from "./cutouts";
 import { ProductPhoto } from "./media";
+import { SignInToBuy } from "./sign-in-to-buy";
 import { Tick, useReflow } from "./reflow";
 import { optionText } from "./variant-choices";
 import { WheelTop } from "./wheel-top";
@@ -180,22 +181,23 @@ export function AddToCart({ sku, locale, loose = false, label }: { sku: string |
 
   return <div className="purchase">
     <WaitButton className="w-full" busy={busy} disabled={!skus.length} onClick={() => void add()}>{label ?? (loose ? text.addLoose : text.add)}</WaitButton>
-    {result === "added" && <p role="status" className="notice" data-tone="success">{text.added}</p>}
+    {result === "added" && <p role="status" className="notice" data-tone="success">{text.added} <Link to="/cart">{text.page}</Link></p>}
     {result === "failed" && notice && <p role="alert">{text[notice]}</p>}
     {typeof result === "number" && <p role="alert">{text.partial(result, skus.length)} {notice && text[notice]}</p>}
   </div>;
 }
 
 /** Photo path and price source of every product, for the lines of a cart; the cart itself does not carry them. */
-function useCards(locale: Locale) {
+function useCards(locale: Locale, wanted = true) {
   const [cards, setCards] = useState<Map<string, ProductCard>>();
   useEffect(() => {
+    if (!wanted) return;
     const controller = new AbortController();
     void getProducts(locale, controller.signal).then((products) => {
       if (!controller.signal.aborted) setCards(new Map(products.map((product) => [product.slug, product])));
     }, () => {});
     return () => controller.abort();
-  }, [locale]);
+  }, [locale, wanted]);
   return cards;
 }
 
@@ -276,8 +278,9 @@ function CartContents({ locale, currency, cards, onNavigate }: Display & { cards
 
 export function CartTray({ locale, currency }: Display) {
   const { cart, refresh } = useCart();
-  const cards = useCards(locale);
   const [open, setOpen] = useState(false);
+  // The whole catalogue, so only for a tray that is open or holds something: most pages never need it.
+  const cards = useCards(locale, open || !!cart?.lines.length);
   const text = messages[locale];
   const count = cart ? cart.lines.reduce((total, line) => total + line.quantity, cart.services.length) : undefined;
   // The bag hops when something is added, not when the basket is first read.
@@ -289,9 +292,10 @@ export function CartTray({ locale, currency }: Display) {
   }
   const label = `${text.title}${count === undefined ? "" : ` (${count})`}`;
   return <Sheet open={open} onOpenChange={(next) => { setOpen(next); if (next) void refresh(); }}>
-    <SheetTrigger render={<Button variant="outline" size="sm" className="cart-trigger" />} aria-label={label} data-added={added || undefined} onAnimationEnd={() => setAdded(false)}>
+    <SheetTrigger render={<Button variant="outline" size="sm" className="cart-trigger" />} data-added={added || undefined} onAnimationEnd={() => setAdded(false)}>
       <ShoppingBag aria-hidden="true" className="cart-trigger-icon" />
       <span className="cart-trigger-label">{label}</span>
+      {!!count && <span className="cart-trigger-count" aria-hidden="true">{count}</span>}
     </SheetTrigger>
     <SheetContent className="cart-tray">
       <SheetHeader>
@@ -343,10 +347,10 @@ export function CartPage({ locale, currency }: Display) {
         {above && !cart.services.length && <p><DepositRule locale={locale} limit={cart.card_limit_vnd} /> {vi ? "Tính theo tổng sau giảm giá và khoản thu cũ." : "This counts the total after discounts and trade-in credit."}</p>}
         {limit && cart.services.length > 0 && <p>{vi ? `Tổng sau giảm giá, tính cả dịch vụ, nếu trên ${limit} thì vượt quá mức tối đa của một lần thanh toán bằng thẻ.` : `If the total after discounts, with the services, is above ${limit}, it is more than one card payment allows.`}{above && ` ${depositInstead(locale)}`}</p>}
         {unpriced > 0 && known.length > 0 && <p>{vi ? `Chưa gồm ${unpriced} món chưa có giá.` : `${unpriced} unpriced ${unpriced === 1 ? "item is" : "items are"} not included.`}</p>}
-        {problems.length ? <p role="status" className="notice">{problems.join(" ")} {vi ? "Hãy giảm số lượng hoặc xóa món đó để thanh toán." : "Reduce the quantity or remove the item to check out."}</p> : <div className="cart-checkout">
+        {problems.length ? <p role="status" className="notice">{problems.join(" ")} {vi ? "Hãy giảm số lượng hoặc xóa món đó để thanh toán." : "Reduce the quantity or remove the item to check out."}</p> : <>{!cart.services.length && <SignInToBuy locale={locale} />}<div className="cart-checkout">
           {!!lines.length && <strong aria-hidden="true"><Tick>{subtotal}</Tick></strong>}
           <Link className="button inverse" to="/checkout">{vi ? "Tiếp tục thanh toán" : "Continue to checkout"}</Link>
-        </div>}
+        </div></>}
         <small>{vi ? "Tổng cuối cùng hiện ra trước khi bạn trả tiền." : "You see the final total before you pay."}</small>
       </section>}
     </div>

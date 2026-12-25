@@ -92,6 +92,7 @@ PaymentMethod = Literal["card", "no_charge", "cash_pickup", "cash_delivery"]
 
 
 class PaymentMethods(BaseModel):
+    card: bool
     cash_methods: list[CashMethod]
     cash_sign_in_required: bool
 
@@ -115,6 +116,7 @@ def payment_methods(
         except HTTPException:
             user = None
     return PaymentMethods(
+        card=bool(os.environ.get("STRIPE_SECRET_KEY")),
         cash_methods=["cash_pickup", "cash_delivery"] if cash_enabled() else [],
         cash_sign_in_required=user is None or user.role != "customer",
     )

@@ -701,6 +701,16 @@ def test_oauth_state_verified_email_and_linking(
         follow_redirects=False,
     )
     assert replay.headers["location"] == "/account/login?oauth_error=invalid_state"
+    # From the checkout, the visitor goes back to it.
+    client.get(f"{path}/start", params={"next": "checkout"}, follow_redirects=False)
+    back = client.get(
+        f"{path}/callback",
+        params={"state": adapter.state, "code": "new"},
+        follow_redirects=False,
+    )
+    assert back.headers["location"] == (
+        "/checkout" if provider == "google" else "/account/social-check"
+    )
 
 
 def test_inactive_account_cannot_login_or_use_oauth(
