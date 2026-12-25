@@ -255,7 +255,7 @@ for (const locale of ["vi", "en"] as const) test(`the desk records a card parcel
     sent.push({ body: route.request().postDataJSON(), key: route.request().headers()["idempotency-key"] });
     return code ? route.fulfill({ status: 409, json: { detail: { code } } }) : route.fulfill({ json: {} });
   });
-  const parcel = { id: "parcel", store_id: 1, status: "shipped", promised_on: "2027-01-12", tracking: "VN1", cash_delivery_attempts: 1 };
+  const parcel = { id: "parcel", store_id: 1, status: "shipped", promised_on: "2027-01-12", tracking: "VN1", cash_delivery_attempts: 0 };
   const reason = page.getByRole("textbox", { name: vi ? "Lý do không giao được" : "Reason it was not delivered" });
   const missed = page.getByRole("button", { name: vi ? "Không gặp khách" : "Customer missed" });
   const refused = page.getByRole("button", { name: vi ? "Khách từ chối" : "Customer refused" });
@@ -282,7 +282,7 @@ for (const locale of ["vi", "en"] as const) test(`the desk records a card parcel
   await refused.click();
   await question.getByRole("button", { name: vi ? "Khách từ chối" : "Customer refused" }).click();
   await expect.poll(() => sent.map(({ body }) => body)).toEqual([
-    { action: "absent", failed_attempts: 1, reason: "Đi vắng" }, { action: "absent", failed_attempts: 1, reason: "Đi vắng" }, { action: "refuse", reason: "Đi vắng" },
+    { action: "absent", failed_attempts: 0, reason: "Đi vắng" }, { action: "absent", failed_attempts: 0, reason: "Đi vắng" }, { action: "refuse", reason: "Đi vắng" },
   ]);
   // The repeated record keeps its key, another one gets its own.
   expect(sent[0].key).toBeTruthy();
@@ -309,6 +309,43 @@ for (const locale of ["vi", "en"] as const) test(`the desk records a card parcel
   await expect(page.getByRole("alert")).toHaveText(vi ? "Kiện hàng này không đang trên đường về cửa hàng. Có thể một đồng nghiệp đã nhận lại rồi." : "This parcel is not on its way back to the store. A colleague may have taken it back already.");
   expect(sent[3].body).toEqual({ action: "return", condition: "quarantine", reason: "Hộp móp" });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+for (const locale of ["vi", "en"] as const) test(`the second miss of a card parcel is asked for twice in ${locale}`, async ({ page }) => {
+  const vi = locale === "vi";
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.addInitScript((value) => localStorage.setItem("tori-locale", value), locale);
+  const sent: Record<string, unknown>[] = [];
+  await page.route(new RegExp(`/api/admin${path}/shipments/parcel/(attempt|trip)$`), (route) => {
+    sent.push(route.request().postDataJSON());
+    return route.fulfill({ json: {} });
+  });
+  const parcel = (tracking: string | null, attempts: number) => ({ shipments: [{ id: "parcel", store_id: 1, status: "shipped", promised_on: "2027-01-12", tracking, cash_delivery_attempts: attempts }] });
+  const question = page.getByRole("alertdialog");
+  // By a carrier, then on a simulated ride: each has its own form.
+  for (const [tracking, field, button] of [
+    ["VN1", vi ? "Lý do không giao được" : "Reason it was not delivered", vi ? "Không gặp khách" : "Customer missed"],
+    [null, vi ? "Lý do giao hụt" : "Reason for the failed attempt", vi ? "Ghi nhận giao hụt" : "Record failed attempt"],
+  ] as const) {
+    sent.length = 0;
+    for (const attempts of [0, 1]) {
+      await desk(page, parcel(tracking, attempts), tracking ? null : ride());
+      await page.getByRole("textbox", { name: field }).fill("Đi vắng");
+      await page.getByRole("button", { name: button }).click();
+      if (attempts) {
+        await expect(question).toContainText(vi ? "Ghi nhận lần giao hụt thứ hai?" : "Record the second missed visit?");
+        await expect(question).toContainText(vi ? "Kiện hàng sẽ không được giao lại và phải về cửa hàng." : "The parcel will not be sent again and must come back to the store.");
+        await question.getByRole("button", { name: vi ? "Hủy" : "Cancel" }).click();
+        await expect(question).toHaveCount(0);
+        expect(sent).toHaveLength(1);
+        await page.getByRole("button", { name: button }).click();
+        await question.getByRole("button", { name: button }).click();
+      }
+      await expect.poll(() => sent.length).toBe(attempts + 1);
+      await expect(question).toHaveCount(0);
+    }
+    expect(sent.map(({ action, reason }) => [action, reason])).toEqual(Array(2).fill([tracking ? "absent" : "fail", "Đi vắng"]));
+  }
 });
 
 test("a ride of a card parcel records its own miss, and only an uncounted one is left to the form", async ({ page }) => {

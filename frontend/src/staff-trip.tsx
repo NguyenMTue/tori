@@ -8,15 +8,40 @@ import { WaitButton } from "./states";
 
 const speeds = [1, 2, 5, 10, 30];
 
+type Question = { title: string; text: string; label: string; yes: () => void };
+
+/** Asks before a record that cannot be undone. The question stays while the dialog fades out. */
+function useQuestion(locale: Locale) {
+  const [question, setQuestion] = useState<Question>();
+  const [open, setOpen] = useState(false);
+  const dialog = <AlertDialog open={open} onOpenChange={setOpen}>
+    {question && <AlertDialogContent>
+      <AlertDialogHeader>
+        <AlertDialogTitle>{question.title}</AlertDialogTitle>
+        <AlertDialogDescription>{question.text}</AlertDialogDescription>
+      </AlertDialogHeader>
+      <AlertDialogFooter>
+        <AlertDialogCancel>{locale === "vi" ? "Hủy" : "Cancel"}</AlertDialogCancel>
+        <AlertDialogAction type="button" onClick={() => { setOpen(false); question.yes(); }}>{question.label}</AlertDialogAction>
+      </AlertDialogFooter>
+    </AlertDialogContent>}
+  </AlertDialog>;
+  return { dialog, ask: (next: Question) => { setQuestion(next); setOpen(true); } };
+}
+
+const noMoreVisits = (vi: boolean) => vi ? "Kiện hàng sẽ không được giao lại và phải về cửa hàng. Tiền hàng chỉ được hoàn khi hàng đã về. Không sửa lại được." : "The parcel will not be sent again and must come back to the store. Its items are refunded only once they are back. This cannot be undone.";
+const secondMiss = (vi: boolean) => ({ title: vi ? "Ghi nhận lần giao hụt thứ hai?" : "Record the second missed visit?", text: noMoreVisits(vi) });
+
 /** Runs the simulated delivery of one shipment. The parcel leaves by the rules of the ordinary dispatch, and only a person marks it delivered. With `cash` still to collect, the cash section of the page records how the visit ended. */
 export function TripDesk({ locale, path, shipment, seen, late, name, cash, busy, error, act }: {
-  locale: Locale; path: string; shipment: { id: string; status: string; tracking: string | null }; seen?: Seen; late: boolean; name?: string; cash?: string; busy: boolean; error: string; act: (action: string, body: object) => Promise<void>;
+  locale: Locale; path: string; shipment: { id: string; status: string; tracking: string | null; cash_delivery_attempts?: number }; seen?: Seen; late: boolean; name?: string; cash?: string; busy: boolean; error: string; act: (action: string, body: object) => Promise<void>;
 }) {
   const vi = locale === "vi";
   const latest = useRef(seen);
   latest.current = seen;
   // After a change the buttons wait for the new state: the old one names a trip and a revision that are gone.
   const [stale, setStale] = useState<Seen>();
+  const { dialog, ask } = useQuestion(locale);
   const row = seen?.deliveries.find((delivery) => delivery.shipment_id === shipment.id);
   const trip = row?.trip;
   const send = async (body: object) => { await act(`/shipments/${shipment.id}/trip`, body); setStale(latest.current); };
@@ -35,7 +60,11 @@ export function TripDesk({ locale, path, shipment, seen, late, name, cash, busy,
     </div>}
     {(riding || trip?.state === "arrived") && !cash && <form className="staff-actions" onSubmit={(event) => {
       event.preventDefault();
-      steer("fail", { reason: new FormData(event.currentTarget).get("reason") });
+      const reason = new FormData(event.currentTarget).get("reason");
+      const label = vi ? "Ghi nhận giao hụt" : "Record failed attempt";
+      // The second miss ends the delivery for good.
+      if (shipment.cash_delivery_attempts) ask({ ...secondMiss(vi), label, yes: () => steer("fail", { reason }) });
+      else steer("fail", { reason });
     }}>
       <div className="grid gap-1"><label>{vi ? "Lý do giao hụt" : "Reason for the failed attempt"}<Input name="reason" required maxLength={500} pattern=".*\S.*" aria-describedby={`trip-reason-${shipment.id}`} /></label>
       <small id={`trip-reason-${shipment.id}`}>{vi ? "Khách sẽ thấy lý do này." : "The customer sees this reason."}</small></div>
@@ -51,6 +80,7 @@ export function TripDesk({ locale, path, shipment, seen, late, name, cash, busy,
       </NativeSelect></label>
       <WaitButton type="submit" busy={busy} error={error} disabled={wait}>{trip ? (vi ? "Giao lại (mô phỏng)" : "Deliver again (simulated)") : (vi ? "Bắt đầu giao (mô phỏng)" : "Start simulated delivery")}</WaitButton>
     </form>}
+    {dialog}
   </>;
 }
 
@@ -61,8 +91,7 @@ export function ParcelBack({ locale, shipment, seen, busy, error, act }: {
   const vi = locale === "vi";
   // The same record keeps its key, so the server counts a repeated one once.
   const last = useRef({ record: "", key: "" });
-  const [question, setQuestion] = useState<{ body: object; label: string; title: string; text: string }>();
-  const [open, setOpen] = useState(false);
+  const { dialog, ask } = useQuestion(locale);
   const attempts = shipment.cash_delivery_attempts ?? 0;
   const trip = seen?.deliveries.find((delivery) => delivery.shipment_id === shipment.id)?.trip;
   const back = shipment.status === "returning";
@@ -79,18 +108,22 @@ export function ParcelBack({ locale, shipment, seen, busy, error, act }: {
     const submitter = event.nativeEvent.submitter as HTMLButtonElement | null;
     const action = submitter?.value;
     const reason = String(form.get("reason")).trim();
-    if (action === "absent") return send({ action, reason, failed_attempts: attempts });
-    const sale = form.get("condition") === "saleable";
-    setQuestion({ label: submitter?.textContent ?? "", ...(back ? {
-      body: { action, reason, condition: form.get("condition") },
+    const label = submitter?.textContent ?? "";
+    if (action === "absent") {
+      const miss = () => send({ action, reason, failed_attempts: attempts });
+      return attempts ? ask({ ...secondMiss(vi), label, yes: miss }) : miss();
+    }
+    const condition = form.get("condition");
+    const sale = condition === "saleable";
+    ask({ label, ...(back ? {
+      yes: () => send({ action, reason, condition }),
       title: vi ? "Kiện hàng đã về cửa hàng?" : "Is the parcel back at the store?",
       text: vi ? `${sale ? "Hàng được nhập lại kho để bán." : "Hàng được để riêng, không bán."} Tiền hàng được hoàn cho khách, không gồm phí giao hàng. Không sửa lại được.` : `${sale ? "The items go back into stock for sale." : "The items are set aside and not sold."} The customer is refunded for them, without the delivery fee. This cannot be undone.`,
     } : {
-      body: { action, reason },
+      yes: () => send({ action, reason }),
       title: vi ? "Ghi nhận khách từ chối?" : "Record that the customer refused?",
-      text: vi ? "Kiện hàng sẽ không được giao lại và phải về cửa hàng. Tiền hàng chỉ được hoàn khi hàng đã về. Không sửa lại được." : "The parcel will not be sent again and must come back to the store. Its items are refunded only once they are back. This cannot be undone.",
+      text: noMoreVisits(vi),
     }) });
-    setOpen(true);
   }}>
     {back && <label>{vi ? "Tình trạng hàng" : "Condition of the items"}<NativeSelect name="condition" required defaultValue="">
       <NativeSelectOption value="" disabled>{vi ? "Chọn một mục" : "Choose an option"}</NativeSelectOption>
@@ -102,16 +135,5 @@ export function ParcelBack({ locale, shipment, seen, busy, error, act }: {
       {missable && <WaitButton type="submit" value="absent" variant="outline" busy={busy} error={error}>{vi ? "Không gặp khách" : "Customer missed"}</WaitButton>}
       <WaitButton type="submit" value="refuse" variant="outline" busy={busy} error={error}>{vi ? "Khách từ chối" : "Customer refused"}</WaitButton></>}
   </form>
-    <AlertDialog open={open} onOpenChange={setOpen}>
-      {question && <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>{question.title}</AlertDialogTitle>
-          <AlertDialogDescription>{question.text}</AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel>{vi ? "Hủy" : "Cancel"}</AlertDialogCancel>
-          <AlertDialogAction type="button" onClick={() => { setOpen(false); send(question.body); }}>{question.label}</AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>}
-    </AlertDialog></>;
+    {dialog}</>;
 }
