@@ -16,8 +16,12 @@ from tori.db import Database
 from tori.models import (
     AdminAuditEvent,
     Inventory,
+    OrderHistory,
+    Payment,
     ProductCategory,
     ProductTranslation,
+    Refund,
+    ReturnClaim,
     Store,
     User,
     Variant,
@@ -125,6 +129,13 @@ def retire_category(code: str, db: Database, user: Administrator) -> CategoryVie
     return result
 
 
+class AuditRefund(BaseModel):
+    amount_minor: int
+    currency: str
+    # Why staff paid it another way.
+    reason: str | None
+
+
 class AuditEntry(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -137,6 +148,9 @@ class AuditEntry(BaseModel):
     subject_id: str | None
     store_id: int | None
     details: dict[str, int | None] | None
+    # The order of a return or refund, whose subject is only that itself.
+    order_id: UUID | None = None
+    refund: AuditRefund | None = None
 
 
 class AuditPage(BaseModel):
@@ -185,10 +199,53 @@ def audit_log(
             )
         )
     }
+    orders = {
+        str(claim_id): order_id
+        for claim_id, order_id in db.execute(
+            select(ReturnClaim.id, ReturnClaim.order_id).where(
+                ReturnClaim.id.in_(
+                    [
+                        UUID(row.subject_id)
+                        for row in rows
+                        if row.subject_id and row.action.startswith("return.")
+                    ]
+                )
+            )
+        )
+    }
+    refunds: dict[str, AuditRefund] = {}
+    for refund, currency, details in db.execute(
+        select(Refund, Payment.currency, OrderHistory.details)
+        .join(Payment, Payment.order_id == Refund.order_id)
+        .outerjoin(
+            OrderHistory,
+            (OrderHistory.order_id == Refund.order_id)
+            & (OrderHistory.operation == func.concat("cash:by_hand:", Refund.id)),
+        )
+        .where(
+            Refund.id.in_(
+                [
+                    UUID(row.subject_id)
+                    for row in rows
+                    if row.subject_id and row.action.startswith("refund.")
+                ]
+            )
+        )
+    ):
+        orders[str(refund.id)] = refund.order_id
+        refunds[str(refund.id)] = AuditRefund(
+            amount_minor=refund.amount_minor,
+            currency=currency,
+            reason=(details or {}).get("reason"),
+        )
     return AuditPage(
         entries=[
             AuditEntry.model_validate(row).model_copy(
-                update={"actor_email": emails.get(row.actor_id)}
+                update={
+                    "actor_email": emails.get(row.actor_id),
+                    "order_id": orders.get(row.subject_id or ""),
+                    "refund": refunds.get(row.subject_id or ""),
+                }
             )
             for row in rows[:limit]
         ],

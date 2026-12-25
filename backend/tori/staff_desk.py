@@ -5,7 +5,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Path, Query, Request, Response
 from pydantic import BaseModel
-from sqlalchemy import Text, cast, func, or_, select, union_all
+from sqlalchemy import Subquery, Text, cast, func, or_, select, union_all
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -25,7 +25,13 @@ from tori.fulfilment import (
     require_store,
     staff_user,
 )
-from tori.handover import DeskBike, desk_bike, last_event_id
+from tori.handover import (
+    DeskBike,
+    available,
+    desk_bike,
+    handover_store,
+    last_event_id,
+)
 from tori.models import (
     Appointment,
     Booking,
@@ -46,29 +52,42 @@ from tori.orders import CashPaymentView, cash_view
 from tori.rates import Day, database_time, local_time
 from tori.size_exchange import exchange_views
 from tori.staff_pickup_queue import router as pickup_queue_router
+from tori.trade_in_credit import trade_in_photos
 from tori.workshop import capacity_states, service_names
 
 router = APIRouter(prefix="/admin")
 router.include_router(pickup_queue_router)
 
 
-payment_reviews = union_all(
-    select(
-        Payment.order_id.label("order_id"), Payment.review_reason.label("reason")
-    ).where(Payment.review_reason.is_not(None)),
-    select(Refund.order_id, func.coalesce(Refund.review_reason, Refund.status)).where(
-        Refund.status.in_(("blocked", "needs_review"))
-    ),
-).subquery()
+def payment_reviews(store_id: int | None) -> Subquery:
+    """Every reason, or for a store those of the payment and of the refunds it sees."""
+    refunds = select(
+        Refund.order_id, func.coalesce(Refund.review_reason, Refund.status)
+    ).where(Refund.status.in_(("blocked", "needs_review")))
+    if store_id is not None:
+        refunds = (
+            refunds.outerjoin(RefundUnit, RefundUnit.refund_id == Refund.id)
+            .outerjoin(OrderUnit, OrderUnit.id == RefundUnit.unit_id)
+            .where(refund_scope(store_id))
+        )
+    return union_all(
+        select(
+            Payment.order_id.label("order_id"), Payment.review_reason.label("reason")
+        ).where(Payment.review_reason.is_not(None)),
+        refunds,
+    ).subquery()
 
 
-def review_reasons(db: Session, order_ids: list[UUID]) -> dict[UUID, list[str]]:
+def review_reasons(
+    db: Session, order_ids: list[UUID], store_id: int | None
+) -> dict[UUID, list[str]]:
     reasons: dict[UUID, list[str]] = {order_id: [] for order_id in order_ids}
+    reviews = payment_reviews(store_id)
     for order_id, reason in db.execute(
-        select(payment_reviews)
-        .where(payment_reviews.c.order_id.in_(order_ids))
+        select(reviews)
+        .where(reviews.c.order_id.in_(order_ids))
         .distinct()
-        .order_by(payment_reviews.c.reason)
+        .order_by(reviews.c.reason)
     ):
         reasons[order_id].append(reason)
     return reasons
@@ -83,11 +102,16 @@ class DeskOrderSummary(BaseModel):
 
 class DeskOrderRow(DeskOrderSummary):
     customer_name: str | None
+    placed_at: datetime | None
+    currency: str
+    # Order values add up to revenue, which only administrators can see.
+    total_minor: int | None
 
 
 class DeskUnit(BaseModel):
     last_event_id: int
     owned_bike: DeskBike | None
+    can_hand_over: bool
     id: UUID
     name: str
     sku: str
@@ -99,12 +123,24 @@ class DeskUnit(BaseModel):
     pickup_store_id: int | None
 
 
+class HandoverVisit(BaseModel):
+    """A visit of the order: refusing the handover ends it, or it stays unrefunded."""
+
+    id: UUID
+    name: str
+    starts_at: datetime
+    ends: bool
+
+
 class DeskPickup(BookingView):
     store_id: int
     day: date
     starts_at: datetime
     ready: bool
     can_mark_ready: bool
+    # What goes back if the old bike that pays for a part is not as quoted.
+    trade_in_refund_minor: int | None
+    trade_in_visits: list[HandoverVisit]
 
 
 class DeskReturn(BaseModel):
@@ -123,7 +159,10 @@ class DeskReturn(BaseModel):
 class DeskTradeIn(BaseModel):
     """The credit this order holds, so staff know which old bike to ask for."""
 
+    id: UUID
     bike: str
+    condition: str
+    photo_ids: list[UUID]
     amount_minor: int
     currency: str
     # The store that quoted it from the photos.
@@ -170,6 +209,21 @@ def claim_scope(store_id: int) -> ColumnElement[bool]:
     )
 
 
+def trade_in_scope(store_id: int) -> ColumnElement[bool]:
+    """The store that quoted the old bike, or one that hands over the new one."""
+    return or_(
+        TradeIn.store_id == store_id,
+        select(OrderUnit.id)
+        .join(OrderLine)
+        .where(
+            OrderLine.order_id == TradeIn.order_id,
+            OrderUnit.discount_minor > 0,
+            claim_scope(store_id),
+        )
+        .exists(),
+    )
+
+
 def order_scope(store_id: int) -> ColumnElement[bool]:
     return or_(
         Order.id.in_(
@@ -192,6 +246,14 @@ def can_mark_ready(db: Session, order: Order, appointment: Appointment) -> bool:
     return True
 
 
+def refund_scope(store_id: int) -> ColumnElement[bool]:
+    """For a query that joins each refund to its units."""
+    # A payment that was not kept goes back whole; a delivery fee alone is no store's.
+    whole = Refund.operation.startswith("reversal:")
+    visits = select(Booking.id).where(Booking.store_id == store_id)
+    return or_(whole, unit_scope(store_id), Refund.booking_id.in_(visits))
+
+
 def store_refunds(
     db: Session, order_id: UUID, store_id: int | None
 ) -> list[RefundView]:
@@ -206,12 +268,7 @@ def store_refunds(
     )
     items = {refund.id: count for refund, count, _ in db.execute(query)}
     if store_id is not None:
-        # A payment that was not kept goes back whole; a delivery fee alone is no store's.
-        whole = Refund.operation.startswith("reversal:")
-        visits = select(Booking.id).where(Booking.store_id == store_id)
-        query = query.where(
-            or_(whole, unit_scope(store_id), Refund.booking_id.in_(visits))
-        )
+        query = query.where(refund_scope(store_id))
     return [
         RefundView.model_validate(refund)
         if count == items[refund.id]
@@ -258,7 +315,14 @@ def orders(
         actor = staff_user(request, db)
         if store_id is not None:
             require_store(actor, store_id)
-        query = select(Order.id, Order.state, Order.snapshot["contact"]["name"].astext)
+        query = select(
+            Order.id,
+            Order.state,
+            Order.snapshot["contact"]["name"].astext,
+            Order.snapshot["reserved_at"].astext,
+            Order.currency,
+            Order.total_minor,
+        )
         if actor.store_id is not None:
             query = query.where(order_scope(actor.store_id))
         elif store_id is not None:
@@ -267,16 +331,19 @@ def orders(
             query = query.where(Order.state == state)
         if term := q.strip():
             query = query.where(order_match(term))
+        reviews = payment_reviews(actor.store_id)
         rows = db.execute(
             query.order_by(
-                Order.id.in_(select(payment_reviews.c.order_id)).desc(),
+                Order.id.in_(select(reviews.c.order_id)).desc(),
                 Order.deadline.desc(),
                 Order.id,
             )
             .offset(offset)
             .limit(limit)
         ).all()
-        reasons = review_reasons(db, [order_id for order_id, _, _ in rows])
+        reasons = review_reasons(
+            db, [order_id for order_id, *_ in rows], actor.store_id
+        )
         cancelled = cancelled_orders(db, list(reasons))
         return [
             DeskOrderRow(
@@ -285,8 +352,11 @@ def orders(
                 cancelled=order_id in cancelled,
                 payment_reviews=reasons[order_id],
                 customer_name=name,
+                placed_at=placed_at,
+                currency=currency,
+                total_minor=total if actor.role == "admin" else None,
             )
-            for order_id, state, name in rows
+            for order_id, state, name, placed_at, currency, total in rows
         ]
 
 
@@ -328,30 +398,30 @@ def order_detail(
             units = units.where(unit_scope(store_id))
             pickup = pickup.where(PickupSlot.store_id == store_id)
             claims = claims.where(claim_scope(store_id))
-            # The store that quoted the credit, or one that hands over a bike.
-            trade_in = trade_in.where(
-                or_(
-                    TradeIn.store_id == store_id,
-                    select(OrderUnit.id)
-                    .join(OrderLine)
-                    .where(
-                        OrderLine.order_id == order_id,
-                        OrderUnit.discount_minor > 0,
-                        claim_scope(store_id),
-                    )
-                    .exists(),
-                )
-            )
+            trade_in = trade_in.where(trade_in_scope(store_id))
         appointment = db.execute(pickup).one_or_none()
         credit = db.scalar(trade_in)
         cash = cash_view(db.get(Payment, order.id))
+        now = database_time(db)
+        visits = (
+            db.scalars(
+                select(Booking)
+                .where(
+                    Booking.order_id == order_id,
+                    Booking.state.in_(("booked", "checked_in", "completed")),
+                )
+                .order_by(Booking.starts_at, Booking.id)
+            ).all()
+            if credit is not None
+            else []
+        )
         photos = claim_photos(db, order.id)
         exchanges = exchange_views(db, order.id)
         return DeskOrder(
             id=order.id,
             state=order.state,
             cancelled=order.id in cancelled_orders(db, [order.id]),
-            payment_reviews=review_reasons(db, [order.id])[order.id],
+            payment_reviews=review_reasons(db, [order.id], store_id)[order.id],
             operator_store_id=store_id,
             cash=cash,
             cash_deadline=order.deadline if cash is not None else None,
@@ -379,6 +449,8 @@ def order_detail(
                 DeskUnit(
                     last_event_id=last_event_id(db, unit.id),
                     owned_bike=desk_bike(db, order, unit, line, store_id),
+                    can_hand_over=(store_id is None or store_id == handover_store(unit))
+                    and available(db, order, unit),
                     id=unit.id,
                     name=line.name,
                     sku=line.sku,
@@ -400,17 +472,46 @@ def order_detail(
                     day=appointment[1].starts_at.astimezone(local_time).date(),
                     starts_at=appointment[1].starts_at,
                     state=appointment[0].state,
-                    ready=pickup_announced(
-                        db, order, appointment[0], database_time(db)
-                    ),
+                    ready=pickup_announced(db, order, appointment[0], now),
                     can_mark_ready=can_mark_ready(db, order, appointment[0]),
+                    trade_in_refund_minor=(
+                        0
+                        if cash is not None and cash.state == "cash_due"
+                        else (
+                            db.scalar(
+                                select(func.sum(OrderUnit.net_minor))
+                                .join(OrderLine)
+                                .where(OrderLine.order_id == order_id)
+                            )
+                            or 0
+                        )
+                        + sum(
+                            visit.net_minor
+                            for visit in visits
+                            if visit.state == "booked"
+                        )
+                    )
+                    if credit is not None and appointment[0].state == "booked"
+                    else None,
+                    trade_in_visits=[
+                        HandoverVisit(
+                            id=visit.id,
+                            name=visit.name,
+                            starts_at=visit.starts_at,
+                            ends=visit.state == "booked",
+                        )
+                        for visit in visits
+                    ],
                 )
                 if appointment
                 else None
             ),
             trade_in=(
                 DeskTradeIn(
+                    id=credit.id,
                     bike=credit.bike,
+                    condition=credit.condition,
+                    photo_ids=trade_in_photos(db, credit.id),
                     amount_minor=order.snapshot["quote"]["trade_in_minor"],
                     currency=order.currency,
                     store_id=credit.store_id,

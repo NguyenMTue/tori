@@ -65,7 +65,13 @@ from tori.assistant_tools import (
     run_tool,
     told,
 )
-from tori.auth import rate_limit, require_origin, session_cookie, token_hash
+from tori.auth import (
+    client_address,
+    rate_limit,
+    require_origin,
+    session_cookie,
+    token_hash,
+)
 from tori.catalogue import Language
 from tori.checkout import issue_guest, lock_guest, lock_login_user
 from tori.db import Database, database_engine
@@ -86,7 +92,8 @@ DEADLINE = 20
 OUTPUT_TOKENS = 2500  # With what the model thinks before it writes.
 PROMPT_BYTES = 80_000
 MAX_ROUND_COST = 12_000_000
-MAX_TURN_COST = ROUNDS * MAX_ROUND_COST
+# Less than four of the dearest calls: a call is made only when its most still fits.
+MAX_TURN_COST = 3 * MAX_ROUND_COST
 # How well a search has to hit. Four in five questions about something else stay under the
 # first line, and only 1 of 183 right answers is lost under the second.
 CLOSE, FAR = 0.5, 0.3
@@ -620,6 +627,8 @@ async def rounds(
         payload = len(json.dumps(messages, ensure_ascii=False).encode())
         if payload + len(shop.encode()) + prompt_overhead > PROMPT_BYTES:
             raise TurnLimit
+        if turn.spend + MAX_ROUND_COST > MAX_TURN_COST:
+            raise TurnLimit
         said: list[str] = []
         held: tuple[str, Kind] | None = None
         turn.reserved_round = True
@@ -814,7 +823,9 @@ async def conversation(
     admission: Reservation | str = "no_model"
     if key and key.strip():
         try:
-            admission = await run_in_threadpool(reserve, turn.principal, MAX_TURN_COST)
+            admission = await run_in_threadpool(
+                reserve, turn.principal, client_address(turn.request), MAX_TURN_COST
+            )
         except SQLAlchemyError:
             admission = "unavailable"
     reason: str | None = None
@@ -825,12 +836,18 @@ async def conversation(
         mode = "stopped"
         try:
             yield ServerSentEvent(event="status", data={"stage": "thinking"})
+            ends = asyncio.get_running_loop().time() + DEADLINE
             async with (
-                asyncio.timeout(DEADLINE),
                 provider(key) as client,
                 aclosing(rounds(client, turn)) as events,
             ):
-                async for event in events:
+                while True:
+                    # Not around the yield: there the deadline would end the server's
+                    # wait for a slow connection, and the visitor would hear nothing.
+                    async with asyncio.timeout_at(ends):
+                        event = await anext(events, None)
+                    if event is None:
+                        break
                     if event.event == "text":
                         answer.append(str(event.data))
                     yield event

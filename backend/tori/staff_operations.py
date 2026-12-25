@@ -6,7 +6,9 @@ from fastapi import APIRouter, HTTPException, Path, Query, Request, Response
 from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy import and_, case, delete, func, select, text
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.orm import Session
 
+from tori.account_security import require_recent_sign_in
 from tori.admin_audit import audit_change
 from tori.availability import sellable_quantity, sellable_variant
 from tori.checkout import conflict
@@ -25,6 +27,7 @@ from tori.models import (
     Variant,
 )
 from tori.models import Session as LoginSession
+from tori.revenue import is_demo_sale
 
 router = APIRouter(prefix="/admin")
 Reason = Annotated[
@@ -303,6 +306,12 @@ def change_role(
             and db.get(Store, data.store_id) is None
         ):
             raise HTTPException(422, detail={"code": "invalid_staff_store"})
+        # Taking access away stays quick; handing it out needs the password just now.
+        if data.role != "customer":
+            # A Google or Facebook sign-in never counts: a first password must come first.
+            if actor.password_hash is None:
+                raise conflict("password_not_set")
+            require_recent_sign_in(request, db)
         db.add(
             DeskRoleChange(
                 user_id=row.id,
@@ -329,37 +338,43 @@ class Revenue(BaseModel):
     net_minor: int
 
 
+def all_time_revenue(db: Session, demo: bool) -> list[Revenue]:
+    refunds = (
+        select(Refund.settlement_key, func.sum(Refund.amount_minor).label("amount"))
+        .where(Refund.status == "succeeded")
+        .group_by(Refund.settlement_key)
+        .subquery()
+    )
+    totals = (
+        select(
+            Payment.currency,
+            func.sum(CaptureDecision.amount_minor),
+            func.coalesce(func.sum(refunds.c.amount), 0),
+        )
+        .join(CaptureDecision, CaptureDecision.order_id == Payment.order_id)
+        .outerjoin(refunds, refunds.c.settlement_key == CaptureDecision.settlement_key)
+        .where(CaptureDecision.outcome == "sale")
+        .group_by(Payment.currency)
+        .order_by(Payment.currency)
+    )
+    if not demo:
+        totals = totals.where(~is_demo_sale())
+    return [
+        Revenue(
+            currency=currency,
+            captured_sales_minor=int(sales),
+            settled_sale_refunds_minor=int(credits),
+            net_minor=int(sales) - int(credits),
+        )
+        for currency, sales, credits in db.execute(totals)
+    ]
+
+
 @router.get("/revenue")
-def revenue(request: Request, response: Response, db: Database) -> list[Revenue]:
+def revenue(
+    request: Request, response: Response, db: Database, demo: bool = True
+) -> list[Revenue]:
     response.headers["Cache-Control"] = "no-store"
     with db.begin():
         staff_user(request, db, admin_only=True)
-        refunds = (
-            select(Refund.settlement_key, func.sum(Refund.amount_minor).label("amount"))
-            .where(Refund.status == "succeeded")
-            .group_by(Refund.settlement_key)
-            .subquery()
-        )
-        totals = (
-            select(
-                Payment.currency,
-                func.sum(CaptureDecision.amount_minor),
-                func.coalesce(func.sum(refunds.c.amount), 0),
-            )
-            .join(CaptureDecision, CaptureDecision.order_id == Payment.order_id)
-            .outerjoin(
-                refunds, refunds.c.settlement_key == CaptureDecision.settlement_key
-            )
-            .where(CaptureDecision.outcome == "sale")
-            .group_by(Payment.currency)
-            .order_by(Payment.currency)
-        )
-        return [
-            Revenue(
-                currency=currency,
-                captured_sales_minor=int(sales),
-                settled_sale_refunds_minor=int(credits),
-                net_minor=int(sales) - int(credits),
-            )
-            for currency, sales, credits in db.execute(totals)
-        ]
+        return all_time_revenue(db, demo)

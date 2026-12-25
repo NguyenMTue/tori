@@ -1,6 +1,6 @@
 import hashlib
 from datetime import datetime
-from typing import Literal
+from typing import Literal, cast
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Request, Response
@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from tori.admin_audit import audit_change
+from tori.admin_audit import AuditAction, audit_change
 from tori.checkout import QuoteView, conflict
 from tori.db import Database
 from tori.fulfilment import (
@@ -40,6 +40,7 @@ from tori.models import (
     ReturnClaim,
     ReturnPhoto,
     Shipment,
+    TradeIn,
     Transfer,
     Variant,
 )
@@ -93,7 +94,12 @@ class ClaimUpdate(BaseModel):
 
 
 def action_digest(action: str, data: BaseModel) -> str:
-    excluded = set()
+    # A key from before this field was added still finds its answer.
+    excluded = (
+        {"trade_in_confirmed"}
+        if getattr(data, "trade_in_confirmed", None) is False
+        else set()
+    )
     if isinstance(data, ReturnRequest):
         excluded = {
             field
@@ -211,6 +217,147 @@ def pickup_cancellable(units: list[OrderUnit], appointment: Appointment | None) 
     )
 
 
+def cancel_visits(
+    db: Session,
+    order: Order,
+    capture: CaptureDecision | None,
+    actor: UUID,
+    now: datetime,
+) -> int:
+    """Cancel the visits never checked in, also late ones, and reserve their refund."""
+    amount = 0
+    for booking in db.scalars(
+        select(Booking)
+        .where(Booking.order_id == order.id)
+        .order_by(Booking.id)
+        .with_for_update()
+    ).all():
+        if booking.state != "booked":
+            continue
+        booking.state = "cancelled_by_shop"
+        booking.revision += 1
+        reserve_refund(
+            db,
+            order,
+            capture,
+            f"booking:{booking.id}:cancel",
+            [],
+            service_amount=booking.net_minor,
+            booking_id=booking.id,
+        )
+        amount += booking.net_minor
+        operation = f"booking:{booking.id}:cancel:{booking.revision}"
+        record(db, order, operation, actor, now)
+        audit_change(db, actor, "booking.action", subject_id=booking.id)
+    return amount
+
+
+def cancel_goods(
+    db: Session,
+    order: Order,
+    shipment_ids: list[UUID],
+    actor: UUID,
+    key: str,
+    digest: str,
+    *,
+    details: dict[str, str | int] | None = None,
+    ended_credit: TradeIn | None = None,
+    end_visits: bool = False,
+) -> dict[str, object]:
+    """Release the goods and reserve the refund. The caller holds the order lock.
+
+    A visit that needs the goods stops this, unless end_visits cancels those not checked in.
+    """
+    payment = db.get(Payment, order.id, with_for_update=True)
+    unpaid_cash = payment is not None and payment.state == "cash_due"
+    capture = None if unpaid_cash else capture_for_refund(db, order)
+    shipments, transfers = lock_fulfilments(db, order)
+    units = lock_units(db, order)
+    appointment = db.get(Appointment, order.id, with_for_update=True)
+    selected = set(shipment_ids)
+    fee = 0
+    if shipments:
+        chosen = [shipment for shipment in shipments if shipment.id in selected]
+        if (
+            not chosen
+            or len(chosen) != len(shipment_ids)
+            or any(not shipment_cancellable(shipment) for shipment in chosen)
+        ):
+            raise conflict("shipment_not_cancellable", revision=order.revision)
+        units = [
+            (unit, variant) for unit, variant in units if unit.shipment_id in selected
+        ]
+        for shipment in chosen:
+            shipment.status = "cancelled"
+        if all(
+            shipment.status == "cancelled" and shipment.shipped_at is None
+            for shipment in shipments
+        ):
+            fee = QuoteView.model_validate(order.snapshot["quote"]).fee_minor
+    elif selected or not pickup_cancellable([unit for unit, _ in units], appointment):
+        raise conflict("pickup_not_cancellable", revision=order.revision)
+    now = database_time(db)
+    visit_refund = 0
+    if end_visits:
+        visit_refund = cancel_visits(db, order, capture, actor, now)
+    elif has_dependent_work(db, {unit.id for unit, _ in units}):
+        raise conflict("goods_needed_by_booking")
+    transfer_by_id = {transfer.id: transfer for transfer in transfers}
+    restored: list[tuple[OrderUnit, int, int]] = []
+    for unit, variant in units:
+        transfer = transfer_by_id.get(unit.transfer_id) if unit.transfer_id else None
+        if transfer is not None and transfer.status == "in_transit":
+            unit.disposition = "awaiting_receipt"
+        else:
+            store = (
+                transfer.destination_store_id
+                if transfer is not None and transfer.status == "arrived"
+                else unit.source_store_id
+            )
+            restored.append((unit, variant, store))
+    operation = f"cancel:{order.revision}"
+    refund = (
+        None
+        if unpaid_cash
+        else reserve_refund(
+            db,
+            order,
+            capture,
+            f"{order.id}:{operation}",
+            [unit for unit, _ in units],
+            fee,
+        )
+    )
+    restore_stock(db, order, operation, restored)
+    for transfer in transfers:
+        if transfer.status == "allocated":
+            transfer.status = "cancelled"
+    if appointment is not None and appointment.state == "booked":
+        db.get(PickupSlot, appointment.slot_id, with_for_update=True)
+        appointment.state = "released"
+    if unpaid_cash:
+        assert payment is not None
+        payment.state = "void"
+        order.state = "closed"
+    if ended_credit is not None:
+        # Before record, which gives a credit back that the order still holds.
+        assert details is not None
+        ended_credit.status, ended_credit.note = "declined", str(details["reason"])
+        ended_credit.credit_vnd = ended_credit.order_id = None
+        ended_credit.proposed_vnd = ended_credit.proposed_note = None
+        ended_credit.proposed_by = None
+        ended_credit.expires_at, ended_credit.updated_at = None, now
+        ended_credit.revision += 1
+    record(db, order, operation, actor, now, details=details)
+    result: dict[str, object] = {
+        "revision": order.revision,
+        "refund_minor": (refund.amount_minor if refund else 0) + visit_refund,
+        "refund_pending": refund is not None or visit_refund > 0,
+    }
+    db.add(OrderAction(order_id=order.id, key=key, digest=digest, response=result))
+    return result
+
+
 def cancel_order(
     order_id: UUID,
     data: CancelRequest,
@@ -231,87 +378,7 @@ def cancel_order(
             raise conflict("order_changed", revision=order.revision)
         if order.state != "kept":
             raise conflict("order_not_accepted")
-        payment = db.get(Payment, order.id, with_for_update=True)
-        unpaid_cash = payment is not None and payment.state == "cash_due"
-        capture = None if unpaid_cash else capture_for_refund(db, order)
-        shipments, transfers = lock_fulfilments(db, order)
-        units = lock_units(db, order)
-        appointment = db.get(Appointment, order.id, with_for_update=True)
-        selected = set(data.shipment_ids)
-        fee = 0
-        if shipments:
-            chosen = [shipment for shipment in shipments if shipment.id in selected]
-            if (
-                not chosen
-                or len(chosen) != len(data.shipment_ids)
-                or any(not shipment_cancellable(shipment) for shipment in chosen)
-            ):
-                raise conflict("shipment_not_cancellable", revision=order.revision)
-            units = [
-                (unit, variant)
-                for unit, variant in units
-                if unit.shipment_id in selected
-            ]
-            for shipment in chosen:
-                shipment.status = "cancelled"
-            if all(
-                shipment.status == "cancelled" and shipment.shipped_at is None
-                for shipment in shipments
-            ):
-                fee = QuoteView.model_validate(order.snapshot["quote"]).fee_minor
-        elif selected or not pickup_cancellable(
-            [unit for unit, _ in units], appointment
-        ):
-            raise conflict("pickup_not_cancellable", revision=order.revision)
-        if has_dependent_work(db, {unit.id for unit, _ in units}):
-            raise conflict("goods_needed_by_booking")
-        transfer_by_id = {transfer.id: transfer for transfer in transfers}
-        restored: list[tuple[OrderUnit, int, int]] = []
-        for unit, variant in units:
-            transfer = (
-                transfer_by_id.get(unit.transfer_id) if unit.transfer_id else None
-            )
-            if transfer is not None and transfer.status == "in_transit":
-                unit.disposition = "awaiting_receipt"
-            else:
-                store = (
-                    transfer.destination_store_id
-                    if transfer is not None and transfer.status == "arrived"
-                    else unit.source_store_id
-                )
-                restored.append((unit, variant, store))
-        operation = f"cancel:{order.revision}"
-        refund = (
-            None
-            if unpaid_cash
-            else reserve_refund(
-                db,
-                order,
-                capture,
-                f"{order.id}:{operation}",
-                [unit for unit, _ in units],
-                fee,
-            )
-        )
-        restore_stock(db, order, operation, restored)
-        for transfer in transfers:
-            if transfer.status == "allocated":
-                transfer.status = "cancelled"
-        if appointment is not None and appointment.state == "booked":
-            db.get(PickupSlot, appointment.slot_id, with_for_update=True)
-            appointment.state = "released"
-        if unpaid_cash:
-            assert payment is not None
-            payment.state = "void"
-            order.state = "closed"
-        record(db, order, operation, order.principal, database_time(db))
-        result: dict[str, object] = {
-            "revision": order.revision,
-            "refund_minor": refund.amount_minor if refund else 0,
-            "refund_pending": refund is not None,
-        }
-        db.add(OrderAction(order_id=order.id, key=key, digest=digest, response=result))
-        return result
+        return cancel_goods(db, order, data.shipment_ids, order.principal, key, digest)
 
 
 router.add_api_route(
@@ -716,7 +783,12 @@ def update_claim(
         result: dict[str, object] = {"status": next_status}
         if actor.role == "admin":
             result["refund_minor"] = amount
-        audit_change(db, actor.id, "return.update", subject_id=claim.id)
+        audit_change(
+            db,
+            actor.id,
+            cast(AuditAction, f"return.{next_status}"),
+            subject_id=claim.id,
+        )
         db.add(
             OrderAction(
                 order_id=order.id, key=scoped_key, digest=digest, response=result

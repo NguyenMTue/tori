@@ -7,6 +7,7 @@ from pydantic import JsonValue
 from sqlalchemy import (
     BigInteger,
     CheckConstraint,
+    ColumnElement,
     Computed,
     DateTime,
     ForeignKey,
@@ -21,9 +22,14 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import Mapped, mapped_column, synonym
 
 from tori.db import Base
+
+# Account deletion writes this in place of personal text, and as the `request_digest`
+# of the orders it has cleared.
+removed = "[deleted]"
 
 
 class AdminAuditEvent(Base):
@@ -893,6 +899,43 @@ class Shipment(Base):
     delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class DeliveryTrip(Base):
+    """One simulated ride of a shipment. Nothing is really on the road."""
+
+    __tablename__ = "delivery_trips"
+    __table_args__ = (
+        UniqueConstraint("shipment_id", "attempt"),
+        CheckConstraint("pace IN ('demo', 'real')", name="pace"),
+        CheckConstraint(
+            "duration_seconds > 0 AND base_seconds BETWEEN 0 AND duration_seconds "
+            "AND speed BETWEEN 1 AND 30",
+            name="clock",
+        ),
+        CheckConstraint(
+            "(failed_at IS NULL) = (failed_reason IS NULL)", name="failure"
+        ),
+    )
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    shipment_id: Mapped[UUID] = mapped_column(ForeignKey("shipments.id"))
+    attempt: Mapped[int]
+    # Ward whose centre ends the ride; none when there is no road on file for it.
+    place: Mapped[str | None] = mapped_column(Text)
+    pace: Mapped[str] = mapped_column(Text)
+    duration_seconds: Mapped[int]
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # Seconds of the ride covered at moved_at. The rest follows from the clock.
+    base_seconds: Mapped[float]
+    moved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    speed: Mapped[int] = mapped_column(server_default="1")
+    paused: Mapped[bool] = mapped_column(server_default=text("false"))
+    on_way_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    near_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    arrived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    failed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    failed_reason: Mapped[str | None] = mapped_column(Text)
+    revision: Mapped[int] = mapped_column(server_default="1")
+
+
 class Transfer(Base):
     __tablename__ = "transfers"
     __table_args__ = (
@@ -1196,6 +1239,11 @@ class TradeIn(Base):
         ),
         CheckConstraint("status <> 'declined' OR note IS NOT NULL", name="refusal"),
         CheckConstraint("order_id IS NULL OR status = 'quoted'", name="spent"),
+        CheckConstraint(
+            "(proposed_vnd IS NULL) = (proposed_by IS NULL) AND "
+            "(proposed_vnd IS NULL OR proposed_vnd BETWEEN 1 AND 99999999)",
+            name="proposal",
+        ),
         Index(
             "uq_trade_ins_order_id",
             "order_id",
@@ -1215,6 +1263,13 @@ class TradeIn(Base):
     note: Mapped[str | None] = mapped_column(Text)
     # The order that holds the credit; cleared again if that order never goes through.
     order_id: Mapped[UUID | None] = mapped_column(ForeignKey("orders.id"))
+    # The last moment a quote can go into a new order; see trade_in_credit.quote_ends.
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # A large quote that waits for an administrator. After a refusal only the note
+    # stays, with the administrator's reason for the staff.
+    proposed_vnd: Mapped[int | None] = mapped_column(BigInteger)
+    proposed_note: Mapped[str | None] = mapped_column(Text)
+    proposed_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
     requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     revision: Mapped[int] = mapped_column(server_default="1")
@@ -1512,9 +1567,13 @@ class AssistantSetting(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
     enabled: Mapped[bool] = mapped_column(server_default=text("true"))
-    # NULL means no cap.
-    daily_nanodollars: Mapped[int | None] = mapped_column(BigInteger)
-    monthly_nanodollars: Mapped[int | None] = mapped_column(BigInteger)
+    # NULL means that an admin chose no cap.
+    daily_nanodollars: Mapped[int | None] = mapped_column(
+        BigInteger, server_default="2000000000"
+    )
+    monthly_nanodollars: Mapped[int | None] = mapped_column(
+        BigInteger, server_default="20000000000"
+    )
 
 
 class AssistantDailySpend(Base):
@@ -1525,13 +1584,25 @@ class AssistantDailySpend(Base):
     nanodollars: Mapped[int] = mapped_column(BigInteger, server_default="0")
 
 
+class AssistantAddressKey(Base):
+    """The secret of one day that hides the network addresses in that day's turns."""
+
+    __tablename__ = "assistant_address_keys"
+
+    day: Mapped[date] = mapped_column(primary_key=True)
+    key: Mapped[bytes]
+
+
 class AssistantDailyTurn(Base):
     __tablename__ = "assistant_daily_turns"
     __table_args__ = (CheckConstraint("turns > 0", name="positive"),)
 
     day: Mapped[date] = mapped_column(primary_key=True)
+    # An account, a guest session, or the keyed hash of a network address.
     principal: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
     turns: Mapped[int]
+    # Booked by a network address; stays 0 for an account or a guest session.
+    nanodollars: Mapped[int] = mapped_column(BigInteger, server_default="0")
 
 
 class AssistantTurn(Base):
@@ -1642,16 +1713,46 @@ class Review(Base):
         UniqueConstraint("line_id", "author_id"),
         CheckConstraint("rating BETWEEN 1 AND 5", name="rating"),
         CheckConstraint("char_length(body) BETWEEN 1 AND 2000", name="body"),
+        CheckConstraint(
+            "char_length(display_name) BETWEEN 1 AND 40", name="display_name"
+        ),
+        CheckConstraint("sample_shown IS NULL OR hidden", name="sample_hidden"),
+        CheckConstraint("deleted_at IS NULL OR hidden", name="deleted"),
     )
     line_id: Mapped[UUID] = mapped_column(ForeignKey("order_lines.id"))
     author_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
     hidden: Mapped[bool] = mapped_column(server_default=text("false"))
+    # NULL for what a buyer wrote. A sample of the demo seed is always `hidden`, so a
+    # release that can't label it never shows it; this says whether it is on show here.
+    sample_shown: Mapped[bool | None]
+    # Only what the author typed for the public; never taken from the account.
+    display_name: Mapped[str | None] = mapped_column(Text)
+    # Taken back by the author after moderation: the row keeps its change log.
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     rating: Mapped[int]
     body: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+
+    @hybrid_property
+    def sample(self) -> bool:
+        return self.sample_shown is not None
+
+    @sample.inplace.expression
+    @classmethod
+    def _sample(cls) -> ColumnElement[bool]:
+        return cls.sample_shown.is_not(None)
+
+    @hybrid_property
+    def shown(self) -> bool:
+        return not self.hidden if self.sample_shown is None else self.sample_shown
+
+    @shown.inplace.expression
+    @classmethod
+    def _shown(cls) -> ColumnElement[bool]:
+        return func.coalesce(cls.sample_shown, ~cls.hidden)
 
 
 class ReviewChange(Base):
@@ -1667,7 +1768,8 @@ class ReviewChange(Base):
 
 
 class FrameSerial(Base):
-    """One row per entry. A correction adds a row; only `holds` ever changes."""
+    """One row per entry. A correction adds a row; only `holds` ever changes,
+    and account deletion clears `reason`."""
 
     __tablename__ = "frame_serials"
     __table_args__ = (

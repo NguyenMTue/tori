@@ -261,9 +261,6 @@ def note_use(db: Session, token: str) -> bool:
 def issue_session(
     db: Session, req: Request, res: Response, user: User, *, proved: bool = False
 ) -> Profile:
-    guest_id = end_guest_conversation(db, req)
-    if guest_id is not None:
-        db.execute(delete(CartProposal).where(CartProposal.principal == guest_id))
     old_token = req.cookies.get(session_cookie)
     if old_token:
         db.execute(
@@ -274,6 +271,10 @@ def issue_session(
             LoginSession.user_id == user.id, LoginSession.expires_at <= func.now()
         )
     )
+    # The sessions go before the guest, as in a cart request; else the two can deadlock.
+    guest_id = end_guest_conversation(db, req)
+    if guest_id is not None:
+        db.execute(delete(CartProposal).where(CartProposal.principal == guest_id))
     token = secrets.token_urlsafe(32)
     browser, system = device_words(req.headers.get("user-agent", ""))
     db.add(

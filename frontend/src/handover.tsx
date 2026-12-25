@@ -7,6 +7,7 @@ import { Input } from "./components/ui/input";
 import { Viewer } from "./media";
 import { request, useAdminData } from "./staff-request";
 import { Loading, Nothing, WaitButton } from "./states";
+import { optionText } from "./variant-choices";
 import "./handover.css";
 
 type Fit = "fits" | "fits_by_specification" | "unknown" | "does_not_fit";
@@ -120,7 +121,7 @@ export function Bikes({ locale }: { locale: Locale }) {
         <div className="buy-panel">
           <div className="eyebrow">{vi ? "Đã nhận" : "Received"} · {date(card.received_at)}</div>
           <h2>{card.name}</h2>
-          <p>{card.sku} · #{card.ordinal} · {card.size} · {card.finish}</p>
+          <p>{[card.sku, `#${card.ordinal}`, optionText({ size: card.size, finish: card.finish }, locale)].filter(Boolean).join(" · ")}</p>
           <p>{vi ? "Phiên bản" : "Revision"} {card.revision ?? "—"} · {vi ? "Lô" : "Lot"} {card.lot === "unverified" ? "—" : card.lot}</p>
           <p>{vi ? "Số khung" : "Frame serial"}: {card.serial ?? (vi ? "chưa ghi nhận" : "not recorded")}</p>
           <h3>{vi ? "Lịch sử bàn giao" : "Handover history"}</h3>

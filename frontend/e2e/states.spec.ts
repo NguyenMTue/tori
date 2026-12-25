@@ -146,6 +146,7 @@ test("a staff save confirms on screen, and a failed one explains itself beside t
   await page.goto("/admin/stock");
   const row = page.locator("section.admin-panel", { has: page.getByRole("heading", { name: "sku-11 · a" }) });
   await row.getByLabel("Thay đổi số lượng").fill("2");
+  await expect(row.getByLabel("Lý do")).toHaveAccessibleDescription("Đừng ghi tên hay số điện thoại của khách.");
   await row.getByLabel("Lý do").fill("Kiểm kho");
   const save = row.getByRole("button", { name: "Ghi nhận" });
   await save.click();

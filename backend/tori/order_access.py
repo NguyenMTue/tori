@@ -41,6 +41,7 @@ class OrderReference(BaseModel):
 
 class AccountOrder(OrderReference):
     state: str
+    cancelled: bool
     currency: str
     total_minor: int
     deadline: datetime
@@ -65,7 +66,9 @@ def guest_order(db: Database, order: Order | None, email: str) -> Order | None:
         return None
     contact = order.snapshot.get("contact")
     stored_email = contact.get("email") if isinstance(contact, dict) else None
-    if not isinstance(stored_email, str) or normalize_email(stored_email) != email:
+    if not isinstance(stored_email, str) or normalize_email(
+        stored_email
+    ) != normalize_email(email):
         return None
     return order
 
@@ -92,22 +95,18 @@ def clear_grant(db: Database, request: Request) -> None:
         )
 
 
-def has_grant(db: Database, request: Request, order_id: UUID) -> bool:
+def has_grant(
+    db: Database, request: Request, order_id: UUID, *, lock: bool = True
+) -> bool:
     token = request.cookies.get(grant_cookie)
     if not token:
         return False
-    return (
-        db.scalar(
-            select(OrderAccessGrant.token_hash)
-            .where(
-                OrderAccessGrant.token_hash == token_hash(token),
-                OrderAccessGrant.order_id == order_id,
-                OrderAccessGrant.expires_at > func.clock_timestamp(),
-            )
-            .with_for_update()
-        )
-        is not None
+    found = select(OrderAccessGrant.token_hash).where(
+        OrderAccessGrant.token_hash == token_hash(token),
+        OrderAccessGrant.order_id == order_id,
+        OrderAccessGrant.expires_at > func.clock_timestamp(),
     )
+    return db.scalar(found.with_for_update() if lock else found) is not None
 
 
 @router.post("/order-access/redeem", dependencies=mutation)
@@ -220,6 +219,8 @@ def claim(data: TokenBody, request: Request, db: Database) -> OrderReference:
 
 @router.get("/me/orders")
 def account_orders(request: Request, db: Database) -> list[AccountOrder]:
+    from tori.fulfilment import cancelled_orders
+
     user = customer(request, db)
     orders = db.scalars(
         select(Order)
@@ -228,11 +229,13 @@ def account_orders(request: Request, db: Database) -> list[AccountOrder]:
             or_(Order.principal == user.id, OrderClaim.user_id == user.id),
         )
         .order_by(Order.deadline.desc(), Order.id)
-    )
+    ).all()
+    cancelled = cancelled_orders(db, [order.id for order in orders])
     return [
         AccountOrder(
             order_id=order.id,
             state=order.state,
+            cancelled=order.id in cancelled,
             currency=order.currency,
             total_minor=order.total_minor,
             deadline=order.deadline,

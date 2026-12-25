@@ -41,6 +41,7 @@ from tori.orders import (
     restore_stock,
 )
 from tori.rates import database_time
+from tori.trade_in_credit import require_old_bike
 
 router = APIRouter(prefix="/admin/orders")
 
@@ -72,7 +73,12 @@ class CashReturn(BaseModel):
     reason: str = Field(min_length=1, max_length=500)
 
 
-PickupAction = Annotated[CashCollection | CashRefusal, Field(discriminator="action")]
+class CashPickup(CashCollection):
+    # The old bike is here and matches its quote.
+    trade_in_confirmed: bool = False
+
+
+PickupAction = Annotated[CashPickup | CashRefusal, Field(discriminator="action")]
 DeliveryAction = Annotated[
     CashCollection | CashAbsence | CashRefusal | CashReturn,
     Field(discriminator="action"),
@@ -160,7 +166,8 @@ def cash_pickup(
         if now >= order.deadline:
             raise conflict("cash_deadline_passed")
         details: dict[str, str | int] = {"store_id": store}
-        if isinstance(data, CashCollection):
+        if isinstance(data, CashPickup):
+            require_old_bike(db, order, data.trade_in_confirmed)
             confirm_cash(db, order, payment, data.amount_minor)
             complete_pickup(db, order, appointment)
             operation = "collect"
@@ -206,6 +213,8 @@ def cash_delivery(
     db: Database,
     key: IdempotencyKey,
 ) -> CashActionView:
+    from tori.delivery_trips import last_trip, miss, settle  # it imports this module
+
     response.headers["Cache-Control"] = "no-store"
     with db.begin():
         actor = staff_user(request, db)
@@ -260,12 +269,27 @@ def cash_delivery(
                 and data.failed_attempts != shipment.cash_delivery_attempts
             ):
                 raise conflict("delivery_attempt_recorded", revision=order.revision)
+            trip = last_trip(db, shipment.id)
+            if (
+                isinstance(data, CashAbsence)
+                and trip is not None
+                and trip.failed_at is not None
+            ):
+                # Nobody has gone out again since the last missed visit.
+                raise conflict("new_trip_required", revision=order.revision)
             shipment.cash_delivery_attempts += 1
             operation = (
                 f"cash:{data.action}:{shipment.id}:{shipment.cash_delivery_attempts}"
             )
             details["reason"] = data.reason
             shipment_status = "shipped"
+            # The simulated ride ends too, or the clock would take it to the door.
+            if trip is not None and trip.failed_at is None:
+                if isinstance(data, CashAbsence):
+                    miss(trip, now, data.reason)
+                else:
+                    settle(trip, now)
+                    trip.paused = True
             if data.action == "refuse" or shipment.cash_delivery_attempts == 2:
                 shipment_status = "returning"
                 payment.state = "void"
