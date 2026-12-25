@@ -532,7 +532,7 @@ def erase(db: Database, user: User, owned: list[UUID], visits: list[UUID]) -> No
     db.execute(delete(Identity).where(Identity.user_id == user.id))
     db.execute(delete(LoginSession).where(LoginSession.user_id == user.id))
 
-    # The row stays: orders, reviews and points refer to it.
+    # The row stays: orders, reviews, points and votes refer to it.
     user.email = f"deleted-{user.id}@deleted.invalid"
     user.password_hash = None
     user.email_verified_at = None
