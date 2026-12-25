@@ -581,6 +581,15 @@ def test_the_cash_ends_the_ride_of_a_cash_order(
         assert (first["failed_reason"], first["revision"]) == ("Vắng", 2)
         gone = steer(staff, path, 409, action="fail", revision=2, reason="Vắng")
         assert gone["code"] == "trip_not_running"
+        # A second person reports the same visit from a page that shows the first count.
+        twice = staff.post(
+            f"{path}/cash",
+            headers={**headers, "Idempotency-Key": "same visit"},
+            json={"action": "absent", "failed_attempts": 1, "reason": "Vắng"},
+        )
+        assert twice.status_code == 409
+        assert twice.json()["detail"]["code"] == "new_trip_required"
+        assert ride()["status"] == "shipped"
 
         again = steer(staff, path, action="start", pace="demo")
         assert (again["attempt"], again["state"]) == (2, "moving")

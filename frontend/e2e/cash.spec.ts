@@ -230,6 +230,11 @@ test("a simulated ride of a cash order ends with the cash at the door", async ({
   await panel.getByRole("button", { name: "Không gặp khách" }).click();
   await staff.getByRole("alertdialog").getByRole("button", { name: "Không gặp khách" }).click();
   await expect(deskRide.getByRole("heading")).toHaveText("Lần giao này chưa thành công");
+  // The same visit cannot be reported twice: a second miss needs a second ride.
+  await expect(panel.getByText("Muốn ghi nhận thêm một lần không gặp khách, hãy bắt đầu giao lại trước.")).toBeVisible();
+  await expect(panel.getByRole("button", { name: "Không gặp khách" })).toHaveCount(0);
+  await expect(panel.getByRole("button", { name: "Khách từ chối" })).toBeVisible();
+  await accessible(staff, "ride-cash-missed-desk");
   await page.reload();
   await expect(ride.getByText("Lý do: Gọi hai lần không ai nghe máy")).toBeVisible();
   await expect(ride.getByText(`Trả ${amount} tiền mặt khi nhận hàng.`)).toBeVisible();
@@ -337,6 +342,17 @@ for (const locale of ["vi", "en"] as const) {
     }
     expect(said.size).toBe(10);
     await accessible(page, `desk-refused-${locale}`);
+  });
+
+  test(`a second miss without a new ride is refused in ${locale}`, async ({ page }) => {
+    await page.route("**/shipments/parcel/cash", (route) => route.fulfill({ status: 409, json: { detail: { code: "new_trip_required" } } }));
+    await openDesk(page, locale, { ...deskOrder, cash: due, shipments: [{ ...parcel, tracking: null, cash_delivery_attempts: 1 }] });
+    const panel = page.getByRole("region", { name: vi ? "Tiền mặt" : "Cash" });
+    await panel.getByRole("textbox", { name: vi ? "Lý do" : "Reason" }).fill("Vắng");
+    const missed = vi ? "Không gặp khách" : "Customer missed";
+    await panel.getByRole("button", { name: missed }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: missed }).click();
+    await expect(panel.getByRole("alert")).toHaveText(vi ? "Lần giao này đã được ghi nhận rồi. Hãy bắt đầu giao lại trước khi ghi nhận thêm một lần không gặp khách." : "This visit has already been recorded. Start the delivery again before you record another missed visit.");
   });
 
   test(`a parcel that nobody took comes back into stock in ${locale}`, async ({ page }) => {

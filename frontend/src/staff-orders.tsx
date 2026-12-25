@@ -183,7 +183,7 @@ export function StaffOrder({ locale, role }: { locale: Locale; role: string }) {
       : !data ? <Loading locale={locale} /> : <div className="staff-panels">
       <p className="staff-id">{data.id} · {statusLabel(data.cancelled ? "cancelled" : data.state, locale)}</p>
       {!!data.payment_reviews.length && <p role="alert">{reviewText(data.payment_reviews, locale)}</p>}
-      <StaffCash locale={locale} path={path} order={data} reload={async () => { setData(await request<Order>(path)); setActed((count) => count + 1); }} />
+      <StaffCash locale={locale} path={path} order={data} missed={trips.seen?.deliveries.some(({ trip }) => trip.state === "failed")} reload={async () => { setData(await request<Order>(path)); setActed((count) => count + 1); }} />
       <section className="admin-panel"><h2>{vi ? "Sản phẩm" : "Items"}</h2>
         {data.units.length ? <ul>{data.units.map((unit) => <li key={unit.id}>
           <strong>{unit.name}</strong> · {[unit.sku, optionText({ size: unit.size ?? "", finish: unit.finish ?? "" }, locale), statusLabel(unitState(unit, data), locale)].filter(Boolean).join(" · ")}

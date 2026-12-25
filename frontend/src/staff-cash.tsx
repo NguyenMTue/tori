@@ -26,6 +26,7 @@ const refusals: Record<string, { vi: string; en: string }> = {
   pickup_not_ready: { vi: "Đơn này không còn chờ khách nhận. Có thể một đồng nghiệp đã ghi nhận rồi.", en: "This order is no longer waiting for the customer. A colleague may have recorded it already." },
   shipment_not_deliverable: { vi: "Kiện hàng này không còn chờ thu tiền. Có thể một đồng nghiệp đã ghi nhận rồi.", en: "This parcel is no longer waiting for its cash. A colleague may have recorded it already." },
   delivery_attempt_recorded: { vi: "Lần giao này đã được ghi nhận rồi. Hãy xem số lần giao hiện tại.", en: "This visit has already been recorded. Check the current number of visits." },
+  new_trip_required: { vi: "Lần giao này đã được ghi nhận rồi. Hãy bắt đầu giao lại trước khi ghi nhận thêm một lần không gặp khách.", en: "This visit has already been recorded. Start the delivery again before you record another missed visit." },
   cash_return_unavailable: { vi: "Kiện hàng này không đang trên đường về cửa hàng. Có thể một đồng nghiệp đã nhận lại rồi.", en: "This parcel is not on its way back to the store. A colleague may have taken it back already." },
   cash_method_mismatch: { vi: "Đơn này không trả tiền mặt theo cách này. Hãy xem lại cách nhận hàng.", en: "This order is not paid in cash this way. Check how the customer receives it." },
   order_not_accepted: { vi: "Đơn này không còn hiệu lực. Đừng thu tiền và đừng giao hàng.", en: "This order is no longer active. Do not take cash or hand over the items." },
@@ -41,8 +42,8 @@ const refusals: Record<string, { vi: string; en: string }> = {
 };
 const other = { vi: "Chưa ghi nhận được. Hãy tải lại trang rồi thử lại.", en: "This was not recorded. Reload the page, then try again." };
 
-/** The cash of one order: what is due, and what happened at the counter or at the door. Each record is asked for twice. */
-export function StaffCash({ locale, path, order, reload }: { locale: Locale; path: string; order: CashOrder; reload: () => Promise<void> }) {
+/** The cash of one order: what is due, and what happened at the counter or at the door. Each record is asked for twice. After a `missed` ride the next miss waits for a new ride. */
+export function StaffCash({ locale, path, order, missed, reload }: { locale: Locale; path: string; order: CashOrder; missed?: boolean; reload: () => Promise<void> }) {
   const vi = locale === "vi";
   const [question, setQuestion] = useState<Question>();
   const [open, setOpen] = useState(false);
@@ -135,9 +136,9 @@ export function StaffCash({ locale, path, order, reload }: { locale: Locale; pat
       </NativeSelect></Label>}
       <Label className="grow">{back ? vi ? "Lý do" : "Reason" : atDoor ? vi ? "Lý do không giao được" : "Reason it was not delivered" : vi ? "Lý do khách từ chối" : "Reason the customer refused"}<Input name="reason" required maxLength={500} pattern=".*\S.*" title={vi ? "Hãy ghi lý do." : "Enter a reason."} aria-describedby={ride ? "staff-cash-reason" : undefined} /></Label>
       {back ? <Button type="submit" value="return" disabled={busy}>{vi ? "Đã nhận lại kiện hàng" : "Parcel is back"}</Button> : <>
-        {atDoor && <Button type="submit" value="absent" variant="outline" disabled={busy}>{vi ? "Không gặp khách" : "Customer missed"}</Button>}
+        {atDoor && !missed && <Button type="submit" value="absent" variant="outline" disabled={busy}>{vi ? "Không gặp khách" : "Customer missed"}</Button>}
         <Button type="submit" value="refuse" variant="outline" disabled={busy}>{vi ? "Khách từ chối" : "Customer refused"}</Button></>}
-      {ride && <small id="staff-cash-reason" className="basis-full">{vi ? "Nếu không gặp khách, khách sẽ thấy lý do này." : "If the customer was missed, they see this reason."}</small>}
+      {ride && <small id="staff-cash-reason" className="basis-full">{missed ? vi ? "Muốn ghi nhận thêm một lần không gặp khách, hãy bắt đầu giao lại trước." : "To record another missed visit, start the delivery again first." : vi ? "Nếu không gặp khách, khách sẽ thấy lý do này." : "If the customer was missed, they see this reason."}</small>}
     </form>}
     {owed.map((refund) => {
       const sum = formatPrice(refund.amount_minor, locale, "VND");

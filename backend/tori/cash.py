@@ -262,6 +262,14 @@ def cash_delivery(
                 and data.failed_attempts != shipment.cash_delivery_attempts
             ):
                 raise conflict("delivery_attempt_recorded", revision=order.revision)
+            trip = last_trip(db, shipment.id)
+            if (
+                isinstance(data, CashAbsence)
+                and trip is not None
+                and trip.failed_at is not None
+            ):
+                # Nobody has gone out again since the last missed visit.
+                raise conflict("new_trip_required", revision=order.revision)
             shipment.cash_delivery_attempts += 1
             operation = (
                 f"cash:{data.action}:{shipment.id}:{shipment.cash_delivery_attempts}"
@@ -269,7 +277,6 @@ def cash_delivery(
             details["reason"] = data.reason
             shipment_status = "shipped"
             # The simulated ride ends too, or the clock would take it to the door.
-            trip = last_trip(db, shipment.id)
             if trip is not None and trip.failed_at is None:
                 if isinstance(data, CashAbsence):
                     miss(trip, now, data.reason)
