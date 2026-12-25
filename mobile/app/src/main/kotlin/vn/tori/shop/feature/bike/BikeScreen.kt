@@ -104,10 +104,7 @@ fun BikeScreen(
             ) {
                 val bike = load.data
                 Head(bike, state, onChoose, onOpen3d)
-                Wheel(bike, state, onChoose, onRetryNearby) {
-                    Buy(it, cart, onAdd, onOpenCart)
-                    if (!state.gear) OutlinedButton(onTestRide, Modifier.fillMaxWidth()) { Text(stringResource(R.string.ride_title)) }
-                }
+                Wheel(bike, state, onChoose, onRetryNearby, onTestRide) { Buy(it, cart, onAdd, onOpenCart) }
                 Facts(bike, state.gear)
             }
         }
@@ -189,6 +186,7 @@ private fun Wheel(
     state: BikeState,
     onChoose: (String, String) -> Unit,
     onRetryNearby: () -> Unit,
+    onTestRide: () -> Unit,
     buy: @Composable (Variant) -> Unit,
 ) {
     val vi = isVietnamese()
@@ -228,6 +226,8 @@ private fun Wheel(
                     state.nearby.data?.let { Promises(it, variant.pickupOnly) }
                     Promise(R.string.returns, stringResource(R.string.returns_text))
                 }
+                // Also for a size that is sold out: a store may have another one to try.
+                if (!state.gear) OutlinedButton(onTestRide, Modifier.fillMaxWidth()) { Text(stringResource(R.string.ride_title)) }
             }
         }
     }
