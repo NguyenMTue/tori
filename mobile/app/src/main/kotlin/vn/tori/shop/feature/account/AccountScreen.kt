@@ -8,9 +8,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.foundation.text.input.maxLength
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -109,7 +107,6 @@ private fun ColumnScope.SignIn(state: AccountState, onSignIn: (String, String) -
         state = password,
         modifier = Modifier.fillMaxWidth().semantics { contentType = ContentType.Password },
         label = { Text(stringResource(R.string.password)) },
-        inputTransformation = InputTransformation.maxLength(256),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
         onKeyboardAction = { send() },
     )

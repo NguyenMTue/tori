@@ -53,8 +53,8 @@ import vn.tori.shop.data.api.BikeDetail
 import vn.tori.shop.data.api.Load
 import vn.tori.shop.data.api.Variant
 import vn.tori.shop.data.api.data
-import vn.tori.shop.data.isConverted
 import vn.tori.shop.data.gearFacts
+import vn.tori.shop.data.isConverted
 import vn.tori.shop.data.isRealSize
 import vn.tori.shop.data.mainParts
 import vn.tori.shop.data.pairedVariant
