@@ -10,7 +10,7 @@ Các bước dưới đây đã được bấm thử trên bản chạy ở máy
 
    ```sh
    uv run --locked python -m tori.demo --activity
-   uv run --locked python -m tori.demo --desk-samples
+   uv run --locked python -m tori.demo --desk-samples --local-only
    ```
 
 2. Mở bốn cửa sổ trình duyệt **tách nhau** (bốn hồ sơ Chrome, hoặc bốn trình duyệt), vì mỗi trình duyệt chỉ giữ một tài khoản. Mật khẩu do trưởng nhóm giữ, không ghi vào tài liệu hay màn hình chiếu.
