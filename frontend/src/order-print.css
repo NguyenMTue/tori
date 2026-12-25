@@ -29,12 +29,6 @@
   font-size: var(--small);
 }
 
-.order-line-meta {
-  display: block;
-  color: var(--muted);
-  font-size: var(--small);
-}
-
 @media print {
   @page {
     margin: 14mm;
@@ -110,9 +104,16 @@
     color: #111 !important;
   }
 
-  .order-slip-notice p + p,
-  .order-line-meta {
+  .order-slip-notice p + p {
     color: #333 !important;
+  }
+
+  .order-sheet li[data-print-meta]::after {
+    content: attr(data-print-meta);
+    display: block;
+    margin-top: .15rem;
+    color: #333 !important;
+    font-size: var(--small);
   }
 
   .order-sheet a {

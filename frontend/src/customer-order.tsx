@@ -246,7 +246,7 @@ function OrderView({ locale, orderId, result }: { locale: Locale; orderId: strin
           if (!quantity) return null;
           const photo = line.photos?.[0];
           const meta = [line.sku, line.unit_minor !== undefined ? money(line.unit_minor * quantity) : undefined].filter(Boolean).join(" · ");
-          return <li key={line.id}>{photo && <img className="me-2 inline-block h-12 w-16 object-contain" src={thumbnail(photo.url)} alt={photo[locale === "vi" ? "alt_vi" : "alt_en"]} loading="lazy" />}{quantity} × {[line.name, optionText(line.options, locale)].filter(Boolean).join(" · ")}{meta && <span className="order-line-meta">{meta}</span>}</li>;
+          return <li key={line.id} data-print-meta={meta || undefined}>{photo && <img className="me-2 inline-block h-12 w-16 object-contain" src={thumbnail(photo.url)} alt={photo[locale === "vi" ? "alt_vi" : "alt_en"]} loading="lazy" />}{quantity} × {[line.name, optionText(line.options, locale)].filter(Boolean).join(" · ")}</li>;
         })}</ul></>}
         {order.state === "kept" && <FirstService key={version} locale={locale} path={path} />}
         <OrderWarranty path={path} version={version} reload={() => setVersion((current) => current + 1)} locale={locale} />

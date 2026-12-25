@@ -188,7 +188,8 @@ for (const locale of ["vi", "en"] as const) {
     await expect(notice).toBeVisible();
     await expect(notice).toContainText("không phải hóa đơn thuế / hóa đơn giá trị gia tăng (GTGT)");
     await expect(notice).toContainText("not a tax or VAT invoice");
-    await expect(page.getByText("TORI-GIANT-ESCAPE-DISC-2-3")).toBeVisible();
+    const lineItem = page.getByRole("listitem").filter({ hasText: /^1 × Giant Escape Disc 2/ });
+    await expect(lineItem).toHaveText(locale === "vi" ? "1 × Giant Escape Disc 2 · Cỡ M" : "1 × Giant Escape Disc 2 · Size M");
 
     const printBtn = page.getByRole("button", { name: locale === "vi" ? "In phiếu đơn hàng" : "Print order slip" });
     await printBtn.click();
@@ -200,6 +201,9 @@ for (const locale of ["vi", "en"] as const) {
     await expect(page.locator(".site-footer")).toBeHidden();
     await expect(printBtn).toBeHidden();
     await expect(notice).toBeVisible();
+    const printMeta = await lineItem.evaluate((el) => getComputedStyle(el, "::after").content);
+    expect(printMeta).toContain("TORI-GIANT-ESCAPE-DISC-2-3");
+    expect(printMeta).toContain(locale === "vi" ? "14.790.000" : "14,790,000");
     expect(await fits(page)).toBe(true);
     expect(errors).toEqual([]);
     expect(badResponses).toEqual([]);
