@@ -1,12 +1,13 @@
 """Search and filters of the staff order list."""
 
+from datetime import datetime
 from unicodedata import normalize
 from uuid import UUID, uuid4
 
 import pytest
 import test_checkout
 from fastapi.testclient import TestClient
-from sqlalchemy import inspect, select, update
+from sqlalchemy import event, inspect, select, update
 from sqlalchemy.orm import Session
 from test_cash import sign_in
 from test_checkout import (
@@ -298,7 +299,11 @@ def test_order_search_and_filters_stay_inside_store_rights(
                     "cancelled",
                     "payment_reviews",
                     "customer_name",
+                    "placed_at",
+                    "currency",
+                    "total_minor",
                 }
+                assert client is admin or row["total_minor"] is None
             for order_id, name in ((here, "Nguyễn Văn"), (there, "Trần Thị")):
                 if order_id in rows:
                     assert rows[order_id]["customer_name"] == f"{name} {mark}"
@@ -369,3 +374,68 @@ def test_order_search_by_name_ignores_accents(
             for term in (f"{typed} {mark}", normalize("NFD", f"{typed} {mark}")):
                 answer = admin.get("/api/admin/orders", params={"q": term})
                 assert {UUID(row["id"]) for row in answer.json()} == orders, term
+
+
+def test_order_date_on_the_list_and_the_customer_page_and_total_for_administrators(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    buyer, sku, stores = checkout_data
+    body = pay_request(
+        buyer,
+        sku,
+        1,
+        pickup_store_id=stores[0],
+        pickup_slot_id=pickup_slot(stores[0]),
+    )
+    placed = buyer.post(
+        "/api/orders", headers={**headers, "Idempotency-Key": uuid4().hex}, json=body
+    )
+    order_id = placed.json()["order_id"]
+    engine = database_engine()
+    with Session(engine) as db:
+        saved = db.get_one(Order, UUID(order_id))
+        at, total = datetime.fromisoformat(saved.snapshot["reserved_at"]), 6_500_125
+    with (
+        TestClient(app, base_url=origin, client=(uuid4().hex, 5000)) as admin,
+        TestClient(app, base_url=origin, client=(uuid4().hex, 5000)) as staff,
+    ):
+        staff_login(admin, None)
+        staff_login(staff, stores[0])
+
+        def shown(client: TestClient, path: str) -> tuple[datetime | None, object]:
+            data = client.get(path, params={"q": order_id}).json()
+            row = data[0] if isinstance(data, list) else data
+            day = row["placed_at"]
+            return day and datetime.fromisoformat(day), row.get("total_minor")
+
+        listed = "/api/admin/orders"
+        assert shown(admin, listed) == (at, total)
+        # Order values add up to revenue, which one store cannot see.
+        assert shown(staff, listed) == (at, None)
+        assert shown(buyer, f"/api/orders/{order_id}") == (at, total)
+
+        statements: list[str] = []
+
+        def count(*args: object) -> None:
+            statements.append(str(args[2]))
+
+        event.listen(engine, "before_cursor_execute", count)
+        try:
+            admin.get(listed, params={"q": order_id, "limit": 1})
+            one = len(statements)
+            admin.get(listed, params={"limit": 100})
+        finally:
+            event.remove(engine, "before_cursor_execute", count)
+        # The session, the rows, their reviews and what was cancelled.
+        assert one <= 5 and len(statements) - one <= 5
+
+        # An order from before the time was stored has no date to show.
+        with Session(engine) as db, db.begin():
+            saved = db.get_one(Order, UUID(order_id))
+            saved.snapshot = {
+                key: value
+                for key, value in saved.snapshot.items()
+                if key != "reserved_at"
+            }
+        assert shown(admin, listed) == (None, total)
+        assert shown(buyer, f"/api/orders/{order_id}") == (None, total)
