@@ -68,6 +68,7 @@ from tori.models import (
     OrderHistory,
     OrderLine,
     OrderUnit,
+    Refund,
     ReturnPhoto,
     Service,
     TradeIn,
@@ -1956,6 +1957,67 @@ def test_no_new_words_on_the_trade_in_of_a_deleted_account(shop: Shop) -> None:
         )
         assert late.status_code == 409, late.text
         assert late.json()["detail"]["code"] == "trade_in_closed"
+
+
+def test_a_credit_that_comes_back_after_the_request_blocks_the_deletion(
+    shop: Shop,
+) -> None:
+    buyer, admin, sku, stores = shop
+    credit = quoted_credit(sku, stores[0], 2_000_000)
+    # Not one of these: the old bike is still at home.
+    quoted_credit(sku, stores[0], 1_000_000)
+    order_id = credit_purchase(buyer, sku, stores[0], credit)
+    capture(order_id)
+    collect_checked(admin, order_id)
+
+    def ask() -> None:
+        assert buyer.post("/api/me/deletion", headers=headers).status_code == 200
+
+    def reasons() -> list[str]:
+        with Session(database_engine()) as db:
+            return blockers(db, db.get_one(User, buyer_id(sku)))
+
+    def confirm() -> tuple[int, object]:
+        with Session(database_engine()) as db:
+            request = db.scalars(
+                select(AccountDeletion.id).where(
+                    AccountDeletion.user_id == buyer_id(sku),
+                    AccountDeletion.withdrawn_at.is_(None),
+                )
+            ).one()
+        answer = admin.post(
+            f"/api/admin/account-deletions/{request}/confirm", headers=headers
+        )
+        return answer.status_code, answer.json()["detail"] if answer.content else None
+
+    ask()
+    assert reasons() == ["waiting_points"]
+    assert return_unit(buyer, admin, order_id, 0, "faulty") == 4_500_125
+    with Session(database_engine()) as db, db.begin():
+        db.execute(
+            update(Refund).where(Refund.order_id == order_id).values(status="succeeded")
+        )
+    assert confirm() == (
+        409,
+        {"code": "deletion_blocked", "reasons": ["trade_in_credit"]},
+    )
+    # A credit nobody can use any more holds nothing up.
+    with Session(database_engine()) as db, db.begin():
+        row = db.get_one(TradeIn, credit)
+        kept, row.expires_at = row.expires_at, database_time(db)
+    assert reasons() == []
+    with Session(database_engine()) as db, db.begin():
+        db.get_one(TradeIn, credit).expires_at = kept
+    assert reasons() == ["trade_in_credit"]
+    # Asking again is done with the credit in sight, so it gives the credit up.
+    withdrawn = buyer.delete("/api/me/deletion", headers=headers)
+    assert withdrawn.status_code == 204, withdrawn.text
+    [mine] = [
+        row for row in buyer.get("/api/me/trade-ins").json() if row["received_order_id"]
+    ]
+    assert mine["usable"] is True
+    ask()
+    assert confirm() == (204, None)
 
 
 def test_the_export_tells_what_the_order_page_tells_about_the_old_bike(
