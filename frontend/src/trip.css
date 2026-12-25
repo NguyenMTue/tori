@@ -1,26 +1,22 @@
-/* The simulated delivery: a map or a drawn road, with the same facts as text beside it. */
+/* The simulated delivery: a drawn road or a map, with the same facts as text below it. */
 .trip {
   --map-land: #eef2f3; --map-green: #dbe6cf; --map-water: #c3d6e0; --map-house: #dde3e6; --map-street: #ffffff; --map-edge: #d3dbdf; --map-text: #3b474e; --map-ridden: #50591b; --map-ahead: #a3b43c;
   position: relative;
-  width: min(72rem, 100vw - 2 * var(--edge));
-  margin-block: var(--s-3);
-  /* Wider than the narrow order page around it. */
-  margin-inline: calc(50% - min(72rem, 100vw - 2 * var(--edge)) / 2);
+  margin-block: var(--s-2);
   overflow: hidden;
   border-radius: var(--radius);
   background: var(--panel);
 }
 [data-theme="dark"] .trip { --map-land: #1f272c; --map-green: #29352a; --map-water: #1b3445; --map-house: #2d373d; --map-street: #46535b; --map-edge: #161c20; --map-text: #dbe4e8; --map-ridden: #d5e67d; --map-ahead: #7f8c3f; }
-.staff-panels .trip { width: 100%; margin: var(--s-2) 0; background: var(--surface); }
-.trip:not([data-map]) { width: 100%; margin-inline: 0; }
+.staff-panels .trip { background: var(--surface); }
 .trip-view { position: relative; display: grid; height: min(54svh, 26rem); background: var(--map-land); }
 .trip-view > [role="status"] { place-self: center; margin: 0; }
 .trip-map, .trip-canvas, .trip-drawn, .trip-drawn > svg { width: 100%; height: 100%; min-height: 0; }
 .trip-text { padding: var(--s-3); }
-.trip-text h2 { margin: .6rem 0 .3rem; }
+.trip-text h3 { margin: .6rem 0 .3rem; }
 .trip-text > p { margin-bottom: .4rem; }
 .trip-label { display: inline-block; padding: .2rem .8rem; border-radius: var(--round); background: var(--rim); color: var(--on-rim); font-size: var(--small); font-weight: 700; }
-.trip-text > .trip-note { margin: 1rem 0 0; color: var(--muted); font-size: var(--small); }
+.trip-note { margin: 1rem 0 0; color: var(--muted); font-size: var(--small); }
 .trip-steps { display: grid; gap: .7rem; margin: 1.2rem 0; padding: 0; list-style: none; color: var(--muted); }
 .trip-steps li { display: grid; grid-template-columns: 1rem 1fr auto; align-items: center; gap: .75rem; }
 .trip-steps li::before { content: ""; width: 1rem; height: 1rem; border: 2px solid var(--border); border-radius: 50%; }
@@ -40,10 +36,5 @@
 .trip-ground { fill: var(--wheel); }
 .trip-lane { fill: none; stroke: var(--rim); stroke-width: 3; }
 .trip-drawn text { fill: var(--on-wheel); font: 700 19px "Be Vietnam Pro", sans-serif; }
-/* The next answer comes in five seconds: glide there instead of jumping. */
-.trip-bird[data-moving] { transition: transform 5s linear; }
-@media (min-width: 900px) {
-  .trip[data-map] { display: grid; grid-template-columns: minmax(0, 1fr) 24rem; }
-  .trip[data-map] .trip-view { height: 100%; min-height: 32rem; }
-  .trip[data-map] .trip-text { padding: var(--s-4) var(--s-3); }
-}
+/* The page counts on once a second: glide there instead of jumping. */
+.trip-bird[data-moving] { transition: transform 1s linear; }
