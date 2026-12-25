@@ -41,6 +41,8 @@ from tori.account import Mailbox
 from tori.account_deletion import blockers, erase, lock_history, page_size
 from tori.account_export import guest_visits, linked_orders
 from tori.account_mail import queue_proof
+from tori.assistant_ai import guest_owner
+from tori.assistant_memory import Owner, remember
 from tori.auth import login_provider, passwords
 from tori.db import Base, database_engine
 from tori.held_refunds import refund_provider
@@ -968,6 +970,88 @@ def test_a_claimed_guest_order_goes_with_the_account(shop: Shop) -> None:
     assert done.status_code == 204, done.text
     assert traces(mark) == traces(email) == set()
     assert traces(kept) == {"assistant_exchanges"}
+
+
+@accessory
+def test_an_answer_finished_after_the_deletion_is_not_stored(shop: Shop) -> None:
+    mark, kept = (f"pii-{uuid4().hex[:24]}" for _ in range(2))
+    client, buyer, rider = (visitor(uuid4().hex) for _ in range(3))
+    email = sign_in(client, email=f"{mark}@example.test")
+    order_id = test_account_data.place(buyer, shop, mark, None)
+    [day] = test_abuse_limits.open_days(shop.stores[0], 1)
+    booked = test_abuse_limits.book(
+        rider, shop.stores[0], test_abuse_limits.at(day, 0), email
+    )
+    assert booked.status_code == 201, booked.text
+    visit = UUID(booked.json()["id"])
+    with Session(database_engine()) as db, db.begin():
+        close_without_capture(db, order_id)
+        db.get_one(Booking, visit).state = "completed"
+        somebody = GuestSession(
+            token_hash=uuid4().bytes, expires_at=database_time(db) + timedelta(days=1)
+        )
+        db.add(somebody)
+        db.flush()
+        session = db.scalars(
+            select(LoginSession.token_hash)
+            .join(User, User.id == LoginSession.user_id)
+            .where(User.email == email)
+        ).one()
+        guests = [
+            db.get_one(GuestSession, guest_id)
+            for guest_id in (
+                db.get_one(Order, order_id).principal,
+                db.get_one(Assessment, visit).principal,
+            )
+        ]
+        # The questions are asked before the deletion; the answers come after it.
+        asked = [Owner(session_hash=session), *map(guest_owner, guests)]
+        other = guest_owner(somebody)
+    requested(client)
+    [row] = [row for row in desk_pages(shop.admin) if row["email"] == email]
+    done = shop.admin.post(f"{desk_url}/{row['id']}/confirm")
+    assert done.status_code == 204, done.text
+    for owner in asked:
+        remember(owner, f"I am {mark}", f"Hello {mark}", [])
+    remember(other, f"I am {kept}", f"Hello {kept}", [])
+    assert traces(mark) == set()
+    assert traces(kept) == {"assistant_exchanges"}
+
+
+@accessory
+@pytest.mark.parametrize("first", ["session", "guest"])
+def test_confirming_takes_its_locks_in_the_order_of_a_guest_request(
+    shop: Shop, first: str
+) -> None:
+    """While it waits for a session or a guest, it holds nothing they ask for next."""
+    mark = f"pii-{uuid4().hex[:24]}"
+    client = visitor(uuid4().hex)
+    email = sign_in(client, email=f"{mark}@example.test")
+    order_id = test_account_data.place(visitor(uuid4().hex), shop, mark, None)
+    with Session(database_engine()) as db, db.begin():
+        close_without_capture(db, order_id)
+        principal = db.get_one(Order, order_id).principal
+    requested(client)
+    [row] = [row for row in desk_pages(shop.admin) if row["email"] == email]
+    session = (
+        select(LoginSession.token_hash)
+        .join(User, User.id == LoginSession.user_id)
+        .where(User.email == email)
+        .with_for_update(of=LoginSession)
+    )
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with Session(database_engine()) as db, db.begin():
+            if first == "session":
+                assert db.scalar(session)
+            else:
+                db.get_one(GuestSession, principal, with_for_update=True)
+            done = pool.submit(shop.admin.post, f"{desk_url}/{row['id']}/confirm")
+            wait_until_blocking(db)
+            if first == "session":
+                db.get_one(GuestSession, principal, with_for_update={"nowait": True})
+            db.get_one(Order, order_id, with_for_update={"nowait": True})
+        response = done.result(timeout=20)
+    assert response.status_code == 204, response.text
 
 
 @accessory
