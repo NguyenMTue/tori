@@ -117,7 +117,7 @@ function AssistantChat({ locale, threadId, product, questions, getFilters, manua
 
   function addCards(items: AssistantCard[]) {
     setCards((previous) => [...new Map([...previous, ...items].map((item) => [item.slug, item])).values()]);
-    setViewed((previous) => [...items, ...previous.filter(({ slug }) => !items.some((item) => item.slug === slug))].slice(0, 4));
+    setViewed((previous) => [...items, ...previous].filter(({ slug }, index, all) => all.findIndex((item) => item.slug === slug) === index).slice(0, 4));
   }
 
   /** An offer or a card from an answer that failed must not stay on screen. */

@@ -123,6 +123,9 @@ export function Workshop({ locale }: { locale: Locale }) {
   const [error, setError] = useState<unknown>();
   const [busy, setBusy] = useState(false);
   const replay = useRef<{ payload: string; key: string } | null>(null);
+  const picker = useRef<HTMLHeadingElement>(null);
+  // On a phone the times open far below the pressed button.
+  useEffect(() => { if (selected) picker.current?.focus(); }, [selected]);
   useEffect(() => { read<Catalogue>("/services").then(setCatalogue).catch(setError); }, []);
   return <section className="workshop-page">
     <p className="workshop-kicker">{text("TORI / SERVICE", "TORI / DỊCH VỤ")}</p>
@@ -137,7 +140,7 @@ export function Workshop({ locale }: { locale: Locale }) {
       <Button variant={service.assessment ? "default" : "outline"} aria-pressed={service.code === selected?.code} onClick={() => setSelected(service)}>{text("Choose", "Chọn")} {service[`name_${locale}`]}</Button>
     </article>)}</div>
     {selected && catalogue && <section aria-label={text("Select an appointment", "Chọn lịch hẹn")}>
-      <h2>{selected[`name_${locale}`]}</h2>
+      <h2 ref={picker} tabIndex={-1}>{selected[`name_${locale}`]}</h2>
       <p>{selected.assessment ? text("No payment to book. If you approve repairs, settle the quote at the store.", "Không cần thanh toán khi đặt lịch. Nếu đồng ý sửa chữa, bạn thanh toán tại cửa hàng.") : text("Prepaid at checkout. Parts and work outside the stated scope are not included. Cancel before the start for a full refund; a no-show keeps a 30% fee.", "Thanh toán trước khi đặt hàng. Không bao gồm phụ tùng và công việc ngoài phạm vi nêu trên. Hủy trước giờ hẹn được hoàn toàn bộ; nếu vắng mặt, xưởng giữ 30%.")}</p>
       <SlotPicker key={selected.code} locale={locale} service={selected.code} stores={catalogue.stores} askContact={selected.assessment} busy={busy} onPick={async (store_id, starts_at, service_revision, contact) => {
         setBusy(true);
@@ -307,6 +310,9 @@ function AssessmentEditor({ locale, initial, onChange }: { locale: Locale; initi
   const [busy, setBusy] = useState(false);
   const [lines, setLines] = useState<Line[]>([]);
   const repair = initial.service_code === "repair-assessment";
+  const title = useRef<HTMLHeadingElement>(null);
+  // The list above can be fifty rows long, so the chosen booking would open out of view.
+  useEffect(() => { title.current?.focus(); }, []);
   useEffect(() => { if (repair) readQuote<StaffQuote>(path).then(setQuote).catch(setError); else setQuote(null); }, [path, repair]);
   const act = async (callback: () => Promise<void>) => {
     setBusy(true); setError(undefined);
@@ -315,7 +321,7 @@ function AssessmentEditor({ locale, initial, onChange }: { locale: Locale; initi
   };
   const editable = repair && booking.state === "completed" && quote !== undefined;
   return <article className="workshop-panel">
-    <h2>{repair ? text("Assessment", "Kiểm tra xe") : initial[`name_${locale}`] || initial.name} {booking.id.slice(0, 8)}</h2>
+    <h2 ref={title} tabIndex={-1}>{repair ? text("Assessment", "Kiểm tra xe") : initial[`name_${locale}`] || initial.name} {booking.id.slice(0, 8)}</h2>
     {initial.visit && <p>{[initial.visit[`name_${locale}`] ?? initial.visit.name, options(initial.visit, locale), initial.visit.sku].filter(Boolean).join(" · ")}</p>}
     <Link to={`/workshop/bookings/${booking.id}`}>{text("Customer booking link", "Liên kết lịch hẹn cho khách")}</Link>
     <p>{text("Contact", "Liên hệ")}: {initial.contact ?? text("Not recorded", "Chưa có")}</p>

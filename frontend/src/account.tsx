@@ -42,7 +42,7 @@ const labels = {
 
 const modes = ["login", "signup", "verify", "forgot", "reset", "order-access", "claim"] as const;
 type OrderReference = { order_id: string };
-type AccountOrder = OrderReference & { state: "pending" | "checking" | "kept" | "closed"; cancelled?: boolean; currency: "VND" | "USD"; total_minor: number };
+type AccountOrder = OrderReference & { state: "pending" | "checking" | "kept" | "closed"; cancelled?: boolean; has_bike?: boolean; currency: "VND" | "USD"; total_minor: number };
 
 async function api<T>(path: string, body?: Record<string, FormDataEntryValue | string>, method = body ? "POST" : "GET"): Promise<T> {
   const response = await fetch(`/api${path}`, {
@@ -192,14 +192,15 @@ function AccountHome({ locale }: { locale: Locale }) {
     {orders && <><h2>{copy.orders}</h2>{orders.length ? <ul className="account-orders">
       {orders.map((order) => <li key={order.order_id}>
         <Link to={`/orders/${order.order_id}`}>{order.order_id}</Link>
-        {order.state === "kept" && !order.cancelled && <span><Link to={`/orders/${order.order_id}/handover`}>{locale === "vi" ? "Phiếu bàn giao" : "Handover Card"}</Link></span>}
+        {order.state === "kept" && !order.cancelled && order.has_bike !== false && <span><Link to={`/orders/${order.order_id}/handover`}>{locale === "vi" ? "Phiếu bàn giao" : "Handover Card"}</Link></span>}
         <span>{copy[order.cancelled ? "cancelled" : order.state]} · {new Intl.NumberFormat(locale, { style: "currency", currency: order.currency }).format(order.total_minor / (order.currency === "USD" ? 100 : 1))}</span>
       </li>)}
     </ul> : <Nothing next={<Link to="/bikes">{locale === "vi" ? "Xem xe đạp" : "Shop bikes"}</Link>}>{copy.none}</Nothing>}<Link to="/account/claim">{copy.claim}</Link><RewardWallet locale={locale} /><TradeIns locale={locale} /></>}
   </section>;
 }
 
-function SocialConfirmation() {
+function SocialConfirmation({ locale }: { locale: Locale }) {
+  const vi = locale === "vi";
   const location = useLocation();
   const navigate = useNavigate();
   const { invalidate } = useCart();
@@ -224,13 +225,13 @@ function SocialConfirmation() {
   }
 
   return <section className="account-panel" aria-labelledby="account-title">
-    <h1 id="account-title">Confirm your email</h1>
-    {!token ? <p>Open the link in your email to continue.</p> :
+    <h1 id="account-title">{vi ? "Xác nhận email của bạn" : "Confirm your email"}</h1>
+    {!token ? <p>{labels[locale].missing}</p> :
       <form onSubmit={confirm}>
-        <p>Confirm only if you started this sign-up.</p>
-        {status === "failed" && <p role="alert">Could not confirm this link. <Link to="/account/login">Go to sign-in</Link></p>}
-        {status === "other-browser" && <p role="alert">Open this link in the browser where you started.</p>}
-        <WaitButton type="submit" busy={status === "working"}>Confirm</WaitButton>
+        <p>{vi ? "Chỉ xác nhận nếu chính bạn đã đăng ký." : "Confirm only if you started this sign-up."}</p>
+        {status === "failed" && <p role="alert">{vi ? "Không thể xác nhận liên kết này." : "Could not confirm this link."} <Link to="/account/login">{vi ? "Tới trang đăng nhập" : "Go to sign-in"}</Link></p>}
+        {status === "other-browser" && <p role="alert">{vi ? "Hãy mở liên kết này trong trình duyệt mà bạn đã dùng để đăng ký." : "Open this link in the browser where you started."}</p>}
+        <WaitButton type="submit" busy={status === "working"}>{vi ? "Xác nhận" : "Confirm"}</WaitButton>
       </form>}
   </section>;
 }
@@ -238,9 +239,9 @@ function SocialConfirmation() {
 export function Account({ locale }: { locale: Locale }) {
   const location = useLocation();
   if (location.pathname === "/account/social-check") {
-    return <section className="account-panel"><h1>Check your email to continue</h1></section>;
+    return <section className="account-panel"><h1>{locale === "vi" ? "Kiểm tra email để tiếp tục" : "Check your email to continue"}</h1></section>;
   }
-  if (location.pathname === "/account/social-confirm") return <SocialConfirmation key={location.key} />;
+  if (location.pathname === "/account/social-confirm") return <SocialConfirmation locale={locale} key={location.key} />;
   if (location.pathname === "/account/security") return <AccountSecurity locale={locale} />;
   const mode = modes.find((entry) => location.pathname === `/account/${entry}`);
   return mode ? <AccountForm key={location.key} locale={locale} mode={mode} /> : <AccountHome locale={locale} />;

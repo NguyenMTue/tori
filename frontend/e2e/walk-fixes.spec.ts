@@ -109,3 +109,84 @@ test("the size text covers the rim line, the rate line keeps the margin and blac
   await expect(credit).toBeVisible();
   expect.soft((await credit.boundingBox())!.x).toBeGreaterThanOrEqual(16);
 });
+
+test("the pages of a Google or Facebook sign-up speak Vietnamese", async ({ page }) => {
+  await page.goto("/account/social-check");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Kiểm tra email để tiếp tục");
+  await page.goto("/account/social-confirm");
+  await expect(page.locator("main")).toContainText("Hãy mở liên kết trong email để tiếp tục.");
+  for (const [status, message] of [[409, "Hãy mở liên kết này trong trình duyệt mà bạn đã dùng để đăng ký."], [400, "Không thể xác nhận liên kết này. Tới trang đăng nhập"]] as const) {
+    await page.route("**/api/auth/social/confirm", (route) => route.fulfill({ status, json: {} }));
+    await page.goto("/account/social-check");
+    await page.goto("/account/social-confirm#token=fixture");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Xác nhận email của bạn");
+    await expect(page.locator("main")).toContainText("Chỉ xác nhận nếu chính bạn đã đăng ký.");
+    await page.getByRole("button", { name: "Xác nhận" }).click();
+    await expect(page.getByRole("alert")).toHaveText(message);
+  }
+});
+
+test("only an order with a bike links to a handover card", async ({ page }) => {
+  const row = { state: "kept", cancelled: false, currency: "VND", total_minor: 295000 };
+  await page.route("**/api/me", (route) => route.fulfill({ json: { email: "buyer@example.test", role: "customer" } }));
+  await page.route("**/api/me/orders", (route) => route.fulfill({ json: [{ ...row, order_id: "bottle", has_bike: false }, { ...row, order_id: "bike", has_bike: true }] }));
+  await page.goto("/account");
+  await expect(page.getByRole("link", { name: "Phiếu bàn giao" })).toHaveCount(1);
+  await expect(page.getByRole("link", { name: "Phiếu bàn giao" })).toHaveAttribute("href", "/orders/bike/handover");
+});
+
+test("the day of the exchange rate and of a checked price reads like every other date", async ({ page }) => {
+  await dollars(page);
+  await page.goto("/bikes");
+  await expect(page.locator("main small time")).toHaveText("Dec 25, 2026");
+  await page.route("**/api/me", (route) => route.fulfill({ json: { email: "admin@example.test", role: "admin" } }));
+  await page.route("**/api/admin/products/bike?*", (route) => route.fulfill({ json: { slug: "bike", kind: "bike", category: "city", lifecycle: "active", revision: 1, translations: {}, stock: [],
+    provenance: { id: "bike", price: { vnd: 19900000, source: { accessed_on: "2026-12-15" } } } } }));
+  await page.goto("/admin/products/bike");
+  await expect(page.locator(".admin-panel p").filter({ hasText: "19,900,000" })).toContainText("Dec 15, 2026");
+});
+
+test("the cart names a workshop service, not its code", async ({ page }) => {
+  await page.route("**/api/cart", (route) => route.fulfill({ json: { checkout_id: "fixture", revision: 2, usd_rate: null, lines: [],
+    services: [{ id: "visit", service: "quick-check", store_id: 1, starts_at: "2099-06-01T03:00:00Z" }] } }));
+  await page.goto("/cart");
+  await expect(page.locator(".cart-service strong")).toHaveText("Kiểm tra nhanh");
+  await page.getByRole("combobox", { name: "Ngôn ngữ" }).selectOption("en");
+  await expect(page.locator(".cart-service strong")).toHaveText("Quick Check");
+});
+
+test("choosing a workshop service brings its times into view", async ({ page }) => {
+  await page.goto("/workshop");
+  await page.getByRole("button", { name: "Chọn Lắp ráp và kiểm tra" }).click();
+  await expect(page.getByRole("region", { name: "Chọn lịch hẹn" }).getByRole("heading")).toBeInViewport();
+});
+
+test("the desk shows whole buttons in a long support queue", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.route("**/api/me", (route) => route.fulfill({ json: { email: "staff@example.test", role: "staff" } }));
+  const threads = Array.from({ length: 8 }, (_, index) => ({ id: `${index}0000000-0000-4000-8000-000000000001`, assigned: false, position: index + 1, closed: false, created_at: "2026-12-25T02:00:00Z" }));
+  await page.route("**/api/support/**", (route) => route.fulfill({ json: route.request().url().endsWith("/hours")
+    ? { revision: 0, week: Array(7).fill(null), holidays: {} } : { role: "staff", order_id: null, threads, open: false, next_open: null } }));
+  await page.goto("/admin/support");
+  const queued = page.locator(".support-layout aside button");
+  await expect(queued).toHaveCount(8);
+  for (const button of await queued.all()) expect(await button.evaluate((node) => node.scrollHeight - node.clientHeight)).toBeLessThanOrEqual(1);
+});
+
+test("the desk brings a chosen booking into view", async ({ page }) => {
+  await page.route("**/api/me", (route) => route.fulfill({ json: { email: "staff@example.test", role: "staff" } }));
+  const booking = (index: number) => ({ id: `visit-${index}`, service_code: "test-ride", name: "Test Ride", name_vi: "Đạp thử xe", name_en: "Test Ride", state: "booked", revision: 1, starts_at: "2099-06-01T03:00:00Z", ends_at: "2099-06-01T03:30:00Z" });
+  await page.route("**/api/admin/workshop/assessments?*", (route) => route.fulfill({ json: Array.from({ length: 30 }, (_, index) => booking(index)) }));
+  await page.goto("/admin/workshop/assessments");
+  await page.getByRole("button", { name: /visit-0$/ }).click();
+  await expect(page.getByRole("heading", { level: 2, name: /^Đạp thử xe/ })).toBeInViewport();
+});
+
+test("a signed-in member of staff learns why the cart does not open", async ({ page }) => {
+  await page.route("**/api/cart", (route) => route.fulfill({ status: 401, json: { detail: { code: "customer_session_required" } } }));
+  for (const path of ["/cart", "/checkout"]) {
+    await page.goto(path);
+    await expect(page.locator("main")).toContainText("Tài khoản nhân viên không có giỏ hàng. Hãy đăng xuất ở trang Tài khoản để mua hàng.");
+    await expect(page.getByRole("button", { name: "Tải lại giỏ hàng" })).toHaveCount(0);
+  }
+});
