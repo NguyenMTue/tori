@@ -14,7 +14,7 @@ async function layoutShift(page: Page, path: string) {
       }
     }).observe({ type: "layout-shift", buffered: true });
   });
-  await page.route("**/api/**", async (route) => { await new Promise((resolve) => setTimeout(resolve, 400)); await route.continue(); });
+  await page.route("**/api/**", async (route) => { await new Promise((resolve) => setTimeout(resolve, 400)); await route.fallback(); });
   await page.route(/\.(webp|jpe?g|png)(\?|$)/, async (route) => { await new Promise((resolve) => setTimeout(resolve, 700)); await route.continue(); });
   await page.goto(path);
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
@@ -28,6 +28,13 @@ for (const path of ["/bikes", "/riding-gear", product, "/stores", "/workshop", "
     expect(shifts.reduce((total, { value }) => total + value, 0), JSON.stringify(shifts, null, 1)).toBeLessThan(0.1);
   });
 }
+
+test("the staff pages do not jump while it is still unknown who is signed in", async ({ page }) => {
+  await page.route("**/api/admin/**", (route) => route.fulfill({ json: [] }));
+  await page.route("**/api/me", async (route) => { await new Promise((resolve) => setTimeout(resolve, 400)); await route.fulfill({ json: { email: "staff@example.test", role: "staff" } }); });
+  const shifts = await layoutShift(page, "/admin/orders");
+  expect(shifts.reduce((total, { value }) => total + value, 0), JSON.stringify(shifts, null, 1)).toBeLessThan(0.1);
+});
 
 test("home, list and product load no code of the account, checkout, admin, bench or 3D pages", async ({ page }) => {
   const scripts: string[] = [];
