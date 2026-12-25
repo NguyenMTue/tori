@@ -133,28 +133,29 @@ export function StaffOrders({ locale }: { locale: Locale }) {
   const filter = (change: Partial<typeof filters>) => setList({ filters: { ...filters, ...change }, offset: 0 });
   return <>
     <h1>{vi ? "Đơn hàng" : "Orders"}</h1>
-    <OpenWarrantyRequests locale={locale} />
-    <form className="staff-actions" role="search" onSubmit={(event) => { event.preventDefault(); filter({ q: String(new FormData(event.currentTarget).get("q")).trim() }); }}>
-      <Label className="grow">{vi ? "Tìm theo mã đơn, tên, điện thoại hoặc email" : "Search by order number, name, phone or email"}<Input type="search" name="q" maxLength={320} defaultValue={filters.q} /></Label>
-      <Button type="submit">{vi ? "Tìm" : "Search"}</Button>
-      <Label>{vi ? "Trạng thái" : "Status"}<NativeSelect value={filters.state} onChange={(event) => filter({ state: event.target.value })}>
-        <NativeSelectOption value="">{vi ? "Tất cả" : "All"}</NativeSelectOption>
-        {["pending", "checking", "kept", "closed"].map((state) => <NativeSelectOption key={state} value={state}>{statusLabel(state, locale)}</NativeSelectOption>)}
-      </NativeSelect></Label>
-      {stores && stores.length > 1 && <Label>{vi ? "Cửa hàng" : "Store"}<NativeSelect value={filters.store_id} onChange={(event) => filter({ store_id: event.target.value })}>
-        <NativeSelectOption value="">{vi ? "Tất cả" : "All"}</NativeSelectOption>
-        {stores.map((store) => <NativeSelectOption key={store.id} value={store.id}>{vi ? store.name_vi : store.name_en}</NativeSelectOption>)}
-      </NativeSelect></Label>}
-    </form>
-    {error ? <p role="alert">{vi ? "Không tải được đơn hàng." : "Could not load orders."}</p>
-      : !data ? <Loading locale={locale} rows={8} />
-      : data.length ? <ul className="admin-product-list staff-list">{data.map((row) =>
-        <li key={row.id}><Link to={`/admin/orders/${row.id}`} state={{ list: key }}><div><strong>{row.id}</strong><br /><span>{row.customer_name?.trim() || (vi ? "Khách chưa có tên" : "No customer name")}</span></div><span>{[row.placed_at && day(row.placed_at, locale), row.total_minor != null && formatPrice(row.total_minor, locale, row.currency)].filter(Boolean).join(" · ")}</span><span>{statusLabel(row.cancelled ? "cancelled" : row.state, locale)}{!!row.payment_reviews.length && ` · ${reviewText(row.payment_reviews, locale)}`}</span></Link></li>)}</ul>
-      : <Nothing next={vi ? "Đổi từ khóa, trạng thái hoặc cửa hàng để tìm đơn khác." : "Change the search, status or store to find other orders."}>{vi ? "Không có đơn hàng." : "No orders found."}</Nothing>}
-    <div className="staff-actions">
-      <Button disabled={!offset} onClick={() => setOffset(offset - 25)}>{vi ? "Trang trước" : "Previous page"}</Button>
-      <Button disabled={data?.length !== 25} onClick={() => setOffset(offset + 25)}>{vi ? "Trang sau" : "Next page"}</Button>
-    </div>
+    <OpenWarrantyRequests locale={locale}>
+      <form className="staff-actions" role="search" onSubmit={(event) => { event.preventDefault(); filter({ q: String(new FormData(event.currentTarget).get("q")).trim() }); }}>
+        <Label className="grow">{vi ? "Tìm theo mã đơn, tên, điện thoại hoặc email" : "Search by order number, name, phone or email"}<Input type="search" name="q" maxLength={320} defaultValue={filters.q} /></Label>
+        <Button type="submit">{vi ? "Tìm" : "Search"}</Button>
+        <Label>{vi ? "Trạng thái" : "Status"}<NativeSelect value={filters.state} onChange={(event) => filter({ state: event.target.value })}>
+          <NativeSelectOption value="">{vi ? "Tất cả" : "All"}</NativeSelectOption>
+          {["pending", "checking", "kept", "closed"].map((state) => <NativeSelectOption key={state} value={state}>{statusLabel(state, locale)}</NativeSelectOption>)}
+        </NativeSelect></Label>
+        {stores && stores.length > 1 && <Label>{vi ? "Cửa hàng" : "Store"}<NativeSelect value={filters.store_id} onChange={(event) => filter({ store_id: event.target.value })}>
+          <NativeSelectOption value="">{vi ? "Tất cả" : "All"}</NativeSelectOption>
+          {stores.map((store) => <NativeSelectOption key={store.id} value={store.id}>{vi ? store.name_vi : store.name_en}</NativeSelectOption>)}
+        </NativeSelect></Label>}
+      </form>
+      {error ? <p role="alert">{vi ? "Không tải được đơn hàng." : "Could not load orders."}</p>
+        : !data ? <Loading locale={locale} rows={8} />
+        : data.length ? <ul className="admin-product-list staff-list">{data.map((row) =>
+          <li key={row.id}><Link to={`/admin/orders/${row.id}`} state={{ list: key }}><div><strong>{row.id}</strong><br /><span>{row.customer_name?.trim() || (vi ? "Khách chưa có tên" : "No customer name")}</span></div><span>{[row.placed_at && day(row.placed_at, locale), row.total_minor != null && formatPrice(row.total_minor, locale, row.currency)].filter(Boolean).join(" · ")}</span><span>{statusLabel(row.cancelled ? "cancelled" : row.state, locale)}{!!row.payment_reviews.length && ` · ${reviewText(row.payment_reviews, locale)}`}</span></Link></li>)}</ul>
+        : <Nothing next={vi ? "Đổi từ khóa, trạng thái hoặc cửa hàng để tìm đơn khác." : "Change the search, status or store to find other orders."}>{vi ? "Không có đơn hàng." : "No orders found."}</Nothing>}
+      <div className="staff-actions">
+        <Button disabled={!offset} onClick={() => setOffset(offset - 25)}>{vi ? "Trang trước" : "Previous page"}</Button>
+        <Button disabled={data?.length !== 25} onClick={() => setOffset(offset + 25)}>{vi ? "Trang sau" : "Next page"}</Button>
+      </div>
+    </OpenWarrantyRequests>
   </>;
 }
 

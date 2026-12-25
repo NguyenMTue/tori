@@ -29,8 +29,9 @@ for (const path of ["/bikes", "/riding-gear", product, "/stores", "/workshop", "
   });
 }
 
-test("the staff pages do not jump while it is still unknown who is signed in", async ({ page }) => {
+test("the staff orders do not jump while the sign-in and the warranty requests are on their way", async ({ page }) => {
   await page.route("**/api/admin/**", (route) => route.fulfill({ json: [] }));
+  await page.route("**/api/admin/warranty-requests", (route) => route.fulfill({ json: Array.from({ length: 5 }, (_, id) => ({ id, order_id: id, name: "Giant Escape", status: "requested", requested_at: "2026-12-20T03:00:00Z" })) }));
   await page.route("**/api/me", async (route) => { await new Promise((resolve) => setTimeout(resolve, 400)); await route.fulfill({ json: { email: "staff@example.test", role: "staff" } }); });
   const shifts = await layoutShift(page, "/admin/orders");
   expect(shifts.reduce((total, { value }) => total + value, 0), JSON.stringify(shifts, null, 1)).toBeLessThan(0.1);
