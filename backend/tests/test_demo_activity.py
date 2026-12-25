@@ -1,12 +1,12 @@
 import re
 import shutil
 from collections import Counter, defaultdict
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, timedelta
 from uuid import uuid4
 
 import demo_helpers
 import pytest
-from demo_helpers import activity_counts, run
+from demo_helpers import activity_counts, customer_rows, run
 from sqlalchemy import Engine, func, select, update
 from sqlalchemy.orm import Session
 
@@ -462,54 +462,13 @@ def test_demo_activity_refuses_a_shop_with_real_customers(
     status, output = run("tori.demo")
     assert status == 0, output
     engine = database_engine()
-    visitor, booking = uuid4(), uuid4()
+    visitor = uuid4()
     with Session(engine) as db, db.begin():
         db.add(User(id=visitor, email="visitor@example.test", password_hash="none"))
         db.flush()
         # An account alone is no reason to stop.
         assert real_rows(db) is None
-        day = db.scalars(select(WorkshopDay).order_by(WorkshopDay.day.desc())).first()
-        service = db.get_one(Service, "repair-assessment")
-        assert day is not None
-        starts = datetime.combine(day.day, time(9), local_time)
-        visit = Booking(
-            id=booking,
-            service_code=service.code,
-            service_revision=service.revision,
-            name=service.name_en,
-            store_id=day.store_id,
-            day=day.day,
-            starts_at=starts,
-            ends_at=starts + timedelta(minutes=30),
-            state="booked",
-            gross_minor=0,
-            discount_minor=0,
-            net_minor=0,
-            policy={},
-        )
-        # A guest books without an account.
-        assessment = Assessment(
-            booking_id=booking,
-            principal=uuid4(),
-            request_key="real",
-            request_data={},
-            response_data={},
-        )
-        trade_in = TradeIn(
-            user_id=visitor,
-            store_id=day.store_id,
-            request_key="real",
-            bike="Bike",
-            condition="Used",
-            status="requested",
-            requested_at=starts,
-            updated_at=starts,
-        )
-        for rows, name in (
-            ((visit, assessment), "workshop bookings"),
-            ((SupportThread(customer_id=visitor, first_id=uuid4()),), "support chats"),
-            ((trade_in,), "trade-ins"),
-        ):
+        for rows, name in customer_rows(db, visitor):
             with db.begin_nested() as undo:
                 for row in rows:
                     db.add(row)

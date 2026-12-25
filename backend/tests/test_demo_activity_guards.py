@@ -1,9 +1,9 @@
 from datetime import date, timedelta
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import demo_helpers
 import pytest
-from demo_helpers import activity_counts, run
+from demo_helpers import activity_counts, customer_rows, run
 from fastapi.testclient import TestClient
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
@@ -20,8 +20,11 @@ from tori.demo_history import Plan, open_outcomes, plan_history
 from tori.main import app
 from tori.models import (
     DeskStockMovement,
+    HardwareFitEvidence,
+    Inventory,
     Order,
     OrderAction,
+    User,
     Variant,
 )
 from tori.rates import database_time
@@ -153,3 +156,48 @@ def test_demo_activity_refuses_a_rerun_with_another_plan(
     refuses_other_plans()
     added, _, _, _ = seed_activity(engine, orders=20)
     assert not any(added.values())
+
+
+def test_desk_samples_go_only_into_a_local_demo_without_real_customers(
+    empty_database: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TORI_CASH_ENABLED", "1")
+    status, output = run("alembic", "upgrade", "head")
+    assert status == 0, output
+    status, output = run("tori.demo")
+    assert status == 0, output
+    engine = database_engine()
+
+    def refused(expected: int, reason: str, *flags: str) -> None:
+        status, output = run("tori.demo", "--desk-samples", *flags)
+        assert status == expected, output
+        assert reason in output
+        with Session(engine) as db:
+            assert db.scalar(select(HardwareFitEvidence.id)) is None
+            assert (
+                db.scalar(select(Inventory.lot).where(Inventory.lot == "DEMO")) is None
+            )
+
+    # A public demo shop has no real customers either: only a person can tell.
+    refused(2, "--desk-samples needs --local-only")
+    visitor = uuid4()
+    with Session(engine) as db, db.begin():
+        db.add(User(id=visitor, email="visitor@example.test", password_hash="none"))
+    with Session(engine, expire_on_commit=False) as db:
+        for rows, name in customer_rows(db, visitor):
+            for row in rows:
+                db.add(row)
+                db.flush()
+            db.commit()
+            refused(1, f"{name} of real customers", "--local-only")
+            for row in reversed(rows):
+                db.delete(row)
+                db.flush()
+            db.commit()
+    history = plan_history(engine, date.today(), orders=20)
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            "tori.demo_activity.customer_email", lambda number: "real@example.test"
+        )
+        Activity(engine, app, history).place(history.orders[0], 0)
+    refused(1, "orders of real customers", "--local-only")
