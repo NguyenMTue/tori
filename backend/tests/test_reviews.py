@@ -272,20 +272,23 @@ def test_a_release_without_the_label_never_shows_a_sample(shop: Shop) -> None:
         rows = shop.admin.get(
             "/api/admin/reviews", params={"hidden": hidden, "sample": True, "limit": 50}
         ).json()["items"]
-        return [row["hidden"] for row in rows if row["id"] == str(review_id)]
+        return [
+            (row["hidden"], row["sample"])
+            for row in rows
+            if row["id"] == str(review_id)
+        ]
 
     # An administrator hides it and brings it back; the older release sees no change.
     for down in (False, True, False):
         assert shop.moderate(review_id, down) == 204
         page = shop.buyer.get(shop.path).json()
         assert (page["real"]["count"], page["samples"]) == (1, 0 if down else 1)
-        assert desk(down) == [down] and desk(not down) == []
-        [listed] = [
-            row
-            for row in shop.admin.get(f"/api/admin/products/{shop.sku}/reviews").json()
-            if row["id"] == str(review_id)
+        assert desk(down) == [(down, True)] and desk(not down) == []
+        listed = shop.admin.get(f"/api/admin/products/{shop.sku}/reviews").json()
+        assert [(row["body"], row["hidden"], row["sample"]) for row in listed] == [
+            ("Real", False, False),
+            ("Mẫu", down, True),
         ]
-        assert listed["hidden"] is down
         assert seen_before_the_label() == ["Real"]
     # Nor can that release, or a query by hand, bring a sample out as a real review.
     with pytest.raises(IntegrityError), Session(database_engine()) as db:

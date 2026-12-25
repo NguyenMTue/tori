@@ -11,6 +11,8 @@ for (const locale of ["vi", "en"]) {
       const review = { rating: 5, body, display_name: "Lan" };
       const shown = { ...review, id: "test", sample: false, created_at: "2026-12-20T03:00:00Z" };
       const sample = { ...shown, id: "sample", rating: 3, body: "Mẫu", display_name: "Khách mẫu 07", sample: true };
+      const managed = () => [{ ...shown, hidden }, { ...sample, hidden: false }]
+        .map(row => ({ ...row, slug: "giant-escape-disc-2", product: "Giant Escape Disc 2" }));
       let saved = false;
       let hidden = false;
       await page.addInitScript(lang => localStorage.setItem("tori-locale", lang), locale);
@@ -42,7 +44,8 @@ for (const locale of ["vi", "en"]) {
         if (path === "/api/admin/products/giant-escape-disc-2") return route.fulfill({ json: {
           slug: "giant-escape-disc-2", translations: {}, lifecycle: "active", stock: [], provenance: {}, category: "city", revision: 1,
         } });
-        if (path === "/api/admin/products/giant-escape-disc-2/reviews") return route.fulfill({ json: [{ ...shown, hidden, slug: "giant-escape-disc-2", product: "Giant Escape Disc 2" }] });
+        if (path === "/api/admin/products/giant-escape-disc-2/reviews") return route.fulfill({ json: managed() });
+        if (path === "/api/admin/reviews") return route.fulfill({ json: { items: managed(), more: false } });
         if (path === "/api/admin/reviews/test") {
           expect(req.method()).toBe("PATCH");
           expect(req.postDataJSON()).toEqual({ reason: "Test", hidden: !hidden });
@@ -87,12 +90,21 @@ for (const locale of ["vi", "en"]) {
       await check("read");
       // The sample label must be readable, not only there.
       expect((await new AxeBuilder({ page }).include(".reviews").analyze()).violations).toEqual([]);
+      // Staff must see which reviews are samples, on the page of a product and in the list of all.
+      for (const path of ["/admin/products/giant-escape-disc-2", "/admin/reviews"]) {
+        await page.goto(path);
+        const label = vi ? "Đánh giá mẫu" : "Sample review";
+        await expect(entries.filter({ hasText: "Khách mẫu 07" }).getByText(label, { exact: true })).toBeVisible();
+        await expect(entries.filter({ hasText: body })).toBeVisible();
+        await expect(entries.getByText(label, { exact: true })).toHaveCount(1);
+      }
       for (const hide of [true, false]) {
         await page.goto("/admin/products/giant-escape-disc-2");
-        const reason = section.getByRole("textbox", { name: vi ? "Lý do thay đổi" : "Reason for change" });
+        const form = section.locator("form").filter({ hasText: body });
+        const reason = form.getByRole("textbox", { name: vi ? "Lý do thay đổi" : "Reason for change" });
         await reason.fill("Test");
         await check(hide ? "hide" : "restore");
-        const action = section.getByRole("button", { name: hide ? (vi ? "Ẩn đánh giá" : "Hide review") : (vi ? "Hiện lại đánh giá" : "Restore review") });
+        const action = form.getByRole("button", { name: hide ? (vi ? "Ẩn đánh giá" : "Hide review") : (vi ? "Hiện lại đánh giá" : "Restore review") });
         await action.press("Enter");
         await expect(action).toHaveCount(0);
         await page.goto("/bikes/giant-escape-disc-2");
