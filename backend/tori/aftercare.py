@@ -674,6 +674,8 @@ def update_claim(
     db: Database,
     key: IdempotencyKey,
 ) -> dict[str, object]:
+    from tori.after_sale import end_first_visit  # it imports this module
+
     response.headers["Cache-Control"] = "no-store"
     with db.begin():
         actor = staff_user(
@@ -776,6 +778,8 @@ def update_claim(
                 )
             else:
                 unit.disposition = "quarantined"
+        if data.action == "settle":
+            end_first_visit(db, order, unit, actor.id, now)
         claim.status = next_status
         if data.action == "reject":
             claim.inspection_reason = data.reason

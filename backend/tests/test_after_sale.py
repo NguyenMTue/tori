@@ -48,7 +48,7 @@ from test_rewards import (
 )
 from test_size_exchange import act, add_size, asked, done, passed
 
-from tori.account_deletion import erase
+from tori.account_deletion import blockers, erase
 from tori.auth import token_hash
 from tori.db import database_engine
 from tori.main import app
@@ -1281,6 +1281,63 @@ def test_a_size_exchange_gives_no_second_first_year_service(shop: Shop) -> None:
         json={"revision": booking["revision"]},
     )
     assert cancelled.status_code == 200, cancelled.text
+    assert first_service(buyer, order_id)[0]["can_book"] is True
+
+
+def test_a_returned_bike_takes_its_free_visit_along(shop: Shop) -> None:
+    buyer, admin, sku, stores = shop
+    large = add_size(sku, "L", stores)
+    order_id = card_order(buyer, sku, stores[0])
+    capture(order_id)
+    collect(admin, order_id)
+    [bought] = first_service(buyer, order_id)
+    day = soon_day(stores[0])
+    first, *_ = starts(buyer, stores[0], day, "first-year-service")
+    status, visit = book_service(
+        buyer, order_id, bought["unit_id"], stores[0], first, "visit"
+    )
+    assert status == 201, visit
+    # An exchange keeps the visit: it is for the bike the customer now has.
+    exchange(buyer, admin, order_id, large)
+    [held] = first_service(buyer, order_id)
+    assert (held["booking_id"], held["booking_state"]) == (visit["id"], "booked")
+
+    mark = audit_mark()
+    claim = asked(buyer, order_id, None)
+    done(act(admin, order_id, claim, "approve"))
+    done(act(admin, order_id, claim, "receive", **passed))
+    booking = f"/api/bookings/{visit['id']}"
+    assert buyer.get(booking).json()["state"] == "booked"
+    done(act(admin, order_id, claim, "settle"))
+    # The order page no longer shows the bike, so nobody could cancel it there.
+    assert first_service(buyer, order_id) == []
+    assert buyer.get(booking).json()["state"] == "cancelled_by_shop"
+    assert "booking.action" in audit_actions(mark)
+    assert first in starts(buyer, stores[0], day, "first-year-service")
+    with Session(database_engine()) as db:
+        owner = db.get_one(User, buyer_id(sku))
+        assert "workshop" not in blockers(db, owner)
+        assert [
+            event["action"]
+            for event in db.get_one(Assessment, UUID(str(visit["id"]))).events
+        ] == ["cancel"]
+
+
+def test_no_free_visit_for_a_bike_on_its_way_back(shop: Shop) -> None:
+    buyer, admin, sku, stores = shop
+    order_id = card_order(buyer, sku, stores[0])
+    capture(order_id)
+    collect(admin, order_id)
+    [bike] = first_service(buyer, order_id)
+    assert bike["can_book"] is True
+    start = starts(buyer, stores[0], soon_day(stores[0]), "first-year-service")[0]
+    claim = asked(buyer, order_id, None)
+    assert first_service(buyer, order_id)[0]["can_book"] is False
+    assert book_service(
+        buyer, order_id, bike["unit_id"], stores[0], start, "returning"
+    ) == (409, {"code": "first_service_unavailable"})
+    # The bike stays after all, and so does its free visit.
+    done(act(admin, order_id, claim, "reject"))
     assert first_service(buyer, order_id)[0]["can_book"] is True
 
 
