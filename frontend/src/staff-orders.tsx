@@ -19,6 +19,7 @@ import { Loading, Nothing, WaitButton } from "./states";
 import { saved } from "./staff-saved";
 import { StaffCash } from "./staff-cash";
 import { BikePhotos } from "./trade-in";
+import { NoNamesHint } from "./no-names-hint";
 
 type Summary = { id: string; state: string; cancelled?: boolean; payment_reviews: string[] };
 type Row = Summary & { customer_name?: string | null; placed_at?: string | null; currency: Currency; total_minor?: number | null };
@@ -350,12 +351,16 @@ function Evidence({ units, locale, busy, error, save }: {
       {kind !== "inspection" && <label>{vi ? "Sản phẩm" : "Supplied unit"}<NativeSelect name="unit_id" required>
         {units.filter(u => !u.owned_bike && (!u.size || kind === "service" || kind === "replacement")).map(label)}
       </NativeSelect></label>}
-      {kind === "installed" && <label>{vi ? "Vị trí lắp" : "Installed position"}<Input name="position" required /></label>}
+      {kind === "installed" && <>
+        <label>{vi ? "Vị trí lắp" : "Installed position"}<Input name="position" required aria-describedby="position-hint" /></label>
+        <NoNamesHint id="position-hint" locale={locale} />
+      </>}
       {kind === "service" && <label>{vi ? "Mã lịch đã hoàn tất" : "Completed booking ID"}<Input name="booking_id" required /></label>}
       {kind === "replacement" && <>
         <label>{vi ? "Mã sản phẩm thay thế" : "Replacement SKU"}<Input name="substitute_sku" required /></label>
         <label>{vi ? "Lô thay thế" : "Replacement lot"}<Input name="substitute_lot" required /></label>
-        <label>{vi ? "Mã xác nhận đồng ý" : "Consent reference"}<Input name="consent_reference" required /></label>
+        <label>{vi ? "Mã xác nhận đồng ý" : "Consent reference"}<Input name="consent_reference" required aria-describedby="consent-hint" /></label>
+        <NoNamesHint id="consent-hint" locale={locale} />
       </>}
       <WaitButton type="submit" busy={busy} error={error}>{vi ? "Ghi nhận bàn giao" : "Record handover"}</WaitButton>
     </form>
@@ -374,7 +379,8 @@ function OwnedBikeEvidence({ unit, bike, locale, busy, error, save }: {
       const position = new FormData(event.currentTarget).get("position");
       void save({ kind: "installed", bike_unit_id: bike.id, unit_id: unit.id, previous: bike.last_event_id, position });
     }}>
-      <label>{vi ? "Vị trí lắp" : "Installed position"}<Input name="position" required maxLength={200} /></label>
+      <label>{vi ? "Vị trí lắp" : "Installed position"}<Input name="position" required maxLength={200} aria-describedby={`${unit.id}-position-hint`} /></label>
+      <NoNamesHint id={`${unit.id}-position-hint`} locale={locale} />
       <WaitButton type="submit" busy={busy} error={error}>{vi ? "Ghi nhận lắp đặt" : "Record installation"}</WaitButton>
     </form>
   </section>;
