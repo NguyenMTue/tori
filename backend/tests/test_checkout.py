@@ -5,7 +5,7 @@ import json
 import os
 import secrets
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta, tzinfo
@@ -3644,6 +3644,94 @@ def test_guest_access_ends_with_the_signed_in_time(
     with Session(engine) as db:
         kept = db.scalars(row).one_or_none()
         assert (kept is not None) == (session in ("live", "none"))
+
+
+def guest_order_by_mail(
+    client: TestClient, sku: str, store_id: int
+) -> tuple[str, Callable[[], None]]:
+    """A guest's order, and a call that opens a new mailed link to it."""
+    data = pay_request(
+        client,
+        sku,
+        1,
+        discount_codes=[add_code(sku)],
+        pickup_store_id=store_id,
+        pickup_slot_id=pickup_slot(store_id),
+    )
+    email = f"{uuid4().hex}@example.test"
+    data["email"] = email
+    placed = client.post(
+        "/api/orders", headers={**headers, "Idempotency-Key": uuid4().hex}, json=data
+    )
+    assert placed.status_code == 201, placed.text
+    order_id = placed.json()["order_id"]
+
+    def open_link() -> None:
+        with Session(database_engine()) as db, db.begin():
+            # The limit of mails per inbox is not under test here.
+            db.execute(delete(LoginLimit).where(LoginLimit.client.like("mail:%")))
+        request = {"email": email, "order_id": order_id}
+        sent = client.post("/api/order-access", headers=headers, json=request)
+        assert sent.status_code == 202
+        mail = FakeMailtrap()
+        while deliver_mail(database_engine(), mail):
+            pass
+        (link,) = [
+            item.link
+            for item in mail.messages
+            if item.purpose == "access" and item.recipient == email
+        ]
+        token = parse_qs(urlsplit(link).fragment)["token"][0]
+        opened = client.post(
+            "/api/order-access/redeem", headers=headers, json={"token": token}
+        )
+        assert opened.json() == {"order_id": order_id}
+
+    return f"/api/orders/{order_id}", open_link
+
+
+def member_login() -> dict[str, str]:
+    email = f"{uuid4().hex}@example.test"
+    with Session(database_engine()) as db, db.begin():
+        db.add(User(email=email, password_hash=passwords.hash("member password")))
+    return {"email": email, "password": "member password"}
+
+
+def end_sessions(email: str) -> None:
+    """As ending them from another device does."""
+    with Session(database_engine()) as db, db.begin():
+        user = select(User.id).where(User.email == email).scalar_subquery()
+        db.execute(delete(LoginSession).where(LoginSession.user_id == user))
+
+
+def test_a_link_opened_after_the_session_ended_outlives_the_next_sign_in(
+    checkout_data: tuple[TestClient, str, list[int]], full_cap: None
+) -> None:
+    buyer, sku, stores = checkout_data
+    order_path, open_link = guest_order_by_mail(buyer, sku, stores[0])
+    member = member_login()
+
+    def sign_in() -> None:
+        answer = buyer.post("/api/auth/login", headers=headers, json=member)
+        assert answer.status_code == 200, answer.text
+
+    open_link()
+    guest = buyer.cookies.get(guest_cookie)
+    sign_in()
+    end_sessions(member["email"])
+    assert buyer.get(order_path).status_code == 401
+    open_link()
+    assert buyer.get(order_path).status_code == 200
+    # What the browser held before the end is over; only the new link counts.
+    with TestClient(app, base_url=origin, client=(uuid4().hex, 5000)) as replay:
+        stale = replay.get(order_path, headers={"Cookie": f"{guest_cookie}={guest}"})
+        assert stale.status_code in (401, 404)
+    sign_in()
+    assert buyer.get(order_path).status_code == 200
+    # A link opened before the end still ends with it.
+    end_sessions(member["email"])
+    sign_in()
+    assert buyer.get(order_path).status_code == 404
 
 
 def test_a_new_password_keeps_the_guest_of_this_browser(

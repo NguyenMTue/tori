@@ -11,7 +11,15 @@ from sqlalchemy.orm import Session
 from tori.account import Mailbox, TokenBody, invalid_proof, lock_proof, proof_query
 from tori.account_mail import queue_proof, recipient_allowed
 from tori.address import normalize_email
-from tori.auth import rate_limit, require_origin, token_hash
+from tori.auth import (
+    end_guest_access,
+    end_guest_conversation,
+    rate_limit,
+    require_origin,
+    session_cookie,
+    session_open,
+    token_hash,
+)
 from tori.checkout import lock_login_user
 from tori.db import Database
 from tori.models import (
@@ -138,6 +146,14 @@ def redeem(
     data: TokenBody, request: Request, response: Response, db: Database
 ) -> OrderReference:
     rate_limit(db, request)
+    # What an ended sign-in leaves behind ends here, not at the next sign-in, which
+    # would take the new access too. On its own: the order is locked after the guest.
+    session = request.cookies.get(session_cookie)
+    with db.begin():
+        ended = session is not None and not session_open(db, session)
+        if ended:
+            end_guest_conversation(db, request)
+            end_guest_access(db, request)
     with db.begin():
         candidate = db.scalar(proof_query(data, "access"))
         if candidate is None or candidate.order_id is None:
@@ -178,6 +194,10 @@ def redeem(
             httponly=True,
             samesite="lax",
         )
+        if ended:
+            response.delete_cookie(
+                session_cookie, secure=True, httponly=True, samesite="lax"
+            )
         return OrderReference(order_id=order.id)
 
 

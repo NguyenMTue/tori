@@ -289,6 +289,14 @@ def end_guest_access(db: Session, request: Request) -> None:
         )
 
 
+def session_open(db: Session, token: str) -> bool:
+    found = select(LoginSession.id).where(
+        LoginSession.token_hash == token_hash(token),
+        LoginSession.expires_at > func.now(),
+    )
+    return db.scalar(found) is not None
+
+
 def device_words(agent: str) -> tuple[str | None, str | None]:
     """The browser and system by name. The full text would single out a person."""
 
