@@ -40,7 +40,7 @@ export function TripDesk({ locale, path, shipment, seen, late, name, cash, busy,
       <small id={`trip-reason-${shipment.id}`}>{vi ? "Khách sẽ thấy lý do này." : "The customer sees this reason."}</small></div>
       <WaitButton type="submit" busy={busy} error={error} variant="outline" disabled={wait}>{vi ? "Ghi nhận giao hụt" : "Record failed attempt"}</WaitButton>
     </form>}
-    {(shipment.status === "preparing" || trip?.state === "failed" && trip.attempt < 2) && <form className="staff-actions" onSubmit={(event) => {
+    {(shipment.status === "preparing" || trip?.state === "failed") && <form className="staff-actions" onSubmit={(event) => {
       event.preventDefault();
       void send({ action: "start", pace: new FormData(event.currentTarget).get("pace") });
     }}>

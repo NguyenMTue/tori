@@ -367,7 +367,11 @@ def parcel_attempt(
             "shipment.miss",
             subject_id=shipment.id,
             store_id=shipment.store_id,
-            details=None if data.action == "absent" else {data.action: 1},
+            details={
+                data.action: shipment.cash_delivery_attempts
+                if data.action == "absent"
+                else 1
+            },
         )
         return result
 

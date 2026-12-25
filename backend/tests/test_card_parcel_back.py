@@ -1,23 +1,72 @@
 """A parcel paid by card that nobody takes: back to the store, then one refund."""
 
+from datetime import timedelta
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 import test_checkout
+import test_rewards
 from fastapi.testclient import TestClient
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
-from test_cash import cash_headers, history, on_hand, together
-from test_checkout import headers, order_mails, staff_login
-from test_delivery_trips import client, hanoi_order, rewind, shown_trip, steer
+from test_cash import cash_headers, delivery_zone, history, on_hand, together
+from test_checkout import (
+    add_code,
+    headers,
+    order_mails,
+    pay_mixed_workshop,
+    pay_request,
+    set_price,
+    set_stock,
+    staff_login,
+)
+from test_delivery_trips import (
+    client,
+    hanoi_order,
+    kinds_before,
+    rewind,
+    shown_trip,
+    steer,
+)
+from test_payment_recovery import RefundProvider
+from test_rewards import (
+    ask_return,
+    capture,
+    card_order,
+    collect,
+    decide_return,
+    deliver,
+    grant,
+    ledger,
+    points,
+    split_delivery,
+)
+from test_warranty import order_units, put_serial
 
 from tori.account_deletion import blockers
+from tori.account_export import order_records
 from tori.db import database_engine
-from tori.models import DeliveryTrip, Order, OrderUnit, Refund, Shipment, User
+from tori.models import (
+    AdminAuditEvent,
+    Booking,
+    DeliveryCoverage,
+    DeliveryTrip,
+    Order,
+    OrderUnit,
+    Refund,
+    Shipment,
+    User,
+)
+from tori.orders import decide_capture
+from tori.rates import database_time
+from tori.refunds import ChargeSnapshot, submit_refund
+from tori.revenue import money
 
 pytestmark = test_checkout.pytestmark
 checkout_data = test_checkout.checkout_data
+shop = test_rewards.shop
+Shop = tuple[TestClient, TestClient, str, list[int]]
 absent: dict[str, object] = {"action": "absent", "failed_attempts": 0, "reason": "Vắng"}
 refuse: dict[str, object] = {"action": "refuse", "reason": "Đổi ý"}
 back: dict[str, object] = {
@@ -36,6 +85,28 @@ def send(staff: TestClient, path: str, key: str, body: Any, code: int = 200) -> 
 def dispatch(staff: TestClient, path: str) -> None:
     sent = staff.post(f"{path}/dispatch", headers=headers, json={"tracking": "T-1"})
     assert sent.status_code == 200, sent.text
+
+
+def steps(path: str) -> list[dict[str, int | None] | None]:
+    """What the change log says about the parcel that nobody took."""
+    with Session(database_engine()) as db:
+        return list(
+            db.scalars(
+                select(AdminAuditEvent.details)
+                .where(
+                    AdminAuditEvent.action == "shipment.miss",
+                    AdminAuditEvent.subject_id == path[-36:],
+                )
+                .order_by(AdminAuditEvent.id)
+            )
+        )
+
+
+def parcel_paths(buyer: TestClient, order_id: UUID) -> list[str]:
+    return [
+        f"/api/admin/orders/{order_id}/shipments/{row['id']}"
+        for row in buyer.get(f"/api/orders/{order_id}").json()["shipments"]
+    ]
 
 
 def refunds(order_id: UUID) -> list[tuple[int, bool, str]]:
@@ -84,6 +155,7 @@ def test_two_missed_visits_bring_the_parcel_back_and_refund_the_goods_once(
     assert refunds(order_id) == [(goods, False, "due")]
     assert on_hand(sku) == before
     assert len(history(order_id, "cash:return:")) == 1
+    assert steps(path) == [{"absent": 1}, {"absent": 2}, {"return": 1}]
     mails = [m for m in order_mails(order_id) if m.purpose == "notify_returned"]
     assert len(mails) == 1 and "hoàn lại vào thẻ" in mails[0].body
     assert "Phí giao hàng" in mails[0].body and "{" not in mails[0].body
@@ -111,6 +183,9 @@ def test_a_refused_parcel_keeps_the_delivery_fee_and_damaged_goods_off_sale(
     assert refunds(order_id) == [(sum(u.net_minor for u in units), False, "due")]
     mail = [m for m in order_mails(order_id) if m.purpose == "notify_returned"]
     assert len(mail) == 1 and mail[0].body.startswith("Giao hàng mô phỏng: ")
+    assert steps(path) == [{"refuse": 1}, {"return": 1}]
+    # After a rollback the older mail worker leaves this mail for the next release.
+    assert mail[0].purpose not in kinds_before
 
 
 @pytest.mark.parametrize("checkout_data", ["accessory"], indirect=True)
@@ -134,11 +209,41 @@ def test_delivered_against_refused_has_one_outcome(
 
 
 @pytest.mark.parametrize("checkout_data", ["accessory"], indirect=True)
-def test_rides_count_as_visits_also_those_the_older_release_did_not_count(
-    checkout_data: tuple[TestClient, str, list[int]],
+@pytest.mark.parametrize("visit", [1, 2])
+def test_delivered_against_missed_never_refunds_a_delivered_parcel(
+    checkout_data: tuple[TestClient, str, list[int]], visit: int
 ) -> None:
     buyer, sku, stores = checkout_data
-    _, path, store, _ = hanoi_order(buyer, sku, stores)
+    order_id, path, store, _ = hanoi_order(buyer, sku, stores)
+    with client("staff") as staff, client("two") as two:
+        staff_login(staff, store)
+        staff_login(two, store)
+        dispatch(staff, path)
+        if visit == 2:
+            send(staff, path, "first", absent)
+        missed = {**absent, "failed_attempts": visit - 1}
+        race = together(
+            (staff, f"{path}/deliver", "a", {}), (two, f"{path}/attempt", "b", missed)
+        )
+        with Session(database_engine()) as db:
+            status = db.get_one(Shipment, UUID(path[-36:])).status
+        if status == "returning":
+            assert (visit, race) == (2, [200, 409])
+            return
+        # A first missed visit leaves the parcel on the road, so it may still arrive.
+        assert status == "delivered" and race in ([200, 409], [200, 200][: 3 - visit])
+        for number, body in enumerate((refuse, missed, back)):
+            send(staff, path, f"late-{number}", body, 409)
+    assert refunds(order_id) == []
+
+
+@pytest.mark.parametrize("checkout_data", ["accessory"], indirect=True)
+@pytest.mark.parametrize("once_more", [True, False])
+def test_rides_count_as_visits_also_those_the_older_release_did_not_count(
+    checkout_data: tuple[TestClient, str, list[int]], once_more: bool
+) -> None:
+    buyer, sku, stores = checkout_data
+    order_id, path, store, _ = hanoi_order(buyer, sku, stores)
     with client("staff") as staff:
         staff_login(staff, store)
         steer(staff, path, action="start", pace="demo")
@@ -155,6 +260,226 @@ def test_rides_count_as_visits_also_those_the_older_release_did_not_count(
             )
             trip = db.get_one(DeliveryTrip, UUID(shown_trip(path)))
             trip.failed_at, trip.failed_reason = trip.started_at, "Vắng"
-        # Two rides failed there: no third one, and the missed visit ends it.
+        # Two rides failed there: one more, or straight back to the store.
+        if once_more:
+            ride = steer(staff, path, action="start", pace="demo")
+            assert ride["attempt"] == 3
+            last = steer(staff, path, action="fail", revision=1, reason="Vắng")
+            assert last["state"] == "returning"
+            assert steps(path)[-1] == {"absent": 2}
+        else:
+            assert send(staff, path, "y", absent)["shipment_status"] == "returning"
         steer(staff, path, 409, action="start", pace="demo")
-        assert send(staff, path, "y", absent)["shipment_status"] == "returning"
+        send(staff, path, "z", back)
+    assert len(refunds(order_id)) == 1
+
+
+@pytest.mark.parametrize("checkout_data", ["accessory"], indirect=True)
+@pytest.mark.parametrize("asked", ["before", "after"])
+def test_one_parcel_back_keeps_the_fee_and_leaves_the_accepted_one_alone(
+    shop: Shop, asked: str
+) -> None:
+    """2 items at 1,000,000 with 10,000 off by points, and a delivery fee of 100,000."""
+    buyer, admin, sku, stores = shop
+    grant(sku, 1_000)
+    order_id = split_delivery(buyer, sku, stores, 1_000)
+    accepted, lost = parcel_paths(buyer, order_id)
+    deliver(admin, order_id, accepted[-36:])
+    dispatch(admin, lost)
+    detail = buyer.get(f"/api/orders/{order_id}").json()
+    assert (detail["total_minor"], detail["fee_minor"]) == (2_090_000, 100_000)
+    mine = next(
+        index
+        for index, unit in enumerate(detail["units"])
+        if unit["shipment_id"] == accepted[-36:]
+    )
+    claim = ask_return(buyer, order_id, mine) if asked == "before" else ""
+    assert ledger(order_id) == [("redeem", -1_000)]
+    send(admin, lost, "a", refuse)
+    # Half of the spent points come back; the accepted item earns only now.
+    settled = [("redeem", -1_000), ("restore", 500)]
+    assert ledger(order_id) == [("earn", 995), *settled] and points(buyer) == 500
+    send(admin, lost, "b", back)
+    assert refunds(order_id) == [(995_000, False, "due")]
+    assert ledger(order_id) == [("earn", 995), *settled]
+    detail = buyer.get(f"/api/orders/{order_id}").json()
+    assert not detail["cancelled"]
+    assert {row["id"]: row["status"] for row in detail["shipments"]} == {
+        accepted[-36:]: "delivered",
+        lost[-36:]: "returned",
+    }
+    assert lost[-36:] not in {
+        unit["shipment_id"]
+        for unit in detail["units"]
+        if unit["id"] in {row["unit_id"] for row in detail["aftercare"]["return_units"]}
+    }
+    claim = claim or ask_return(buyer, order_id, mine)
+    assert (
+        decide_return(admin, order_id, claim, "approve", "receive", "settle") == 995_000
+    )
+    # Everything is back: all of the money but the fee, and each point once.
+    assert refunds(order_id) == [(995_000, False, "due")] * 2
+    assert ledger(order_id) == [
+        ("earn", 995),
+        ("redeem", -1_000),
+        ("restore", 500),
+        ("restore", 500),
+        ("reverse", -995),
+    ]
+    assert points(buyer) == 1_000
+
+
+@pytest.mark.parametrize("checkout_data", ["accessory"], indirect=True)
+def test_a_split_discount_comes_back_to_the_last_dong(shop: Shop) -> None:
+    buyer, admin, sku, stores = shop
+    code = add_code(sku, kind="fixed", value=50_000)
+    set_price(sku, 100_001)
+    set_stock(sku, {stores[0]: 2, stores[1]: 1})
+    delivery_zone(sku, stores[0])
+    with Session(database_engine()) as db, db.begin():
+        db.add(DeliveryCoverage(locality=sku, store_id=stores[1], lead_days=2))
+    body = pay_request(
+        buyer,
+        sku,
+        3,
+        delivery_locality=sku,
+        delivery_address="Test address",
+        discount_codes=[code],
+    )
+    placed = buyer.post("/api/orders", headers=cash_headers("split"), json=body)
+    assert placed.status_code == 201, placed.text
+    order_id = UUID(placed.json()["order_id"])
+    capture(order_id)
+    detail = buyer.get(f"/api/orders/{order_id}").json()
+    # The discount does not divide evenly: the items carry different shares.
+    assert len({unit["net_minor"] for unit in detail["units"]}) == 2
+    for path in parcel_paths(buyer, order_id):
+        dispatch(admin, path)
+        send(admin, path, f"a-{path[-36:]}", refuse)
+        send(admin, path, f"b-{path[-36:]}", back)
+        goods = sum(
+            unit["net_minor"]
+            for unit in detail["units"]
+            if unit["shipment_id"] == path[-36:]
+        )
+        assert (goods, False, "due") in refunds(order_id)
+    paid_back = [amount for amount, _, _ in refunds(order_id)]
+    assert len(paid_back) == 2
+    assert sum(paid_back) == detail["total_minor"] - 100_000
+
+
+@pytest.mark.parametrize("checkout_data", ["accessory"], indirect=True)
+def test_a_dispute_or_a_refusal_holds_the_refund_and_revenue_keeps_the_fee(
+    shop: Shop,
+) -> None:
+    buyer, admin, sku, stores = shop
+    order_id = split_delivery(buyer, sku, stores, 0)
+    total, intent = 2_100_000, f"intent-{order_id}"
+
+    class Provider(RefundProvider):
+        def check_charge(self, intent_id: str) -> ChargeSnapshot:
+            found = tuple(self.refunds.values())
+            return ChargeSnapshot(
+                intent_id, "VND", total, intent_id in self.disputed, found
+            )
+
+    def paid_back() -> dict[tuple[int | None, str], int]:
+        with Session(database_engine()) as db:
+            now = database_time(db)
+            rows = money(True, now - timedelta(days=1), now + timedelta(days=1))
+            found: dict[tuple[int | None, str], int] = {}
+            for row in db.execute(select(rows.c.store, rows.c.kind, rows.c.refund)):
+                key = (row.store, row.kind)
+                found[key] = found.get(key, 0) + row.refund
+            return found
+
+    def state(refund_id: UUID) -> tuple[str, str | None]:
+        with Session(database_engine()) as db:
+            refund = db.get_one(Refund, refund_id)
+            return refund.status, refund.review_reason
+
+    def again(refund_id: UUID) -> None:
+        with Session(database_engine()) as db, db.begin():
+            refund = db.get_one(Refund, refund_id)
+            refund.next_attempt_at = database_time(db) - timedelta(seconds=1)
+        submit_refund(database_engine(), provider, refund_id)
+
+    provider, engine = Provider(), database_engine()
+    provider.disputed.add(intent)
+    before = paid_back()
+    for path in parcel_paths(buyer, order_id):
+        # An open dispute never keeps the goods from the store.
+        dispatch(admin, path)
+        send(admin, path, f"a-{path[-36:]}", refuse)
+        assert send(admin, path, f"b-{path[-36:]}", back)["shipment_status"] == (
+            "returned"
+        )
+    with Session(engine) as db:
+        first, second = db.scalars(
+            select(Refund.id).where(Refund.order_id == order_id)
+        ).all()
+    submit_refund(engine, provider, first)
+    assert state(first) == ("blocked", "dispute_open") and provider.sent == []
+    assert paid_back() == before
+    provider.disputed.clear()
+    again(first)
+    again(second)
+    assert state(first)[0] == state(second)[0] == "succeeded"
+    assert len(provider.sent) == 2
+    after = paid_back()
+    # Both items are paid back, each at its store, and the fee stays revenue.
+    grown = {key: after[key] - before.get(key, 0) for key in after}
+    assert {key: amount for key, amount in grown.items() if amount} == {
+        (store, "accessory"): 1_000_000 for store in stores
+    }
+    with Session(engine) as db:
+        order = db.get_one(Order, order_id)
+        [exported] = [
+            row
+            for row in order_records(db, db.get_one(User, order.principal))
+            if row["id"] == order_id
+        ]
+    assert [row["status"] for row in exported["shipments"]] == ["returned"] * 2
+    assert [row["amount_minor"] for row in exported["refunds"]] == [1_000_000] * 2
+
+
+@pytest.mark.parametrize("checkout_data", ["bike"], indirect=True)
+def test_a_bike_with_a_finished_visit_comes_back_and_its_serial_is_free_again(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    buyer, sku, stores = checkout_data
+    order_id, _, total = pay_mixed_workshop(checkout_data, delivery=True)
+    with Session(database_engine()) as db, db.begin():
+        assert decide_capture(db, order_id, uuid4().hex, total, "VND") == "sale"
+        db.execute(
+            update(Booking)
+            .where(Booking.order_id == order_id)
+            .values(state="completed")
+        )
+        order = db.get_one(Order, order_id)
+        order.snapshot = {
+            **order.snapshot,
+            "request": {**order.snapshot["request"], "locale": "en"},
+        }
+    [path] = parcel_paths(buyer, order_id)
+    [unit] = order_units(order_id)
+    serial = uuid4().hex[:12].upper()
+    with client("staff") as staff:
+        staff_login(staff, stores[0])
+        dispatch(staff, path)
+        assert put_serial(staff, unit, order_id, serial=serial)[0] == 200
+        send(staff, path, "a", refuse)
+        send(staff, path, "b", back)
+        # The work was done, so only the bike is paid back.
+        assert refunds(order_id) == [(unit.net_minor, False, "due")]
+        assert unit.net_minor < total - 150_000
+        [mail] = [m for m in order_mails(order_id) if m.purpose == "notify_returned"]
+        assert mail.subject == "A shipment of your Tori order is back at the store"
+        assert "delivery fee is not refunded" in mail.body
+        # The next buyer of this very bike gets its serial.
+        with client("next") as other:
+            resold = card_order(other, sku, stores[0])
+        capture(resold)
+        collect(staff, resold)
+        [again] = order_units(resold)
+        assert put_serial(staff, again, resold, serial=serial)[0] == 200

@@ -522,7 +522,7 @@ def start(
                 raise conflict("parcel_has_tracking", revision=order.revision)
             # Sent by the ordinary rules, together with its ride or not at all.
             send_parcel(db, actor, order, shipment, None)
-        elif shipment.status != "shipped" or (trip.failed_at and trip.attempt > 1):
+        elif shipment.status != "shipped":
             raise conflict("shipment_not_dispatchable", revision=order.revision)
         now = database_time(db)
         if trip is not None and trip.failed_at is None:
