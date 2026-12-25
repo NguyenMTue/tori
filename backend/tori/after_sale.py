@@ -92,7 +92,7 @@ def test_ride_bikes(
     """Bikes a store has on the floor today, so there is one to ride."""
     response.headers["Cache-Control"] = "no-store"
     if not db.get_one(Service, "test-ride").active:
-        return []
+        raise HTTPException(404, detail={"code": "service_unavailable"})
     query = bike_stock().order_by(Product.slug, Variant.size, Inventory.store_id)
     if store_id is not None:
         query = query.where(Inventory.store_id == store_id)
@@ -162,6 +162,8 @@ class FirstService(BaseModel):
     booking_id: UUID | None
     booking_state: str | None
     can_book: bool
+    # The bike still has its visit, but the shop has switched the service off.
+    paused: bool
 
 
 def first_service(
@@ -186,6 +188,14 @@ def first_service(
         .order_by(Booking.starts_at.desc())
         .limit(1)
     )
+    due = (
+        order.state == "kept"
+        and unit.disposition == "active"
+        and until is not None
+        and now < until
+        and booking is None
+    )
+    active = db.get_one(Service, "first-year-service").active
     return FirstService(
         unit_id=unit.id,
         name=line.name,
@@ -194,11 +204,8 @@ def first_service(
         until=until,
         booking_id=booking.id if booking else None,
         booking_state=booking.state if booking else None,
-        can_book=order.state == "kept"
-        and unit.disposition == "active"
-        and until is not None
-        and now < until
-        and booking is None,
+        can_book=due and active,
+        paused=due and not active,
     )
 
 
@@ -227,13 +234,10 @@ def order_first_service(
     with db.begin():
         order = owner_order(db, order_id, request, allow_grant=True)
         now = database_time(db)
-        found = [
+        return [
             first_service(db, order, unit, line, now)
             for unit, line in bike_units(db, order)
         ]
-        # Switched off, only the visits already booked are left to show.
-        active = db.get_one(Service, "first-year-service").active
-        return [visit for visit in found if active or visit.booking_id]
 
 
 class FirstServiceRequest(AssessmentRequest):

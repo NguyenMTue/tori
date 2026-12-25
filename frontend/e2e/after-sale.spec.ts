@@ -50,6 +50,16 @@ test("books a free test ride for a bike a store has on the floor", async ({ page
   expect(posted).toEqual([{ store_id: 2, starts_at: slot, service_revision: 1, variant_id: 8, contact: "0901234567" }]);
 });
 
+test("says that test rides are switched off instead of offering a bike", async ({ page, baseURL }) => {
+  await mock(page, baseURL, (path) => {
+    if (path === "/stores") return { json: stores };
+    if (path === "/test-rides/bikes") return { status: 404, json: { detail: { code: "service_unavailable" } } };
+  });
+  await page.goto("/test-ride?product=sirrus&store=hcmc");
+  await expect(page.getByRole("alert")).toHaveText("The workshop is not taking bookings for this service right now.");
+  await expect(page.getByRole("button", { name: "Confirm time" })).toHaveCount(0);
+});
+
 test("shows handlebar heights in Vietnamese in the test ride list", async ({ page, baseURL }) => {
   await mock(page, baseURL, (path) => {
     if (path === "/stores") return { json: stores };
@@ -77,6 +87,19 @@ test("shows handlebar heights in Vietnamese on the visit and at the staff desk",
   await expect(page.getByText("C Line · Tay lái Cao · CL-H", { exact: true })).toBeVisible();
 });
 
+test("says on the order that the first-year service is switched off", async ({ page, baseURL }) => {
+  const order = { id: "order", state: "kept", revision: 1, currency: "VND", total_minor: 0, fee_minor: 0, discount_minor: 0, appointment: null, pickup_store_id: null, pickup_earliest_at: null, can_book: false,
+    lines: [], units: [], shipments: [], transfers: [], refunds: [], workshop: [], aftercare: null, workshop_management: false };
+  await mock(page, baseURL, (path) => {
+    if (path === "/orders/order") return { json: order };
+    if (path === "/stores") return { json: stores };
+    if (path === "/orders/order/first-service") return { json: [{ unit_id: "unit", name: "Sirrus", size: "M", received_at: "2099-01-01T00:00:00Z", until: "2100-01-01T00:00:00Z", booking_id: null, booking_state: null, can_book: false, paused: true }] };
+  });
+  await page.goto("/orders/order");
+  await expect(page.getByText(/Sirrus · Size M · Free until .* · The workshop is not taking bookings for this service right now\.$/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Book free service" })).toHaveCount(0);
+});
+
 test("books the free first-year service from the order page", async ({ page, baseURL }, testInfo) => {
   const order = { id: "order", state: "kept", revision: 1, currency: "VND", total_minor: 0, fee_minor: 0, discount_minor: 0, trade_in_minor: 2_000_000, appointment: null, pickup_store_id: null, pickup_earliest_at: null, can_book: false,
     lines: [], units: [], shipments: [], transfers: [], refunds: [], workshop: [], aftercare: null, workshop_management: false };
@@ -84,7 +107,7 @@ test("books the free first-year service from the order page", async ({ page, bas
   await mock(page, baseURL, (path, method, body) => {
     if (path === "/orders/order") return { json: order };
     if (path === "/stores") return { json: stores };
-    if (path === "/orders/order/first-service" && method === "GET") return { json: [{ unit_id: "unit", name: "Sirrus", size: "M", received_at: "2099-01-01T00:00:00Z", until: "2100-01-01T00:00:00Z", booking_id: null, booking_state: null, can_book: true }] };
+    if (path === "/orders/order/first-service" && method === "GET") return { json: [{ unit_id: "unit", name: "Sirrus", size: "M", received_at: "2099-01-01T00:00:00Z", until: "2100-01-01T00:00:00Z", booking_id: null, booking_state: null, can_book: true, paused: false }] };
     if (path === "/workshop/availability") return { json: { starts_at: [slot], service_revision: 1 } };
     if (path === "/bookings/assessment-session") return { status: 204 };
     if (path === "/orders/order/first-service" && method === "POST") { posted.push(body); return { status: 201, json: visit("first-year-service", {}) }; }

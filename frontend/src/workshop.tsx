@@ -49,8 +49,11 @@ const money = (locale: Locale, amount: number) => formatPrice(amount, locale, "V
 const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Ho_Chi_Minh", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
 const when = (locale: Locale, date: string, dateStyle?: "medium") => new Intl.DateTimeFormat(locale === "vi" ? "vi-VN" : "en-GB", { timeZone: "Asia/Ho_Chi_Minh", dateStyle, timeStyle: "short" }).format(new Date(date));
 
+const switchedOff = (text: Text) => text("The workshop is not taking bookings for this service right now.", "Xưởng hiện tạm ngừng nhận lịch cho dịch vụ này.");
+
 function errorCopy(cause: unknown, text: Text) {
   if (cause instanceof ApiError) {
+    if (cause.code === "service_unavailable") return switchedOff(text);
     if (cause.code === "workshop_unavailable") return text("That time is no longer available. Choose another time.", "Khung giờ đó không còn trống. Vui lòng chọn giờ khác.");
     if (cause.code === "assessment_day_limit") return text("This network has booked today's free visits. Book again tomorrow, or visit or call the store.", "Mạng này đã đặt hết lượt hẹn miễn phí của hôm nay. Hãy đặt lại vào ngày mai, hoặc đến hay gọi cửa hàng.");
     if (cause.code === "assessment_open_limit") return text("You already have two open bookings of this kind. Move or cancel one before booking another.", "Bạn đang có hai lịch loại này chưa xong. Hãy đổi hoặc hủy một lịch trước khi đặt thêm.");
@@ -442,7 +445,7 @@ export function TestRide({ locale }: { locale: Locale }) {
   </section>;
 }
 
-type FirstVisit = { unit_id: string; name: string; size: string | null; received_at: string | null; until: string | null; booking_id: string | null; booking_state: string | null; can_book: boolean };
+type FirstVisit = { unit_id: string; name: string; size: string | null; received_at: string | null; until: string | null; booking_id: string | null; booking_state: string | null; can_book: boolean; paused: boolean };
 
 /** The free first-year service of each bike on an order. */
 export function FirstService({ locale, path }: { locale: Locale; path: string }) {
@@ -462,6 +465,7 @@ export function FirstService({ locale, path }: { locale: Locale; path: string })
       {[unit.name, options(unit, locale)].filter(Boolean).join(" · ")} · {unit.until ? `${text("Free until", "Miễn phí đến")} ${new Intl.DateTimeFormat(locale === "vi" ? "vi-VN" : "en-GB", { timeZone: "Asia/Ho_Chi_Minh", dateStyle: "medium" }).format(new Date(unit.until))}` : text("Starts when you receive the bike", "Bắt đầu khi bạn nhận xe")}
       {unit.booking_id && <> · {bookingStates[unit.booking_state ?? ""] ? text(...bookingStates[unit.booking_state ?? ""]) : ""} · <Link to={`/workshop/bookings/${unit.booking_id}`}>{text("View visit", "Xem lịch hẹn")}</Link></>}
       {unit.can_book && <> · <Button variant="outline" aria-expanded={open === unit.unit_id} onClick={() => setOpen(open === unit.unit_id ? "" : unit.unit_id)}>{text("Book free service", "Đặt lịch bảo dưỡng")}</Button></>}
+      {unit.paused && <> · {switchedOff(text)}</>}
       {open === unit.unit_id && stores && <SlotPicker locale={locale} service="first-year-service" stores={stores} busy={busy} onPick={async (store_id, starts_at, service_revision) => {
         setBusy(true);
         try { await book({ store_id, starts_at, service_revision, unit_id: unit.unit_id }); } finally { setBusy(false); }

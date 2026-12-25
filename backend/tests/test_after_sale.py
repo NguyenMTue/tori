@@ -243,7 +243,10 @@ def test_no_bike_is_offered_while_test_rides_are_switched_off(
     status, booking = ride(client, sku, stores[0], first, "before")
     assert status == 201, booking
     with switched_off("test-ride"):
-        assert client.get(f"/api/test-rides/bikes?product={sku}").json() == []
+        # The page gets the reason, not a list without bikes.
+        offered = client.get(f"/api/test-rides/bikes?product={sku}")
+        assert offered.status_code == 404
+        assert offered.json()["detail"] == {"code": "service_unavailable"}
         assert ride(client, sku, stores[0], second, "off") == (
             409,
             {"code": "service_unavailable"},
@@ -373,9 +376,11 @@ def test_an_order_offers_no_first_year_service_while_it_is_switched_off(
     capture(order_id)
     collect(admin, order_id)
     [ready] = first_service(buyer, order_id)
+    assert ready["can_book"] is True and ready["paused"] is False
     unit = ready["unit_id"]
     with switched_off("first-year-service"):
-        assert first_service(buyer, order_id) == []
+        [paused] = first_service(buyer, order_id)
+        assert paused["can_book"] is False and paused["paused"] is True
         assert book_service(buyer, order_id, unit, stores[0], first, "off") == (
             409,
             {"code": "service_unavailable"},
@@ -385,7 +390,8 @@ def test_an_order_offers_no_first_year_service_while_it_is_switched_off(
     with switched_off("first-year-service"):
         # A visit booked before stays on the order and can still be moved.
         [kept] = first_service(buyer, order_id)
-        assert kept["booking_id"] == booking["id"] and kept["can_book"] is False
+        assert kept["booking_id"] == booking["id"]
+        assert kept["can_book"] is False and kept["paused"] is False
         moved = buyer.post(
             f"/api/bookings/{booking['id']}/reschedule",
             headers=headers,
