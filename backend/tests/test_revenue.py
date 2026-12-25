@@ -412,6 +412,22 @@ def test_money_that_nothing_explains_is_not_called_a_delivery_fee(till: Till) ->
         assert sum(row.net_minor for row in rows) == report.current.net_minor
 
 
+def test_only_money_of_the_period_is_cut_into_parts(till: Till) -> None:
+    near, far = till.stores
+    # Paid before the period, so only its refund belongs here, with its store and kind.
+    old, old_units = till.sell(at(31), [(near, 100), (far, 40)], fee=15, service=9)
+    till.pay_back(old, old_units[1:], at(1))
+    # Refunded after the period, so only its sale does.
+    new, new_units = till.sell(at(2), [(near, 70)])
+    till.pay_back(new, new_units, at(-1))
+    every = money(True, at(29, "00:00"), at(-1, "00:00"))
+    assert set(
+        till.db.execute(
+            select(every.c.store, every.c.kind, every.c.sale, every.c.refund)
+        ).all()
+    ) == {(far, "bike", 0, 40), (near, "bike", 70, 0)}
+
+
 def test_currencies_stay_apart(till: Till) -> None:
     till.sell(at(2), [(till.stores[0], 100)])
     till.sell(at(2), [(till.stores[0], 5)], currency="USD")
@@ -446,11 +462,11 @@ def test_all_days_add_up_to_the_all_time_total(till: Till) -> None:
     till.sell(at(5), [(near, 7)], dated=False, currency="USD")
     till.sell(at(5), [(near, 70)], collected=at(1), email=demo)
     for demo_too in (True, False):
-        every = money(demo_too)
+        every = money(demo_too, at(365 * 200), at(-1))
         days = till.db.execute(
-            select(every.c.currency, func.sum(every.c.sale), func.sum(every.c.refund))
-            .where(every.c.at.is_not(None))
-            .group_by(every.c.currency)
+            select(
+                every.c.currency, func.sum(every.c.sale), func.sum(every.c.refund)
+            ).group_by(every.c.currency)
         ).all()
         assert len(days) >= 2
         assert {currency: (sold, back) for currency, sold, back in days} == {

@@ -6,7 +6,7 @@ paid back, so the figures of all days add up to the all-time total.
 """
 
 from collections.abc import Iterator
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import Any, Literal
 
 from fastapi import APIRouter, Request, Response
@@ -26,6 +26,7 @@ from sqlalchemy import (
     or_,
     select,
     tuple_,
+    union,
     union_all,
 )
 from sqlalchemy.orm import Session
@@ -123,8 +124,9 @@ def is_demo_sale() -> ColumnElement[bool]:
     return CaptureDecision.order_id.in_(select(Order.id).where(by_demo_customer()))
 
 
-def money(demo: bool) -> CTE:
-    """Every sale and settled refund, cut into the parts of one store and one kind."""
+def money(demo: bool, start: datetime, end: datetime) -> CTE:
+    """Sales and settled refunds from `start` until `end`, cut into the parts of one
+    store and one kind."""
     collected = (
         select(func.min(OrderHistory.recorded_at))
         .where(
@@ -159,7 +161,7 @@ def money(demo: bool) -> CTE:
     )
     if not demo:
         sales_query = sales_query.where(~by_demo_customer())
-    sales = sales_query.cte("sales")
+    all_sales = sales_query.cte("all_sales")
     paid_back = (
         select(OrderHistory.recorded_at)
         .where(
@@ -175,18 +177,24 @@ def money(demo: bool) -> CTE:
         )
         .scalar_subquery()
     )
-    refunds = (
+    all_refunds = (
         select(
             Refund.id,
+            Refund.order_id,
             Refund.booking_id,
-            sales.c.currency,
+            all_sales.c.currency,
             Refund.amount_minor.label("amount"),
-            case((Refund.includes_delivery_fee, sales.c.fee), else_=0).label("fee"),
+            case((Refund.includes_delivery_fee, all_sales.c.fee), else_=0).label("fee"),
             func.coalesce(paid_back, sent, Refund.next_attempt_at).label("at"),
         )
-        .join(sales, sales.c.settlement_key == Refund.settlement_key)
+        .join(all_sales, all_sales.c.settlement_key == Refund.settlement_key)
         .where(Refund.status == "succeeded")
-        .cte("settled_refunds")
+        .cte("all_refunds")
+    )
+    # Cut to the period before the items are looked up. A refund may be of an older sale.
+    sales, refunds = (
+        select(rows).where(rows.c.at >= start, rows.c.at < end).cte(name)
+        for rows, name in ((all_sales, "sales"), (all_refunds, "settled_refunds"))
     )
     units = (
         select(
@@ -201,7 +209,9 @@ def money(demo: bool) -> CTE:
         .join(Product, Product.id == Variant.product_id)
         .outerjoin(Shipment, Shipment.id == OrderUnit.shipment_id)
         .where(
-            OrderLine.order_id.in_(select(sales.c.order_id)),
+            OrderLine.order_id.in_(
+                union(select(sales.c.order_id), select(refunds.c.order_id))
+            ),
             # The item given in exchange carries the price from here on.
             OrderUnit.id.not_in(
                 select(ReturnClaim.unit_id).where(ReturnClaim.status == "exchanged")
@@ -338,25 +348,25 @@ def totals(row: Any) -> Totals:
     return Totals(**values, average_order_minor=average)
 
 
+def midnight(day: date) -> datetime:
+    return datetime.combine(day, time.min, local_time)
+
+
 def revenue_report(
     db: Session, today: date, period: Period, demo: bool
 ) -> RevenueReport:
     step, count = steps[period]
     first = today - timedelta(days=step * count - 1)
     before = first - timedelta(days=step * count)
-    entry = money(demo)
+    entry = money(demo, midnight(before), midnight(today + timedelta(days=1)))
     day = cast(func.timezone(local_time.key, entry.c.at), Date)
-    dated = (
-        select(
-            entry,
-            # Steps 0 to count - 1 are the period before.
-            ((day - cast(before, Date)) // step).label("step"),
-            (day >= first).label("now"),
-            case((entry.c.store.is_(None), entry.c.kind)).label("storeless"),
-        )
-        .where(day >= before, day <= today)
-        .subquery()
-    )
+    dated = select(
+        entry,
+        # Steps 0 to count - 1 are the period before.
+        ((day - cast(before, Date)) // step).label("step"),
+        (day >= first).label("now"),
+        case((entry.c.store.is_(None), entry.c.kind)).label("storeless"),
+    ).subquery()
     keys = (dated.c.currency, dated.c.now)
     parts = (dated.c.step, dated.c.store, dated.c.kind)
     rows = db.execute(
