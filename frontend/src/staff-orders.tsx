@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useParams } from "react-router";
 import { Button } from "./components/ui/button";
 import { formatPrice, type Currency, type Locale } from "./api";
+import { DeskPicker } from "./staff-desk-controls";
 import { request, RequestError, useAdminData } from "./staff-request";
 import { pageName } from "./admin-nav";
 import { actions } from "./handover";
@@ -348,11 +349,17 @@ function RefuseHandover({ locale, busy, refund, visits, currency, send }: { loca
   </fieldset>;
 }
 
+type CompletedVisit = { id: string; name_vi: string; name_en: string; starts_at: string; customer_name: string | null };
+
 function Evidence({ units, locale, busy, error, save }: {
   units: Order["units"]; locale: Locale; busy: boolean; error: string; save: (body: object) => Promise<void>;
 }) {
   const vi = locale === "vi";
   const [kind, setKind] = useState("inspection");
+  const [chosen, setChosen] = useState("");
+  const [visit, setVisit] = useState("");
+  const supplied = units.filter(u => !u.owned_bike && (!u.size || kind === "service" || kind === "replacement"));
+  const unit = supplied.find(u => u.id === chosen) ?? supplied[0];
   const label = (unit: Order["units"][number]) => <option key={unit.id} value={unit.id}>{unit.sku} · {unit.id.slice(0, 8)}</option>;
   return <section className="admin-panel">
     <h2>{vi ? "Phiếu bàn giao" : "Handover Card"}</h2>
@@ -366,11 +373,16 @@ function Evidence({ units, locale, busy, error, save }: {
       <label>{vi ? "Thực tế bàn giao" : "Actual work"}<NativeSelect value={kind} onChange={e => setKind(e.target.value)}>
         {Object.entries(actions).map(([key, text]) => <option value={key} key={key}>{text[locale]}</option>)}
       </NativeSelect></label>
-      {kind !== "inspection" && <label>{vi ? "Sản phẩm" : "Supplied unit"}<NativeSelect name="unit_id" required>
-        {units.filter(u => !u.owned_bike && (!u.size || kind === "service" || kind === "replacement")).map(label)}
+      {kind !== "inspection" && <label>{vi ? "Sản phẩm" : "Supplied unit"}<NativeSelect name="unit_id" required value={unit?.id ?? ""} onChange={event => { setChosen(event.target.value); setVisit(""); }}>
+        {supplied.map(label)}
       </NativeSelect></label>}
       {kind === "installed" && <label>{vi ? "Vị trí lắp" : "Installed position"}<Input name="position" required /></label>}
-      {kind === "service" && <label>{vi ? "Mã lịch đã hoàn tất" : "Completed booking ID"}<Input name="booking_id" required /></label>}
+      {kind === "service" && <>
+        {unit && <DeskPicker<CompletedVisit> key={unit.id} locale={locale} label={vi ? "Tìm lịch đã hoàn tất của sản phẩm này" : "Find a completed booking of this unit"} placeholder={vi ? "Tên dịch vụ, mã lịch hoặc tên khách" : "Service, booking code or customer"}
+          empty={vi ? "Không có lịch đã hoàn tất nào khớp." : "No completed booking matches."} path={`/admin/units/${unit.id}/completed-visits?`} code={item => item.id} value={visit} onPick={item => setVisit(item.id)}
+          name={item => [item[`name_${locale}`], new Date(item.starts_at).toLocaleDateString(vi ? "vi-VN" : "en-GB", { timeZone: "Asia/Ho_Chi_Minh" }), item.customer_name, item.id.slice(0, 8)].filter(Boolean).join(" · ")} />}
+        <label>{vi ? "Mã lịch đã hoàn tất" : "Completed booking ID"}<Input name="booking_id" required value={visit} onChange={event => setVisit(event.target.value)} /></label>
+      </>}
       {kind === "replacement" && <>
         <label>{vi ? "Mã sản phẩm thay thế" : "Replacement SKU"}<Input name="substitute_sku" required /></label>
         <label>{vi ? "Lô thay thế" : "Replacement lot"}<Input name="substitute_lot" required /></label>

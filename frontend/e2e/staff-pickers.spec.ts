@@ -56,4 +56,27 @@ for (const locale of ["vi", "en"]) {
     await variant.fill("42");
     await expect(page.getByRole("status").filter({ hasText: "KMC-X11" })).toHaveCount(0);
   });
+
+  test(`the handover card finds the completed booking of a unit in ${locale}`, async ({ page }, info) => {
+    const unit = (id: string, size: string | null) => ({ id, name: "Tori", sku: size ? "BIKE" : "BELL", size, finish: null, disposition: "active", shipment_id: null, transfer_id: null, pickup_store_id: 1, last_event_id: 0, owned_bike: null, can_hand_over: true });
+    const bike = unit("11111111-6da9-4daf-8a83-56dace17bf45", "M");
+    const visit = { id: "0a1b2c3d-6da9-4daf-8a83-56dace17bf45", name_vi: "Lắp xe", name_en: "Bike build", starts_at: "2030-01-03T03:00:00Z", customer_name: "Nguyễn Ánh" };
+    const pickup = { slot_id: 1, store_id: 1, day: "2030-01-03", starts_at: "2030-01-03T03:00:00Z", state: "collected" };
+    await page.emulateMedia({ colorScheme: vi ? "light" : "dark" });
+    await desk(page, locale, { [`/api/admin/orders/${orderId}`]: { ...order, units: [bike], pickup }, [`/api/admin/units/${bike.id}/completed-visits`]: [visit] });
+    let sent: { booking_id?: string; unit_id?: string } = {};
+    await page.route("**/handover", (route) => { sent = route.request().postDataJSON(); return route.fulfill({ status: 409, json: { detail: { code: "handover_changed" } } }); });
+    await page.goto(`/admin/orders/${orderId}`);
+    await page.getByLabel(vi ? "Thực tế bàn giao" : "Actual work").selectOption("service");
+    const picker = page.getByRole("combobox", { name: vi ? "Tìm lịch đã hoàn tất của sản phẩm này" : "Find a completed booking of this unit" });
+    await picker.fill(vi ? "lap" : "build");
+    await expect(page.getByRole("option", { name: /Nguyễn Ánh · 0a1b2c3d/ })).toBeVisible();
+    await look(page, info, "booking-open");
+    await picker.press("ArrowDown");
+    await picker.press("Enter");
+    await expect(page.getByLabel(vi ? "Mã lịch đã hoàn tất" : "Completed booking ID")).toHaveValue(visit.id);
+    await look(page, info, "booking-picked");
+    await page.getByRole("button", { name: vi ? "Ghi nhận bàn giao" : "Record handover" }).click();
+    await expect.poll(() => [sent.booking_id, sent.unit_id]).toEqual([visit.id, bike.id]);
+  });
 }
