@@ -222,12 +222,27 @@ const desk = async (page: Page, over: object, trip: Trip | null | undefined) => 
   await page.goto(`/admin${path}`);
 };
 
-test("the desk cannot confirm a parcel at the door while its cash is unpaid", async ({ page }) => {
-  await desk(page, { cash: { method: "cash_delivery", state: "cash_due", amount_minor: 480_000, currency: "VND" } }, ride({ state: "arrived", step: "arrived", fraction: 1, rate: 0, remaining_seconds: 0, position: null }));
-  await expect(card(page).getByRole("heading")).toHaveText("Đã tới nơi");
-  await expect(page.getByText("Phải thu tiền mặt trước khi giao hàng")).toBeVisible();
-  await expect(page.getByText("Hãy xác nhận sau khi khách nhận hàng")).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Xác nhận đã giao" })).toHaveCount(0);
+for (const locale of ["vi", "en"] as const) test(`the ride of a cash order says what to pay and ends only with the cash in ${locale}`, async ({ page, isMobile }) => {
+  const vi = locale === "vi";
+  await page.emulateMedia({ reducedMotion: "reduce", colorScheme: isMobile ? "dark" : "light" });
+  await page.addInitScript((value) => localStorage.setItem("tori-locale", value), locale);
+  const cash = { method: "cash_delivery", state: "cash_due", amount_minor: 480_000, currency: "VND" };
+  const amount = vi ? "480.000 ₫" : "₫480,000";
+  const arrived = ride({ state: "arrived", step: "arrived", fraction: 1, rate: 0, remaining_seconds: 0, position: null });
+  const simulated = page.getByRole("region", { name: vi ? "Giao hàng mô phỏng" : "Simulated delivery" });
+  await desk(page, { cash }, arrived);
+  await expect(simulated.getByRole("heading")).toHaveText(vi ? "Đã tới nơi" : "At the destination");
+  await expect(simulated.getByText(vi ? `Cần thu ${amount} tiền mặt` : `Collect ${amount} in cash`)).toBeVisible();
+  await expect(page.getByText(vi ? "Hãy xác nhận sau khi khách nhận hàng" : "Confirm once the customer has received it")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: vi ? "Xác nhận đã giao" : "Mark delivered" })).toHaveCount(0);
+  // One place records a missed visit, and it says who reads the reason.
+  await expect(page.getByRole("button", { name: vi ? "Ghi nhận giao hụt" : "Record failed attempt" })).toHaveCount(0);
+  await expect(page.getByText(vi ? "Nếu không gặp khách, khách sẽ thấy lý do này." : "If the customer was missed, they see this reason.")).toBeVisible();
+  await simulated.getByRole("link", { name: vi ? "Ghi nhận ở phần Tiền mặt" : "Record it under Cash" }).press("Enter");
+  await expect(page.getByRole("heading", { name: vi ? "Tiền mặt" : "Cash", exact: true })).toBeFocused();
+  await expect(page.getByRole("heading", { name: vi ? "Tiền mặt" : "Cash", exact: true })).toBeInViewport();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({ path: test.info().outputPath(`desk-ride-cash-${locale}.png`), fullPage: true });
 });
 
 test("the desk starts no simulation for a parcel with a tracking number", async ({ page }) => {
@@ -235,13 +250,6 @@ test("the desk starts no simulation for a parcel with a tracking number", async 
   await expect(page.getByText("Kiện hàng đã có mã vận đơn nên không giao mô phỏng được.")).toBeVisible();
   await expect(page.getByRole("button", { name: /mô phỏng/ })).toHaveCount(0);
   await expect(card(page)).toHaveCount(0);
-});
-
-test("the desk starts no simulation for a cash order and says why", async ({ page }) => {
-  await desk(page, { cash: { method: "cash_delivery", state: "cash_due", amount_minor: 480_000, currency: "VND" }, shipments: [{ id: "parcel", store_id: 1, status: "preparing", promised_on: "2027-01-12", tracking: null, cash_delivery_attempts: 0 }] }, null);
-  await expect(page.getByText("Đơn trả tiền mặt không giao mô phỏng được")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Xác nhận gửi" })).toBeVisible();
-  await expect(page.getByRole("button", { name: /mô phỏng/ })).toHaveCount(0);
 });
 
 test("the desk says when the state of a ride cannot be loaded", async ({ page }) => {

@@ -889,7 +889,8 @@ def pay_request(
         "quote_id": str(response.json()["quote_id"]),
         "email": "buyer@example.test",
         "name": "Buyer",
-        "phone": "000123",
+        # Its own number: open cash orders are counted per phone.
+        "phone": f"+1000123{uuid4().int % 10**8:08d}",
     }
 
 

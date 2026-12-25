@@ -100,7 +100,7 @@ for (const locale of locales) test(`an unpaid cash order says so to customer and
   await expect(page.getByText(locale === "vi" ? "Chưa thanh toán. Hãy trả 850.000 ₫ tiền mặt khi nhận hàng." : "Not paid yet. Pay ₫850,000 in cash when you receive the order.")).toBeVisible();
   await open(page, locale, `/admin/orders/${id}`, { ...deskOrder, shipments: [parcel], cash });
   await expect(page.getByText(locale === "vi" ? "Chưa thanh toán · Cần thu 850.000 ₫" : "Unpaid · Collect ₫850,000")).toBeVisible();
-  await expect(page.getByText(locale === "vi" ? "Trang này không ghi nhận được tiền mặt" : "This page cannot record cash")).toBeVisible();
+  await expect(page.getByRole("button", { name: locale === "vi" ? "Đã thu 850.000 ₫" : "Received ₫850,000" })).toBeVisible();
   await expect(page.getByRole("button", { name: locale === "vi" ? "Xác nhận đã giao" : "Mark delivered" })).toHaveCount(0);
 });
 

@@ -34,7 +34,6 @@ from test_account_data import (
 from test_account_security import FixedClock, mails
 from test_cash import cash_headers, history, sign_in
 from test_checkout import audit_mark, pay_request, pickup_slot
-from test_delivery_trips import cash_ride
 from test_social_signup import FakeProvider
 
 from tori import account_deletion
@@ -633,17 +632,21 @@ def test_a_simulated_delivery_is_exported_and_then_loses_its_words(
     detail = person.client.get(f"/api/orders/{order}").json()
     shipment_id = detail["shipments"][0]["id"]
     shipment = f"/api/admin/orders/{order}/shipments/{shipment_id}"
-    cash_ride(shipment)
+    ride = {"action": "start", "pace": "demo"}
+    started = shop.staff.post(f"{shipment}/trip", json=ride)
+    assert started.status_code == 200, started.text
     steered = shop.staff.post(
         f"{shipment}/trip",
         json={
             "action": "fail",
+            "trip_id": started.json()["trip"]["id"],
             "revision": 1,
             "reason": f"Nobody home, call {person.mark}",
         },
     )
     assert steered.status_code == 200, steered.text
-    cash_ride(shipment, attempt=2)
+    again = shop.staff.post(f"{shipment}/trip", json=ride)
+    assert again.json()["trip"]["attempt"] == 2, again.text
     paid = shop.staff.post(
         f"{shipment}/cash",
         headers=cash_headers("collect"),

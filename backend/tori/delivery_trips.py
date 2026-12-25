@@ -2,6 +2,7 @@
 
 Dispatch, delivery, cash and stock keep their own rules in fulfilment and cash: a trip
 starts by the rules of the ordinary dispatch, and arriving at the door confirms nothing.
+The ride of a cash order ends with what the cash routes record at the door.
 """
 
 import json
@@ -30,7 +31,7 @@ from tori.fulfilment import (
     staff_order,
     staff_user,
 )
-from tori.models import DeliveryTrip, Order, OrderAction, Payment, Shipment, Store
+from tori.models import DeliveryTrip, Order, Payment, Shipment, Store
 from tori.rates import database_time
 
 router = APIRouter()
@@ -148,6 +149,15 @@ def settle(trip: DeliveryTrip, now: datetime) -> None:
         setattr(trip, f"{step}_at", at)
     trip.base_seconds = covered
     trip.moved_at = now
+
+
+def miss(trip: DeliveryTrip, now: datetime, reason: str) -> None:
+    """Nobody took the parcel: this ride is over."""
+    settle(trip, now)
+    trip.paused = True
+    trip.failed_at = now
+    trip.failed_reason = reason
+    trip.revision += 1
 
 
 def skip(trip: DeliveryTrip, now: datetime) -> Moment | None:
@@ -364,7 +374,9 @@ class TripStart(BaseModel):
 
 
 class TripChange(BaseModel):
-    # The trip the staff screen showed: two people pressing at once change it once.
+    # The trip the staff screen showed: two people pressing at once change it once, and
+    # a page left open on one ride never changes the next.
+    trip_id: UUID
     revision: int = Field(ge=1, strict=True)
 
 
@@ -415,12 +427,12 @@ def audit_trip(
     )
 
 
-def running(db: Database, shipment: Shipment, revision: int) -> DeliveryTrip:
+def running(db: Database, shipment: Shipment, data: TripChange) -> DeliveryTrip:
     """The trip on the road, if it still is the one the staff screen showed."""
     trip = last_trip(db, shipment.id)
     if shipment.status != "shipped" or trip is None or trip.failed_at is not None:
         raise conflict("trip_not_running")
-    if trip.revision != revision:
+    if (trip.id, trip.revision) != (data.trip_id, data.revision):
         raise conflict("trip_changed", revision=trip.revision)
     return trip
 
@@ -445,7 +457,7 @@ def steer(
         actor = staff_user(request, db)
         staff_order(db, order_id)
         shipment = locked_shipment(db, order_id, shipment_id, actor)
-        trip = running(db, shipment, data.revision)
+        trip = running(db, shipment, data)
         now = database_time(db)
         settle(trip, now)
         if trip.arrived_at is not None:
@@ -475,41 +487,11 @@ def fail(
         actor = staff_user(request, db)
         order = staff_order(db, order_id)
         shipment = locked_shipment(db, order_id, shipment_id, actor)
-        trip = running(db, shipment, data.revision)
-        key = f"trip:{trip.id}"
-        payment = db.get_one(Payment, order.id)
-        # Cash orders already count missed visits, and send the parcel back at the second.
-        # A request cut off after the count was made must not count again.
-        count = (
-            payment.method == "cash_delivery"
-            and db.get(OrderAction, (order.id, f"cash:{key}")) is None
-        )
-        missed = shipment.cash_delivery_attempts
-    if count:
-        absence = CashAbsence(
-            action="absent", failed_attempts=missed, reason=data.reason
-        )
-        cash_delivery(order_id, shipment_id, absence, request, response, db, key)
-    with db.begin():
-        actor = staff_user(request, db)
-        staff_order(db, order_id)
-        shipment = locked_shipment(db, order_id, shipment_id, actor)
-        trip = db.get_one(DeliveryTrip, trip.id, populate_existing=True)
-        now = database_time(db)
-        # Another screen may have delivered or steered it meanwhile. A cash order may
-        # be on its way back because of the miss just counted.
-        if (
-            trip.failed_at is None
-            and trip.revision == data.revision
-            and (
-                shipment.status == "shipped" or count and shipment.status == "returning"
-            )
-        ):
-            settle(trip, now)
-            trip.paused = True
-            trip.failed_at = now
-            trip.failed_reason = data.reason
-            trip.revision += 1
+        trip = running(db, shipment, data)
+        cash = db.get_one(Payment, order.id).method == "cash_delivery"
+        if not cash:
+            now = database_time(db)
+            miss(trip, now, data.reason)
             audit_change(
                 db,
                 actor.id,
@@ -517,7 +499,16 @@ def fail(
                 subject_id=shipment.id,
                 store_id=shipment.store_id,
             )
-        return delivery_view(db, shipment, trip, now)
+            return delivery_view(db, shipment, trip, now)
+        key = f"trip:{trip.id}"
+        missed = shipment.cash_delivery_attempts
+    # Cash orders count missed visits by their own rule, which ends the ride as well.
+    absence = CashAbsence(action="absent", failed_attempts=missed, reason=data.reason)
+    cash_delivery(order_id, shipment_id, absence, request, response, db, key)
+    with db.begin():
+        shipment = db.get_one(Shipment, shipment_id, populate_existing=True)
+        trip = db.get_one(DeliveryTrip, trip.id, populate_existing=True)
+        return delivery_view(db, shipment, trip, database_time(db))
 
 
 def start(
@@ -532,9 +523,6 @@ def start(
         order = staff_order(db, order_id)
         shipment = locked_shipment(db, order_id, shipment_id, actor)
         require_accepted(order)
-        # No screen records the cash at the door, so the ride could never end well.
-        if db.get_one(Payment, order.id).method == "cash_delivery":
-            raise conflict("cash_not_simulated", revision=order.revision)
         trip = last_trip(db, shipment.id)
         if trip is None:
             # A number means that somebody really carries it.

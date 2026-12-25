@@ -135,8 +135,10 @@ def place(buyer: TestClient, shop: Shop, mark: str, method: str | None) -> UUID:
         **terms,
         "email": f"{mark}@example.test",
         "name": f"Nguyen {mark}",
-        "phone": f"0901 {mark}"[:40],
     }
+    # A cash order takes nothing but a number; the text of a card order carries the mark.
+    if method is None:
+        body["phone"] = f"0901 {mark}"[:40]
     placed = buyer.post("/api/orders", headers=cash_headers(uuid4().hex), json=body)
     assert placed.status_code == 201, placed.text
     return UUID(placed.json()["order_id"])

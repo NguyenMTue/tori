@@ -236,6 +236,8 @@ Nếu bản trước chưa có trang bảo mật tài khoản, lệnh cũng dừ
 
 Nếu bản trước chưa có dịch vụ sau bán hàng, lệnh cũng dừng khi đã có yêu cầu thu cũ nào: bản đó sẽ xóa ảnh xe cũ sau 24 giờ và không trả lại khoản thu cũ khi đơn bị hủy. Không quay lại bản đó nữa, hãy sửa lỗi rồi đưa bản mới lên bằng `./deploy.sh`. Lịch thử xe và lịch bảo dưỡng năm đầu không chặn lệnh này.
 
+Nếu bản trước chưa có phần Tiền mặt trên trang đơn hàng, lệnh cũng không dừng: đơn trả tiền mặt đang giao mô phỏng vẫn xem được và vẫn ghi nhận giao hụt được, nhưng không bắt đầu được lần giao mới và không có chỗ ghi đã thu tiền. Hãy ghi tiền sau khi đưa bản mới lên lại.
+
 Nếu bản trước chưa có giao hàng mô phỏng, lệnh không dừng: các trang của bản đó vẫn chạy, đơn đang giao chỉ không có mã vận đơn. Thư báo giao mô phỏng đã bắt đầu mà chưa gửi thì bản đó để nguyên trong hàng đợi; khi đưa bản mới lên lại, thư chưa quá 24 giờ mới được gửi. Nhưng khi xóa tài khoản, bản đó không xóa tên phường và lý do giao hụt trong bảng `delivery_trips`. Nếu đã xác nhận xóa tài khoản nào trong lúc chạy bản cũ, chạy lệnh sau (trên bản nào cũng được). Lệnh chỉ sửa đơn của tài khoản đã xóa, chạy lại nhiều lần không sao và in ra số dòng đã sửa:
 
 ```sh

@@ -1,5 +1,7 @@
 import os
+import re
 import secrets
+import unicodedata
 from collections import Counter
 from collections.abc import Iterable
 from datetime import date, datetime, timedelta
@@ -42,6 +44,9 @@ from tori.models import (
     GuestSession,
     Inventory,
     Order,
+    OrderLine,
+    OrderUnit,
+    Payment,
     PickupSlot,
     Product,
     ProductTranslation,
@@ -77,6 +82,8 @@ router = APIRouter()
 guest_cookie = "__Host-tori-guest"
 max_line_quantity = 10
 max_cart_lines = 10
+max_cash_orders = 3
+max_cash_units = 2
 unwritten_cart = UUID(int=0)
 CashMethod = Literal["cash_pickup", "cash_delivery"]
 PaymentMethod = Literal["card", "no_charge", "cash_pickup", "cash_delivery"]
@@ -298,12 +305,82 @@ def lock_login_user(
     return user
 
 
-def require_cash_customer(request: Request, db: Database) -> None:
+def require_cash_customer(request: Request, db: Database) -> UUID:
     user = lock_login_user(request, db)
     if user is None or user.role != "customer":
         raise HTTPException(401, detail={"code": "cash_sign_in_required"})
     if user.email_verified_at is None:
         raise HTTPException(403, detail={"code": "cash_email_unverified"})
+    return user.id
+
+
+def cash_phone(value: str) -> str | None:
+    """The one form of one phone number, or none when the text is anything else.
+
+    0901..., +84 901... and 0084901... agree. A number from abroad starts with + or 00.
+    """
+    number = ""
+    for char in value:
+        if char.isdecimal():
+            number += str(int(char))
+        elif char == "+":
+            number += char
+        # Dashes of any kind, and the invisible marks that phones copy with a number.
+        elif not (
+            char.isspace()
+            or char in "()."
+            or unicodedata.category(char) in ("Pd", "Cf")
+        ):
+            return None
+    found = re.fullmatch(
+        r"(?:(?:\+|00)?84)?0?(2\d{9}|[35789]\d{8})", number
+    ) or re.fullmatch(r"(?:\+|00)((?!84)[1-9]\d{7,14})", number)
+    return found and found[1]
+
+
+def limit_cash_orders(
+    db: Database, account: UUID, cart: Cart, phone: str | None = None
+) -> None:
+    """Refuse a fourth open unpaid cash order, or a third unit of one item in them.
+
+    The caller holds the account's lock.
+    """
+    open_orders = select(Order).join(Payment).where(Payment.state == "cash_due")
+    mine = open_orders.where(Order.principal == account).with_only_columns(func.count())
+    if db.scalars(mine).one() >= max_cash_orders:
+        raise conflict("cash_order_limit")
+    held = (
+        select(func.count(OrderUnit.id))
+        .join(OrderLine)
+        .join(Order)
+        .join(Payment, Payment.order_id == Order.id)
+        .where(
+            Payment.state == "cash_due",
+            Order.principal == account,
+            OrderLine.variant_id == CartLine.variant_id,
+        )
+        .scalar_subquery()
+    )
+    if db.scalars(
+        select(CartLine.variant_id)
+        .where(
+            CartLine.checkout_id == cart.checkout_id,
+            CartLine.quantity + held > max_cash_units,
+        )
+        .limit(1)
+    ).first():
+        raise conflict("cash_item_limit")
+    if phone is None:
+        return
+    phone = cash_phone(phone)
+    # Held to the end: orders of other accounts with this number wait and then see ours.
+    db.execute(select(func.pg_advisory_xact_lock(15026, func.hashtext(phone))))
+    # shortcut: reads every open cash order, add a column when there are thousands.
+    phones = db.scalars(
+        open_orders.with_only_columns(Order.snapshot["contact"]["phone"].astext)
+    )
+    if sum(cash_phone(row or "") == phone for row in phones) >= max_cash_orders:
+        raise conflict("cash_phone_limit")
 
 
 def lock_guest(
@@ -786,8 +863,10 @@ def project_checkout(
     *,
     preview: bool,
 ) -> tuple[Checkout, CartView, CheckoutOffer, PickupSlot | None, datetime | None]:
-    if data.payment_method is not None:
-        require_cash_customer(request, db)
+    # A preview leaves a guest's checkout with the guest, so ask the session who it is.
+    payer = (
+        require_cash_customer(request, db) if data.payment_method is not None else None
+    )
     checkout = active_checkout(request, response, db, create=not preview)
     if checkout.id != data.checkout_id:
         raise HTTPException(404, detail={"code": "checkout_not_found"})
@@ -797,6 +876,8 @@ def project_checkout(
     snapshot = cart_view(db, cart)
     now = snapshot.server_time
     rate = checkout_rate(db, data, now)
+    if payer is not None:
+        limit_cash_orders(db, payer, cart)
     services = service_offers(db, snapshot, data, rate)
     keys = {day_key(service.store_id, service.starts_at) for service in services}
     bind_fit(
@@ -1333,25 +1414,8 @@ def quote_view(
             + int(fee_minor > 0)
             + sum(row.net_minor > 0 for row in services),
         )
-    elif (
-        total <= 0
-        or services
-        or not allocations
-        or (
-            data.payment_method == "cash_pickup"
-            and (data.pickup_store_id is None or transfer)
-        )
-        or (
-            data.payment_method == "cash_delivery"
-            and (
-                data.delivery_locality is None
-                or len(origins) != 1
-                or total >= 1_000_000
-                or any(item._product_kind != "accessory" for item in cart.lines)
-            )
-        )
-    ):
-        raise conflict("cash_ineligible", revision=cart.revision)
+    elif reason := cash_refusal(cart, data, allocations, services, total, transfer):
+        raise conflict("cash_ineligible", revision=cart.revision, reason=reason)
     return CheckoutOffer(
         checkout_id=data.checkout_id,
         cart_revision=cart.revision,
@@ -1388,6 +1452,32 @@ def quote_view(
         if physical_destination
         else "service",
     )
+
+
+def cash_refusal(
+    cart: CartView,
+    data: QuoteRequest,
+    allocations: list[Allocation],
+    services: list[ServiceOffer],
+    total: int,
+    transfer: bool,
+) -> str | None:
+    if total <= 0 or not allocations:
+        return "nothing_to_collect"
+    if services:
+        return "services"
+    if data.payment_method == "cash_pickup":
+        return "transfer" if data.pickup_store_id is None or transfer else None
+    if any(item._product_kind != "accessory" for item in cart.lines):
+        return "delivery_goods"
+    if total >= 1_000_000:
+        return "delivery_total"
+    if (
+        data.delivery_locality is None
+        or len({item.store_id for item in allocations}) != 1
+    ):
+        return "delivery_split"
+    return None
 
 
 def positive_lines(allocations: list[Allocation]) -> dict[tuple[str, int], int]:
