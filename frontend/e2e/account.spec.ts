@@ -44,6 +44,33 @@ for (const [locale, field, words] of [
   });
 }
 
+for (const [locale, address, order_, words] of [
+  ["vi", "Địa chỉ email", "Mã đơn hàng", "Chưa thực hiện được yêu cầu. Hãy thử lại sau ít phút."],
+  ["en", "Email address", "Order ID", "Could not complete this request. Try again in a few minutes."],
+] as const) for (const [mode, path] of [
+  ["forgot", "auth/email/forgot"], ["signup", "auth/email/signup"], ["order-access", "order-access"], ["claim", "order-claims/request"],
+] as const) {
+  test(`${mode} asks to wait when the server is busy (${locale})`, async ({ page }) => {
+    await page.addInitScript((value) => localStorage.setItem("tori-locale", value), locale);
+    let status = 429;
+    await page.route(`**/api/${path}`, (route) => route.fulfill({ status, json: {} }));
+    await page.goto(`/account/${mode}`);
+    const field = page.getByLabel(address, { exact: true });
+    await field.fill("test@example.test");
+    if (mode === "order-access" || mode === "claim") await page.getByLabel(order_, { exact: true }).fill(order);
+    const alert = page.getByRole("alert");
+    for (status of [429, 503]) {
+      const answer = page.waitForResponse(`**/api/${path}`);
+      await field.press("Enter");
+      await answer;
+      await expect(alert).toHaveText(words);
+    }
+    status = 422;
+    await field.press("Enter");
+    await expect(alert).not.toHaveText(words);
+  });
+}
+
 test("reset and guest recovery work without exposing tokens during navigation", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("tori-locale", "vi"));
   await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });

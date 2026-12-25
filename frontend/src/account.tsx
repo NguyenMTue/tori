@@ -148,6 +148,8 @@ function AccountForm({ locale, mode }: { locale: Locale; mode: AccountMode }) {
     if (mode === "login") api<string[]>("/auth/providers").then(setProviders).catch(() => setProviders([]));
   }, [mode]);
 
+  const refused = (status: unknown) => status === 429 || status === 503 ? "tooMany" : "error";
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy || missing) return;
@@ -178,7 +180,7 @@ function AccountForm({ locale, mode }: { locale: Locale; mode: AccountMode }) {
       }
     } catch (error) {
       // The same words for an unknown address and a wrong password.
-      setFailed(passwordProof && error === 429 ? "tooMany" : mode !== "login" ? "error" : error === 401 ? "wrongLogin" : "failedLogin");
+      setFailed(mode !== "login" ? refused(error) : error === 401 ? "wrongLogin" : "failedLogin");
     } finally {
       setBusy(false);
     }
@@ -190,8 +192,8 @@ function AccountForm({ locale, mode }: { locale: Locale; mode: AccountMode }) {
     try {
       await api("/order-access", undefined, "DELETE");
       setNotice("cleared");
-    } catch {
-      setFailed("error");
+    } catch (error) {
+      setFailed(refused(error));
     } finally {
       setBusy(false);
     }
