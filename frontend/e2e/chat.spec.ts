@@ -37,7 +37,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await hear("done", { ...done, product_ids: ["giant-escape-disc-2"], sources: ["Giant Escape Disc 2"] });
     await expect(panel.locator("[aria-live=polite]")).toHaveText("AI đã trả lời. Cỡ M còn 3 chiếc.");
     await expect(panel.getByText("Đã xem: Giant Escape Disc 2", { exact: true })).toBeVisible();
-    await expect(panel.getByText("Giant Escape Disc 2, M, Asphalt Green")).toBeVisible();
+    await expect(panel.getByText("Giant Escape Disc 2, Cỡ M, Asphalt Green")).toBeVisible();
     await page.screenshot({ path: info.outputPath("panel.png") });
     expect(confirmed).toBeUndefined();
     await confirm.press("Enter");

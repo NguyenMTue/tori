@@ -274,7 +274,8 @@ async function matching(filters: Filters, signal: AbortSignal): Promise<Assistan
     });
     if (!response.ok) return [];
     const bikes = await response.json() as { slug: string; name: string; poster_path: string | null; unit_vnd: number }[];
-    return bikes.slice(0, 8).map((bike) => ({
+    // The filter answers for each size and colour; the talk shows a bike once.
+    return [...new Map(bikes.map((bike) => [bike.slug, bike])).values()].slice(0, 8).map((bike) => ({
       slug: bike.slug, kind: "bike", category: filters.style, name: bike.name, poster_path: bike.poster_path, from_price_vnd: bike.unit_vnd, available: null,
     }));
   } catch {
