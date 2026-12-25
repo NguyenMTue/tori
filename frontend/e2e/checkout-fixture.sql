@@ -31,6 +31,15 @@ INSERT INTO users (id, email, password_hash, role)
 SELECT gen_random_uuid(), 'delivery-admin@example.test', password_hash, 'admin'
 FROM users WHERE email = 'aftercare-staff@example.test';
 
+-- One buyer per browser size who pays on receipt, and a colleague of the other store.
+INSERT INTO users (id, email, password_hash, role, email_verified_at)
+SELECT gen_random_uuid(), 'cash-' || size || '@example.test', password_hash, 'customer', now()
+FROM users CROSS JOIN (VALUES ('desktop'), ('phone')) AS sizes(size)
+WHERE email = 'aftercare-staff@example.test';
+INSERT INTO users (id, email, password_hash, role, store_id)
+SELECT gen_random_uuid(), 'cash-other-store@example.test', password_hash, 'staff', stores.id
+FROM users CROSS JOIN stores WHERE email = 'aftercare-staff@example.test' AND stores.code <> 'hcmc' LIMIT 1;
+
 -- One buyer per browser size for the accessory review test.
 INSERT INTO users (id, email, password_hash, role)
 SELECT gen_random_uuid(), 'reviewer-' || size || '@example.test', password_hash, 'customer'

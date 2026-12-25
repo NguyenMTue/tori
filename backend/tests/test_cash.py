@@ -422,6 +422,7 @@ def test_cash_delivery_policy_and_failed_receipt(
     }
     cap = guest.post("/api/quotes", headers=headers, json=selection)
     assert cap.status_code == 409 and cap.json()["detail"]["code"] == "cash_ineligible"
+    assert cap.json()["detail"]["reason"] == "delivery_total"
     code = add_code(sku, kind="fixed", value=2)
     selection["discount_codes"] = [code]
     quoted = guest.post("/api/quotes", headers=headers, json=selection)
@@ -861,6 +862,7 @@ def test_cash_delivery_refuses_every_other_kind(
     )
     assert refused.status_code == 409
     assert refused.json()["detail"]["code"] == "cash_ineligible"
+    assert refused.json()["detail"]["reason"] == "delivery_goods"
 
 
 def test_cash_pickup_refusal_restores_once_and_records_who(

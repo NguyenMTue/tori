@@ -1332,25 +1332,8 @@ def quote_view(
             + int(fee_minor > 0)
             + sum(row.net_minor > 0 for row in services),
         )
-    elif (
-        total <= 0
-        or services
-        or not allocations
-        or (
-            data.payment_method == "cash_pickup"
-            and (data.pickup_store_id is None or transfer)
-        )
-        or (
-            data.payment_method == "cash_delivery"
-            and (
-                data.delivery_locality is None
-                or len(origins) != 1
-                or total >= 1_000_000
-                or any(item._product_kind != "accessory" for item in cart.lines)
-            )
-        )
-    ):
-        raise conflict("cash_ineligible", revision=cart.revision)
+    elif reason := cash_refusal(cart, data, allocations, services, total, transfer):
+        raise conflict("cash_ineligible", revision=cart.revision, reason=reason)
     return CheckoutOffer(
         checkout_id=data.checkout_id,
         cart_revision=cart.revision,
@@ -1387,6 +1370,32 @@ def quote_view(
         if physical_destination
         else "service",
     )
+
+
+def cash_refusal(
+    cart: CartView,
+    data: QuoteRequest,
+    allocations: list[Allocation],
+    services: list[ServiceOffer],
+    total: int,
+    transfer: bool,
+) -> str | None:
+    if total <= 0 or not allocations:
+        return "nothing_to_collect"
+    if services:
+        return "services"
+    if data.payment_method == "cash_pickup":
+        return "transfer" if data.pickup_store_id is None or transfer else None
+    if any(item._product_kind != "accessory" for item in cart.lines):
+        return "delivery_goods"
+    if total >= 1_000_000:
+        return "delivery_total"
+    if (
+        data.delivery_locality is None
+        or len({item.store_id for item in allocations}) != 1
+    ):
+        return "delivery_split"
+    return None
 
 
 def positive_lines(allocations: list[Allocation]) -> dict[tuple[str, int], int]:

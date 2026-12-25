@@ -3,6 +3,7 @@ import type { FormEvent } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import { formatPrice, getCart, ShopApiError, shopRequest } from "./api";
 import type { Cart, Currency, Locale } from "./api";
+import { CashChoice, cashErrorKey, cashReason, type CashMethod } from "./cash-choice";
 import { cartProblems, PickupOnly, pickupOnlyNames, useCart } from "./cart";
 import { clearDraft, readDraft, savedDraft, writeDraft } from "./checkout-draft";
 import { Button } from "./components/ui/button";
@@ -32,6 +33,9 @@ interface Offer {
   reward_earn_points?: number;
   trade_in_minor?: number;
   total_minor: number;
+  payment_method?: CashMethod | null;
+  reward_points?: number;
+  trade_in_id?: string | null;
   rate_stale: boolean;
   transfer_days: [number, number] | null;
   delivery_routes: { store_id: number; promised_on: string }[];
@@ -41,7 +45,7 @@ interface Offer {
 interface Preview extends Offer { pickup_earliest_at: string | null; first_pickup_slot_id: number | null }
 interface Quote extends Offer { quote_id: string; expires_at: string }
 interface PayResult { order_id: string; state: string }
-interface PayRequest { checkout_id: string; revision: number; quote_id: string; name: string; email: string; phone: string; fitted_return_terms_revision?: number }
+interface PayRequest { checkout_id: string; revision: number; quote_id: string; name: string; email: string; phone: string; payment_method?: CashMethod; fitted_return_terms_revision?: number }
 
 const orderPath = ({ id, state }: { id: string; state: string }) => state === "pending" ? `/checkout?payment=${id}` : `/orders/${id}/result`;
 
@@ -207,8 +211,10 @@ function CheckoutForm({ locale, cardReady, checkoutId }: { locale: Locale; cardR
   const [consent, setConsent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
-  const [error, setFailure] = useState<{ code: ErrorCode; step: number; sku?: string; limit?: ShopApiError["limit"] }>();
+  const [error, setFailure] = useState<{ code: ErrorCode | "cash"; step: number; sku?: string; cash?: string; limit?: ShopApiError["limit"] }>();
   const [wrong, setWrong] = useState<Field[]>([]);
+  // A refused cash order asks the server again whether cash is still possible.
+  const [cashAsked, setCashAsked] = useState(0);
   const pending = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const page = useRef<HTMLElement>(null);
@@ -338,6 +344,10 @@ function CheckoutForm({ locale, cardReady, checkoutId }: { locale: Locale; cardR
       requestKey.current = undefined;
       goTo(1);
       setError(chargeErrors[code as keyof typeof chargeErrors], 1, undefined, caught.limit);
+    } else if (code.startsWith("cash_")) {
+      requestKey.current = undefined;
+      setFailure({ code: "cash", step, cash: cashErrorKey(caught) });
+      setCashAsked(cashAsked + 1);
     } else if (caught.sku) {
       // The server refused this one item, so nothing was placed: name it and read the cart again.
       clearOffer();
@@ -376,6 +386,38 @@ function CheckoutForm({ locale, cardReady, checkoutId }: { locale: Locale; cardR
     else setError("error");
   }
 
+  /** The checkout and where its goods go, as the quote requests name them. */
+  const destination = ({ checkout_id, revision, lines }: Cart) => ({
+    checkout_id, revision, locale,
+    ...(!lines.length ? {} : method === "pickup" ? { pickup_store_id: Number(store) } : { delivery_locality: province?.code, delivery_address: fullAddress }),
+  });
+
+  const sameOffer = (offer: Quote & { cart: Cart }) => ({
+    ...destination(offer.cart), discount_codes: codes,
+    ...(offer.reward_points ? { reward_points: offer.reward_points } : {}),
+    ...(offer.trade_in_id ? { trade_in_id: offer.trade_in_id } : {}),
+    ...(slot ? { pickup_slot_id: Number(slot) } : {}),
+  });
+
+  /** The same order, frozen again for the other way to pay. */
+  async function choosePayment(payment?: CashMethod) {
+    if (!quote || pending.current) return;
+    pending.current = true;
+    setBusy(true);
+    setError(undefined);
+    try {
+      const frozen = await shopRequest<Quote>("/quotes", "POST", { ...sameOffer(quote), ...(payment ? { payment_method: payment } : {}) });
+      if (place.current !== location.key) return;
+      setQuote({ ...frozen, cart: quote.cart });
+      setConsent(false);
+    } catch (caught) {
+      if (place.current === location.key) showError(caught);
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
+  }
+
   async function project(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!cart || pending.current) return;
@@ -396,11 +438,9 @@ function CheckoutForm({ locale, cardReady, checkoutId }: { locale: Locale; cardR
     // The customer may go elsewhere before the answer comes.
     const left = () => place.current !== location.key;
     const base = {
-      checkout_id: cart.checkout_id, revision: cart.revision, locale, discount_codes: physical ? allCodes : [],
+      ...destination(cart), discount_codes: physical ? allCodes : [],
       ...(physical && points ? { reward_points: Number(points) } : {}),
       ...(physical && credit ? { trade_in_id: credit.id } : {}),
-      ...(physical && method === "pickup" ? { pickup_store_id: Number(store) } : {}),
-      ...(physical && method === "delivery" ? { delivery_locality: province?.code, delivery_address: fullAddress } : {}),
     };
     try {
       if (physical && method === "pickup" && !preview) {
@@ -437,14 +477,15 @@ function CheckoutForm({ locale, cardReady, checkoutId }: { locale: Locale; cardR
     const body: PayRequest = {
       checkout_id: quote.checkout_id, revision: quote.cart_revision, quote_id: quote.quote_id,
       name: contact.name.trim(), email: contact.email.trim(), phone: contact.phone.trim(),
+      ...(quote.payment_method ? { payment_method: quote.payment_method } : {}),
       ...(terms ? { fitted_return_terms_revision: terms.revision } : {}),
     };
     setSubmitted(body);
     try {
       const placed = await shopRequest<PayResult>("/orders", "POST", body, { "Idempotency-Key": requestKey.current });
-      const destination = placed.state === "pending" && quote.total_minor > 0 ? `/checkout?payment=${placed.order_id}` : `/orders/${placed.order_id}/result`;
+      const next = placed.state === "pending" && quote.total_minor > 0 ? `/checkout?payment=${placed.order_id}` : `/orders/${placed.order_id}/result`;
       clearDraft();
-      void navigate(destination, { replace: true });
+      void navigate(next, { replace: true });
     } catch (caught) {
       if (caught instanceof ShopApiError && caught.status === 422) {
         requestKey.current = undefined;
@@ -468,8 +509,8 @@ function CheckoutForm({ locale, cardReady, checkoutId }: { locale: Locale; cardR
   const hasCode = codes.length > 0 || !!typedCode.trim();
   const credit = credits.find((row) => row.id === tradeIn);
   const terms = quote?.services.find((service) => service.fitted_return_terms)?.fitted_return_terms;
-  const currencyChanged = !!quote && quote.currency !== (locale === "vi" ? "VND" : "USD") && !requestKey.current;
-  const cardMissing = !!quote && quote.total_minor > 0 && !cardReady;
+  const currencyChanged = !!quote && quote.currency !== (locale === "vi" || quote.payment_method ? "VND" : "USD") && !requestKey.current;
+  const cardMissing = !!quote && !quote.payment_method && quote.total_minor > 0 && !cardReady;
   const storeName = (id: number) => {
     const location = stores.find((item) => item.id === id);
     return location ? location[locale === "vi" ? "name_vi" : "name_en"] : String(id);
@@ -487,7 +528,7 @@ function CheckoutForm({ locale, cardReady, checkoutId }: { locale: Locale; cardR
     <StepList steps={text.steps} current={step} done={locale === "vi" ? "đã xong" : "done"} />
     <h2 tabIndex={-1} ref={heading}>{text.steps[step]}</h2>
     {problems.length ? <p role="alert">{problems.join(" ")} {text.fixCart}</p>
-      : error?.step === step && <p role="alert">{failedName && `${failedName}: `}{text[error.code]}{error.limit && `: ${error.limit.currency ? formatPrice(error.limit.value, locale, error.limit.currency) : error.limit.value}.`}</p>}
+      : error?.step === step && <p role="alert">{failedName && `${failedName}: `}{error.code === "cash" ? cashReason(error.cash ?? "", locale) : text[error.code]}{error.limit && `: ${error.limit.currency ? formatPrice(error.limit.value, locale, error.limit.currency) : error.limit.value}.`}</p>}
     {step < 2 && pickupOnly.length > 0 && <PickupOnly locale={locale} names={pickupOnly} />}
     {!cart ? <p role="status">{notice ? text.cartError : text.loading}</p> : !cart.lines.length && !cart.services.length ? <p>{text.empty}</p> : <>
       {step === 0 && <form className="checkout-fields" noValidate onSubmit={reviewContact}>
@@ -570,9 +611,11 @@ function CheckoutForm({ locale, cardReady, checkoutId }: { locale: Locale; cardR
         {currencyChanged && <p role="alert">{text.changed}</p>}
         <p>{text.expiry}: <time dateTime={quote.expires_at}>{timestamp(quote.expires_at, locale)}</time></p>
         {terms && <><p>{locale === "vi" ? terms.notice_vi : terms.notice_en}</p><label><input type="checkbox" required disabled={busy || !!requestKey.current} checked={consent} onChange={(event) => setConsent(event.target.checked)} />{text.consent}</label></>}
-        {cardMissing ? <p role="alert">{text.cardUnavailable}</p> : quote.total_minor > 0 && <><p>{text.reserved}</p><p>{testMode[locale]}</p></>}
+        {cart.lines.length > 0 && quote.total_minor > 0 && !requestKey.current && <CashChoice key={`${quote.cart_revision}:${cashAsked}`} locale={locale} method={method === "pickup" ? "cash_pickup" : "cash_delivery"}
+          body={sameOffer(quote)} chosen={!!quote.payment_method} busy={busy} onChoose={(payment) => void choosePayment(payment)} />}
+        {cardMissing ? <p role="alert">{text.cardUnavailable}</p> : quote.total_minor > 0 && !quote.payment_method && <><p>{text.reserved}</p><p>{testMode[locale]}</p></>}
         <div className="toolbar"><Button type="button" variant="outline" disabled={busy || !!requestKey.current} onClick={() => goTo(1)}>{text.back}</Button>
-          <Button type="submit" disabled={busy || currencyChanged || cardMissing || (!!terms && !consent)}>{quote.total_minor === 0 ? text.free : text.pay}</Button></div>
+          <Button type="submit" disabled={busy || currencyChanged || cardMissing || (!!terms && !consent)}>{quote.payment_method ? locale === "vi" ? "Đặt hàng, trả tiền khi nhận" : "Place order, pay on receipt" : quote.total_minor === 0 ? text.free : text.pay}</Button></div>
       </form>}
     </>}
     {busy && <p role="status">{text.loading}</p>}

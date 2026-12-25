@@ -34,6 +34,7 @@ fi
 cd "$(dirname "$0")/../../backend"
 mkdir -p ../frontend/e2e-logs
 export DATABASE_URL="$TORI_E2E_DATABASE_URL"
+export TORI_CASH_ENABLED=1
 export TORI_REFRESH_RATES=0
 # Placement needs a configured key; local-api.py replaces every Stripe call.
 export STRIPE_SECRET_KEY=sk_test_browser_fixture
