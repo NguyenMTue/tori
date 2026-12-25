@@ -34,6 +34,8 @@ interface Order {
   reward_minor?: number;
   trade_in_minor?: number;
   deadline?: string;
+  /** The last closing time before a deadline outside the store's hours. */
+  collect_by?: string | null;
   cash?: { method: string; state: string; amount_minor: number; deposit_minor?: number } | null;
   deposit_minor?: number;
   trade_in_refusal?: { problem: string; reason: string; credit_kept: boolean } | null;
@@ -226,7 +228,7 @@ function OrderView({ locale, orderId, result }: { locale: Locale; orderId: strin
         ? `Chưa thanh toán. Hãy trả ${money(order.cash.amount_minor)} tiền mặt khi nhận hàng.`
         : `Not paid yet. Pay ${money(order.cash.amount_minor)} in cash when you receive the order.`} {order.cash.method === "cash_delivery"
         ? locale === "vi" ? "Người giao nhận tiền mặt trước khi đưa hàng. Ngày dự kiến giao có trong chi tiết đơn hàng." : "The courier takes the cash before handing over the parcel. The expected day is in the order details."
-        : <>{locale === "vi" ? "Trả tại quầy của cửa hàng nhận hàng" : "Pay at the counter of the pickup store"}{order.deadline && <>{locale === "vi" ? ", chậm nhất " : ", at the latest "}<time dateTime={order.deadline}>{new Intl.DateTimeFormat(locale === "vi" ? "vi-VN" : "en-US", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Ho_Chi_Minh" }).format(new Date(order.deadline))}</time>{locale === "vi" ? ". Sau giờ này đơn bị hủy." : ". After that the order is cancelled."}</>}</>}</p>}
+        : <>{locale === "vi" ? "Trả tại quầy của cửa hàng nhận hàng" : "Pay at the counter of the pickup store"}{order.deadline && <>{locale === "vi" ? ", chậm nhất " : ", at the latest "}<time dateTime={order.collect_by ?? order.deadline}>{time(order.collect_by ?? order.deadline)}</time>{locale === "vi" ? ". Sau giờ này đơn bị hủy." : ". After that the order is cancelled."}</>}</>}</p>}
       {deposit > 0 && (order.state === "pending" || order.state === "checking") && <p className="notice" data-tone="info">{vi
         ? `Tiền đặt cọc bằng thẻ là ${money(deposit)}, ${money(order.total_minor - deposit)} còn lại trả tại cửa hàng. Cửa hàng giữ hàng 7 ngày kể từ khi nhận được tiền cọc.`
         : `The deposit by card is ${money(deposit)}, the remaining ${money(order.total_minor - deposit)} is paid at the store. The store holds the goods for 7 days from the moment the deposit is paid.`}</p>}

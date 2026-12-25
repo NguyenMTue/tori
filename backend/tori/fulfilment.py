@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date, datetime, time, timedelta
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -45,6 +45,7 @@ from tori.models import (
     TradeIn,
     Transfer,
     User,
+    WorkshopDay,
 )
 from tori.order_access import grant_cookie, has_grant
 from tori.orders import (
@@ -57,7 +58,7 @@ from tori.orders import (
     restore_stock,
     view,
 )
-from tori.rates import calendar_date, database_time
+from tori.rates import calendar_date, database_time, local_time
 from tori.rewards import sync_rewards
 from tori.trade_in_credit import require_old_bike, sync_trade_in
 from tori.workshop import (
@@ -278,6 +279,7 @@ class OrderDetail(BaseModel):
     cash: CashPaymentView | None
     # Agreed at checkout; until the deposit is paid `cash` is still empty.
     deposit_minor: int
+    collect_by: datetime | None = None
     fee_minor: int
     discount_minor: int
     reward_points: int
@@ -700,6 +702,31 @@ def trade_in_refusal(db: Session, order: Order) -> TradeInRefusal | None:
     )
 
 
+def last_opening(
+    db: Session, store_id: int, deadline: datetime, now: datetime
+) -> datetime | None:
+    """When the store last closes before a deadline that falls outside its hours."""
+    end = deadline.astimezone(local_time)
+    days = db.scalars(
+        select(WorkshopDay)
+        .where(
+            WorkshopDay.store_id == store_id,
+            WorkshopDay.day.between(now.astimezone(local_time).date(), end.date()),
+        )
+        .order_by(WorkshopDay.day.desc())
+    ).all()
+    # Nobody planned the last day yet, so the store may be open then.
+    if not days or days[0].day != end.date():
+        return None
+    for row in days:
+        midnight = datetime.combine(row.day, time(), local_time)
+        for opens, closes in sorted(row.intervals, reverse=True):
+            closing = midnight + timedelta(minutes=closes)
+            if midnight + timedelta(minutes=opens) < end:
+                return closing if now < closing < end else None
+    return None
+
+
 @router.get("/orders/{order_id}")
 def get_order(
     order_id: UUID, request: Request, response: Response, db: Database
@@ -750,6 +777,8 @@ def get_order(
         )
         payment = db.get(Payment, order.id)
         order_state = view(order, now).state
+        cash = cash_view(order, payment)
+        store_id = pickup_store(order)
         return OrderDetail(
             id=order.id,
             state=order_state,
@@ -763,8 +792,11 @@ def get_order(
             payment_status=customer_payment_status(
                 order_state, order.total_minor, payment, refunds
             ),
-            cash=cash_view(order, payment),
+            cash=cash,
             deposit_minor=quote.deposit_minor,
+            collect_by=last_opening(db, store_id, order.deadline, now)
+            if store_id and cash and cash.state == "cash_due"
+            else None,
             fee_minor=quote.fee_minor,
             discount_minor=quote.discount_minor,
             reward_points=quote.reward_points,
@@ -784,7 +816,7 @@ def get_order(
             )
             if appointment
             else None,
-            pickup_store_id=pickup_store(order),
+            pickup_store_id=store_id,
             workshop=[
                 WorkshopView.model_validate(booking).model_copy(
                     update=service_names(db, booking)

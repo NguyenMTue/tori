@@ -209,6 +209,8 @@ const states = {
   held: { order: {},
     vi: ["Đã đặt cọc bằng thẻ, phần còn lại trả tại cửa hàng", "Còn lại, trả tại cửa hàng", "chậm nhất 10:00 1 thg 1, 2027"],
     en: ["Deposit paid by card, the rest is due at the store", "Rest, paid at the store", "at the latest Jan 1, 2027, 10:00 AM"] },
+  night: { order: { deadline: "2027-01-01T21:44:00Z", collect_by: "2027-01-01T10:00:00Z" },
+    vi: ["chậm nhất 17:00 1 thg 1, 2027"], en: ["at the latest Jan 1, 2027, 5:00 PM"] },
   received: { order: { payment_status: "paid", cash: { ...cash, state: "cash_received" }, aftercare: done, appointment: { state: "collected", starts_at: order.appointment.starts_at } },
     vi: ["Đã trả — Bạn không cần thanh toán thêm", "Đã đặt cọc bằng thẻ", "Đã trả tại cửa hàng"], en: ["Paid — No further payment is needed", "Deposit paid by card", "Paid at the store"] },
   returned: { order: { payment_status: "paid", cash: { ...cash, state: "cash_received" }, aftercare: done, units: [{ ...unit, disposition: "restored" }], appointment: { state: "collected", starts_at: order.appointment.starts_at },
@@ -220,7 +222,7 @@ const states = {
 };
 
 for (const locale of ["vi", "en"] as const) test(`the order page says in every state what is paid and what is left in ${locale}`, async ({ page }) => {
-  test.slow(); // Six states with pictures in both themes.
+  test.slow(); // Seven states with pictures in both themes.
   await page.addInitScript((value) => localStorage.setItem("tori-locale", value), locale);
   await page.route("**/api/**/warranty", (route) => route.fulfill({ json: [] }));
   let shown = {};
