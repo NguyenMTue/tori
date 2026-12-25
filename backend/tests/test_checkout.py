@@ -788,9 +788,7 @@ def test_services_come_with_the_rate_that_checkout_charges_them_by(
         rate = client.get("/api/services").json()["usd_rate"]
     finally:
         with Session(database_engine()) as db, db.begin():
-            db.execute(
-                delete(ExchangeRate).where(ExchangeRate.source == f"fake-{sku}")
-            )
+            db.execute(delete(ExchangeRate).where(ExchangeRate.source == f"fake-{sku}"))
     assert rate == {
         "source": f"fake-{sku}",
         "effective_on": today.isoformat(),
