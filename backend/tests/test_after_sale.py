@@ -12,9 +12,13 @@ from uuid import UUID, uuid4
 import pytest
 import test_checkout
 import test_rewards
+from alembic.config import Config
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
+from alembic.script import ScriptDirectory
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select, text, update
 from sqlalchemy.orm import Session
 from test_cash import cash_headers, sign_in
 from test_checkout import (
@@ -591,6 +595,63 @@ def test_a_quote_without_a_date_ends_thirty_days_after_its_last_change(
         db.get_one(TradeIn, credit).updated_at -= timedelta(days=30)
         with pytest.raises(HTTPException, match="trade_in_expired"):
             usable_trade_in(db, buyer_id(sku), credit, 1)
+
+
+def test_the_migration_dates_the_quotes_that_were_there(shop: Shop) -> None:
+    _, _, sku, stores = shop
+    known, unknown, past, asked = (
+        quoted_credit(sku, stores[0], 1_000_000) for _ in range(4)
+    )
+    revision = ScriptDirectory.from_config(Config("alembic.ini")).get_revision(
+        "f_trade_in_rules"
+    )
+    assert revision is not None
+    with (
+        database_engine().connect() as connection,
+        connection.begin() as transaction,
+        Operations.context(MigrationContext.configure(connection)),
+    ):
+        revision.module.downgrade()
+        for row, days in ((known, 2), (unknown, 3), (past, 60), (asked, 1)):
+            connection.execute(
+                text(
+                    "UPDATE trade_ins SET updated_at = now() - :age * interval '1 day' "
+                    "WHERE id = :id"
+                ),
+                {"age": days, "id": row},
+            )
+        connection.execute(
+            text(
+                "UPDATE trade_ins SET status = 'requested', credit_vnd = NULL "
+                "WHERE id = :id"
+            ),
+            {"id": asked},
+        )
+        # Quoted twice; an order that failed gave the credit back after that.
+        for days in (20, 10):
+            connection.execute(
+                text(
+                    "INSERT INTO admin_audit_events "
+                    "(occurred_at, actor_id, action, subject_id) VALUES "
+                    "(now() - :age * interval '1 day', gen_random_uuid(), "
+                    "'trade_in.quote', :id)"
+                ),
+                {"age": days, "id": str(known)},
+            )
+        revision.module.upgrade()
+        left = {
+            row: days
+            for row, days in connection.execute(
+                text(
+                    "SELECT id, extract(epoch FROM expires_at - now()) / 86400 "
+                    "FROM trade_ins WHERE id = ANY(:ids)"
+                ),
+                {"ids": [known, unknown, past, asked]},
+            )
+        }
+        transaction.rollback()
+    # From the last quote, else the last change; a quote already over gets 30 days.
+    assert left == {known: 20, unknown: 27, past: 30, asked: None}
 
 
 def credit_order(trade_in_id: UUID) -> UUID | None:
