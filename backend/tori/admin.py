@@ -4,7 +4,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, StringConstraints
-from sqlalchemy import func, or_, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -16,10 +16,13 @@ from tori.catalogue import Kind
 from tori.db import Database
 from tori.models import (
     AdminAuditEvent,
+    Brand,
     Inventory,
     OrderHistory,
     Payment,
     ProductCategory,
+    ProductTag,
+    ProductTagLink,
     ProductTranslation,
     Refund,
     ReturnClaim,
@@ -288,6 +291,21 @@ class ProductUpdate(BaseModel):
         ]
         | None
     ) = None
+    brand_code: (
+        Annotated[
+            str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)
+        ]
+        | None
+    ) = None
+    tags: (
+        list[
+            Annotated[
+                str,
+                StringConstraints(strip_whitespace=True, min_length=1, max_length=80),
+            ]
+        ]
+        | None
+    ) = Field(default=None, max_length=30)
     lifecycle: Literal["draft", "active", "archived"] | None = None
 
 
@@ -303,6 +321,8 @@ class Product(BaseModel):
     lifecycle: str
     provenance: dict[str, JsonValue]
     category: str
+    brand_code: str | None = None
+    tags: list[str] = Field(default_factory=list)
     published: bool
     revision: int
     translations: dict[str, Copy]
@@ -374,12 +394,21 @@ def product_view(
     )
     if user.role == "staff":
         stock = stock.where(Inventory.store_id == user.store_id)
+    tags = list(
+        db.scalars(
+            select(ProductTagLink.tag_code)
+            .where(ProductTagLink.product_id == bike.id)
+            .order_by(ProductTagLink.tag_code)
+        )
+    )
     return Product(
         slug=bike.slug,
         kind=cast(Kind, bike.kind),
         lifecycle=bike.lifecycle,
         provenance=bike.provenance,
         category=bike.category,
+        brand_code=bike.brand_code,
+        tags=tags,
         published=bike.lifecycle == "active",
         revision=bike.revision,
         translations={row.locale: Copy.model_validate(row) for row in copy},
@@ -430,6 +459,41 @@ def edit_product(
         if locked_category(db, data.category).retired:
             raise HTTPException(409, "Category retired")
         bike.category = data.category
+    if "brand_code" in data.model_fields_set:
+        if data.brand_code is None:
+            bike.brand_code = None
+        elif data.brand_code != bike.brand_code:
+            brand = db.get(Brand, data.brand_code, with_for_update=True)
+            if brand is None:
+                raise HTTPException(404, "Brand not found")
+            if brand.retired:
+                raise HTTPException(409, "Brand retired")
+            bike.brand_code = data.brand_code
+    if "tags" in data.model_fields_set and data.tags is not None:
+        desired = set(dict.fromkeys(data.tags))
+        current = set(
+            db.scalars(
+                select(ProductTagLink.tag_code).where(
+                    ProductTagLink.product_id == bike.id
+                )
+            )
+        )
+        for tag_code in sorted(desired - current):
+            tag = db.get(ProductTag, tag_code, with_for_update=True)
+            if tag is None:
+                raise HTTPException(404, "Tag not found")
+            if tag.retired:
+                raise HTTPException(409, "Tag retired")
+        removed = current - desired
+        if removed:
+            db.execute(
+                delete(ProductTagLink).where(
+                    ProductTagLink.product_id == bike.id,
+                    ProductTagLink.tag_code.in_(removed),
+                )
+            )
+        for tag_code in sorted(desired - current):
+            db.add(ProductTagLink(product_id=bike.id, tag_code=tag_code))
     if data.lifecycle is not None:
         bike.lifecycle = data.lifecycle
     bike.revision += 1
