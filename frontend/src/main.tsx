@@ -291,7 +291,8 @@ function App() {
       // The next Tab starts at the new page too. The chat stays open beside it and keeps the focus; so does a field of the page that asked for it.
       const main = document.getElementById("main");
       // On a slow device a panel whose link was followed is gone before this page is drawn; its button, which opened it, keeps the focus then too.
-      if (page.current !== pathname && !document.activeElement?.closest("#main, [role=dialog], [aria-haspopup=dialog]")) main?.focus({ preventScroll: true });
+      // At the staff desk the menu keeps it, or takes it back when it closes on a phone.
+      if (!admin && page.current !== pathname && !document.activeElement?.closest("#main, [role=dialog], [aria-haspopup=dialog]")) main?.focus({ preventScroll: true });
     }
     page.current = pathname;
   }, [pathname, navigation]);
