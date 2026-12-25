@@ -39,16 +39,21 @@ cleanup() {
     if (( ${#stopped[@]} )); then
         compose start "${stopped[@]}" || echo 'Could not start the site again; check service logs.' >&2
     fi
+    # Before any message: after a lost line, writing one fails and ends this function.
+    rm -rf -- "$unpacked"
     if (( status != 0 )) && [[ -n $created ]]; then
         # A copy of every customer must not stay behind unnoticed.
         compose exec -T postgres sh -ec 'PGPASSWORD="$POSTGRES_PASSWORD" dropdb -h 127.0.0.1 -U "$POSTGRES_USER" --if-exists --force -- "$1"' \
             sh "$created" </dev/null || echo "Could not remove the unfinished copy $created." >&2
         echo 'Not restored; the live database was not changed.' >&2
     fi
-    rm -rf -- "$unpacked"
     exit "$status"
 }
 trap cleanup EXIT
+# Without these an interrupted restore ends with status 0 and keeps its copy.
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 tar -C "$unpacked" -xf "$backup" database.dump photos.tar
 
 compose exec -T postgres sh -ec 'PGPASSWORD="$POSTGRES_PASSWORD" createdb -h 127.0.0.1 -U "$POSTGRES_USER" --template=template0 -- "$1"' \

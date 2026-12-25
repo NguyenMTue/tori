@@ -38,6 +38,7 @@ run)
     shift
     while [[ $1 == -* ]]; do if [[ $1 == --pull ]]; then shift; fi; shift; done
     if [[ $1 == photos ]]; then exec tar -C "$PHOTOS" "${@:2}"; fi
+    if [[ -n ${INTERRUPT:-} ]]; then kill -s "$INTERRUPT" "$PPID"; exit; fi
     cd "$BACKEND" && exec "${@:2}" ;;
 ps) echo api ;;
 stop | start) echo "$*" >> "$SERVICES" ;;
@@ -237,6 +238,27 @@ def test_a_failed_restore_leaves_no_copy_of_the_data(
         assert not exists(copy)
         assert on_database() == filled
         assert not (tmp_path / "services").exists()
+    finally:
+        on_server(f"DROP DATABASE IF EXISTS {copy}")
+
+
+@pytest.mark.parametrize("signal", ["HUP", "INT", "TERM"])
+def test_an_interrupted_restore_leaves_no_copy_of_the_data(
+    script: Callable[..., str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    signal: str,
+) -> None:
+    backup = script("backup.sh")
+    filled = on_database()
+    copy = f"restore_{os.environ['STAMP']}"
+    monkeypatch.setenv("INTERRUPT", signal)
+    try:
+        message = script("restore.sh", backup, "--live", fails=True)
+        assert "live database was not changed" in message
+        assert not exists(copy)
+        assert not list((tmp_path / "state").glob(".restore.*"))
+        assert on_database() == filled
     finally:
         on_server(f"DROP DATABASE IF EXISTS {copy}")
 
