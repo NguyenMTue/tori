@@ -2066,8 +2066,8 @@ def test_the_first_turn_of_a_day_prunes_old_rows(
 
         broken.setattr(assistant_budget, "prune", fail)
         assert not isinstance(assistant_budget.reserve(uuid4(), "192.0.2.1", 0), str)
-    assert left()[1] == {old, kept}
+    assert left()[0] == {old, kept}
     with Session(database_engine()) as db, db.begin():
         db.execute(delete(AssistantDailySpend))
     assert not isinstance(assistant_budget.reserve(uuid4(), "192.0.2.1", 0), str)
-    assert left() == ({kept}, {kept}, {"current!", "has-cart"})
+    assert left() == ({kept}, {"current!", "has-cart"})

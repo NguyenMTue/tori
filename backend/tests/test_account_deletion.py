@@ -72,6 +72,8 @@ from tori.models import (
     RepairQuote,
     ReturnClaim,
     ReturnPhoto,
+    Review,
+    ReviewChange,
     RewardEntry,
     SupportMessage,
     SupportThread,
@@ -379,7 +381,88 @@ def test_handover_and_frame_history_still_refuse_any_other_change(shop: Shop) ->
         ):
             # text() would read a colon in the JSON as a parameter.
             db.connection().exec_driver_sql(f"{change} WHERE id = %s", (row["id"],))
+    for table in ("handover_events", "frame_serials"):
+        with (
+            pytest.raises(DBAPIError, match="append-only|immutable"),
+            Session(database_engine()) as db,
+        ):
+            # Never committed, so a missing guard fails here and loses nothing.
+            db.execute(text(f"TRUNCATE {table} CASCADE"))
     assert desk_rows(person) == before
+
+
+@accessory
+def test_migration_clears_the_words_of_accounts_deleted_before_it(shop: Shop) -> None:
+    other, person = customer_life(shop), customer_life(shop)
+    with Session(database_engine()) as db, db.begin():
+        user = db.get_one(User, person.id)
+        erase(db, user, *lock_history(db, user))
+    # Before the migration a deletion left these words where they were.
+    staff_words(shop, other)
+    staff_words(shop, person)
+    assert traces(person.mark) == {"handover_events", "frame_serials"}
+    theirs = desk_rows(other)
+    (inspected, replaced), (misread, corrected) = desk_rows(person)
+    revision = ScriptDirectory.from_config(Config("alembic.ini")).get_revision(
+        "f_deletion_notes"
+    )
+    assert revision is not None
+
+    def migrate() -> int:
+        """Run it over the rows above; return how many rows it wrote."""
+        written = """SELECT count(*) FROM (SELECT xmin FROM handover_events
+            UNION ALL SELECT xmin FROM frame_serials) AS history
+            WHERE xmin = pg_current_xact_id()::xid"""
+        with (
+            database_engine().begin() as connection,
+            Operations.context(MigrationContext.configure(connection)),
+        ):
+            revision.module.downgrade()
+            revision.module.upgrade()
+            return int(connection.scalars(text(written)).one())
+
+    assert migrate() >= 2
+    facts = {**replaced["facts"], "consent_reference": "[deleted]"}
+    cleared = (
+        [inspected, {**replaced, "facts": facts}],
+        [misread, {**corrected, "reason": "[deleted]"}],
+    )
+    assert desk_rows(person) == cleared
+    assert desk_rows(other) == theirs
+    assert migrate() == 0
+    assert desk_rows(person) == cleared
+    assert desk_rows(other) == theirs
+
+
+@accessory
+def test_the_reason_for_hiding_a_review_goes_and_the_step_stays(shop: Shop) -> None:
+    other, person = customer_life(shop), customer_life(shop)
+
+    def moderated(who: Person) -> list[tuple[bool, str]]:
+        with Session(database_engine()) as db:
+            changes = db.scalars(
+                select(ReviewChange)
+                .join(Review)
+                .where(Review.author_id == who.id)
+                .order_by(ReviewChange.id)
+            )
+            return [(change.hidden, change.reason) for change in changes]
+
+    for who in (other, person):
+        with Session(database_engine()) as db:
+            review = db.scalars(select(Review.id).where(Review.author_id == who.id))
+            path = f"/api/admin/reviews/{review.one()}"
+        for hidden in (True, False):
+            told = {"hidden": hidden, "reason": f"Asked by {who.mark}"}
+            assert shop.admin.patch(path, json=told).status_code == 204
+    theirs = [(True, f"Asked by {other.mark}"), (False, f"Asked by {other.mark}")]
+    assert moderated(other) == theirs
+
+    requested(person.client)
+    assert confirm(shop.admin, person) == (204, None)
+    assert traces(person.mark) == set()
+    assert moderated(person) == [(True, "[deleted]"), (False, "[deleted]")]
+    assert moderated(other) == theirs
 
 
 @accessory

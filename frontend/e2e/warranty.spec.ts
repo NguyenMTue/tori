@@ -74,7 +74,9 @@ for (const colorScheme of ["light", "dark"] as const) {
     await field.press("Enter");
     await expect(page.getByText(vi ? "Đã lưu." : "Saved.")).toBeVisible();
     await field.fill("K1235");
-    await page.getByLabel(vi ? "Lý do sửa" : "Reason for the correction").fill("Typo");
+    const reason = page.getByLabel(vi ? "Lý do sửa" : "Reason for the correction");
+    await expect(reason).toHaveAccessibleDescription(vi ? "Đừng ghi tên hay số điện thoại của khách." : "Do not write the customer's name or phone number.");
+    await reason.fill("Typo");
     await page.getByRole("button", { name: vi ? "Sửa số khung" : "Correct serial" }).click();
     await expect(page.getByText(vi ? /đã thuộc về một xe khác/ : /already belongs to another bike/)).toBeVisible();
     expect(sent).toEqual([{ serial: "K1234", previous: null, reason: null }, { serial: "K1235", previous: "K1234", reason: "Typo" }]);
