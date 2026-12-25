@@ -290,6 +290,7 @@ test("the privacy page is reached from every page and fits", async ({ page }, in
     await page.getByRole("contentinfo").getByRole("link", { name: locale === "vi" ? "Quyền riêng tư" : "Privacy" }).click();
     await expect(page.getByRole("heading", { level: 1, name: locale === "vi" ? "Quyền riêng tư" : "Privacy" })).toBeVisible();
     await expect(page.getByRole("heading", { level: 2 })).toHaveCount(4);
+    await expect(page.getByText(locale === "vi" ? "Mã tham chiếu thanh toán do nhân viên nhập được giữ nguyên để tra lại khoản tiền." : "Payment references typed by staff stay as they are, so that money can be traced.")).toBeVisible();
     for (const theme of ["light", "dark"]) {
       const dark = page.getByRole("switch", { name: locale === "vi" ? "Giao diện tối" : "Dark theme" });
       if (await dark.isChecked() !== (theme === "dark")) await dark.click();
