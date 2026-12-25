@@ -6867,7 +6867,7 @@ def test_verified_reviews(checkout_data: tuple[TestClient, str, list[int]]) -> N
     buyer = TestClient(app, base_url=origin, client=(sku, 5000))
     path = f"/api/products/{sku}/reviews"
     eligible = f"/api/me/products/{sku}/review-lines"
-    assert buyer.get(path).json() == []
+    assert buyer.get(path).json()["items"] == []
     email = f"{sku}@example.test"
     with Session(database_engine()) as db, db.begin():
         db.add(User(email=email, password_hash=passwords.hash("local-test")))
@@ -6968,7 +6968,11 @@ def test_verified_reviews(checkout_data: tuple[TestClient, str, list[int]]) -> N
     with ThreadPoolExecutor(max_workers=2) as pool:
         attempts = [pool.submit(submit) for _ in range(2)]
         assert sorted(f.result() for f in attempts) == [201, 409]
-    assert buyer.get(path).json() == [review]
+    shown = buyer.get(path).json()
+    assert [(row["rating"], row["body"]) for row in shown["items"]] == [
+        (4, data["body"])
+    ]
+    assert shown["real"] == {"count": 1, "average": 4.0}
     assert buyer.get(eligible).json() == []
     buyer.close()
 
@@ -7032,7 +7036,8 @@ def test_verified_reviews_claim_and_collection(
         for clerk in (staff, other):
             assert clerk.get(eligible).json() == []
             assert clerk.post(path, headers=headers, json=data).status_code == 401
-            assert clerk.get(path).json() == [{"rating": 5, "body": "Test"}]
+            [row] = clerk.get(path).json()["items"]
+            assert (row["rating"], row["body"]) == (5, "Test")
         desk = f"/api/admin/products/{sku}/reviews"
         with TestClient(app, base_url=origin, client=(uuid4().hex, 5000)) as admin:
             staff_login(admin, None)
@@ -7052,7 +7057,7 @@ def test_verified_reviews_claim_and_collection(
                 == 422
             )
             assert admin.patch(action, headers=headers, json=change).status_code == 204
-            assert guest.get(path).json() == []
+            assert guest.get(path).json()["items"] == []
             assert buyer.post(path, headers=headers, json=data).status_code == 409
             assert (
                 admin.patch(
@@ -7060,7 +7065,8 @@ def test_verified_reviews_claim_and_collection(
                 ).status_code
                 == 204
             )
-            assert guest.get(path).json() == [{"rating": 5, "body": "Test"}]
+            [shown] = guest.get(path).json()["items"]
+            assert (shown["rating"], shown["body"]) == (5, "Test")
             with Session(database_engine()) as db:
                 audit = db.scalars(
                     select(ReviewChange)

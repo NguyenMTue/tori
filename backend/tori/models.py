@@ -1594,11 +1594,21 @@ class Review(Base):
         UniqueConstraint("line_id", "author_id"),
         CheckConstraint("rating BETWEEN 1 AND 5", name="rating"),
         CheckConstraint("char_length(body) BETWEEN 1 AND 2000", name="body"),
+        CheckConstraint(
+            "char_length(display_name) BETWEEN 1 AND 40", name="display_name"
+        ),
+        CheckConstraint("deleted_at IS NULL OR hidden", name="deleted"),
     )
     line_id: Mapped[UUID] = mapped_column(ForeignKey("order_lines.id"))
     author_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
     hidden: Mapped[bool] = mapped_column(server_default=text("false"))
+    # Written by the demo seed, never by a buyer: always labelled, never in a rating.
+    sample: Mapped[bool] = mapped_column(server_default=text("false"))
+    # Only what the author typed for the public; never taken from the account.
+    display_name: Mapped[str | None] = mapped_column(Text)
+    # Taken back by the author after moderation: the row keeps its change log.
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     rating: Mapped[int]
     body: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(
