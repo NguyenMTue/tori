@@ -372,6 +372,8 @@ html:has(.phone-menu-popup:popover-open) { overflow: hidden; }
 .checkout-fields [data-slot="input-group-button"] { min-height: 0; padding: .3rem; background: transparent; border: 0; }
 .checkout-totals { display: grid; grid-template-columns: 1fr auto; gap: .35rem 1rem; width: 100%; }
 .checkout-totals dd { margin: 0; text-align: end; }
+.checkout-policies { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem 1rem; margin-top: 1.5rem; padding-top: 1rem; border-top: 1px solid var(--line); color: var(--muted); font-size: var(--small); }
+.checkout-policies a { display: inline-flex; align-items: center; min-height: 2.75rem; color: var(--text); text-decoration: underline; text-underline-offset: .18em; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 @media (prefers-reduced-motion: no-preference) {
   .hero-stage .poster { animation: reveal-poster .4s ease-out; }
