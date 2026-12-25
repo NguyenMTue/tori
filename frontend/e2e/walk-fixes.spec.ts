@@ -345,3 +345,32 @@ test("the review step asks a guest for no points and keeps the chat bird off its
   await page.locator(".chat-open").click();
   await expect(page.locator(".chat-panel")).toBeVisible();
 });
+
+for (const vi of [true, false]) test(`an added product shows in the bag, links to the cart and stays clear of the chat bird in ${vi ? "vi" : "en"}`, async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.addInitScript((locale) => localStorage.setItem("tori-locale", locale), vi ? "vi" : "en");
+  await page.goto("/bikes/brompton-t-line-explore-12-speed");
+  await page.getByRole("button", { name: vi ? "Thêm vào giỏ" : "Add to cart", exact: true }).click();
+  const added = page.getByRole("status").filter({ hasText: vi ? "Đã thêm vào giỏ hàng." : "Added to your cart." });
+  await expect(added).toBeVisible();
+  const phone = page.viewportSize()!.width <= 700;
+  if (phone) await expect(page.locator(".cart-trigger-count")).toHaveText("1");
+  await expect(page.locator(".cart-trigger-count")).toBeVisible({ visible: phone });
+  if (phone) expect(await underBird(page)).toEqual([]);
+  await page.screenshot({ path: test.info().outputPath("added.png") });
+  await added.getByRole("link", { name: vi ? "Xem giỏ hàng" : "View cart" }).click();
+  await expect(page).toHaveURL("/cart");
+  const remove = page.getByRole("button", { name: vi ? /^Xóa:/ : /^Remove:/ });
+  await expect(remove).toBeVisible();
+  if (phone) for (let at = 0; at <= await page.evaluate(() => document.documentElement.scrollHeight - innerHeight + 50); at += 50) {
+    await page.evaluate((top) => scrollTo({ top, behavior: "instant" }), at);
+    // The bird passes behind the pay bar, so what counts is the one on top where they meet.
+    expect(await page.locator(".chat-open").evaluate((bird) => [...document.querySelectorAll(".cart-page :is(a, button)")].filter((other) => {
+      const [a, b] = [bird.getBoundingClientRect(), other.getBoundingClientRect()];
+      const [left, right, top, bottom] = [Math.max(a.left, b.left), Math.min(a.right, b.right), Math.max(a.top, b.top), Math.min(a.bottom, b.bottom)];
+      return left < right && top < bottom && bird.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2));
+    }).map((other) => other.textContent)), `at ${at}`).toEqual([]);
+  }
+  expect(await underBird(page)).toEqual([]);
+  await page.screenshot({ path: test.info().outputPath("cart.png"), fullPage: true });
+});

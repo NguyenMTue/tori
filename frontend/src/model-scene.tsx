@@ -92,10 +92,12 @@ function Rig({ goal, now, framing, fov, decay, hotspots, onRest }: {
  * After a turn `nameSide` tells a screen reader what is in view.
  * Children with data-position="x y z", in metres, stay at that point of the model.
  */
-export function ModelScene({ src, label, nameSide, orbit, fov = 30, decay, shadow, className, ar, onLoad, onError, ref, children }: {
+export function ModelScene({ src, label, nameSide, orbit, fov = 30, decay, shadow, className, ar, asked, onLoad, onError, ref, children }: {
   src: string; label?: string; nameSide?: (theta: number, phi: number) => string; orbit: string; fov?: number; /** Milliseconds; 0 jumps. */ decay: number; shadow?: boolean; className: string;
   /** The part that shows the model on the visitor's floor, and the words of its way out. */
   ar?: { Ar: ComponentType<{ foot: Vector3; leave: string; children: ReactNode }>; leave: string };
+  /** The visitor asked for 3D, so it does not wait for a cart change. */
+  asked?: boolean;
   onLoad: () => void; onError: () => void; ref?: Ref<ModelSceneHandle>; children?: ReactNode;
 }) {
   const host = useRef<HTMLDivElement>(null);
@@ -106,6 +108,7 @@ export function ModelScene({ src, label, nameSide, orbit, fov = 30, decay, shado
   now.current ??= parseOrbit(orbit);
   const [model, setModel] = useState<Object3D>();
   const { busy } = useCart();
+  const [late, setLate] = useState(false);
   const location = useLocation();
   const [started, setStarted] = useState(false);
   const [created, setCreated] = useState(false);
@@ -134,18 +137,26 @@ export function ModelScene({ src, label, nameSide, orbit, fov = 30, decay, shado
     return () => { current = false; };
   }, [src]);
 
+  // A cart change that hangs holds the 3D for eight seconds at most.
+  useEffect(() => {
+    if (!busy) return setLate(false);
+    const timer = setTimeout(() => setLate(true), 8000);
+    return () => clearTimeout(timer);
+  }, [busy]);
+  const held = busy && !late && !asked;
+
   // Without a graphics card the canvas and then its first drawing each block the page for seconds. Before each of them a running
   // cart change gets its answer on the screen, and a clicked link its page: the address changes at the click, and this page stays
   // until the code of the next one is here.
   useEffect(() => {
-    if (!model || drawing || busy || started && !created) return;
+    if (!model || drawing || held || started && !created) return;
     const go = () => { if (window.location.pathname === location.pathname) (created ? setDrawing : setStarted)(true); };
     let painted: number | undefined;
     const next = requestAnimationFrame(() => { painted = window.setTimeout(go); });
     // The way back before the next page is here: the router does not draw this page again.
     window.addEventListener("popstate", go);
     return () => { cancelAnimationFrame(next); clearTimeout(painted); window.removeEventListener("popstate", go); };
-  }, [model, busy, started, created, drawing, location]);
+  }, [model, held, started, created, drawing, location]);
 
   function push(theta: number, phi: number) {
     goal.current.theta += theta;

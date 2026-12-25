@@ -4,7 +4,9 @@ import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import { formatPrice, getCart, ShopApiError, shopRequest } from "./api";
 import type { Cart, Currency, Locale } from "./api";
 import { CashChoice, cashErrorKey, cashReason, type CashMethod } from "./cash-choice";
-import { aboveCardLimit, cartProblems, PickupOnly, pickupOnlyNames, staffCart, useCart } from "./cart";
+import { SignInToBuy, type PaymentMethods } from "./sign-in-to-buy";
+import { aboveCardLimit, cartProblems, depositInstead, PickupOnly, pickupOnlyNames, staffCart, useCart } from "./cart";
+import { isOnePhone } from "./one-phone";
 import { clearDraft, readDraft, savedDraft, writeDraft } from "./checkout-draft";
 import { Button } from "./components/ui/button";
 import { FieldError } from "./components/ui/field";
@@ -77,7 +79,8 @@ const serverFields = { name: "name", email: "email", phone: "phone", pickup_stor
 type Field = (typeof serverFields)[keyof typeof serverFields] | "ward";
 
 const wrongContact = (contact: Draft["contact"]) => contactFields.filter((field) =>
-  field === "email" ? !/^[^\s@]+@[^\s@]+[.\u3002\uff0e\uff61][^\s@]+$/.test(contact.email.trim()) : !contact[field].trim());
+  field === "email" ? !/^[^\s@]+@[^\s@]+[.\u3002\uff0e\uff61][^\s@]+$/.test(contact.email.trim())
+    : field === "phone" ? !isOnePhone(contact.phone) : !contact[field].trim());
 
 const messages = {
   vi: {
@@ -218,6 +221,8 @@ function CheckoutForm({ locale, cardReady, checkoutId }: { locale: Locale; cardR
   const [wrong, setWrong] = useState<Field[]>([]);
   // A refused cash order asks the server again whether cash is still possible.
   const [cashAsked, setCashAsked] = useState(0);
+  // The server takes no cards: the card button is left out.
+  const [cardOff, setCardOff] = useState(false);
   const pending = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const page = useRef<HTMLElement>(null);
@@ -253,7 +258,7 @@ function CheckoutForm({ locale, cardReady, checkoutId }: { locale: Locale; cardR
     let active = true;
     // Only members have points and trade-in credit; both answer a guest with 401. Cash needs the same sign-in.
     void (async () => {
-      if ((await shopRequest<{ cash_sign_in_required: boolean }>("/checkout/payment-methods")).cash_sign_in_required) return;
+      if ((await shopRequest<PaymentMethods>("/checkout/payment-methods")).cash_sign_in_required) return;
       const points = await shopRequest<Wallet>("/me/rewards");
       if (active) setWallet(points);
       const rows = await shopRequest<TradeIn[]>("/me/trade-ins");
@@ -526,7 +531,7 @@ function CheckoutForm({ locale, cardReady, checkoutId }: { locale: Locale; cardR
   const bikeCount = (cart?.lines ?? []).reduce((sum, line) => sum + (line.includes_bike ? line.quantity : 0), 0);
   const terms = quote?.services.find((service) => service.fitted_return_terms)?.fitted_return_terms;
   const currencyChanged = !!quote && quote.currency !== (locale === "vi" || quote.payment_method || (cart && aboveCardLimit(cart)) ? "VND" : "USD") && !requestKey.current;
-  const cardMissing = !!quote && !quote.payment_method && quote.total_minor > 0 && !cardReady;
+  const cardMissing = !!quote && !quote.payment_method && quote.total_minor > 0 && (!cardReady || cardOff);
   const storeName = (id: number) => {
     const location = stores.find((item) => item.id === id);
     return location ? location[locale === "vi" ? "name_vi" : "name_en"] : String(id);
@@ -545,11 +550,10 @@ function CheckoutForm({ locale, cardReady, checkoutId }: { locale: Locale; cardR
     <h2 tabIndex={-1} ref={heading}>{text.steps[step]}</h2>
     {problems.length ? <p role="alert">{problems.join(" ")} {text.fixCart}</p>
       : error?.step === step && <p role="alert">{failedName && `${failedName}: `}{error.code === "cash" ? cashReason(error.cash ?? "", locale) : text[error.code]}{error.limit && `: ${error.limit.currency ? formatPrice(error.limit.value, locale, error.limit.currency) : error.limit.value}.`}
-        {error.code === "aboveMaximum" && error.limit?.currency === "VND" && (locale === "vi"
-          ? " Để đặt cọc 10% và trả phần còn lại tại cửa hàng, hãy chọn nhận tại cửa hàng đang có đủ hàng và bỏ dịch vụ sửa xe khỏi giỏ."
-          : " To pay a 10% deposit and the rest at the store, choose pickup at a store that has all the items and remove workshop services from the cart.")}</p>}
+        {error.code === "aboveMaximum" && error.limit?.currency === "VND" && ` ${depositInstead(locale)}`}</p>}
     {step < 2 && pickupOnly.length > 0 && <PickupOnly locale={locale} names={pickupOnly} />}
     {!cart ? <p role="status">{notice ? text.cartError : text.loading}</p> : !cart.lines.length && !cart.services.length ? <p>{text.empty}</p> : <>
+      {step === 0 && !cart.services.length && <SignInToBuy locale={locale} />}
       {step === 0 && <form className="checkout-fields" noValidate onSubmit={reviewContact}>
         {contactFields.map((field) => <Fragment key={field}><label>{text[field]}<Input {...mark(field)} required type={field === "email" ? "email" : field === "phone" ? "tel" : "text"} autoComplete={field === "phone" ? "tel" : field}
           maxLength={{ name: 150, email: 254, phone: 40 }[field]} value={contact[field]} onChange={(event) => {
@@ -637,10 +641,10 @@ function CheckoutForm({ locale, cardReady, checkoutId }: { locale: Locale; cardR
         <p>{text.expiry}: <time dateTime={quote.expires_at}>{timestamp(quote.expires_at, locale)}</time></p>
         {terms && <><p>{locale === "vi" ? terms.notice_vi : terms.notice_en}</p><label><input type="checkbox" required disabled={busy || !!requestKey.current} checked={consent} onChange={(event) => setConsent(event.target.checked)} />{text.consent}</label></>}
         {cart.lines.length > 0 && quote.total_minor > 0 && !requestKey.current && <CashChoice key={`${quote.cart_revision}:${cashAsked}`} locale={locale} method={method === "pickup" ? "cash_pickup" : "cash_delivery"}
-          body={sameOffer(quote)} chosen={!!quote.payment_method} busy={busy} onChoose={(payment) => void choosePayment(payment)} />}
-        {cardMissing ? <p role="alert">{text.cardUnavailable}</p> : quote.total_minor > 0 && !quote.payment_method && <><p>{text.reserved}</p>{quote.services.length > 0 && <p>{text.reservedVisit}</p>}{quote.delivery_routes.length > 0 && <p>{text.missedDelivery}</p>}<p>{testMode[locale]}</p></>}
+          body={sameOffer(quote)} chosen={!!quote.payment_method} busy={busy} onChoose={(payment) => void choosePayment(payment)} onCardOff={() => setCardOff(true)} />}
+        {cardMissing ? <p role="alert">{cardOff ? cashReason("card_off", locale) : text.cardUnavailable}</p> : quote.total_minor > 0 && !quote.payment_method && <><p>{text.reserved}</p>{quote.services.length > 0 && <p>{text.reservedVisit}</p>}{quote.delivery_routes.length > 0 && <p>{text.missedDelivery}</p>}<p>{testMode[locale]}</p></>}
         <div className="toolbar"><Button type="button" variant="outline" disabled={busy || !!requestKey.current} onClick={() => goTo(1)}>{text.back}</Button>
-          <Button type="submit" disabled={busy || currencyChanged || cardMissing || (!!terms && !consent)}>{quote.payment_method ? locale === "vi" ? "Đặt hàng, trả tiền khi nhận" : "Place order, pay on receipt" : quote.total_minor === 0 ? text.free : text.pay}</Button></div>
+          {!(cardMissing && cardOff) && <Button type="submit" disabled={busy || currencyChanged || cardMissing || (!!terms && !consent)}>{quote.payment_method ? locale === "vi" ? "Đặt hàng, trả tiền khi nhận" : "Place order, pay on receipt" : quote.total_minor === 0 ? text.free : text.pay}</Button>}</div>
       </form>}
     </>}
     {busy && <p role="status">{text.loading}</p>}
