@@ -731,14 +731,32 @@ def test_partial_returns_never_give_back_more_than_each_payment(
 
 @pytest.mark.parametrize(
     "found",
-    ["unpaid", "deposit paid", "rest received", "cancelled", "same release"],
+    [
+        "unpaid",
+        "checking",
+        "closed unpaid",
+        "ordinary order",
+        "deposit paid",
+        "rest received",
+        "cancelled",
+        "same release",
+    ],
 )
-def test_rollback_stops_while_a_deposit_waits_for_the_rest(
+def test_rollback_stops_while_a_deposit_order_is_open(
     shop: tuple[TestClient, str, int], desk: TestClient, found: str, tmp_path: Path
 ) -> None:
     client, sku, store = shop
+    if found == "ordinary order":
+        set_price(sku, 1_000_000)
     order_id = order_bike(client, sku, store)
-    if found != "unpaid":
+    with Session(database_engine()) as db, db.begin():
+        order = db.get(Order, order_id, with_for_update=True)
+        assert order is not None and order.state == "pending"
+        if found == "checking":
+            order.state = "checking"
+        elif found == "closed unpaid":
+            close_without_capture(db, order_id)
+    if found in ("deposit paid", "rest received", "cancelled", "same release"):
         capture(order_id)
     if found == "rest received":
         assert collect(desk, order_id) == 200
@@ -787,7 +805,7 @@ if "psql" in " ".join(sys.argv):
         text=True,
         timeout=60,
     )
-    if found == "deposit paid":
+    if found in ("unpaid", "checking", "deposit paid"):
         assert result.returncode == 1
         assert "cannot handle the open deposit orders" in result.stderr
         assert active.read_text() == "new\nold\n"
