@@ -181,7 +181,7 @@ class DeskOrder(DeskOrderSummary):
     cash_refunds: list[CashRefundView]
     currency: str
     refunds: list[RefundView]
-    # Only for staff of a store that sends a parcel of this order.
+    # Only for who may send a parcel of this order: its store or an administrator.
     delivery: DeliveryContact | None
     shipments: list[ShipmentView]
     transfers: list[TransferView]
@@ -448,8 +448,7 @@ def order_detail(
             currency=order.currency,
             refunds=store_refunds(db, order.id, store_id),
             delivery=delivery_contact(order)
-            if actor.role == "staff"
-            and any(row.status != "cancelled" for row in parcels)
+            if any(row.status != "cancelled" for row in parcels)
             else None,
             shipments=[ShipmentView.model_validate(row) for row in parcels],
             transfers=[

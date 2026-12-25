@@ -90,7 +90,7 @@ class DeliveryContact(BaseModel):
 
 
 def delivery_contact(order: Order) -> DeliveryContact | None:
-    """Only for the buyer's order page and the store that sends the parcel."""
+    """Only for the buyer's order page and who may send the parcel."""
     contact = order.snapshot.get("contact")
     address = (order.snapshot.get("request") or {}).get("delivery_address")
     # An erased order keeps a placeholder as its address, but no contact.

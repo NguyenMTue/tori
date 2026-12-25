@@ -275,7 +275,7 @@ def test_two_people_start_one_trip(
 
 
 @pytest.mark.parametrize("checkout_data", ["accessory"], indirect=True)
-def test_only_the_buyer_and_the_sending_store_read_the_address_and_phone(
+def test_only_the_buyer_and_who_may_send_read_the_address_and_phone(
     checkout_data: tuple[TestClient, str, list[int]],
 ) -> None:
     buyer, sku, stores = checkout_data
@@ -294,7 +294,7 @@ def test_only_the_buyer_and_the_sending_store_read_the_address_and_phone(
         staff_login(there, elsewhere)
         staff_login(admin, None)
         sign_in(other)
-        for shown in (buyer.get(seen), here.get(desk)):
+        for shown in (buyer.get(seen), here.get(desk), admin.get(desk)):
             assert shown.headers["Cache-Control"] == "no-store"
             assert shown.json()["delivery"] == {"address": address, "phone": phone}
         for reader, page, status in (
@@ -307,7 +307,6 @@ def test_only_the_buyer_and_the_sending_store_read_the_address_and_phone(
             refused = reader.get(page)
             assert refused.status_code == status
             assert "Hàng Bài" not in refused.text and phone not in refused.text
-        assert admin.get(desk).json()["delivery"] is None
 
         # A store with another part of the order, or a parcel it never sent, learns
         # no address.
@@ -345,7 +344,8 @@ def test_only_the_buyer_and_the_sending_store_read_the_address_and_phone(
                     .where(Shipment.order_id == order_id)
                     .values(status=parcel)
                 )
-            assert (here.get(desk).json()["delivery"] is not None) is told
+            for sender in (here, admin):
+                assert (sender.get(desk).json()["delivery"] is not None) is told
 
         # The link in a guest's mail opens this order for a while.
         token = uuid4().hex
@@ -373,6 +373,7 @@ def test_only_the_buyer_and_the_sending_store_read_the_address_and_phone(
             order.snapshot = without_person(order.snapshot)
         assert buyer.get(seen).json()["delivery"] is None
         assert here.get(desk).json()["delivery"] is None
+        assert admin.get(desk).json()["delivery"] is None
 
 
 def shown_trip(path: str) -> str:
