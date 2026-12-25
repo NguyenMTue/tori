@@ -145,3 +145,12 @@ test("the day of the exchange rate and of a checked price reads like every other
   await page.goto("/admin/products/bike");
   await expect(page.locator(".admin-panel p").filter({ hasText: "19,900,000" })).toContainText("Dec 15, 2026");
 });
+
+test("the cart names a workshop service, not its code", async ({ page }) => {
+  await page.route("**/api/cart", (route) => route.fulfill({ json: { checkout_id: "fixture", revision: 2, usd_rate: null, lines: [],
+    services: [{ id: "visit", service: "quick-check", store_id: 1, starts_at: "2099-06-01T03:00:00Z" }] } }));
+  await page.goto("/cart");
+  await expect(page.locator(".cart-service strong")).toHaveText("Kiểm tra nhanh");
+  await page.getByRole("combobox", { name: "Ngôn ngữ" }).selectOption("en");
+  await expect(page.locator(".cart-service strong")).toHaveText("Quick Check");
+});

@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import type { ReactNode } from "react";
 import { Link } from "react-router";
 import { ShoppingBag } from "lucide-react";
-import { changeCartLine, getCart, getProducts, priceText, removeCartService, ShopApiError } from "./api";
+import { changeCartLine, getCart, getProducts, priceText, removeCartService, shopRequest, ShopApiError } from "./api";
 import type { Cart, CartLine, Currency, Locale, ProductCard } from "./api";
 import { cutouts, finishCutout } from "./cutouts";
 import { ProductPhoto } from "./media";
@@ -179,6 +179,19 @@ function useCards(locale: Locale) {
   return cards;
 }
 
+/** Both names of each workshop service by its code, asked for only when the cart holds one. */
+function useServiceNames(needed: boolean) {
+  const [names, setNames] = useState<Map<string, Record<`name_${Locale}`, string>>>();
+  useEffect(() => {
+    if (!needed) return;
+    let active = true;
+    void shopRequest<{ services: ({ code: string } & Record<`name_${Locale}`, string>)[] }>("/services")
+      .then(({ services }) => { if (active) setNames(new Map(services.map((service) => [service.code, service]))); }, () => {});
+    return () => { active = false; };
+  }, [needed]);
+  return names;
+}
+
 const linePhoto = ({ product_slug: slug, options }: CartLine) => slug ? finishCutout(slug, options.finish === "standard" ? undefined : options.finish) ?? slug : "";
 
 function CartContents({ locale, currency, cards, onNavigate }: Display & { cards?: Map<string, ProductCard>; onNavigate?: () => void }) {
@@ -187,6 +200,7 @@ function CartContents({ locale, currency, cards, onNavigate }: Display & { cards
   const vi = locale === "vi";
   const list = useRef<HTMLUListElement>(null);
   useReflow(list, cart);
+  const serviceNames = useServiceNames(!!cart?.services.length);
   return <>
     {busy && cart && <p role="status" className="sr-only">{text.busy}</p>}
     {busy && !cart && <Loading locale={locale} rows={2} />}
@@ -231,7 +245,7 @@ function CartContents({ locale, currency, cards, onNavigate }: Display & { cards
     {!!cart?.services.length && <section>
       <h2>{text.services}</h2>
       <ul className="cart-lines">{cart.services.map((service) => <li className="cart-service" key={service.id}>
-        <strong>{service.service}</strong>
+        <strong>{serviceNames?.get(service.service)?.[`name_${locale}`] ?? text.services}</strong>
         <p><time dateTime={service.starts_at}>{new Intl.DateTimeFormat(vi ? "vi-VN" : "en-US", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Ho_Chi_Minh" }).format(new Date(service.starts_at))}</time></p>
         <WaitButton variant="ghost" busy={busy} onClick={() => void run(() => removeCartService(cart.checkout_id, cart.revision, service.id))}>{text.remove}</WaitButton>
       </li>)}</ul>
