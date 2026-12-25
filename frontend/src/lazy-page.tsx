@@ -31,3 +31,16 @@ export class PageBoundary extends Component<{ locale: Locale; path: string; chil
     return <Suspense fallback={<PageLoading locale={this.props.locale} />}>{this.props.children}</Suspense>;
   }
 }
+
+/** Around a part of a page that loads when it is needed: if its file is gone, only `message` stands in its place and what was typed beside it stays. */
+export class PartBoundary extends Component<{ message: string; children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  render() {
+    return this.state.failed ? <p role="alert">{this.props.message}</p> : this.props.children;
+  }
+}

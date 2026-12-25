@@ -3,6 +3,7 @@ import type { Locale } from "./api";
 import { Button } from "./components/ui/button";
 import { NativeSelect } from "./components/ui/native-select";
 import type { DeskPickerProps } from "./desk-picker";
+import { PartBoundary } from "./lazy-page";
 import { Loading } from "./states";
 
 export type Store = { id: number; name_vi: string; name_en: string };
@@ -34,5 +35,7 @@ const Picker = lazy(async () => ({ default: (await import("./desk-picker")).Desk
 
 /** The picker of a staff form. Customer pages share this file, so its code loads only where one is shown. */
 export function DeskPicker<Item>(props: DeskPickerProps<Item>) {
-  return <Suspense fallback={<Loading locale={props.locale} rows={1} />}><Picker {...props as DeskPickerProps<unknown>} /></Suspense>;
+  return <PartBoundary message={props.locale === "vi" ? "Không tải được ô tìm kiếm. Hãy nhập mã bên dưới." : "The search could not load. Type the code below."}>
+    <Suspense fallback={<Loading locale={props.locale} rows={1} />}><Picker {...props as DeskPickerProps<unknown>} /></Suspense>
+  </PartBoundary>;
 }
