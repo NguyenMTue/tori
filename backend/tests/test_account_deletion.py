@@ -498,6 +498,63 @@ def test_the_reasons_of_role_changes_go_and_the_steps_stay(shop: Shop) -> None:
     assert steps(ids[1]) == [("customer", "staff", words), ("staff", "customer", words)]
 
 
+def test_migration_clears_the_role_reasons_of_accounts_deleted_before_it(
+    shop: Shop,
+) -> None:
+    people = [visitor(uuid4().hex) for _ in range(3)]
+    emails = [sign_in(client) for client in people]
+    # One account is deleted, one only asked for it, one never did.
+    requested(people[0])
+    requested(people[1])
+    [row] = [row for row in desk_pages(shop.admin) if row["email"] == emails[0]]
+    with Session(database_engine()) as db:
+        ids = [
+            db.scalars(select(User.id).where(User.email == email)).one()
+            for email in emails
+        ]
+    done = shop.admin.post(f"{desk_url}/{row['id']}/confirm")
+    assert done.status_code == 204, done.text
+    revision = ScriptDirectory.from_config(Config("alembic.ini")).get_revision(
+        "f_role_reasons"
+    )
+    assert revision is not None
+
+    def reasons(db: Session) -> list[str]:
+        """Run it down and up; return the reason kept for each person."""
+        with Operations.context(MigrationContext.configure(db.connection())):
+            revision.module.downgrade()
+            revision.module.upgrade()
+        return [
+            db.scalars(
+                select(DeskRoleChange.reason).where(DeskRoleChange.user_id == user_id)
+            ).one()
+            for user_id in ids
+        ]
+
+    written = text(
+        "SELECT count(*) FROM desk_role_changes"
+        " WHERE reason = '[deleted]' AND xmin = pg_current_xact_id()::xid"
+    )
+    with Session(database_engine()) as db, db.begin():
+        db.add_all(
+            DeskRoleChange(
+                user_id=user_id,
+                actor_id=shop.admin_id,
+                previous_role="staff",
+                previous_store_id=shop.stores[0],
+                role="customer",
+                reason=f"About {user_id}",
+            )
+            for user_id in ids
+        )
+    cleared = ["[deleted]", *(f"About {user_id}" for user_id in ids[1:])]
+    with Session(database_engine()) as db, db.begin():
+        assert reasons(db) == cleared
+    with Session(database_engine()) as db, db.begin():
+        assert reasons(db) == cleared
+        assert db.scalars(written).one() == 0
+
+
 def test_a_deleted_account_takes_no_new_role(shop: Shop) -> None:
     client = visitor(uuid4().hex)
     email, mark = sign_in(client), f"pii-{uuid4().hex[:24]}"
