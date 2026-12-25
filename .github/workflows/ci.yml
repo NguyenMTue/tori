@@ -76,7 +76,7 @@ jobs:
       - run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends imagemagick
-          sudo sed -i 's/name="memory" value="256MiB"/name="memory" value="640MiB"/' /etc/ImageMagick-6/policy.xml
+          sudo sed -i 's/name="memory" value="[^"]*"/name="memory" value="640MiB"/' /etc/ImageMagick-6/policy.xml
           grep -q 'name="memory" value="640MiB"' /etc/ImageMagick-6/policy.xml
       - run: uv python install 3.12
       - run: uv run --locked --python 3.12 ruff check .
