@@ -98,11 +98,27 @@ test("selects only eligible shipment and received unit, reviewing the order afte
   await shipment.check();
   await confirm.check();
   await cancel.click();
+  const question = page.getByRole("alertdialog", { name: "Hủy và nhận lại 14.790.000", exact: false });
+  await expect(question).toHaveAccessibleDescription(/14\.790\.000.*Không thể hoàn tác/);
+  await question.getByRole("button", { name: "Giữ hàng" }).click();
+  await expect(question).toHaveCount(0);
+  expect(cancelKeys).toHaveLength(0);
+  // By keyboard alone: open, step back, open again, confirm.
+  await expect(cancel).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(question).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(cancel).toBeFocused();
+  expect(cancelKeys).toHaveLength(0);
+  await page.keyboard.press("Enter");
+  await question.getByRole("button", { name: "Hủy các kiện hàng đã chọn" }).focus();
+  await page.keyboard.press("Enter");
   await expect(page.getByRole("alert")).toContainText("Đơn hàng hoặc điều kiện đã thay đổi");
   await expect(cancel).toBeDisabled();
   await shipment.check();
   await confirm.check();
   await cancel.click();
+  await question.getByRole("button", { name: "Hủy các kiện hàng đã chọn" }).click();
   await expect(page.getByText(/Chờ hoàn tiền — chưa hoàn/)).toBeVisible();
   expect(cancelKeys[0]).not.toEqual(cancelKeys[1]);
   await page.getByRole("combobox", { name: "Loại yêu cầu trả hàng" }).selectOption("change_of_mind");
@@ -196,6 +212,10 @@ test("cancels an unsent shipment from a persisted order", async ({ page, baseURL
   await page.getByRole("checkbox", { name: /Kiện hàng 1.*Món 1/ }).check();
   await page.getByRole("checkbox", { name: "Tôi muốn hủy các món hàng này" }).check();
   await page.getByRole("button", { name: "Hủy các kiện hàng đã chọn" }).click();
+  // The last parcel takes the delivery fee back with it.
+  const question = page.getByRole("alertdialog");
+  await expect(question).toContainText(`${before.total_minor.toLocaleString("vi-VN")}`);
+  await question.getByRole("button", { name: "Hủy các kiện hàng đã chọn" }).click();
   await expect(page.getByRole("status").getByText(/Đã ghi nhận hủy hàng/)).toBeVisible();
   await page.reload();
   await expect(page.getByRole("status").getByText("Đã hủy", { exact: true })).toBeVisible();

@@ -477,6 +477,7 @@ paymentTest("cancels a captured pickup order and safely retries a lost response"
   });
   await page.getByRole("checkbox", { name: "Tôi muốn hủy các món hàng này" }).check();
   await cancel.click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Hủy toàn bộ hàng nhận tại cửa hàng" }).click();
   await page.getByRole("button", { name: "Gửi lại cùng yêu cầu" }).click();
   await expect(page.getByText("Đã hủy hàng nhận tại cửa hàng", { exact: true })).toBeVisible();
   await expect(page.getByText(/Chờ hoàn tiền — chưa hoàn/)).toBeVisible();
