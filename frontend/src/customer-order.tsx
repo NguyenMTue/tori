@@ -281,6 +281,6 @@ function OrderView({ locale, orderId, result }: { locale: Locale; orderId: strin
       </>}
     </>}
     <Button type="button" onClick={() => setVersion((current) => current + 1)}>{text.refresh}</Button>
-    {order && !result && <GuestDone locale={locale} />}
+    {order && <GuestDone locale={locale} orders linkOnly={result} />}
   </section>;
 }

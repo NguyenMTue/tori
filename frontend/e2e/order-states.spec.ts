@@ -358,3 +358,22 @@ for (const locale of locales) test(`cancelling an unpaid cash order promises no 
   await page.getByRole("alertdialog").getByRole("button", cancel).click();
   await expect(page.locator(".notice[data-tone=success]")).toHaveText(locale === "vi" ? "Đã ghi nhận hủy hàng. Bạn không phải trả tiền." : "Cancellation recorded. You have nothing to pay.");
 });
+
+for (const locale of locales) test(`only a signed-in customer gets the way back to the order list in ${locale}`, async ({ page }) => {
+  let status = 200;
+  await page.route("**/api/me", (route) => route.fulfill({ status, json: { email: "buyer@example.test", role: "customer" } }));
+  const link = page.getByRole("link", { name: locale === "vi" ? "Xem đơn hàng của bạn" : "View your orders" });
+  await open(page, locale, `/orders/${id}`, customerOrder);
+  for (const path of [`/orders/${id}`, `/orders/${id}/result`]) {
+    status = 200;
+    await page.goto(path);
+    await expect(link).toHaveAttribute("href", "/account");
+    status = 401;
+    const answered = page.waitForResponse("**/api/me");
+    await page.reload();
+    await answered;
+    await expect(page.getByText(id, { exact: false })).toBeVisible();
+    await expect(link).toHaveCount(0);
+    await expect(page.getByRole("button", { name: locale === "vi" ? "Xong trên máy này" : "Done on this computer" })).toHaveCount(path.endsWith("result") ? 0 : 1);
+  }
+});
