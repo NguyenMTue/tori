@@ -1,5 +1,4 @@
 import os
-import re
 from datetime import UTC, date, datetime, time, timedelta
 from itertools import pairwise
 from typing import Annotated, Literal
@@ -11,6 +10,7 @@ from pydantic import (
     ConfigDict,
     Field,
     StringConstraints,
+    model_validator,
 )
 from sqlalchemy import String, cast, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
@@ -133,7 +133,6 @@ def list_services(db: Database) -> ServiceCatalogue:
             ServiceView.model_validate(service)
             for service in db.scalars(
                 select(Service)
-                .order_by(Service.code)
                 .where(Service.active.is_(True))
                 .order_by(Service.code)
             )
@@ -180,15 +179,29 @@ def workshop_availability(
     store_id: Annotated[int, Query(gt=0, le=2_147_483_647)],
     day: Day,
     service: Annotated[str, Query(min_length=1, max_length=80)],
+    request: Request,
     response: Response,
     db: Database,
+    booking_id: UUID | None = None,
 ) -> WorkshopAvailability:
     response.headers["Cache-Control"] = "no-store"
     if db.get(Store, store_id) is None:
         raise HTTPException(404, detail={"code": "unknown_store"})
     option = db.get(Service, service)
-    if option is None or not option.active:
+    if option is None:
         raise HTTPException(404, detail={"code": "service_unavailable"})
+    if not option.active:
+        allowed = False
+        if booking_id is not None:
+            try:
+                booking, _ = booking_access(
+                    db, booking_id, request, staff=False, allow_grant=True
+                )
+            except HTTPException:
+                booking = None
+            allowed = booking is not None and booking.service_code == service
+        if not allowed:
+            raise HTTPException(404, detail={"code": "service_unavailable"})
     calendar = db.get(WorkshopDay, (store_id, day))
     now = database_time(db)
     starts = []
@@ -265,14 +278,9 @@ def edit_workshop_day(
         return WorkshopDayEdit(revision=calendar.revision, intervals=intervals)
 
 
-SERVICE_CODE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
-
-
-def normalize_service_code(raw: str) -> str:
-    code = raw.strip().lower()
-    if not code or len(code) > 64 or not SERVICE_CODE.fullmatch(code):
-        raise HTTPException(422, detail={"code": "invalid_service_code"})
-    return code
+ServiceCode = Annotated[
+    str, Path(max_length=64, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+]
 
 
 class ServiceUpdate(BaseModel):
@@ -282,11 +290,19 @@ class ServiceUpdate(BaseModel):
     name_vi: Annotated[
         str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)
     ]
-    minutes: int = Field(ge=15, le=240)
+    minutes: int = Field(ge=15, le=240, multiple_of=15)
     price_vnd: int = Field(ge=0, le=1_000_000_000)
     active: bool = True
     assessment: bool = False
     revision: int = Field(ge=0)
+
+    @model_validator(mode="after")
+    def valid_assessment(self) -> "ServiceUpdate":
+        if self.assessment and (self.price_vnd != 0 or self.minutes > 120):
+            raise ValueError(
+                "Assessment services must be free and at most 120 minutes"
+            )
+        return self
 
 
 @router.get("/admin/services")
@@ -303,20 +319,24 @@ def list_admin_services(
 
 @router.put("/admin/services/{code}", dependencies=mutation)
 def update_service(
-    code: str,
+    code: ServiceCode,
     data: ServiceUpdate,
     request: Request,
     response: Response,
     db: Database,
 ) -> ServiceView:
     response.headers["Cache-Control"] = "no-store"
-    code = normalize_service_code(code)
-    if data.minutes % 15 != 0:
-        raise HTTPException(422, detail={"code": "invalid_service_minutes"})
     if code == "repair-assessment" and not data.assessment:
-        raise HTTPException(422, detail={"code": "assessment_required"})
-    if data.assessment and (data.price_vnd != 0 or data.minutes > 120):
-        raise HTTPException(422, detail={"code": "invalid_assessment_service"})
+        raise HTTPException(
+            422,
+            detail=[
+                {
+                    "type": "value_error",
+                    "loc": ["body", "assessment"],
+                    "msg": "repair-assessment must remain an assessment service",
+                }
+            ],
+        )
     with db.begin():
         actor = staff_user(request, db, admin_only=True)
         if data.revision == 0:

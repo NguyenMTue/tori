@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from tori.auth import passwords
 from tori.db import database_engine
 from tori.main import app
-from tori.models import Booking, Service, Store, User, WorkshopDay
+from tori.models import Assessment, Booking, Service, Store, User, WorkshopDay
 
 pytestmark = pytest.mark.skipif(
     "TORI_TEST_DATABASE_URL" not in os.environ,
@@ -362,6 +362,102 @@ def test_deactivated_assessment_cannot_be_booked(
     finally:
         # Bật lại repair-assessment về trạng thái ban đầu
         with Session(database_engine()) as db, db.begin():
+            row = db.get_one(Service, "repair-assessment", with_for_update=True)
+            row.active = original["active"]
+            row.revision += 1
+
+
+def test_deactivated_assessment_owner_can_reschedule(
+    service_workspace: tuple[str, str, int, date],
+) -> None:
+    unique, _, hanoi, day = service_workspace
+    admin_client = TestClient(app, base_url=origin, client=(unique, 5000))
+    guest_client = TestClient(app, base_url=origin, client=(f"{unique}-guest", 5001))
+    other_client = TestClient(app, base_url=origin, client=(f"{unique}-other", 5002))
+    headers = {"Origin": origin}
+    sign_in(admin_client, unique, "admin")
+
+    with Session(database_engine()) as db:
+        db.add(WorkshopDay(store_id=hanoi, day=day, intervals=[[480, 570]]))
+        db.commit()
+
+    rows = admin_client.get("/api/admin/services").json()
+    original = next(row for row in rows if row["code"] == "repair-assessment")
+    avail = guest_client.get(
+        f"/api/workshop/availability?store_id={hanoi}&day={day}&service=repair-assessment"
+    )
+    assert avail.status_code == 200
+    first_slot, _, later_slot = avail.json()["starts_at"][:3]
+
+    booking_id: UUID | None = None
+    try:
+        session = guest_client.post("/api/bookings/assessment-session", headers=headers)
+        assert session.status_code == 204
+        booked = guest_client.post(
+            "/api/bookings/assessments",
+            json={
+                "store_id": hanoi,
+                "starts_at": first_slot,
+                "service_revision": original["revision"],
+                "contact": "0901234567",
+            },
+            headers={**headers, "Idempotency-Key": f"move-{unique}"},
+        )
+        assert booked.status_code == 201, booked.text
+        booking = booked.json()
+        booking_id = UUID(booking["id"])
+
+        turned_off = admin_client.put(
+            "/api/admin/services/repair-assessment",
+            json=valid_payload(
+                original["revision"],
+                name_vi=original["name_vi"],
+                name_en=original["name_en"],
+                minutes=original["minutes"],
+                price_vnd=0,
+                active=False,
+                assessment=True,
+            ),
+            headers=headers,
+        )
+        assert turned_off.status_code == 200
+
+        # Không có booking_id: bị chặn 404
+        blocked = guest_client.get(
+            f"/api/workshop/availability?store_id={hanoi}&day={day}&service=repair-assessment"
+        )
+        assert blocked.status_code == 404
+
+        # Chủ lịch truyền đúng booking_id: vẫn lấy được slot trống và đổi giờ
+        other_client.post("/api/bookings/assessment-session", headers=headers)
+        other_blocked = other_client.get(
+            f"/api/workshop/availability?store_id={hanoi}&day={day}&service=repair-assessment&booking_id={booking_id}"
+        )
+        assert other_blocked.status_code == 404
+
+        owner_avail = guest_client.get(
+            f"/api/workshop/availability?store_id={hanoi}&day={day}&service=repair-assessment&booking_id={booking_id}"
+        )
+        assert owner_avail.status_code == 200, owner_avail.text
+        assert later_slot in owner_avail.json()["starts_at"]
+
+        moved = guest_client.post(
+            f"/api/bookings/{booking_id}/reschedule",
+            json={"revision": booking["revision"], "starts_at": later_slot},
+            headers=headers,
+        )
+        assert moved.status_code == 200, moved.text
+        assert moved.json()["state"] == "booked"
+        assert datetime.fromisoformat(moved.json()["starts_at"]) == datetime.fromisoformat(
+            later_slot
+        )
+    finally:
+        with Session(database_engine()) as db, db.begin():
+            if booking_id is not None:
+                db.execute(
+                    delete(Assessment).where(Assessment.booking_id == booking_id)
+                )
+                db.execute(delete(Booking).where(Booking.id == booking_id))
             row = db.get_one(Service, "repair-assessment", with_for_update=True)
             row.active = original["active"]
             row.revision += 1

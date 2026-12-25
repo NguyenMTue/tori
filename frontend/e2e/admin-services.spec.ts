@@ -167,3 +167,42 @@ test("invalid minutes not divisible by 15 is rejected without sending PUT", asyn
   await expect(createForm.getByRole("alert")).toContainText("bội số của 15 phút");
   expect(putCalls).toBe(0);
 });
+
+test("audit log renders service.edit entries without crashing", async ({
+  page,
+  baseURL,
+}) => {
+  await page.route("**/*", async (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin !== baseURL) return route.abort();
+    if (url.pathname === "/api/me") {
+      return route.fulfill({ json: { email: "admin@example.test", role: "admin" } });
+    }
+    if (url.pathname === "/api/admin/audit") {
+      return route.fulfill({
+        json: {
+          next_before: null,
+          entries: [
+            {
+              id: 1,
+              action: "service.edit",
+              actor_id: "fc9aa5b0-6da9-4daf-8a83-56dace17bf45",
+              actor_email: "admin@example.test",
+              occurred_at: "2026-12-24T06:00:00Z",
+              subject_id: "quick-check",
+              store_id: null,
+            },
+          ],
+        },
+      });
+    }
+    return route.continue();
+  });
+
+  await page.goto("/admin/audit");
+  await expect(page.getByRole("heading", { name: "Nhật ký thay đổi" })).toBeVisible();
+  await expect(
+    page.getByRole("listitem").getByText("Sửa dịch vụ sửa xe", { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText("Mã đối tượng: quick-check")).toBeVisible();
+});
