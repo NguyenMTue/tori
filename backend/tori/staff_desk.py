@@ -563,6 +563,68 @@ class DeskSlot(BaseModel):
     appointments: list[DeskAppointment]
 
 
+class OpenReturn(BaseModel):
+    id: UUID
+    order_id: UUID
+    customer_name: str | None
+    name: str
+    sku: str
+    status: str
+    exchange: bool
+    requested_at: datetime
+    store_id: int
+
+
+@router.get("/returns")
+def open_returns(
+    request: Request,
+    response: Response,
+    db: Database,
+    offset: Annotated[int, Query(ge=0, le=2_147_483_647)] = 0,
+) -> list[OpenReturn]:
+    """Returns and exchanges that still wait for the store or the goods, oldest first."""
+    response.headers["Cache-Control"] = "no-store"
+    with db.begin():
+        actor = staff_user(request, db)
+        query = (
+            select(
+                ReturnClaim,
+                Order.snapshot["contact"]["name"].astext,
+                OrderLine,
+                func.coalesce(
+                    OrderUnit.pickup_store_id,
+                    Shipment.store_id,
+                    OrderUnit.source_store_id,
+                ),
+            )
+            .join(OrderUnit, OrderUnit.id == ReturnClaim.unit_id)
+            .outerjoin(Shipment, Shipment.id == OrderUnit.shipment_id)
+            .join(OrderLine, OrderLine.id == OrderUnit.line_id)
+            .join(Order, Order.id == ReturnClaim.order_id)
+            .where(ReturnClaim.status.in_(("requested", "approved", "received")))
+        )
+        if actor.store_id is not None:
+            query = query.where(claim_scope(actor.store_id))
+        return [
+            OpenReturn(
+                id=claim.id,
+                order_id=claim.order_id,
+                customer_name=customer,
+                name=line.name,
+                sku=line.sku,
+                status=claim.status,
+                exchange=claim.exchange_variant_id is not None,
+                requested_at=claim.requested_at,
+                store_id=store,
+            )
+            for claim, customer, line, store in db.execute(
+                query.order_by(ReturnClaim.requested_at, ReturnClaim.id)
+                .offset(offset)
+                .limit(50)
+            )
+        ]
+
+
 @router.get("/pickup-calendar/{store_id}/{day}")
 def pickup_calendar(
     store_id: Annotated[int, Path(gt=0, le=2_147_483_647)],
