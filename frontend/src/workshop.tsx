@@ -120,6 +120,9 @@ export function Workshop({ locale }: { locale: Locale }) {
   const [error, setError] = useState<unknown>();
   const [busy, setBusy] = useState(false);
   const replay = useRef<{ payload: string; key: string } | null>(null);
+  const picker = useRef<HTMLHeadingElement>(null);
+  // On a phone the times open far below the pressed button.
+  useEffect(() => { if (selected) picker.current?.focus(); }, [selected]);
   useEffect(() => { read<Catalogue>("/services").then(setCatalogue).catch(setError); }, []);
   return <section className="workshop-page">
     <p className="workshop-kicker">{text("TORI / SERVICE", "TORI / DỊCH VỤ")}</p>
@@ -134,7 +137,7 @@ export function Workshop({ locale }: { locale: Locale }) {
       <Button variant={service.assessment ? "default" : "outline"} aria-pressed={service.code === selected?.code} onClick={() => setSelected(service)}>{text("Choose", "Chọn")} {service[`name_${locale}`]}</Button>
     </article>)}</div>
     {selected && catalogue && <section aria-label={text("Select an appointment", "Chọn lịch hẹn")}>
-      <h2>{selected[`name_${locale}`]}</h2>
+      <h2 ref={picker} tabIndex={-1}>{selected[`name_${locale}`]}</h2>
       <p>{selected.assessment ? text("No payment to book. If you approve repairs, settle the quote at the store.", "Không cần thanh toán khi đặt lịch. Nếu đồng ý sửa chữa, bạn thanh toán tại cửa hàng.") : text("Prepaid at checkout. Parts and work outside the stated scope are not included. Cancel before the start for a full refund; a no-show keeps a 30% fee.", "Thanh toán trước khi đặt hàng. Không bao gồm phụ tùng và công việc ngoài phạm vi nêu trên. Hủy trước giờ hẹn được hoàn toàn bộ; nếu vắng mặt, xưởng giữ 30%.")}</p>
       <SlotPicker key={selected.code} locale={locale} service={selected.code} stores={catalogue.stores} askContact={selected.assessment} busy={busy} onPick={async (store_id, starts_at, service_revision, contact) => {
         setBusy(true);

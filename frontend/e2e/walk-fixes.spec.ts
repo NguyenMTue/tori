@@ -154,3 +154,9 @@ test("the cart names a workshop service, not its code", async ({ page }) => {
   await page.getByRole("combobox", { name: "Ngôn ngữ" }).selectOption("en");
   await expect(page.locator(".cart-service strong")).toHaveText("Quick Check");
 });
+
+test("choosing a workshop service brings its times into view", async ({ page }) => {
+  await page.goto("/workshop");
+  await page.getByRole("button", { name: "Chọn Lắp ráp và kiểm tra" }).click();
+  await expect(page.getByRole("region", { name: "Chọn lịch hẹn" }).getByRole("heading")).toBeInViewport();
+});
