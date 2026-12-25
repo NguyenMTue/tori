@@ -61,6 +61,31 @@ for (const colorScheme of ["light", "dark"] as const) {
   });
 }
 
+for (const { locale, headline, refunds, reason } of [
+  { locale: "vi", headline: "Đã hủy", reason: "Khoản hoàn tiền bị từ chối nhiều lần", refunds: ["14.790.000\u00a0₫ · Chưa xác nhận đã hoàn tiền — cửa hàng đang kiểm tra", "50.000\u00a0₫ · Đã hoàn tiền · Bao gồm phí giao hàng"] },
+  { locale: "en", headline: "cancelled", reason: "The refund was refused several times", refunds: ["₫14,790,000 · Refund not confirmed — the store is checking it", "₫50,000 · Refunded · Includes delivery fee"] },
+]) {
+  test(`shows a cancelled order and its refunds to staff in ${locale}`, async ({ page }) => {
+    const row = { id: orderId, state: "kept", cancelled: true, payment_reviews: ["refund_refused"] };
+    await page.addInitScript((value) => localStorage.setItem("tori-locale", value), locale);
+    await page.route("**/api/me", (route) => route.fulfill({ json: { email: "admin@example.test", role: "admin" } }));
+    await page.route("**/api/admin/desk-stores", (route) => route.fulfill({ json: [] }));
+    await page.route((url) => url.pathname === "/api/admin/orders", (route) => route.fulfill({ json: [row] }));
+    await page.route(`**/api/admin/orders/${orderId}`, (route) => route.fulfill({ json: {
+      ...row, operator_store_id: null, shipments: [], transfers: [], units: [], pickup: null, returns: [], currency: "VND",
+      refunds: [{ amount_minor: 14_790_000, status: "needs_review", includes_delivery_fee: false }, { amount_minor: 50_000, status: "succeeded", includes_delivery_fee: true }],
+    } }));
+    await page.goto("/admin/orders");
+    const order = page.getByRole("link", { name: new RegExp(orderId) });
+    await expect(order).toContainText(headline);
+    await order.click();
+    await expect(page.getByText(`${orderId} · ${headline}`)).toBeVisible();
+    await expect(page.getByRole("alert")).toContainText(reason);
+    await expect(page.getByRole("main").getByRole("listitem")).toHaveText(refunds);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
+  });
+}
+
 test("searches and filters the order list on the server", async ({ page }) => {
   const asked: string[] = [];
   let stores = [{ id: 1, name_vi: "Hà Nội", name_en: "Hanoi" }, { id: 2, name_vi: "Huế", name_en: "Hue" }];

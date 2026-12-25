@@ -4340,6 +4340,12 @@ def test_split_cancellation_refunds_delivery_once_and_checks_first_and_retried_s
     submit_refund(engine, fake, refund_id)
     fake.dispute = False
     fake.fail = False
+    with Session(engine) as db, db.begin():
+        db.execute(
+            update(RefundAttempt)
+            .where(RefundAttempt.refund_id == refund_id)
+            .values(first_sent_at=RefundAttempt.first_sent_at - timedelta(minutes=10))
+        )
     submit_refund(engine, fake, refund_id)
     assert fake.calls == [
         "check",
@@ -4471,6 +4477,17 @@ def test_return_one_unit_uses_original_net_without_shipping(
     with Session(database_engine()) as db:
         refund = db.scalar(select(Refund).where(Refund.order_id == order_id))
         assert refund is not None and not refund.includes_delivery_fee
+    rest = client.post(
+        f"{path}/cancel",
+        headers={**headers, "Idempotency-Key": "rest"},
+        json={
+            "revision": client.get(path).json()["revision"],
+            "shipment_ids": [detail["shipments"][1]["id"]],
+        },
+    )
+    assert rest.status_code == 200, rest.text
+    # Nothing is left with the customer, but one parcel was delivered.
+    assert not client.get(path).json()["cancelled"]
 
 
 def test_cancelled_transfer_credits_destination_only_after_receipt(
@@ -6082,7 +6099,9 @@ def test_booking_move_cancel_and_dependent_pickup(
     assert cancelled.status_code == 200, cancelled.text
     assert cancelled.json()["state"] == "cancelled_by_customer"
     assert cancelled.json()["refund_minor"] == 190000
+    assert not client.get(f"/api/orders/{order_id}").json()["cancelled"]
     assert cancel_goods("after-booking").status_code == 200
+    assert client.get(f"/api/orders/{order_id}").json()["cancelled"]
 
 
 def test_no_show_correction_reserves_only_delta_during_refund_send(
