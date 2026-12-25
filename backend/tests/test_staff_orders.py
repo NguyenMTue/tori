@@ -457,3 +457,44 @@ def test_the_account_list_says_which_orders_have_a_bike(
         )
     [row] = buyer.get("/api/me/orders").json()
     assert row["has_bike"] is False
+
+
+def test_the_account_list_tells_orders_apart(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    buyer, sku, stores = checkout_data
+    sign_in(buyer)
+    order_id = create_paid_split_delivery(buyer, sku, stores, workshop=True)
+
+    def shown() -> tuple[object, ...]:
+        [row] = buyer.get("/api/me/orders").json()
+        return row["placed_at"], row["name_en"], row["name_vi"], row["item_count"]
+
+    page = buyer.get(f"/api/orders/{order_id}").json()
+    name = page["lines"][0]["name"]
+    assert shown() == (page["placed_at"], name, name, 2)
+
+    # An order of only a visit is named by its service, in both languages.
+    with Session(database_engine()) as db, db.begin():
+        visit = db.scalars(select(Booking).where(Booking.order_id == order_id)).one()
+        alone = Order(
+            **{
+                column.key: getattr(db.get_one(Order, order_id), column.key)
+                for column in inspect(Order).column_attrs
+                if column.key not in ("id", "request_key", "state")
+            },
+            id=uuid4(),
+            state="closed",
+            request_key=uuid4().hex,
+        )
+        alone.snapshot = {
+            key: value for key, value in alone.snapshot.items() if key != "reserved_at"
+        }
+        db.add(alone)
+        db.flush()
+        visit.order_id = alone.id
+        visit_order = str(alone.id)
+    rows = {row["order_id"]: row for row in buyer.get("/api/me/orders").json()}
+    row = rows[visit_order]
+    assert (row["placed_at"], row["item_count"]) == (None, 0)
+    assert (row["name_en"], row["name_vi"]) == ("Quick Check", "Kiểm tra nhanh")

@@ -135,6 +135,24 @@ test("only an order with a bike links to a handover card", async ({ page }) => {
   await expect(page.getByRole("link", { name: "Phiếu bàn giao" })).toHaveAttribute("href", "/orders/bike/handover");
 });
 
+for (const [locale, bike, visit] of [
+  ["vi", "20 thg 12, 2026 · Escape 3 · 3 sản phẩm", "24 thg 12, 2026 · Kiểm tra nhanh"],
+  ["en", "Dec 20, 2026 · Escape 3 · 3 items", "Dec 24, 2026 · Quick check"],
+]) test(`the account list names an order by its day and goods in ${locale}`, async ({ page }) => {
+  const row = { state: "kept", cancelled: false, has_bike: false, currency: "VND", total_minor: 295000 };
+  await page.addInitScript((value) => localStorage.setItem("tori-locale", value), locale);
+  await page.route("**/api/me", (route) => route.fulfill({ json: { email: "buyer@example.test", role: "customer" } }));
+  await page.route("**/api/me/orders", (route) => route.fulfill({ json: [
+    { ...row, order_id: "goods", placed_at: "2026-12-19T18:00:00Z", name_en: "Escape 3", name_vi: "Escape 3", item_count: 3 },
+    { ...row, order_id: "visit", placed_at: "2026-12-24T03:00:00Z", name_en: "Quick check", name_vi: "Kiểm tra nhanh", item_count: 0 },
+    { ...row, order_id: "old", placed_at: null, name_en: null, name_vi: null, item_count: 0 },
+  ] }));
+  await page.goto("/account");
+  const list = page.locator(".account-orders > li");
+  await expect(list.getByRole("link")).toHaveText([bike, visit, "old"]);
+  await expect(list.first()).toContainText("goods");
+});
+
 test("the day of the exchange rate and of a checked price reads like every other date", async ({ page }) => {
   await dollars(page);
   await page.goto("/bikes");

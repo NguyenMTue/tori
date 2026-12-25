@@ -9,7 +9,18 @@ import { Input } from "./components/ui/input";
 import { RewardWallet } from "./rewards";
 import { TradeIns } from "./trade-in";
 import { Loading, Nothing, WaitButton } from "./states";
+import { day } from "./warranty";
 import "./account.css";
+
+/** The day, the first item and the number of items; the code alone where an old order has none of them. */
+function orderName(order: AccountOrder, locale: Locale) {
+  const count = order.item_count ?? 0;
+  return [
+    order.placed_at && day(order.placed_at, locale),
+    locale === "vi" ? order.name_vi : order.name_en,
+    count > 0 && (locale === "vi" ? `${count} sản phẩm` : `${count} ${count === 1 ? "item" : "items"}`),
+  ].filter(Boolean).join(" · ") || order.order_id;
+}
 
 export type AccountMode = "login" | "signup" | "verify" | "forgot" | "reset" | "order-access" | "claim";
 
@@ -42,7 +53,7 @@ const labels = {
 
 const modes = ["login", "signup", "verify", "forgot", "reset", "order-access", "claim"] as const;
 type OrderReference = { order_id: string };
-type AccountOrder = OrderReference & { state: "pending" | "checking" | "kept" | "closed"; cancelled?: boolean; has_bike?: boolean; currency: "VND" | "USD"; total_minor: number };
+type AccountOrder = OrderReference & { state: "pending" | "checking" | "kept" | "closed"; cancelled?: boolean; has_bike?: boolean; placed_at?: string | null; name_en?: string | null; name_vi?: string | null; item_count?: number; currency: "VND" | "USD"; total_minor: number };
 
 async function api<T>(path: string, body?: Record<string, FormDataEntryValue | string>, method = body ? "POST" : "GET"): Promise<T> {
   const response = await fetch(`/api${path}`, {
@@ -191,9 +202,10 @@ function AccountHome({ locale }: { locale: Locale }) {
     <Link to="/me/bikes">{locale === "vi" ? "Xe của tôi" : "My bikes"}</Link>
     {orders && <><h2>{copy.orders}</h2>{orders.length ? <ul className="account-orders">
       {orders.map((order) => <li key={order.order_id}>
-        <Link to={`/orders/${order.order_id}`}>{order.order_id}</Link>
+        <Link to={`/orders/${order.order_id}`}>{orderName(order, locale)}</Link>
         {order.state === "kept" && !order.cancelled && order.has_bike !== false && <span><Link to={`/orders/${order.order_id}/handover`}>{locale === "vi" ? "Phiếu bàn giao" : "Handover Card"}</Link></span>}
         <span>{copy[order.cancelled ? "cancelled" : order.state]} · {new Intl.NumberFormat(locale, { style: "currency", currency: order.currency }).format(order.total_minor / (order.currency === "USD" ? 100 : 1))}</span>
+        {orderName(order, locale) !== order.order_id && <span>{copy.order}: {order.order_id}</span>}
       </li>)}
     </ul> : <Nothing next={<Link to="/bikes">{locale === "vi" ? "Xem xe đạp" : "Shop bikes"}</Link>}>{copy.none}</Nothing>}<Link to="/account/claim">{copy.claim}</Link><RewardWallet locale={locale} /><TradeIns locale={locale} /></>}
   </section>;
