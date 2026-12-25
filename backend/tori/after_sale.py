@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from tori.admin_audit import audit_change
+from tori.aftercare import action_digest, cancel_goods, replay
 from tori.availability import sellable_quantity, sellable_variant
 from tori.booking_api import AssessmentRequest, BookingDetail, create_visit
 from tori.checkout import conflict, lock_login_user
@@ -19,11 +20,15 @@ from tori.fulfilment import (
     mutation,
     owned_by_account,
     owner_order,
+    pickup_store,
+    require_accepted,
     require_store,
+    staff_order,
     staff_user,
 )
 from tori.handover import received, swap
 from tori.models import (
+    Appointment,
     Booking,
     Inventory,
     Order,
@@ -530,9 +535,9 @@ def staff_trade_ins(
 
 
 def staff_trade_in(
-    db: Session, request: Request, trade_in_id: UUID
+    db: Session, request: Request, trade_in_id: UUID, *, admin_only: bool = False
 ) -> tuple[User, TradeIn]:
-    actor = staff_user(request, db)
+    actor = staff_user(request, db, admin_only=admin_only)
     row = db.get(TradeIn, trade_in_id, with_for_update=True)
     if row is None:
         raise HTTPException(404, detail={"code": "trade_in_not_found"})
@@ -576,7 +581,8 @@ def decide_trade_in(
 ) -> StaffTradeIn:
     response.headers["Cache-Control"] = "no-store"
     with db.begin():
-        actor, row = staff_trade_in(db, request, trade_in_id)
+        judging = action in ("approve", "reject")
+        actor, row = staff_trade_in(db, request, trade_in_id, admin_only=judging)
         if row.revision != data.revision:
             raise conflict("trade_in_changed", revision=row.revision)
         # A credit an order holds is spent: it can no longer change.
@@ -587,11 +593,8 @@ def decide_trade_in(
         now = database_time(db)
         old = row.credit_vnd
         flags: dict[str, int | None] = {}
-        if action in ("approve", "reject"):
-            if actor.role != "admin":
-                raise HTTPException(403, detail={"code": "admin_required"})
-            if row.proposed_vnd is None:
-                raise conflict("trade_in_changed", revision=row.revision)
+        if judging and row.proposed_vnd is None:
+            raise conflict("trade_in_changed", revision=row.revision)
         if action in ("decline", "reject") and data.note is None:
             raise HTTPException(422, detail={"code": "trade_in_reason_required"})
         credit, note = data.credit_vnd, data.note
@@ -634,3 +637,76 @@ def decide_trade_in(
             details={"old_vnd": old, "new_vnd": new, **flags},
         )
         return staff_view(db, actor, row, db.get_one(User, row.user_id).email)
+
+
+class HandoverRefusal(BaseModel):
+    problem: Literal["not_brought", "does_not_match"]
+    reason: Annotated[Words, StringConstraints(max_length=500)]
+    # Without the old bike the quote is worth nothing on another order.
+    customer_has_bike: bool
+
+
+class HandoverRefusalView(BaseModel):
+    refund_minor: int
+    refund_pending: bool
+
+
+@router.post("/admin/orders/{order_id}/trade-in-refusal", dependencies=mutation)
+def refuse_handover(
+    order_id: UUID,
+    data: HandoverRefusal,
+    key: IdempotencyKey,
+    request: Request,
+    response: Response,
+    db: Database,
+) -> HandoverRefusalView:
+    """The old bike is missing or not as quoted: no handover, everything goes back."""
+    response.headers["Cache-Control"] = "no-store"
+    with db.begin():
+        actor = staff_user(request, db)
+        order = staff_order(db, order_id)
+        store = pickup_store(order)
+        if store is None:
+            raise HTTPException(404, detail={"code": "fulfilment_not_found"})
+        require_store(actor, store)
+        key = f"desk:{key}"
+        digest = action_digest(f"trade-in-refusal:{actor.id}", data)
+        prior = replay(db, order, key, digest)
+        if prior is not None:
+            return HandoverRefusalView.model_validate(prior)
+        require_accepted(order)
+        appointment = db.get(Appointment, order.id, with_for_update=True)
+        if appointment is None or appointment.state != "booked":
+            raise conflict("pickup_not_ready")
+        credit = db.scalar(select(TradeIn).where(TradeIn.order_id == order.id))
+        if credit is None:
+            raise conflict("trade_in_unavailable")
+        old = credit.credit_vnd
+        result = cancel_goods(
+            db,
+            order,
+            [],
+            actor.id,
+            key,
+            digest,
+            details={
+                "store_id": store,
+                "trade_in_problem": data.problem,
+                "reason": data.reason,
+                "credit_kept": int(data.customer_has_bike),
+            },
+            ended_credit=None if data.customer_has_bike else credit,
+        )
+        audit_change(
+            db,
+            actor.id,
+            "trade_in.decline",
+            subject_id=credit.id,
+            store_id=store,
+            details={
+                "old_vnd": old,
+                "new_vnd": old if data.customer_has_bike else None,
+                "handover": 1,
+            },
+        )
+        return HandoverRefusalView.model_validate(result)

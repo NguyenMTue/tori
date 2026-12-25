@@ -124,6 +124,8 @@ class DeskPickup(BookingView):
     starts_at: datetime
     ready: bool
     can_mark_ready: bool
+    # What goes back if the old bike that pays for a part is not as quoted.
+    trade_in_refund_minor: int | None
 
 
 class DeskReturn(BaseModel):
@@ -431,6 +433,17 @@ def order_detail(
                         db, order, appointment[0], database_time(db)
                     ),
                     can_mark_ready=can_mark_ready(db, order, appointment[0]),
+                    trade_in_refund_minor=(
+                        0
+                        if cash is not None and cash.state == "cash_due"
+                        else db.scalar(
+                            select(func.sum(OrderUnit.net_minor))
+                            .join(OrderLine)
+                            .where(OrderLine.order_id == order_id)
+                        )
+                    )
+                    if credit is not None and appointment[0].state == "booked"
+                    else None,
                 )
                 if appointment
                 else None

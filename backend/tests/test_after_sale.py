@@ -597,7 +597,12 @@ def credit_order(trade_in_id: UUID) -> UUID | None:
 
 
 def credit_purchase(
-    buyer: TestClient, sku: str, store: int, credit: UUID, quantity: int = 1
+    buyer: TestClient,
+    sku: str,
+    store: int,
+    credit: UUID,
+    quantity: int = 1,
+    **terms: str,
 ) -> UUID:
     body = pay_request(
         buyer,
@@ -606,10 +611,150 @@ def credit_purchase(
         pickup_store_id=store,
         pickup_slot_id=pickup_slot(store),
         trade_in_id=str(credit),
+        **terms,
     )
-    placed = buyer.post("/api/orders", headers=cash_headers(uuid4().hex), json=body)
+    placed = buyer.post(
+        "/api/orders", headers=cash_headers(uuid4().hex), json={**body, **terms}
+    )
     assert placed.status_code == 201, placed.text
     return UUID(placed.json()["order_id"])
+
+
+def collect_checked(admin: TestClient, order_id: UUID) -> None:
+    done = admin.post(
+        f"/api/admin/orders/{order_id}/collect",
+        headers=headers,
+        json={"trade_in_confirmed": True},
+    )
+    assert done.status_code == 200, done.text
+
+
+def refuse(
+    staff: TestClient, order_id: UUID, key: str = "refuse", has_bike: bool = True
+) -> tuple[int, dict[str, object]]:
+    answer = staff.post(
+        f"/api/admin/orders/{order_id}/trade-in-refusal",
+        headers=cash_headers(key),
+        json={
+            "problem": "does_not_match",
+            "reason": "The frame is cracked",
+            "customer_has_bike": has_bike,
+        },
+    )
+    return answer.status_code, answer.json()
+
+
+@pytest.mark.parametrize("has_bike", [True, False])
+@pytest.mark.parametrize("cash", [False, True])
+def test_no_handover_until_staff_check_the_old_bike(
+    shop: Shop, cash: bool, has_bike: bool
+) -> None:
+    buyer, admin, sku, stores = shop
+    set_stock(sku, stores[0], 1)
+    credit = quoted_credit(sku, stores[0], 2_000_000)
+    terms = {"payment_method": "cash_pickup"} if cash else {}
+    order_id = credit_purchase(buyer, sku, stores[0], credit, 1, **terms)
+    if not cash:
+        capture(order_id)
+    desk = f"/api/admin/orders/{order_id}"
+    unchecked = (
+        admin.post(
+            f"{desk}/cash/pickup",
+            headers=cash_headers("unchecked"),
+            json={"action": "collect", "amount_minor": 4_500_125},
+        )
+        if cash
+        else admin.post(f"{desk}/collect", headers=headers)
+    )
+    assert unchecked.json()["detail"]["code"] == "trade_in_check_required"
+    paid = 0 if cash else 4_500_125
+    assert admin.get(desk).json()["pickup"]["trade_in_refund_minor"] == paid
+    with TestClient(app, base_url=origin, client=(f"far-{sku}", 5000)) as far:
+        staff_login(far, stores[1])
+        assert refuse(far, order_id)[0] == 404
+
+    status, answer = refuse(admin, order_id, has_bike=has_bike)
+    assert (status, answer) == (
+        200,
+        {"refund_minor": paid, "refund_pending": not cash},
+    )
+    # A lost answer can be asked for again; a second refusal finds nothing to do.
+    assert refuse(admin, order_id, has_bike=has_bike) == (status, answer)
+    assert refuse(admin, order_id, "again", has_bike)[0] == 409
+    detail = buyer.get(f"/api/orders/{order_id}").json()
+    assert detail["cancelled"] and detail["appointment"]["state"] == "released"
+    assert [refund["amount_minor"] for refund in detail["refunds"]] == (
+        [] if cash else [paid]
+    )
+    assert detail["trade_in_refusal"] == {
+        "problem": "does_not_match",
+        "reason": "The frame is cracked",
+        "credit_kept": has_bike,
+    }
+    assert credit_order(credit) is None
+    with Session(database_engine()) as db:
+        assert db.get_one(TradeIn, credit).status == (
+            "quoted" if has_bike else "declined"
+        )
+        on_hand, held = db.execute(
+            select(Inventory.on_hand, Inventory.held)
+            .join(Variant)
+            .where(Variant.sku == sku, Inventory.store_id == stores[0])
+        ).one()
+        assert (on_hand, held) == (1, 0)
+    status, _ = quote(
+        buyer,
+        sku,
+        trade_in_id=str(credit),
+        pickup_store_id=stores[0],
+        pickup_slot_id=pickup_slot(stores[0]),
+    )
+    assert status == (201 if has_bike else 409)
+
+
+@pytest.mark.parametrize("other", ["cancel", "collect"])
+def test_a_refused_handover_races_a_cancel_and_a_handover(
+    shop: Shop, other: str
+) -> None:
+    buyer, admin, sku, stores = shop
+    credit = quoted_credit(sku, stores[0], 2_000_000)
+    order_id = credit_purchase(buyer, sku, stores[0], credit)
+    capture(order_id)
+    revision = buyer.get(f"/api/orders/{order_id}").json()["revision"]
+    both = Barrier(2)
+
+    def compete() -> int:
+        both.wait(timeout=10)
+        if other == "cancel":
+            return int(
+                buyer.post(
+                    f"/api/orders/{order_id}/cancel",
+                    headers=cash_headers("cancel"),
+                    json={"revision": revision},
+                ).status_code
+            )
+        return int(
+            admin.post(
+                f"/api/admin/orders/{order_id}/collect",
+                headers=headers,
+                json={"trade_in_confirmed": True},
+            ).status_code
+        )
+
+    def stop() -> int:
+        both.wait(timeout=10)
+        with TestClient(app, base_url=origin, client=(f"stop-{sku}", 5000)) as desk:
+            staff_login(desk, stores[0])
+            return refuse(desk, order_id)[0]
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = [pool.submit(compete), pool.submit(stop)]
+        codes = [result.result(timeout=30) for result in results]
+    assert sorted(codes) == [200, 409], codes
+    refunds = buyer.get(f"/api/orders/{order_id}").json()["refunds"]
+    collected = other == "collect" and codes[0] == 200
+    assert len(refunds) == (0 if collected else 1)
+    assert credit_order(credit) == (order_id if collected else None)
 
 
 def unit_amounts(order_id: UUID) -> list[tuple[int, int]]:
@@ -677,7 +822,7 @@ def test_trade_in_credit_pays_once_and_comes_back_only_unused(shop: Shop) -> Non
 
     order_id = credit_purchase(buyer, sku, stores[0], credit)
     capture(order_id)
-    collect(admin, order_id)
+    collect_checked(admin, order_id)
     assert credit_order(credit) == order_id
     # Staff cannot change a credit an order holds.
     with TestClient(app, base_url=origin, client=(f"desk-{sku}", 5000)) as desk:
@@ -742,7 +887,7 @@ def test_a_credit_that_covers_the_whole_bike_comes_back(shop: Shop) -> None:
     assert credit_order(credit) is None
 
     order_id = credit_purchase(buyer, sku, stores[0], credit)
-    collect(admin, order_id)
+    collect_checked(admin, order_id)
     assert credit_order(credit) == order_id
     assert return_unit(buyer, admin, order_id, 0) == 0
     assert credit_order(credit) is None
@@ -756,7 +901,7 @@ def test_the_credit_follows_a_size_exchange_until_the_bike_comes_back(
     credit = quoted_credit(sku, stores[0], 2_000_000)
     order_id = credit_purchase(buyer, sku, stores[0], credit)
     capture(order_id)
-    collect(admin, order_id)
+    collect_checked(admin, order_id)
     exchange(buyer, admin, order_id, large)
     # The customer has the other size at the lower price.
     assert credit_order(credit) == order_id
@@ -772,7 +917,7 @@ def test_the_credit_stays_while_a_bike_bought_with_it_is_kept(shop: Shop) -> Non
     credit = quoted_credit(sku, stores[0], 4_000_000)
     order_id = credit_purchase(buyer, sku, stores[0], credit, 2)
     capture(order_id)
-    collect(admin, order_id)
+    collect_checked(admin, order_id)
     # The shop refused this one after inspection: the buyer still paid for it.
     assert return_unit(buyer, admin, order_id, 0, "ineligible") == 0
     assert credit_order(credit) == order_id
@@ -782,7 +927,7 @@ def test_the_credit_stays_while_a_bike_bought_with_it_is_kept(shop: Shop) -> Non
     credit = quoted_credit(sku, stores[0], 4_000_000)
     order_id = credit_purchase(buyer, sku, stores[0], credit, 2)
     capture(order_id)
-    collect(admin, order_id)
+    collect_checked(admin, order_id)
     assert return_unit(buyer, admin, order_id, 0) == 4_500_125
     assert credit_order(credit) == order_id
     assert return_unit(buyer, admin, order_id, 1) == 4_500_125
@@ -801,7 +946,7 @@ def return_after_refusal(shop: Shop, size: str | None) -> None:
     credit = quoted_credit(sku, stores[0], 2_000_000)
     order_id = credit_purchase(buyer, sku, stores[0], credit)
     capture(order_id)
-    collect(admin, order_id)
+    collect_checked(admin, order_id)
     done(act(admin, order_id, asked(buyer, order_id, large), "reject"))
     if large:
         exchange(buyer, admin, order_id, large)

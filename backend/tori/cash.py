@@ -41,6 +41,7 @@ from tori.orders import (
     restore_stock,
 )
 from tori.rates import database_time
+from tori.trade_in_credit import require_old_bike
 
 router = APIRouter(prefix="/admin/orders")
 
@@ -72,7 +73,12 @@ class CashReturn(BaseModel):
     reason: str = Field(min_length=1, max_length=500)
 
 
-PickupAction = Annotated[CashCollection | CashRefusal, Field(discriminator="action")]
+class CashPickup(CashCollection):
+    # The old bike is here and matches its quote.
+    trade_in_confirmed: bool = False
+
+
+PickupAction = Annotated[CashPickup | CashRefusal, Field(discriminator="action")]
 DeliveryAction = Annotated[
     CashCollection | CashAbsence | CashRefusal | CashReturn,
     Field(discriminator="action"),
@@ -160,7 +166,8 @@ def cash_pickup(
         if now >= order.deadline:
             raise conflict("cash_deadline_passed")
         details: dict[str, str | int] = {"store_id": store}
-        if isinstance(data, CashCollection):
+        if isinstance(data, CashPickup):
+            require_old_bike(db, order, data.trade_in_confirmed)
             confirm_cash(db, order, payment, data.amount_minor)
             complete_pickup(db, order, appointment)
             operation = "collect"

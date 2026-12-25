@@ -251,6 +251,38 @@ for (const locale of ["vi", "en"] as const) test(`the customer reads until when 
   await expect(over.getByText(locale === "vi" ? "Có hiệu lực đến" : "Valid until")).toHaveCount(0);
 });
 
+for (const locale of ["vi", "en"] as const) test(`staff check the old bike before the handover or cancel with the refund named (${locale})`, async ({ page, baseURL }) => {
+  const vi = locale === "vi";
+  const sent: unknown[] = [];
+  const order = { id: "order", state: "kept", currency: "VND", payment_reviews: [], operator_store_id: 2, cash: null, shipments: [], transfers: [], returns: [], units: [], pickup: { store_id: 2, starts_at: slot, state: "booked", trade_in_refund_minor: 4_500_000 },
+    trade_in: { bike: "Old Trek", amount_minor: 2_000_000, currency: "VND", store_id: 1 } };
+  await mock(page, baseURL, (path, _method, body) => {
+    if (path === "/me") return { json: { role: "staff", email: "staff@example.test" } };
+    if (path === "/stores") return { json: stores };
+    if (path === "/admin/orders/order") return { json: order };
+    if (path === "/admin/orders/order/collect" || path === "/admin/orders/order/trade-in-refusal") { sent.push(body); return { json: {} }; }
+  });
+  await page.addInitScript((value) => { localStorage.setItem("tori-locale", value); }, locale);
+  await page.goto("/admin/orders/order");
+  const collected = page.getByRole("button", { name: vi ? "Xác nhận đã nhận hàng" : "Mark collected" });
+  await expect(collected).toBeDisabled();
+  const refuse = page.getByRole("button", { name: vi ? "Không giao xe và hủy đơn" : "Do not hand over, cancel the order" });
+  await expect(refuse).toBeDisabled();
+  await page.getByLabel(vi ? "Vấn đề" : "Problem").selectOption("does_not_match");
+  await page.getByLabel(vi ? "Khách còn giữ xe cũ không?" : "Does the customer still have the old bike?").selectOption("yes");
+  await page.getByLabel(vi ? "Lý do (khách đọc được)" : "Reason (the customer reads it)").fill("Cracked");
+  await refuse.click();
+  const question = page.getByRole("alertdialog");
+  await expect(question).toContainText(vi ? "4.500.000" : "4,500,000");
+  await expect(question).toContainText(vi ? "Không thể hoàn tác" : "cannot be undone");
+  expect(sent).toEqual([]);
+  await question.getByRole("button", { name: vi ? "Không giao xe và hủy đơn" : "Do not hand over, cancel the order" }).click();
+  await expect.poll(() => sent).toEqual([{ problem: "does_not_match", reason: "Cracked", customer_has_bike: true }]);
+  await page.getByRole("checkbox", { name: vi ? "Khách đã mang xe cũ đến và xe đúng như báo giá" : "The old bike is here and matches the quote" }).check();
+  await collected.click();
+  await expect.poll(() => sent.at(-1)).toEqual({ trade_in_confirmed: true });
+});
+
 const desk = {
   vi: { panel: "Thu cũ đổi mới", credit: /^Old Trek 2019 · 2\.000\.000\s₫$/, store: "Cửa hàng báo giá: Tori Hà Nội", used: "Đã dùng cho đơn hàng", quoted: "Đã báo giá", collected: "Xác nhận đã nhận hàng" },
   en: { panel: "Trade-in", credit: "Old Trek 2019 · ₫2,000,000", store: "Quoted by: Tori Hanoi", used: "Used on an order", quoted: "Quoted", collected: "Mark collected" },

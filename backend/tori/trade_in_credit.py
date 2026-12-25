@@ -53,6 +53,14 @@ def usable_trade_in(
     return row
 
 
+def require_old_bike(db: Session, order: Order, confirmed: bool) -> None:
+    """The new bike leaves only after staff checked the old one that pays for it."""
+    if confirmed:
+        return
+    if db.scalar(select(TradeIn.id).where(TradeIn.order_id == order.id)) is not None:
+        raise HTTPException(409, detail={"code": "trade_in_check_required"})
+
+
 def sync_trade_in(db: Session, order: Order) -> None:
     """Give the credit back once the buyer keeps no bike it paid for.
 
@@ -87,6 +95,8 @@ def sync_trade_in(db: Session, order: Order) -> None:
         if db.scalar(select(kept.exists())):
             return
     now = database_time(db)
+    # A quote without a date counts from updated_at: the change must not extend it.
+    row.expires_at = quote_ends(row)
     row.order_id = None
     row.updated_at = now
     row.revision += 1

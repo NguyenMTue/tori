@@ -29,6 +29,7 @@ interface Order {
   reward_points?: number;
   reward_minor?: number;
   trade_in_minor?: number;
+  trade_in_refusal?: { problem: string; reason: string; credit_kept: boolean } | null;
   cash?: { state: string; amount_minor: number } | null;
   appointment: { state: string; starts_at: string | null; ready?: boolean } | null;
   pickup_store_id: number | null;
@@ -62,6 +63,19 @@ const copy = {
 export function CustomerOrder({ locale, result = false }: { locale: Locale; result?: boolean }) {
   const { orderId } = useParams();
   return <OrderView key={`${orderId}:${result}`} locale={locale} orderId={orderId ?? ""} result={result} />;
+}
+
+function RefusedHandover({ refusal, locale }: { refusal: NonNullable<Order["trade_in_refusal"]>; locale: Locale }) {
+  const vi = locale === "vi";
+  const why = refusal.problem === "not_brought"
+    ? vi ? "Cửa hàng chưa giao xe mới vì bạn không mang xe cũ đến." : "The store did not hand over the new bike because you did not bring the old one."
+    : vi ? "Cửa hàng chưa giao xe mới vì xe cũ không đúng như báo giá." : "The store did not hand over the new bike because the old one did not match its quote.";
+  return <div className="notice" data-tone="info">
+    <p>{why} {vi ? "Lý do" : "Reason"}: {refusal.reason}</p>
+    <p>{vi ? "Đơn hàng đã hủy. Số tiền bạn đã trả, nếu có, được hoàn lại và ghi ở mục Hoàn tiền." : "The order is cancelled. Anything you paid is refunded and listed under Refunds."} {refusal.credit_kept
+      ? vi ? "Bạn dùng lại được khoản thu cũ cho đơn khác khi báo giá còn hiệu lực." : "You can use the credit on another order while its quote is valid."
+      : vi ? "Khoản thu cũ đã kết thúc." : "The trade-in credit has ended."}</p>
+  </div>;
 }
 
 function OrderView({ locale, orderId, result }: { locale: Locale; orderId: string; result: boolean }) {
@@ -148,6 +162,7 @@ function OrderView({ locale, orderId, result }: { locale: Locale; orderId: strin
     {order && <>
       {!result && <p role="status">{headline}</p>}
       <p>{text.reference}: <strong>{order.id}</strong></p>
+      {order.trade_in_refusal && <RefusedHandover refusal={order.trade_in_refusal} locale={locale} />}
       {pickupStore && <p>{text.pickup}: <strong>{storeName(pickupStore, locale)}</strong></p>}
       {order.state === "pending" && <p>{text.pendingPayment}</p>}
       {order.state === "checking" && <p>{text.payment}</p>}

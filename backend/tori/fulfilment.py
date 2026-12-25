@@ -48,7 +48,7 @@ from tori.orders import (
 )
 from tori.rates import calendar_date, database_time
 from tori.rewards import sync_rewards
-from tori.trade_in_credit import sync_trade_in
+from tori.trade_in_credit import require_old_bike, sync_trade_in
 from tori.workshop import earliest_pickup, has_dependent_work, occupied, slot_available
 
 router = APIRouter()
@@ -173,6 +173,14 @@ class AftercareView(BaseModel):
     return_claims: list[ReturnClaimView] = Field(default_factory=list)
 
 
+class TradeInRefusal(BaseModel):
+    """Why the store did not hand over the new bike, in staff's words."""
+
+    problem: str
+    reason: str
+    credit_kept: bool
+
+
 class OrderDetail(BaseModel):
     id: UUID
     state: str
@@ -188,6 +196,7 @@ class OrderDetail(BaseModel):
     reward_points: int
     reward_minor: int
     trade_in_minor: int
+    trade_in_refusal: TradeInRefusal | None
     refunds: list["RefundView"]
     shipments: list[ShipmentView]
     transfers: list[TransferView]
@@ -577,6 +586,20 @@ def cancelled_orders(db: Session, order_ids: list[UUID]) -> set[UUID]:
     )
 
 
+def trade_in_refusal(db: Session, order: Order) -> TradeInRefusal | None:
+    found = db.scalar(
+        select(OrderHistory.details).where(
+            OrderHistory.order_id == order.id,
+            OrderHistory.details.has_key("trade_in_problem"),
+        )
+    )
+    return found and TradeInRefusal(
+        problem=found["trade_in_problem"],
+        reason=found["reason"],
+        credit_kept=bool(found["credit_kept"]),
+    )
+
+
 @router.get("/orders/{order_id}")
 def get_order(
     order_id: UUID, request: Request, response: Response, db: Database
@@ -635,6 +658,9 @@ def get_order(
             reward_points=quote.reward_points,
             reward_minor=quote.reward_minor,
             trade_in_minor=quote.trade_in_minor,
+            trade_in_refusal=trade_in_refusal(db, order)
+            if quote.trade_in_minor
+            else None,
             refunds=[
                 RefundView.model_validate(refund)
                 for refund in db.scalars(
@@ -1225,9 +1251,18 @@ def transfer_action(
         return TransferView.model_validate(transfer)
 
 
+class CollectRequest(BaseModel):
+    # The old bike is here and matches its quote.
+    trade_in_confirmed: bool = False
+
+
 @router.post("/admin/orders/{order_id}/collect", dependencies=mutation)
 def collect(
-    order_id: UUID, request: Request, response: Response, db: Database
+    order_id: UUID,
+    request: Request,
+    response: Response,
+    db: Database,
+    data: CollectRequest | None = None,
 ) -> BookingView:
     response.headers["Cache-Control"] = "no-store"
     with db.begin():
@@ -1244,6 +1279,7 @@ def collect(
         if appointment is None or appointment.state not in ("booked", "collected"):
             raise conflict("pickup_not_ready")
         if appointment.state == "booked":
+            require_old_bike(db, order, data is not None and data.trade_in_confirmed)
             complete_pickup(db, order, appointment)
             audit_change(db, actor.id, "order.collect", subject_id=order.id)
             record(db, order, "collect", actor.id, database_time(db))

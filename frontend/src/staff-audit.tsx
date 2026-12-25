@@ -66,14 +66,15 @@ const actions: Record<string, [string, string]> = {
   "trade_in.decline": ["Từ chối thu cũ", "Decline trade-in"],
 };
 
-const steps: ["submitted" | "approved" | "rejected", [string, string]][] = [
+const steps: ["submitted" | "approved" | "rejected" | "handover", [string, string]][] = [
   ["submitted", ["chờ quản trị viên duyệt", "waits for an administrator"]],
   ["approved", ["quản trị viên đã duyệt", "approved by an administrator"]],
   ["rejected", ["quản trị viên không duyệt", "refused by an administrator"]],
+  ["handover", ["không giao xe mới vì xe cũ không đúng báo giá", "new bike not handed over: the old one was not as quoted"]],
 ];
 
 type Entry = { id: number; occurred_at: string; actor_id: string; actor_email: string | null; action: string; subject_id: string | null; store_id: number | null; order_id?: string | null;
-  details?: { old_vnd?: number | null; new_vnd?: number | null; submitted?: 1; approved?: 1; rejected?: 1 } | null };
+  details?: { old_vnd?: number | null; new_vnd?: number | null; submitted?: 1; approved?: 1; rejected?: 1; handover?: 1 } | null };
 type AuditPage = { entries: Entry[]; next_before: number | null };
 
 export function StaffAudit({ locale }: { locale: Locale }) {
