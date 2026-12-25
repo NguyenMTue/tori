@@ -111,6 +111,25 @@ test("a fourth unpaid cash order is refused in the choice", async ({ page, isMob
   await expect(page.getByRole("button", { name: "Đặt hàng, trả tiền khi nhận" })).toHaveCount(0);
 });
 
+for (const locale of ["vi", "en"] as const) test(`a third unit of one item is refused in the choice in ${locale}`, async ({ page, isMobile }) => {
+  const vi = locale === "vi";
+  await signIn(page, `cash-${isMobile ? "phone" : "desktop"}@example.test`);
+  let refused = false;
+  const limit = { status: 409, json: { detail: { code: "cash_item_limit" } } };
+  await page.route("**/api/quotes/preview", (route) => refused && route.request().postDataJSON().payment_method ? route.fulfill(limit) : route.continue());
+  await page.route("**/api/orders", (route) => route.fulfill(limit));
+  await review(page);
+  await page.getByRole("radio", { name: /Trả tiền mặt tại quầy/ }).click();
+  await expect(page.getByRole("radio", { name: /Trả tiền mặt tại quầy/ })).toBeChecked();
+  if (!vi) await page.getByRole("combobox", { name: "Ngôn ngữ" }).selectOption({ label: "English · USD" });
+  refused = true;
+  await page.getByRole("button", { name: vi ? "Đặt hàng, trả tiền khi nhận" : "Place order, pay on receipt" }).click();
+  const sentence = vi ? "Khi trả tiền mặt, bạn được mua tối đa 2 cái cho mỗi sản phẩm, tính cả các đơn chưa trả tiền. Muốn mua nhiều hơn, hãy trả bằng thẻ." : "With cash you can buy at most 2 of each item, counting your unpaid orders. To buy more, pay online by card.";
+  await expect(page.getByRole("alert").filter({ hasText: sentence })).toBeVisible();
+  await expect(page.getByRole("paragraph").filter({ hasText: sentence })).toHaveCount(2);
+  await accessible(page, `checkout-item-limit-${locale}`);
+});
+
 for (const locale of ["vi", "en"] as const) test(`a cash order asks for one phone number at the field in ${locale}`, async ({ page, isMobile }) => {
   const vi = locale === "vi";
   await signIn(page, `cash-${isMobile ? "phone" : "desktop"}@example.test`);

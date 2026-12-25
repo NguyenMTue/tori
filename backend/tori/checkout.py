@@ -44,6 +44,8 @@ from tori.models import (
     GuestSession,
     Inventory,
     Order,
+    OrderLine,
+    OrderUnit,
     Payment,
     PickupSlot,
     Product,
@@ -81,6 +83,7 @@ guest_cookie = "__Host-tori-guest"
 max_line_quantity = 10
 max_cart_lines = 10
 max_cash_orders = 3
+max_cash_units = 2
 unwritten_cart = UUID(int=0)
 CashMethod = Literal["cash_pickup", "cash_delivery"]
 PaymentMethod = Literal["card", "no_charge", "cash_pickup", "cash_delivery"]
@@ -335,12 +338,38 @@ def cash_phone(value: str) -> str | None:
     return found and found[1]
 
 
-def limit_cash_orders(db: Database, account: UUID, phone: str | None = None) -> None:
-    """Refuse a fourth open unpaid cash order; the caller holds the account's lock."""
+def limit_cash_orders(
+    db: Database, account: UUID, cart: Cart, phone: str | None = None
+) -> None:
+    """Refuse a fourth open unpaid cash order, or a third unit of one item in them.
+
+    The caller holds the account's lock.
+    """
     open_orders = select(Order).join(Payment).where(Payment.state == "cash_due")
     mine = open_orders.where(Order.principal == account).with_only_columns(func.count())
     if db.scalars(mine).one() >= max_cash_orders:
         raise conflict("cash_order_limit")
+    held = (
+        select(func.count(OrderUnit.id))
+        .join(OrderLine)
+        .join(Order)
+        .join(Payment, Payment.order_id == Order.id)
+        .where(
+            Payment.state == "cash_due",
+            Order.principal == account,
+            OrderLine.variant_id == CartLine.variant_id,
+        )
+        .scalar_subquery()
+    )
+    if db.scalars(
+        select(CartLine.variant_id)
+        .where(
+            CartLine.checkout_id == cart.checkout_id,
+            CartLine.quantity + held > max_cash_units,
+        )
+        .limit(1)
+    ).first():
+        raise conflict("cash_item_limit")
     if phone is None:
         return
     phone = cash_phone(phone)
@@ -847,7 +876,7 @@ def project_checkout(
     now = snapshot.server_time
     rate = checkout_rate(db, data, now)
     if payer is not None:
-        limit_cash_orders(db, payer)
+        limit_cash_orders(db, payer, cart)
     services = service_offers(db, snapshot, data, rate)
     keys = {day_key(service.store_id, service.starts_at) for service in services}
     bind_fit(

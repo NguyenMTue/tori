@@ -529,7 +529,7 @@ def start_order(
     if terms.payment_method != data.payment_method:
         raise conflict("payment_method_changed", revision=cart.revision)
     if data.payment_method is not None:
-        limit_cash_orders(db, principal, data.phone)
+        limit_cash_orders(db, principal, cart, data.phone)
     offered = QuoteView.model_validate(quote.snapshot["quote"])
     if any(item.variant_id is None for item in offered.allocations):
         raise conflict("quote_changed", revision=cart.revision)

@@ -11,6 +11,7 @@ const reasons = {
   cash_email_unverified: { vi: "Muốn trả tiền khi nhận hàng, bạn cần xác nhận email của tài khoản trước.", en: "To pay when you receive the order, first confirm the email address of your account." },
   cash_order_limit: { vi: "Bạn đang có 3 đơn chưa trả tiền. Hãy nhận và trả tiền một đơn trước khi đặt thêm đơn trả khi nhận.", en: "You already have 3 unpaid orders. Receive and pay for one before you place another order to pay on receipt." },
   cash_phone_limit: { vi: "Số điện thoại này đang có 3 đơn chưa trả tiền. Hãy chọn trả bằng thẻ, hoặc nhận và trả tiền một đơn trước.", en: "This phone number already has 3 unpaid orders. Choose to pay by card, or receive and pay for one of them first." },
+  cash_item_limit: { vi: "Khi trả tiền mặt, bạn được mua tối đa 2 cái cho mỗi sản phẩm, tính cả các đơn chưa trả tiền. Muốn mua nhiều hơn, hãy trả bằng thẻ.", en: "With cash you can buy at most 2 of each item, counting your unpaid orders. To buy more, pay online by card." },
   nothing_to_collect: { vi: "Đơn này không có khoản nào phải trả khi nhận hàng.", en: "This order has nothing to pay on receipt." },
   services: { vi: "Đơn có dịch vụ xưởng phải trả bằng thẻ.", en: "An order with a workshop service must be paid by card." },
   transfer: { vi: "Hàng phải chuyển từ cửa hàng khác tới nên đơn này phải trả bằng thẻ.", en: "The items come from another store, so this order must be paid by card." },
