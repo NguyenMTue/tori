@@ -10,7 +10,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
 from tori.assistant_rules import Rules
-from tori.checkout import max_cash_orders, max_cash_units
+from tori.checkout import max_open_orders, max_open_units
 from tori.db import database_engine
 from tori.demo import seed_journal
 from tori.knowledge import (
@@ -118,7 +118,7 @@ def test_the_answers_say_what_the_shop_really_offers(
 def test_the_answers_name_the_limits_of_the_code() -> None:
     told = {one.key: (one.body_vi, one.body_en) for one in answers()}
     for words in told["payment"]:
-        assert f" {max_cash_units} " in words and f" {max_cash_orders} " in words
+        assert f" {max_open_units} " in words and f" {max_open_orders} " in words
     for words in told["trade_in"]:
         assert f" {quote_validity.days} " in words
     held = f" {hold_duration // timedelta(minutes=1)} "

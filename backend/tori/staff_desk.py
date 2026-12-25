@@ -401,7 +401,7 @@ def order_detail(
             trade_in = trade_in.where(trade_in_scope(store_id))
         appointment = db.execute(pickup).one_or_none()
         credit = db.scalar(trade_in)
-        cash = cash_view(db.get(Payment, order.id))
+        cash = cash_view(order, db.get(Payment, order.id))
         now = database_time(db)
         visits = (
             db.scalars(
@@ -475,7 +475,7 @@ def order_detail(
                     ready=pickup_announced(db, order, appointment[0], now),
                     can_mark_ready=can_mark_ready(db, order, appointment[0]),
                     trade_in_refund_minor=(
-                        0
+                        cash.deposit_minor
                         if cash is not None and cash.state == "cash_due"
                         else (
                             db.scalar(

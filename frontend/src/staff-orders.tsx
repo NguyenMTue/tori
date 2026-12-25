@@ -31,7 +31,7 @@ type Order = Summary & {
   transfers: { id: string; source_store_id: number; destination_store_id: number; status: string }[];
   units: { last_event_id: number; owned_bike: OwnedBike | null; can_hand_over?: boolean; id: string; name: string; sku: string; size: string | null; finish: string | null; disposition: string; shipment_id: string | null; pickup_store_id?: number | null }[];
   pickup: { store_id: number; starts_at: string; state: string; ready?: boolean; can_mark_ready?: boolean; trade_in_refund_minor?: number | null; trade_in_visits?: HandoverVisit[] } | null;
-  cash?: { state: string; amount_minor: number } | null;
+  cash?: { state: string; amount_minor: number; deposit_minor?: number } | null;
   cash_deadline?: string | null;
   cash_refunds?: { id: string; amount_minor: number; status: string }[];
   trade_in?: TradeInCredit | null;

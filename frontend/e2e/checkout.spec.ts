@@ -927,7 +927,7 @@ for (const locale of ["vi", "en"] as const) {
     let detail: object = {};
     await page.route("**/api/quotes/preview", (route) => route.fulfill({ status: 409, json: { detail } }));
     for (const [answer, message] of [
-      [{ code: "charge_above_maximum", limit: 99_999_999, currency: vi ? "VND" : "USD" }, vi ? /^Tổng thanh toán vượt quá mức tối đa của một lần thanh toán bằng thẻ: 99\.999\.999\s₫\.$/ : /^The total is above the most that one card payment allows: \$999,999\.99\.$/],
+      [{ code: "charge_above_maximum", limit: 99_999_999, currency: vi ? "VND" : "USD" }, vi ? /^Tổng thanh toán vượt quá mức tối đa của một lần thanh toán bằng thẻ: 99\.999\.999\s₫\. Để đặt cọc 10% và trả phần còn lại tại cửa hàng, hãy chọn nhận tại cửa hàng đang có đủ hàng và bỏ dịch vụ sửa xe khỏi giỏ\.$/ : /^The total is above the most that one card payment allows: \$999,999\.99\.$/],
       [{ code: "charge_below_minimum", limit: vi ? 10_000 : 50, currency: vi ? "VND" : "USD" }, vi ? /^Tổng thanh toán thấp hơn mức tối thiểu của một lần thanh toán bằng thẻ: 10\.000\s₫\.$/ : /^The total is below the least that one card payment allows: \$0\.50\.$/],
       [{ code: "charge_too_many_lines", limit: 100 }, vi ? /vượt quá mức tối đa của một lần thanh toán bằng thẻ: 100\.$/ : /than one card payment allows: 100\.$/],
       [{ code: "workshop_goods_unavailable" }, vi ? /và được nhận tại đó hoặc giao từ đó\./ : /and collected there or delivered from it\./],
@@ -964,10 +964,14 @@ test("the server names the card limit for a bike above it", async ({ page }, tes
   await page.goto("/bikes/brompton-t-line-explore-12-speed");
   await page.getByRole("button", { name: "Thêm vào giỏ", exact: true }).click();
   await expect(page.getByText("Đã thêm vào giỏ hàng.")).toBeVisible();
+  // A store takes a deposit for what it has. Each one has two of this bike, so the third has to come from the other.
+  const cart = await (await page.request.get("/api/cart")).json();
+  const more = await page.request.put(`/api/cart/lines/${cart.lines[0].sku}`, { headers: { Origin: new URL(page.url()).origin }, data: { checkout_id: cart.checkout_id, revision: cart.revision, quantity: 3 } });
+  expect(more.ok(), await more.text()).toBe(true);
   await enterContact(page);
   await page.getByRole("combobox", { name: "Cửa hàng", exact: true }).selectOption({ label: "Thành phố Hồ Chí Minh" });
   await page.getByRole("button", { name: "Kiểm tra đơn", exact: true }).click();
-  await expect(page.getByRole("alert")).toHaveText(/một lần thanh toán bằng thẻ: 99\.999\.999\s₫\.$/);
+  await expect(page.getByRole("alert")).toHaveText(/một lần thanh toán bằng thẻ: 99\.999\.999\s₫\. Để đặt cọc 10% và trả phần còn lại tại cửa hàng, hãy chọn nhận tại cửa hàng đang có đủ hàng và bỏ dịch vụ sửa xe khỏi giỏ\.$/);
   await page.screenshot({ path: testInfo.outputPath("above-card-limit-real.png"), fullPage: true, animations: "disabled" });
 });
 

@@ -93,8 +93,14 @@ def pickup_queue(
             else_=OrderUnit.disposition,
         )
         due = case((handover, PickupSlot.starts_at))
-        unpaid = Payment.state == "cash_due"
-        unpaid_vnd = case((unpaid, Payment.expected_minor))
+        unpaid = Payment.state.in_(("cash_due", "deposit_paid"))
+        unpaid_vnd = case(
+            (
+                Payment.state == "deposit_paid",
+                Order.total_minor - Payment.expected_minor,
+            ),
+            (unpaid, Payment.expected_minor),
+        )
         pay_by = case((unpaid, Order.deadline))
         rows = db.execute(
             select(

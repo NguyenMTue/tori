@@ -204,6 +204,7 @@ def test_cash_pickup_exact_amount_store_and_replay(
         "state": "cash_due",
         "amount_minor": amount,
         "currency": "VND",
+        "deposit_minor": 0,
     }
     assert (
         guest.post(
