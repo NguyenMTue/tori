@@ -1741,10 +1741,17 @@ def test_deleting_the_account_declines_an_open_trade_in(shop: Shop) -> None:
 
 
 def test_no_new_words_on_the_trade_in_of_a_deleted_account(shop: Shop) -> None:
-    _, admin, sku, stores = shop
+    buyer, admin, sku, stores = shop
     credit = quoted_credit(sku, stores[0], 2_000_000)
-    with Session(database_engine()) as db, db.begin():
-        erase(db, db.get_one(User, buyer_id(sku)), [], [])
+    assert buyer.post("/api/me/deletion", headers=headers).status_code == 200
+    with Session(database_engine()) as db:
+        request = db.scalars(
+            select(AccountDeletion.id).where(AccountDeletion.user_id == buyer_id(sku))
+        ).one()
+    confirmed = admin.post(
+        f"/api/admin/account-deletions/{request}/confirm", headers=headers
+    )
+    assert confirmed.status_code == 204, confirmed.text
     for action in ("quote", "decline"):
         late = admin.post(
             f"/api/admin/trade-ins/{credit}/{action}",

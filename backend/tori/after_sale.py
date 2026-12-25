@@ -44,8 +44,8 @@ from tori.models import (
     TradeIn,
     User,
     Variant,
-    removed,
 )
+from tori.order_access import account_deleted
 from tori.orders import IdempotencyKey
 from tori.product_photos import read_body
 from tori.rates import database_time
@@ -626,7 +626,11 @@ def decide_trade_in(
             raise conflict("trade_in_changed", revision=row.revision)
         # A credit an order holds is spent: it can no longer change.
         # Nobody is left to use the credit of a deleted account.
-        if row.status == "declined" or row.order_id is not None or row.bike == removed:
+        if (
+            row.status == "declined"
+            or row.order_id is not None
+            or account_deleted(db, row.user_id)
+        ):
             raise conflict("trade_in_closed", revision=row.revision)
         # Read first: a query between the changes would split them into two updates,
         # and the second one locks the customer, who may wait for this row.
