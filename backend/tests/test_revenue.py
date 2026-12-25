@@ -312,6 +312,20 @@ def test_a_refund_counts_on_the_day_it_was_paid_back(till: Till) -> None:
     assert report.previous.net_minor == 160
 
 
+def test_a_refund_paid_by_hand_counts_on_the_day_staff_closed_it(till: Till) -> None:
+    order, units = till.sell(at(20), [(till.stores[0], 100)])
+    # Stripe said yes on this day and took it back later.
+    refund = till.pay_back(order, units, at(15))
+    till.note(order, f"cash:by_hand:{refund.id}", at(2))
+    till.db.flush()
+    paid_back = {
+        (today - point.first_day).days: point.settled_sale_refunds_minor
+        for point in till.report().points
+        if point.settled_sale_refunds_minor
+    }
+    assert paid_back == {2: 100}
+
+
 @pytest.mark.parametrize(("period", "days"), [("30d", 30), ("12w", 84), ("6m", 182)])
 def test_the_period_before_has_the_same_length_and_no_day_is_lost(
     till: Till, period: Period, days: int

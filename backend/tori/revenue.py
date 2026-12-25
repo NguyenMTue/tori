@@ -166,7 +166,13 @@ def money(demo: bool, start: datetime, end: datetime) -> CTE:
         select(OrderHistory.recorded_at)
         .where(
             OrderHistory.order_id == Refund.order_id,
-            OrderHistory.operation == "cash:refund:" + cast(Refund.id, Text),
+            OrderHistory.operation.in_(
+                # Paid at the desk, or by hand after Stripe refused.
+                (
+                    "cash:refund:" + cast(Refund.id, Text),
+                    "cash:by_hand:" + cast(Refund.id, Text),
+                )
+            ),
         )
         .scalar_subquery()
     )
