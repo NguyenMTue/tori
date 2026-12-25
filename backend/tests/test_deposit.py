@@ -233,18 +233,29 @@ def test_quote_splits_only_above_the_limit_and_only_for_pickup(
     assert refused["detail"]["code"] == "deposit_slot_too_late"  # type: ignore[index]
 
 
+@pytest.fixture
+def dollar_rate(shop: tuple[TestClient, str, int]) -> Iterator[None]:
+    source = f"fake-{shop[1]}"
+    with Session(database_engine()) as db, db.begin():
+        today = database_time(db).astimezone(local_time).date()
+        db.add(
+            ExchangeRate(source=source, effective_on=today, vnd_per_usd=Decimal(25000))
+        )
+    yield
+    # The kept order names this rate, so it only gets too old for the next tests.
+    with Session(database_engine()) as db, db.begin():
+        db.execute(
+            update(ExchangeRate)
+            .where(ExchangeRate.source == source)
+            .values(effective_on=today - timedelta(days=30))
+        )
+
+
+@pytest.mark.usefixtures("dollar_rate")
 def test_an_english_order_above_the_limit_is_charged_in_full_in_dollars(
     shop: tuple[TestClient, str, int],
 ) -> None:
     client, sku, store = shop
-    with Session(database_engine()) as db, db.begin():
-        db.add(
-            ExchangeRate(
-                source=f"fake-{sku}",
-                effective_on=database_time(db).astimezone(local_time).date(),
-                vnd_per_usd=Decimal(25000),
-            )
-        )
     body = pay_request(
         client,
         sku,

@@ -137,10 +137,10 @@ for (const locale of ["vi", "en"] as const) test(`the checkout says why a deposi
   const review = page.getByRole("button", { name: vi ? "Kiểm tra đơn" : "Review order", exact: true });
   // The first answer is the server's own, for three of one bike.
   for (const [answer, sentence] of [
-    [undefined, vi ? "Khi đặt cọc, bạn được mua tối đa 2 cái cho mỗi cỡ hoặc màu của một sản phẩm, tính cả các đơn chưa trả đủ tiền. Muốn mua nhiều hơn, hãy liên hệ cửa hàng." : "With a deposit you can buy at most 2 of one size or colour of a product, counting your orders that are not fully paid. To buy more, contact the store."],
+    [undefined, vi ? "Khi đặt cọc, bạn được mua tối đa 2 cái cho mỗi cỡ hoặc màu của một sản phẩm, tính cả các đơn chưa trả đủ tiền. Muốn mua nhiều hơn, hãy nhắn nhân viên ở trang Hỗ trợ." : "With a deposit you can buy at most 2 of one size or colour of a product, counting your orders that are not fully paid. To buy more, message staff on the Support page."],
     ["deposit_order_limit", vi ? "Bạn đang có 3 đơn chưa trả đủ tiền. Hãy nhận và trả đủ tiền một đơn, hoặc hủy một đơn, trước khi đặt cọc đơn mới." : "You already have 3 orders that are not fully paid. Receive and pay for one, or cancel one, before you pay a deposit on a new order."],
     ["deposit_phone_limit", vi ? "Số điện thoại này đang có 3 đơn chưa trả đủ tiền. Hãy nhận và trả đủ tiền một đơn, hoặc hủy một đơn, trước khi đặt cọc đơn mới." : "This phone number already has 3 orders that are not fully paid. Receive and pay for one, or cancel one, before you pay a deposit on a new order."],
-    ["deposit_above_maximum", vi ? "Tổng thanh toán quá lớn, kể cả khi đặt cọc 10%. Hãy tách thành nhiều đơn nhỏ hơn hoặc liên hệ cửa hàng." : "The total is too high, even with a 10% deposit. Split it into smaller orders or contact the store."],
+    ["deposit_above_maximum", vi ? "Tổng thanh toán quá lớn, kể cả khi đặt cọc 10%. Hãy tách thành nhiều đơn nhỏ hơn hoặc nhắn nhân viên ở trang Hỗ trợ." : "The total is too high, even with a 10% deposit. Split it into smaller orders or message staff on the Support page."],
   ] as const) {
     code = answer;
     await review.click();
