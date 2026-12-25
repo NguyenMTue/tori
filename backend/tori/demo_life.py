@@ -249,7 +249,6 @@ class Life:
         work_at = moment(day + timedelta(days=1), 9 + number % 5)
         key = f"demo-activity-repair-{number:02}"
         email = customer_email(plan.customer)
-        buyer, staff = self.buyer(email), self.shop.staff(plan.store)
         store_id = self.shop.stores[plan.store]
         opens, hours = self.free_day(store_id)
         with Session(self.engine) as db:
@@ -263,6 +262,7 @@ class Life:
             if booking_id and moved(db.get_one(Booking, booking_id).completed_at):
                 return False
             revision = db.get_one(Service, "repair-assessment").revision
+        buyer, staff = self.buyer(email), self.shop.staff(plan.store)
         if booking_id is None:
             booking_id = UUID(
                 self.shop.post(
