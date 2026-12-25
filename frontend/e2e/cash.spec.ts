@@ -72,6 +72,41 @@ test("a customer chooses to pay on receipt and the order says what is due", asyn
   await accessible(page, "order-cash");
 });
 
+for (const locale of ["vi", "en"] as const) test(`with cards off a guest is asked to sign in first and comes back to the checkout in ${locale}`, async ({ page, isMobile }) => {
+  const vi = locale === "vi";
+  await page.emulateMedia({ reducedMotion: "reduce", colorScheme: isMobile ? "dark" : "light" });
+  await page.goto("/");
+  if (!vi) await page.getByRole("combobox", { name: "Ngôn ngữ" }).selectOption({ label: "English · USD" });
+  await page.route("**/api/checkout/payment-methods", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...await response.json(), card: false } });
+  });
+  const cart = await (await page.request.get("/api/cart")).json();
+  await page.request.put("/api/cart/lines/TORI-WAHOO-RPM-CADENCE-SENSOR-1", { headers: origin(page), data: { checkout_id: cart.checkout_id, revision: cart.revision, quantity: 1 } });
+  const said = page.getByText(vi ? "Để mua hàng, hãy đăng nhập rồi trả tiền mặt khi nhận." : "To buy, sign in and pay cash when you receive the order.");
+  await page.goto("/cart");
+  await expect(said).toBeVisible();
+  await accessible(page, "cart-card-off");
+  await page.goto("/checkout");
+  await expect(said).toBeVisible();
+  await accessible(page, "checkout-card-off");
+  if (vi) {
+    await review(page);
+    await expect(page.getByRole("button", { name: "Quay lại", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Tiếp tục thanh toán bằng thẻ" })).toHaveCount(0);
+  }
+  await page.locator(".checkout-page").getByRole("link", { name: vi ? "Đăng nhập" : "Sign in" }).click();
+  // The checkout has an email field too and stays until the sign-in page has loaded.
+  const login = page.locator(".account-panel");
+  await login.getByLabel("Email").fill(`cash-${isMobile ? "phone" : "desktop"}@example.test`);
+  await login.getByLabel(vi ? "Mật khẩu" : "Password").fill(password);
+  await login.locator("form").getByRole("button", { name: vi ? "Đăng nhập" : "Sign in" }).click();
+  await expect(page).toHaveURL(/\/checkout$/);
+  await expect(page.getByRole("textbox", { name: vi ? "Họ và tên" : "Full name" })).toBeVisible();
+  await expect(said).toHaveCount(0);
+  expect((await (await page.request.get("/api/cart")).json()).lines).toHaveLength(1);
+});
+
 test("a guest reads why cash is not offered", async ({ page }) => {
   await page.goto("/");
   await review(page);

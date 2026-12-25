@@ -494,6 +494,7 @@ def oauth_start(
     provider: ProviderName,
     request: Request,
     adapter: Annotated[LoginProvider | None, Depends(login_provider)],
+    next: Literal["checkout"] | None = None,
 ) -> RedirectResponse:
     if adapter is None:
         return oauth_error("provider_unavailable")
@@ -505,7 +506,7 @@ def oauth_start(
     )
     response.set_cookie(
         f"__Host-tori-{provider}",
-        f"{state}.{verifier}",
+        f"{state}.{verifier}.{next or ''}",
         max_age=600,
         secure=True,
         httponly=True,
@@ -530,7 +531,8 @@ def oauth_callback(
     from tori.account_mail import queue_proof, recipient_allowed
 
     cookie_name = f"__Host-tori-{provider}"
-    expected, _, verifier = request.cookies.get(cookie_name, "").partition(".")
+    expected, _, kept = request.cookies.get(cookie_name, "").partition(".")
+    verifier, _, next = kept.partition(".")
     if (
         not verifier
         or not state
@@ -605,7 +607,11 @@ def oauth_callback(
             return response
     if not user.active:
         return oauth_error("account_unavailable", cookie_name)
-    response = RedirectResponse("/", status_code=303, headers=oauth_headers)
+    response = RedirectResponse(
+        "/checkout" if next == "checkout" else "/",
+        status_code=303,
+        headers=oauth_headers,
+    )
     response.delete_cookie(cookie_name, secure=True, httponly=True, samesite="lax")
     issue_session(db, request, response, user)
     return response

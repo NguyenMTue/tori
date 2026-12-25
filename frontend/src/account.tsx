@@ -163,7 +163,7 @@ function AccountForm({ locale, mode }: { locale: Locale; mode: AccountMode }) {
         const { next, ...rest } = location.state ?? {};
         // The way back to the staff chat keeps what the visitor wanted to send.
         if (next === "/support") navigate(next, { replace: true, state: rest });
-        else navigate(next === "/account/security" ? next : "/account", { replace: true });
+        else navigate(next === "/account/security" || next === "/checkout" ? next : "/account", { replace: true });
       } else if (mode === "reset") {
         await api("/auth/email/reset", body);
         forget(false);
@@ -214,11 +214,11 @@ function AccountForm({ locale, mode }: { locale: Locale; mode: AccountMode }) {
     </form>}
     {mode === "login" && providers.length > 0 && <div className="social-login">
       <p className="social-login-heading">{copy.socialHeading}</p>
-      {providers.includes("google") && <a className="button social-button" href="/api/auth/google/start">
+      {providers.includes("google") && <a className="button social-button" href={`/api/auth/google/start${location.state?.next === "/checkout" ? "?next=checkout" : ""}`}>
         <img className="social-logo social-logo-google" src="/google-g.svg" alt="" width={20} height={20} />
         <span>{copy.continueGoogle}</span>
       </a>}
-      {providers.includes("facebook") && <a className="button social-button" href="/api/auth/facebook/start">
+      {providers.includes("facebook") && <a className="button social-button" href={`/api/auth/facebook/start${location.state?.next === "/checkout" ? "?next=checkout" : ""}`}>
         <img className="social-logo" src="/facebook-f.svg" alt="" width={20} height={20} />
         <span>{copy.continueFacebook}</span>
       </a>}
