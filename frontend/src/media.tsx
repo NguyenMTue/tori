@@ -4,7 +4,6 @@ import { ZoomIn } from "lucide-react";
 import { cutoutFile, cutouts, finishCutout, sameFinish, type Cutout } from "./cutouts";
 import { bikeFieldOfView, claimStage, loadModelScene, modelPath, models, savesData, sideInView, useNear } from "./live-model";
 import { Button } from "./components/ui/button";
-import { Dialog, DialogClose, DialogContent, DialogTitle, DialogTrigger } from "./components/ui/photo-dialog";
 import { ToggleGroup, ToggleGroupItem } from "./components/ui/toggle-group";
 
 /** The smaller copies of a photo. The names come from product_photos.py and fetch_catalogue_photos.py. */
@@ -67,32 +66,25 @@ export function thumbnail(path: string) {
 
 const viewLimit = 6;
 
-/** The photo on show over the whole window. The page opens it from this button or from the photo itself. */
-function LargePhoto({ src, alt, locale, open, onOpenChange }: {
-  src: string; alt: string; locale: Locale; open: boolean; onOpenChange: (open: boolean) => void;
+const loadLargePhoto = () => import("./large-photo");
+
+/** Opens the photo on show over the whole window, as a press on the photo itself does. The dialog is a library of its own, so it loads after the photo. */
+function EnlargePhoto({ src, alt, locale, open, onOpenChange, ready }: {
+  src: string; alt: string; locale: Locale; open: boolean; onOpenChange: (open: boolean) => void; ready: boolean;
 }) {
-  const [closer, setCloser] = useState(false);
-  const area = useRef<HTMLDivElement>(null);
+  const [dialog, setDialog] = useState<Awaited<ReturnType<typeof loadLargePhoto>>>();
   const button = useRef<HTMLButtonElement>(null);
-  const vi = locale === "vi";
-  // Looking closer starts in the middle, where the product is.
+  const wanted = open || ready;
   useEffect(() => {
-    const box = area.current;
-    if (closer && box) box.scrollTo((box.scrollWidth - box.clientWidth) / 2, (box.scrollHeight - box.clientHeight) / 2);
-  }, [closer]);
-  return <Dialog open={open} onOpenChange={(next) => { setCloser(false); onOpenChange(next); }}>
-    <DialogTrigger ref={button} render={<Button variant="outline" className="view-more hint" aria-label={vi ? "Phóng to ảnh" : "Enlarge photo"} />}><ZoomIn aria-hidden="true" /></DialogTrigger>
-    <DialogContent className="photo-dialog" showCloseButton={false} finalFocus={button}>
-      <DialogTitle>{alt}</DialogTitle>
-      <div ref={area} className="photo-area" data-closer={closer || undefined} role="region" aria-label={vi ? "Ảnh phóng to" : "Enlarged photo"} tabIndex={closer ? 0 : undefined}>
-        <img src={src} alt={alt} referrerPolicy="no-referrer" onClick={() => setCloser(!closer)} />
-      </div>
-      <div className="toolbar">
-        <Button variant="outline" aria-pressed={closer} onClick={() => setCloser(!closer)}>{vi ? "Xem gần hơn" : "Look closer"}</Button>
-        <DialogClose render={<Button variant="outline" />}>{vi ? "Đóng" : "Close"}</DialogClose>
-      </div>
-    </DialogContent>
-  </Dialog>;
+    if (!wanted || dialog) return;
+    let active = true;
+    void loadLargePhoto().then((loaded) => { if (active) setDialog(loaded); }, () => { if (active) onOpenChange(false); });
+    return () => { active = false; };
+  }, [wanted, open, dialog, onOpenChange]);
+  return <>
+    <Button ref={button} variant="outline" className="view-more hint" aria-haspopup="dialog" aria-expanded={open} aria-label={locale === "vi" ? "Phóng to ảnh" : "Enlarge photo"} onClick={() => onOpenChange(true)}><ZoomIn aria-hidden="true" /></Button>
+    {dialog && <dialog.LargePhoto src={src} alt={alt} locale={locale} open={open} onOpenChange={onOpenChange} button={button} />}
+  </>;
 }
 
 /** The photos and 3D model of a product. With `stand` the photo stands free on a stage; without it, in a frame. */
@@ -219,7 +211,7 @@ export function Viewer({ media, name, locale, initialAngle = 0, transitionName, 
     </div>
     {media && <div className="toolbar media-controls">
       <div className="media-row">
-        {poster && !viewingModel && <LargePhoto src={poster} alt={alt} locale={locale} open={large} onOpenChange={setLarge} />}
+        {poster && !viewingModel && <EnlargePhoto src={poster} alt={alt} locale={locale} open={large} onOpenChange={setLarge} ready={photoDone} />}
         {views.length > 1 && <ToggleGroup ref={row} aria-label={vi ? "Góc nhìn" : "Photo views"}
           value={mode === "poster" ? [poster] : []}
           onValueChange={([value]) => { if (value !== undefined) still(value); }}>
