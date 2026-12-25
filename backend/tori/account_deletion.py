@@ -48,6 +48,8 @@ from tori.models import (
     RepairQuote,
     ReturnClaim,
     ReturnPhoto,
+    Review,
+    ReviewChange,
     Setup,
     Shipment,
     SocialSignupProof,
@@ -472,6 +474,16 @@ def erase(db: Database, user: User, owned: list[UUID], visits: list[UUID]) -> No
     db.execute(
         update(FrameSerial)
         .where(FrameSerial.unit_id.in_(units), FrameSerial.reason.is_not(None))
+        .values(reason=removed)
+    )
+    # A review stays, and so does the record of who hid it; staff's words go.
+    db.execute(
+        update(ReviewChange)
+        .where(
+            ReviewChange.review_id.in_(
+                select(Review.id).where(Review.author_id == user.id)
+            )
+        )
         .values(reason=removed)
     )
     # Missed and refused visits, and returns, keep their steps; staff's words go.

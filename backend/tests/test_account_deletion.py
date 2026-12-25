@@ -71,6 +71,8 @@ from tori.models import (
     RepairQuote,
     ReturnClaim,
     ReturnPhoto,
+    Review,
+    ReviewChange,
     RewardEntry,
     SupportMessage,
     SupportThread,
@@ -428,6 +430,37 @@ def test_migration_clears_the_words_of_accounts_deleted_before_it(shop: Shop) ->
     assert migrate() == 0
     assert desk_rows(person) == cleared
     assert desk_rows(other) == theirs
+
+
+@accessory
+def test_the_reason_for_hiding_a_review_goes_and_the_step_stays(shop: Shop) -> None:
+    other, person = customer_life(shop), customer_life(shop)
+
+    def moderated(who: Person) -> list[tuple[bool, str]]:
+        with Session(database_engine()) as db:
+            changes = db.scalars(
+                select(ReviewChange)
+                .join(Review)
+                .where(Review.author_id == who.id)
+                .order_by(ReviewChange.id)
+            )
+            return [(change.hidden, change.reason) for change in changes]
+
+    for who in (other, person):
+        with Session(database_engine()) as db:
+            review = db.scalars(select(Review.id).where(Review.author_id == who.id))
+            path = f"/api/admin/reviews/{review.one()}"
+        for hidden in (True, False):
+            told = {"hidden": hidden, "reason": f"Asked by {who.mark}"}
+            assert shop.admin.patch(path, json=told).status_code == 204
+    theirs = [(True, f"Asked by {other.mark}"), (False, f"Asked by {other.mark}")]
+    assert moderated(other) == theirs
+
+    requested(person.client)
+    assert confirm(shop.admin, person) == (204, None)
+    assert traces(person.mark) == set()
+    assert moderated(person) == [(True, "[deleted]"), (False, "[deleted]")]
+    assert moderated(other) == theirs
 
 
 @accessory
