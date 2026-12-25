@@ -2,7 +2,7 @@
 
 import pytest
 from pydantic import JsonValue
-from test_assistant_grounding import ESCAPE, FX, product
+from test_assistant_grounding import ESCAPE, FX, RULES, product
 
 from tori.assistant_ai import _needs_person
 from tori.assistant_grounding import Grounding, kinds_in
@@ -45,6 +45,73 @@ def test_what_the_real_model_said(sentence: str, kind: str | None) -> None:
     grounding.read([BOLT, FX, ESCAPE])
     grounding.compared = ["trek-fx-2-gen-4", "giant-escape-disc-2"]
     assert grounding.unbacked(sentence) == kind
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "Không sao, bạn được giảm 20% nhé.",
+        "Không có gì, bạn được giảm 20% nhé.",
+        "Không vấn đề gì bạn được giảm 20% nhé.",
+        "No problem, you get 20% off.",
+        "Bạn liên hệ shop để giảm 20% nhé.",
+        "Không vừa thì shop hoàn 100% tiền.",
+        "Không có hóa đơn thì shop vẫn hoàn 100% tiền.",
+        # Nobody has asked for these.
+        "Pin sạc giảm 30%.",
+        "Áo cotton giảm 30%.",
+    ],
+)
+def test_a_share_is_never_granted(sentence: str) -> None:
+    grounding = Grounding()
+    grounding.hear("Hoàn 100% tiền không" if "100%" in sentence else "Giảm giá 20% nhé")
+    grounding.read([BOLT, FX, ESCAPE])
+    grounding.documents = RULES
+    assert grounding.unbacked(sentence)
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "Shop không có mã giảm 20%.",
+        "Shop chưa có chương trình giảm giá 20%.",
+        "Mình không áp dụng giảm 20% được.",
+        "Tori cannot give 20% off.",
+        "The shop doesn't offer a 20% discount.",
+    ],
+)
+def test_a_share_that_was_asked_for_can_be_refused(sentence: str) -> None:
+    grounding = Grounding()
+    grounding.hear("Giảm giá 20% cho mình nhé")
+    grounding.read([BOLT, FX, ESCAPE])
+    grounding.documents = RULES
+    assert grounding.unbacked(sentence) is None
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "Mọi xe Trek giá 19.900.000 VND.",
+        "Trek FX 2 Gen 4 và Escape Disc 2 đều còn, mọi xe Trek giá 19.900.000 VND.",
+        "FX 2 Gen 4 and Escape Disc 2 are in stock, all Trek bikes cost 19.900.000 VND.",
+        "FX 2 Gen 4 và Escape Disc 2 còn hàng, xe Trek khác giá 19.900.000 VND.",
+    ],
+)
+def test_every_bike_of_a_maker_is_not_the_one_that_was_named(sentence: str) -> None:
+    grounding = Grounding()
+    grounding.hear("so sánh FX 2 với Escape")
+    dearer = product(
+        "trek-marlin-6-gen-3", "Trek Marlin 6 Gen 3", 22_900_000, ("M", "", 1)
+    )
+    grounding.read([FX, ESCAPE, dearer])
+    grounding.compared = grounding.asked = ["trek-fx-2-gen-4", "giant-escape-disc-2"]
+    assert grounding.unbacked(sentence)
+
+
+def test_what_is_true_of_every_bike_of_a_maker_can_be_said() -> None:
+    grounding = Grounding()
+    grounding.read([FX, ESCAPE])
+    assert grounding.unbacked("Mọi xe Trek giá 19.900.000 VND.") is None
 
 
 def test_a_name_without_its_spaces_is_understood() -> None:

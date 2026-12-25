@@ -41,12 +41,13 @@ from tori.assistant_rules import (
     span,
     spelled,
     stores,
+    without_refused,
 )
 from tori.assistant_specs import part_makers, specs_hold
 
 _ungrounded_amount = re.compile(
     r"\b(?:giá|price|costs?|priced|giảm|discount)\s*(?:là|is|at|of|:|còn|chỉ|only|khoảng|about|tầm)*\s*\d+"
-    r"(?![\d.,]*\s*%)(?![\d.,]*\s*(?:xe|mẫu|chiếc|sản phẩm|loại|tốc độ|màu|cỡ|size|inch|bikes?|models?"
+    r"(?![\d.,]*\s*(?:xe|mẫu|chiếc|sản phẩm|loại|tốc độ|màu|cỡ|size|inch|bikes?|models?"
     r"|products?|speeds?)\b)"
     rf"|\b(?:{spelled})\s+(?:triệu|nghìn|ngàn|đồng(?! hồ)|củ|million|thousand|dollars?|dong)\b",
     re.IGNORECASE,
@@ -157,6 +158,13 @@ _proof = re.compile(r"\bIP\s?[X\d]\d\b")
 _joined = re.compile(r"(?:\s|,|/|&|\b(?:và|với|hoặc|hay|cùng|and|or|with)\b)*")
 _other = re.compile(r"\b(?:kia|còn lại|other)\b", re.IGNORECASE)
 _against = r"so với|versus|vs\.?|compared (?:to|with)"
+_all_of_them = re.compile(
+    r"\b(?:mọi|tất cả|các|những|khác|other|all|every|each|any)\b", re.IGNORECASE
+)
+_every_one = re.compile(
+    r"\b(?:mọi|tất cả(?: các)?|all|every)\s+(?:(?:xe(?: đạp)?|mẫu|chiếc|con|the|of)\s+)*$",
+    re.IGNORECASE,
+)
 _hours_first = re.compile(r"\w*hours\w*['\"]?: (\d+)")
 _than = re.compile(
     rf"\b(?:hơn|than|{_against})\s+(?:(?:chiếc|con|mẫu|xe|cái|dòng|the|a)\s+)*$",
@@ -959,7 +967,7 @@ class Grounding(Rules):
                 mark = chr(0xE000 + len(values))
                 values.append(span(unmarked, match))
             text = _blank(text, match.start(), match.end(), mark)
-        if _ungrounded_amount.search(text):
+        if _ungrounded_amount.search(without_refused(text)):
             return "price"
         ends = [*(start for start, _ in parts[1:]), len(text)]
         kinds = [
@@ -1366,15 +1374,12 @@ class Grounding(Rules):
                 name: slugs for name, slugs in made.items() if not slugs & one.slugs
             }
         # Next to another product, "the Trek" is the one that was named before.
-        for name, slugs in every.items() if len(named) > 1 else ():
+        alone = len(named) > 1 and not _all_of_them.search(text)
+        for name, slugs in every.items() if alone else ():
             if len(own := [one for one in named if one & slugs]) == 1:
                 made[name] = set(own[0])
         return [
-            Mention(
-                found.start(),
-                found.end(),
-                frozenset(slugs & set(self.answered) or slugs),
-            )
+            Mention(found.start(), found.end(), meant)
             for name, slugs in made.items()
             for found in re.finditer(
                 # "Trek 5" may be a model of its own, "Trek 5.110.000 VND" is a sum.
@@ -1386,6 +1391,12 @@ class Grounding(Rules):
             # "It has Shimano gears" is about its parts, not about the goods of Shimano.
             and not (
                 re.fullmatch(part_makers, name) and _uses.search(text[: found.start()])
+            )
+            # "Every Trek" has to be true of each, "a Trek" of one.
+            for meant in (
+                [frozenset({slug}) for slug in sorted(slugs)]
+                if _every_one.search(text[: found.start()])
+                else [frozenset(slugs & set(self.answered) or slugs)]
             )
         ]
 

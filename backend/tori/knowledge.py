@@ -90,9 +90,7 @@ def add(db: Session, texts: Iterable[tuple[str, str]], *, question: bool) -> Non
 def search(db: Session, question: str, locale: Language, limit: int = 6) -> list[Found]:
     """The answers and the parts of the journal that a question is closest to.
 
-    It compares letters, which also finds what is misspelt or has no accents. Of 183 real
-    questions it put the right answer first for 84%, and for 44% when the answers had no
-    example questions.
+    It compares letters, which also finds what is misspelt or has no accents.
     """
     distance = KnowledgeText.text.op("<->", return_type=Float)(question)
     near = select(KnowledgeText.id).order_by(distance).limit(80)

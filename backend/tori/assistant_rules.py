@@ -190,6 +190,21 @@ _not_offered = re.compile(
     r"|n['’]t\b",
     re.IGNORECASE,
 )
+# "I cannot give you 20%". Not "no problem, you get 20%" or "if it does not fit, 100% back".
+_refused_share = re.compile(
+    r"(\b(?:không (?:thể|có|áp dụng|hỗ trợ)|chưa (?:thể|có|áp dụng)|cannot|can not|does not|do not)\b"
+    r"|\b(?:can|does|do)n?['’]t\b)"
+    r"((?:(?!\b(?:thì|nhưng|mà|nên|vẫn|được (?:giảm|hoàn)|but|so|you get|still)\b)[^,.;:!?])*?)"
+    r"\b\d+(?:[.,]\d+)?\s*(?:%|phần trăm|percent)",
+    re.IGNORECASE,
+)
+
+
+def without_refused(text: str) -> str:
+    """The text without the shares that it refuses."""
+    return _refused_share.sub(r"\1\2", text)
+
+
 # The assistant does not read the recorded terms, so a stated length has nothing behind it.
 _warranty = re.compile(
     r"\b(?:bảo hành|warrant\w+|guarantee\w*|covered for)\b", re.IGNORECASE
@@ -576,8 +591,8 @@ class Rules:
             if stated and _warranty.search(clause):
                 return "warranty"
             shares = {one for one in stated if one[1] == "percent"}
-            if _not_offered.search(clause):  # "I cannot give you 20%", as they asked.
-                shares -= quantities(" ".join(self.heard))
+            refused = shares - quantities(without_refused(clause))
+            shares -= refused & quantities(" ".join(self.heard))
             if (shares - known and not _measured.search(clause)) or (
                 _offer.search(clause)
                 and not _not_offered.search(clause)
