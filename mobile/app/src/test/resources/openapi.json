@@ -9,11 +9,35 @@
     "/api/bikes/{slug}": {
       "$ref": "#/components/schemas/BikeDetail"
     },
+    "/api/cart": {
+      "$ref": "#/components/schemas/CartView"
+    },
+    "/api/me": {
+      "$ref": "#/components/schemas/Profile"
+    },
+    "/api/me/orders": {
+      "items": {
+        "$ref": "#/components/schemas/AccountOrder"
+      },
+      "type": "array"
+    },
+    "/api/orders/{order_id}": {
+      "$ref": "#/components/schemas/OrderDetail"
+    },
     "/api/pickup-slots": {
       "items": {
         "$ref": "#/components/schemas/SlotView"
       },
       "type": "array"
+    },
+    "/api/products": {
+      "items": {
+        "$ref": "#/components/schemas/BikeCard"
+      },
+      "type": "array"
+    },
+    "/api/products/{slug}": {
+      "$ref": "#/components/schemas/BikeDetail"
     },
     "/api/stock": {
       "$ref": "#/components/schemas/StockSnapshot"
@@ -29,6 +53,30 @@
         "$ref": "#/components/schemas/ZoneView"
       },
       "type": "array"
+    },
+    "DELETE /api/cart/lines/{sku}": {
+      "$ref": "#/components/schemas/CartView"
+    },
+    "DELETE /api/cart/services/{service_id}": {
+      "$ref": "#/components/schemas/CartView"
+    },
+    "POST /api/auth/login": {
+      "$ref": "#/components/schemas/Profile"
+    },
+    "POST /api/logout": null,
+    "PUT /api/cart/lines/{sku}": {
+      "$ref": "#/components/schemas/CartView"
+    }
+  },
+  "bodies": {
+    "DELETE /api/cart/services/{service_id}": {
+      "$ref": "#/components/schemas/CartVersion"
+    },
+    "POST /api/auth/login": {
+      "$ref": "#/components/schemas/Credentials"
+    },
+    "PUT /api/cart/lines/{sku}": {
+      "$ref": "#/components/schemas/CartEdit"
     }
   },
   "parameters": {
@@ -47,8 +95,30 @@
       "locale": false,
       "slug": true
     },
+    "/api/cart": {},
+    "/api/me": {},
+    "/api/me/orders": {},
+    "/api/orders/{order_id}": {
+      "order_id": true
+    },
     "/api/pickup-slots": {
       "store_id": true
+    },
+    "/api/products": {
+      "category": false,
+      "in_stock": false,
+      "kind": false,
+      "limit": false,
+      "locale": false,
+      "max_price_vnd": false,
+      "min_price_vnd": false,
+      "offset": false,
+      "size": false,
+      "store": false
+    },
+    "/api/products/{slug}": {
+      "locale": false,
+      "slug": true
     },
     "/api/stock": {
       "locale": false,
@@ -56,9 +126,79 @@
       "store": true
     },
     "/api/stores": {},
-    "/api/zones": {}
+    "/api/zones": {},
+    "DELETE /api/cart/lines/{sku}": {
+      "checkout_id": true,
+      "revision": true,
+      "sku": true
+    },
+    "DELETE /api/cart/services/{service_id}": {
+      "service_id": true
+    },
+    "POST /api/auth/login": {},
+    "POST /api/logout": {},
+    "PUT /api/cart/lines/{sku}": {
+      "sku": true
+    }
   },
   "schemas": {
+    "AccountOrder": {
+      "properties": {
+        "cancelled": {
+          "type": "boolean"
+        },
+        "currency": {
+          "type": "string"
+        },
+        "deadline": {
+          "type": "string"
+        },
+        "order_id": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "total_minor": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "order_id",
+        "state",
+        "cancelled",
+        "currency",
+        "total_minor",
+        "deadline"
+      ],
+      "type": "object"
+    },
+    "AftercareView": {
+      "properties": {
+        "cancel_pickup": {
+          "type": "boolean"
+        },
+        "cancel_shipment_ids": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "return_claims": {
+          "items": {
+            "$ref": "#/components/schemas/ReturnClaimView"
+          },
+          "type": "array"
+        },
+        "return_units": {
+          "items": {
+            "$ref": "#/components/schemas/ReturnUnitView"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
     "BikeCard": {
       "properties": {
         "available": {
@@ -247,6 +387,440 @@
       ],
       "type": "object"
     },
+    "CartEdit": {
+      "properties": {
+        "checkout_id": {
+          "type": "string"
+        },
+        "quantity": {
+          "type": "integer"
+        },
+        "revision": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "revision",
+        "checkout_id",
+        "quantity"
+      ],
+      "type": "object"
+    },
+    "CartItem": {
+      "properties": {
+        "bike_unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "finish": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "includes_bike": {
+          "type": "boolean"
+        },
+        "name_en": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name_vi": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "options": {
+          "type": "object"
+        },
+        "product_slug": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "quantity": {
+          "type": "integer"
+        },
+        "size": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sku": {
+          "type": "string"
+        },
+        "stock": {
+          "items": {
+            "$ref": "#/components/schemas/StoreStock"
+          },
+          "type": "array"
+        },
+        "unit_usd_minor": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unit_vnd": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "variant_id": {
+          "type": "integer"
+        },
+        "variant_revision": {
+          "type": "integer"
+        },
+        "weight_grams": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "sku",
+        "size",
+        "finish",
+        "options",
+        "quantity",
+        "unit_vnd",
+        "variant_revision",
+        "stock"
+      ],
+      "type": "object"
+    },
+    "CartServiceView": {
+      "properties": {
+        "fit_pin": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "goods_skus": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "service": {
+          "type": "string"
+        },
+        "starts_at": {
+          "type": "string"
+        },
+        "store_id": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "service",
+        "store_id",
+        "starts_at",
+        "id"
+      ],
+      "type": "object"
+    },
+    "CartVersion": {
+      "properties": {
+        "checkout_id": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "revision",
+        "checkout_id"
+      ],
+      "type": "object"
+    },
+    "CartView": {
+      "properties": {
+        "checkout_id": {
+          "type": "string"
+        },
+        "lines": {
+          "items": {
+            "$ref": "#/components/schemas/CartItem"
+          },
+          "type": "array"
+        },
+        "revision": {
+          "type": "integer"
+        },
+        "server_time": {
+          "type": "string"
+        },
+        "services": {
+          "items": {
+            "$ref": "#/components/schemas/CartServiceView"
+          },
+          "type": "array"
+        },
+        "usd_rate": {
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/RateView"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "checkout_id",
+        "revision",
+        "server_time",
+        "lines"
+      ],
+      "type": "object"
+    },
+    "CashPaymentView": {
+      "properties": {
+        "amount_minor": {
+          "type": "integer"
+        },
+        "currency": {
+          "type": "string"
+        },
+        "method": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "method",
+        "state",
+        "amount_minor"
+      ],
+      "type": "object"
+    },
+    "Credentials": {
+      "properties": {
+        "email": {
+          "type": "string"
+        },
+        "password": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "email",
+        "password"
+      ],
+      "type": "object"
+    },
+    "ExchangeOption": {
+      "properties": {
+        "finish": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "options": {
+          "type": "object"
+        },
+        "size": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sku": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sku",
+        "size",
+        "finish",
+        "options",
+        "status"
+      ],
+      "type": "object"
+    },
+    "ExchangeView": {
+      "properties": {
+        "expires_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "finish": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "options": {
+          "type": "object"
+        },
+        "reserved": {
+          "type": "boolean"
+        },
+        "size": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sku": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sku",
+        "size",
+        "finish",
+        "options",
+        "reserved",
+        "expires_at"
+      ],
+      "type": "object"
+    },
+    "LineView": {
+      "properties": {
+        "finish": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "options": {
+          "type": "object"
+        },
+        "photos": {
+          "items": {
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "quantity": {
+          "type": "integer"
+        },
+        "size": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sku": {
+          "type": "string"
+        },
+        "unit_minor": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "sku",
+        "name",
+        "size",
+        "finish",
+        "options",
+        "quantity",
+        "unit_minor",
+        "photos"
+      ],
+      "type": "object"
+    },
     "MediaView": {
       "properties": {
         "angle_paths": {
@@ -306,6 +880,230 @@
       ],
       "type": "object"
     },
+    "OrderDetail": {
+      "properties": {
+        "aftercare": {
+          "$ref": "#/components/schemas/AftercareView"
+        },
+        "appointment": {
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/PickupView"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "can_book": {
+          "type": "boolean"
+        },
+        "cancelled": {
+          "type": "boolean"
+        },
+        "cash": {
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/CashPaymentView"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "currency": {
+          "type": "string"
+        },
+        "deadline": {
+          "type": "string"
+        },
+        "discount_minor": {
+          "type": "integer"
+        },
+        "fee_minor": {
+          "type": "integer"
+        },
+        "id": {
+          "type": "string"
+        },
+        "lines": {
+          "items": {
+            "$ref": "#/components/schemas/LineView"
+          },
+          "type": "array"
+        },
+        "pickup_earliest_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pickup_store_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "placed_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "refunds": {
+          "items": {
+            "$ref": "#/components/schemas/RefundView"
+          },
+          "type": "array"
+        },
+        "revision": {
+          "type": "integer"
+        },
+        "reward_minor": {
+          "type": "integer"
+        },
+        "reward_points": {
+          "type": "integer"
+        },
+        "server_time": {
+          "type": "string"
+        },
+        "shipments": {
+          "items": {
+            "$ref": "#/components/schemas/ShipmentView"
+          },
+          "type": "array"
+        },
+        "state": {
+          "type": "string"
+        },
+        "total_minor": {
+          "type": "integer"
+        },
+        "trade_in_minor": {
+          "type": "integer"
+        },
+        "trade_in_refusal": {
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/TradeInRefusal"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "transfers": {
+          "items": {
+            "$ref": "#/components/schemas/TransferView"
+          },
+          "type": "array"
+        },
+        "units": {
+          "items": {
+            "$ref": "#/components/schemas/UnitView"
+          },
+          "type": "array"
+        },
+        "workshop": {
+          "items": {
+            "$ref": "#/components/schemas/WorkshopView"
+          },
+          "type": "array"
+        },
+        "workshop_management": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "state",
+        "cancelled",
+        "revision",
+        "server_time",
+        "placed_at",
+        "deadline",
+        "currency",
+        "total_minor",
+        "cash",
+        "fee_minor",
+        "discount_minor",
+        "reward_points",
+        "reward_minor",
+        "trade_in_minor",
+        "trade_in_refusal",
+        "refunds",
+        "shipments",
+        "transfers",
+        "lines",
+        "units",
+        "appointment",
+        "pickup_store_id",
+        "pickup_earliest_at",
+        "workshop",
+        "can_book",
+        "aftercare",
+        "workshop_management"
+      ],
+      "type": "object"
+    },
+    "PickupView": {
+      "properties": {
+        "ready": {
+          "type": "boolean"
+        },
+        "slot_id": {
+          "type": "integer"
+        },
+        "starts_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "slot_id",
+        "state",
+        "starts_at",
+        "ready"
+      ],
+      "type": "object"
+    },
+    "Profile": {
+      "properties": {
+        "email": {
+          "type": "string"
+        },
+        "role": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "email",
+        "role"
+      ],
+      "type": "object"
+    },
     "PublicPhoto": {
       "properties": {
         "alt": {
@@ -344,6 +1142,149 @@
         "source",
         "effective_on",
         "vnd_per_usd"
+      ],
+      "type": "object"
+    },
+    "RefundView": {
+      "properties": {
+        "amount_minor": {
+          "type": "integer"
+        },
+        "includes_delivery_fee": {
+          "type": "boolean"
+        },
+        "status": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "amount_minor",
+        "status",
+        "includes_delivery_fee"
+      ],
+      "type": "object"
+    },
+    "ReturnClaimView": {
+      "properties": {
+        "exchange": {
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/ExchangeView"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "photos": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "requested_at": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "unit_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "unit_id",
+        "status",
+        "requested_at"
+      ],
+      "type": "object"
+    },
+    "ReturnUnitView": {
+      "properties": {
+        "change_of_mind": {
+          "type": "boolean"
+        },
+        "cutoff_at": {
+          "type": "string"
+        },
+        "exchange": {
+          "items": {
+            "$ref": "#/components/schemas/ExchangeOption"
+          },
+          "type": "array"
+        },
+        "unit_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "unit_id",
+        "cutoff_at",
+        "change_of_mind"
+      ],
+      "type": "object"
+    },
+    "ShipmentView": {
+      "properties": {
+        "cash_delivery_attempts": {
+          "type": "integer"
+        },
+        "delivered_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "promised_on": {
+          "type": "string"
+        },
+        "shipped_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "type": "string"
+        },
+        "store_id": {
+          "type": "integer"
+        },
+        "tracking": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "store_id",
+        "status",
+        "promised_on",
+        "tracking",
+        "shipped_at",
+        "delivered_at",
+        "cash_delivery_attempts"
       ],
       "type": "object"
     },
@@ -430,6 +1371,25 @@
       ],
       "type": "object"
     },
+    "StoreStock": {
+      "properties": {
+        "available": {
+          "type": "integer"
+        },
+        "revision": {
+          "type": "integer"
+        },
+        "store_id": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "store_id",
+        "available",
+        "revision"
+      ],
+      "type": "object"
+    },
     "StoreView": {
       "properties": {
         "code": {
@@ -450,6 +1410,134 @@
         "code",
         "name_vi",
         "name_en"
+      ],
+      "type": "object"
+    },
+    "TradeInRefusal": {
+      "properties": {
+        "credit_kept": {
+          "type": "boolean"
+        },
+        "problem": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "problem",
+        "reason",
+        "credit_kept"
+      ],
+      "type": "object"
+    },
+    "TransferView": {
+      "properties": {
+        "destination_store_id": {
+          "type": "integer"
+        },
+        "id": {
+          "type": "string"
+        },
+        "received_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sent_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source_store_id": {
+          "type": "integer"
+        },
+        "status": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "source_store_id",
+        "destination_store_id",
+        "status",
+        "sent_at",
+        "received_at"
+      ],
+      "type": "object"
+    },
+    "UnitView": {
+      "properties": {
+        "discount_minor": {
+          "type": "integer"
+        },
+        "disposition": {
+          "type": "string"
+        },
+        "gross_minor": {
+          "type": "integer"
+        },
+        "id": {
+          "type": "string"
+        },
+        "line_id": {
+          "type": "string"
+        },
+        "net_minor": {
+          "type": "integer"
+        },
+        "pickup_store_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "shipment_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "transfer_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "line_id",
+        "shipment_id",
+        "pickup_store_id",
+        "transfer_id",
+        "gross_minor",
+        "discount_minor",
+        "net_minor",
+        "disposition"
       ],
       "type": "object"
     },
@@ -547,6 +1635,33 @@
         "available",
         "pickup_only",
         "revision"
+      ],
+      "type": "object"
+    },
+    "WorkshopView": {
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "net_minor": {
+          "type": "integer"
+        },
+        "starts_at": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "starts_at",
+        "state",
+        "net_minor"
       ],
       "type": "object"
     },
