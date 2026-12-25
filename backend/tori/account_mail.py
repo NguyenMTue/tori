@@ -185,7 +185,7 @@ order_mail_text = {
     },
     "notify_shipped": {
         "vi": (
-            "Đơn hàng Tori của bạn đã được gửi",
+            "Một kiện hàng trong đơn Tori đã được gửi",
             (
                 "Một kiện hàng trong đơn đã được gửi đi. "
                 "Mở đơn hàng để xem mã vận đơn và ngày dự kiến."
@@ -201,7 +201,7 @@ order_mail_text = {
     },
     "notify_delivered": {
         "vi": (
-            "Đơn hàng Tori của bạn đã được giao",
+            "Một kiện hàng trong đơn Tori đã được giao",
             "Một kiện hàng trong đơn đã được giao. Mở đơn hàng để xem chi tiết.",
         ),
         "en": (

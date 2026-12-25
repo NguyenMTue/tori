@@ -177,6 +177,27 @@ def test_shipped_mail_follows_the_order_language(
 
 
 @pytest.mark.parametrize(
+    "kind, shipment_status, subject",
+    [
+        ("notify_shipped", "shipped", "Một kiện hàng trong đơn Tori đã được gửi"),
+        ("notify_delivered", "delivered", "Một kiện hàng trong đơn Tori đã được giao"),
+    ],
+)
+def test_parcel_mail_speaks_of_one_parcel_not_of_the_order(
+    mailed_order: tuple[UUID, UUID], kind: str, shipment_status: str, subject: str
+) -> None:
+    """Another parcel of the order can still be in the store."""
+    order_id, shipment_id = mailed_order
+    with Session(database_engine()) as db, db.begin():
+        order = db.get_one(Order, order_id)
+        order.snapshot = {**order.snapshot, "request": {"locale": "vi"}}
+        db.get_one(Shipment, shipment_id).status = shipment_status
+    queue_job(order_id, kind, timedelta(minutes=1), shipment_id=str(shipment_id))
+    [message] = order_mails(order_id)
+    assert message.subject == subject
+
+
+@pytest.mark.parametrize(
     "order_state, shipment_status",
     [("kept", "delivered"), ("kept", "returning"), ("closed", "shipped")],
 )
