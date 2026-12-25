@@ -508,8 +508,12 @@ test("picks a province, then one of its wards, and quotes that delivery area", a
   await expect(province).toHaveValue("Thành phố Đà Nẵng");
   await ward.fill("hai chau");
   await page.getByRole("option", { name: "Phường Hải Châu", exact: true }).click();
-  await province.fill("ho chi minh");
+  // Typed after a tap, as a customer does: the text replaces the chosen place.
+  await province.click();
+  await page.keyboard.type("ho chi minh");
+  await expect(province).toHaveValue("ho chi minh");
   await province.press("Enter");
+  await expect(province).toHaveValue("Thành phố Hồ Chí Minh");
   await expect(ward).toHaveValue("");
   await page.getByRole("textbox", { name: "Số nhà, tên đường" }).fill(" 12 Lê Lợi ");
   await review.click();
