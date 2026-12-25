@@ -10,7 +10,6 @@ import { NativeSelect, NativeSelectOption } from "./components/ui/native-select"
 import { Poster } from "./media";
 import { optionText } from "./variant-choices";
 import { day } from "./warranty";
-import "./assistant.css";
 
 const styles = {
   city: ["Thành phố", "City"], road: ["Đường trường", "Road"],

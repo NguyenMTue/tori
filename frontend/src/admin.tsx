@@ -17,7 +17,7 @@ import { DeliveryFees } from "./delivery-fees";
 import type { Locale } from "./api";
 import { AdminMenu, AdminNav } from "./admin-nav";
 import { AdminCsv } from "./admin-csv";
-import { AdminLaunch } from "./admin-launch";
+import { lazyPage, PageBoundary } from "./lazy-page";
 import { AdminRewards } from "./admin-rewards";
 import { useChat } from "./chat";
 import { clearDraft } from "./checkout-draft";
@@ -42,6 +42,9 @@ import { Loading, NavCount, Nothing, Rows, WaitButton } from "./states";
 import { kinds } from "./staff-desk-controls";
 import { StaffRevenue } from "./staff-revenue";
 import "./staff-desk.css";
+
+// Loaded when opened: every staff page carries the rest of this file.
+const AdminLaunch = lazyPage(async () => (await import("./admin-launch")).AdminLaunch);
 
 type Profile = { email: string; role: string };
 type Card = { slug: string; name: string; kind: string; category: string; published: boolean };
@@ -372,7 +375,7 @@ export function Admin({ locale, dark, setDark }: { locale: Locale; dark: boolean
           {profile.role === "admin" && <Route path="/admin/journal" element={<AdminJournalList locale={locale} />} />}
           {profile.role === "admin" && <Route path="/admin/journal/edit/:slug?" element={<AdminJournalEditor locale={locale} />} />}
           {profile.role === "admin" && <Route path="/admin/journal/preview/:slug" element={<AdminJournalPreview locale={locale} />} />}
-          <Route path="/admin/launch" element={profile.role === "admin" ? <AdminLaunch locale={locale} /> : <h1>{vi ? "Bạn không có quyền truy cập" : "Access denied"}</h1>} />
+          <Route path="/admin/launch" element={profile.role === "admin" ? <PageBoundary locale={locale} path="/admin/launch"><AdminLaunch locale={locale} /></PageBoundary> : <h1>{vi ? "Bạn không có quyền truy cập" : "Access denied"}</h1>} />
           <Route path="/admin/rewards" element={profile.role === "admin" ? <AdminRewards locale={locale} /> : <h1>{vi ? "Bạn không có quyền truy cập" : "Access denied"}</h1>} />
           <Route path="/admin/csv" element={<AdminCsv locale={locale} canImport={profile.role === "admin"} />} />
           <Route path="/admin/workshop/assessments" element={<AssessmentDesk locale={locale} />} />
