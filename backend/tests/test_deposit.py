@@ -220,6 +220,8 @@ def test_deposit_then_rest_at_the_desk(
     client, sku, store = shop
     sign_in(client)
     order_id = order_bike(client, sku, store)
+    unpaid = client.get(f"/api/orders/{order_id}").json()
+    assert (unpaid["cash"], unpaid["deposit_minor"]) == (None, deposit)
     with Session(database_engine()) as db:
         job = db.scalars(
             select(OutboxJob).where(

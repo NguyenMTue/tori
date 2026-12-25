@@ -202,8 +202,8 @@ function OrderView({ locale, orderId, result }: { locale: Locale; orderId: strin
         ? locale === "vi" ? "Người giao nhận tiền mặt trước khi đưa hàng. Ngày dự kiến giao có trong chi tiết đơn hàng." : "The courier takes the cash before handing over the parcel. The expected day is in the order details."
         : <>{locale === "vi" ? "Trả tại quầy của cửa hàng nhận hàng" : "Pay at the counter of the pickup store"}{order.deadline && <>{locale === "vi" ? ", chậm nhất " : ", at the latest "}<time dateTime={order.deadline}>{new Intl.DateTimeFormat(locale === "vi" ? "vi-VN" : "en-US", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Ho_Chi_Minh" }).format(new Date(order.deadline))}</time>{locale === "vi" ? ". Sau giờ này đơn bị hủy." : ". After that the order is cancelled."}</>}</>}</p>}
       {deposit > 0 && (order.state === "pending" || order.state === "checking") && <p className="notice" data-tone="info">{vi
-        ? `Bạn đặt cọc ${money(deposit)} bằng thẻ và trả ${money(order.total_minor - deposit)} còn lại tại cửa hàng. Cửa hàng giữ hàng 7 ngày kể từ khi nhận được tiền cọc.`
-        : `You pay a deposit of ${money(deposit)} by card and the remaining ${money(order.total_minor - deposit)} at the store. The store holds the goods for 7 days from the moment the deposit is paid.`}</p>}
+        ? `Tiền đặt cọc bằng thẻ là ${money(deposit)}, ${money(order.total_minor - deposit)} còn lại trả tại cửa hàng. Cửa hàng giữ hàng 7 ngày kể từ khi nhận được tiền cọc.`
+        : `The deposit by card is ${money(deposit)}, the remaining ${money(order.total_minor - deposit)} is paid at the store. The store holds the goods for 7 days from the moment the deposit is paid.`}</p>}
       {deposit > 0 && order.state === "closed" && order.refunds.length > 0 && <p className="notice" data-tone="info">{vi
         ? `Bạn được hoàn lại toàn bộ tiền đặt cọc ${money(deposit)} và không phải trả phần còn lại.`
         : `You get the whole deposit of ${money(deposit)} back and do not have to pay the rest.`}</p>}
