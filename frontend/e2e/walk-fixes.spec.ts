@@ -160,3 +160,15 @@ test("choosing a workshop service brings its times into view", async ({ page }) 
   await page.getByRole("button", { name: "Chọn Lắp ráp và kiểm tra" }).click();
   await expect(page.getByRole("region", { name: "Chọn lịch hẹn" }).getByRole("heading")).toBeInViewport();
 });
+
+test("the desk shows whole buttons in a long support queue", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.route("**/api/me", (route) => route.fulfill({ json: { email: "staff@example.test", role: "staff" } }));
+  const threads = Array.from({ length: 8 }, (_, index) => ({ id: `${index}0000000-0000-4000-8000-000000000001`, assigned: false, position: index + 1, closed: false, created_at: "2026-12-25T02:00:00Z" }));
+  await page.route("**/api/support/**", (route) => route.fulfill({ json: route.request().url().endsWith("/hours")
+    ? { revision: 0, week: Array(7).fill(null), holidays: {} } : { role: "staff", order_id: null, threads, open: false, next_open: null } }));
+  await page.goto("/admin/support");
+  const queued = page.locator(".support-layout aside button");
+  await expect(queued).toHaveCount(8);
+  for (const button of await queued.all()) expect(await button.evaluate((node) => node.scrollHeight - node.clientHeight)).toBeLessThanOrEqual(1);
+});
