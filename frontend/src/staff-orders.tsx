@@ -99,7 +99,8 @@ function bought(row: Row, locale: Locale) {
 function unitState(unit: Order["units"][number], order: Order) {
   if (unit.disposition !== "active") return unit.disposition;
   const handedOver = unit.shipment_id ? order.shipments.find((row) => row.id === unit.shipment_id)?.status : order.pickup?.state;
-  return handedOver === "delivered" || handedOver === "collected" ? handedOver : "active";
+  if (handedOver === "delivered" || handedOver === "collected") return handedOver;
+  return !unit.shipment_id && order.pickup?.ready ? "ready_to_collect" : "active";
 }
 
 function missedDelivery({ status, cash_delivery_attempts }: Order["shipments"][number], cash: boolean, locale: Locale) {
@@ -155,7 +156,7 @@ export function StaffOrders({ locale }: { locale: Locale }) {
       {error ? <p role="alert">{vi ? "Không tải được đơn hàng." : "Could not load orders."}</p>
         : !data ? <Loading locale={locale} rows={8} />
         : data.length ? <ul className="admin-product-list staff-list">{data.map((row) =>
-          <li key={row.id}><Link to={`/admin/orders/${row.id}`} state={{ list: key }}><div>{bought(row, locale) && <><strong>{bought(row, locale)}</strong><br /></>}<strong title={row.id}>{orderCode(row.id)}</strong><br /><span>{row.customer_name?.trim() || (vi ? "Khách chưa có tên" : "No customer name")}</span></div><span>{[row.placed_at && day(row.placed_at, locale), row.total_minor != null && formatPrice(row.total_minor, locale, row.currency)].filter(Boolean).join(" · ")}</span><span>{[statusLabel(row.cancelled ? "cancelled" : row.state, locale), payments[row.payment_status ?? ""]?.[locale], ways[row.fulfilment ?? ""]?.[locale], row.payment_reviews.length && reviewText(row.payment_reviews, locale)].filter(Boolean).join(" · ")}</span></Link></li>)}</ul>
+          <li key={row.id}><Link to={`/admin/orders/${row.id}`} state={{ list: key }}><div>{bought(row, locale) && <><strong>{bought(row, locale)}</strong><br /></>}<strong title={row.id}>{orderCode(row.id)}</strong><br /><span>{row.customer_name?.trim() || (vi ? "Khách chưa có tên" : "No customer name")}</span>{!!row.payment_reviews.length && <><br /><span>{reviewText(row.payment_reviews, locale)}</span></>}</div><span>{[row.placed_at && day(row.placed_at, locale), row.total_minor != null && formatPrice(row.total_minor, locale, row.currency)].filter(Boolean).join(" · ")}</span><span>{[statusLabel(row.cancelled ? "cancelled" : row.state, locale), payments[row.payment_status ?? ""]?.[locale], ways[row.fulfilment ?? ""]?.[locale]].filter(Boolean).join(" · ")}</span></Link></li>)}</ul>
         : <Nothing next={vi ? "Đổi từ khóa, trạng thái hoặc cửa hàng để tìm đơn khác." : "Change the search, status or store to find other orders."}>{vi ? "Không có đơn hàng." : "No orders found."}</Nothing>}
       <div className="staff-actions">
         <Button disabled={!offset} onClick={() => setOffset(offset - 25)}>{vi ? "Trang trước" : "Previous page"}</Button>
@@ -222,7 +223,7 @@ export function StaffOrder({ locale, role }: { locale: Locale; role: string }) {
       {data.trade_in && <TradeInPanel credit={data.trade_in} store={storeOf(data.trade_in.store_id)} locale={locale} />}
       {data.state === "kept" && data.units.some(u => u.size && (!data.operator_store_id || !u.pickup_store_id || u.pickup_store_id === data.operator_store_id)) && (data.units.some(u => u.size && u.can_hand_over)
         ? <Evidence units={data.units.filter(u => u.can_hand_over)} locale={locale} busy={busy} error={problem} save={body => act("/handover", body)} />
-        : <section className="admin-panel"><h2>{vi ? "Phiếu bàn giao" : "Handover Card"}</h2><p>{data.units.some(u => u.size && unitState(u, data) === "active")
+        : <section className="admin-panel"><h2>{vi ? "Phiếu bàn giao" : "Handover Card"}</h2><p>{data.units.some(u => u.size && ["active", "ready_to_collect"].includes(unitState(u, data)))
           ? vi ? "Chỉ ghi được phiếu bàn giao sau khi khách đã nhận xe." : "You can fill in the handover card once the customer has the bike."
           : vi ? "Không ghi được phiếu bàn giao vì xe đã hủy, đã trả hoặc đang có yêu cầu trả, đổi hàng." : "You cannot fill in the handover card: the bike was cancelled or returned, or has an open return or exchange request."}</p></section>)}
       {data.units.map(unit => unit.owned_bike && <OwnedBikeEvidence key={unit.id} unit={unit} bike={unit.owned_bike}

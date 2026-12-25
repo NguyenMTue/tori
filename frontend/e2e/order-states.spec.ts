@@ -95,12 +95,20 @@ for (const locale of locales) test(`an approved exchange says where to bring the
   await expect(row).not.toContainText("250");
 });
 
+for (const locale of locales) test(`goods that wait at the counter say so like their pickup in ${locale}`, async ({ page }) => {
+  const unit = { last_event_id: 1, owned_bike: null, can_hand_over: false, id: "unit", name: "Escape", sku: "ESC", size: "M", finish: null, disposition: "active", shipment_id: null, pickup_store_id: 1 };
+  await open(page, locale, `/admin/orders/${id}`, { ...deskOrder, cash: null, units: [unit], pickup: { store_id: 1, starts_at: "2030-01-03T01:00:00Z", state: "booked", ready: true, can_mark_ready: false } });
+  await expect(page.getByRole("listitem").filter({ hasText: "ESC" })).toContainText(locale === "vi" ? "Sẵn sàng để nhận" : "ready to collect", { ignoreCase: true });
+  // The bike is still here, so the card waits for the customer.
+  await expect(page.getByText(locale === "vi" ? "Chỉ ghi được phiếu bàn giao sau khi khách đã nhận xe." : "You can fill in the handover card once the customer has the bike.")).toBeVisible();
+});
+
 for (const locale of locales) test(`an unpaid cash order says so to customer and desk in ${locale}`, async ({ page }) => {
   await open(page, locale, `/orders/${id}`, { ...customerOrder, shipments: [parcel], cash });
   await expect(page.getByText(locale === "vi" ? "Chưa thanh toán. Hãy trả 850.000 ₫ tiền mặt khi nhận hàng." : "Not paid yet. Pay ₫850,000 in cash when you receive the order.")).toBeVisible();
   await open(page, locale, `/admin/orders/${id}`, { ...deskOrder, shipments: [parcel], cash });
   await expect(page.getByText(locale === "vi" ? "Chưa thanh toán · Cần thu 850.000 ₫" : "Unpaid · Collect ₫850,000")).toBeVisible();
-  await expect(page.getByRole("button", { name: locale === "vi" ? "Đã thu 850.000 ₫" : "Received ₫850,000" })).toBeVisible();
+  await expect(page.getByRole("button", { name: locale === "vi" ? "Thu 850.000 ₫ tiền mặt" : "Collect ₫850,000 in cash" })).toBeVisible();
   await expect(page.getByRole("button", { name: locale === "vi" ? "Xác nhận đã giao" : "Mark delivered" })).toHaveCount(0);
 });
 

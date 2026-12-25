@@ -73,7 +73,7 @@ test("a bike above one card charge is paid with a deposit and the rest at the de
   await staff.getByRole("textbox", { name: "Mã phiếu thu (không bắt buộc)" }).fill("PT-7");
   const take = `Đã thu ${vnd(total - deposit)}`;
   const sent = staff.waitForRequest("**/cash/pickup");
-  await staff.getByRole("button", { name: take }).click();
+  await staff.getByRole("button", { name: `Thu ${vnd(total - deposit)} tiền mặt` }).click();
   await staff.getByRole("alertdialog").getByRole("button", { name: take }).dblclick();
   expect((await sent).postDataJSON()).toEqual({ action: "collect", amount_minor: total - deposit, reference: "PT-7" });
   await expect(staff.getByText(`${take} tiền mặt.`)).toBeFocused();
