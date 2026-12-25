@@ -596,9 +596,6 @@ def start_order(
         delivery_day=offered.server_time.astimezone(local_time).date(),
         trade_in_vnd=credit.credit_vnd if credit is not None else None,
     )
-    frozen_lots = quote.snapshot.get(
-        "stock_lots", [item.lot_quantities() for item in offered.allocations]
-    )
     omit = {"server_time", "rate_stale", "fulfilment", "quote_id", "expires_at"}
     if (
         offered.model_dump(exclude=omit) != latest.model_dump(exclude=omit)
@@ -606,7 +603,6 @@ def start_order(
             route.promised_on < now.astimezone(local_time).date()
             for route in latest.delivery_routes
         )
-        or frozen_lots != [item.lot_quantities() for item in latest.allocations]
         or quote.snapshot.get("fit_pairs", {}) != fit_snapshot(services)
         or not same_cart(CartView.model_validate(quote.snapshot["cart"]), current)
     ):
