@@ -3734,6 +3734,30 @@ def test_a_link_opened_after_the_session_ended_outlives_the_next_sign_in(
     assert buyer.get(order_path).status_code == 404
 
 
+@pytest.mark.parametrize("newer", ["live", "ended"])
+def test_a_repeated_sign_in_keeps_the_guest_order(
+    checkout_data: tuple[TestClient, str, list[int]], full_cap: None, newer: str
+) -> None:
+    buyer, sku, stores = checkout_data
+    order_path, _ = guest_order_by_mail(buyer, sku, stores[0])
+    member = member_login()
+    login = "/api/auth/login"
+    assert buyer.post(login, headers=headers, json=member).is_success
+    held = "; ".join(f"{name}={value}" for name, value in buyer.cookies.items())
+    with TestClient(app, base_url=origin, client=(uuid4().hex, 5000)) as lost:
+        # The server answers twice, and the buyer's browser gets neither answer.
+        for _ in range(2):
+            sent = lost.post(login, headers={**headers, "Cookie": held}, json=member)
+            assert sent.is_success
+            lost.cookies.clear()
+    assert buyer.get(order_path).status_code == 401
+    if newer == "ended":
+        end_sessions(member["email"])
+    assert buyer.post(login, headers=headers, json=member).is_success
+    kept = buyer.get(order_path).status_code
+    assert kept == (200 if newer == "live" else 404)
+
+
 def test_a_new_password_keeps_the_guest_of_this_browser(
     checkout_data: tuple[TestClient, str, list[int]],
 ) -> None:

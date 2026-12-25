@@ -17,7 +17,7 @@ from fastapi.responses import RedirectResponse
 from pwdlib import PasswordHash
 from pwdlib.hashers.argon2 import Argon2Hasher
 from pydantic import BaseModel, Field, ValidationError
-from sqlalchemy import case, delete, func, select, update
+from sqlalchemy import case, delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
@@ -289,9 +289,18 @@ def end_guest_access(db: Session, request: Request) -> None:
         )
 
 
+def next_session_id(token: str) -> UUID:
+    """The id of the session that a sign-in puts in the place of this one."""
+    return UUID(bytes=token_hash(f"next:{token}")[:16])
+
+
 def session_open(db: Session, token: str) -> bool:
+    """Also when a sign-in replaced it and the browser never got the new cookie."""
     found = select(LoginSession.id).where(
-        LoginSession.token_hash == token_hash(token),
+        or_(
+            LoginSession.token_hash == token_hash(token),
+            LoginSession.id == next_session_id(token),
+        ),
         LoginSession.expires_at > func.now(),
     )
     return db.scalar(found) is not None
@@ -326,11 +335,12 @@ def issue_session(
     db: Session, req: Request, res: Response, user: User, *, proved: bool = False
 ) -> Profile:
     old_token = req.cookies.get(session_cookie)
-    ended = old_token is not None and not db.scalar(
+    replaced = old_token is not None and db.scalar(
         delete(LoginSession)
         .where(LoginSession.token_hash == token_hash(old_token))
         .returning(LoginSession.expires_at > func.now())
     )
+    ended = old_token is not None and not replaced and not session_open(db, old_token)
     expires_at = datetime.now(UTC) + session_lifetime
     db.execute(
         delete(LoginSession).where(
@@ -354,6 +364,7 @@ def issue_session(
     browser, system = device_words(req.headers.get("user-agent", ""))
     db.add(
         LoginSession(
+            id=next_session_id(old_token) if old_token and replaced else uuid4(),
             token_hash=token_hash(token),
             user_id=user.id,
             role=user.role,
