@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from urllib.parse import parse_qs, urlsplit
 from uuid import UUID, uuid4
 
@@ -54,6 +55,7 @@ from tori.models import (
     DeskRoleChange,
     FitNotice,
     FrameSerial,
+    HandoverEvent,
     HardwareFitEvidence,
     Identity,
     MailProof,
@@ -262,6 +264,122 @@ def test_warranty_words_go_and_the_claim_and_frame_stay(shop: Shop) -> None:
     assert warranty_rows(other) == theirs
 
 
+def staff_words(shop: Shop, person: Person) -> None:
+    """A substitute the customer agreed to, and a frame serial corrected later."""
+    with Session(database_engine()) as db, db.begin():
+        unit = db.scalars(
+            select(OrderUnit.id)
+            .join(OrderLine)
+            .where(OrderLine.order_id == person.order)
+        ).first()
+        assert unit is not None
+        desk = {"actor_id": shop.staff_id, "store_id": shop.stores[0]}
+        facts = {"sku": shop.sku, "revision": 1, "lot": "B2", "position": None}
+        consent = {"consent_reference": f"Agreed by phone, {person.mark}"}
+        serial = uuid4().hex[:12].upper()
+        for row in (
+            HandoverEvent(
+                bike_unit_id=unit,
+                unit_id=unit,
+                facts={**facts, "kind": "inspection"},
+                **desk,
+            ),
+            HandoverEvent(
+                bike_unit_id=unit,
+                unit_id=unit,
+                facts={**facts, "kind": "replacement", **consent},
+                **desk,
+            ),
+            FrameSerial(unit_id=unit, brand="Tori", serial=serial, holds=False, **desk),
+            FrameSerial(
+                unit_id=unit,
+                brand="Tori",
+                serial=f"{serial}-2",
+                reason=f"Misread, {person.mark} called",
+                **desk,
+            ),
+        ):
+            db.add(row)
+            db.flush()
+
+
+def desk_rows(person: Person) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    with Session(database_engine()) as db:
+        handovers, frames = (
+            [
+                dict(row)
+                for row in db.execute(
+                    select(*table.columns)
+                    .join(OrderUnit, OrderUnit.id == table.c.unit_id)
+                    .join(OrderLine)
+                    .where(OrderLine.order_id == person.order)
+                    .order_by(table.c.id)
+                ).mappings()
+            ]
+            for table in map(
+                Base.metadata.tables.__getitem__, ("handover_events", "frame_serials")
+            )
+        )
+        return handovers, frames
+
+
+@accessory
+def test_staff_words_on_a_handover_and_a_frame_go_and_the_steps_stay(
+    shop: Shop,
+) -> None:
+    other, person = customer_life(shop), customer_life(shop)
+    staff_words(shop, other)
+    staff_words(shop, person)
+    assert {"handover_events", "frame_serials"} <= traces(person.mark)
+    theirs = desk_rows(other)
+    (inspected, replaced), (misread, corrected) = desk_rows(person)
+
+    requested(person.client)
+    assert confirm(shop.admin, person) == (204, None)
+
+    assert traces(person.mark) == set()
+    # The key stays: it marks the substitute whose warranty terms count.
+    facts = {**replaced["facts"], "consent_reference": "[deleted]"}
+    assert desk_rows(person) == (
+        [inspected, {**replaced, "facts": facts}],
+        [misread, {**corrected, "reason": "[deleted]"}],
+    )
+    assert desk_rows(other) == theirs
+
+
+@accessory
+def test_handover_and_frame_history_still_refuse_any_other_change(shop: Shop) -> None:
+    person = customer_life(shop)
+    staff_words(shop, person)
+    before = desk_rows(person)
+    (inspected, replaced), (misread, corrected) = before
+    erased = """facts = facts || '{"consent_reference": "[deleted]"}'"""
+    other = """facts = facts || '{"consent_reference": "Someone else"}'"""
+    handover, frame_row = "UPDATE handover_events SET", "UPDATE frame_serials SET"
+    for change, row in (
+        (f"{handover} facts = facts - 'consent_reference'", replaced),
+        (f"{handover} {other}", replaced),
+        (f"""{handover} {erased} || '{{"lot": "C3"}}'""", replaced),
+        (f"{handover} {erased}, recorded_at = now()", replaced),
+        (f"{handover} {erased}", inspected),
+        ("DELETE FROM handover_events", replaced),
+        (f"{frame_row} reason = 'Someone else'", corrected),
+        (f"{frame_row} reason = NULL", corrected),
+        (f"{frame_row} reason = '[deleted]', serial = 'OTHER'", corrected),
+        (f"{frame_row} reason = '[deleted]'", misread),
+        (f"{frame_row} holds = true", misread),
+        ("DELETE FROM frame_serials", corrected),
+    ):
+        with (
+            pytest.raises(DBAPIError, match="append-only|immutable"),
+            Session(database_engine()) as db,
+            db.begin(),
+        ):
+            # text() would read a colon in the JSON as a parameter.
+            db.connection().exec_driver_sql(f"{change} WHERE id = %s", (row["id"],))
+    assert desk_rows(person) == before
+
+
 @accessory
 def test_staff_words_on_a_cash_order_go_and_the_amounts_stay(shop: Shop) -> None:
     other, person = customer_life(shop), customer_life(shop)
@@ -279,7 +397,7 @@ def test_staff_words_on_a_cash_order_go_and_the_amounts_stay(shop: Shop) -> None
                 "failed_attempts": 0,
                 "reason": f"Nobody home, call {buyer.mark}",
             },
-            {"action": "collect", "amount_minor": amount},
+            {"action": "collect", "amount_minor": amount, "reference": "SLIP-0042"},
         ):
             done = shop.staff.post(
                 f"{shipment}/cash", headers=cash_headers(uuid4().hex), json=step
@@ -365,8 +483,13 @@ def test_staff_words_on_a_cash_order_go_and_the_amounts_stay(shop: Shop) -> None
     ]
     assert [history(order, step) for order in theirs for step in steps] == their_steps
     assert amounts(mine) == owed
+    # The payment reference stays, so that the money can be traced.
     for order, amount in (kept, paid):
-        collected = {"store_id": shop.stores[0], "amount_minor": amount}
+        collected = {
+            "store_id": shop.stores[0],
+            "amount_minor": amount,
+            "reference": "SLIP-0042",
+        }
         assert history(order, "deliver:") == [(shop.staff_id, collected)]
 
 

@@ -32,6 +32,8 @@ from tori.models import (
     CartService,
     Checkout,
     FitNotice,
+    FrameSerial,
+    HandoverEvent,
     Identity,
     MailProof,
     Order,
@@ -438,7 +440,6 @@ def erase(db: Database, user: User, owned: list[UUID], visits: list[UUID]) -> No
     )
     db.execute(delete(OrderAccessGrant).where(OrderAccessGrant.order_id.in_(owned)))
     # Warranty claims keep their steps for the brand; the words of both sides go.
-    # Frame serials stay: they name the bike, not its rider.
     db.execute(
         update(WarrantyRequest)
         .where(WarrantyRequest.order_id.in_(owned))
@@ -456,7 +457,25 @@ def erase(db: Database, user: User, owned: list[UUID], visits: list[UUID]) -> No
         )
         .values(details={"note": removed})
     )
+    # Handovers and frame serials stay, for they name the bike, not its rider; staff's
+    # words go. The database lets these two histories change in no other way.
+    units = select(OrderUnit.id).join(OrderLine).where(OrderLine.order_id.in_(owned))
+    db.execute(
+        update(HandoverEvent)
+        .where(
+            HandoverEvent.unit_id.in_(units),
+            # The key stays: warranty.handed_variant looks for it.
+            HandoverEvent.facts.has_key("consent_reference"),
+        )
+        .values(facts=HandoverEvent.facts.op("||")({"consent_reference": removed}))
+    )
+    db.execute(
+        update(FrameSerial)
+        .where(FrameSerial.unit_id.in_(units), FrameSerial.reason.is_not(None))
+        .values(reason=removed)
+    )
     # Missed and refused visits, and returns, keep their steps; staff's words go.
+    # The payment `reference` beside them stays, so that the money can be traced.
     db.execute(
         update(OrderHistory)
         .where(
