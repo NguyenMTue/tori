@@ -7150,6 +7150,31 @@ def test_handover_ownership_and_scope(
     cards = client.get("/api/me/bikes").json()
     assert len(cards) == 1 and cards[0]["bike_unit_id"] == bike
     assert cards[0]["events"] == []
+
+    def poster() -> str | None:
+        media = client.get("/api/me/bikes").json()[0]["media"]
+        assert media is None or media["glb_path"] is None
+        return media and str(media["poster_path"])
+
+    # Without reviewed media: the photo it was sold with, else the one the shop has.
+    assert poster() is None
+    with Session(database_engine()) as db, db.begin():
+        line = db.scalars(select(OrderLine).where(OrderLine.order_id == order_id)).one()
+        product = db.get_one(Product, db.get_one(Variant, line.variant_id).product_id)
+        product.provenance = {
+            **product.provenance,
+            "photos": [
+                {"url": "/photos/example/1.webp", "color": "another"},
+                {"url": "/photos/example/2.webp", "color": line.finish},
+            ],
+        }
+    assert poster() == "/photos/example/2.webp"
+    with Session(database_engine()) as db, db.begin():
+        line = db.scalars(select(OrderLine).where(OrderLine.order_id == order_id)).one()
+        line.photos = [
+            {"url": "/api/catalogue/photos/sold", "alt_vi": "", "alt_en": ""}
+        ]
+    assert poster() == "/api/catalogue/photos/sold"
     parts_path = f"/api/me/bikes/{bike}/parts"
     add_path = f"/api/me/bikes/{bike}/items"
     assert client.get(parts_path).json() == []
