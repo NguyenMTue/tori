@@ -381,6 +381,49 @@ def test_handover_and_frame_history_still_refuse_any_other_change(shop: Shop) ->
 
 
 @accessory
+def test_migration_clears_the_words_of_accounts_deleted_before_it(shop: Shop) -> None:
+    other, person = customer_life(shop), customer_life(shop)
+    with Session(database_engine()) as db, db.begin():
+        user = db.get_one(User, person.id)
+        erase(db, user, *lock_history(db, user))
+    # Before the migration a deletion left these words where they were.
+    staff_words(shop, other)
+    staff_words(shop, person)
+    assert traces(person.mark) == {"handover_events", "frame_serials"}
+    theirs = desk_rows(other)
+    (inspected, replaced), (misread, corrected) = desk_rows(person)
+    revision = ScriptDirectory.from_config(Config("alembic.ini")).get_revision(
+        "f_deletion_notes"
+    )
+    assert revision is not None
+
+    def migrate() -> int:
+        """Run it over the rows above; return how many rows it wrote."""
+        written = """SELECT count(*) FROM (SELECT xmin FROM handover_events
+            UNION ALL SELECT xmin FROM frame_serials) AS history
+            WHERE xmin = pg_current_xact_id()::xid"""
+        with (
+            database_engine().begin() as connection,
+            Operations.context(MigrationContext.configure(connection)),
+        ):
+            revision.module.downgrade()
+            revision.module.upgrade()
+            return int(connection.scalars(text(written)).one())
+
+    assert migrate() >= 2
+    facts = {**replaced["facts"], "consent_reference": "[deleted]"}
+    cleared = (
+        [inspected, {**replaced, "facts": facts}],
+        [misread, {**corrected, "reason": "[deleted]"}],
+    )
+    assert desk_rows(person) == cleared
+    assert desk_rows(other) == theirs
+    assert migrate() == 0
+    assert desk_rows(person) == cleared
+    assert desk_rows(other) == theirs
+
+
+@accessory
 def test_staff_words_on_a_cash_order_go_and_the_amounts_stay(shop: Shop) -> None:
     other, person = customer_life(shop), customer_life(shop)
 

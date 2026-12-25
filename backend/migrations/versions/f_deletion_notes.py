@@ -37,6 +37,28 @@ def upgrade() -> None:
         END;
         $$
     """)
+    # Accounts deleted before this kept these words; their orders carry the marker.
+    op.execute("""
+        UPDATE handover_events
+        SET facts = facts || '{"consent_reference": "[deleted]"}'
+        FROM order_units
+        JOIN order_lines ON order_lines.id = order_units.line_id
+        JOIN orders ON orders.id = order_lines.order_id
+        WHERE order_units.id = handover_events.unit_id
+            AND orders.request_digest = '[deleted]'
+            AND facts ? 'consent_reference'
+            AND facts ->> 'consent_reference' IS DISTINCT FROM '[deleted]'
+    """)
+    op.execute("""
+        UPDATE frame_serials
+        SET reason = '[deleted]'
+        FROM order_units
+        JOIN order_lines ON order_lines.id = order_units.line_id
+        JOIN orders ON orders.id = order_lines.order_id
+        WHERE order_units.id = frame_serials.unit_id
+            AND orders.request_digest = '[deleted]'
+            AND reason <> '[deleted]'
+    """)
 
 
 def downgrade() -> None:
