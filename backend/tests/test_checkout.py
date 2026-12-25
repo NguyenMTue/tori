@@ -2682,14 +2682,25 @@ def test_discount_rounding_and_stable_unit_ties() -> None:
         unavailable_detail: object = unavailable.value.detail
         assert unavailable_detail == {"code": "discount_unavailable"}
     for total, currency, line_count, expected in (
-        (100_000_000, "USD", 1, "charge_above_maximum"),
-        (10_000, "VND", 101, "charge_too_many_lines"),
+        (
+            100_000_000,
+            "USD",
+            1,
+            {"code": "charge_above_maximum", "limit": 99_999_999, "currency": "USD"},
+        ),
+        (
+            9_999,
+            "VND",
+            1,
+            {"code": "charge_below_minimum", "limit": 10_000, "currency": "VND"},
+        ),
+        (10_000, "VND", 101, {"code": "charge_too_many_lines", "limit": 100}),
     ):
         with pytest.raises(HTTPException) as limit_err:
             check_charge(total, currency, line_count)
         assert limit_err.value.status_code == 409
         limit_detail: object = limit_err.value.detail
-        assert limit_detail == {"code": expected}
+        assert limit_detail == expected
 
 
 def test_discount_stack_and_version_revalidated_on_pay(

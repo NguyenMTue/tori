@@ -11,6 +11,7 @@ import { thumbnail } from "./media";
 import { rewardNumber } from "./rewards";
 import { OrderWarranty } from "./warranty";
 import { NativeSelect, NativeSelectOption } from "./components/ui/native-select";
+import { storeName, useStores } from "./use-stores";
 import { Loading, WaitButton } from "./states";
 import { GuestDone } from "./guest-done";
 
@@ -28,7 +29,7 @@ interface Order {
   pickup_store_id: number | null;
   pickup_earliest_at: string | null;
   can_book: boolean;
-  lines: { id: string; name: string; size: string | null; finish: string | null; options?: Record<string, string>; quantity: number; photos?: { url: string; alt_vi: string; alt_en: string }[] }[];
+  lines: { id: string; name: string; options: Record<string, string>; quantity: number; photos?: { url: string; alt_vi: string; alt_en: string }[] }[];
   units: { id: string; line_id: string; shipment_id: string | null; net_minor: number; disposition: string }[];
   shipments: { id: string; status: string; promised_on: string; tracking: string | null }[];
   transfers: { id: string; status: string }[];
@@ -71,6 +72,7 @@ function OrderView({ locale, orderId, result }: { locale: Locale; orderId: strin
   const [slot, setSlot] = useState("");
   const [booking, setBooking] = useState(false);
   const [bookFailed, setBookFailed] = useState(false);
+  const pickupStore = useStores()?.find((store) => store.id === order?.pickup_store_id);
   const storeId = order?.can_book && !result ? order.pickup_store_id : null;
 
   useEffect(() => { heading.current?.focus(); }, []);
@@ -134,6 +136,7 @@ function OrderView({ locale, orderId, result }: { locale: Locale; orderId: strin
     {order && <>
       {!result && <p role="status">{status(order.state)}</p>}
       <p>{text.reference}: <strong>{order.id}</strong></p>
+      {pickupStore && <p>{text.pickup}: <strong>{storeName(pickupStore, locale)}</strong></p>}
       {order.state === "pending" && <p>{text.pendingPayment}</p>}
       {order.state === "checking" && <p>{text.payment}</p>}
       {order.state === "pending" && order.total_minor > 0 && <p><Link to={`/checkout?payment=${encodeURIComponent(order.id)}`}>{text.resume}</Link></p>}
@@ -147,7 +150,7 @@ function OrderView({ locale, orderId, result }: { locale: Locale; orderId: strin
           const quantity = line.quantity - (order.aftercare?.return_claims ?? []).filter((claim) => claim.status === "exchanged" && order.units.some((unit) => unit.id === claim.unit_id && unit.line_id === line.id)).length;
           if (!quantity) return null;
           const photo = line.photos?.[0];
-          return <li key={line.id}>{photo && <img className="me-2 inline-block h-12 w-16 object-contain" src={thumbnail(photo.url)} alt={photo[locale === "vi" ? "alt_vi" : "alt_en"]} loading="lazy" />}{quantity} × {line.name}{(line.size || line.finish ? [line.size, line.finish] : [optionText(line.options ?? {}, locale)]).filter(Boolean).map((option, index) => <span key={index}> · {option}</span>)}</li>;
+          return <li key={line.id}>{photo && <img className="me-2 inline-block h-12 w-16 object-contain" src={thumbnail(photo.url)} alt={photo[locale === "vi" ? "alt_vi" : "alt_en"]} loading="lazy" />}{quantity} × {[line.name, optionText(line.options, locale)].filter(Boolean).join(" · ")}</li>;
         })}</ul></>}
         <OrderWarranty path={path} version={version} reload={() => setVersion((current) => current + 1)} locale={locale} />
         {order.state === "kept" && !order.shipments.length && order.units?.length > 0 && order.appointment?.state !== "collected" && order.units.every((unit) => unit.disposition === "restored" || unit.disposition === "awaiting_receipt") && <p>{locale === "vi" ? "Đã hủy hàng nhận tại cửa hàng" : "Pickup goods cancelled"}</p>}
