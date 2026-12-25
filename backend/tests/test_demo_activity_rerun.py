@@ -28,6 +28,7 @@ from tori.models import (
     SupportThread,
     TradeIn,
     WarrantyRequest,
+    WorkshopDay,
 )
 from tori.rates import database_time
 
@@ -214,5 +215,12 @@ def test_demo_activity_rerun_takes_a_half_done_repair_and_warranty_on(
             assert times or column is TradeIn.requested_at
             assert all(at.microsecond == 0 for at in times)
         assert set(db.scalars(select(RepairQuote.version))) == {1}
+    # A rerun with nothing left to do needs no free workshop day.
+    with Session(engine) as db, db.begin():
+        db.execute(
+            update(WorkshopDay)
+            .where(WorkshopDay.day > database_time(db).date())
+            .values(intervals=[])
+        )
     added, stuck, _, _ = seed_activity(engine, orders=60)
     assert stuck == [] and not any(added.values())
