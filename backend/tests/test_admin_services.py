@@ -448,9 +448,9 @@ def test_deactivated_assessment_owner_can_reschedule(
         )
         assert moved.status_code == 200, moved.text
         assert moved.json()["state"] == "booked"
-        assert datetime.fromisoformat(moved.json()["starts_at"]) == datetime.fromisoformat(
-            later_slot
-        )
+        assert datetime.fromisoformat(
+            moved.json()["starts_at"]
+        ) == datetime.fromisoformat(later_slot)
     finally:
         with Session(database_engine()) as db, db.begin():
             if booking_id is not None:

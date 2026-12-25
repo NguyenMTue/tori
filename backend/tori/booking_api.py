@@ -132,9 +132,7 @@ def list_services(db: Database) -> ServiceCatalogue:
         services=[
             ServiceView.model_validate(service)
             for service in db.scalars(
-                select(Service)
-                .where(Service.active.is_(True))
-                .order_by(Service.code)
+                select(Service).where(Service.active.is_(True)).order_by(Service.code)
             )
         ],
         stores=[
@@ -278,9 +276,7 @@ def edit_workshop_day(
         return WorkshopDayEdit(revision=calendar.revision, intervals=intervals)
 
 
-ServiceCode = Annotated[
-    str, Path(max_length=64, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
-]
+ServiceCode = Annotated[str, Path(max_length=64, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")]
 
 
 class ServiceUpdate(BaseModel):
@@ -299,9 +295,7 @@ class ServiceUpdate(BaseModel):
     @model_validator(mode="after")
     def valid_assessment(self) -> "ServiceUpdate":
         if self.assessment and (self.price_vnd != 0 or self.minutes > 120):
-            raise ValueError(
-                "Assessment services must be free and at most 120 minutes"
-            )
+            raise ValueError("Assessment services must be free and at most 120 minutes")
         return self
 
 
