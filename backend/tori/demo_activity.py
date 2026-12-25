@@ -894,7 +894,14 @@ def seed_activity(
             stuck.append(plan.key)
         elif result == "taken":
             taken.append(plan.key)
-    for number in range(1, booking_count + 1):
+    with Session(engine) as db:
+        workshop = db.get_one(Service, "repair-assessment").active
+    if not workshop:
+        print(
+            "The service repair-assessment is switched off, so no workshop bookings "
+            "and no repairs; a rerun with it switched on adds them."
+        )
+    for number in range(1, booking_count + 1) if workshop else ():
         booked = activity.run_booking(number)
         if booked == "added":
             added["bookings"] += 1
@@ -903,5 +910,5 @@ def seed_activity(
         elif booked == "full":
             full.append(f"demo-activity-booking-{number:02}")
     life = Life(activity, history.orders, moment(until, 0), orders)
-    followed, stopped = life.run()
+    followed, stopped = life.run(workshop)
     return added | followed, stuck + stopped, taken, full

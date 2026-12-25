@@ -43,6 +43,7 @@ from tori.models import (
     WorkshopDay,
 )
 from tori.rates import database_time, local_time
+from tori.trade_in_credit import quote_validity
 
 # A module name, so pytest finds the fixture.
 empty_database = demo_helpers.empty_database
@@ -236,6 +237,13 @@ def test_demo_activity_is_opt_in_quiet_and_added_once(
         assert set(db.scalars(select(TradeIn.status))) == (
             {"requested", "quoted", "declined"} if photos else set()
         )
+        # A quote holds for 30 days from the day it was given, also in the past.
+        for old_bike in db.scalars(select(TradeIn)):
+            assert old_bike.expires_at == (
+                old_bike.updated_at + quote_validity
+                if old_bike.status == "quoted"
+                else None
+            )
         assert db.scalar(select(func.count()).select_from(SupportThread)) == 10
         check_daily_stock(db)
         still_due = select(Order.deadline).join(Payment, Payment.order_id == Order.id)
@@ -278,6 +286,35 @@ def test_demo_activity_skips_a_booking_whose_workshop_day_is_closed(
     _, stuck, taken, full = seed_activity(engine, orders=20)
     assert stuck == [] and taken == []
     assert full == [f"demo-activity-booking-{number:02}" for number in (1, 15, 29)]
+
+
+def test_demo_activity_leaves_the_workshop_out_while_its_service_is_switched_off(
+    empty_database: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TORI_CASH_ENABLED", "0")
+    status, output = run("alembic", "upgrade", "head")
+    assert status == 0, output
+    status, output = run("tori.demo")
+    assert status == 0, output
+
+    def switch(active: bool) -> None:
+        with Session(database_engine()) as db, db.begin():
+            db.get_one(Service, "repair-assessment").active = active
+
+    switch(False)
+    status, output = run("tori.demo", "--activity", "--orders", "20")
+    assert status == 0, output
+    assert "Traceback" not in output
+    assert "repair-assessment is switched off" in output
+    counts = activity_counts()
+    assert counts["orders"] > 0 and counts["assessments"] == 0
+    # The service comes back: a rerun adds only what was left out.
+    switch(True)
+    status, output = run("tori.demo", "--activity", "--orders", "20")
+    assert status == 0, output
+    assert "switched off" not in output
+    again = activity_counts()
+    assert again["assessments"] > 0 and again["orders"] == counts["orders"]
 
 
 def test_demo_history_is_the_same_plan_for_the_same_seed_and_end_day(

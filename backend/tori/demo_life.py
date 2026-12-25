@@ -39,6 +39,7 @@ from tori.models import (
     WorkshopDay,
 )
 from tori.rates import database_time, local_time
+from tori.trade_in_credit import quote_validity
 
 repair_count = 25
 # A bike handed over later than this before the end day has no repair or warranty yet.
@@ -519,6 +520,8 @@ class Life:
             row = db.get_one(TradeIn, trade_id)
             row.requested_at = at
             row.updated_at = at if credit == 0 else at + timedelta(days=1)
+            if row.status == "quoted":
+                row.expires_at = row.updated_at + quote_validity
             for photo_row in db.scalars(
                 select(ReturnPhoto).where(ReturnPhoto.trade_in_id == trade_id)
             ):
@@ -527,7 +530,7 @@ class Life:
 
     # ----------------------------------------------------------------------
 
-    def run(self) -> tuple[dict[str, int], list[str]]:
+    def run(self, workshop: bool) -> tuple[dict[str, int], list[str]]:
         """Counts of what was added, and the keys that a rule of the shop stopped."""
         added = dict.fromkeys(
             ("handovers", "repairs", "warranties", "chats", "trade_ins"), 0
@@ -542,7 +545,7 @@ class Life:
         steps: list[tuple[str, Any, tuple[Any, ...]]] = [
             ("handovers", self.check, (plan,)) for plan in self.bikes
         ]
-        rounds = [(plan, share) for share in repair_at for plan in settled]
+        rounds = [(plan, share) for share in repair_at for plan in settled if workshop]
         steps += [
             ("repairs", self.repair, (number, plan, share))
             for number, (plan, share) in enumerate(
