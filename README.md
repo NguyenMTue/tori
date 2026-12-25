@@ -55,9 +55,9 @@ following weeks. It stops without changes when the database has orders;
 `--allow-orders` adds the missing data anyway.
 
 For a staff desk with something to pick in a local demo, run it with `--activity` and
-then with `--desk-samples`: open returns, workshop visits and fit evidence that nobody
-measured. Never use the last one on a public shop, because it would tell customers
-that those parts fit.
+then with `--desk-samples --local-only`: open returns, workshop visits and fit evidence
+that nobody measured. Never use the last one on a public shop, because it would tell
+customers that those parts fit; without `--local-only` it stops and changes nothing.
 
 The same command creates the demo accounts whose passwords (12 to 256
 characters) are in its environment. An existing account keeps its password.
@@ -318,12 +318,13 @@ be submitted explicitly before they can be used.
 
 ## Staff pickup and stock
 
-A card order in VND above 99,999,999 VND, the most the shop takes in one card
-charge, is paid with a deposit: 10% of the total after every reduction, rounded up
-to 1,000 VND, by card now, and the rest at the store. It needs pickup at a store
+A card order above 99,999,999 VND, the most the shop takes in one card charge, is
+paid with a deposit: 10% of the total after every reduction, rounded up to 1,000 VND,
+by card now, and the rest at the store. It needs pickup at a store
 that has all the items and no workshop service in the cart. The store holds the
 goods for 7 days from the payment of the deposit, so the pickup time must end
-within 7 days. Unpaid cash orders and open deposit orders count together: at most
+within 7 days. An English order whose goods are above the limit is in VND too, not in
+USD, so the same rule holds. Unpaid cash orders and open deposit orders count together: at most
 3 per account and per phone number, and 2 units of one variant. Staff record the exact rest in the “Cash” section, with a payment
 reference if there is one, before handing over the items. If the customer cancels
 before pickup, staff refuse the order or nobody collects it in time, the order
