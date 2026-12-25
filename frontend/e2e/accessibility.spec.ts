@@ -1,5 +1,5 @@
 import { AxeBuilder } from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 
 const pages = [
   "/", "/bikes", "/bikes/giant-defy-advanced-2", "/riding-gear", "/gear/fizik-kudo-mips", "/compare", "/fit", "/bench",
@@ -7,25 +7,113 @@ const pages = [
   "/terms", "/shipping", "/returns", "/privacy",
 ];
 
+async function check(page: Page, path: string) {
+  await page.goto(path);
+  await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  await expect(page.locator("main [data-slot=skeleton]")).toHaveCount(0);
+  for (const theme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: theme });
+    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    const axe = new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]);
+    // A journal card is named by its title alone on purpose, see journal.spec.ts; the rule wants the description too.
+    if (path === "/journal") axe.disableRules("label-content-name-mismatch");
+    const { violations } = await axe.analyze();
+    expect.soft(violations.flatMap(({ id, nodes }) => nodes.map(({ target, failureSummary }) => `${theme} ${id} ${target}: ${failureSummary}`))).toEqual([]);
+  }
+}
+
 for (const path of pages) {
   test(`axe finds no WCAG A or AA fault on ${path}`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });
-    if (path === "/cart" || path === "/checkout") {
-      await page.goto("/gear/wahoo-rpm-cadence-sensor");
-      await page.getByRole("button", { name: "Thêm vào giỏ (không lắp đặt)" }).click();
-      await expect(page.getByText("Đã thêm vào giỏ hàng.")).toBeVisible();
-    }
-    await page.goto(path);
-    await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible();
-    await page.waitForLoadState("networkidle");
-    for (const theme of ["light", "dark"] as const) {
-      await page.emulateMedia({ colorScheme: theme });
-      await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
-      const axe = new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]);
-      // A journal card is named by its title alone on purpose, see journal.spec.ts; the rule wants the description too.
-      if (path === "/journal") axe.disableRules("label-content-name-mismatch");
-      const { violations } = await axe.analyze();
-      expect.soft(violations.flatMap(({ id, nodes }) => nodes.map(({ target, failureSummary }) => `${theme} ${id} ${target}: ${failureSummary}`))).toEqual([]);
-    }
+    if (path === "/cart" || path === "/checkout") await addToCart(page);
+    await check(page, path);
   });
 }
+
+async function addToCart(page: Page) {
+  await page.goto("/gear/wahoo-rpm-cadence-sensor");
+  await page.getByRole("button", { name: "Thêm vào giỏ (không lắp đặt)" }).click();
+  await expect(page.getByText("Đã thêm vào giỏ hàng.")).toBeVisible();
+}
+
+// One sign-in per worker and account: every worker has its own API, and sign-ins are limited per minute.
+const sessions = new Map<string, Awaited<ReturnType<BrowserContext["cookies"]>>>();
+
+async function signIn(page: Page, origin: string, email: string) {
+  const saved = sessions.get(email);
+  if (saved) return page.context().addCookies(saved);
+  const login = await page.request.post("/api/auth/login", { headers: { origin }, data: { email, password: "aftercare-fixture" } });
+  expect(login.status(), await login.text()).toBe(200);
+  sessions.set(email, await page.context().cookies());
+}
+
+/** Orders one accessory, free with the fixture's code, so no payment is needed. */
+async function placeOrder(page: Page, origin: string, key: string) {
+  const headers = { origin };
+  const stores = await (await page.request.get("/api/stores")).json() as { id: number; code: string }[];
+  const store = stores.find((item) => item.code === "hcmc")!.id;
+  const slots = await (await page.request.get(`/api/pickup-slots?store_id=${store}`)).json() as { id: number; available: number }[];
+  const cart = await (await page.request.get("/api/cart")).json();
+  const added = await page.request.put("/api/cart/lines/TORI-WAHOO-RPM-CADENCE-SENSOR-1", {
+    headers, data: { checkout_id: cart.checkout_id, revision: cart.revision, quantity: 1 },
+  });
+  expect(added.status(), await added.text()).toBe(200);
+  const { checkout_id, revision } = await added.json();
+  const quote = await page.request.post("/api/quotes", {
+    headers, data: { checkout_id, revision, locale: "vi", pickup_store_id: store, pickup_slot_id: slots.find((slot) => slot.available > 0)!.id, discount_codes: ["E2E-FREE"] },
+  });
+  expect(quote.status(), await quote.text()).toBe(201);
+  const placed = await page.request.post("/api/orders", {
+    headers: { ...headers, "Idempotency-Key": key },
+    data: { checkout_id, revision, quote_id: (await quote.json()).quote_id, email: "axe-buyer@example.test", name: "Axe Buyer", phone: "0900000000" },
+  });
+  expect(placed.status(), await placed.text()).toBe(201);
+  return (await placed.json()).order_id as string;
+}
+
+// reviewer-* is a fixture customer whose orders no other spec counts.
+const buyer = (project: string) => `reviewer-${project}@example.test`;
+
+for (const path of ["/account", "/account/security", "/me/bikes", "/cart", "/checkout", "/orders/:id", "/support", "/workshop", "/assistant"]) {
+  test(`axe finds no WCAG A or AA fault for a signed-in customer on ${path}`, async ({ page, baseURL }, info) => {
+    await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });
+    await signIn(page, baseURL!, buyer(info.project.name));
+    if (path === "/cart" || path === "/checkout") await addToCart(page);
+    const id = path === "/orders/:id" ? await placeOrder(page, baseURL!, `axe-${info.testId}-${info.retry}-${info.repeatEachIndex}`) : "";
+    await check(page, path.replace(":id", id));
+    // Not the sign-in page that a lost session would have led to.
+    await expect(page).toHaveURL(path.replace(":id", id));
+    expect((await page.request.get("/api/me")).status()).toBe(200);
+  });
+}
+
+for (const path of [
+  "/admin/orders", "/admin/orders/:id", "/admin/pickup-queue", "/admin/stock", "/admin/pickup-calendar", "/admin/delivery-areas",
+  "/admin/delivery-fees", "/admin/workshop-calendar", "/admin/workshop/assessments", "/admin/support", "/admin/users",
+  "/admin/account-deletions", "/admin/revenue", "/admin/assistant", "/admin/discounts", "/admin/rewards", "/admin/audit",
+  "/admin/csv", "/admin/products", "/admin/products/giant-defy-advanced-2", "/admin/products/giant-defy-advanced-2/photos",
+  "/admin/categories", "/admin/journal", "/admin/journal/edit",
+]) {
+  test(`axe finds no WCAG A or AA fault for an administrator on ${path}`, async ({ page, baseURL }, info) => {
+    await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });
+    let id = "";
+    if (path === "/admin/orders/:id") {
+      await signIn(page, baseURL!, buyer(info.project.name));
+      id = await placeOrder(page, baseURL!, `axe-${info.testId}-${info.retry}-${info.repeatEachIndex}`);
+      await page.context().clearCookies();
+    }
+    await signIn(page, baseURL!, "delivery-admin@example.test");
+    await check(page, path.replace(":id", id));
+    // The desk itself, not its sign-in form.
+    await expect(page.getByText("delivery-admin@example.test").first()).toBeVisible();
+  });
+}
+
+test("axe finds no WCAG A or AA fault on the staff sign-in and a staff member's desk", async ({ page, baseURL }) => {
+  await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });
+  await check(page, "/admin");
+  await signIn(page, baseURL!, "aftercare-staff@example.test");
+  await check(page, "/admin/orders");
+  await expect(page.getByText("aftercare-staff@example.test").first()).toBeVisible();
+});

@@ -15,6 +15,7 @@ from sqlalchemy import case, delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
+from tori.address import normalize_email
 from tori.db import Database
 from tori.login_providers import (
     FacebookLogin,
@@ -31,6 +32,7 @@ from tori.models import (
     Identity,
     LoginLimit,
     MailProof,
+    OrderAccessGrant,
     SocialSignupProof,
     User,
 )
@@ -182,7 +184,7 @@ def rate_limit(
         window = window.replace(minute=window.minute // 30 * 30)
     allowed = True
     if account is not None:
-        digest = token_hash(account.strip().lower()).hex()
+        digest = token_hash(normalize_email(account)).hex()
         allowed = count_attempt(db, f"{client}:{digest}", window) <= account_attempts
     # Repeats on a blocked account do not use up the shared address.
     if allowed:
@@ -214,7 +216,7 @@ def token_hash(token: str) -> bytes:
 
 
 def end_guest_conversation(db: Session, request: Request) -> UUID | None:
-    """The guest cookie outlives a sign-in and a sign-out; its conversation does not."""
+    """The guest cookie outlives a sign-in; its conversation does not."""
     guest = request.cookies.get("__Host-tori-guest")
     if not guest:
         return None
@@ -302,7 +304,7 @@ def issue_session(
 @router.post("/auth/login", dependencies=[Depends(require_origin)])
 def login(data: Credentials, req: Request, res: Response, db: Database) -> Profile:
     rate_limit(db, req, account=data.email)
-    email = data.email.strip().lower()
+    email = normalize_email(data.email)
     # Counted for every address, known or not, so the cap reveals no account.
     failures, window = failure_key(email), half_hour()
     user = db.scalar(
@@ -366,15 +368,33 @@ def me(user: Annotated[User, Depends(current_user)]) -> Profile:
 
 @router.post("/logout", status_code=204, dependencies=[Depends(require_origin)])
 def logout(request: Request, db: Database) -> Response:
-    end_guest_conversation(db, request)
+    # The session goes before the guest, as in a cart request; else the two can deadlock.
     token = request.cookies.get(session_cookie)
     if token:
         db.execute(
             delete(LoginSession).where(LoginSession.token_hash == token_hash(token))
         )
+    end_guest_conversation(db, request)
+    # The next person on this browser gets no guest orders or bookings. The guest
+    # row stays under a token nobody holds, so its mailed order links still work.
+    guest = request.cookies.get("__Host-tori-guest")
+    if guest:
+        db.execute(
+            update(GuestSession)
+            .where(GuestSession.token_hash == token_hash(guest))
+            .values(token_hash=token_hash(secrets.token_urlsafe(32)))
+        )
+    grant = request.cookies.get("__Host-tori-order")
+    if grant:
+        db.execute(
+            delete(OrderAccessGrant).where(
+                OrderAccessGrant.token_hash == token_hash(grant)
+            )
+        )
     db.commit()
     response = Response(status_code=204)
-    response.delete_cookie(session_cookie, secure=True, httponly=True, samesite="lax")
+    for cookie in (session_cookie, "__Host-tori-guest", "__Host-tori-order"):
+        response.delete_cookie(cookie, secure=True, httponly=True, samesite="lax")
     return response
 
 

@@ -5,6 +5,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from struct import pack, unpack
 from typing import Any
+from unicodedata import normalize
 from uuid import UUID, uuid4
 from zlib import compress, crc32
 
@@ -22,6 +23,7 @@ from tori.db import database_engine
 from tori.demo import catalogue_path
 from tori.main import app
 from tori.models import (
+    AdminAuditEvent,
     Bike,
     Inventory,
     Product,
@@ -162,6 +164,26 @@ def test_audit_filters_paging_and_atomic_append(
         )
 
 
+def test_audit_lists_an_action_from_a_newer_release(
+    workspace: tuple[str, str, str],
+) -> None:
+    unique, _, _ = workspace
+    client = TestClient(app, base_url=origin, client=(unique, 5000))
+    sign_in(client, unique, "admin")
+    with Session(database_engine()) as db, db.begin():
+        actor = db.scalar(
+            select(User.id).where(User.email == f"{unique}-admin@example.test")
+        )
+        assert actor is not None
+        db.add(AdminAuditEvent(actor_id=actor, action="future.action"))
+    listed = client.get("/api/admin/audit", params={"actor_id": str(actor)})
+    assert listed.status_code == 200, listed.text
+    assert [entry["action"] for entry in listed.json()["entries"]] == ["future.action"]
+    # The filter still takes known actions only.
+    refused = client.get("/api/admin/audit", params={"action": "future.action"})
+    assert refused.status_code == 422
+
+
 def test_category_rename_retire_and_keep_references(
     workspace: tuple[str, str, str],
 ) -> None:
@@ -225,6 +247,31 @@ def test_category_rename_retire_and_keep_references(
         client.patch(path, headers=headers, json={**edit, "revision": 3}).status_code
         == 409
     )
+
+
+def test_product_search_ignores_accents(workspace: tuple[str, str, str]) -> None:
+    unique, path, slug = workspace
+    client = TestClient(app, base_url=origin, client=(unique, 5000))
+    sign_in(client, unique, "admin")
+
+    def found(term: str) -> bool:
+        rows = client.get("/api/admin/products", params={"search": term})
+        assert rows.status_code == 200, rows.text
+        return slug in {row["slug"] for row in rows.json()}
+
+    names = ("Xe đạp Đường phố", normalize("NFD", "Xe đạp Đường phố"), "XE DAP DUONG")
+    for revision, name in enumerate(names, 1):
+        copy = {"name": f"{name} {unique}", "description": ""}
+        saved = client.patch(
+            path,
+            headers={"Origin": origin},
+            json={"revision": revision, "vi": copy, "en": copy},
+        )
+        assert saved.status_code == 200, saved.text
+        for typed in ("xe dap", "xe đạp", "XE ĐẠP", normalize("NFD", "xe đạp")):
+            assert found(f"{typed} duong"), (name, typed)
+        assert found(slug.upper())
+        assert not found("xe_dap duong")
 
 
 def png(width: int = 1, height: int = 1) -> bytes:

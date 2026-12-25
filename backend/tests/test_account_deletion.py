@@ -30,7 +30,7 @@ from test_account_data import (
     warranty_life,
 )
 from test_account_security import FixedClock, mails
-from test_cash import sign_in
+from test_cash import cash_headers, history, sign_in
 from test_checkout import audit_mark, pay_request, pickup_slot
 from test_social_signup import FakeProvider
 
@@ -49,7 +49,9 @@ from tori.models import (
     Assessment,
     Booking,
     CartLine,
+    FitNotice,
     FrameSerial,
+    HardwareFitEvidence,
     Identity,
     Order,
     OrderClaim,
@@ -67,6 +69,7 @@ from tori.models import (
     SupportMessage,
     SupportThread,
     User,
+    Variant,
     WarrantyRequest,
 )
 from tori.models import Session as LoginSession
@@ -252,6 +255,175 @@ def test_warranty_words_go_and_the_claim_and_frame_stay(shop: Shop) -> None:
     )
     assert frame(serial) == frame(kept) == ("Tori", True)
     assert warranty_rows(other) == theirs
+
+
+@accessory
+def test_staff_words_on_a_cash_order_go_and_the_amounts_stay(shop: Shop) -> None:
+    other, person = customer_life(shop), customer_life(shop)
+
+    def missed_then_paid(buyer: Person) -> tuple[UUID, int]:
+        order = test_account_data.place(buyer.client, shop, buyer.mark, "cash_delivery")
+        detail = buyer.client.get(f"/api/orders/{order}").json()
+        shipment = f"/api/admin/orders/{order}/shipments/{detail['shipments'][0]['id']}"
+        sent = shop.staff.post(f"{shipment}/dispatch", json={"tracking": "demo"})
+        assert sent.status_code == 200, sent.text
+        amount: int = detail["total_minor"]
+        for step in (
+            {
+                "action": "absent",
+                "failed_attempts": 0,
+                "reason": f"Nobody home, call {buyer.mark}",
+            },
+            {"action": "collect", "amount_minor": amount},
+        ):
+            done = shop.staff.post(
+                f"{shipment}/cash", headers=cash_headers(uuid4().hex), json=step
+            )
+            assert done.status_code == 200, done.text
+        return order, amount
+
+    def refused_at_counter(buyer: Person) -> UUID:
+        terms: dict[str, int | str] = {
+            "pickup_store_id": shop.stores[0],
+            "pickup_slot_id": pickup_slot(shop.stores[0]),
+            "payment_method": "cash_pickup",
+        }
+        placed = buyer.client.post(
+            "/api/orders",
+            headers=cash_headers(uuid4().hex),
+            json={
+                **pay_request(buyer.client, shop.sku, 1, **terms),
+                "payment_method": "cash_pickup",
+            },
+        )
+        assert placed.status_code == 201, placed.text
+        order = UUID(placed.json()["order_id"])
+        done = shop.staff.post(
+            f"/api/admin/orders/{order}/cash/pickup",
+            headers=cash_headers(uuid4().hex),
+            json={"action": "refuse", "reason": f"Refused by {buyer.mark}"},
+        )
+        assert done.status_code == 200, done.text
+        return order
+
+    def refused_at_door_then_returned(buyer: Person) -> UUID:
+        order = test_account_data.place(buyer.client, shop, buyer.mark, "cash_delivery")
+        detail = buyer.client.get(f"/api/orders/{order}").json()
+        shipment = f"/api/admin/orders/{order}/shipments/{detail['shipments'][0]['id']}"
+        sent = shop.staff.post(f"{shipment}/dispatch", json={"tracking": "demo"})
+        assert sent.status_code == 200, sent.text
+        for step in (
+            {"action": "refuse", "reason": f"Refused by {buyer.mark}"},
+            {
+                "action": "return",
+                "condition": "saleable",
+                "reason": f"Back from {buyer.mark}",
+            },
+        ):
+            done = shop.staff.post(
+                f"{shipment}/cash", headers=cash_headers(uuid4().hex), json=step
+            )
+            assert done.status_code == 200, done.text
+        return order
+
+    def amounts(orders: list[UUID]) -> list[tuple[int, str]]:
+        with Session(database_engine()) as db:
+            rows = [db.get_one(Payment, order) for order in orders]
+            return [(row.expected_minor, row.state) for row in rows]
+
+    kept, paid = missed_then_paid(other), missed_then_paid(person)
+    theirs, mine = (
+        [refused_at_counter(buyer), refused_at_door_then_returned(buyer)]
+        for buyer in (other, person)
+    )
+    steps = ("cash:pickup_refused", "cash:refuse:", "cash:return:")
+    their_steps = [history(order, step) for order in theirs for step in steps]
+    my_steps = [history(order, step) for order in mine for step in steps]
+    assert [len(rows) for rows in my_steps] == [1, 0, 0, 0, 1, 1]
+    owed = amounts(mine)
+    assert all(amount > 0 and state == "void" for amount, state in owed)
+    missed = {"store_id": shop.stores[0], "reason": f"Nobody home, call {other.mark}"}
+    assert history(kept[0], "cash:absent") == [(shop.staff_id, missed)]
+    assert "order_history" in traces(person.mark)
+
+    requested(person.client)
+    assert confirm(shop.admin, person) == (204, None)
+
+    assert traces(person.mark) == set()
+    assert history(paid[0], "cash:absent") == [
+        (shop.staff_id, {**missed, "reason": "[deleted]"})
+    ]
+    assert history(kept[0], "cash:absent") == [(shop.staff_id, missed)]
+    assert [history(order, step) for order in mine for step in steps] == [
+        [(actor, {**details, "reason": "[deleted]"}) for actor, details in rows]
+        for rows in my_steps
+    ]
+    assert [history(order, step) for order in theirs for step in steps] == their_steps
+    assert amounts(mine) == owed
+    for order, amount in (kept, paid):
+        collected = {"store_id": shop.stores[0], "amount_minor": amount}
+        assert history(order, "deliver:") == [(shop.staff_id, collected)]
+
+
+@accessory
+def test_staff_words_on_a_workshop_visit_go_and_the_rest_stays(shop: Shop) -> None:
+    other, person = customer_life(shop), customer_life(shop)
+    attested = {"kind": "confirmed_not_fitted", "actor_id": str(shop.staff_id)}
+    resolved = {"kind": "loose_consent", "actor_id": str(shop.staff_id)}
+    with Session(database_engine()) as db, db.begin():
+        part = db.scalars(select(Variant).where(Variant.sku == shop.sku)).one()
+        evidence = HardwareFitEvidence(
+            host_variant_id=part.id,
+            attachment_variant_id=part.id,
+            host_revision=part.revision,
+            attachment_revision=part.revision,
+            interface="valve",
+            evidence={},
+        )
+        db.add(evidence)
+        db.flush()
+        for buyer in (other, person):
+            db.add_all(
+                [
+                    RepairQuote(
+                        assessment_id=UUID(buyer.booking),
+                        version=1,
+                        author_id=shop.staff_id,
+                        issued_at=database_time(db),
+                        reason=f"Agreed by phone with {buyer.mark}",
+                        decision="refused",
+                    ),
+                    FitNotice(
+                        booking_id=UUID(buyer.booking),
+                        evidence_id=evidence.id,
+                        withdrawn_at=database_time(db),
+                        reason="Measured again",
+                        staff_attestation={
+                            **attested,
+                            "reason": f"Checked with {buyer.mark}",
+                        },
+                        resolution={
+                            **resolved,
+                            "reason": f"Settled with {buyer.mark}",
+                        },
+                    ),
+                ]
+            )
+    theirs = traces(other.mark)
+    assert {"repair_quotes", "fit_notices"} <= theirs
+
+    requested(person.client)
+    assert confirm(shop.admin, person) == (204, None)
+
+    assert traces(person.mark) == set()
+    assert traces(other.mark) == theirs
+    with Session(database_engine()) as db:
+        quote = db.get_one(RepairQuote, (UUID(person.booking), 1))
+        assert (quote.reason, quote.decision) == ("[deleted]", "refused")
+        notice = db.get_one(FitNotice, UUID(person.booking))
+        assert notice.staff_attestation == {**attested, "reason": ""}
+        assert notice.resolution == {**resolved, "reason": ""}
+        assert notice.reason == "Measured again"
 
 
 @accessory
@@ -891,7 +1063,7 @@ def test_confirming_needs_a_recent_sign_in(shop: Shop) -> None:
 def test_a_reset_mail_cannot_bring_the_address_back(shop: Shop) -> None:
     client = visitor(uuid4().hex)
     email = sign_in(client)
-    with Session(database_engine()) as db, ThreadPoolExecutor(max_workers=1) as pool:
+    with ThreadPoolExecutor(max_workers=1) as pool, Session(database_engine()) as db:
         user = db.scalars(
             select(User).where(User.email == email).with_for_update()
         ).one()
@@ -1097,3 +1269,20 @@ if "psql" in " ".join(args):
         assert result.returncode == 0, result.stderr
         assert active.read_text() == "old\nnew\n"
         assert steps == (question if state != "same release" else []) + switch
+
+
+@accessory
+def test_an_ideographic_stop_in_a_guest_contact_is_a_dot(shop: Shop) -> None:
+    mark = f"pii-{uuid4().hex[:24]}"
+    owner = sign_in(visitor(uuid4().hex), email=f"{mark}@mail.example.test")
+    [day] = test_abuse_limits.open_days(shop.stores[0], 1)
+    booked = test_abuse_limits.book(
+        visitor(uuid4().hex),
+        shop.stores[0],
+        test_abuse_limits.at(day, 0),
+        f"{mark}@mail\u3002example\u3002test",
+    )
+    assert booked.status_code == 201, booked.text
+    with Session(database_engine()) as db:
+        user = db.scalars(select(User).where(User.email == owner)).one()
+        assert UUID(booked.json()["id"]) in db.scalars(guest_visits(user)).all()

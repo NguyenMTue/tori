@@ -2,7 +2,7 @@ name: CI
 
 # The e2e suite runs as four shards plus two 3D jobs (see playwright.config.ts) of the dist that the frontend job builds;
 # merge-reports joins their reports.
-# On main, the Deploy workflow runs these checks again on the merged commit before it deploys.
+# On main, the Deploy workflow runs these checks (all but api-fuzz) again on the merged commit before it deploys.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -21,6 +21,14 @@ on:
         description: "Playwright --grep filter for e2e (empty = all)"
         type: string
         default: ""
+      repeat_each:
+        description: Run every e2e test this many times to measure flakiness (empty = once)
+        type: string
+        default: ""
+      update_snapshots:
+        description: Redraw the screenshot baselines and upload them as snapshots-* artifacts; ci-ok stays red
+        type: boolean
+        default: false
 
 # A new commit cancels the older run of its pull request.
 concurrency:
@@ -73,7 +81,7 @@ jobs:
       - run: uv run --locked alembic downgrade base
       - run: uv run --locked alembic upgrade head
       # Each xdist worker gets its own database clone (backend/tests/conftest.py).
-      - run: uv run --locked pytest -n 4 --dist loadfile --cov=tori --cov-report=xml --junitxml=junit.xml -o junit_family=legacy ${RANDOMLY_SEED:+-p randomly -p no:cacheprovider --randomly-seed=$RANDOMLY_SEED}
+      - run: uv run --locked pytest -n 4 --dist worksteal --durations=30 --cov=tori --cov-report=xml --junitxml=junit.xml -o junit_family=legacy ${RANDOMLY_SEED:+-p randomly -p no:cacheprovider --randomly-seed=$RANDOMLY_SEED}
         env:
           RANDOMLY_SEED: ${{ inputs.randomly_seed }}
       # Report only until then.
@@ -172,13 +180,22 @@ jobs:
           name: web-dist
           path: frontend/dist
       - run: npm exec --yes --package=pnpm@12.30.1 -- pnpm exec playwright install --with-deps chromium --only-shell
-      - run: npm exec --yes --package=pnpm@12.30.1 -- pnpm exec playwright test ${SHARD:+"--shard=$SHARD"} ${GREP:+"--grep=$GREP"}
+      - run: npm exec --yes --package=pnpm@12.30.1 -- pnpm exec playwright test ${SHARD:+"--shard=$SHARD"} ${GREP:+"--grep=$GREP"} ${REPEAT:+"--repeat-each=$REPEAT"} ${UPDATE:+--update-snapshots}
         env:
+          UPDATE: ${{ inputs.update_snapshots && '1' || '' }}
           GREP: ${{ inputs.grep }}
+          REPEAT: ${{ inputs.repeat_each }}
           SHARD: ${{ matrix.shard }}
           TORI_E2E_GROUP: ${{ matrix.group }}
           # Both groups shard from 1, so name each blob by its part to keep the merged report whole.
           PLAYWRIGHT_BLOB_OUTPUT_NAME: report-${{ matrix.part }}.zip
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ always() && inputs.update_snapshots }}
+        with:
+          name: snapshots-${{ matrix.part }}
+          path: frontend/e2e/*-snapshots/
+          overwrite: true
+          retention-days: 3
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: ${{ always() }}
         with:
@@ -234,15 +251,35 @@ jobs:
     permissions: {}
     steps:
       - name: Fail unless every job passed
-        if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped') || inputs.grep != '' }}
+        if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped') || inputs.grep != '' || inputs.update_snapshots }}
         run: exit 1
 
   # Not in ci-ok: a new API problem shows here without blocking the merge.
   # Known schema drift lives in backend/tests/fuzz/baseline.json, so only new failures turn this red.
+  # Each role gets its own database, so one run's writes never change the other's cases.
+  # A called workflow sees its caller's name: a deploy, by push or by hand, does not wait for the fuzz.
   api-fuzz:
-    if: ${{ !github.event.pull_request.draft }}
+    if: ${{ !github.event.pull_request.draft && github.workflow != 'Deploy' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # alice and bob are customers: peers for object-level checks, refused on every staff operation.
+          - role: customer
+            flags: >-
+              --checks not_a_server_error,response_schema_conformance,object_level_authorization,customer_refused_on_staff_operation
+          # An admin passes every staff check.
+          - role: admin
+            flags: >-
+              --auth-wfc-user admin
+              --checks not_a_server_error,response_schema_conformance
+          # A store clerk reaches the staff branches an admin and a customer never do, and no admin-only operation.
+          - role: staff
+            flags: >-
+              --auth-wfc-user staff
+              --checks not_a_server_error,response_schema_conformance,staff_refused_on_admin_operation
     services:
       postgres:
         image: postgres:18.7@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
@@ -261,6 +298,7 @@ jobs:
       TORI_REFRESH_RATES: "0"
       # Placement needs a configured key; st_app.py replaces every Stripe call and blocks non-loopback sockets.
       STRIPE_SECRET_KEY: sk_test_browser_fixture
+      SCHEMATHESIS_HOOKS: tests.fuzz.hooks
     defaults:
       run:
         working-directory: backend
@@ -283,15 +321,19 @@ jobs:
               connection.exec_driver_sql(Path("../frontend/e2e/checkout-fixture.sql").read_text())
               connection.exec_driver_sql(Path("../frontend/e2e/journal-fixture.sql").read_text())
           PY
-      - name: Fuzz the API in-process
+      # Photo uploads answer 503 without a storage folder outside the checkout.
+      - run: mkdir -p "$RUNNER_TEMP/product-photos"
+      - name: Fuzz the API in-process as ${{ matrix.role }}
+        env:
+          TORI_PRODUCT_PHOTO_DIR: ${{ runner.temp }}/product-photos
         run: >-
           uv run --locked schemathesis --config-file tests/fuzz/schemathesis.toml run /openapi.json
           --app tests.fuzz.st_app:app
           --header "Origin: http://localhost:5173"
-          --checks not_a_server_error,response_schema_conformance,object_level_authorization
+          ${{ matrix.flags }}
           --seed 42
           --max-examples 20
-          --max-time 300
+          --max-time 240
           --baseline tests/fuzz/baseline.json
           --exclude-name "POST /api/logout"
           --exclude-name "DELETE /api/me/sessions"
@@ -310,6 +352,6 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: ${{ always() }}
         with:
-          name: api-fuzz-report
+          name: api-fuzz-report-${{ matrix.role }}
           path: backend/fuzz-report/
           retention-days: 7
