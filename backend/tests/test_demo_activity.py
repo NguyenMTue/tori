@@ -411,6 +411,11 @@ def test_demo_history_is_the_same_plan_for_the_same_seed_and_end_day(
     assert history != plan_history(engine, until, seed=1)
     assert len(history.orders) == 400
     assert len({plan.customer for plan in history.orders}) >= 55
+    # The largest history: one bike each, and the ten orders one address may place.
+    largest = plan_history(engine, until, orders=500).orders
+    assert len(largest) == 498
+    assert max(Counter(plan.customer for plan in largest).values()) <= 10
+    assert max(Counter(p.customer for p in largest if p.bike).values()) == 1
     placed = [plan.placed for plan in history.orders if plan.placed]
     first = until - timedelta(weeks=weeks)
     assert all(first <= at.date() < until for at in placed)
