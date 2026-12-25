@@ -18,7 +18,7 @@ import { TripDesk } from "./staff-trip";
 import { storeName, useStores, type Store } from "./use-stores";
 import { Loading, Nothing, WaitButton } from "./states";
 import { saved } from "./staff-saved";
-import { StaffCash } from "./staff-cash";
+import { refusals, StaffCash } from "./staff-cash";
 import { BikePhotos } from "./trade-in";
 
 type Summary = { id: string; state: string; cancelled?: boolean; payment_reviews: string[] };
@@ -68,7 +68,13 @@ export const reviewReasons: Record<string, { vi: string; en: string }> = {
   capture_mismatch: { vi: "Số tiền đã thu không khớp với Stripe", en: "The captured amount does not match Stripe" },
 };
 
+const goneBy = { vi: "Bước này đã được ghi nhận hoặc không còn làm được. Hãy tải lại đơn để xem trạng thái mới.", en: "This step was already recorded or is no longer possible. Reload the order to see its new state." };
+
 const problems: Record<string, { vi: string; en: string }> = {
+  ...Object.fromEntries(["pickup_not_ready", "shipment_not_dispatchable", "shipment_not_deliverable", "transfer_not_dispatchable", "transfer_not_receivable", "return_transition_unavailable", "order_changed", "handover_changed"].map((code) => [code, goneBy])),
+  goods_needed_by_booking: refusals.goods_needed_by_booking,
+  fit_withdrawal_unresolved: refusals.fit_withdrawal_unresolved,
+  order_refunded: { vi: "Đơn này đã được hoàn tiền. Đừng giao hàng.", en: "This order was refunded. Do not hand over the items." },
   exchange_out_of_stock: { vi: "Món mới đã hết ở cửa hàng này. Có thể duyệt như trả hàng.", en: "The new item is out of stock at this store. You can approve it as a return." },
   exchange_price_differs: { vi: "Món mới nay đã khác giá. Có thể duyệt như trả hàng.", en: "The new item now has a different price. You can approve it as a return." },
   parcel_has_tracking: { vi: "Kiện hàng này đã có mã vận đơn nên không giao mô phỏng được. Hãy tải lại đơn.", en: "This parcel already has a tracking number, so its delivery cannot be simulated. Reload the order." },

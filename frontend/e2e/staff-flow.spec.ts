@@ -90,4 +90,22 @@ for (const locale of ["vi", "en"]) {
     await expect(request).toBeInViewport();
     await expect(request).toBeFocused();
   });
+
+  test(`the order says why a step was refused in ${locale}`, async ({ page }) => {
+    let code = "goods_needed_by_booking";
+    await desk(page, locale, { [`/api/admin/orders/${orderId}`]: { ...order, pickup: { store_id: 1, starts_at: "2030-01-03T01:00:00Z", state: "booked" } } });
+    await page.route("**/collect", (route) => route.fulfill({ status: 409, json: { detail: { code } } }));
+    await page.goto(`/admin/orders/${orderId}`);
+    const collect = page.getByRole("button", { name: vi ? "Xác nhận đã nhận hàng" : "Mark collected" });
+    for (const [next, text] of [
+      ["goods_needed_by_booking", vi ? "Lịch hẹn xưởng còn cần món hàng trong đơn này. Hãy hoàn tất lịch hẹn trước." : "A workshop booking still needs an item of this order. Finish the booking first."],
+      ["pickup_not_ready", vi ? "Bước này đã được ghi nhận hoặc không còn làm được. Hãy tải lại đơn để xem trạng thái mới." : "This step was already recorded or is no longer possible. Reload the order to see its new state."],
+      ["order_refunded", vi ? "Đơn này đã được hoàn tiền. Đừng giao hàng." : "This order was refunded. Do not hand over the items."],
+      ["something_new", vi ? "Không thể xác nhận thay đổi. Hãy tải lại đơn." : "Could not confirm the change. Reload the order."],
+    ]) {
+      code = next;
+      await collect.click();
+      await expect(page.getByRole("alert").filter({ hasText: text })).toBeVisible();
+    }
+  });
 }

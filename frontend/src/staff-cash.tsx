@@ -22,7 +22,7 @@ type CashOrder = {
 type Question = { action: string; body: object; label: string; title: string; text: string; done: string };
 
 const unknown = { vi: "Chưa biết đã ghi nhận hay chưa. Hãy ghi lại lần nữa: tiền không bị ghi hai lần.", en: "It is not known whether this was recorded. Record it again: the money is not counted twice." };
-const refusals: Record<string, { vi: string; en: string }> = {
+export const refusals: Record<string, { vi: string; en: string }> = {
   cash_deadline_passed: { vi: "Đã quá hạn nhận hàng nên đơn này không thu tiền được nữa. Đừng giao hàng.", en: "The time to collect this order has passed, so its cash can no longer be taken. Do not hand over the items." },
   cash_amount_mismatch: { vi: "Số tiền trên trang không khớp với đơn. Hãy xem lại số tiền rồi ghi lại.", en: "The amount on this page does not match the order. Check the amount, then record it again." },
   trade_in_check_required: { vi: "Đơn này có khoản thu cũ. Hãy xem xe cũ và đánh dấu ô trước khi thu tiền.", en: "This order has a trade-in credit. Check the old bike and tick the box before you take the cash." },
