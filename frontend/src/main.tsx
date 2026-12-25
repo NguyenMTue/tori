@@ -134,12 +134,17 @@ function Catalogue({ locale, currency }: Display) {
 
 const transitionName = (slug: string) => "bike-" + encodeURIComponent(slug).replace(/%/g, "_");
 
+function Missing({ locale, children }: { locale: Locale; children: string }) {
+  usePageTitle(children);
+  return <><h1>{children}</h1><p><Link className="button" to="/bikes">{messages[locale].all}</Link></p></>;
+}
+
 function BikePage({ locale, currency }: Display) {
   const { slug = "" } = useParams();
   const copy = messages[locale];
   const vi = locale === "vi";
   const result = useResource(useCallback((signal) => getBike(slug, locale, signal), [slug, locale]));
-  usePageTitle(result.status === "ready" ? result.data.name : result.status === "error" && result.missing ? copy.missing : undefined);
+  usePageTitle(result.status === "ready" ? result.data.name : undefined);
   const [address, setAddress] = useSearchParams();
   const [sku, showSku] = useOptimistic(address.get("sku") ?? "");
   // In the address like the filters of the list, so a reload, a link and the back button keep the colour and size.
@@ -148,7 +153,7 @@ function BikePage({ locale, currency }: Display) {
     setAddress({ sku: next }, { replace: true });
   });
   if (result.status === "loading") return <ProductShape locale={locale} />;
-  if (result.status === "error" && result.missing) return <><h1>{copy.missing}</h1><p><Link className="button" to="/bikes">{copy.all}</Link></p></>;
+  if (result.status === "error" && result.missing) return <Missing locale={locale}>{copy.missing}</Missing>;
   if (result.status === "error") return <p role="alert">{copy.error}</p>;
   const bike = result.data;
   const variant = bike.variants.find((item) => item.sku === sku) ?? firstVariant(bike);
@@ -341,7 +346,7 @@ function App() {
           <Route path="/launch" element={<Launch locale={locale} />} />
           <Route path="/me/bikes" element={<Bikes locale={locale} />} />
           <Route path="/orders/:orderId/handover" element={<Bikes locale={locale} />} />
-          <Route path="*" element={<h1>{copy.unknown}</h1>} />
+          <Route path="*" element={<Missing locale={locale}>{copy.unknown}</Missing>} />
         </Routes></PageBoundary>
       </main>
       <SiteFooter locale={locale} />
