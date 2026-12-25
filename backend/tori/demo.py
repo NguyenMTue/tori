@@ -225,7 +225,7 @@ def main() -> None:
     if args.activity:
         from tori.demo_activity import seed_activity
 
-        added, stuck, taken = seed_activity(database_engine())
+        added, stuck, taken, full = seed_activity(database_engine())
         print("Demonstration data only: demo customers, orders and bookings.")
         print(
             f"Added {added['orders']} orders, {added['bookings']} workshop bookings, "
@@ -233,6 +233,11 @@ def main() -> None:
         )
         if added["resumed"]:
             print(f"Finished {added['resumed']} half-done orders.")
+        if added["expired"]:
+            print(
+                f"The server voided {added['expired']} half-done orders at their "
+                "deadline and gave their stock back; they stay void."
+            )
         if stuck:
             print(
                 "Warning: these demo orders did not reach their planned state: "
@@ -245,7 +250,13 @@ def main() -> None:
                 "so they were skipped: " + ", ".join(taken),
                 file=sys.stderr,
             )
-        if stuck or taken:
+        if full:
+            print(
+                "Warning: the workshop time of these bookings is full or closed, "
+                "so they were skipped: " + ", ".join(full),
+                file=sys.stderr,
+            )
+        if stuck or taken or full:
             raise SystemExit(1)
         return
     if args.journal_only:

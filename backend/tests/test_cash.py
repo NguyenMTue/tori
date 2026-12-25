@@ -23,8 +23,9 @@ from test_checkout import (
 )
 
 from tori import staff_pickup_queue
+from tori.account_mail import mails_per_recipient, recipient_allowed
 from tori.aftercare import reserve_refund
-from tori.auth import passwords
+from tori.auth import half_hour, passwords
 from tori.db import database_engine
 from tori.main import app
 from tori.models import (
@@ -80,6 +81,72 @@ def sign_in(
 
 def cash_headers(key: str) -> dict[str, str]:
     return {**headers, "Idempotency-Key": key}
+
+
+def test_cash_order_confirmation_keeps_to_the_inbox_cap_of_its_account(
+    checkout_data: tuple[TestClient, str, list[int]],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    guest, sku, stores = checkout_data
+    monkeypatch.setenv("TORI_CASH_ENABLED", "1")
+    # One window for the whole test, also across a :00 or :30 boundary.
+    window = half_hour()
+    monkeypatch.setattr("tori.account_mail.half_hour", lambda: window)
+    victim = f"victim-{sku}@example.test"
+
+    def place(client: TestClient, store: int) -> UUID:
+        slot_id = pickup_slot(store)
+        body = pay_request(
+            client, sku, 1, pickup_store_id=store, pickup_slot_id=slot_id
+        )
+        quoted = client.post(
+            "/api/quotes",
+            headers=headers,
+            json={
+                "checkout_id": body["checkout_id"],
+                "revision": body["revision"],
+                "locale": "en",
+                "pickup_store_id": store,
+                "pickup_slot_id": slot_id,
+                "payment_method": "cash_pickup",
+            },
+        )
+        assert quoted.status_code == 201, quoted.text
+        body = {
+            **body,
+            "quote_id": quoted.json()["quote_id"],
+            "payment_method": "cash_pickup",
+            "email": victim,
+        }
+        placed = client.post("/api/orders", headers=cash_headers(sku), json=body)
+        assert placed.status_code == 201, placed.text
+        return UUID(placed.json()["order_id"])
+
+    def confirmations(order_id: UUID) -> list[str]:
+        with Session(database_engine()) as db:
+            return list(
+                db.scalars(
+                    select(OutboxJob.kind).where(
+                        OutboxJob.order_id == order_id,
+                        OutboxJob.kind == "confirm_order",
+                    )
+                )
+            )
+
+    sender = sign_in(guest)
+    with Session(database_engine()) as db, db.begin():
+        user_id = db.scalar(select(User.id).where(User.email == sender))
+        for _ in range(mails_per_recipient):
+            assert recipient_allowed(db, victim, f"order_mail:{user_id}")
+    capped = place(guest, stores[0])
+    assert confirmations(capped) == []
+    assert f"order={capped}" in caplog.text and victim not in caplog.text
+    # Another account still reaches the same inbox.
+    with TestClient(app, base_url=origin, client=(f"other-{sku}", 5000)) as other:
+        sign_in(other)
+        sent = place(other, stores[1])
+    assert confirmations(sent) == ["confirm_order"]
 
 
 @pytest.mark.parametrize("pickup_index", [0, 1])

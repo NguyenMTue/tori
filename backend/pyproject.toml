@@ -7,6 +7,7 @@ dependencies = [
     "anthropic==2.24.0",
     "fastapi==0.168.4",
     "httpx==0.29.0",
+    "idna==3.22",
     "psycopg[binary]==3.3.10",
     "PyJWT[crypto]==2.15.1",
     "pwdlib[argon2]==0.4.2",
@@ -16,10 +17,30 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = ["mypy==2.5.0", "pytest==9.2.0", "ruff==0.17.8"]
+dev = [
+    "diff-cover==12.0.0",
+    "hypothesis==6.177.4",
+    "mypy==2.5.0",
+    "pytest==9.2.0",
+    "pytest-cov==7.1.0",
+    "pytest-randomly==5.1.0",
+    "pytest-testmon==2.4.2",
+    "pytest-timeout==2.4.0",
+    "pytest-xdist==3.9.0",
+    "ruff==0.17.8",
+    "schemathesis==4.36.5",
+]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
+addopts = "-p no:randomly"
+# Print the stack of a hung test instead of waiting for the job limit.
+timeout = 300
+
+[tool.coverage.run]
+source = ["tori"]
+branch = true
+omit = ["migrations/*"]
 
 [tool.mypy]
 strict = true

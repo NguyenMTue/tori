@@ -367,8 +367,10 @@ class Activity:
         return buyer, UUID(placed["order_id"]), placed["cash"]["amount_minor"]
 
     def run_order(self, plan: Plan, index: int) -> str | None:
-        """What this run did to the order: added, resumed, stuck, taken or nothing."""
+        """What this run did to the order: added, resumed, expired, stuck, taken or
+        nothing."""
         email = customer_email(plan.customer)
+        expired = False
         with Session(self.engine) as db:
             order = db.scalar(demo_order(plan.key, email))
             if order is None and db.scalar(
@@ -378,7 +380,25 @@ class Activity:
             if order is not None:
                 order_id = order.id
                 payment = db.get(Payment, order_id)
-                done = reached(db, order_id) == planned[plan.outcome]
+                # A crash left it half done and the server then voided it at its
+                # deadline, stock given back: it ends there, whatever was planned.
+                # A waiting pickup is never half done, so its voiding is no news.
+                expired = (
+                    plan.outcome != "wait"
+                    and db.scalar(
+                        select(OrderHistory.order_id).where(
+                            OrderHistory.order_id == order_id,
+                            OrderHistory.operation == "cash:expired",
+                        )
+                    )
+                    is not None
+                )
+                # A waiting pickup is done once placed, also after the server voided it.
+                done = (
+                    expired
+                    or plan.outcome == "wait"
+                    or reached(db, order_id) == planned[plan.outcome]
+                )
                 dated = db.get(OrderAction, (order_id, backdated)) is not None
         result: str | None = None
         if order is None:
@@ -396,10 +416,11 @@ class Activity:
             except AssertionError:
                 return "stuck"
             result = "resumed"
-        if plan.outcome not in open_outcomes and not dated:
+        # A voided order is finished, also when its plan would have left it open.
+        if (plan.outcome not in open_outcomes or expired) and not dated:
             if not self.backdate(order_id, plan.key, email, placed_ago(index)):
                 return "taken"
-            result = result or "resumed"
+            result = result or ("expired" if expired else "resumed")
         return result
 
     def act(self, plan: Plan, buyer: TestClient, order_id: UUID, amount: int) -> None:
@@ -543,7 +564,7 @@ class Activity:
     # Workshop -------------------------------------------------------------
 
     def run_booking(self, number: int) -> str | None:
-        """What this run did to the booking: added, taken or nothing."""
+        """What this run did to the booking: added, taken, full or nothing."""
         key = f"demo-activity-booking-{number:02}"
         # Two per customer at most: the shop allows two open assessments each.
         customer = number % customer_count + 1
@@ -566,16 +587,20 @@ class Activity:
         store = store_codes[number % 2]
         day = today + timedelta(days=2 + number % 14)
         starts = datetime.combine(day, time(9 + number // 14 * 2), local_time)
-        self.post(
-            buyer,
+        done = buyer.post(
             "/api/bookings/assessments",
-            key,
-            {
+            headers={**self.headers, "Idempotency-Key": key},
+            json={
                 "store_id": self.stores[store],
                 "starts_at": starts.isoformat(),
                 "service_revision": service.revision,
             },
         )
+        if done.status_code == 409 and done.json()["detail"]["code"] == (
+            "workshop_unavailable"
+        ):
+            return "full"
+        assert done.status_code in (200, 201), done.text
         return "added"
 
 
@@ -623,26 +648,36 @@ def plan_orders(
     return plans, pairs
 
 
-def seed_activity(engine: Engine) -> tuple[dict[str, int], list[str], list[str]]:
-    """Counts of what was added or finished, the orders left half done, and the
-    keys skipped because a row the seed did not make already uses them."""
+def seed_activity(
+    engine: Engine,
+) -> tuple[dict[str, int], list[str], list[str], list[str]]:
+    """Counts of what was added or finished, the orders left half done, the keys
+    skipped because a row the seed did not make already uses them, and the
+    bookings skipped because their workshop time is full or closed."""
     from tori.main import app
 
     # Cash is the only payment that needs no provider; this process only.
     os.environ["TORI_CASH_ENABLED"] = "1"
     activity = Activity(engine, app)
     plans, pairs = plan_orders(engine, activity.stores)
-    added = {"stock_moves": 0, "orders": 0, "resumed": 0, "bookings": 0}
+    added = {
+        "stock_moves": 0,
+        "orders": 0,
+        "resumed": 0,
+        "expired": 0,
+        "bookings": 0,
+    }
     stuck: list[str] = []
     taken: list[str] = []
+    full: list[str] = []
     for store, sku in pairs:
         added["stock_moves"] += activity.receive(store, sku)
     for index, plan in enumerate(plans):
         result = activity.run_order(plan, index)
         if result == "added":
             added["orders"] += 1
-        elif result == "resumed":
-            added["resumed"] += 1
+        elif result in ("resumed", "expired"):
+            added[result] += 1
         elif result == "stuck":
             stuck.append(plan.key)
         elif result == "taken":
@@ -653,4 +688,6 @@ def seed_activity(engine: Engine) -> tuple[dict[str, int], list[str], list[str]]
             added["bookings"] += 1
         elif booked == "taken":
             taken.append(f"demo-activity-booking-{number:02}")
-    return added, stuck, taken
+        elif booked == "full":
+            full.append(f"demo-activity-booking-{number:02}")
+    return added, stuck, taken, full

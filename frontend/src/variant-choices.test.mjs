@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import { test } from "vitest";
 import { chooseVariant, filterSizes, optionText, pairedVariant, sizeRange, sortSizes, variantChoices } from "./variant-choices.ts";
 
 const variant = (size, finish, available = 1) => ({ sku: `${size}-${finish}`, options: { size, finish }, available, purchasable: available > 0 });

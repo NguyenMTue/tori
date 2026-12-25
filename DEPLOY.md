@@ -104,8 +104,9 @@ docker compose -p tori-prod --env-file .env.prod -f compose.prod.yaml exec api p
 - Không gửi thư nào: thư tới `@demo-activity.test` được đánh dấu xong mà không gửi. Không gọi Stripe hay cổng thanh toán nào.
 - Đơn được tạo bằng tiền mặt ngay cả khi máy chủ đặt `TORI_CASH_ENABLED=0`; lệnh chỉ bật tiền mặt bên trong chính nó, khách vẫn không thấy lựa chọn tiền mặt.
 - Các đơn đã xong và các lần nhập kho được lùi ngày, rải trong khoảng 60 ngày qua. Đơn còn đang chờ và lịch xưởng giữ ngày chạy lệnh (lịch xưởng luôn ở tương lai). Nhật ký quản trị và nhật ký giao xe không sửa được, nên vẫn mang ngày chạy lệnh.
+- Vì lần nhập kho demo mang ngày đã lùi (khoảng 59 ngày trước), trong sổ kho chúng đứng trước những lần nhập, xuất kho thật ghi sau ngày đó, kể cả những lần đã ghi trước khi chạy lệnh. Khi đối chiếu sổ kho, đừng đọc thứ tự dòng như thứ tự nhập thật.
 - Đơn dùng chỗ thật: 18 đơn đang chờ nhận giữ chỗ trong các khung giờ nhận hàng sắp tới (mỗi khung 10 chỗ), và 30 lịch xưởng chiếm giờ thật từ 2 đến 15 ngày tới.
-- Chạy lại lệnh không thêm gì, chỉ làm nốt các đơn mà lần chạy trước bị dừng giữa chừng. Nếu lệnh in cảnh báo kèm danh sách đơn và thoát với lỗi, các đơn đó chưa tới kết quả dự định. Nếu cảnh báo ghi `skipped`, các mã đó đã bị một đơn hay lịch không do lệnh tạo dùng trước, nên lệnh để nguyên và bỏ qua chúng. Dữ liệu này không xóa gọn được (sổ kho, nhật ký chỉ ghi thêm), nên hãy sao lưu trước như dòng `./backup.sh` ở trên.
+- Chạy lại lệnh không thêm gì, chỉ làm nốt các đơn mà lần chạy trước bị dừng giữa chừng. Đơn đang chờ nhận được tính là xong ngay khi tạo, kể cả khi máy chủ đã tự hủy vì quá hạn giữ chỗ, nên chạy lại không coi chúng là dừng giữa chừng. Nếu lệnh in cảnh báo kèm danh sách đơn và thoát với lỗi, các đơn đó chưa tới kết quả dự định. Nếu cảnh báo ghi `skipped`, các mã đó đã bị một đơn hay lịch không do lệnh tạo dùng trước, nên lệnh để nguyên và bỏ qua chúng. Lịch xưởng rơi vào giờ đã kín hay ngày đóng cửa có cảnh báo `skipped` riêng, ghi rõ giờ xưởng kín hoặc đóng cửa. Đơn bị dừng giữa chừng rồi bị máy chủ tự hủy khi quá hạn (hàng đã trả về kho) được để nguyên ở trạng thái hủy, không tính là lỗi; lệnh in một dòng báo số đơn đó. Dữ liệu này không xóa gọn được (sổ kho, nhật ký chỉ ghi thêm), nên hãy sao lưu trước như dòng `./backup.sh` ở trên.
 
 Chạy xong, khóa tài khoản quản trị và hai tài khoản nhân viên giả (trang quản trị chưa có nút khóa tài khoản):
 
@@ -113,7 +114,7 @@ Chạy xong, khóa tài khoản quản trị và hai tài khoản nhân viên gi
 docker exec tori-prod-postgres-1 sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "UPDATE users SET active = false WHERE lower(email) LIKE '"'%@demo-activity.test'"' AND role IN ('"'admin'"', '"'staff'"')"'
 ```
 
-Phải in `UPDATE 3`. Sau đó chạy lại `--activity` vẫn xong bình thường nếu không còn gì phải làm. Nếu còn việc cần tới tài khoản nhân viên giả (nhập kho, làm nốt đơn bị dừng giữa chừng), lệnh dừng với thông báo `Could not sign in as ...`: mở khóa ba tài khoản (`active = true`), chạy lại, rồi khóa lại như trên.
+Phải in `UPDATE 3`. Sau đó chạy lại `--activity` vẫn xong bình thường nếu không còn gì phải làm (đơn đang chờ nhận đã bị hủy vì quá hạn không tính là việc còn dở). Nếu còn việc cần tới tài khoản nhân viên giả (nhập kho, làm nốt đơn bị dừng giữa chừng), lệnh dừng với thông báo `Could not sign in as ...`: mở khóa ba tài khoản (`active = true`), chạy lại, rồi khóa lại như trên.
 
 Cửa hàng đã nạp từ bản cũ (ảnh còn trỏ tới trang của hãng) thì chạy lại lệnh trên một lần sau khi cập nhật: chỉ phần ảnh đổi sang ảnh của Tori, không thêm hàng. Nếu cửa hàng đã có đơn, thêm `--allow-orders` vào cuối lệnh.
 
@@ -205,6 +206,14 @@ sudo snap start amazon-ssm-agent
 ```
 
 Quay lại bản ngay trước. Lệnh này không lùi cơ sở dữ liệu.
+
+Cần biết trước khi quay lại hoặc revert:
+
+- **Revert phải giữ tệp migration.** Cơ sở dữ liệu đã ghi nhận migration đó. Nếu PR revert xóa tệp trong `backend/migrations/versions/`, `alembic upgrade head` báo `Can't locate revision` và bản đó không lên được.
+- **Sau khi quay lại, chỉ gộp bản sửa lỗi vào `main`.** `main` vẫn chứa bản lỗi, nên lần đưa `main` lên tiếp theo sẽ mang bản đó trở lại, dù PR vừa gộp không liên quan.
+- **Nhiều PR trong một lần đưa lên thì quay lại cùng nhau.** Muốn quay lại được từng PR, hãy đợi PR trước chạy trên trang rồi mới gộp PR sau.
+- **Trước khi đưa lên bản có migration, chép một bản sao lưu ra máy khác** (mục 5). Máy chỉ giữ 7 bản, tính cả bản hằng đêm và bản tạo trước mỗi lần đưa lên, nên bản cũ nhất bị xóa dần.
+- **Bản sao lưu mới hơn bản đang chạy thì cần bản mới đó để khôi phục.** Nếu bản sao lưu có migration mà bản đang chạy không có, `./restore.sh ... --live` dừng và không đổi dữ liệu. Hãy đưa bản mới lên lại rồi mới khôi phục.
 
 Nếu bản trước chưa có tính năng đổi cỡ, đổi màu, lệnh sẽ dừng và báo `Not rolled back` khi đang giữ hàng để đổi hoặc đã đổi xong ít nhất một món. Bản đó không biết trả lại hàng đang giữ và sẽ cộng điểm sai.
 

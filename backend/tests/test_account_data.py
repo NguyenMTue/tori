@@ -10,7 +10,7 @@ import test_checkout
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
-from test_account_security import mails
+from test_account_security import FixedClock, mails
 from test_cash import cash_headers, delivery_zone, sign_in
 from test_checkout import headers, origin, pay_request, set_price, staff_login
 from test_rewards import past_order
@@ -175,7 +175,7 @@ def customer_life(shop: Shop) -> Person:
     rejected = shop.admin.post(
         f"{desk}/returns/{claim}",
         headers=cash_headers("reject"),
-        json={"action": "reject", "reason": internal},
+        json={"action": "reject", "reason": f"{internal}: {mark}"},
     )
     assert rejected.status_code == 200, rejected.text
 
@@ -602,7 +602,10 @@ def test_claimed_guest_order_belongs_to_the_account_that_claimed_it(
 
 
 @accessory
-def test_export_is_for_signed_in_customers_and_limited(shop: Shop) -> None:
+def test_export_is_for_signed_in_customers_and_limited(
+    shop: Shop, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("tori.account_security.datetime", FixedClock)
     assert visitor(uuid4().hex).post(export_url).status_code == 401
     for operator in (shop.admin, shop.staff):
         assert operator.post(export_url).status_code == 401

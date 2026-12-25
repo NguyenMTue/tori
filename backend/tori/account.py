@@ -8,6 +8,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from tori.account_mail import queue_proof, recipient_allowed
+from tori.address import ascii_domain, normalize_email
 from tori.auth import (
     failure_key,
     issue_session,
@@ -38,10 +39,12 @@ class Mailbox(BaseModel):
     @field_validator("email")
     @classmethod
     def normalize(cls, value: str) -> str:
-        email = value.strip().lower()
+        email = normalize_email(value)
         local, separator, domain = email.partition("@")
         if (
-            not local
+            # Checked again here: lower-casing can lengthen it, as U+0130 does.
+            len(email) > 254
+            or not local
             or not separator
             or '"' in local
             or "@" in domain
@@ -55,9 +58,12 @@ class Mailbox(BaseModel):
             raise ValueError("Enter a valid email address")
         try:
             # The per-inbox mail cap keys on this form.
-            domain.encode("idna")
+            dns_domain = ascii_domain(domain)
         except UnicodeError:
             raise ValueError("Enter a valid email address") from None
+        # An ignored character after a final ".", such as U+034F, hides it above.
+        if dns_domain.endswith("."):
+            raise ValueError("Enter a valid email address")
         return email
 
 
@@ -162,7 +168,7 @@ def verify(data: PasswordProof, request: Request, db: Database) -> Response:
     return Response(status_code=204, headers={"Cache-Control": "no-store"})
 
 
-@router.post("/auth/email/forgot", status_code=202)
+@router.post("/auth/email/forgot", status_code=202, response_class=Response)
 def forgot(data: Mailbox, request: Request, db: Database) -> Response:
     rate_limit(db, request, account=data.email)
     with db.begin():
