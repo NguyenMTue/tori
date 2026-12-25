@@ -140,7 +140,8 @@ def test_a_refund_paid_by_hand_is_closed_once_and_logged(
         409,
         "refund_amount_mismatch",
     )
-    assert by_hand(client, refund_id, reason="  ").status_code == 422
+    for unreadable in ("  ", "Bank\x00transfer"):
+        assert by_hand(client, refund_id, reason=unreadable).status_code == 422
     assert refund_state(refund_id) == ("needs_review", "refund_refused")
 
     done = by_hand(client, refund_id, key="once")

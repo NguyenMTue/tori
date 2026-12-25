@@ -46,7 +46,13 @@ class Repayment(BaseModel):
     # What the page showed: staff must hand over exactly this.
     amount_minor: int = Field(gt=0, strict=True)
     reason: Annotated[
-        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)
+        str,
+        StringConstraints(
+            strip_whitespace=True,
+            min_length=1,
+            max_length=500,
+            pattern=r"^[^\x00]+$",
+        ),
     ]
 
 
