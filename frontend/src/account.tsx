@@ -109,6 +109,45 @@ async function api<T>(path: string, body?: Record<string, FormDataEntryValue | s
   return (response.status === 204 || response.status === 202 ? undefined : await response.json()) as T;
 }
 
+/** After sign-up: where the email went. It reads the same for an address that already has an account, so nobody learns who has one. */
+function SignupSent({ locale, email, change }: { locale: Locale; email: string; change: () => void }) {
+  const vi = locale === "vi";
+  const [sent, setSent] = useState(1);
+  const [early, setEarly] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    if (!early) return;
+    const timer = window.setTimeout(() => setEarly(false), 30_000);
+    return () => window.clearTimeout(timer);
+  }, [early]);
+
+  async function again() {
+    setBusy(true);
+    setFailed(false);
+    try {
+      await api("/auth/email/signup", { email });
+      setSent(sent + 1);
+    } catch {
+      setFailed(true);
+    } finally {
+      setEarly(true);
+      setBusy(false);
+    }
+  }
+
+  return <>
+    <p role="status" className="notice [overflow-wrap:anywhere]" data-tone="info">{sent > 1 && (vi ? "Đã yêu cầu gửi lại. " : "Requested again. ")}{vi ? "Nếu địa chỉ này chưa có tài khoản, một liên kết sẽ được gửi đến " : "If this address has no account yet, a link will arrive at "}<strong>{email}</strong>{vi ? ". Hãy mở liên kết để đặt mật khẩu. Nếu đã có tài khoản, hãy đăng nhập hoặc đặt lại mật khẩu." : ". Open it to set your password. If it already has one, sign in or reset the password."}</p>
+    <p>{vi ? "Chưa thấy email? Hãy xem cả thư rác và kiểm tra địa chỉ ở trên." : "No email yet? Look in your spam folder too, and check the address above."}</p>
+    {failed && <p role="alert">{labels[locale].tooMany}</p>}
+    {/* The server sends one inbox three emails in half an hour. */}
+    {sent < 3 ? <WaitButton type="button" busy={busy} disabled={early} onClick={() => void again()}>{early ? vi ? "Gửi lại được sau 30 giây" : "Send again in 30 seconds" : vi ? "Gửi lại email" : "Send the email again"}</WaitButton>
+      : <p>{vi ? "Nếu vẫn chưa thấy, hãy thử lại sau 30 phút." : "If it still does not arrive, try again in 30 minutes."}</p>}
+    <Button variant="outline" onClick={change}>{vi ? "Dùng địa chỉ khác" : "Use another address"}</Button>
+  </>;
+}
+
 function AccountForm({ locale, mode }: { locale: Locale; mode: AccountMode }) {
   const { invalidate } = useCart();
   const { forget } = useChat();
@@ -117,6 +156,7 @@ function AccountForm({ locale, mode }: { locale: Locale; mode: AccountMode }) {
   const location = useLocation();
   const [token, setToken] = useState(() => new URLSearchParams(location.hash.slice(1)).get("token"));
   const [notice, setNotice] = useState<"requested" | "changed" | "cleared" | null>(null);
+  const [sentTo, setSentTo] = useState("");
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<"error" | "tooMany" | "wrongLogin" | "failedLogin" | null>(null);
   const [providers, setProviders] = useState<string[]>([]);
@@ -174,7 +214,8 @@ function AccountForm({ locale, mode }: { locale: Locale; mode: AccountMode }) {
         navigate(`/orders/${result.order_id}`, { replace: true });
       } else {
         await api(mode === "claim" ? "/order-claims/request" : mode === "order-access" ? "/order-access" : `/auth/email/${mode}`, body);
-        setNotice(passwordProof ? "changed" : "requested");
+        if (mode === "signup") setSentTo(String(body.email));
+        else setNotice(passwordProof ? "changed" : "requested");
       }
     } catch (error) {
       // The same words for an unknown address and a wrong password.
@@ -204,11 +245,13 @@ function AccountForm({ locale, mode }: { locale: Locale; mode: AccountMode }) {
     {notice && <p role="status" className="notice" data-tone={notice === "requested" ? "info" : "success"}>{copy[notice]}</p>}
     {(failed || oauthErrorMessage) && <p role="alert">{failed ? copy[failed] : oauthErrorMessage}</p>}
     {missing && <p className="notice" data-tone="info">{copy.missing}</p>}
-    {!missing && notice !== "changed" && notice !== "requested" && <form onSubmit={submit}>
+    {sentTo && <SignupSent locale={locale} email={sentTo} change={() => setSentTo("")} />}
+    {!missing && !sentTo && notice !== "changed" && notice !== "requested" && <form onSubmit={submit}>
       {email && <label>{copy.email}<Input type="email" name="email" autoComplete="email" maxLength={254} required /></label>}
       {order && <label>{copy.order}<Input name="order_id" maxLength={36} required /></label>}
+      {passwordProof && <p id="password-rule">{locale === "vi" ? "Mật khẩu cần ít nhất 12 ký tự." : "The password needs at least 12 characters."}</p>}
       {(passwordProof || mode === "login") && <label>{copy[passwordProof ? "newPassword" : "password"]}
-        <Input type="password" name="password" autoComplete={passwordProof ? "new-password" : "current-password"} required minLength={passwordProof ? 12 : 1} maxLength={256} />
+        <Input type="password" name="password" autoComplete={passwordProof ? "new-password" : "current-password"} aria-describedby={passwordProof ? "password-rule" : undefined} required minLength={passwordProof ? 12 : 1} maxLength={256} />
       </label>}
       <WaitButton type="submit" busy={busy}>{token && mode === "claim" ? copy.confirm : token && mode === "order-access" ? copy.open : mode === "login" ? copy.login : passwordProof ? copy.next : copy.send}</WaitButton>
     </form>}
