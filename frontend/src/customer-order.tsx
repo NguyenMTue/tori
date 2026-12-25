@@ -42,6 +42,7 @@ interface Order {
   can_book: boolean;
   lines: { id: string; name: string; options: Record<string, string>; quantity: number; photos?: { url: string; alt_vi: string; alt_en: string }[] }[];
   units: { id: string; line_id: string; shipment_id: string | null; net_minor: number; disposition: string }[];
+  delivery?: { address: string; phone: string } | null;
   shipments: { id: string; store_id: number; status: string; promised_on: string; tracking: string | null; cash_delivery_attempts?: number }[];
   transfers: { id: string; status: string }[];
   refunds: { amount_minor: number; status: string; includes_delivery_fee: boolean }[];
@@ -207,6 +208,7 @@ function OrderView({ locale, orderId, result }: { locale: Locale; orderId: strin
         : <p><strong>{text.paymentStatus[order.payment_status][0]}</strong>{paymentStatusNote && ` — ${paymentStatusNote}`}</p>}</>}
       <p>{text.reference}: <strong>{order.id}</strong></p>
       {order.placed_at && <p>{locale === "vi" ? "Ngày đặt" : "Ordered on"}: <strong>{day(order.placed_at, locale)}</strong></p>}
+      {!result && order.delivery && <p>{vi ? "Giao đến" : "Deliver to"}: <strong>{order.delivery.address} · {order.delivery.phone}</strong></p>}
       {order.trade_in_refusal && <RefusedHandover refusal={order.trade_in_refusal} order={order} money={money} time={time} locale={locale} />}
       {pickupStore && <p>{text.pickup}: <strong>{storeName(pickupStore, locale)}</strong></p>}
       {result && order.state === "pending" && <p>{text.pendingPayment}</p>}

@@ -15,11 +15,13 @@ from tori.db import Database
 from tori.fulfilment import (
     BookingView,
     CashRefundView,
+    DeliveryContact,
     ExchangeView,
     RefundView,
     ShipmentView,
     TransferView,
     cancelled_orders,
+    delivery_contact,
     pickup_announced,
     require_announceable,
     require_store,
@@ -179,6 +181,8 @@ class DeskOrder(DeskOrderSummary):
     cash_refunds: list[CashRefundView]
     currency: str
     refunds: list[RefundView]
+    # Only for staff of a store that sends a parcel of this order.
+    delivery: DeliveryContact | None
     shipments: list[ShipmentView]
     transfers: list[TransferView]
     units: list[DeskUnit]
@@ -402,6 +406,7 @@ def order_detail(
             pickup = pickup.where(PickupSlot.store_id == store_id)
             claims = claims.where(claim_scope(store_id))
             trade_in = trade_in.where(trade_in_scope(store_id))
+        parcels = db.scalars(shipments.order_by(Shipment.id)).all()
         appointment = db.execute(pickup).one_or_none()
         credit = db.scalar(trade_in)
         received = old_bike_order(db, credit) if credit is not None else None
@@ -442,10 +447,11 @@ def order_detail(
             else [],
             currency=order.currency,
             refunds=store_refunds(db, order.id, store_id),
-            shipments=[
-                ShipmentView.model_validate(row)
-                for row in db.scalars(shipments.order_by(Shipment.id))
-            ],
+            delivery=delivery_contact(order)
+            if actor.role == "staff"
+            and any(row.status != "cancelled" for row in parcels)
+            else None,
+            shipments=[ShipmentView.model_validate(row) for row in parcels],
             transfers=[
                 TransferView.model_validate(row)
                 for row in db.scalars(transfers.order_by(Transfer.id))

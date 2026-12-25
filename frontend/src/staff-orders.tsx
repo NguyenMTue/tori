@@ -31,6 +31,7 @@ type TradeInCredit = { id: string; bike: string; condition: string; photo_ids: s
 type Order = Summary & {
   customer_name?: string | null;
   operator_store_id: number | null;
+  delivery?: { address: string; phone: string } | null;
   shipments: { id: string; store_id: number; status: string; promised_on: string; tracking: string | null; cash_delivery_attempts?: number }[];
   transfers: { id: string; source_store_id: number; destination_store_id: number; status: string }[];
   units: { last_event_id: number; owned_bike: OwnedBike | null; can_hand_over?: boolean; id: string; name: string; sku: string; size: string | null; finish: string | null; disposition: string; shipment_id: string | null; pickup_store_id?: number | null }[];
@@ -198,6 +199,7 @@ export function StaffOrder({ locale, role }: { locale: Locale; role: string }) {
       : !data ? <Loading locale={locale} /> : <div className="staff-panels">
       <p className="staff-id">{data.id} · {statusLabel(data.cancelled ? "cancelled" : data.state, locale)}</p>
       {data.customer_name?.trim() && <p><strong>{data.customer_name}</strong></p>}
+      {data.delivery && <p>{vi ? "Giao đến" : "Deliver to"}: <strong>{data.delivery.address}</strong> · {vi ? "Điện thoại" : "Phone"}: <strong>{data.delivery.phone}</strong></p>}
       {!!data.payment_reviews.length && <p role="alert">{reviewText(data.payment_reviews, locale)}</p>}
       <StaffCash locale={locale} path={path} order={data} missed={trips.seen?.deliveries.some(({ trip }) => trip.state === "failed")} reload={async () => { setData(await request<Order>(path)); setActed((count) => count + 1); }} />
       <section className="admin-panel"><h2>{vi ? "Sản phẩm" : "Items"}</h2>

@@ -271,3 +271,12 @@ for (const locale of locales) test(`cancelling an unpaid cash order promises no 
   await page.getByRole("alertdialog").getByRole("button", cancel).click();
   await expect(page.locator(".notice[data-tone=success]")).toHaveText(locale === "vi" ? "Đã ghi nhận hủy hàng. Bạn không phải trả tiền." : "Cancellation recorded. You have nothing to pay.");
 });
+
+for (const locale of locales) test(`a home delivery names its address and phone on both order pages in ${locale}`, async ({ page }) => {
+  const delivery = { address: "12 Lê Lợi, Phường Sài Gòn, Thành phố Hồ Chí Minh", phone: "0900 000 000" };
+  const to = `${locale === "vi" ? "Giao đến" : "Deliver to"}: ${delivery.address} · `;
+  await open(page, locale, `/orders/${id}`, { ...customerOrder, delivery });
+  await expect(page.getByText(`${to}${delivery.phone}`)).toBeVisible();
+  await open(page, locale, `/admin/orders/${id}`, { ...deskOrder, delivery });
+  await expect(page.getByText(`${to}${locale === "vi" ? "Điện thoại" : "Phone"}: ${delivery.phone}`)).toBeVisible();
+});
