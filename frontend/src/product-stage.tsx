@@ -4,7 +4,7 @@ import { Link } from "react-router";
 import { priceText, shopRequest } from "./api";
 import type { BikeDetail, Display, Locale } from "./api";
 import { BrandLogo } from "./brand-logo";
-import { bikeParts, specValue } from "./bike-facts";
+import { mainFacts, specValue } from "./bike-facts";
 import { AddToCart, PickupOnly } from "./cart";
 import { bikeCutout, cutoutFile, cutouts, finishCutout } from "./cutouts";
 import type { BikeCutout, Cutout } from "./cutouts";
@@ -245,19 +245,11 @@ export function ProductStage({ product, variant, choose, gear = false, worn = fa
   </div>;
 }
 
-const gearSpecs: Record<string, [string, string, string?]> = {
-  vents: ["Lỗ thông gió", "Vents"], shell: ["Vỏ", "Shell"], adjustment: ["Chỉnh cỡ", "Adjustment"], material: ["Chất liệu", "Material"],
-  capacity_ml: ["Dung tích", "Capacity", "ml"], capacity_l: ["Dung tích", "Capacity", "l"], quantity: ["Số lượng", "Quantity"], functions: ["Chức năng", "Functions"],
-  display: ["Màn hình", "Display"], storage_gb: ["Bộ nhớ", "Storage", "GB"], battery_life_hours_max: ["Pin dùng tối đa", "Battery life up to", "h"], battery: ["Pin", "Battery"], connectivity: ["Kết nối", "Connection"],
-};
-
 /** What the maker says about the product: the usual parts first, every raw line on request. */
 export function ProductFacts({ product, gear = false, locale }: { product: BikeDetail; gear?: boolean; locale: Locale }) {
   const vi = locale === "vi";
   const specs = product.specs ?? {};
-  const facts = gear
-    ? Object.entries(gearSpecs).flatMap(([key, [viName, enName, unit]]) => { const value = specValue(specs[key], locale); return value ? [[vi ? viName : enName, unit ? `${value} ${unit}` : value]] : []; })
-    : bikeParts.flatMap(({ label, value }) => { const text = value(specs, locale); return text ? [[label[locale], text]] : []; });
+  const facts = mainFacts(specs, gear, locale);
   const all = gear ? [] : Object.entries(specs).flatMap(([key, raw]) => { const value = specValue(raw, locale); return value ? [[key, value]] : []; });
   if (!product.description && !facts.length) return null;
   return <section className="product-facts" aria-labelledby="facts-heading">

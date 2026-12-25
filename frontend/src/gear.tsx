@@ -7,7 +7,7 @@ import { finishPhotos, Viewer } from "./media";
 import { ProductList } from "./product-list";
 import { firstVariant, ProductFacts, ProductStage } from "./product-stage";
 import { gearEntries } from "./shop-menu";
-import { ProductQuestions } from "./assistant";
+import { ProductQuestions } from "./chat";
 import { ProductWarranty } from "./warranty";
 import { ProductReviews } from "./reviews";
 import { ProductShape } from "./states";
@@ -83,7 +83,7 @@ export function GearPage({ locale, currency }: Display) {
       <ProductFacts product={product} gear locale={locale} />
       <ProductWarranty slug={product.slug} locale={locale} />
     </article>
-    <ProductQuestions key={`${locale}:${product.slug}`} locale={locale} slug={product.slug} name={product.name} />
+    <ProductQuestions locale={locale} slug={product.slug} />
     <ProductReviews key={slug} slug={slug} locale={locale} />
   </>;
 }

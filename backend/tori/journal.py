@@ -12,6 +12,7 @@ from tori.admin_audit import AuditAction, audit_change
 from tori.auth import current_user, require_origin
 from tori.catalogue import Language, catalogue_poster
 from tori.db import Database
+from tori.knowledge import refresh
 from tori.models import JournalPost, Product, ProductMedia, User
 
 router = APIRouter()
@@ -317,6 +318,7 @@ def transition_post(
         raise HTTPException(409, "Invalid journal state transition")
     post.revision += 1
     result = detail(post)
+    refresh(db)  # The assistant answers from published articles.
     audit_change(db, user.id, transitions[action], subject_id=slug)
     db.commit()
     return result

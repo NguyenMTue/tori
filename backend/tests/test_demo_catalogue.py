@@ -45,6 +45,7 @@ def counts() -> dict[str, int]:
         "pickup_slots",
         "workshop_days",
         "users",
+        "knowledge_answers",
     )
     with database_engine().connect() as db:
         return {
@@ -237,6 +238,18 @@ def test_checkout_provinces_match_the_delivery_areas() -> None:
         [row[field] for field in fields] for row in areas
     ]
     assert sum(len(row["wards"]) for row in picker) == 3321
+
+
+def test_the_assistant_answers_can_be_loaded_alone(empty_database: None) -> None:
+    assert run("alembic", "upgrade", "head")[0] == 0
+    code, output = run("tori.demo", "--answers-only")
+    assert code == 0 and "Loaded 62 answers for the assistant." in output, output
+    assert counts()["products"] == 0 and counts()["knowledge_answers"] == 62
+    code, output = run("tori.demo")
+    assert code == 0 and "Loaded 0 answers for the assistant." in output, output
+    with database_engine().connect() as db:
+        sources = db.scalar(text("SELECT count(DISTINCT source) FROM knowledge_texts"))
+    assert sources == 62 + 4  # With the journal, once it is there.
 
 
 def test_journal_is_added_once_and_keeps_edits(empty_database: None) -> None:
