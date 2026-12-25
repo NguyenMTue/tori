@@ -40,6 +40,8 @@ from tori.models import (
     Order,
     OrderAction,
     OrderHistory,
+    OrderLine,
+    OrderUnit,
     OutboxJob,
     Payment,
     PickupSlot,
@@ -1251,6 +1253,50 @@ def test_cash_refund_is_admin_only_partial_and_paid_once(
     assert actor in actors
     assert details == {"store_id": stores[0], "amount_minor": half}
     assert on_hand(sku) == [(1, 0), (1, 0)]
+
+
+def test_one_key_pays_one_cash_refund_of_an_order(
+    checkout_data: tuple[TestClient, str, list[int]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    buyer, sku, stores = checkout_data
+    monkeypatch.setenv("TORI_CASH_ENABLED", "1")
+    sign_in(buyer)
+    restock(sku, 2)
+    order_id, amount = pickup_order(buyer, sku, stores[0], quantity=2)
+    desk = f"/api/admin/orders/{order_id}"
+    with TestClient(app, base_url=origin, client=(f"keys-{sku}", 5000)) as admin:
+        staff_login(admin, None)
+        receipt = {"action": "collect", "amount_minor": amount}
+        path = f"{desk}/cash/pickup"
+        collected = admin.post(path, headers=cash_headers("cash"), json=receipt)
+        assert collected.status_code == 200, collected.text
+        with Session(database_engine()) as db, db.begin():
+            order = db.get_one(Order, order_id)
+            capture = db.get_one(CaptureDecision, f"cash:{order_id}")
+            units = db.scalars(
+                select(OrderUnit).join(OrderLine).where(OrderLine.order_id == order_id)
+            ).all()
+            refunds = [
+                reserve_refund(db, order, capture, f"{order_id}:{unit.id}", [unit])
+                for unit in units
+            ]
+            first, second = [refund.id for refund in refunds if refund is not None]
+
+        def pay(refund: UUID, key: str) -> HTTPResponse:
+            return admin.post(
+                f"{desk}/cash/refunds/{refund}/pay",
+                headers=cash_headers(key),
+                json={"amount_minor": amount // 2},
+            )
+
+        assert pay(first, "mine").json()["status"] == "succeeded"
+        # Else the desk reads "paid" for a refund that nobody recorded.
+        taken = pay(second, "mine")
+        assert taken.json()["detail"]["code"] == "idempotency_conflict"
+        with Session(database_engine()) as db:
+            assert db.get_one(Refund, second).status == "cash_due"
+        assert pay(second, "other").json()["status"] == "succeeded"
 
 
 both_methods = pytest.mark.parametrize(
