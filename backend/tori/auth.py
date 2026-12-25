@@ -2,12 +2,15 @@ import hashlib
 import os
 import re
 import secrets
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from ipaddress import IPv6Address, ip_address, ip_network
 from threading import Semaphore
 from typing import Annotated, Literal, get_args
 from uuid import UUID, uuid4
 
+from anyio import CapacityLimiter
+from anyio.lowlevel import RunVar
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
 from pwdlib import PasswordHash
@@ -18,7 +21,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from tori.address import normalize_email
-from tori.db import Database
+from tori.db import Database, limiter_of
 from tori.login_providers import (
     FacebookLogin,
     GoogleLogin,
@@ -42,6 +45,21 @@ from tori.models import Session as LoginSession
 
 router = APIRouter()
 password_turns = Semaphore(2)
+# Requests with a password: so many have a database turn, so many more wait without one.
+max_password_requests, max_password_queue = 4, 20
+password_requests: RunVar[CapacityLimiter] = RunVar("password_requests")
+
+
+async def password_request() -> AsyncIterator[None]:
+    limiter = limiter_of(password_requests, max_password_requests)
+    if limiter.statistics().tasks_waiting >= max_password_queue:
+        raise HTTPException(429, "Too many sign-in attempts", {"Retry-After": "10"})
+    async with limiter:
+        yield
+
+
+# Goes in `dependencies` of a route, which run before the database turn is taken.
+PasswordRequest = Depends(password_request, scope="function")
 
 
 class TwoAtOnce(Argon2Hasher):
@@ -319,7 +337,7 @@ def issue_session(
     return profile
 
 
-@router.post("/auth/login", dependencies=[Depends(require_origin)])
+@router.post("/auth/login", dependencies=[Depends(require_origin), PasswordRequest])
 def login(data: Credentials, req: Request, res: Response, db: Database) -> Profile:
     rate_limit(db, req, account=data.email)
     email = normalize_email(data.email)

@@ -9,6 +9,7 @@ from sqlalchemy import ColumnElement, and_, delete, func, select
 from tori.account import NewPassword, set_password
 from tori.account_mail import queue_proof
 from tori.auth import (
+    PasswordRequest,
     count_attempt,
     current_user,
     issue_session,
@@ -97,7 +98,7 @@ def password_state(user: SignedIn) -> PasswordState:
     return PasswordState(set=user.password_hash is not None)
 
 
-@router.post("/password", status_code=204, dependencies=mutation)
+@router.post("/password", status_code=204, dependencies=[*mutation, PasswordRequest])
 def change_password(
     data: PasswordChange, request: Request, user: SignedIn, db: Database
 ) -> Response:

@@ -1,7 +1,7 @@
 import os
 import time
 from collections.abc import Iterator
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime, timedelta, tzinfo
 from threading import Event, Lock
 from typing import Self
@@ -149,6 +149,41 @@ def test_two_password_checks_run_at_once_and_the_rest_wait(
         answers = list(pool.map(sign_in, [email, *unknown]))
     assert answers == [200] + [401] * 23
     assert (checks, most) == (24, 2)
+
+
+def test_sign_in_past_the_queue_is_told_at_once_to_try_again(
+    account: tuple[str, TestClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    email, client = account
+    checked = Event()
+    verify = Argon2Hasher.verify
+
+    def held(self: Argon2Hasher, password: str | bytes, hash: str | bytes) -> bool:
+        checked.wait(20)
+        return verify(self, password, hash)
+
+    monkeypatch.setattr(Argon2Hasher, "verify", held)
+
+    def attempt(address: str) -> Response:
+        return sign_in(client, address, "test-password")
+
+    with ThreadPoolExecutor(max_workers=25) as pool:
+        try:
+            waiting = {pool.submit(attempt, f"{n}-{email}") for n in range(25)}
+            refused = next(as_completed(waiting, timeout=10))
+            assert refused.result().status_code == 429
+            known, unknown = attempt(email), attempt(f"nobody-{email}")
+            for answer in (known, unknown):
+                assert answer.status_code == 429
+                assert answer.headers["retry-after"] == "10"
+            assert known.json() == unknown.json() == refused.result().json()
+            # Those who wait keep no database turn from the rest of the shop.
+            assert not checked.is_set() and client.get("/api/me").status_code == 401
+        finally:
+            checked.set()
+        answers = [future.result().status_code for future in waiting]
+    assert sorted(answers) == [401] * 24 + [429]
+    assert attempt(email).status_code == 200
 
 
 def test_a_request_without_a_database_turn_gets_an_answer_and_leaks_no_turn(

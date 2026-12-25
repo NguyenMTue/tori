@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from tori.account_mail import queue_proof, recipient_allowed
 from tori.address import ascii_domain, normalize_email
 from tori.auth import (
+    PasswordRequest,
     failure_key,
     issue_session,
     oauth_headers,
@@ -149,7 +150,7 @@ def signup(
     return {"accepted": True}
 
 
-@router.post("/auth/email/verify", status_code=204)
+@router.post("/auth/email/verify", status_code=204, dependencies=[PasswordRequest])
 def verify(data: PasswordProof, request: Request, db: Database) -> Response:
     rate_limit(db, request)
     with db.begin():
@@ -203,7 +204,7 @@ def set_password(db: Session, user: User, data: NewPassword) -> None:
     )
 
 
-@router.post("/auth/email/reset", status_code=204)
+@router.post("/auth/email/reset", status_code=204, dependencies=[PasswordRequest])
 def reset(data: PasswordProof, request: Request, db: Database) -> Response:
     rate_limit(db, request)
     candidate = db.scalar(proof_query(data, "reset"))
