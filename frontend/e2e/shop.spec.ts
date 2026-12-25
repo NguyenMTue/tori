@@ -517,7 +517,7 @@ test("compares the main parts, then only the differences, then every maker's row
   await page.goto("/compare?bike=trek-fx-2-gen-4&bike=giant-escape-disc-2");
   const table = page.getByRole("table", { name: "So sánh xe đạp." });
   await expect(table.getByRole("row", { name: /^Bộ đề Shimano CUES U4000 Shimano CUES U3020$/ })).toBeVisible();
-  await expect(table.getByRole("row", { name: /^Lốp Hãng chưa ghi/ })).toBeVisible();
+  await expect(table.getByRole("row", { name: /^Lốp Bontrager H2 Comp, .* Giant S-X2,/ })).toBeVisible();
   await expect(table.getByRole("row", { name: /^Loại xe/ })).toBeVisible();
   const rows = await table.getByRole("row").count();
   const differences = page.getByRole("switch", { name: "Chỉ hiện điểm khác" });
@@ -528,6 +528,7 @@ test("compares the main parts, then only the differences, then every maker's row
   await differences.click();
   await page.getByRole("switch", { name: "Hiện mọi thông số của hãng" }).click();
   await expect.poll(() => table.getByRole("row").count()).toBeGreaterThan(rows + 5);
+  await expect(table.getByRole("row", { name: /Hãng chưa ghi/ }).first()).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
 });
 

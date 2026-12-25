@@ -22,7 +22,7 @@ import { ProductReviews } from "./reviews";
 import { Bikes, PartViewer } from "./handover";
 import { BrandLink } from "./bird-mark";
 import { SiteFooter } from "./site-footer";
-import { lazyPage, PageBoundary } from "./lazy-page";
+import { lazyPage, PageBoundary, PageFailed, ReloadOrHome } from "./lazy-page";
 import { PhoneMenu, ShopMenu, gearEntries } from "./shop-menu";
 import { GearCatalogue, GearPage } from "./gear";
 import { CartPage, CartProvider, CartTray } from "./cart";
@@ -158,7 +158,7 @@ function BikePage({ locale, currency }: Display) {
   });
   if (result.status === "loading") return <ProductShape locale={locale} />;
   if (result.status === "error" && result.missing) return <Missing locale={locale}>{copy.missing}</Missing>;
-  if (result.status === "error") return <p role="alert">{copy.error}</p>;
+  if (result.status === "error") return <PageFailed locale={locale} />;
   const bike = result.data;
   const variant = bike.variants.find((item) => item.sku === sku) ?? firstVariant(bike);
   const { media, shown } = finishPhotos(bike, variant?.finish, variant?.media);
@@ -244,7 +244,7 @@ function Comparison({ locale, currency }: Display) {
             <NativeSelectOption key={slug} value={slug} disabled={slug !== slugs[index] && slugs.includes(slug)}>{name}</NativeSelectOption>)}
         </NativeSelect>
       </label>)}
-    </div> : catalogue.status === "error" ? <p role="alert">{copy.error}</p>
+    </div> : catalogue.status === "error" ? <><p role="alert">{copy.error}</p><ReloadOrHome locale={locale} /></>
       : <Loading locale={locale}><div className="compare-selectors">{[1, 2, 3].map((item) => <Skeleton key={item} className="loading-row" />)}</div></Loading>}
     {!slugs.length && catalogue.status === "ready" && <Nothing next={vi ? "Chọn xe trong các ô ở trên để bắt đầu." : "Pick a bike in the fields above to begin."}>{vi ? "Chưa có xe nào để so sánh." : "No bikes to compare yet."}</Nothing>}
     {slugs.length > 0 && catalogue.status === "ready" && details.status === "loading" && <Loading locale={locale} rows={8} />}

@@ -86,3 +86,24 @@ test("the first screen of a product shows its price and the buy button", async (
   await painted(page);
   await page.screenshot({ path: testInfo.outputPath("product-first-screen.png"), animations: "disabled" });
 });
+
+for (const [colorScheme, language, line, other] of [["light", "vi", "Đang tải…", "Loading…"], ["dark", "en", "Loading…", "Đang tải…"]] as const) {
+  test(`the first HTML names the shop in ${colorScheme}, ${language}, before the application is there`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme });
+    await page.addInitScript((value) => localStorage.setItem("tori-locale", value), language);
+    let release = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    await page.route(/\/assets\/index-[^/]+\.js$/, async (route) => { await held; await route.continue(); });
+    await page.goto("/bikes", { waitUntil: "commit" });
+    const start = page.locator(".starting");
+    await expect(start.getByText("Tori", { exact: true })).toBeVisible();
+    await expect(start.getByText(line)).toBeVisible();
+    await expect(start.getByText(other)).toBeHidden();
+    const colours = (node: Element) => [getComputedStyle(node).color, getComputedStyle(node).backgroundColor];
+    const first = await start.evaluate(colours);
+    release();
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    await expect(start).toHaveCount(0);
+    expect(await page.locator("body").evaluate(colours)).toEqual(first);
+  });
+}
