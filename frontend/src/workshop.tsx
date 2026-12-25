@@ -57,7 +57,7 @@ function errorCopy(cause: unknown, text: Text) {
   if (cause instanceof ApiError) {
     if (cause.code === "service_unavailable") return switchedOff(text);
     if (cause.code === "workshop_unavailable") return text("That time is no longer available. Choose another time.", "Khung giờ đó không còn trống. Vui lòng chọn giờ khác.");
-    if (cause.code === "assessment_day_limit") return text("This network has booked today's free visits. Book again tomorrow, or visit or call the store.", "Mạng này đã đặt hết lượt hẹn miễn phí của hôm nay. Hãy đặt lại vào ngày mai, hoặc đến hay gọi cửa hàng.");
+    if (cause.code === "assessment_day_limit") return text("This network has booked today's free visits. Book again tomorrow, or message staff on the Support page.", "Mạng này đã đặt hết lượt hẹn miễn phí của hôm nay. Hãy đặt lại vào ngày mai, hoặc nhắn nhân viên ở trang Hỗ trợ.");
     if (cause.code === "assessment_open_limit") return text("You already have two open bookings of this kind. Move or cancel one before booking another.", "Bạn đang có hai lịch loại này chưa xong. Hãy đổi hoặc hủy một lịch trước khi đặt thêm.");
     if (cause.code === "test_ride_unavailable") return text("This bike is no longer on the floor at that store. Choose another bike or store.", "Cửa hàng này không còn mẫu xe đó để thử. Hãy chọn xe hoặc cửa hàng khác.");
     if (cause.code === "first_service_unavailable") return text("This bike has no free first-year service left to book.", "Xe này không còn lượt bảo dưỡng năm đầu miễn phí để đặt.");

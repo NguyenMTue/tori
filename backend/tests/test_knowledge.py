@@ -2,6 +2,7 @@
 
 import re
 from collections.abc import Iterator
+from datetime import timedelta
 
 import pytest
 import test_checkout
@@ -26,6 +27,7 @@ from tori.knowledge import (
     titles,
 )
 from tori.models import JournalPost, KnowledgeAnswer, KnowledgeText
+from tori.orders import hold_duration
 from tori.trade_in_credit import quote_validity
 
 pytestmark = test_checkout.pytestmark
@@ -119,6 +121,9 @@ def test_the_answers_name_the_limits_of_the_code() -> None:
         assert f" {max_cash_units} " in words and f" {max_cash_orders} " in words
     for words in told["trade_in"]:
         assert f" {quote_validity.days} " in words
+    held = f" {hold_duration // timedelta(minutes=1)} "
+    for words in (*told["hold"], *told["deposit"]):
+        assert held in words
 
 
 def test_a_source_is_named_only_when_its_words_were_used() -> None:
