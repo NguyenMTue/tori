@@ -211,12 +211,17 @@ function AssistantSettings({ locale }: { locale: Locale }) {
     ? { model: "AI trả lời", handover: "Chuyển nhân viên", fallback: "Dự phòng", stopped: "Khách dừng" }
     : { model: "AI answer", handover: "Sent to staff", fallback: "Fallback", stopped: "Visitor stopped" };
 
+  const capText = (name: string, value?: number | null) => `${name}: ${value == null ? vi ? "không giới hạn" : "no cap" : `US$${decimal(value / 1e9, 2)}`}`;
+  const [saved, setSaved] = useState<Partial<AssistantSetting>>();
+
   async function save(change: Partial<AssistantSetting>) {
     if (saving) return;
     setSaving(true);
     setFailed(false);
+    setSaved(undefined);
     try {
       setData(await request("/admin/assistant", { method: "PATCH", body: JSON.stringify(change) }));
+      setSaved(change);
     } catch {
       setFailed(true);
     } finally {
@@ -243,6 +248,7 @@ function AssistantSettings({ locale }: { locale: Locale }) {
           <Input name="monthly" type="number" min="0" max="100" step="0.01" defaultValue={data.monthly_nanodollars === null ? "" : data.monthly_nanodollars / 1e9} /></label>
         <small className="mb-2 block">{vi ? "Để trống là không giới hạn." : "Leave empty for no cap."}</small>
         <WaitButton type="submit" busy={saving}>{vi ? "Lưu mức chi" : "Save caps"}</WaitButton>
+        {saved && "monthly_nanodollars" in saved && <p role="status">{vi ? "Đã lưu mức chi." : "Caps saved."} {capText(vi ? "Mỗi ngày" : "Per day", saved.daily_nanodollars)}, {capText(vi ? "mỗi tháng" : "per month", saved.monthly_nanodollars)}.</p>}
       </form>
     </>}
     {!data && !error && <Loading locale={locale} />}
