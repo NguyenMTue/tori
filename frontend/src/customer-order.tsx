@@ -22,6 +22,7 @@ interface Order {
   state: string;
   cancelled?: boolean;
   revision: number;
+  placed_at?: string | null;
   currency: Currency;
   total_minor: number;
   fee_minor: number;
@@ -148,6 +149,7 @@ function OrderView({ locale, orderId, result }: { locale: Locale; orderId: strin
     {order && <>
       {!result && <p role="status">{headline}</p>}
       <p>{text.reference}: <strong>{order.id}</strong></p>
+      {order.placed_at && <p>{locale === "vi" ? "Ngày đặt" : "Ordered on"}: <strong>{day(order.placed_at, locale)}</strong></p>}
       {pickupStore && <p>{text.pickup}: <strong>{storeName(pickupStore, locale)}</strong></p>}
       {order.state === "pending" && <p>{text.pendingPayment}</p>}
       {order.state === "checking" && <p>{text.payment}</p>}
