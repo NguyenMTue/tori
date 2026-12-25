@@ -22,6 +22,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import vn.tori.shop.data.Visit
 import vn.tori.shop.data.api.AccountOrder
 import vn.tori.shop.data.api.Aftercare
@@ -80,7 +81,9 @@ class AccountScreenTest {
         assertEquals(listOf("an@example.test/a long password", "account/signup"), done)
     }
 
+    // Only the native mode knows how wide words are; a narrow button centres them.
     @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun `the links to the website line up with the texts`() {
         show(AccountState(Load.Ready(null)))
         val text = rule.onNodeWithText("Do you use Google or Facebook", substring = true).getUnclippedBoundsInRoot().left

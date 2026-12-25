@@ -18,6 +18,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import vn.tori.shop.data.api.CartService
 import vn.tori.shop.data.api.LineStock
 import vn.tori.shop.data.api.Service
@@ -64,7 +65,9 @@ class CartScreenTest {
         assertEquals(listOf("SC3-Green-S 2", "BOTTLE 0", "checkout"), done)
     }
 
+    // Only the native mode knows how wide words are; a narrow button centres them.
     @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun `the name of a product lines up with the text below it`() {
         show(CartState(cart))
         val below = rule.onNodeWithText("Size S, Green").getUnclippedBoundsInRoot().left
