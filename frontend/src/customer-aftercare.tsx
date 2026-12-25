@@ -8,6 +8,7 @@ import { NativeSelect, NativeSelectOption } from "./components/ui/native-select"
 import { Textarea } from "./components/ui/textarea";
 import { WaitButton } from "./states";
 import { optionText } from "./variant-choices";
+import { day } from "./warranty";
 
 export type Aftercare = {
   cancel_pickup: boolean;
@@ -19,7 +20,7 @@ export type Aftercare = {
 type AftercareOrder = {
   revision: number;
   aftercare: Aftercare;
-  lines: { id: string; name: string; size: string | null; finish: string | null; options?: Record<string, string> }[];
+  lines: { id: string; name: string; options: Record<string, string> }[];
   units: { id: string; line_id: string; shipment_id: string | null; net_minor: number; disposition: string }[];
   shipments: { id: string; promised_on: string }[];
 };
@@ -124,7 +125,7 @@ export function CustomerAftercare({ locale, path, order, money, time, refreshVer
     const line = unit && order.lines.find((item) => item.id === unit.line_id);
     if (!unit || !line) return id;
     const ordinal = order.units.filter((item) => item.line_id === unit.line_id).indexOf(unit) + 1;
-    return [line.name, ...(line.size || line.finish ? [line.size, line.finish] : [optionText(line.options ?? {}, locale)]), `${text.unit} ${ordinal}`, money(unit.net_minor)].filter(Boolean).join(" · ");
+    return [line.name, optionText(line.options, locale), `${text.unit} ${ordinal}`, money(unit.net_minor)].filter(Boolean).join(" · ");
   }
 
   async function submit(next: Attempt) {
@@ -210,7 +211,7 @@ export function CustomerAftercare({ locale, path, order, money, time, refreshVer
               startSelection();
               setShipmentIds(event.target.checked ? [...selectedShipments, shipment.id] : selectedShipments.filter((id) => id !== shipment.id));
               setConfirmed(false);
-            }} /> {text.shipment} {order.shipments.indexOf(shipment) + 1} · {shipment.promised_on} · {order.units.filter((unit) => unit.shipment_id === shipment.id).map((unit) => unitLabel(unit.id)).join(", ")}
+            }} /> {text.shipment} {order.shipments.indexOf(shipment) + 1} · {day(shipment.promised_on, locale)} · {order.units.filter((unit) => unit.shipment_id === shipment.id).map((unit) => unitLabel(unit.id)).join(", ")}
           </label>)}
           <label><input type="checkbox" checked={currentSelection && confirmed} onChange={(event) => { startSelection(); setConfirmed(event.target.checked); }} required /> {text.confirm}</label>
         </fieldset>

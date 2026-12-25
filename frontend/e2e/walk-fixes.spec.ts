@@ -1,0 +1,111 @@
+import { expect, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
+
+// The page may still load a list when its test ends; without this wait route.fetch fails on the closed page.
+test.afterEach(({ page }) => page.unrouteAll({ behavior: "wait" }));
+
+test("the size finder opens at the bike's own chart and keeps the chosen colour", async ({ page }) => {
+  await page.goto("/bikes/giant-defy-advanced-2");
+  const colours = page.locator(".finishes input");
+  await expect(colours.nth(1)).toBeAttached();
+  const other = page.locator(".finishes input:not(:checked)").first();
+  const colour = await other.getAttribute("value");
+  await page.locator(".finishes label").filter({ has: page.locator(`input[value="${colour}"]`) }).click();
+  const chosen = page.locator(`.finishes input[value="${colour}"]`);
+  await expect(chosen).toBeChecked();
+  const size = await page.locator(".rim-sizes input:checked").getAttribute("value");
+  await page.getByRole("link", { name: "Tìm cỡ", exact: true }).click();
+  await expect.soft(page.getByLabel("Mẫu tham khảo")).toHaveValue("road");
+  await page.goBack();
+  await expect.soft(chosen).toBeChecked();
+  await expect.soft(page.locator(".rim-sizes input:checked")).toHaveValue(size!);
+
+  await page.goto("/bikes/giant-talon-1");
+  await page.getByRole("link", { name: "Tìm cỡ", exact: true }).click();
+  await expect.soft(page.getByLabel("Mẫu tham khảo")).toHaveValue("mountain");
+  await page.goto("/bikes/trek-fx-2-gen-4");
+  await expect(page.locator(".size-hint")).toBeVisible();
+  await expect.soft(page.getByRole("link", { name: "Tìm cỡ", exact: true })).toHaveCount(0);
+});
+
+/** The shop's own prices at a fixed rate of 25,000 dong; the test database holds no rate. */
+async function dollars(page: Page, rate: { vnd_per_usd?: string } = { vnd_per_usd: "25000" }) {
+  await page.addInitScript(() => localStorage.setItem("tori-locale", "en"));
+  await page.route(/\/api\/(bikes|products)\?/, async (route) => {
+    const response = await route.fetch();
+    const cards = await response.json() as { from_price_vnd: number | null }[];
+    await route.fulfill({ response, json: cards.map((card) => ({
+      ...card, from_price_usd_minor: card.from_price_vnd && Math.round(card.from_price_vnd / 250), usd_rate: { source: "Test", effective_on: "2026-12-25", ...rate },
+    })) });
+  });
+}
+
+test("the price filter takes dollars on an English page", async ({ page, isMobile }) => {
+  await dollars(page);
+  await page.goto("/bikes");
+  await expect(page.locator(".shop-tile").first()).toBeVisible();
+  if (isMobile) await page.getByRole("button", { name: /^Filters/ }).click();
+  const most = page.getByRole("textbox", { name: "Maximum price (USD)" });
+  await most.fill("1000");
+  await expect(most).toHaveValue("1000");
+  await expect(page).toHaveURL(/max_price_vnd=250001\d\d$/);
+  if (isMobile) await page.getByRole("button", { name: /^Show bikes/ }).click();
+  await expect(page.getByRole("button", { name: "Remove filter: Up to $1,000.00" })).toBeVisible();
+  await expect(page.locator("ul.shop-list")).not.toHaveAttribute("aria-busy", "true");
+  const prices = await page.locator(".shop-tile > strong").allTextContents();
+  expect(prices.length).toBeGreaterThan(0);
+  for (const price of prices) expect(Number(price.replace(/[^\d.]/g, ""))).toBeLessThanOrEqual(1000);
+});
+
+test("the bench shows dollars on an English page, and the home workshop the dong it charges", async ({ page }) => {
+  await dollars(page);
+  await page.goto("/bench");
+  await expect.soft(page.getByTestId("bench-total")).toHaveText(/^\$[\d,]+\.\d\d$/);
+  await page.goto("/");
+  await expect(page.locator(".jobs b").filter({ hasText: "₫" }).first()).toBeAttached();
+  await expect(page.locator(".jobs b").filter({ hasText: "$" })).toHaveCount(0);
+});
+
+test("without the rate from an older server the filter and the bench stay in dong", async ({ page, isMobile }) => {
+  await dollars(page, {});
+  await page.goto("/bench");
+  await expect(page.getByTestId("bench-total")).toHaveText(/^₫[\d,]{6,}$/);
+  await page.goto("/bikes?max_price_vnd=25000124");
+  await expect(page.locator(".shop-tile").first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "Remove filter: Up to ₫25,000,124" })).toBeVisible();
+  if (isMobile) await page.getByRole("button", { name: /^Filters/ }).click();
+  await expect(page.getByRole("textbox", { name: "Maximum price (VND)" })).toHaveValue("25000124");
+});
+
+test("each page names its tab, and clothes have a plain cart button", async ({ page }) => {
+  await page.goto("/");
+  await expect.soft(page).toHaveTitle("Tori");
+  await page.goto("/stores");
+  await expect.soft(page).toHaveTitle("Cửa hàng | Tori");
+  await page.goto("/bikes/giant-talon-1");
+  await expect.soft(page).toHaveTitle(/Talon 1.* \| Tori$/);
+  await page.locator(".back-link").click();
+  await expect.soft(page).toHaveTitle("Xe đạp | Tori");
+  await page.goto("/gear/giant-podium-gel-gloves");
+  await expect.soft(page).toHaveTitle(/Gloves.* \| Tori$/);
+  await expect.soft(page.locator(".product-buy").getByRole("button", { name: "Thêm vào giỏ", exact: true })).toBeVisible();
+});
+
+test("an unknown bike leads back to the list", async ({ page }) => {
+  await page.goto("/bikes/no-such-bike");
+  await expect(page.getByRole("heading", { name: "Không tìm thấy xe." })).toBeVisible();
+  await page.getByRole("link", { name: "Xem tất cả xe" }).click();
+  await expect(page).toHaveURL(/\/bikes$/);
+});
+
+test("the size text covers the rim line, the rate line keeps the margin and black photos are lit", async ({ page }) => {
+  await dollars(page);
+  await page.goto("/bikes/trek-fx-2-gen-4");
+  await expect.soft(page.locator(".size-hint")).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await expect.soft(page.locator(".view-thumb img").nth(1)).toHaveAttribute("data-dark", "");
+  await expect.soft(page.locator(".view-thumb img").first()).not.toHaveAttribute("data-dark", "");
+  await page.goto("/bikes");
+  const credit = page.locator("main small").filter({ hasText: "USD prices are estimates." });
+  await expect(credit).toBeVisible();
+  expect.soft((await credit.boundingBox())!.x).toBeGreaterThanOrEqual(16);
+});

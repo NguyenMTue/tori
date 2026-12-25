@@ -40,7 +40,8 @@
       "max_price_vnd": false,
       "min_price_vnd": false,
       "offset": false,
-      "size": false
+      "size": false,
+      "store": false
     },
     "/api/bikes/{slug}": {
       "locale": false,
@@ -62,6 +63,16 @@
       "properties": {
         "available": {
           "type": "integer"
+        },
+        "brand": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "category": {
           "type": "string"
@@ -108,8 +119,17 @@
             }
           ]
         },
+        "price_converted": {
+          "type": "boolean"
+        },
         "revision": {
           "type": "integer"
+        },
+        "sizes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "slug": {
           "type": "string"
@@ -131,11 +151,14 @@
         "category",
         "category_name",
         "name",
+        "brand",
         "demo",
         "revision",
         "poster_path",
         "from_price_vnd",
         "from_price_usd_minor",
+        "price_converted",
+        "sizes",
         "usd_rate",
         "available"
       ],
@@ -305,11 +328,22 @@
         },
         "source": {
           "type": "string"
+        },
+        "vnd_per_usd": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
         "source",
-        "effective_on"
+        "effective_on",
+        "vnd_per_usd"
       ],
       "type": "object"
     },
@@ -457,6 +491,9 @@
             }
           ]
         },
+        "pickup_only": {
+          "type": "boolean"
+        },
         "price_usd_minor": {
           "anyOf": [
             {
@@ -508,6 +545,7 @@
         "purchasable",
         "price_usd_minor",
         "available",
+        "pickup_only",
         "revision"
       ],
       "type": "object"
@@ -519,6 +557,26 @@
         },
         "locality": {
           "type": "string"
+        },
+        "name_en": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name_vi": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "revision": {
           "type": "integer"
@@ -538,7 +596,9 @@
         "store_id",
         "lead_days",
         "service_days",
-        "revision"
+        "revision",
+        "name_vi",
+        "name_en"
       ],
       "type": "object"
     }

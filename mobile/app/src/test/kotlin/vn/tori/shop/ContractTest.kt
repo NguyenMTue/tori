@@ -26,8 +26,8 @@ import java.lang.reflect.WildcardType
  */
 @OptIn(ExperimentalSerializationApi::class)
 class ContractTest {
-    // Sent by the next web release (branch look-shop). Remove a name once openapi.json has it.
-    private val coming = setOf("BikeCard.price_converted", "BikeCard.sizes", "/api/bikes?store")
+    // Sent by the next web release. Remove a name once openapi.json has it.
+    private val coming = emptySet<String>()
 
     private val contract = Json.parseToJsonElement(
         checkNotNull(javaClass.getResource("/openapi.json")).readText(),
