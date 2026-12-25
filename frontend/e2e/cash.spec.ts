@@ -257,6 +257,8 @@ const parcel = { id: "parcel", store_id: 1, status: "shipped", promised_on: "202
 const pickup = { store_id: 1, starts_at: "2026-12-26T02:00:00Z", state: "booked" };
 
 async function openDesk(page: Page, locale: "vi" | "en", json: object, role = "staff") {
+  // A question fades in; in its first frame it is still invisible, and axe then finds the hidden page and no window.
+  await page.emulateMedia({ reducedMotion: "reduce" });
   await page.addInitScript((value) => localStorage.setItem("tori-locale", value), locale);
   await page.route("**/api/me", (route) => route.fulfill({ json: { email: "staff@example.test", role } }));
   await page.route("**/api/**/warranty", (route) => route.fulfill({ json: [] }));
@@ -308,6 +310,7 @@ for (const locale of ["vi", "en"] as const) {
     await panel.getByRole("combobox", { name: vi ? "Tình trạng hàng" : "Condition of the items" }).selectOption("quarantine");
     await reason.fill("Hộp móp");
     await panel.getByRole("button", { name: vi ? "Đã nhận lại kiện hàng" : "Parcel is back" }).click();
+    await expect(page.getByRole("alertdialog")).toBeVisible();
     await accessible(page, `desk-return-${locale}`);
     await page.getByRole("alertdialog").getByRole("button", { name: vi ? "Đã nhận lại kiện hàng" : "Parcel is back" }).click();
     await expect.poll(() => bodies[1]).toEqual({ action: "return", condition: "quarantine", reason: "Hộp móp" });
