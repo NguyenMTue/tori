@@ -5,36 +5,36 @@ async function seen(page: Page) {
   await expect.poll(() => page.evaluate(() => {
     const focused = document.activeElement;
     if (!focused || focused === document.body) return "the focus is lost";
-    // A drawn choice hides its radio button and marks the label.
-    const parts = [focused, focused.closest("label"), focused.nextElementSibling, focused.parentElement].filter((part) => part !== null);
-    const marked = parts.some((part) => {
-      const { outlineStyle, outlineWidth, boxShadow } = getComputedStyle(part);
-      return (outlineStyle !== "none" && parseFloat(outlineWidth) > 0) || (part === focused && boxShadow !== "none");
+    // A drawn choice hides its radio button and marks the label; a button on the wheel marks its name.
+    const parts = [focused, focused.closest("label"), focused.nextElementSibling, focused.parentElement, focused.lastElementChild].filter((part) => part !== null);
+    const marked = parts.find((part) => {
+      const { outlineStyle, outlineWidth, opacity } = getComputedStyle(part);
+      return outlineStyle !== "none" && parseFloat(outlineWidth) > 0 && opacity !== "0";
     });
-    const { left, right, top, bottom } = (focused.closest("label") ?? focused).getBoundingClientRect();
+    const { left, right, top, bottom } = (marked ?? focused).getBoundingClientRect();
     const inside = right > 0 && left < innerWidth && bottom > 0 && top < innerHeight;
     const x = (Math.max(left, 0) + Math.min(right, innerWidth)) / 2;
     const y = (Math.max(top, 0) + Math.min(bottom, innerHeight)) / 2;
     const over = document.elementFromPoint(x, y);
     const covered = !over || !parts.some((part) => part.contains(over) || over.contains(part));
     const name = `${focused.tagName} ${focused.getAttribute("aria-label") ?? focused.textContent?.trim().slice(0, 40)}`;
-    return marked && inside && !covered ? "" : `${name}: marked ${marked}, inside ${inside}, covered ${covered}`;
+    return marked && inside && !covered ? "" : `${name}: marked ${!!marked}, inside ${inside}, covered ${covered}`;
   }), { message: "the focused control can be seen" }).toBe("");
 }
 
-async function tabTo(page: Page, target: Locator, most = 90) {
+async function tabTo(page: Page, target: Locator, key = "Tab", most = 90) {
   await expect(target).toBeVisible();
   for (let press = 0; press < most; press += 1) {
     if (await target.evaluate((element) => element === document.activeElement)) return;
-    await page.keyboard.press("Tab");
+    await page.keyboard.press(key);
     await seen(page);
   }
-  throw new Error(`${target} was not reached with ${most} presses of Tab`);
+  throw new Error(`${target} was not reached with ${most} presses of ${key}`);
 }
 
-async function press(page: Page, target: Locator, key = "Enter") {
+async function press(page: Page, target: Locator) {
   await tabTo(page, target);
-  await page.keyboard.press(key);
+  await page.keyboard.press("Enter");
 }
 
 /** The arrow keys move through a group of choices or a closed list. */
@@ -68,10 +68,12 @@ test("a bike is found, chosen and brought to the review with the keyboard alone"
   const main = page.getByRole("main");
   await press(page, main.getByRole("link", { name: "Xem xe", exact: true }).first());
   await expect(page).toHaveURL(/\/bikes$/);
+  await expect(main).toBeFocused();
   await expect(main.locator(".shop-tile").first()).toBeVisible();
 
   await press(page, main.locator('.shop-tile[href="/bikes/trek-marlin-6-gen-3"]'));
   await expect(page).toHaveURL(/\/bikes\/trek-marlin-6-gen-3/);
+  await expect(main).toBeFocused();
   const colours = main.locator('input[name="product-finish"]');
   await tabTo(page, colours.and(page.locator(":checked")));
   await arrowTo(page, () => colours.and(page.locator('[value="Purple"]')).isChecked());
@@ -84,10 +86,20 @@ test("a bike is found, chosen and brought to the review with the keyboard alone"
   await expect(page.getByText("Đã thêm vào giỏ hàng.")).toBeVisible();
   await seen(page);
 
-  await page.goto("/cart");
+  // The bag stands in the header, before the page.
+  const bag = page.getByRole("button", { name: "Giỏ hàng (1)" });
+  await tabTo(page, bag, "Shift+Tab");
+  await page.keyboard.press("Enter");
+  await press(page, page.getByRole("dialog").getByRole("link", { name: "Xem giỏ hàng" }));
+  await expect(page).toHaveURL(/\/cart$/);
+  // The closed cart panel gives the focus back to its button.
+  await expect(bag).toBeFocused();
+  await seen(page);
   await expect(main).toContainText("Purple");
+  await expect(main).toContainText("Cỡ L");
   await press(page, main.getByRole("link", { name: "Thanh toán" }));
   await expect(page).toHaveURL(/\/checkout$/);
+  await expect(main).toBeFocused();
   await type(page, "Họ và tên", "Keyboard Buyer");
   await type(page, "Email", "keyboard-buyer@example.test");
   await type(page, "Điện thoại", "0900000000");
@@ -102,12 +114,14 @@ test("a bike is found, chosen and brought to the review with the keyboard alone"
   await press(page, check);
   const times = page.getByRole("combobox", { name: "Giờ nhận hàng" });
   await expect(times).toBeFocused();
+  await seen(page);
   await page.keyboard.press("ArrowDown");
   await expect(times).not.toHaveValue("");
   await press(page, check);
   const review = page.getByRole("heading", { name: "Kiểm tra đơn", exact: true });
   await expect(review).toBeFocused();
-  await expect(main).toContainText("Purple");
+  await seen(page);
+  await expect(main).toContainText(/Trek Marlin 6 Gen 3 · 1 ×/);
 
   // Delivery, from the same review.
   await press(page, main.getByRole("button", { name: "Quay lại", exact: true }));
@@ -120,6 +134,7 @@ test("a bike is found, chosen and brought to the review with the keyboard alone"
   await type(page, "Số nhà, tên đường", "12 Lê Lợi");
   await press(page, check);
   await expect(review).toBeFocused();
+  await seen(page);
   await expect(main.getByText(/350\.000/)).toBeVisible();
   await page.keyboard.press("Tab");
   await seen(page);
