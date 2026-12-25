@@ -1,9 +1,10 @@
 import { useRef, useState } from "react";
 import { Link, useParams } from "react-router";
 import { Button } from "./components/ui/button";
-import type { Locale } from "./api";
+import { formatPrice, type Currency, type Locale } from "./api";
 import { request, RequestError, useAdminData } from "./staff-request";
 import { actions } from "./handover";
+import { refundStatus } from "./refund-status";
 import { OpenWarrantyRequests, StaffWarranty } from "./staff-warranty";
 import { NativeSelect, NativeSelectOption } from "./components/ui/native-select";
 import { Input } from "./components/ui/input";
@@ -13,16 +14,18 @@ import type { Store } from "./use-stores";
 import { Loading, Nothing, WaitButton } from "./states";
 import { saved } from "./staff-saved";
 
-type Summary = { id: string; state: string; payment_reviews: string[] };
+type Summary = { id: string; state: string; cancelled?: boolean; payment_reviews: string[] };
 type Row = Summary & { customer_name?: string | null };
 type OwnedBike = { id: string; sku: string; last_event_id: number };
 type Order = Summary & {
   operator_store_id: number | null;
   shipments: { id: string; store_id: number; status: string; promised_on: string; tracking: string | null }[];
   transfers: { id: string; source_store_id: number; destination_store_id: number; status: string }[];
-  units: { last_event_id: number; owned_bike: OwnedBike | null; id: string; name: string; sku: string; size: string | null; finish: string | null; disposition: string }[];
+  units: { last_event_id: number; owned_bike: OwnedBike | null; id: string; name: string; sku: string; size: string | null; finish: string | null; disposition: string; shipment_id: string | null }[];
   pickup: { store_id: number; starts_at: string; state: string; ready?: boolean; can_mark_ready?: boolean } | null;
   cash?: { state: string } | null;
+  currency: Currency;
+  refunds?: { amount_minor: number; status: string; includes_delivery_fee: boolean }[];
   returns: { id: string; unit_id: string; status: string; reason: string; condition: string | null; verified_issue: string | null; inspection_reason: string | null; photos?: string[]; exchange?: { sku: string; options: Record<string, string>; reserved: boolean; expires_at: string | null } | null; exchange_lot?: string | null }[];
 };
 
@@ -44,6 +47,8 @@ const reviewReasons: Record<string, { vi: string; en: string }> = {
   other_refund_in_review: { vi: "Chờ xử lý khoản hoàn tiền khác của đơn này", en: "Waiting for another refund of this order" },
   session_not_found: { vi: "Không tìm thấy phiên thanh toán trên Stripe", en: "No payment session was found at Stripe" },
   refund_outcome_unknown: { vi: "Chưa rõ Stripe đã hoàn tiền hay chưa", en: "Stripe did not confirm whether the refund went through" },
+  refund_refused: { vi: "Khoản hoàn tiền bị từ chối nhiều lần", en: "The refund was refused several times" },
+  refund_bounced: { vi: "Stripe báo đã hoàn tiền, sau đó báo không thành công", en: "Stripe reported the refund as done, then as failed" },
   provider_refund_missing: { vi: "Không tìm thấy khoản hoàn tiền trên Stripe", en: "The refund was not found at Stripe" },
   dispute_open: { vi: "Khách đang khiếu nại khoản thanh toán", en: "The payment is disputed" },
   unknown_refund: { vi: "Stripe có khoản hoàn tiền không do Tori tạo", en: "Stripe shows a refund Tori did not create" },
@@ -63,6 +68,13 @@ function reviewText(reasons: string[], locale: Locale) {
 
 export function statusLabel(state: string, locale: Locale) {
   return locale === "vi" ? states[state] ?? state : state.replaceAll("_", " ");
+}
+
+/** "active" says only that a unit was not cancelled or returned; the shipment or pickup says whether the customer has it. */
+function unitState(unit: Order["units"][number], order: Order) {
+  if (unit.disposition !== "active") return unit.disposition;
+  const handedOver = unit.shipment_id ? order.shipments.find((row) => row.id === unit.shipment_id)?.status : order.pickup?.state;
+  return handedOver === "delivered" || handedOver === "collected" ? handedOver : "active";
 }
 
 export function StaffOrders({ locale }: { locale: Locale }) {
@@ -91,7 +103,7 @@ export function StaffOrders({ locale }: { locale: Locale }) {
     {error ? <p role="alert">{vi ? "Không tải được đơn hàng." : "Could not load orders."}</p>
       : !data ? <Loading locale={locale} rows={8} />
       : data.length ? <ul className="admin-product-list staff-list">{data.map((row) =>
-        <li key={row.id}><Link to={`/admin/orders/${row.id}`}><div><strong>{row.id}</strong><br /><span>{row.customer_name?.trim() || (vi ? "Khách chưa có tên" : "No customer name")}</span></div><span>{statusLabel(row.state, locale)}{!!row.payment_reviews.length && ` · ${reviewText(row.payment_reviews, locale)}`}</span></Link></li>)}</ul>
+        <li key={row.id}><Link to={`/admin/orders/${row.id}`}><div><strong>{row.id}</strong><br /><span>{row.customer_name?.trim() || (vi ? "Khách chưa có tên" : "No customer name")}</span></div><span>{statusLabel(row.cancelled ? "cancelled" : row.state, locale)}{!!row.payment_reviews.length && ` · ${reviewText(row.payment_reviews, locale)}`}</span></Link></li>)}</ul>
       : <Nothing next={vi ? "Đổi từ khóa, trạng thái hoặc cửa hàng để tìm đơn khác." : "Change the search, status or store to find other orders."}>{vi ? "Không có đơn hàng." : "No orders found."}</Nothing>}
     <div className="staff-actions">
       <Button disabled={!offset} onClick={() => setOffset(offset - 25)}>{vi ? "Trang trước" : "Previous page"}</Button>
@@ -132,11 +144,11 @@ export function StaffOrder({ locale, role }: { locale: Locale; role: string }) {
     <h1>{vi ? "Chi tiết đơn hàng" : "Order details"}</h1>
     {error ? <p role="alert">{vi ? "Không tìm thấy đơn hàng hoặc bạn không có quyền truy cập." : "Order not found or access denied."}</p>
       : !data ? <Loading locale={locale} /> : <div className="staff-panels">
-      <p className="staff-id">{data.id} · {statusLabel(data.state, locale)}</p>
+      <p className="staff-id">{data.id} · {statusLabel(data.cancelled ? "cancelled" : data.state, locale)}</p>
       {!!data.payment_reviews.length && <p role="alert">{reviewText(data.payment_reviews, locale)}</p>}
       <section className="admin-panel"><h2>{vi ? "Sản phẩm" : "Items"}</h2>
         {data.units.length ? <ul>{data.units.map((unit) => <li key={unit.id}>
-          <strong>{unit.name}</strong> · {unit.sku}{unit.size && ` · ${unit.size}`}{unit.finish && ` · ${unit.finish}`} · {statusLabel(unit.disposition, locale)}
+          <strong>{unit.name}</strong> · {unit.sku}{unit.size && ` · ${unit.size}`}{unit.finish && ` · ${unit.finish}`} · {statusLabel(unitState(unit, data), locale)}
         </li>)}</ul> : <p>{vi ? "Không có sản phẩm được phân công." : "No assigned items."}</p>}
       </section>
       {data.state === "kept" && data.units.some(u => u.size) && <Evidence units={data.units} locale={locale} busy={busy} error={problem} save={body => act("/handover", body)} />}
@@ -163,6 +175,9 @@ export function StaffOrder({ locale, role }: { locale: Locale; role: string }) {
           {data.cash?.state !== "cash_due" && <WaitButton busy={busy} error={problem} onClick={() => void act("/collect")}>{vi ? "Xác nhận đã nhận hàng" : "Mark collected"}</WaitButton>}
           {data.pickup.can_mark_ready && <WaitButton busy={busy} error={problem} onClick={() => void act("/ready")}>{vi ? "Báo sẵn sàng" : "Mark ready"}</WaitButton>}
         </div>}
+      </section>}
+      {!!data.refunds?.length && <section className="admin-panel"><h2>{vi ? "Hoàn tiền" : "Refunds"}</h2>
+        <ul>{data.refunds.map((refund, index) => <li key={index}>{formatPrice(refund.amount_minor, locale, data.currency)} · {refundStatus(refund.status, locale)}{refund.includes_delivery_fee && ` · ${vi ? "Bao gồm phí giao hàng" : "Includes delivery fee"}`}</li>)}</ul>
       </section>}
       <StaffWarranty path={path} order={data} locale={locale} />
       {data.returns.map((claim) => <section key={claim.id} className="admin-panel">

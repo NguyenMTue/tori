@@ -1,4 +1,4 @@
-import { StrictMode, useCallback, useEffect, useLayoutEffect, useState } from "react";
+import { startTransition, StrictMode, useCallback, useEffect, useLayoutEffect, useOptimistic, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Link, NavLink, Route, Routes, useLocation, useMatch, useNavigationType, useParams, useSearchParams } from "react-router";
@@ -8,6 +8,7 @@ import type { BikeCard, BikeDetail, Currency, Locale } from "./api";
 import { bikeParts, specValue } from "./bike-facts";
 import { RateCredit } from "./rate-credit";
 import { finishPhotos } from "./media";
+import { pathTitle, tabTitle, usePageTitle } from "./page-title";
 import { ProductList } from "./product-list";
 import { firstVariant, ProductFacts, ProductStage } from "./product-stage";
 import { sizeName, sortSizes } from "./variant-choices";
@@ -62,18 +63,18 @@ const messages = {
   vi: {
     bikes: "Xe đạp", language: "Ngôn ngữ", dark: "Giao diện tối", demo: "Mẫu thử",
     loading: "Đang tải…", error: "Không thể tải dữ liệu.",
-    unknown: "Không tìm thấy trang.",
+    unknown: "Không tìm thấy trang.", missing: "Không tìm thấy xe.", all: "Xem tất cả xe",
     stock: (n: number) => `Còn ${n} xe`,
   },
   en: {
     bikes: "Bicycles", language: "Language", dark: "Dark theme", demo: "Demo",
     loading: "Loading…", error: "Could not load data.",
-    unknown: "Page not found.",
+    unknown: "Page not found.", missing: "Bike not found.", all: "See all bikes",
     stock: (n: number) => `${n} in stock`,
   },
 };
 
-type Resource<T> = { status: "loading" } | { status: "error" } | { status: "ready"; data: T };
+type Resource<T> = { status: "loading" } | { status: "error"; missing: boolean } | { status: "ready"; data: T };
 
 function useResource<T>(load: (signal: AbortSignal) => Promise<T>) {
   const [resource, setResource] = useState<Resource<T>>({ status: "loading" });
@@ -84,8 +85,8 @@ function useResource<T>(load: (signal: AbortSignal) => Promise<T>) {
       (data) => {
         if (!controller.signal.aborted) setResource({ status: "ready", data });
       },
-      () => {
-        if (!controller.signal.aborted) setResource({ status: "error" });
+      (error: unknown) => {
+        if (!controller.signal.aborted) setResource({ status: "error", missing: error instanceof Response && error.status === 404 });
       },
     );
     return () => controller.abort();
@@ -134,8 +135,16 @@ function BikePage({ locale, currency }: Display) {
   const copy = messages[locale];
   const vi = locale === "vi";
   const result = useResource(useCallback((signal) => getBike(slug, locale, signal), [slug, locale]));
-  const [sku, setSku] = useState("");
+  usePageTitle(result.status === "ready" ? result.data.name : result.status === "error" && result.missing ? copy.missing : undefined);
+  const [address, setAddress] = useSearchParams();
+  const [sku, showSku] = useOptimistic(address.get("sku") ?? "");
+  // In the address like the filters of the list, so a reload, a link and the back button keep the colour and size.
+  const choose = (next: string) => startTransition(() => {
+    showSku(next);
+    setAddress({ sku: next }, { replace: true });
+  });
   if (result.status === "loading") return <ProductShape locale={locale} />;
+  if (result.status === "error" && result.missing) return <><h1>{copy.missing}</h1><p><Link className="button" to="/bikes">{copy.all}</Link></p></>;
   if (result.status === "error") return <p role="alert">{copy.error}</p>;
   const bike = result.data;
   const variant = bike.variants.find((item) => item.sku === sku) ?? firstVariant(bike);
@@ -144,7 +153,7 @@ function BikePage({ locale, currency }: Display) {
     <article className="product">
       <PartViewer path={variant ? `/products/${encodeURIComponent(bike.slug)}/parts?sku=${encodeURIComponent(variant.sku)}` : null} media={media} name={bike.name} locale={locale} transitionName={transitionName(slug)}
         stage={(viewer) => <>
-          <ProductStage product={bike} variant={variant} choose={setSku} shown={shown} locale={locale} currency={currency} photos={viewer}
+          <ProductStage product={bike} variant={variant} choose={choose} shown={shown} locale={locale} currency={currency} photos={viewer}
             back={<Link className="back-link" to={`/bikes?category=${encodeURIComponent(bike.category)}`}>← {bike.category_name ?? bike.category}{bike.demo && ` · ${copy.demo}`}</Link>}
             extra={<Link className="link" to={`/compare?bike=${encodeURIComponent(bike.slug)}`}>{vi ? "So với xe khác" : "Compare with another"}</Link>} />
           <ProductFacts product={bike} locale={locale} />
@@ -259,9 +268,15 @@ function App() {
   const navigation = useNavigationType();
 
   // A link opens the next page at its top; Back and Forward keep the browser's own position.
+  const page = useRef("");
   useLayoutEffect(() => {
-    if (navigation !== "POP") window.scrollTo({ top: 0, behavior: "instant" });
+    // A colour or filter only replaces the address of the same page.
+    if (navigation !== "POP" && !(navigation === "REPLACE" && page.current === pathname)) window.scrollTo({ top: 0, behavior: "instant" });
+    page.current = pathname;
   }, [pathname, navigation]);
+
+  // Before the effects of the page itself, which may know a better name.
+  useLayoutEffect(() => { document.title = tabTitle(pathTitle(pathname, locale)); }, [pathname, locale]);
 
   useEffect(() => {
     document.documentElement.lang = locale;
@@ -295,7 +310,7 @@ function App() {
       <main id="main" tabIndex={-1}>
         <PageBoundary locale={locale} path={pathname}><Routes>
           <Route index element={<Home locale={locale} currency={currency} />} />
-          <Route path="/bench" element={<RideBench locale={locale} />} />
+          <Route path="/bench" element={<RideBench locale={locale} currency={currency} />} />
           <Route path="/bikes" element={<Catalogue locale={locale} currency={currency} />} />
           <Route path="/bikes/:slug" element={<BikePage locale={locale} currency={currency} />} />
           <Route path="/compare" element={<Comparison locale={locale} currency={currency} />} />

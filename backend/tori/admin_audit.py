@@ -49,6 +49,7 @@ AuditAction = Literal[
     "return.update",
     "reward.rule",
     "review.moderate",
+    "service.edit",
     "shipment.deliver",
     "shipment.dispatch",
     "support.claim",
