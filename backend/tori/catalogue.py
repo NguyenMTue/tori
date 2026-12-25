@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, JsonValue
 from sqlalchemy import Select, func, or_, select
 from sqlalchemy.orm import InstrumentedAttribute
 
-from tori.availability import sellable_quantity
+from tori.availability import StoreCode, sellable_quantity
 from tori.db import Database
 from tori.models import (
     Bike,
@@ -27,7 +27,6 @@ from tori.models import (
     Store,
     Variant,
 )
-from tori.public_stock import StoreCode
 from tori.rates import charge_minor, database_time, latest_rate, local_time
 
 router = APIRouter()
