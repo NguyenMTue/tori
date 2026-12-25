@@ -1852,6 +1852,8 @@ def test_two_admissions_around_midnight_cannot_pass_the_monthly_cap(
         return spent
 
     monkeypatch.setattr(assistant_budget, "month_spend", slow_month_spend)
+    # Both would clear the same old rows, and that wait would hide a missing lock.
+    monkeypatch.setattr(assistant_budget, "prune", lambda db, day: None)
     cap = assistant_ai.MAX_TURN_COST
     days = AssistantDailySpend.day.between(date(2031, 1, 1), date(2031, 2, 28))
     try:

@@ -6,32 +6,39 @@ stands in the queue, and only then changes it.
 
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
 
+import pytest
 import test_checkout
 import test_rewards
 from fastapi.testclient import TestClient
 from httpx2 import Response
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
-from test_abuse_limits import code, open_days, visitor
+from test_abuse_limits import at, book, code, open_days, visitor
 from test_account_deletion import wait_until_blocking
 from test_after_sale import quoted_credit
-from test_cash import sign_in
-from test_checkout import add_code, headers, pickup_slot, staff_login
+from test_cash import cash_headers, delivery_zone, sign_in
+from test_checkout import add_code, headers, pay_request, pickup_slot, staff_login
 from test_launch import add as launch_item
 from test_returns import Shop, bought
 from test_rewards import capture, card_order
 
+from tori.account_mail import FakeMailtrap, deliver_mail, queue_proof
 from tori.db import database_engine
 from tori.models import (
     Appointment,
+    Booking,
+    DeliveryLocality,
     DiscountCode,
     DiscountPolicy,
+    EventInbox,
     Inventory,
     LaunchItem,
     LaunchVote,
+    OutboxJob,
     PickupSlot,
     Review,
     TradeIn,
@@ -40,6 +47,7 @@ from tori.models import (
     Variant,
     WorkshopDay,
 )
+from tori.payments import claim_work
 
 pytestmark = test_checkout.pytestmark
 checkout_data = test_checkout.checkout_data
@@ -196,6 +204,26 @@ def test_a_pickup_waits_for_the_slot_that_is_being_closed(shop: Shop) -> None:
     assert late == (409, "slot_unavailable")
 
 
+def test_an_order_waits_for_the_slot_that_is_being_closed(shop: Shop) -> None:
+    buyer, _, sku, stores = shop
+    slot = pickup_slot(stores[0])
+    body = pay_request(buyer, sku, 1, pickup_store_id=stores[0], pickup_slot_id=slot)
+
+    def close(row: PickupSlot) -> None:
+        row.closed = True
+
+    late = behind(
+        lambda: buyer.post("/api/orders", headers=cash_headers("late"), json=body),
+        PickupSlot,
+        slot,
+        close,
+    )
+    assert late == (409, "slot_unavailable")
+    with Session(database_engine()) as db:
+        taken = select(Appointment.order_id).where(Appointment.slot_id == slot)
+        assert db.scalars(taken).all() == []
+
+
 def test_a_review_cannot_be_rewritten_while_it_is_taken_down(shop: Shop) -> None:
     buyer, _, sku, _ = shop
     bought(shop)
@@ -275,3 +303,107 @@ def test_two_administrators_cannot_remove_each_other(checkout_data: Data) -> Non
     with Session(database_engine()) as db:
         roles = {db.get_one(User, user_id).role for user_id in ids}
     assert roles == {"admin", "customer"}
+
+
+@pytest.mark.parametrize("work", ["event", "session", "mail"])
+def test_a_second_worker_passes_over_work_that_is_taken(
+    checkout_data: Data, work: str
+) -> None:
+    """Else both take it: the same mail goes out twice, and one waits for the other."""
+    engine, key = database_engine(), f"taken-{uuid4().hex}"
+    recipient = f"{key}@example.test"
+    model = EventInbox if work == "event" else OutboxJob
+    # Long overdue, so it stands first in the queue.
+    since = datetime(2000, 1, 1, tzinfo=UTC)
+    with Session(engine) as db, db.begin():
+        if work == "event":
+            kind = "checkout.session.expired"
+            row: Any = EventInbox(event_id=key, kind=kind, object_id=key)
+        elif work == "session":
+            row = OutboxJob(operation_key=key, kind="expire_session", payload={})
+        else:
+            key = f"send_mail_proof:{queue_proof(db, 'verify', recipient)}"
+            row = db.get_one(OutboxJob, key)
+        row.next_run_at = since
+        db.add(row)
+    try:
+        with ThreadPoolExecutor(1) as pool, Session(engine) as db, db.begin():
+            db.get_one(model, key, with_for_update=True)
+            if work == "mail":
+                fake = FakeMailtrap()
+                pool.submit(deliver_mail, engine, fake).result(timeout=10)
+                assert recipient not in {mail.recipient for mail in fake.messages}
+            else:
+                found = pool.submit(claim_work, engine, inbox=work == "event")
+                other = found.result(timeout=10)
+                assert other is None or other.key != key
+    finally:
+        with Session(engine) as db, db.begin():
+            db.delete(db.get_one(model, key))
+
+
+def test_a_slot_keeps_the_change_that_came_first(checkout_data: Data) -> None:
+    _, _, (store, _) = checkout_data
+    slot = pickup_slot(store)
+    with Session(database_engine()) as db:
+        saved = db.get_one(PickupSlot, slot)
+        body = {
+            "store_id": store,
+            "starts_at": saved.starts_at.isoformat(),
+            "ends_at": saved.ends_at.isoformat(),
+            "capacity": 9,
+            "closed": False,
+            "revision": saved.revision,
+        }
+
+    def close(row: PickupSlot) -> None:
+        row.closed = True
+        row.revision += 1
+
+    with visitor(uuid4().hex) as admin:
+        staff_login(admin, None)
+        path = f"/api/admin/pickup-slots/{slot}"
+        late = behind(lambda: admin.put(path, json=body), PickupSlot, slot, close)
+    assert late == (409, "slot_changed")
+    with Session(database_engine()) as db:
+        assert db.get_one(PickupSlot, slot).closed
+
+
+def test_a_visit_is_not_cancelled_after_the_customer_came(checkout_data: Data) -> None:
+    _, _, (store, _) = checkout_data
+    (day,) = open_days(store, 1)
+    with visitor(uuid4().hex) as guest:
+        visit = book(guest, store, at(day, 0)).json()["id"]
+
+        def check_in(row: Booking) -> None:
+            row.state = "checked_in"
+            row.revision += 1
+
+        path = f"/api/bookings/{visit}/cancel"
+        late = behind(
+            lambda: guest.post(path, json={"revision": 1}),
+            Booking,
+            UUID(visit),
+            check_in,
+        )
+        assert late == (409, "booking_changed")
+        assert guest.get(f"/api/bookings/{visit}").json()["state"] == "checked_in"
+
+
+def test_an_order_waits_for_the_area_that_is_being_closed(shop: Shop) -> None:
+    buyer, _, sku, stores = shop
+    delivery_zone(sku, stores[0])
+    body = pay_request(
+        buyer, sku, 1, delivery_locality=sku, delivery_address="Test address"
+    )
+
+    def close(row: DeliveryLocality) -> None:
+        row.active = False
+
+    late = behind(
+        lambda: buyer.post("/api/orders", headers=cash_headers("late"), json=body),
+        DeliveryLocality,
+        sku,
+        close,
+    )
+    assert late[0] == 409, late
