@@ -13,7 +13,12 @@ from starlette.concurrency import run_in_threadpool
 from tori.admin_audit import audit_change
 from tori.aftercare import action_digest, cancel_goods, replay
 from tori.availability import sellable_quantity, sellable_variant
-from tori.booking_api import AssessmentRequest, BookingDetail, create_visit
+from tori.booking_api import (
+    AssessmentRequest,
+    BookingDetail,
+    booking_detail,
+    create_visit,
+)
 from tori.checkout import conflict, lock_login_user
 from tori.db import Database
 from tori.fulfilment import (
@@ -163,6 +168,28 @@ def book_test_ride(
         }
 
     return create_visit(data, key, request, response, db, "test-ride", check)
+
+
+@router.get("/me/test-rides")
+def list_my_test_rides(
+    request: Request, response: Response, db: Database
+) -> list[BookingDetail]:
+    response.headers["Cache-Control"] = "no-store"
+    with db.begin():
+        user = customer(request, db)
+        bookings = list(
+            db.scalars(
+                select(Booking)
+                .join(Assessment, Assessment.booking_id == Booking.id)
+                .where(
+                    Booking.service_code == "test-ride",
+                    Assessment.principal == user.id,
+                )
+                .order_by(Booking.starts_at.desc(), Booking.id)
+                .limit(50)
+            )
+        )
+        return [booking_detail(db, row) for row in bookings]
 
 
 # The free first-year service
