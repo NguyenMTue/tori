@@ -1,7 +1,8 @@
 import { Link } from "react-router";
 import type { Locale } from "./api";
+import { policyLinks } from "./policy-links";
 
-const text = {
+export const privacyText = {
   vi: {
     title: "Quyền riêng tư",
     intro: "Tori là đồ án môn học của sinh viên. Trang này cho biết chúng tôi giữ dữ liệu gì, ai nhận được và cách bạn lấy lại hoặc xóa dữ liệu.",
@@ -15,10 +16,10 @@ const text = {
       ]],
       ["Ai nhận được dữ liệu", [
         "Nhân viên cửa hàng xem đơn hàng, lịch hẹn và tin nhắn hỗ trợ để phục vụ bạn.",
-        "Stripe nhận email và số tiền khi bạn trả bằng thẻ. Chúng tôi không thấy số thẻ.",
-        "Mailtrap nhận thư chúng tôi gửi. Trang đang chạy thử nên thư vào hộp thư thử của nhóm.",
-        "Anthropic nhận câu hỏi bạn gửi cho trợ lý. Chúng tôi cố gắng che email, số điện thoại và địa chỉ trước khi gửi.",
-        "Google hoặc Facebook, chỉ khi bạn chọn đăng nhập bằng dịch vụ đó.",
+        "Stripe (ở chế độ thử) nhận email, mã đơn hàng, tên các món hàng hoặc dịch vụ và số tiền khi bạn trả bằng thẻ. Thông tin thẻ đi thẳng tới biểu mẫu của Stripe; chúng tôi không thấy hay lưu số thẻ.",
+        "Mailtrap nhận địa chỉ email người nhận, tiêu đề, nội dung thư và liên kết xác minh hoặc mở đơn hàng (thư tài khoản và thông báo đơn hàng). Trang đang chạy thử nên thư vào hộp thư thử của nhóm.",
+        "Trợ lý AI (Anthropic) nhận câu hỏi bạn gửi và tối đa 6 lượt hỏi gần nhất trong phiên, cùng thông tin sản phẩm công khai; nếu bạn đã đăng nhập và hỏi về đơn hàng, AI chỉ thấy trạng thái và hạn thanh toán của các đơn gần đây, không thấy họ tên, email, số điện thoại, địa chỉ hay đánh giá. Chúng tôi lọc trước số điện thoại, email, liên kết, mã đơn, địa chỉ và số giấy tờ/thẻ, nhưng vẫn có thể sót tên riêng nên đừng nhập thông tin cá nhân.",
+        "Google hoặc Facebook chỉ tham gia khi bạn chọn đăng nhập bằng dịch vụ đó. Khi bạn đồng ý, dịch vụ chuyển lại cho chúng tôi mã tài khoản và địa chỉ email của bạn để đăng nhập; chúng tôi không xin danh bạ hay bài đăng.",
       ]],
       ["Thời gian giữ", [
         "Phiên đăng nhập hết hạn sau 7 ngày. Khi phiên kết thúc và bị xóa, câu hỏi cho trợ lý trong phiên đó cũng bị xóa.",
@@ -49,10 +50,10 @@ const text = {
       ]],
       ["Who receives it", [
         "Shop staff see orders, bookings and support messages so that they can help you.",
-        "Stripe receives your email and the amount when you pay by card. We never see the card number.",
-        "Mailtrap receives the mail we send. This site runs in test mode, so mail goes to the team's test inbox.",
-        "Anthropic receives the questions you ask the assistant. We try to remove emails, phone numbers and addresses first.",
-        "Google or Facebook, only if you choose to sign in with them.",
+        "Stripe (in test mode) receives your email, order reference, item or service names, and amounts when you pay by card. Card details go straight to Stripe's form; we never see or store the card number.",
+        "Mailtrap receives the recipient email address, subject, message text, and verification or order links for account and order emails. This site runs in test mode, so mail goes to the team's test inbox.",
+        "The AI assistant (Anthropic) receives your question and up to 6 recent turns in the session, along with public product data; if you are signed in and ask about orders, it only sees the status and payment due date of recent orders, never your name, email, phone, address, or reviews. We try to strip phone numbers, emails, links, order codes, addresses, and ID or card numbers first, but bare names can still pass, so do not enter private details.",
+        "Google or Facebook are only involved if you choose to sign in with them. After you confirm, they share only your account identifier and email address with us for sign-in; we do not ask for contacts or posts.",
       ]],
       ["How long we keep it", [
         "A sign-in ends after 7 days. When it is ended and removed, the questions you asked the assistant in it go too.",
@@ -73,7 +74,7 @@ const text = {
 };
 
 export function Privacy({ locale }: { locale: Locale }) {
-  const copy = text[locale];
+  const copy = privacyText[locale];
   return <article className="account-panel privacy-page">
     <h1>{copy.title}</h1>
     <p>{copy.intro}</p>
@@ -81,6 +82,10 @@ export function Privacy({ locale }: { locale: Locale }) {
       <h2>{title}</h2>
       <ul>{items.map((item) => <li key={item}>{item}</li>)}</ul>
     </section>)}
-    <nav aria-label={copy.title}><Link to="/account/security">{copy.actions}</Link><Link to="/support">{copy.support}</Link></nav>
+    <nav aria-label={copy.title}>
+      <Link to="/account/security">{copy.actions}</Link>
+      {policyLinks.filter(([path]) => path !== "privacy").map(([path, name]) => <Link key={path} to={`/${path}`}>{name[locale]}</Link>)}
+      <Link to="/support">{copy.support}</Link>
+    </nav>
   </article>;
 }
