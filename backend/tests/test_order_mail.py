@@ -239,7 +239,8 @@ def test_overtaken_ready_mail_is_not_sent(
             assert booked.status_code == 200, booked.text
             done = admin.post(f"/api/admin/orders/{order_id}/collect", headers=headers)
         assert done.status_code == 200, done.text
-    assert purposes(order_id) == ["confirm_order"]
+    # The page of a cancelled order says so: no mail may still call it confirmed.
+    assert purposes(order_id) == ([] if then == "cancel" else ["confirm_order"])
 
 
 def test_a_card_capture_confirms_past_the_inbox_cap(

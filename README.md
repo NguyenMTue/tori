@@ -39,10 +39,11 @@ wrong: the mail stays pending and the worker exits with status 1. Database error
 are logged and waited out. Delivery is at-least-once: an accepted send with a lost
 response or interrupted acknowledgment can be retried.
 
-Order mails (ready to collect, shipped, delivered, withdrawn fit) go through the
-same outbox, in the language of the order. The worker checks the order again when
-it prepares each one and closes it without sending if it is no longer true or has
-waited more than 24 hours.
+Order mails (confirmed, ready to collect, shipped, delivered, withdrawn fit) go
+through the same outbox, in the language of the order. The worker checks the order
+again when it prepares each one and closes it without sending if it is no longer
+true. All but the confirmation are also closed after waiting more than 24 hours.
+Account mails carry both languages.
 
 To make a migrated database ready for orders, run
 `uv run --locked python -m tori.demo` in `backend/` with `DATABASE_URL` exported.
