@@ -42,6 +42,19 @@ def test_customer_payment_statuses(
     assert customer_payment_status(order_state, payment_row, []) == expected
 
 
+def test_customer_payment_status_checks_when_payment_is_missing() -> None:
+    assert customer_payment_status("pending", None, []) == "checking"
+
+
+def test_customer_payment_status_checks_payment_marked_for_review() -> None:
+    assert (
+        customer_payment_status(
+            "kept", payment(state="pending", review_reason="manual_review"), []
+        )
+        == "checking"
+    )
+
+
 def test_customer_payment_status_keeps_paid_until_refund_is_confirmed() -> None:
     refund = SimpleNamespace(status="checking", amount_minor=100)
     assert (

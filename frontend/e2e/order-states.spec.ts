@@ -4,7 +4,7 @@ const id = "e0af9251-d199-4575-b2ca-59a20ae39ab2";
 const parcel = { id: "parcel", store_id: 1, status: "shipped", promised_on: "2026-12-26", tracking: "VN1", cash_delivery_attempts: 0 };
 const cash = { method: "cash_delivery", state: "cash_due", amount_minor: 850000, currency: "VND" };
 const customerOrder = {
-  id, state: "kept", revision: 1, currency: "VND", total_minor: 850000, fee_minor: 0, discount_minor: 0,
+  id, state: "kept", payment_status: "unpaid", revision: 1, currency: "VND", total_minor: 850000, fee_minor: 0, discount_minor: 0,
   appointment: null, pickup_store_id: null, pickup_earliest_at: null, can_book: false, workshop_management: false,
   lines: [], units: [], shipments: [], transfers: [], refunds: [], workshop: [],
   aftercare: { cancel_pickup: false, cancel_shipment_ids: [], return_units: [], return_claims: [] },
