@@ -266,6 +266,13 @@ def test_the_links_of_one_order_share_its_chats_until_they_expire(
         codes = sorted(third.result(timeout=20).status_code for third in thirds)
     assert codes == [200, 409]
 
+    # The chats of one order leave room for those of every other guest.
+    own = foreign.post(
+        root,
+        json=message("Mine") | {"order_id": str(foreign.get(root).json()["order_id"])},
+    )
+    assert own.status_code == 200, own.text
+
     late = order_link(order_id, -hour)
     assert late.get(root).status_code == 401
     assert late.get(url).status_code == 401
@@ -299,6 +306,8 @@ def test_private_reconnect() -> None:
     thread = created.json()["id"]
     assert owner.post(root, json=first).json()["id"] == thread
     assert owner.post(root, json={**first, "body": "changed"}).status_code == 409
+    third = actor()
+    assert third.post(root, json=first).json()["id"] != thread
     url = f"{root}/{thread}/messages"
     second = message("Help")
     for _ in range(2):

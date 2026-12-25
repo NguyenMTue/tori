@@ -210,6 +210,12 @@ def test_consent_books_only_parts_that_fit_and_are_free_in_an_open_slot(
     assert bench.accept(labour(30), fitted(host, bench.pin)) == unfit
 
     lines = labour(30), fitted(bench.part, bench.pin)
+    # A colleague's page still shows the first quote: it must not hide the second.
+    stale = bench.staff.post(
+        f"/api/admin/bookings/{bench.booking}/quotes",
+        json={"previous_version": 1, "reason": "Old page", "lines": []},
+    )
+    assert (stale.status_code, code(stale)) == (409, "repair_quote_changed")
     closed = datetime.fromisoformat(bench.free) + timedelta(hours=10)
     full = (409, "workshop_unavailable")
     assert bench.accept(*lines, starts_at=closed.isoformat()) == full
