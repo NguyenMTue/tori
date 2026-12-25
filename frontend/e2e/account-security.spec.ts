@@ -291,6 +291,7 @@ test("the privacy page is reached from every page and fits", async ({ page }, in
     await expect(page.getByRole("heading", { level: 1, name: locale === "vi" ? "Quyền riêng tư" : "Privacy" })).toBeVisible();
     await expect(page.getByRole("heading", { level: 2 })).toHaveCount(4);
     await expect(page.getByText(locale === "vi" ? "Mã tham chiếu thanh toán do nhân viên nhập được giữ nguyên để tra lại khoản tiền." : "Payment references typed by staff stay as they are, so that money can be traced.")).toBeVisible();
+    await expect(page.getByText(locale === "vi" ? "Mô tả việc sửa xe và vị trí lắp phụ tùng cũng được giữ nguyên; nhân viên được nhắc không ghi tên hay số điện thoại vào đó." : "Descriptions of repair work and of where a part was fitted stay as they are too; staff are reminded not to write a name or phone number there.")).toBeVisible();
     for (const theme of ["light", "dark"]) {
       const dark = page.getByRole("switch", { name: locale === "vi" ? "Giao diện tối" : "Dark theme" });
       if (await dark.isChecked() !== (theme === "dark")) await dark.click();
