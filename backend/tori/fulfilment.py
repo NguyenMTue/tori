@@ -188,6 +188,8 @@ class OrderDetail(BaseModel):
     cancelled: bool
     revision: int
     server_time: datetime
+    # Unknown for an order from before the time was stored.
+    placed_at: datetime | None
     deadline: datetime
     currency: str
     total_minor: int
@@ -664,6 +666,7 @@ def get_order(
             cancelled=order.id in cancelled_orders(db, [order.id]),
             revision=order.revision,
             server_time=now,
+            placed_at=order.snapshot.get("reserved_at"),
             deadline=order.deadline,
             currency=order.currency,
             total_minor=order.total_minor,

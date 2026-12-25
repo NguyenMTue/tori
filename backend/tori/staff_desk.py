@@ -102,6 +102,10 @@ class DeskOrderSummary(BaseModel):
 
 class DeskOrderRow(DeskOrderSummary):
     customer_name: str | None
+    placed_at: datetime | None
+    currency: str
+    # Order values add up to revenue, which only administrators can see.
+    total_minor: int | None
 
 
 class DeskUnit(BaseModel):
@@ -311,7 +315,14 @@ def orders(
         actor = staff_user(request, db)
         if store_id is not None:
             require_store(actor, store_id)
-        query = select(Order.id, Order.state, Order.snapshot["contact"]["name"].astext)
+        query = select(
+            Order.id,
+            Order.state,
+            Order.snapshot["contact"]["name"].astext,
+            Order.snapshot["reserved_at"].astext,
+            Order.currency,
+            Order.total_minor,
+        )
         if actor.store_id is not None:
             query = query.where(order_scope(actor.store_id))
         elif store_id is not None:
@@ -331,7 +342,7 @@ def orders(
             .limit(limit)
         ).all()
         reasons = review_reasons(
-            db, [order_id for order_id, _, _ in rows], actor.store_id
+            db, [order_id for order_id, *_ in rows], actor.store_id
         )
         cancelled = cancelled_orders(db, list(reasons))
         return [
@@ -341,8 +352,11 @@ def orders(
                 cancelled=order_id in cancelled,
                 payment_reviews=reasons[order_id],
                 customer_name=name,
+                placed_at=placed_at,
+                currency=currency,
+                total_minor=total if actor.role == "admin" else None,
             )
-            for order_id, state, name in rows
+            for order_id, state, name, placed_at, currency, total in rows
         ]
 
 

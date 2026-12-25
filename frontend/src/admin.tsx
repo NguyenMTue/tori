@@ -28,7 +28,7 @@ import { Input } from "./components/ui/input";
 import { Toaster } from "./components/ui/toast";
 import { NativeSelect } from "./components/ui/native-select";
 import { StaffPickupQueue } from "./staff-pickup-queue";
-import { StaffCalendar, StaffRevenue, StaffStock, StaffUsers } from "./staff-operations";
+import { StaffCalendar, StaffStock, StaffUsers } from "./staff-operations";
 import { AdminDiscounts } from "./admin-discounts";
 import { AdminServices } from "./admin-services";
 import { request, RequestError, useAdminData } from "./staff-request";
@@ -36,6 +36,8 @@ import { AssessmentDesk } from "./workshop";
 import { TradeInDesk } from "./trade-in";
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "./components/ui/table";
 import { Loading, NavCount, Nothing, Rows, WaitButton } from "./states";
+import { kinds } from "./staff-desk-controls";
+import { StaffRevenue } from "./staff-revenue";
 import "./staff-desk.css";
 
 type Profile = { email: string; role: string };
@@ -47,13 +49,6 @@ type Product = Omit<Card, "name"> & {
   provenance: { id?: string; price?: { vnd: number; source: { accessed_on: string } } | null; official_logo?: object | null };
   translations: Partial<Record<Locale, Translation>>;
   stock: { sku: string; store: string; available: number }[];
-};
-
-const kinds = {
-  bike: ["Xe đạp", "Bikes"], accessory: ["Phụ kiện", "Accessories"],
-  helmet: ["Mũ bảo hiểm", "Helmets"], part: ["Phụ tùng", "Parts"],
-  tool: ["Dụng cụ", "Tools"], wear: ["Trang phục", "Clothing"],
-  electronics: ["Thiết bị điện tử", "Electronics"],
 };
 
 function ProductList({ locale }: { locale: Locale }) {
