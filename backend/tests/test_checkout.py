@@ -1158,6 +1158,140 @@ def test_two_buyers_race_real_inventory(
             assert [(stock.on_hand, stock.held) for stock in stocks] == [(1, 1), (1, 1)]
 
 
+def set_stock(sku: str, on_hand: dict[int, int]) -> None:
+    with Session(database_engine()) as db, db.begin():
+        variant_id = db.scalar(select(Variant.id).where(Variant.sku == sku))
+        for store, count in on_hand.items():
+            stock = db.get(Inventory, (store, variant_id, "unverified"))
+            assert stock is not None
+            stock.on_hand = count
+
+
+@pytest.mark.parametrize("way", ["pickup", "transfer", "delivery"])
+def test_another_order_leaves_a_quote_alone_while_stock_is_enough(
+    checkout_data: tuple[TestClient, str, list[int]], way: str
+) -> None:
+    first, sku, stores = checkout_data
+    set_stock(sku, {stores[0]: 62, stores[1]: 0})
+    if way == "delivery":
+        with Session(database_engine()) as db, db.begin():
+            db.add(DeliveryLocality(code=sku))
+            db.flush()
+            db.add(
+                ShippingWeightBand(locality=sku, max_weight_grams=10_000, fee_vnd=1000)
+            )
+            db.add(DeliveryCoverage(locality=sku, store_id=stores[0], lead_days=2))
+
+    def quoted(client: TestClient) -> dict[str, str | int]:
+        if way == "delivery":
+            return pay_request(
+                client, sku, 1, delivery_locality=sku, delivery_address="Example"
+            )
+        if way == "transfer":
+            return pay_request(client, sku, 1, pickup_store_id=stores[1])
+        return pay_request(
+            client,
+            sku,
+            1,
+            pickup_store_id=stores[0],
+            pickup_slot_id=pickup_slot(stores[0]),
+        )
+
+    with TestClient(app, base_url=origin) as second:
+        for client, body in [(tab, quoted(tab)) for tab in (first, second)]:
+            placed = client.post(
+                "/api/orders", headers={**headers, "Idempotency-Key": "pay"}, json=body
+            )
+            assert placed.status_code == 201, placed.text
+    with Session(database_engine()) as db:
+        held = db.scalars(
+            select(Inventory.held)
+            .join(Variant, Variant.id == Inventory.variant_id)
+            .where(Variant.sku == sku)
+            .order_by(Inventory.store_id)
+        )
+        assert list(held) == [2, 0]
+
+
+def test_two_buyers_race_for_the_last_piece(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    first, sku, stores = checkout_data
+    set_stock(sku, {stores[0]: 1, stores[1]: 0})
+    both = Barrier(2)
+
+    def pay(client: TestClient, body: dict[str, str | int]) -> tuple[int, str | None]:
+        both.wait(timeout=5)
+        answer = client.post(
+            "/api/orders", headers={**headers, "Idempotency-Key": "last"}, json=body
+        )
+        return answer.status_code, answer.json().get("detail", {}).get("code")
+
+    with (
+        TestClient(app, base_url=origin) as second,
+        ThreadPoolExecutor(max_workers=2) as pool,
+    ):
+        ready = [
+            (
+                client,
+                pay_request(
+                    client,
+                    sku,
+                    1,
+                    pickup_store_id=stores[0],
+                    pickup_slot_id=pickup_slot(stores[0]),
+                ),
+            )
+            for client in (first, second)
+        ]
+        results = [pool.submit(pay, client, body) for client, body in ready]
+        assert sorted(result.result(timeout=10) for result in results) == [
+            (201, None),
+            (409, "stock_unavailable"),
+        ]
+    with Session(database_engine()) as db:
+        held = db.scalar(
+            select(func.sum(Inventory.held))
+            .join(Variant, Variant.id == Inventory.variant_id)
+            .where(Variant.sku == sku)
+        )
+        assert held == 1
+
+
+@pytest.mark.parametrize(
+    ("quoted", "left", "local", "code"),
+    [
+        # Fewer pieces than the customer asked for.
+        ((62, 0), (1, 0), True, "stock_unavailable"),
+        # In stock at the store, now only by transfer.
+        ((62, 62), (1, 62), True, "transfer_slot_unavailable"),
+        # By transfer, now in stock at the store.
+        ((1, 62), (62, 62), False, "quote_changed"),
+        # Still by transfer, but one more piece has to travel.
+        ((1, 62), (0, 62), False, "quote_changed"),
+    ],
+)
+def test_stock_change_that_alters_the_offer_refuses_the_quote(
+    checkout_data: tuple[TestClient, str, list[int]],
+    quoted: tuple[int, int],
+    left: tuple[int, int],
+    local: bool,
+    code: str,
+) -> None:
+    client, sku, stores = checkout_data
+    set_stock(sku, dict(zip(stores, quoted, strict=True)))
+    destination = {"pickup_store_id": stores[0]}
+    if local:
+        destination["pickup_slot_id"] = pickup_slot(stores[0])
+    body = pay_request(client, sku, 2, **destination)
+    set_stock(sku, dict(zip(stores, left, strict=True)))
+    refused = client.post(
+        "/api/orders", headers={**headers, "Idempotency-Key": "changed"}, json=body
+    )
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"]["code"] == code
+
+
 def test_expiry_races_confirmation_and_kept_fence(
     checkout_data: tuple[TestClient, str, list[int]],
 ) -> None:
