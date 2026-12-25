@@ -120,7 +120,7 @@ export function StaffRevenue({ locale }: { locale: Locale }) {
           : <Nothing>{vi ? "Kỳ này chưa có khoản thu." : "No money was taken in this period."}</Nothing>}
       </>}
     </ViewTabs>
-    <h2>{vi ? "Từ trước đến nay" : "All time"}</h2>
+    <h2 className="revenue-all">{vi ? "Từ trước đến nay" : "All time"}</h2>
     {!all.data ? <LoadStatus locale={locale} error={all.error} /> : !all.data.length ? <Nothing next={vi ? "Doanh thu hiện ở đây sau đơn đầu tiên đã thanh toán." : "Revenue appears here after the first paid order."}>{vi ? "Chưa có khoản thu." : "No captured sales."}</Nothing> : <div className="staff-panels">{all.data.map((row) => {
       const money = moneyIn(row.currency, locale);
       return <section className="admin-panel" key={row.currency}><h3>{row.currency}</h3><dl>

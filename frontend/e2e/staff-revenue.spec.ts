@@ -47,9 +47,10 @@ const noSidewaysScroll = async (page: Page) => expect(await page.evaluate(() => 
 
 /** What the chart says of each bar, read with the arrow keys. */
 async function bars(page: Page, count: number) {
-  await chart(page).focus();
   // A pointer that rests on the chart decides which bar shows, before the keys do.
+  await chart(page).scrollIntoViewIfNeeded();
   await page.mouse.move(0, 0);
+  await chart(page).focus();
   const read: string[][] = [];
   for (let index = 0; index < count; index++) {
     if (index) await page.keyboard.press("ArrowRight");
@@ -68,6 +69,9 @@ test("the table holds what the chart shows, for each period", async ({ page }) =
   const days = await rows(page, "Từng ngày");
   expect(days).toHaveLength(30);
   expect(days.map((row) => row.slice(1).map(Number))).toEqual(month);
+  const drawn = (series: number) => page.locator(".recharts-bar").nth(series).locator(".recharts-bar-rectangle path").evaluateAll((list) => list.filter((bar) => (bar as SVGPathElement).getBBox().height >= 2.9).length);
+  expect([await drawn(0), await drawn(1)]).toEqual([10, 1]);
+  expect(await page.getByRole("table").evaluateAll((list) => list.filter((table) => table.scrollWidth > table.parentElement!.clientWidth).length)).toBe(0);
   expect(await bars(page, 30)).toEqual(days);
   await noSidewaysScroll(page);
 
