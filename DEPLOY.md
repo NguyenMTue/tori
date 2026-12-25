@@ -207,6 +207,14 @@ sudo snap start amazon-ssm-agent
 
 Quay lại bản ngay trước. Lệnh này không lùi cơ sở dữ liệu.
 
+Cần biết trước khi quay lại hoặc revert:
+
+- **Revert phải giữ tệp migration.** Cơ sở dữ liệu đã ghi nhận migration đó. Nếu PR revert xóa tệp trong `backend/migrations/versions/`, `alembic upgrade head` báo `Can't locate revision` và bản đó không lên được.
+- **Sau khi quay lại, chỉ gộp bản sửa lỗi vào `main`.** `main` vẫn chứa bản lỗi, nên lần đưa `main` lên tiếp theo sẽ mang bản đó trở lại, dù PR vừa gộp không liên quan.
+- **Nhiều PR trong một lần đưa lên thì quay lại cùng nhau.** Muốn quay lại được từng PR, hãy đợi PR trước chạy trên trang rồi mới gộp PR sau.
+- **Trước khi đưa lên bản có migration, chép một bản sao lưu ra máy khác** (mục 5). Máy chỉ giữ 7 bản, tính cả bản hằng đêm và bản tạo trước mỗi lần đưa lên, nên bản cũ nhất bị xóa dần.
+- **Bản sao lưu mới hơn bản đang chạy thì cần bản mới đó để khôi phục.** Nếu bản sao lưu có migration mà bản đang chạy không có, `./restore.sh ... --live` dừng và không đổi dữ liệu. Hãy đưa bản mới lên lại rồi mới khôi phục.
+
 Nếu bản trước chưa có tính năng đổi cỡ, đổi màu, lệnh sẽ dừng và báo `Not rolled back` khi đang giữ hàng để đổi hoặc đã đổi xong ít nhất một món. Bản đó không biết trả lại hàng đang giữ và sẽ cộng điểm sai.
 
 Để không ai duyệt đổi hàng giữa lúc kiểm tra và lúc đổi bản, lệnh dừng `api`, `mail-worker` và `payment-worker` trước khi kiểm tra, nên trang tạm ngừng phục vụ. Nếu lệnh từ chối hoặc kiểm tra bị lỗi, bản đang dùng tự chạy lại. Nếu thấy `Recovery failed`, xem nhật ký dịch vụ.
