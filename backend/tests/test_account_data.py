@@ -175,7 +175,7 @@ def customer_life(shop: Shop) -> Person:
     rejected = shop.admin.post(
         f"{desk}/returns/{claim}",
         headers=cash_headers("reject"),
-        json={"action": "reject", "reason": internal},
+        json={"action": "reject", "reason": f"{internal}: {mark}"},
     )
     assert rejected.status_code == 200, rejected.text
 
