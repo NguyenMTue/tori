@@ -360,8 +360,8 @@ class Activity:
                 "payment_method": plan.method,
                 "email": customer_email(plan.customer),
                 "name": f"Khách demo {plan.customer:02}",
-                # No Vietnamese number starts 00, so it can't reach a real person.
-                "phone": f"00000000{plan.customer:02}",
+                # Numbers kept for fiction, so they can't reach a real person.
+                "phone": f"+120255501{plan.customer:02}",
             },
         )
         return buyer, UUID(placed["order_id"]), placed["cash"]["amount_minor"]
