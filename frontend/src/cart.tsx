@@ -244,8 +244,8 @@ function CartContents({ locale, currency, cards, onNavigate }: Display & { cards
 export function CartTray({ locale, currency }: Display) {
   const { cart, refresh } = useCart();
   const [open, setOpen] = useState(false);
-  // The whole catalogue, so only once the tray is opened: most pages never need it.
-  const cards = useCards(locale, open);
+  // The whole catalogue, so only for a tray that is open or holds something: most pages never need it.
+  const cards = useCards(locale, open || !!cart?.lines.length);
   const text = messages[locale];
   const count = cart ? cart.lines.reduce((total, line) => total + line.quantity, cart.services.length) : undefined;
   // The bag hops when something is added, not when the basket is first read.
