@@ -55,6 +55,7 @@ for (const locale of locales) test(`a missed cash delivery says what comes next 
     : [["returning", "Going back to the store", "going back to the store"], ["returned", "Back at the store", "back at the store"]]) {
     const shipments = [{ ...parcel, status, cash_delivery_attempts: 2 }];
     await open(page, locale, `/orders/${id}`, { ...customerOrder, cash: { ...cash, state: "void" }, shipments });
+    await expect(page.getByText(locale === "vi" ? "Bạn không cần trả gì cho đơn này." : "You do not need to pay anything for this order.", { exact: true })).toBeVisible();
     await expect(page.getByRole("listitem").filter({ hasText: customer })).toContainText(locale === "vi" ? "Bạn không phải trả tiền." : "You have nothing to pay.");
     await open(page, locale, `/admin/orders/${id}`, { ...deskOrder, cash: { ...cash, state: "void" }, shipments });
     await expect(page.getByText(desk)).toBeVisible();

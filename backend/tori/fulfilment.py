@@ -140,14 +140,15 @@ def customer_payment_status(
         return "checking"
     if payment.method == "no_charge" or payment.state == "no_charge":
         return "no_charge"
-    succeeded_refunds = [
+    effective_refunds = [
         refund
         for refund in refunds
-        if refund.status == "succeeded"
-        and (
-            not refund.operation.startswith("reversal:")
-            or payment.state == "reversal_due"
+        if not (
+            refund.operation.startswith("reversal:") and payment.state == "captured"
         )
+    ]
+    succeeded_refunds = [
+        refund for refund in effective_refunds if refund.status == "succeeded"
     ]
     if (
         succeeded_refunds
@@ -163,6 +164,7 @@ def customer_payment_status(
         order_state == "checking"
         or payment.review_reason is not None
         or payment.state == "reversal_due"
+        or effective_refunds
     ):
         return "checking"
     return "unpaid"

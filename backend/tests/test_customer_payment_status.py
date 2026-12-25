@@ -56,7 +56,9 @@ def test_customer_payment_status_checks_payment_marked_for_review() -> None:
 
 
 def test_customer_payment_status_keeps_paid_until_refund_is_confirmed() -> None:
-    refund = SimpleNamespace(status="checking", amount_minor=100)
+    refund = SimpleNamespace(
+        status="checking", amount_minor=100, operation="refund:original"
+    )
     assert (
         customer_payment_status(
             "kept", payment(state="captured"), cast(list[Refund], [refund])
@@ -96,6 +98,18 @@ def test_customer_payment_status_reports_reversal_refund_when_reversal_is_due() 
     assert (
         customer_payment_status(
             "checking", payment(state="reversal_due"), cast(list[Refund], [refund])
+        )
+        == "refunded"
+    )
+
+
+def test_customer_payment_status_reports_reversal_refund_after_payment_closed() -> None:
+    refund = SimpleNamespace(
+        status="succeeded", amount_minor=100, operation="reversal:duplicate-capture"
+    )
+    assert (
+        customer_payment_status(
+            "closed", payment(state="closed"), cast(list[Refund], [refund])
         )
         == "refunded"
     )
