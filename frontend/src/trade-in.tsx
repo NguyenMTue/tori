@@ -12,7 +12,7 @@ import { useStores } from "./use-stores";
 import { ViewTabs } from "./view-tabs";
 
 export type TradeIn = { id: string; store_id: number; bike: string; condition: string; status: "requested" | "quoted" | "declined"; credit_vnd: number | null; note: string | null;
-  order_id: string | null; requested_at: string; expires_at?: string | null; revision: number; photo_ids: string[]; usable: boolean; customer_email?: string; order_open?: boolean };
+  order_id: string | null; requested_at: string; expires_at?: string | null; revision: number; photo_ids: string[]; usable: boolean; customer_email?: string; order_open?: boolean; proposed_vnd?: number | null; proposed_note?: string | null };
 
 const states: Record<TradeIn["status"], [string, string]> = { requested: ["Waiting for a quote", "Đang chờ báo giá"], quoted: ["Quoted", "Đã báo giá"], declined: ["Declined", "Đã từ chối"] };
 const failures: Record<string, [string, string]> = {
@@ -21,7 +21,7 @@ const failures: Record<string, [string, string]> = {
   trade_in_changed: ["Someone else just handled this request. Check it again.", "Yêu cầu vừa được người khác xử lý. Hãy xem lại."],
   trade_in_closed: ["This credit is already on an order or declined; it cannot change.", "Khoản thu cũ này đã gắn với đơn hàng hoặc đã từ chối, không thể thay đổi."],
   trade_in_credit_required: ["Enter the credit amount.", "Hãy nhập số tiền thu cũ."],
-  trade_in_reason_required: ["Write the reason for the customer.", "Hãy ghi lý do để khách biết."],
+  trade_in_reason_required: ["Write the reason.", "Hãy ghi lý do."],
 };
 
 const language = (locale: Locale) => (english: string, vietnamese: string) => locale === "en" ? english : vietnamese;
@@ -112,7 +112,7 @@ export function TradeIns({ locale }: { locale: Locale }) {
 }
 
 /** Staff quote or decline trade-ins of their store; every decision is audited. */
-export function TradeInDesk({ locale }: { locale: Locale }) {
+export function TradeInDesk({ locale, admin }: { locale: Locale; admin: boolean }) {
   const text = language(locale);
   const [view, setView] = useState("requested");
   const [rows, setRows] = useState<TradeIn[]>();
@@ -121,28 +121,46 @@ export function TradeInDesk({ locale }: { locale: Locale }) {
   const [busy, setBusy] = useState(false);
   const load = () => shopRequest<TradeIn[]>(`/admin/trade-ins?view=${view}`).then((loaded) => { setRows(loaded); setFailed(false); }, () => setFailed(true));
   useEffect(() => { setRows(undefined); void load(); }, [view]);
+  async function decide(row: TradeIn, action: string, body: object) {
+    setBusy(true); setNotice("");
+    try {
+      const saved = await shopRequest<TradeIn>(`/admin/trade-ins/${row.id}/${action}`, "POST", { revision: row.revision, ...body });
+      setNotice(action === "quote" && saved.proposed_vnd != null ? text("Sent to an administrator. The customer sees nothing yet.", "Đã gửi quản trị viên duyệt. Khách chưa thấy gì.") : text("Saved.", "Đã lưu."));
+    } catch (cause) { setNotice(failure(cause, locale)); } finally { setBusy(false); await load(); }
+  }
   return <section className="admin-panel">
     <h1>{text("Trade-ins", "Thu cũ đổi mới")}</h1>
-    <p>{text("Quote a credit from the photos. The customer can use it once, on bikes only. Check the old bike against the photos at pickup.", "Báo giá thu cũ dựa trên ảnh. Khách dùng được một lần, chỉ cho xe đạp. Khi khách nhận xe, đối chiếu xe cũ với ảnh.")}</p>
+    <p>{text("Quote a credit from the photos. The customer can use it once, on bikes only. Check the old bike against the photos at pickup. From {amount} on, an administrator decides before the customer sees the quote.", "Báo giá thu cũ dựa trên ảnh. Khách dùng được một lần, chỉ cho xe đạp. Khi khách nhận xe, đối chiếu xe cũ với ảnh. Từ {amount} trở lên, quản trị viên phải duyệt trước khi khách thấy báo giá.").replace("{amount}", formatPrice(20_000_000, locale, "VND"))}</p>
     <p role="status">{notice}</p>
     {failed && <p role="alert">{text("Could not load the trade-ins.", "Không tải được yêu cầu thu cũ.")}</p>}
     <ViewTabs label={text("Which requests", "Nhóm yêu cầu")} value={view} choose={setView}
-      views={[["requested", text("To quote", "Cần báo giá")], ["quoted", text("Quoted", "Đã báo giá")], ["declined", text("Declined", "Đã từ chối")]]}>
+      views={[["requested", text("To quote", "Cần báo giá")], ["waiting", text("To approve", "Chờ duyệt")], ["quoted", text("Quoted", "Đã báo giá")], ["declined", text("Declined", "Đã từ chối")]]}>
       {!rows ? !failed && <Loading locale={locale} /> : !rows.length && <Nothing>{text("Nothing here.", "Không có yêu cầu nào.")}</Nothing>}
       {rows?.map((row) => <article key={`${row.id}:${row.revision}`} className="bike-item">
         <p>{row.customer_email}</p>
         <Details row={row} locale={locale} photo={(id) => `/api/admin/trade-ins/${row.id}/photos/${id}`} />
-        {row.status !== "declined" && !row.order_id && <form onSubmit={async (event) => {
+        {row.proposed_vnd != null ? <>
+          <p className="notice" data-tone="info">{text("Waiting for an administrator", "Chờ quản trị viên duyệt")}: {formatPrice(row.proposed_vnd, locale, "VND")}{row.proposed_note && ` · ${row.proposed_note}`}</p>
+          {admin && !row.order_id && <form onSubmit={(event) => {
+            event.preventDefault();
+            const note = String(new FormData(event.currentTarget).get("reason")).trim();
+            const action = (event.nativeEvent as SubmitEvent).submitter?.getAttribute("value");
+            void decide(row, String(action), { note: action === "reject" && note || null });
+          }}>
+            <label>{text("Reason for the staff (required to refuse)", "Lý do cho nhân viên (bắt buộc khi không duyệt)")}<Input name="reason" maxLength={1000} /></label>
+            <div className="staff-actions">
+              <Button type="submit" value="approve" disabled={busy}>{text("Approve", "Duyệt")}</Button>
+              <Button type="submit" value="reject" variant="outline" disabled={busy}>{text("Refuse", "Không duyệt")}</Button>
+            </div>
+          </form>}
+        </> : row.proposed_note && <p className="notice" data-tone="info">{text("An administrator refused the last quote", "Quản trị viên không duyệt báo giá vừa gửi")}: {row.proposed_note}</p>}
+        {row.status !== "declined" && !row.order_id && <form onSubmit={(event) => {
           event.preventDefault();
           const form = new FormData(event.currentTarget);
           const action = (event.nativeEvent as SubmitEvent).submitter?.getAttribute("value");
           const credit = Number(form.get("credit"));
           const note = String(form.get("note")).trim();
-          setBusy(true); setNotice("");
-          try {
-            await shopRequest(`/admin/trade-ins/${row.id}/${action}`, "POST", { revision: row.revision, ...(action === "quote" && credit ? { credit_vnd: credit } : {}), note: note || null });
-            setNotice(text("Saved.", "Đã lưu."));
-          } catch (cause) { setNotice(failure(cause, locale)); } finally { setBusy(false); await load(); }
+          void decide(row, String(action), { ...(action === "quote" && credit ? { credit_vnd: credit } : {}), note: note || null });
         }}>
           <label>{text("Credit (VND)", "Số tiền thu cũ (VND)")}<Input name="credit" type="number" min={1} max={99_999_999} defaultValue={row.credit_vnd ?? ""} /></label>
           <label>{text("Note to the customer (required to decline)", "Ghi chú cho khách (bắt buộc khi từ chối)")}<Input name="note" maxLength={1000} defaultValue={row.note ?? ""} /></label>

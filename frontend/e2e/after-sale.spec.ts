@@ -194,6 +194,63 @@ test("store staff quote a trade-in credit", async ({ page, baseURL }, testInfo) 
   expect(decided).toEqual([{ revision: 1, credit_vnd: 2_000_000, note: null }]);
 });
 
+test("a large quote waits until an administrator approves or refuses it", async ({ page, baseURL }) => {
+  let row: Record<string, unknown> = { id: "t1", store_id: 1, bike: "Old Trek", condition: "Scratched", status: "requested", credit_vnd: null, note: null, order_id: null, requested_at: slot, updated_at: slot, revision: 1, photo_ids: [], usable: false, customer_email: "buyer@example.test", proposed_vnd: null, proposed_note: null };
+  let role = "staff";
+  const sent: unknown[] = [];
+  await mock(page, baseURL, (path, _method, body) => {
+    if (path === "/me") return { json: { role, email: "desk@example.test" } };
+    if (path === "/admin/trade-ins") return { json: [row] };
+    const action = path.match(/^\/admin\/trade-ins\/t1\/(\w+)$/)?.[1];
+    if (!action) return;
+    sent.push([action, body]);
+    row = { ...row, revision: Number(row.revision) + 1, ...(action === "quote" ? { proposed_vnd: 21_000_000, proposed_note: "Carbon" } : action === "reject" ? { proposed_vnd: null, proposed_note: "Too high" } : { status: "quoted", credit_vnd: 21_000_000, proposed_vnd: null, proposed_note: null }) };
+    return { json: row };
+  });
+  await page.goto("/admin/trade-ins");
+  await page.getByLabel("Credit (VND)").fill("21000000");
+  await page.getByLabel("Note to the customer").fill("Carbon");
+  await page.getByRole("button", { name: "Send quote" }).click();
+  await expect(page.getByText("Sent to an administrator. The customer sees nothing yet.")).toBeVisible();
+  await expect(page.getByText("Waiting for an administrator: ₫21,000,000 · Carbon")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Approve" })).toHaveCount(0);
+  role = "admin";
+  await page.goto("/admin/trade-ins");
+  await page.getByRole("tab", { name: "To approve" }).click();
+  await page.getByLabel("Reason for the staff").fill("Too high");
+  await page.getByRole("button", { name: "Refuse" }).click();
+  await expect(page.getByText("An administrator refused the last quote: Too high")).toBeVisible();
+  row = { ...row, proposed_vnd: 21_000_000, proposed_note: "Carbon" };
+  await page.goto("/admin/trade-ins");
+  await page.getByRole("button", { name: "Approve" }).click();
+  await expect(page.getByText("Saved.")).toBeVisible();
+  expect(sent).toEqual([
+    ["quote", { revision: 1, credit_vnd: 21_000_000, note: "Carbon" }],
+    ["reject", { revision: 2, note: "Too high" }],
+    ["approve", { revision: 3, note: null }],
+  ]);
+});
+
+for (const locale of ["vi", "en"] as const) test(`the customer reads until when a quote holds and that an old one is over (${locale})`, async ({ page, baseURL }) => {
+  const quoted = { store_id: 1, condition: "Scratched", status: "quoted", credit_vnd: 2_000_000, note: null, order_id: null, requested_at: slot, updated_at: slot, revision: 2, photo_ids: [] };
+  await mock(page, baseURL, (path) => {
+    if (path === "/me") return { json: { role: "customer", email: "buyer@example.test" } };
+    if (path === "/me/orders") return { json: [] };
+    if (path === "/me/trade-ins") return { json: [
+      { ...quoted, id: "valid", bike: "Old Trek", expires_at: "2027-01-24T03:30:00Z", usable: true },
+      { ...quoted, id: "over", bike: "Old Giant", expires_at: "2026-12-01T03:30:00Z", usable: false },
+    ] };
+  });
+  await page.addInitScript((value) => { localStorage.setItem("tori-locale", value); }, locale);
+  await page.goto("/account");
+  const valid = page.getByRole("listitem").filter({ hasText: "Old Trek" });
+  const over = page.getByRole("listitem").filter({ hasText: "Old Giant" });
+  await expect(valid.getByText(locale === "vi" ? /Có hiệu lực đến 10:30.*24 thg 1, 2027/ : /Valid until Jan 24, 2027.*10:30 AM/)).toBeVisible();
+  await expect(valid.getByText(locale === "vi" ? "Báo giá đã hết hạn" : "This quote is over")).toHaveCount(0);
+  await expect(over.getByText(locale === "vi" ? "Báo giá đã hết hạn. Cần cửa hàng báo giá lại để dùng khoản thu cũ." : "This quote is over. The credit needs a new quote from the store.")).toBeVisible();
+  await expect(over.getByText(locale === "vi" ? "Có hiệu lực đến" : "Valid until")).toHaveCount(0);
+});
+
 const desk = {
   vi: { panel: "Thu cũ đổi mới", credit: /^Old Trek 2019 · 2\.000\.000\s₫$/, store: "Cửa hàng báo giá: Tori Hà Nội", used: "Đã dùng cho đơn hàng", quoted: "Đã báo giá", collected: "Xác nhận đã nhận hàng" },
   en: { panel: "Trade-in", credit: "Old Trek 2019 · ₫2,000,000", store: "Quoted by: Tori Hanoi", used: "Used on an order", quoted: "Quoted", collected: "Mark collected" },

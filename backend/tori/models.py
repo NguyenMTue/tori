@@ -1222,7 +1222,8 @@ class TradeIn(Base):
     order_id: Mapped[UUID | None] = mapped_column(ForeignKey("orders.id"))
     # The last moment a quote can go into a new order; see trade_in_credit.quote_ends.
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    # A large quote that waits for an administrator.
+    # A large quote that waits for an administrator. After a refusal only the note
+    # stays, with the administrator's reason for the staff.
     proposed_vnd: Mapped[int | None] = mapped_column(BigInteger)
     proposed_note: Mapped[str | None] = mapped_column(Text)
     proposed_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))

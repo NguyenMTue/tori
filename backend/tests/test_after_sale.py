@@ -925,6 +925,144 @@ def test_the_audit_log_keeps_old_and_new_trade_in_amounts(shop: Shop) -> None:
     assert [entry["details"] for entry in entries] == amounts
 
 
+def test_a_large_quote_waits_for_an_administrator(shop: Shop) -> None:
+    buyer, admin, sku, stores = shop
+    row_id = quoted_credit(sku, stores[0], 1)
+    with Session(database_engine()) as db, db.begin():
+        db.execute(
+            update(TradeIn)
+            .where(TradeIn.id == row_id)
+            .values(status="requested", credit_vnd=None)
+        )
+    path = f"/api/admin/trade-ins/{row_id}"
+    mark = audit_mark()
+
+    def seen() -> dict[str, object]:
+        [mine] = [
+            {key: value for key, value in row.items() if key != "revision"}
+            for row in buyer.get("/api/me/trade-ins").json()
+            if row["id"] == str(row_id)
+        ]
+        return mine
+
+    def decide(
+        client: TestClient, action: str, **body: object
+    ) -> tuple[int, dict[str, object]]:
+        answer = client.post(
+            f"{path}/{action}",
+            headers=headers,
+            json={"revision": revision_of(row_id), **body},
+        )
+        return answer.status_code, answer.json()
+
+    before = seen()
+    with TestClient(app, base_url=origin, client=(f"big-{sku}", 5000)) as desk:
+        staff_login(desk, stores[0])
+        status, waiting = decide(
+            desk, "quote", credit_vnd=20_000_000, note="Carbon frame"
+        )
+        assert status == 200, waiting
+        assert (waiting["status"], waiting["credit_vnd"], waiting["proposed_vnd"]) == (
+            "requested",
+            None,
+            20_000_000,
+        )
+        # The customer reads the same answer as before, with no trace of the amount.
+        assert seen() == before
+        assert decide(desk, "approve")[0] == 403
+        assert decide(desk, "reject", note="No")[0] == 403
+        assert str(row_id) in {
+            row["id"] for row in desk.get("/api/admin/trade-ins?view=waiting").json()
+        }
+        assert decide(admin, "reject")[0] == 422
+        status, refused = decide(admin, "reject", note="Too high")
+        assert status == 200, refused
+        assert (refused["proposed_vnd"], refused["proposed_note"]) == (None, "Too high")
+        assert seen() == before
+        # Nothing waits any more, so there is nothing to approve.
+        assert decide(admin, "approve")[0] == 409
+        assert decide(desk, "quote", credit_vnd=25_000_000, note="Checked")[0] == 200
+        stale = admin.post(
+            f"{path}/approve", headers=headers, json={"revision": 1}
+        ).json()
+        assert stale["detail"]["code"] == "trade_in_changed"
+        assert decide(admin, "approve")[0] == 200
+        assert seen()["credit_vnd"] == 25_000_000 and seen()["note"] == "Checked"
+        assert seen()["usable"] is True
+        # Just below the limit staff decide alone; it also ends a waiting amount.
+        assert decide(desk, "quote", credit_vnd=30_000_000)[0] == 200
+        assert seen()["credit_vnd"] == 25_000_000
+        status, small = decide(desk, "quote", credit_vnd=19_999_999)
+        assert (small["credit_vnd"], small["proposed_vnd"]) == (19_999_999, None)
+        # What an administrator writes counts as approved.
+        assert decide(admin, "quote", credit_vnd=40_000_000)[0] == 200
+        assert seen()["credit_vnd"] == 40_000_000
+    with Session(database_engine()) as db:
+        logged = list(
+            db.execute(
+                select(AdminAuditEvent.action, AdminAuditEvent.details)
+                .where(AdminAuditEvent.id > mark)
+                .order_by(AdminAuditEvent.id)
+            ).tuples()
+        )
+    assert logged[:4] == [
+        ("trade_in.quote", {"old_vnd": None, "new_vnd": 20_000_000, "submitted": 1}),
+        ("trade_in.decline", {"old_vnd": 20_000_000, "new_vnd": None, "rejected": 1}),
+        ("trade_in.quote", {"old_vnd": None, "new_vnd": 25_000_000, "submitted": 1}),
+        ("trade_in.quote", {"old_vnd": None, "new_vnd": 25_000_000, "approved": 1}),
+    ]
+
+
+def test_an_approval_cannot_change_a_credit_an_order_took_first(shop: Shop) -> None:
+    buyer, admin, sku, stores = shop
+    credit = quoted_credit(sku, stores[0], 1_000_000)
+    path = f"/api/admin/trade-ins/{credit}"
+    with TestClient(app, base_url=origin, client=(f"race-{sku}", 5000)) as desk:
+        staff_login(desk, stores[0])
+        sent = desk.post(
+            f"{path}/quote",
+            headers=headers,
+            json={"revision": 1, "credit_vnd": 21_000_000},
+        )
+        assert sent.status_code == 200, sent.text
+    body = pay_request(
+        buyer,
+        sku,
+        1,
+        pickup_store_id=stores[0],
+        pickup_slot_id=pickup_slot(stores[0]),
+        trade_in_id=str(credit),
+    )
+    both = Barrier(2)
+
+    def place() -> int:
+        both.wait(timeout=10)
+        return int(
+            buyer.post(
+                "/api/orders", headers=cash_headers("first"), json=body
+            ).status_code
+        )
+
+    def approve() -> int:
+        both.wait(timeout=10)
+        return int(
+            admin.post(
+                f"{path}/approve", headers=headers, json={"revision": 2}
+            ).status_code
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        placed, approved = pool.submit(place), pool.submit(approve)
+        results = (placed.result(timeout=30), approved.result(timeout=30))
+    # Either the order took the old amount or the new amount stands, never a mix.
+    assert results in ((201, 409), (409, 200)), results
+    with Session(database_engine()) as db:
+        row = db.get_one(TradeIn, credit)
+        assert (row.credit_vnd, row.order_id is not None) == (
+            (1_000_000, True) if results[0] == 201 else (21_000_000, False)
+        )
+
+
 def test_deleting_the_account_declines_an_open_trade_in(shop: Shop) -> None:
     _, admin, sku, stores = shop
     quoted = quoted_credit(sku, stores[0], 2_000_000)
@@ -933,13 +1071,20 @@ def test_deleting_the_account_declines_an_open_trade_in(shop: Shop) -> None:
         db.execute(
             update(TradeIn)
             .where(TradeIn.id == asked_for)
-            .values(status="requested", credit_vnd=None)
+            .values(
+                status="requested",
+                credit_vnd=None,
+                proposed_vnd=21_000_000,
+                proposed_note="Jo's bike",
+                proposed_by=buyer_id(sku),
+            )
         )
     with Session(database_engine()) as db, db.begin():
         erase(db, db.get_one(User, buyer_id(sku)), [], [])
     with Session(database_engine()) as db:
         row = db.get_one(TradeIn, asked_for)
         assert (row.status, row.note, row.revision) == ("declined", "[deleted]", 2)
+        assert (row.proposed_vnd, row.proposed_note, row.proposed_by) == (None,) * 3
         assert db.get_one(TradeIn, quoted).status == "quoted"
     waiting = admin.get("/api/admin/trade-ins").json()
     assert str(asked_for) not in {item["id"] for item in waiting}

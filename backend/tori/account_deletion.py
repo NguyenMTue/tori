@@ -486,6 +486,9 @@ def erase(db: Database, user: User, owned: list[UUID], visits: list[UUID]) -> No
             bike=removed,
             condition=removed,
             note=case((TradeIn.note.is_(None), None), else_=removed),
+            proposed_vnd=None,
+            proposed_note=None,
+            proposed_by=None,
         )
     )
 

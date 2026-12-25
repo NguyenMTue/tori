@@ -86,6 +86,7 @@ def sync_trade_in(db: Session, order: Order) -> None:
         )
         if db.scalar(select(kept.exists())):
             return
+    now = database_time(db)
     row.order_id = None
-    row.updated_at = database_time(db)
+    row.updated_at = now
     row.revision += 1

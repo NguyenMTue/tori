@@ -353,6 +353,9 @@ class StaffTradeIn(TradeInView):
     customer_email: str
     # Whether this person may open the order that holds the credit.
     order_open: bool
+    # A large quote that waits for an administrator, or why one was refused.
+    proposed_vnd: int | None
+    proposed_note: str | None
 
 
 def trade_in_view(db: Session, row: TradeIn) -> TradeInView:
@@ -381,6 +384,8 @@ def staff_view(db: Session, actor: User, row: TradeIn, email: str) -> StaffTrade
         **trade_in_view(db, row).model_dump(),
         customer_email=email,
         order_open=db.scalar(seen) is not None,
+        proposed_vnd=row.proposed_vnd,
+        proposed_note=row.proposed_note,
     )
 
 
@@ -487,7 +492,7 @@ def customer_trade_in_photo(
         )
 
 
-TradeInGroup = Literal["requested", "quoted", "declined"]
+TradeInGroup = Literal["requested", "waiting", "quoted", "declined"]
 
 
 @router.get("/admin/trade-ins")
@@ -504,11 +509,15 @@ def staff_trade_ins(
         query = (
             select(TradeIn, User.email)
             .join(User, User.id == TradeIn.user_id)
-            .where(TradeIn.status == view)
+            .where(
+                TradeIn.proposed_vnd.is_not(None)
+                if view == "waiting"
+                else TradeIn.status == view
+            )
             # Oldest request first: it has waited longest for an answer.
             .order_by(
                 TradeIn.requested_at
-                if view == "requested"
+                if view in ("requested", "waiting")
                 else TradeIn.updated_at.desc(),
                 TradeIn.id,
             )
@@ -546,6 +555,10 @@ def staff_trade_in_photo(
         )
 
 
+# From this amount on, staff submit a quote and an administrator decides on it.
+approval_from_vnd = 20_000_000
+
+
 class TradeInDecision(BaseModel):
     revision: int = Field(gt=0)
     credit_vnd: int | None = Field(default=None, ge=1, le=99_999_999)
@@ -555,7 +568,7 @@ class TradeInDecision(BaseModel):
 @router.post("/admin/trade-ins/{trade_in_id}/{action}", dependencies=mutation)
 def decide_trade_in(
     trade_in_id: UUID,
-    action: Literal["quote", "decline"],
+    action: Literal["quote", "decline", "approve", "reject"],
     data: TradeInDecision,
     request: Request,
     response: Response,
@@ -569,30 +582,55 @@ def decide_trade_in(
         # A credit an order holds is spent: it can no longer change.
         if row.status == "declined" or row.order_id is not None:
             raise conflict("trade_in_closed", revision=row.revision)
+        # Read first: a query between the changes would split them into two updates,
+        # and the second one locks the customer, who may wait for this row.
+        now = database_time(db)
         old = row.credit_vnd
-        if action == "quote":
-            if data.credit_vnd is None:
-                raise HTTPException(422, detail={"code": "trade_in_credit_required"})
-            row.status = "quoted"
-            row.credit_vnd = data.credit_vnd
-            row.note = data.note
+        flags: dict[str, int | None] = {}
+        if action in ("approve", "reject"):
+            if actor.role != "admin":
+                raise HTTPException(403, detail={"code": "admin_required"})
+            if row.proposed_vnd is None:
+                raise conflict("trade_in_changed", revision=row.revision)
+        if action in ("decline", "reject") and data.note is None:
+            raise HTTPException(422, detail={"code": "trade_in_reason_required"})
+        credit, note = data.credit_vnd, data.note
+        if action == "approve":
+            credit, note = row.proposed_vnd, row.proposed_note
+            flags = {"approved": 1}
+        if action == "quote" and credit is None:
+            raise HTTPException(422, detail={"code": "trade_in_credit_required"})
+        # updated_at stays while the customer's side stays: it dates the quote.
+        if action == "reject":
+            old, new = row.proposed_vnd, row.credit_vnd
+            flags = {"rejected": 1}
+            row.proposed_vnd = row.proposed_by = None
+            row.proposed_note = note
+        elif (
+            action == "quote"
+            and actor.role != "admin"
+            and credit is not None
+            and credit >= approval_from_vnd
+        ):
+            new = credit
+            flags = {"submitted": 1}
+            row.proposed_vnd, row.proposed_note = credit, note
+            row.proposed_by = actor.id
         else:
-            if data.note is None:
-                raise HTTPException(422, detail={"code": "trade_in_reason_required"})
-            row.status = "declined"
-            row.credit_vnd = None
-            row.note = data.note
-        row.updated_at = database_time(db)
-        row.expires_at = (
-            row.updated_at + quote_validity if row.status == "quoted" else None
-        )
+            new = None if action == "decline" else credit
+            row.status = "declined" if action == "decline" else "quoted"
+            row.credit_vnd, row.note = new, note
+            row.proposed_vnd = row.proposed_note = row.proposed_by = None
+            row.updated_at = now
+            row.expires_at = now + quote_validity if row.status == "quoted" else None
         row.revision += 1
         audit_change(
             db,
             actor.id,
-            "trade_in.quote" if action == "quote" else "trade_in.decline",
+            # The release before knows these two actions only.
+            "trade_in.decline" if action in ("decline", "reject") else "trade_in.quote",
             subject_id=row.id,
             store_id=row.store_id,
-            details={"old_vnd": old, "new_vnd": row.credit_vnd},
+            details={"old_vnd": old, "new_vnd": new, **flags},
         )
         return staff_view(db, actor, row, db.get_one(User, row.user_id).email)
