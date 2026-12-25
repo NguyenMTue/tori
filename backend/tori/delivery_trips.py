@@ -330,7 +330,7 @@ def customer_trips(
 ) -> DeliveriesView:
     response.headers["Cache-Control"] = "no-store"
     with db.begin():
-        order = owner_order(db, order_id, request, allow_grant=True)
+        order = owner_order(db, order_id, request, allow_grant=True, lock=False)
         return deliveries(db, order, None)
 
 
@@ -340,7 +340,7 @@ def customer_road(
 ) -> RoadView:
     response.headers["Cache-Control"] = "no-store"
     with db.begin():
-        order = owner_order(db, order_id, request, allow_grant=True)
+        order = owner_order(db, order_id, request, allow_grant=True, lock=False)
         return road(db, order, trip_id, None)
 
 
@@ -350,8 +350,8 @@ def staff_trips(
 ) -> DeliveriesView:
     response.headers["Cache-Control"] = "no-store"
     with db.begin():
-        actor = staff_user(request, db)
-        return deliveries(db, staff_order(db, order_id), actor.store_id)
+        actor = staff_user(request, db, lock=False)
+        return deliveries(db, staff_order(db, order_id, lock=False), actor.store_id)
 
 
 @router.get("/admin/orders/{order_id}/trips/{trip_id}/road")
@@ -360,8 +360,8 @@ def staff_road(
 ) -> RoadView:
     response.headers["Cache-Control"] = "no-store"
     with db.begin():
-        actor = staff_user(request, db)
-        return road(db, staff_order(db, order_id), trip_id, actor.store_id)
+        actor = staff_user(request, db, lock=False)
+        return road(db, staff_order(db, order_id, lock=False), trip_id, actor.store_id)
 
 
 class TripStart(BaseModel):
@@ -449,7 +449,7 @@ def steer(
         return fail(order_id, shipment_id, data, request, response, db)
     with db.begin():
         actor = staff_user(request, db)
-        order = staff_order(db, order_id)
+        staff_order(db, order_id)
         shipment = locked_shipment(db, order_id, shipment_id, actor)
         trip = running(db, shipment, data.revision)
         now = database_time(db)
@@ -498,7 +498,7 @@ def fail(
         cash_delivery(order_id, shipment_id, absence, request, response, db, key)
     with db.begin():
         actor = staff_user(request, db)
-        order = staff_order(db, order_id)
+        staff_order(db, order_id)
         shipment = locked_shipment(db, order_id, shipment_id, actor)
         trip = db.get_one(DeliveryTrip, trip.id, populate_existing=True)
         now = database_time(db)

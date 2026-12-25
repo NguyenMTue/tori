@@ -296,16 +296,21 @@ class DispatchRequest(BaseModel):
 
 
 def owner_order(
-    db: Database, order_id: UUID, request: Request, *, allow_grant: bool = False
+    db: Database,
+    order_id: UUID,
+    request: Request,
+    *,
+    allow_grant: bool = False,
+    lock: bool = True,
 ) -> Order:
-    user = lock_login_user(request, db)
-    guest = lock_guest(request, db)
+    user = lock_login_user(request, db, lock=lock)
+    guest = lock_guest(request, db, lock=lock)
     principals = {guest.id} if guest else set()
     if user is not None and user.role == "customer":
         principals.add(user.id)
     if not principals and not (allow_grant and request.cookies.get(grant_cookie)):
         raise HTTPException(401, detail={"code": "customer_session_required"})
-    order = locked_order(db, order_id)
+    order = locked_order(db, order_id) if lock else db.get(Order, order_id)
     if order is not None:
         claim = db.get(OrderClaim, order.id)
         if claim is not None:
@@ -316,14 +321,16 @@ def owner_order(
             ):
                 return order
         elif order.principal in principals or (
-            allow_grant and has_grant(db, request, order.id)
+            allow_grant and has_grant(db, request, order.id, lock=lock)
         ):
             return order
     raise HTTPException(404, detail={"code": "order_not_found"})
 
 
-def staff_user(request: Request, db: Database, *, admin_only: bool = False) -> User:
-    user = lock_login_user(request, db)
+def staff_user(
+    request: Request, db: Database, *, admin_only: bool = False, lock: bool = True
+) -> User:
+    user = lock_login_user(request, db, lock=lock)
     if user is None or not (
         user.role == "admin" or user.role == "staff" and not admin_only
     ):
@@ -336,8 +343,8 @@ def require_store(actor: User, store_id: int) -> None:
         raise HTTPException(404, detail={"code": "fulfilment_not_found"})
 
 
-def staff_order(db: Database, order_id: UUID) -> Order:
-    order = locked_order(db, order_id)
+def staff_order(db: Database, order_id: UUID, *, lock: bool = True) -> Order:
+    order = locked_order(db, order_id) if lock else db.get(Order, order_id)
     if order is None:
         raise HTTPException(404, detail={"code": "order_not_found"})
     return order

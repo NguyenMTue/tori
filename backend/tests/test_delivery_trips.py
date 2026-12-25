@@ -1,5 +1,6 @@
 """A simulated trip: who may see it, who may steer it, and what it never decides."""
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from typing import Any
 from uuid import UUID, uuid4
@@ -33,14 +34,19 @@ from tori.db import database_engine
 from tori.main import app
 from tori.models import (
     AdminAuditEvent,
+    Checkout,
     DeliveryCoverage,
     DeliveryLocality,
     DeliveryTrip,
+    GuestSession,
+    Order,
     OrderAccessGrant,
     Shipment,
     ShippingWeightBand,
     Store,
+    User,
 )
+from tori.models import Session as LoginSession
 from tori.order_access import grant_cookie
 from tori.orders import decide_capture
 from tori.rates import database_time
@@ -491,3 +497,56 @@ def test_a_failure_lands_only_on_the_ride_staff_saw(
             AdminAuditEvent.action == "shipment.miss",
         )
         assert db.scalars(missed).all() == []
+
+
+@pytest.mark.parametrize("checkout_data", ["accessory"], indirect=True)
+def test_reading_a_trip_waits_for_no_lock(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    """Pages ask again and again; they must not queue behind a payment or a desk."""
+    buyer, sku, stores = checkout_data
+    order_id, path, store, _ = hanoi_order(buyer, sku, stores)
+    seen, desk = f"/api/orders/{order_id}/trips", f"/api/admin/orders/{order_id}/trips"
+    token = uuid4().hex
+    with (
+        ThreadPoolExecutor(1) as pool,
+        client("staff") as staff,
+        client("guest") as guest,
+        Session(database_engine()) as holder,
+    ):
+        staff_login(staff, store)
+        guest.cookies.set(grant_cookie, token)
+        trip = steer(staff, path, action="start", pace="demo")["id"]
+        with holder.begin():
+            now = database_time(holder)
+            holder.add(
+                OrderAccessGrant(
+                    token_hash=token_hash(token),
+                    order_id=order_id,
+                    expires_at=now + timedelta(hours=1),
+                )
+            )
+            # Old enough for the next request to write the time down.
+            holder.execute(
+                update(LoginSession).values(last_used_at=now - timedelta(days=2))
+            )
+        with holder.begin():
+            for table in (
+                User,
+                LoginSession,
+                GuestSession,
+                OrderAccessGrant,
+                Checkout,
+                Order,
+                Shipment,
+                DeliveryTrip,
+            ):
+                holder.execute(select(table).with_for_update())
+            for reader, page in (
+                (buyer, seen),
+                (guest, seen),
+                (staff, desk),
+                (buyer, f"{seen}/{trip}/road"),
+                (staff, f"{desk}/{trip}/road"),
+            ):
+                assert pool.submit(reader.get, page).result(20).status_code == 200

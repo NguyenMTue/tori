@@ -273,11 +273,14 @@ def conflict(code: str, **recovery: int | str) -> HTTPException:
     return HTTPException(409, detail={"code": code, **recovery})
 
 
-def lock_login_user(request: Request, db: Database) -> User | None:
+def lock_login_user(
+    request: Request, db: Database, *, lock: bool = True
+) -> User | None:
+    """The signed-in user. Without the lock it only reads: no wait, no time of use."""
     token = request.cookies.get(session_cookie)
     if not token:
         return None
-    user = db.scalar(
+    found = (
         select(User)
         .join(LoginSession, User.id == LoginSession.user_id)
         .where(
@@ -286,11 +289,12 @@ def lock_login_user(request: Request, db: Database) -> User | None:
             LoginSession.role == User.role,
             User.active,
         )
-        .with_for_update(of=User)
     )
+    user = db.scalar(found.with_for_update(of=User) if lock else found)
     if user is None:
         raise HTTPException(401, detail={"code": "session_required"})
-    note_use(db, token)
+    if lock:
+        note_use(db, token)
     return user
 
 
@@ -302,18 +306,17 @@ def require_cash_customer(request: Request, db: Database) -> None:
         raise HTTPException(403, detail={"code": "cash_email_unverified"})
 
 
-def lock_guest(request: Request, db: Database) -> GuestSession | None:
+def lock_guest(
+    request: Request, db: Database, *, lock: bool = True
+) -> GuestSession | None:
     guest_token = request.cookies.get(guest_cookie)
     if not guest_token:
         return None
-    return db.scalar(
-        select(GuestSession)
-        .where(
-            GuestSession.token_hash == token_hash(guest_token),
-            GuestSession.expires_at > func.clock_timestamp(),
-        )
-        .with_for_update()
+    found = select(GuestSession).where(
+        GuestSession.token_hash == token_hash(guest_token),
+        GuestSession.expires_at > func.clock_timestamp(),
     )
+    return db.scalar(found.with_for_update() if lock else found)
 
 
 def set_guest_cookie(response: Response, token: str, lifetime: timedelta) -> None:
