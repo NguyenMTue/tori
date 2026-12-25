@@ -195,7 +195,7 @@ export function ProductList<Card extends ProductCard>({ title, groupBy, groups, 
       </div>
     </div>
     {!swapped && items === undefined && !listed?.length && <CardShapes count={Math.min(result?.items?.length || 8, 12)} />}
-    {items?.length === 0 && !swapped && active.length > 0 && <Nothing next={<div className="toolbar">
+    {items?.length === 0 && !swapped && active.length > 0 && <Nothing next={<div className="toolbar justify-center">
       <Button onClick={clear}>{locale === "vi" ? "Xem tất cả" : "Show all"}</Button>
       <Button variant="outline" onClick={askAssistant}>{locale === "vi" ? "Hỏi trợ lý AI" : "Ask the AI assistant"}</Button>
       <Link className="link" to="/faq">{locale === "vi" ? "Câu hỏi thường gặp" : "Frequently asked questions"}</Link>
