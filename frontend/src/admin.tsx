@@ -30,6 +30,7 @@ import { StaffPickupQueue } from "./staff-pickup-queue";
 import { StaffCalendar, StaffRevenue, StaffStock, StaffUsers } from "./staff-operations";
 import { AdminDiscounts } from "./admin-discounts";
 import { request, RequestError, useAdminData } from "./staff-request";
+import { day } from "./warranty";
 import { AssessmentDesk } from "./workshop";
 import { TradeInDesk } from "./trade-in";
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "./components/ui/table";
@@ -149,7 +150,7 @@ function ProductEditor({ locale, role }: { locale: Locale; role: string }) {
             </select></label>
             {data.provenance.id && <p>
               {data.provenance.price
-                ? `${new Intl.NumberFormat(locale, { style: "currency", currency: "VND" }).format(data.provenance.price.vnd)} · ${data.provenance.price.source.accessed_on}`
+                ? `${new Intl.NumberFormat(locale, { style: "currency", currency: "VND" }).format(data.provenance.price.vnd)} · ${day(data.provenance.price.source.accessed_on, locale)}`
                 : vi ? "Giá chưa xác minh" : "Price unverified"}
               {data.provenance.official_logo === null && (vi ? " · Logo chưa xác minh" : " · Logo unverified")}
             </p>}
