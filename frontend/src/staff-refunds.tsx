@@ -11,7 +11,7 @@ import { reviewReasons, statusLabel } from "./staff-orders";
 import { request, RequestError, useAdminData } from "./staff-request";
 
 type Held = { id: string; order_id: string; amount_minor: number; currency: Currency; reason: string; can_settle: boolean };
-type Sent = { path: string; body?: object; key: string };
+type Sent = { path: "retry" | "paid-by-hand"; body?: object; key: string };
 
 // The server's page size: refunds that wait for a person come first.
 const pageSize = 50;
@@ -54,31 +54,38 @@ export function StaffRefunds({ locale }: { locale: Locale }) {
   const vi = locale === "vi";
   const [version, setVersion] = useState(0);
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<{ text: string; order?: string }>();
+  const [notice, setNotice] = useState<{ text: string; order?: string; log?: boolean }>();
   const [offset, setOffset] = useState(0);
   const { data, error } = useAdminData<Held[]>(`/admin/refunds?offset=${offset}&v=${version}`);
   const status = useRef<HTMLDivElement>(null);
   // A click without an answer is sent again as it was, so the server knows it is the same one.
-  const unanswered = useRef(new Map<string, Sent>());
+  const unanswered = useRef(new Map<string, Partial<Record<Sent["path"], Sent>>>());
 
   async function send(row: Held, next: Omit<Sent, "key">, done: string) {
-    const path = `/admin/refunds/${row.id}/${next.path}`;
-    const before = unanswered.current.get(path);
-    const sent = before ?? { ...next, key: crypto.randomUUID() };
-    unanswered.current.set(path, sent);
+    const before = unanswered.current.get(row.id);
+    const sent = before?.[next.path] ?? { ...next, key: crypto.randomUUID() };
+    unanswered.current.set(row.id, { ...before, [next.path]: sent });
     setBusy(true);
     setNotice(undefined);
     try {
-      await request(path, { method: "POST", headers: { "Idempotency-Key": sent.key }, body: sent.body && JSON.stringify(sent.body) });
-      unanswered.current.delete(path);
+      await request(`/admin/refunds/${row.id}/${next.path}`, { method: "POST", headers: { "Idempotency-Key": sent.key }, body: sent.body && JSON.stringify(sent.body) });
+      unanswered.current.delete(row.id);
       setNotice({ text: done, order: row.order_id });
       setVersion((value) => value + 1);
     } catch (failure) {
       const { status: http, code = "" } = failure instanceof RequestError ? failure : { status: 0 };
       // Without a clear refusal the change may have been made: the row stays, to ask again.
       const refused = code in problems || (http >= 400 && http < 500);
+      // Only these come after the server looked for an earlier click; any other refusal says nothing about it.
+      const settled = code === "refund_not_held" || code === "refund_amount_mismatch";
+      if (refused && before && !settled) {
+        unanswered.current.set(row.id, before);
+        setNotice({ log: true, text: vi ? "Chưa biết lần bấm trước đã có hiệu lực chưa. Đừng trả tiền cho khách. Nếu cần, hãy đăng nhập lại ở thẻ khác rồi bấm lại nút đó trên trang này, hoặc xem"
+          : "It is not known if your earlier click worked. Do not pay the customer. If needed, sign in again in another tab, then press the same button on this page, or look in the" });
+        return;
+      }
       if (refused) {
-        unanswered.current.delete(path);
+        unanswered.current.delete(row.id);
         setVersion((value) => value + 1);
       }
       setNotice({ text: problems[code]?.[vi ? 0 : 1] ?? (refused ? vi ? "Chưa thay đổi gì. Đừng trả tiền cho khách. Hãy tải lại trang và đăng nhập lại." : "Nothing changed. Do not pay the customer. Reload the page and sign in again."
@@ -92,7 +99,7 @@ export function StaffRefunds({ locale }: { locale: Locale }) {
   return <>
     <h1>{vi ? "Khoản hoàn tiền bị giữ" : "Held refunds"}</h1>
     <p>{vi ? "Cửa hàng chưa hoàn được các khoản này. Chỉ trả tiền cho khách sau khi trang này báo đã đóng khoản đó." : "The shop could not send these refunds. Pay a customer only after this page says that refund is closed."}</p>
-    <div ref={status} role="status" tabIndex={-1} className={notice && "notice"} data-tone={notice?.order && "success"}>{notice && <p>{notice.text}{notice.order && <> <Link to={`/admin/orders/${notice.order}`}>{vi ? "Mở đơn hàng" : "Open the order"}</Link></>}</p>}</div>
+    <div ref={status} role="status" tabIndex={-1} className={notice && "notice"} data-tone={notice?.order && "success"}>{notice && <p>{notice.text}{notice.order && <> <Link to={`/admin/orders/${notice.order}`}>{vi ? "Mở đơn hàng" : "Open the order"}</Link></>}{notice.log && <> <Link to="/admin/audit">{vi ? "Nhật ký thay đổi" : "Change log"}</Link>.</>}</p>}</div>
     {!data ? <LoadStatus locale={locale} error={error} /> : !data.length ? <p>{vi ? "Không có khoản nào bị giữ." : "No refund is held."}</p> : <div className="staff-panels">
       {data.map((row) => { const amount = formatPrice(row.amount_minor, locale, row.currency); return <section className="admin-panel" key={row.id} aria-labelledby={row.id}>
         <h2 id={row.id}>{amount}</h2>

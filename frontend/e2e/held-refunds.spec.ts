@@ -95,6 +95,42 @@ test("a retry is asked for once, and a refund someone else handled must not be p
   expect(retries).toBe(1);
 });
 
+for (const [locale, words] of [
+  ["vi", { close: "Đóng khoản này để tự trả", how: "Trả bằng cách nào, vì sao", unknown: "Chưa biết lần bấm trước đã có hiệu lực chưa. Đừng trả tiền cho khách.", nothing: "Chưa thay đổi gì", log: "Nhật ký thay đổi" }],
+  ["en", { close: "Close it and pay by hand", how: "How you will pay, and why", unknown: "It is not known if your earlier click worked. Do not pay the customer.", nothing: "Nothing changed", log: "Change log" }],
+] as const) test(`a refusal after a lost answer does not say that nothing changed (${locale})`, async ({ page }) => {
+  await open(page, { locale });
+  const keys: (string | undefined)[] = [];
+  const answers = ["lost", { status: 401, code: "sign_in" }, { status: 503, code: "refund_check_failed" }] as const;
+  await page.route("**/api/admin/refunds/*/paid-by-hand", (route) => {
+    const answer = answers[keys.length];
+    keys.push(route.request().headers()["idempotency-key"]);
+    if (answer === "lost") return route.abort();
+    return route.fulfill(answer ? { status: answer.status, json: { detail: { code: answer.code } } } : { json: { amount_minor: refused.amount_minor, currency: "VND" } });
+  });
+  const card = page.getByRole("region").first();
+  const status = page.getByRole("status");
+  await card.getByLabel(words.how).fill("Bank transfer");
+  const click = async () => {
+    const answered = keys.length + 1;
+    await card.getByRole("button", { name: words.close }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: words.close }).click();
+    await expect.poll(() => keys.length).toBe(answered);
+    await expect(status).toBeFocused();
+  };
+  await click();
+  for (let refusal = 0; refusal < 2; refusal += 1) {
+    await click();
+    await expect(status).toContainText(words.unknown);
+    await expect(status).not.toContainText(words.nothing);
+    await expect(status.getByRole("link", { name: words.log })).toHaveAttribute("href", "/admin/audit");
+  }
+  await click();
+  await expect(status).toHaveAttribute("data-tone", "success");
+  expect(keys).toHaveLength(4);
+  expect(new Set(keys).size).toBe(1);
+});
+
 test("store staff see neither the page nor its link", async ({ page }) => {
   let asked = false;
   await open(page, { role: "staff" });
