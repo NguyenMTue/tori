@@ -41,6 +41,7 @@ const actions = {
   "cash.refund": ["Hoàn tiền mặt", "Cash refund"],
   "return.update": ["Xử lý yêu cầu trả hàng", "Update return claim"],
   "workshop.day": ["Sửa lịch xưởng", "Edit workshop day"],
+  "service.edit": ["Sửa dịch vụ sửa xe", "Edit repair service"],
   "booking.action": ["Xử lý lịch hẹn", "Update booking"],
   "fit.withdraw": ["Thu hồi quy tắc lắp ráp", "Withdraw fit rule"],
   "pickup.slot": ["Sửa khung giờ nhận hàng", "Edit pickup slot"],
