@@ -217,3 +217,55 @@ def test_hundred_stock_streams_leave_room_for_checkout(
                 assert await asyncio.to_thread(order) == 201
 
     asyncio.run(asyncio.wait_for(scenario(), 60))
+
+
+def test_a_class_that_opens_the_shop_at_once_gets_every_answer(
+    checkout_data: Goods, server: str
+) -> None:
+    async def scenario() -> list[int]:
+        limits = httpx2.Limits(max_connections=None)
+        # Shorter than the 30 seconds after which a stuck pool gives up.
+        async with httpx2.AsyncClient(
+            base_url=server, timeout=20, limits=limits
+        ) as client:
+            answers = await asyncio.gather(
+                *(client.get("/api/stores") for _ in range(200))
+            )
+            return [answer.status_code for answer in answers]
+
+    assert asyncio.run(scenario()) == [200] * 200
+
+
+def test_slow_photo_uploads_leave_room_for_the_shop(
+    checkout_data: Goods, server: str
+) -> None:
+    async def scenario() -> int:
+        never = asyncio.Event()
+
+        async def photo() -> AsyncIterator[bytes]:
+            yield b"x"
+            await never.wait()
+
+        limits = httpx2.Limits(max_connections=None)
+        async with httpx2.AsyncClient(
+            base_url=server, timeout=10, limits=limits
+        ) as client:
+            uploads = [
+                asyncio.create_task(
+                    client.post(
+                        "/api/webhooks/stripe",
+                        headers={**headers, "Stripe-Signature": "t"},
+                        content=photo(),
+                    )
+                )
+                for _ in range(30)
+            ]
+            await asyncio.sleep(1)
+            assert not any(upload.done() for upload in uploads)
+            answer = await client.get("/api/stores")
+            for upload in uploads:
+                upload.cancel()
+            await asyncio.gather(*uploads, return_exceptions=True)
+            return answer.status_code
+
+    assert asyncio.run(scenario()) == 200
