@@ -9,6 +9,12 @@ emulator, and run `adb reverse tcp:5173 tcp:5173`. For another address add `-Pto
 
 `./gradlew assembleBeta` makes the APK for testers' phones. It talks to the live shop, `https://18-142-200-120.sslip.io`.
 
+The cart, the sign-in by email and the customer's orders use the same API and session cookies as the website. The cookies live
+in Android's web engine (`WebCookies`), so the checkout page that the app opens (`WebScreen`) shows the same cart and account.
+Cards are typed only there. Google and Facebook refuse to sign anyone in inside an app, so those two stay on the website.
+
+After an API change run `uv run --locked python -m tests.test_mobile_contract` in `backend/`, then the tests here.
+
 ## AR on an emulator
 
 AR needs a real ARCore phone or exactly this set-up (checked on 22 December 2026):

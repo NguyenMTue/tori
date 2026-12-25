@@ -9,7 +9,13 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import vn.tori.shop.data.api.Load
+import vn.tori.shop.feature.account.AccountScreen
+import vn.tori.shop.feature.account.AccountState
+import vn.tori.shop.feature.account.OrderScreen
 import vn.tori.shop.feature.bike.BikeScreen
+import vn.tori.shop.feature.cart.CartScreen
+import vn.tori.shop.feature.cart.CartState
 import vn.tori.shop.feature.catalogue.CatalogueScreen
 import vn.tori.shop.feature.catalogue.CatalogueState
 import vn.tori.shop.feature.catalogue.FilterSheet
@@ -51,9 +57,20 @@ class ScreenshotTest {
     }
 
     @Test
-    fun bikeLight() = capture { BikeScreen(bikeState(), {}, {}, { _, _ -> }, {}, {}, {}) }
+    fun bikeLight() = capture { BikeScreen(bikeState(), {}, {}, { _, _ -> }, {}, {}, CartState(), {}, {}) }
 
     @Test
     @Config(qualifiers = "+night")
-    fun bikeDark() = capture { BikeScreen(bikeState(), {}, {}, { _, _ -> }, {}, {}, {}) }
+    fun bikeDark() = capture { BikeScreen(bikeState(), {}, {}, { _, _ -> }, {}, {}, CartState(), {}, {}) }
+
+    @Test
+    fun cartLight() = capture { CartScreen(CartState(cart), {}, { _, _ -> }, {}, {}, {}, {}, {}) }
+
+    @Test
+    @Config(qualifiers = "+vi")
+    fun signInVietnamese() = capture { AccountScreen(AccountState(Load.Ready(null)), {}, { _, _ -> }, {}, {}, {}) }
+
+    @Test
+    @Config(qualifiers = "+night")
+    fun orderDark() = capture { OrderScreen(orderState, {}, {}, {}, {}) }
 }

@@ -9,12 +9,23 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import vn.tori.shop.data.Nearby
 import vn.tori.shop.data.StoreStock
+import vn.tori.shop.data.api.Aftercare
 import vn.tori.shop.data.api.BikeCard
 import vn.tori.shop.data.api.BikeDetail
+import vn.tori.shop.data.api.Cart
+import vn.tori.shop.data.api.CartLine
+import vn.tori.shop.data.api.LineStock
 import vn.tori.shop.data.api.Load
+import vn.tori.shop.data.api.OrderDetail
+import vn.tori.shop.data.api.OrderLine
+import vn.tori.shop.data.api.OrderUnit
+import vn.tori.shop.data.api.Refund
+import vn.tori.shop.data.api.ReturnClaim
+import vn.tori.shop.data.api.Shipment
 import vn.tori.shop.data.api.Store
 import vn.tori.shop.data.api.UsdRate
 import vn.tori.shop.data.api.Variant
+import vn.tori.shop.feature.account.OrderState
 import vn.tori.shop.feature.bike.BikeState
 import vn.tori.shop.feature.catalogue.CatalogueState
 import java.time.Instant
@@ -78,3 +89,28 @@ val nearby = Nearby(
 )
 
 fun bikeState() = BikeState(Load.Ready(bike), bike.variants[0], nearby = Load.Ready(nearby))
+
+val cart = Cart(
+    "c1", 3,
+    listOf(
+        CartLine(
+            "SC3-Green-S", mapOf("finish" to "Green", "size" to "S"), 1, 12_900_000, listOf(LineStock(2), LineStock(0)), 49_000,
+            "sample-city", "Xe Sample City 3", "Sample City 3", 13_200,
+        ),
+        CartLine("BOTTLE", emptyMap(), 2, 200_000, listOf(LineStock(5)), 800, "sample-bottle", "Bình nước", "Sample Bottle", null, false),
+    ),
+    usdRate = rate,
+)
+
+/** Two bottles were bought; one was swapped, and the parcel is on its way. */
+val order = OrderDetail(
+    "0b9c", "kept", false, "2026-12-24T18:30:00Z", "VND", 13_330_000, 30_000, null, null, null, false,
+    listOf(OrderLine("l1", "Sample Bottle", mapOf("finish" to "Clear"), 2)),
+    listOf(OrderUnit("u1", "l1"), OrderUnit("u2", "l1")),
+    listOf(Shipment("shipped", "2026-12-28", "T-1")),
+    emptyList(),
+    listOf(Refund(200_000, "due")),
+    Aftercare(listOf(ReturnClaim("u2", "exchanged"))),
+)
+
+val orderState = OrderState(Load.Ready(order))

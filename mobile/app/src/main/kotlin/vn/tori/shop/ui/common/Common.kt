@@ -41,6 +41,11 @@ import vn.tori.shop.data.api.LoadError
 import vn.tori.shop.data.api.UsdRate
 import vn.tori.shop.data.api.assetUrl
 import java.text.NumberFormat
+import java.time.Instant
+import java.time.LocalDate
+import java.time.OffsetDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Currency
 import java.util.Locale
 
@@ -60,14 +65,15 @@ fun Loading(modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun ErrorWithRetry(error: LoadError, onRetry: () -> Unit, modifier: Modifier = Modifier) {
+fun ErrorWithRetry(error: LoadError, onRetry: () -> Unit, modifier: Modifier = Modifier, missing: Int = R.string.error_missing) {
     Centred(modifier) {
         Text(
             stringResource(
                 when (error) {
                     LoadError.OFFLINE -> R.string.error_offline
                     LoadError.BUSY -> R.string.error_busy
-                    LoadError.MISSING -> R.string.error_missing
+                    LoadError.MISSING -> missing
+                    LoadError.SIGN_IN -> R.string.error_sign_in
                     LoadError.SERVER -> R.string.error_server
                 },
             ),
@@ -140,6 +146,28 @@ fun formatVnd(amount: Long, vi: Boolean): String =
         currency = Currency.getInstance("VND")
         maximumFractionDigits = 0
     }.format(amount)
+
+/** What a customer paid or will pay, in the currency of the order. */
+fun formatMoney(minor: Long, currency: String, vi: Boolean) = if (currency == "USD") formatUsd(minor) else formatVnd(minor, vi)
+
+/** Always the shop's own clock, wherever the phone is. [time] is what the server sent. */
+fun shopTime(time: String, vi: Boolean) = shopTime(OffsetDateTime.parse(time).toInstant(), vi)
+
+fun shopTime(time: Instant, vi: Boolean): String =
+    DateTimeFormatter.ofPattern("EEE d/M, HH:mm", language(vi)).format(time.atZone(shopZone))
+
+/** A day with its year: a date such as "2026-12-28", or a time by the shop's clock. */
+fun shopDay(value: String, vi: Boolean): String {
+    val day = if ('T' in value) OffsetDateTime.parse(value).atZoneSameInstant(shopZone).toLocalDate() else LocalDate.parse(value)
+    return DateTimeFormatter.ofPattern("d/M/yyyy", language(vi)).format(day)
+}
+
+private val shopZone = ZoneId.of("Asia/Ho_Chi_Minh")
+private fun language(vi: Boolean) = if (vi) Locale.forLanguageTag("vi-VN") else Locale.UK
+
+@Composable
+fun Soft(text: String, modifier: Modifier = Modifier) =
+    Text(text, modifier, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
 private fun formatUsd(minor: Long): String = NumberFormat.getCurrencyInstance(Locale.US).format(minor.toBigDecimal().movePointLeft(2))
 
