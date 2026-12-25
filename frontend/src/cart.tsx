@@ -139,7 +139,7 @@ export function PickupOnly({ locale, names }: { locale: Locale; names?: string[]
     {vi ? "Chưa có cân nặng chính thức để tính phí giao hàng." : "There is no official weight to work out a delivery fee."}</p>;
 }
 
-/** The server decides by the same sum and limit, in either language. */
+/** The server picks the currency by this sum. A deposit and delivery follow the total after discounts and trade-in credit, which the cart does not know. */
 export const aboveCardLimit = (cart: Cart) => cart.lines.reduce((total, line) => total + (line.unit_vnd ?? 0) * line.quantity, 0) > cart.card_limit_vnd;
 
 export function DepositRule({ locale, limit }: { locale: Locale; limit: number }) {
@@ -308,6 +308,7 @@ export function CartPage({ locale, currency }: Display) {
   useEffect(() => { void refresh(); }, [refresh]);
   const lines = cart?.lines ?? [];
   const problems = cart ? cartProblems(cart, locale) : [];
+  const limit = cart && aboveCardLimit(cart) ? formatPrice(cart.card_limit_vnd, locale, "VND") : undefined;
   const known = lines.filter((line) => (currency === "VND" ? line.unit_vnd : line.unit_usd_minor) != null);
   const sum = (unit: "unit_vnd" | "unit_usd_minor") => known.reduce((total, line) => total + (line[unit] ?? 0) * line.quantity, 0);
   const subtotal = known.length ? priceText(sum("unit_vnd"), sum("unit_usd_minor"), known.some(({ product_slug }) => cards?.get(product_slug ?? "")?.price_converted), { locale, currency })
@@ -326,11 +327,13 @@ export function CartPage({ locale, currency }: Display) {
         <dl>
           {!!lines.length && <><dt className="cart-subtotal">{vi ? "Tạm tính" : "Subtotal"}</dt><dd className="cart-subtotal"><Tick>{subtotal}</Tick></dd></>}
           {!!lines.length && <><dt>{vi ? "Nhận tại cửa hàng" : "Store pickup"}</dt><dd>{vi ? "Không mất phí" : "Free"}</dd></>}
-          {!!lines.length && <><dt>{vi ? "Giao tận nơi" : "Delivery"}</dt><dd>{aboveCardLimit(cart) || pickupOnlyNames(cart, locale).length ? (vi ? "Không có cho giỏ hàng này" : "Not available for this cart")
+          {!!lines.length && <><dt>{vi ? "Giao tận nơi" : "Delivery"}</dt><dd>{pickupOnlyNames(cart, locale).length ? (vi ? "Không có cho giỏ hàng này" : "Not available for this cart")
+            : limit ? (vi ? `Không có cho giỏ hàng này nếu tổng sau giảm giá trên ${limit}` : `Not available for this cart if the total after discounts is above ${limit}`)
             : vi ? "Chưa tính, tùy khu vực bạn chọn ở bước sau" : "Not included; depends on the area you choose next"}</dd></>}
           {!!cart.services.length && <><dt>{text.services}</dt><dd>{vi ? "Chưa tính, hiện ở bước sau" : "Not included; shown at the next step"}</dd></>}
         </dl>
-        {aboveCardLimit(cart) && <p><DepositRule locale={locale} limit={cart.card_limit_vnd} /></p>}
+        {/* The server takes no deposit for a cart with workshop services. */}
+        {limit && !cart.services.length && <p><DepositRule locale={locale} limit={cart.card_limit_vnd} /> {vi ? "Tính theo tổng sau giảm giá và khoản thu cũ." : "This counts the total after discounts and trade-in credit."}</p>}
         {unpriced > 0 && known.length > 0 && <p>{vi ? `Chưa gồm ${unpriced} món chưa có giá.` : `${unpriced} unpriced ${unpriced === 1 ? "item is" : "items are"} not included.`}</p>}
         {problems.length ? <p role="status" className="notice">{problems.join(" ")} {vi ? "Hãy giảm số lượng hoặc xóa món đó để thanh toán." : "Reduce the quantity or remove the item to check out."}</p> : <div className="cart-checkout">
           {!!lines.length && <strong aria-hidden="true"><Tick>{subtotal}</Tick></strong>}

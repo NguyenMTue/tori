@@ -131,6 +131,31 @@ for (const locale of ["vi", "en"] as const) test(`the product page and the cart 
   await expect(page.locator(".cart-summary")).toContainText(locale === "vi" ? "Không có cho giỏ hàng này" : "Not available for this cart");
 });
 
+for (const locale of ["vi", "en"] as const) test(`the cart ties the deposit and the delivery to the total after discounts and credit in ${locale}`, async ({ page }) => {
+  await page.addInitScript((value) => localStorage.setItem("tori-locale", value), locale);
+  let services: object[] = [];
+  await page.route("**/api/cart", async (route) => {
+    const response = await route.fetch();
+    const cart = await response.json();
+    // With a weight, only the total can rule delivery out.
+    await route.fulfill({ response, json: { ...cart, services, lines: cart.lines.map((line: object) => ({ ...line, weight_grams: 15_000 })) } });
+  });
+  await page.goto("/");
+  const headers = { Origin: new URL(page.url()).origin };
+  const cart = await (await page.request.get("/api/cart")).json();
+  const line = await page.request.put(`/api/cart/lines/${bike}`, { headers, data: { checkout_id: cart.checkout_id, revision: cart.revision, quantity: 1 } });
+  expect(line.ok(), await line.text()).toBe(true);
+  await page.goto("/cart");
+  const summary = page.locator(".cart-summary");
+  await expect(summary).toContainText(locale === "vi" ? `Không có cho giỏ hàng này nếu tổng sau giảm giá trên ${vnd(99_999_999)}` : `Not available for this cart if the total after discounts is above ${vnd(99_999_999, "en")}`);
+  await expect(summary).toContainText(locale === "vi" ? "Tính theo tổng sau giảm giá và khoản thu cũ." : "This counts the total after discounts and trade-in credit.");
+  // The server takes no deposit for a cart with workshop services.
+  services = [{ id: "e0af9251-d199-4575-b2ca-59a20ae39ab2", service: "basic", starts_at: "2026-12-28T03:00:00Z" }];
+  await page.reload();
+  await expect(summary).toContainText(locale === "vi" ? "Dịch vụ xưởng" : "Workshop services");
+  await expect(summary).not.toContainText(/cọc|deposit/);
+});
+
 for (const locale of ["vi", "en"] as const) test(`the checkout says why a deposit order is refused in ${locale}`, async ({ page }) => {
   const vi = locale === "vi";
   await page.addInitScript((value) => localStorage.setItem("tori-locale", value), locale);

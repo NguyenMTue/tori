@@ -149,6 +149,7 @@ function useChatState() {
   const viewing = (bike ?? gear)?.params.slug;
   const [talk, setTalk] = useState(saved);
   const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState("");
   const [status, setStatus] = useState("");
   const [announcement, announce] = useState("");
   const [flow, setFlow] = useState<Flow>();
@@ -269,12 +270,13 @@ function useChatState() {
     controller.current?.abort();
     controller.current = null;
     setTalk({ turns: [], recent: [] });
+    setDraft("");
     announce("");
     if (everywhere) void fetch("/api/chat/history", { method: "DELETE" }).catch(() => undefined);
   }
 
   return {
-    turns, busy, confirming, status, announcement, flow, viewing, open, setOpen, ask, confirm, rate, forget,
+    turns, busy, confirming, status, announcement, flow, viewing, open, setOpen, draft, setDraft, ask, confirm, rate, forget,
     stop: () => controller.current?.abort(),
     dismiss: (at: number) => change(at, { proposal: undefined }),
   };
@@ -405,9 +407,8 @@ export function Talk({ locale, threadId, getFilters, chosen = [], input }: {
 }) {
   const copy = words[locale];
   const chat = useChat();
-  const { turns, busy, flow, viewing } = chat;
+  const { turns, busy, flow, viewing, draft, setDraft } = chat;
   const questions = useQuestions(locale, turns.length ? undefined : viewing);
-  const [draft, setDraft] = useState("");
   const log = useRef<HTMLDivElement>(null);
   const newest = turns.at(-1);
   const paused = newest?.notice === "bot_paused";
