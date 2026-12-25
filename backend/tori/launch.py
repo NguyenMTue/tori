@@ -181,12 +181,12 @@ def withdraw(item_id: UUID, request: Request, db: Database) -> Count:
 def photo(photo_id: UUID, request: Request, db: Database) -> FileResponse:
     item = db.scalar(select(LaunchItem).where(LaunchItem.photo_id == photo_id))
     public = item is not None and item.closes_at is not None
-    if not public:
+    visible = public
+    if item is not None and not public:  # A draft: only an administrator may see it.
         user = lock_login_user(request, db)
-        if item is None or user is None or user.role != "admin":
-            raise HTTPException(404, "Photo not found")
+        visible = user is not None and user.role == "admin"
     path = storage_root() / f"{photo_id}.jpg"
-    if not path.is_file():
+    if not visible or not path.is_file():
         raise HTTPException(404, "Photo not found")
     return FileResponse(
         path,
