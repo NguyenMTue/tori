@@ -147,7 +147,7 @@ function AssistantChat({ locale, threadId, product, questions, getFilters, manua
         } else if (name === "cards") {
           if (data.comparison) setComparison(data.items);
           setCards((previous) => [...new Map([...previous, ...data.items].map((item) => [item.slug, item])).values()]);
-          setViewed((previous) => [...data.items, ...previous.filter(({ slug }) => !data.items.some((item) => item.slug === slug))].slice(0, 4));
+          setViewed((previous) => [...data.items, ...previous].filter(({ slug }, index, all) => all.findIndex((item) => item.slug === slug) === index).slice(0, 4));
         } else if (name === "proposal") {
           setProposal(data);
         } else if (name === "notice") {
