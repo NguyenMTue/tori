@@ -301,6 +301,7 @@ def request_warranty(
     with db.begin():
         order = owner_order(db, order_id, request, allow_grant=True)
         digest = action_digest("warranty", data)
+        key = f"customer:{key}"
         prior = replay(db, order, key, digest)
         if prior is not None:
             return prior

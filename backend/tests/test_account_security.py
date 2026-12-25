@@ -1,6 +1,6 @@
 import os
-from datetime import datetime, timedelta
-from typing import Any
+from datetime import datetime, timedelta, tzinfo
+from typing import Any, Self
 from urllib.parse import parse_qs, urlsplit
 from uuid import UUID, uuid4
 
@@ -34,6 +34,15 @@ headers = test_checkout.headers
 old_password = "the old password"
 new_password = "a brand new password"
 password_url = "/api/me/password"
+
+
+class FixedClock(datetime):
+    """One half-hour window for the account limits, whenever the test runs."""
+
+    @classmethod
+    def now(cls, tz: tzinfo | None = None) -> Self:
+        # In the future: sign-in's cleanup deletes counts older than the real clock.
+        return cls(2100, 1, 1, 0, 10, tzinfo=tz)
 
 
 @pytest.fixture(autouse=True)
@@ -149,7 +158,10 @@ def test_password_change_ends_copies_of_this_session_too() -> None:
     assert (row["browser"], row["current"]) == ("Edge", True)
 
 
-def test_moving_to_another_address_gives_no_new_tries() -> None:
+def test_moving_to_another_address_gives_no_new_tries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("tori.account_security.datetime", FixedClock)
     email, unset = register(), register(None)
     client, social = sign_in(email), social_session(unset)
 
@@ -172,7 +184,10 @@ def test_moving_to_another_address_gives_no_new_tries() -> None:
     assert len(mails(unset)) == max_requests
 
 
-def test_password_change_needs_a_session_the_site_and_few_tries() -> None:
+def test_password_change_needs_a_session_the_site_and_few_tries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("tori.account_security.datetime", FixedClock)
     email = register()
     assert change(browser(), old_password)[0] == 401
     client = sign_in(email)
@@ -308,14 +323,15 @@ def test_session_list_names_devices_and_hides_secrets() -> None:
         assert token not in page and token_hash(token).hex() not in page
     # Neither the address nor the browser's own words are stored.
     with Session(database_engine()) as db:
-        stored = str(
-            db.execute(
-                select(LoginSession.__table__).where(
-                    LoginSession.id == UUID(rows[0]["id"])
-                )
-            ).one()
-        )
-    assert "Mozilla" not in stored and "143" not in stored
+        stored = db.execute(
+            select(LoginSession.__table__).where(LoginSession.id == UUID(rows[0]["id"]))
+        ).one()
+    assert "Mozilla" not in str(stored)
+    # All but the ids, the hash and the times, whose digits can be anything.
+    words = [
+        value for value in stored if not isinstance(value, bytes | UUID | datetime)
+    ]
+    assert words == ["customer", "Edge", "Windows"]
 
 
 # The cart locks the account; /api/me only reads it, as the staff pages do.

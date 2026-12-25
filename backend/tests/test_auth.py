@@ -1,21 +1,33 @@
 import os
+import time
 from collections.abc import Iterator
-from datetime import UTC, datetime, tzinfo
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta, tzinfo
 from typing import Self
 from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
 from httpx2 import Response
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select, text, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from tori.account_mail import mail_kind
-from tori.auth import address_attempts, login_provider, passwords
+from tori.account_mail import mail_kind, mails_per_recipient
+from tori.auth import (
+    account_failures,
+    address_attempts,
+    login_provider,
+    passwords,
+    session_cookie,
+    token_hash,
+)
+from tori.checkout import guest_cookie
 from tori.db import database_engine
 from tori.login_providers import ProviderError, VerifiedIdentity
 from tori.main import app
 from tori.models import (
+    GuestSession,
     Identity,
     LoginLimit,
     MailProof,
@@ -98,6 +110,50 @@ def test_password_login_rotation_logout_and_origin(
     assert client.get("/api/me").status_code == 401
 
 
+def test_sign_out_takes_the_session_before_the_guest(
+    account: tuple[str, TestClient],
+) -> None:
+    """A cart request takes them in this order; the other way round can deadlock."""
+    email, client = account
+    engine = database_engine()
+    with TestClient(app, base_url=origin, client=(uuid4().hex, 5000)) as browser:
+        started = browser.post(
+            "/api/bookings/assessment-session", headers={"Origin": origin}
+        )
+        assert started.status_code == 204
+        client.cookies.set(guest_cookie, browser.cookies[guest_cookie])
+    assert sign_in(client, email, "test-password").status_code == 200
+    session = LoginSession.token_hash == token_hash(client.cookies[session_cookie])
+    guest = GuestSession.token_hash == token_hash(client.cookies[guest_cookie])
+    # The holder closes first: a failed assert must free its lock before the pool joins.
+    with ThreadPoolExecutor(1) as pool, Session(engine) as cart:
+        cart.execute(
+            update(LoginSession).where(session).values(last_used_at=func.now())
+        )
+        pid = cart.scalar(select(func.pg_backend_pid()))
+        signing_out = pool.submit(
+            client.post, "/api/logout", headers={"Origin": origin}
+        )
+        waiting, deadline = False, time.monotonic() + 30
+        while not waiting and time.monotonic() < deadline:
+            time.sleep(0.05)
+            with engine.connect() as probe:
+                waiting = probe.scalar(
+                    text(
+                        "select exists (select from pg_stat_activity"
+                        " where :pid = any(pg_blocking_pids(pid)))"
+                    ),
+                    {"pid": pid},
+                )
+        assert waiting
+        # Sign-out waits for the session and holds no lock on the guest yet.
+        assert cart.scalar(
+            select(GuestSession.id).where(guest).with_for_update(nowait=True)
+        )
+        cart.commit()
+        assert signing_out.result(timeout=30).status_code == 204
+
+
 class FixedClock(datetime):
     @classmethod
     def now(cls, tz: tzinfo | None = None) -> Self:
@@ -113,18 +169,213 @@ def sign_in(client: TestClient, email: str, password: str) -> Response:
     return response
 
 
+@pytest.mark.parametrize("stop", ["\u3002", "\uff0e", "\uff61"])
+def test_an_ideographic_stop_signs_in_to_the_same_account(
+    account: tuple[str, TestClient], stop: str
+) -> None:
+    email, client = account
+    answer = sign_in(client, email.replace(".", stop), "test-password")
+    assert answer.status_code == 200
+    assert answer.json()["email"] == email
+
+
 def test_guessing_one_account_is_blocked_without_blocking_its_neighbours(
     account: tuple[str, TestClient], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr("tori.auth.datetime", FixedClock)
     email, client = account
-    for spelling in [email, f" {email.upper()} "] * 6:
+    stopped = email.replace(".", "\u3002")
+    for spelling in [email, f" {email.upper()} ", stopped] * 4:
         assert sign_in(client, spelling, "wrong").status_code == 401
     for _ in range(address_attempts):
         response = sign_in(client, email, "test-password")
         assert response.status_code == 429
         assert response.headers["retry-after"] == "60"
     assert sign_in(client, f"other-{email}", "wrong").status_code == 401
+
+
+def test_guesses_from_many_addresses_lock_the_account_for_half_an_hour(
+    account: tuple[str, TestClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("tori.auth.datetime", FixedClock)
+    email, _ = account
+    unique = email.partition("@")[0]
+    missing = f"missing-{email}"
+    # Ten per address stays under the per-address limit of each one.
+    for host in range(account_failures // 10):
+        with TestClient(app, base_url=origin, client=(f"{unique}-{host}", 5000)) as ip:
+            for _ in range(10):
+                assert sign_in(ip, email, "wrong").status_code == 401
+                assert sign_in(ip, missing, "wrong").status_code == 401
+    with TestClient(app, base_url=origin, client=(f"{unique}-new", 5000)) as fresh:
+        for address, password in ((email, "test-password"), (missing, "wrong")):
+            capped = sign_in(fresh, address, password)
+            assert capped.status_code == 429
+            assert capped.json() == {"detail": "Too many sign-in attempts"}
+            assert capped.headers["retry-after"] == "1800"
+            assert fresh.get("/api/me").status_code == 401
+
+        class HalfHourLater(datetime):
+            @classmethod
+            def now(cls, tz: tzinfo | None = None) -> Self:
+                return cls(2026, 1, 1, tzinfo=tz) + timedelta(minutes=30)
+
+        monkeypatch.setattr("tori.auth.datetime", HalfHourLater)
+        assert sign_in(fresh, email, "test-password").status_code == 200
+    with Session(database_engine()) as db, db.begin():
+        db.execute(delete(LoginLimit).where(LoginLimit.client.like("login-fail:%")))
+
+
+def test_guesses_waiting_on_the_account_cannot_pass_its_cap(
+    account: tuple[str, TestClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("tori.auth.datetime", FixedClock)
+    email, _ = account
+    unique = email.partition("@")[0]
+    failures = f"login-fail:{token_hash(email).hex()}"
+    engine = database_engine()
+    with Session(engine) as db, db.begin():
+        db.add(
+            LoginLimit(
+                client=failures,
+                window_start=datetime(2026, 1, 1, tzinfo=UTC),
+                attempts=account_failures - 1,
+            )
+        )
+
+    def guess(host: int) -> int:
+        with TestClient(app, base_url=origin, client=(f"{unique}-{host}", 5000)) as ip:
+            return sign_in(ip, email, "wrong").status_code
+
+    guesses = 3
+    try:
+        # The holder closes first: a failed assert must free its lock before the pool joins.
+        with ThreadPoolExecutor(guesses) as pool, Session(engine) as holder:
+            holder.execute(select(User).where(User.email == email).with_for_update())
+            answers = [pool.submit(guess, host) for host in range(guesses)]
+            waiting, deadline = 0, time.monotonic() + 30
+            while waiting < guesses and time.monotonic() < deadline:
+                time.sleep(0.05)
+                with engine.connect() as probe:
+                    waiting = probe.scalar(
+                        text(
+                            "select count(*) from pg_stat_activity where datname ="
+                            " current_database() and wait_event_type = 'Lock'"
+                        )
+                    )
+            assert waiting == guesses
+            holder.rollback()
+            assert sorted(answer.result() for answer in answers) == [401, 429, 429]
+        with Session(engine) as db:
+            counted = db.scalar(
+                select(LoginLimit.attempts).where(LoginLimit.client == failures)
+            )
+            assert counted == account_failures
+    finally:
+        with Session(engine) as db, db.begin():
+            db.execute(delete(LoginLimit).where(LoginLimit.client == failures))
+
+
+def test_parallel_guesses_at_a_missing_account_stop_at_its_cap(
+    account: tuple[str, TestClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("tori.auth.datetime", FixedClock)
+    email, _ = account
+    unique = email.partition("@")[0]
+    missing = f"missing-{email}"
+    failures = f"login-fail:{token_hash(missing).hex()}"
+    engine = database_engine()
+    with Session(engine) as db, db.begin():
+        db.add(
+            LoginLimit(
+                client=failures,
+                window_start=datetime(2026, 1, 1, tzinfo=UTC),
+                attempts=account_failures - 1,
+            )
+        )
+
+    def guess(host: int) -> int:
+        with TestClient(app, base_url=origin, client=(f"{unique}-{host}", 5000)) as ip:
+            return sign_in(ip, missing, "wrong").status_code
+
+    guesses = 3
+    try:
+        # The holder closes first: a failed assert must free its lock before the pool joins.
+        with ThreadPoolExecutor(guesses) as pool, Session(engine) as holder:
+            # No account row to wait on: the guesses must queue on this lock.
+            holder.execute(
+                text("select pg_advisory_xact_lock(15025, hashtext(:key))"),
+                {"key": failures},
+            )
+            answers = [pool.submit(guess, host) for host in range(guesses)]
+            waiting, deadline = 0, time.monotonic() + 10
+            while waiting < guesses and time.monotonic() < deadline:
+                time.sleep(0.05)
+                with engine.connect() as probe:
+                    waiting = probe.scalar(
+                        text(
+                            "select count(*) from pg_stat_activity where datname ="
+                            " current_database() and wait_event_type = 'Lock'"
+                        )
+                    )
+            holder.rollback()
+            assert waiting == guesses
+            assert sorted(answer.result() for answer in answers) == [401, 429, 429]
+    finally:
+        with Session(engine) as db, db.begin():
+            db.execute(delete(LoginLimit).where(LoginLimit.client == failures))
+
+
+def test_social_mails_share_the_inbox_cap(
+    account: tuple[str, TestClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("tori.auth.datetime", FixedClock)
+    email, client = account
+
+    class FakeProvider:
+        state = ""
+
+        def authorization_url(self, state: str, verifier: str) -> str:
+            self.state = state
+            return f"https://provider.example.test/?state={state}"
+
+        def exchange(self, code: str, verifier: str) -> VerifiedIdentity:
+            address = email if code == "existing" else f"new-{email}"
+            return VerifiedIdentity(f"subject-{code}", address, False)
+
+    adapter = FakeProvider()
+    app.dependency_overrides[login_provider] = lambda: adapter
+    for code in ("existing", "new"):
+        for _ in range(mails_per_recipient + 1):
+            client.get("/api/auth/facebook/start", follow_redirects=False)
+            answer = client.get(
+                "/api/auth/facebook/callback",
+                params={"state": adapter.state, "code": code},
+                follow_redirects=False,
+            )
+            assert answer.headers["location"] == "/account/social-check"
+    with Session(database_engine()) as db:
+        sent = db.scalars(
+            select(MailProof.purpose).where(
+                MailProof.email.in_([email, f"new-{email}"])
+            )
+        ).all()
+    assert (
+        sorted(sent)
+        == ["social_existing"] * mails_per_recipient
+        + ["social_signup"] * mails_per_recipient
+    )
+
+
+def test_database_errors_do_not_show_bound_parameters(
+    account: tuple[str, TestClient],
+) -> None:
+    email, _ = account
+    with Session(database_engine()) as db, pytest.raises(IntegrityError) as error:
+        db.add(User(email=email.upper(), password_hash="secret-password-hash"))
+        db.commit()
+    assert email.upper() not in str(error.value)
+    assert "secret-password-hash" not in str(error.value)
 
 
 def test_class_behind_one_address_signs_in_within_a_higher_ceiling(

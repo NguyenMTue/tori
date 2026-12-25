@@ -30,7 +30,8 @@ from test_rewards import (
 from tori import product_photos, return_photos
 from tori.db import database_engine
 from tori.main import app
-from tori.models import ReturnClaim, ReturnPhoto
+from tori.models import OrderUnit, ReturnClaim, ReturnPhoto
+from tori.rates import database_time
 from tori.return_photos import drop_left_photos
 
 pytestmark = test_checkout.pytestmark
@@ -334,10 +335,14 @@ def test_photo_uploads_are_limited_per_person_and_left_behind_ones_are_removed(
 
 @needs_decoder
 def test_photo_uploads_per_minute_are_limited_so_one_person_cannot_hold_the_decoder(
-    shop: Shop,
+    shop: Shop, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     buyer = shop[0]
     order_id = bought(shop)
+    # One minute for the whole test, whenever it runs.
+    with Session(database_engine()) as db:
+        now = database_time(db)
+    monkeypatch.setattr(return_photos, "database_time", lambda db: now)
     # A busy decoder leaves no photo row, so the daily limit never stops this loop.
     with product_photos.decoder:
         codes = [upload(buyer, order_id, png()).status_code for _ in range(6)]
@@ -387,3 +392,57 @@ def test_parallel_uploads_on_two_orders_share_one_limit(
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         assert sorted(pool.map(send, orders)) == [201, 429]
+
+
+@pytest.mark.parametrize("condition", ["saleable", "damaged"])
+def test_settle_refuses_a_unit_that_is_no_longer_active(
+    shop: Shop, condition: str
+) -> None:
+    buyer, admin, _, _ = shop
+    order_id = bought(shop)
+    claim = ask_return(buyer, order_id, 0, "faulty")
+    path = f"/api/admin/orders/{order_id}/returns/{claim}"
+    for action in ("approve", "receive"):
+        done = admin.post(
+            path,
+            headers=cash_headers(f"{action}-{claim}"),
+            json={
+                "action": action,
+                "condition": condition,
+                "verified_issue": "faulty",
+                "reason": "Faulty",
+            },
+        )
+        assert done.status_code == 200, done.text
+    with Session(database_engine()) as db, db.begin():
+        claimed = db.get_one(ReturnClaim, UUID(claim))
+        db.get_one(OrderUnit, claimed.unit_id).disposition = "restored"
+    settled = admin.post(
+        path,
+        headers=cash_headers(f"settle-{claim}"),
+        json={"action": "settle", "reason": "Faulty"},
+    )
+    assert settled.status_code == 409, settled.text
+    assert settled.json()["detail"]["code"] == "return_transition_unavailable"
+    assert refunds(order_id) == []
+    assert claim_status(claim) == "received"
+
+
+def test_a_customer_key_cannot_take_the_place_of_a_staff_action(shop: Shop) -> None:
+    buyer, admin, _, _ = shop
+    order_id = bought(shop, 2)
+    claim = ask_return(buyer, order_id, 0)
+    detail = buyer.get(f"/api/orders/{order_id}").json()
+    # The same text the staff approval below is stored under.
+    asked = buyer.post(
+        f"/api/orders/{order_id}/returns",
+        headers=cash_headers(f"staff:approve-{claim}"),
+        json={
+            "unit_ids": [detail["units"][1]["id"]],
+            "reason": "Unused",
+            "revision": detail["revision"],
+        },
+    )
+    assert asked.status_code == 201, asked.text
+    decide_return(admin, order_id, claim, "approve")
+    assert claim_status(claim) == "approved"

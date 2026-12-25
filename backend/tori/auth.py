@@ -15,6 +15,7 @@ from sqlalchemy import case, delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
+from tori.address import normalize_email
 from tori.db import Database
 from tori.login_providers import (
     FacebookLogin,
@@ -31,6 +32,7 @@ from tori.models import (
     Identity,
     LoginLimit,
     MailProof,
+    OrderAccessGrant,
     SocialSignupProof,
     User,
 )
@@ -67,6 +69,8 @@ systems = (
 # Per minute. A class shares one address, so an address may try many accounts.
 account_attempts = 12
 address_attempts = 120
+# Per half hour and account, over every address: caps guessing from many IPs.
+account_failures = 30
 LoginErrorCode = (
     ProviderErrorCode
     | Literal[
@@ -128,6 +132,16 @@ def count_attempt(db: Session, key: str, window: datetime) -> int:
     ).one()
 
 
+def half_hour() -> datetime:
+    now = datetime.now(UTC)
+    return now.replace(minute=now.minute // 30 * 30, second=0, microsecond=0)
+
+
+def failure_key(email: str) -> str:
+    """The failed password sign-ins to one stripped, lowercase email."""
+    return f"login-fail:{token_hash(email).hex()}"
+
+
 def client_address(request: Request) -> str:
     """The address limits count by. One IPv6 visitor holds a whole /64 of them."""
     host = request.client.host if request.client else "unknown"
@@ -170,7 +184,7 @@ def rate_limit(
         window = window.replace(minute=window.minute // 30 * 30)
     allowed = True
     if account is not None:
-        digest = token_hash(account.strip().lower()).hex()
+        digest = token_hash(normalize_email(account)).hex()
         allowed = count_attempt(db, f"{client}:{digest}", window) <= account_attempts
     # Repeats on a blocked account do not use up the shared address.
     if allowed:
@@ -202,7 +216,7 @@ def token_hash(token: str) -> bytes:
 
 
 def end_guest_conversation(db: Session, request: Request) -> UUID | None:
-    """The guest cookie outlives a sign-in and a sign-out; its conversation does not."""
+    """The guest cookie outlives a sign-in; its conversation does not."""
     guest = request.cookies.get("__Host-tori-guest")
     if not guest:
         return None
@@ -290,15 +304,32 @@ def issue_session(
 @router.post("/auth/login", dependencies=[Depends(require_origin)])
 def login(data: Credentials, req: Request, res: Response, db: Database) -> Profile:
     rate_limit(db, req, account=data.email)
-    email = data.email.strip().lower()
+    email = normalize_email(data.email)
+    # Counted for every address, known or not, so the cap reveals no account.
+    failures, window = failure_key(email), half_hour()
     user = db.scalar(
         select(User).where(func.lower(User.email) == email).with_for_update()
     )
+    # Taken for a missing account too, which has no row to lock: parallel
+    # guesses then see each other's count either way.
+    db.execute(select(func.pg_advisory_xact_lock(15025, func.hashtext(failures))))
+    counted = db.scalar(
+        select(LoginLimit.attempts).where(
+            LoginLimit.client == failures, LoginLimit.window_start == window
+        )
+    )
+    if (counted or 0) >= account_failures:
+        wait = 1800 - int((datetime.now(UTC) - window).total_seconds())
+        raise HTTPException(
+            429, "Too many sign-in attempts", {"Retry-After": str(wait)}
+        )
     stored_hash = user.password_hash if user else None
     valid, updated = passwords.verify_and_update(
         data.password, stored_hash or dummy_hash
     )
     if not valid or user is None or not user.active or not stored_hash:
+        count_attempt(db, failures, window)
+        db.commit()
         raise HTTPException(401, "Invalid credentials")
     if updated:
         user.password_hash = updated
@@ -337,15 +368,33 @@ def me(user: Annotated[User, Depends(current_user)]) -> Profile:
 
 @router.post("/logout", status_code=204, dependencies=[Depends(require_origin)])
 def logout(request: Request, db: Database) -> Response:
-    end_guest_conversation(db, request)
+    # The session goes before the guest, as in a cart request; else the two can deadlock.
     token = request.cookies.get(session_cookie)
     if token:
         db.execute(
             delete(LoginSession).where(LoginSession.token_hash == token_hash(token))
         )
+    end_guest_conversation(db, request)
+    # The next person on this browser gets no guest orders or bookings. The guest
+    # row stays under a token nobody holds, so its mailed order links still work.
+    guest = request.cookies.get("__Host-tori-guest")
+    if guest:
+        db.execute(
+            update(GuestSession)
+            .where(GuestSession.token_hash == token_hash(guest))
+            .values(token_hash=token_hash(secrets.token_urlsafe(32)))
+        )
+    grant = request.cookies.get("__Host-tori-order")
+    if grant:
+        db.execute(
+            delete(OrderAccessGrant).where(
+                OrderAccessGrant.token_hash == token_hash(grant)
+            )
+        )
     db.commit()
     response = Response(status_code=204)
-    response.delete_cookie(session_cookie, secure=True, httponly=True, samesite="lax")
+    for cookie in (session_cookie, "__Host-tori-guest", "__Host-tori-order"):
+        response.delete_cookie(cookie, secure=True, httponly=True, samesite="lax")
     return response
 
 
@@ -454,7 +503,7 @@ def oauth_callback(
     error: str | None = None,
 ) -> RedirectResponse:
     from tori.account import Mailbox
-    from tori.account_mail import queue_proof
+    from tori.account_mail import queue_proof, recipient_allowed
 
     cookie_name = f"__Host-tori-{provider}"
     expected, _, verifier = request.cookies.get(cookie_name, "").partition(".")
@@ -515,8 +564,9 @@ def oauth_callback(
             browser_token = keep_signup_browser(request, response)
             existing = db.scalar(select(User.id).where(func.lower(User.email) == email))
             if existing is not None:
-                queue_proof(db, "social_existing", email)
-            else:
+                if recipient_allowed(db, email):
+                    queue_proof(db, "social_existing", email)
+            elif recipient_allowed(db, email):
                 proof_id = queue_proof(db, "social_signup", email)
                 db.flush()
                 db.add(

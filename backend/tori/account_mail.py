@@ -15,7 +15,8 @@ from sqlalchemy import Engine, func, or_, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from tori.auth import token_hash
+from tori.address import ascii_domain, normalize_email
+from tori.auth import count_attempt, half_hour, token_hash
 from tori.models import (
     Appointment,
     Booking,
@@ -47,16 +48,21 @@ order_mail_lifetime = timedelta(hours=24)
 # The shipment status each mail reports; a later status makes the mail stale.
 shipment_mail_status = {"notify_shipped": "shipped", "notify_delivered": "delivered"}
 order_mail_kinds = (*shipment_mail_status, "invite_pickup", "notify_fit_withdrawal")
+# Accounts made by `python -m tori.demo --activity`: their mail closes unsent.
+demo_activity_domain = "demo-activity.test"
 order_mail_text = {
     "invite_pickup": {
         "vi": (
-            "Đơn hàng Tori của bạn đã sẵn sàng để nhận",
-            "Hàng của bạn đã về cửa hàng nhận. Mở đơn hàng để chọn hoặc xem giờ nhận.",
+            "Hàng trong đơn Tori của bạn đã có tại cửa hàng nhận",
+            (
+                "Hàng của bạn đã có tại cửa hàng nhận. "
+                "Mở đơn hàng để chọn hoặc xem giờ nhận."
+            ),
         ),
         "en": (
-            "Your Tori order is ready to collect",
+            "The goods of your Tori order are at the pickup store",
             (
-                "Your goods have arrived at the pickup store. "
+                "Your goods are at the pickup store. "
                 "Open your order to choose or check your pickup time."
             ),
         ),
@@ -276,6 +282,28 @@ class FakeMailtrap:
         self.messages.append(message)
 
 
+# Per half hour and recipient, over every address: one inbox cannot be flooded.
+mails_per_recipient = 3
+
+
+def recipient_allowed(db: Session, email: str, kind: str = "mail") -> bool:
+    """Counts one mail to email; callers still answer as if it was sent.
+
+    Reset links pass kind="reset": other mails then cannot use up the owner's
+    way back into an account that guesses have locked.
+    """
+    local, _, domain = normalize_email(email).rpartition("@")
+    # One inbox for every +tag and domain spelling: the mail still goes to the
+    # address as given.
+    local, domain = local.partition("+")[0], ascii_domain(domain)
+    if domain in ("gmail.com", "googlemail.com"):
+        # Gmail ignores dots and has two names; only the key changes.
+        local, domain = local.replace(".", ""), "gmail.com"
+    inbox = f"{local}@{domain}"
+    key = f"{kind}:{token_hash(inbox).hex()}"
+    return count_attempt(db, key, half_hour()) <= mails_per_recipient
+
+
 def queue_proof(
     db: Session,
     purpose: str,
@@ -433,6 +461,10 @@ def main() -> None:
         engine.dispose()
 
 
+def is_demo_activity(email: str) -> bool:
+    return email.lower().endswith("@" + demo_activity_domain)
+
+
 def prepare_message(db: Session, job: OutboxJob) -> MailMessage | None:
     origin = os.environ.get("APP_ORIGIN", "http://localhost:5173").rstrip("/")
     if job.kind == "confirm_order" or job.kind in order_mail_kinds:
@@ -441,7 +473,7 @@ def prepare_message(db: Session, job: OutboxJob) -> MailMessage | None:
         assert order is not None
         contact = order.snapshot.get("contact")
         email = contact.get("email") if isinstance(contact, dict) else None
-        if not isinstance(email, str) or not email:
+        if not isinstance(email, str) or not email or is_demo_activity(email):
             return None
         link = f"{origin}/orders/{order.id}"
         if job.kind == "confirm_order":
@@ -455,7 +487,7 @@ def prepare_message(db: Session, job: OutboxJob) -> MailMessage | None:
             MailProof.expires_at > func.clock_timestamp(),
         )
     )
-    if proof is None:
+    if proof is None or is_demo_activity(proof.email):
         return None
     purpose = proof.purpose
     if (
@@ -476,7 +508,7 @@ def prepare_message(db: Session, job: OutboxJob) -> MailMessage | None:
 def order_mail(db: Session, job: OutboxJob, order: Order) -> tuple[str, str] | None:
     """Subject and text in the order's language, or None if no longer true."""
     # Imported late: fulfilment reaches this module through order_access.
-    from tori.fulfilment import pickup_units_active
+    from tori.fulfilment import pickup_open, pickup_units_active
 
     # A job that was never retried still carries the time it was queued.
     now = db.scalars(select(func.clock_timestamp())).one()
@@ -522,8 +554,11 @@ def order_mail(db: Session, job: OutboxJob, order: Order) -> tuple[str, str] | N
         return None
     elif job.kind == "invite_pickup":
         appointment = db.get(Appointment, order.id)
-        if not pickup_units_active(db, order) or (
-            appointment is not None and appointment.state == "collected"
+        if (
+            not pickup_units_active(db, order)
+            or (appointment is not None and appointment.state == "collected")
+            # Without an appointment the mail asks to choose a time, which stays true.
+            or (appointment is not None and not pickup_open(db, order, now))
         ):
             return None
     else:

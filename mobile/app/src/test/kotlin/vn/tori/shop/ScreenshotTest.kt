@@ -1,0 +1,59 @@
+package vn.tori.shop
+
+import androidx.compose.runtime.Composable
+import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
+import com.github.takahirom.roborazzi.captureScreenRoboImage
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import vn.tori.shop.feature.bike.BikeScreen
+import vn.tori.shop.feature.catalogue.CatalogueScreen
+import vn.tori.shop.feature.catalogue.CatalogueState
+import vn.tori.shop.feature.catalogue.FilterSheet
+import vn.tori.shop.feature.catalogue.Filters
+import vn.tori.shop.ui.theme.ToriTheme
+
+/**
+ * One picture per screen, compared with src/test/screenshots by `verifyRoborazziDebug`.
+ * Plain `testDebugUnitTest` skips the pictures. AR and 3D draw natively, so they are left out.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(qualifiers = PHONE)
+@OptIn(ExperimentalRoborazziApi::class)
+class ScreenshotTest {
+    @get:Rule
+    val rule = screenRule()
+
+    private fun capture(content: @Composable () -> Unit) {
+        rule.setContent { ToriTheme(content) }
+        rule.waitForIdle()
+        // The whole window with its dialogs, so the filter sheet is in the picture.
+        captureScreenRoboImage()
+    }
+
+    @Composable
+    private fun Catalogue(state: CatalogueState) = CatalogueScreen(state, {}, {}, {}, {}, onOpen3dSample = null)
+
+    @Test
+    fun catalogueEnglish() = capture { Catalogue(catalogue()) }
+
+    @Test
+    @Config(qualifiers = "+vi")
+    fun catalogueVietnamese() = capture { Catalogue(catalogue(vi = true)) }
+
+    @Test
+    fun filterSheet() = capture {
+        FilterSheet(catalogue().copy(filters = Filters(category = "city", inStock = true)), {}, {})
+    }
+
+    @Test
+    fun bikeLight() = capture { BikeScreen(bikeState(), {}, {}, { _, _ -> }, {}, {}, {}) }
+
+    @Test
+    @Config(qualifiers = "+night")
+    fun bikeDark() = capture { BikeScreen(bikeState(), {}, {}, { _, _ -> }, {}, {}, {}) }
+}

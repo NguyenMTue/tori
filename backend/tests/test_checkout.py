@@ -26,7 +26,7 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from httpx2 import Client
 from httpx2 import Response as HTTPResponse
-from sqlalchemy import delete, func, select, text
+from sqlalchemy import delete, func, select, text, update
 from sqlalchemy import event as sqlalchemy_event
 from sqlalchemy.exc import DBAPIError, IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -34,6 +34,7 @@ from sqlalchemy.orm import Session
 from tori.account_mail import FakeMailtrap, MailMessage, deliver_mail
 from tori.assistant_tools import Search, search
 from tori.auth import passwords, session_cookie, token_hash
+from tori.checkout import guest_cookie
 from tori.db import database_engine
 from tori.demo import catalogue_path, weights_path
 from tori.discounts import (
@@ -177,6 +178,8 @@ def checkout_data(
             Inventory(store_id=store, variant_id=variant.id, on_hand=1)
             for store in stores
         )
+        # Most tests mail buyer@example.test: earlier tests must not use up its cap.
+        db.execute(delete(LoginLimit).where(LoginLimit.client.like("order_mail:%")))
         db.commit()
     with TestClient(app, base_url=origin, client=(sku, 5000)) as client:
         yield client, sku, stores
@@ -753,6 +756,65 @@ def test_pickup_quote_rate_outage_and_immutable_rounding(
     assert unchanged.status_code == 201, unchanged.text
     detail = client.get(f"/api/orders/{unchanged.json()['order_id']}").json()
     assert detail["currency"] == "VND" and detail["total_minor"] == 13_000_250
+
+
+def age_rates(days: int) -> None:
+    with Session(database_engine()) as db, db.begin():
+        db.execute(
+            update(ExchangeRate).values(
+                effective_on=ExchangeRate.effective_on - timedelta(days=days)
+            )
+        )
+
+
+def test_card_checkout_refuses_a_usd_rate_past_its_age_limit(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    client, sku, stores = checkout_data
+    engine = database_engine()
+    with Session(engine) as db, db.begin():
+        today = database_time(db).astimezone(local_time).date()
+        db.add(
+            ExchangeRate(
+                source=f"fake-{sku}", effective_on=today, vnd_per_usd=Decimal(25000)
+            )
+        )
+    store = stores[0]
+    slot = pickup_slot(store)
+    # Every stored rate moves, so the newest one is the one being aged.
+    age_rates(3)
+    try:
+        body = pay_request(
+            client, sku, 1, pickup_store_id=store, pickup_slot_id=slot, locale="en"
+        )
+        request = {
+            "checkout_id": body["checkout_id"],
+            "revision": body["revision"],
+            "locale": "en",
+            "pickup_store_id": store,
+            "pickup_slot_id": slot,
+        }
+        age_rates(1)
+        quote = client.post("/api/quotes", headers=headers, json=request)
+        assert quote.status_code == 503, quote.text
+        assert quote.json()["detail"]["code"] == "exchange_rate_unavailable"
+        with Session(engine) as db:
+            orders = db.scalar(select(func.count()).select_from(Order))
+        placed = client.post(
+            "/api/orders",
+            headers={**headers, "Idempotency-Key": "stale-usd"},
+            json=body,
+        )
+        assert placed.status_code == 503, placed.text
+        assert placed.json()["detail"]["code"] == "exchange_rate_unavailable"
+        with Session(engine) as db:
+            assert db.scalar(select(func.count()).select_from(Order)) == orders
+        local = client.post(
+            "/api/quotes", headers=headers, json={**request, "locale": "vi"}
+        )
+        assert local.status_code == 201, local.text
+    finally:
+        age_rates(-4)
 
 
 def pickup_slot(store: int) -> int:
@@ -1883,7 +1945,7 @@ def test_transfer_invites_once_and_reserves_booking_only_after_arrival(
         )
         [ready] = order_mails(order_id)
         assert ready.purpose == "invite_pickup"
-        assert ready.subject == "Đơn hàng Tori của bạn đã sẵn sàng để nhận"
+        assert ready.subject == "Hàng trong đơn Tori của bạn đã có tại cửa hàng nhận"
         assert "000123" not in f"{ready.subject}{ready.body}"
         assert purposes(order_id) == []
         after = client.get(path).json()
@@ -3146,9 +3208,9 @@ def test_guest_recovery_and_explicit_claim(
             db.flush()
             fault_id = fault.id
         with (
+            ThreadPoolExecutor(max_workers=1) as pool,
             Session(engine) as db,
             Session(engine) as watch,
-            ThreadPoolExecutor(max_workers=1) as pool,
         ):
             account = db.scalars(select(User.id).where(User.email == email)).one()
             lock_photo_limit(db, account)
@@ -3188,6 +3250,105 @@ def test_guest_recovery_and_explicit_claim(
         )
         assert guest.post(chat + "/close", headers=headers).status_code == 401
         assert buyer.get(order_path).status_code == 404
+
+
+def test_sign_out_ends_guest_rights_and_new_link_ends_old_grants(
+    checkout_data: tuple[TestClient, str, list[int]], full_cap: None
+) -> None:
+    buyer, sku, stores = checkout_data
+    data = pay_request(
+        buyer,
+        sku,
+        1,
+        discount_codes=[add_code(sku)],
+        pickup_store_id=stores[0],
+        pickup_slot_id=pickup_slot(stores[0]),
+    )
+    email = f"{uuid4().hex}@example.test"
+    data["email"] = email
+    placed = buyer.post(
+        "/api/orders", headers={**headers, "Idempotency-Key": "shared"}, json=data
+    )
+    assert placed.status_code == 201, placed.text
+    order_id = placed.json()["order_id"]
+    order_path = f"/api/orders/{order_id}"
+    engine = database_engine()
+
+    def mailed_link(client: TestClient) -> dict[str, str]:
+        with Session(engine) as db, db.begin():
+            # The limit of mails per inbox is not under test here.
+            db.execute(delete(LoginLimit).where(LoginLimit.client.like("mail:%")))
+        request = {"email": email, "order_id": order_id}
+        sent = client.post("/api/order-access", headers=headers, json=request)
+        assert sent.status_code == 202
+        mail = FakeMailtrap()
+        while deliver_mail(engine, mail):
+            pass
+        (link,) = [item.link for item in mail.messages if item.purpose == "access"]
+        return {"token": parse_qs(urlsplit(link).fragment)["token"][0]}
+
+    def redeem_link(client: TestClient) -> None:
+        redeemed = client.post(
+            "/api/order-access/redeem", headers=headers, json=mailed_link(client)
+        )
+        assert redeemed.json() == {"order_id": order_id}
+
+    redeem_link(buyer)
+    opened = buyer.post(
+        "/api/support/threads",
+        headers=headers,
+        json={"client_id": str(uuid4()), "body": "Hello", "order_id": order_id},
+    )
+    assert opened.status_code == 200, opened.text
+    chat = f"/api/support/threads/{opened.json()['id']}/messages"
+    assert buyer.get(chat).status_code == 200
+    guest = buyer.cookies.get(guest_cookie)
+    grant = buyer.cookies.get(grant_cookie)
+    assert guest and grant
+    member = f"{uuid4().hex}@example.test"
+    with Session(engine) as db, db.begin():
+        db.add(User(email=member, password_hash=passwords.hash("member password")))
+    signed_in = buyer.post(
+        "/api/auth/login",
+        headers=headers,
+        json={"email": member, "password": "member password"},
+    )
+    assert signed_in.status_code == 200
+    # Signed in, the browser still holds the guest's order as well.
+    assert buyer.get(order_path).status_code == 200
+    signed_out = buyer.post("/api/logout", headers=headers)
+    assert signed_out.status_code == 204
+    cleared = ",".join(signed_out.headers.get_list("set-cookie")).lower()
+    for name in (session_cookie, guest_cookie, grant_cookie):
+        assert f"{name.lower()}=" in cleared
+    assert buyer.cookies.get(guest_cookie) is None
+    assert buyer.cookies.get(grant_cookie) is None
+    assert buyer.get(order_path).status_code in (401, 404)
+    assert buyer.get(chat).status_code == 401
+    with TestClient(app, base_url=origin, client=(uuid4().hex, 5000)) as replay:
+        for name, value in ((guest_cookie, guest), (grant_cookie, grant)):
+            stale = replay.get(order_path, headers={"Cookie": f"{name}={value}"})
+            assert stale.status_code in (401, 404), name
+            stale = replay.get(chat, headers={"Cookie": f"{name}={value}"})
+            assert stale.status_code == 401, name
+    with (
+        TestClient(app, base_url=origin, client=(uuid4().hex, 5000)) as first,
+        TestClient(app, base_url=origin, client=(uuid4().hex, 5000)) as second,
+    ):
+        # The guest row survived, so a new mailed link still opens the order.
+        redeem_link(first)
+        assert first.get(order_path).status_code == 200
+        assert first.get(chat).status_code == 200
+        unused = mailed_link(first)
+        # A newer link ends the older one, wherever it was opened.
+        redeem_link(second)
+        assert second.get(order_path).status_code == 200
+        assert first.get(order_path).status_code == 404
+        # An older link nobody opened ends too, and the newer access stays.
+        late = first.post("/api/order-access/redeem", headers=headers, json=unused)
+        assert late.status_code == 400
+        assert late.json()["detail"]["code"] == "invalid_mail_proof"
+        assert second.get(order_path).status_code == 200
 
 
 def test_fee_only_quote_respects_charge_minimum(
@@ -4477,6 +4638,16 @@ def test_imported_delivery_weights_and_manual_weight_survive_rerun(
     known = "wahoo-rpm-cadence-sensor"
     unknown = "bontrager-handlebar-water-bottle-cage-clamp"
     bike = "specialized-chisel-comp"
+    # These rows stay in the database, where the catalogue tests expect converted
+    # prices only on the shop's own products.
+    price = records[bike]["price"]
+    records[bike]["price"] = {
+        **price,
+        "original_amount": price["vnd"],
+        "original_currency": "VND",
+        "converted": False,
+        **dict.fromkeys(("rate_vnd_per_unit", "rate_date", "rate_source", "rate_type")),
+    }
     snapshot.write_text(
         json.dumps(
             [
