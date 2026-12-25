@@ -424,7 +424,12 @@ def erase(db: Database, user: User, owned: list[UUID], visits: list[UUID]) -> No
     db.execute(
         update(ReturnClaim)
         .where(ReturnClaim.order_id.in_(owned))
-        .values(reason=removed)
+        .values(
+            reason=removed,
+            inspection_reason=case(
+                (ReturnClaim.inspection_reason.is_(None), None), else_=removed
+            ),
+        )
     )
     db.execute(
         delete(ReturnPhoto).where(
@@ -450,6 +455,16 @@ def erase(db: Database, user: User, owned: list[UUID], visits: list[UUID]) -> No
             OrderHistory.details.has_key("note"),
         )
         .values(details={"note": removed})
+    )
+    # Missed and refused visits, and returns, keep their steps; staff's words go.
+    db.execute(
+        update(OrderHistory)
+        .where(
+            OrderHistory.order_id.in_(owned),
+            OrderHistory.operation.startswith("cash:"),
+            OrderHistory.details.has_key("reason"),
+        )
+        .values(details=OrderHistory.details.op("||")({"reason": removed}))
     )
 
     # Nobody waits for the answer to an open request: it leaves the store's queue.
@@ -480,12 +495,18 @@ def erase(db: Database, user: User, owned: list[UUID], visits: list[UUID]) -> No
     ):
         visit.request_data = {**visit.request_data, "contact": None}
     db.execute(update(Booking).where(Booking.id.in_(bookings)).values(reason=None))
+    db.execute(
+        update(RepairQuote)
+        .where(RepairQuote.assessment_id.in_(bookings))
+        .values(reason=removed)
+    )
     for notice in db.scalars(
-        select(FitNotice).where(
-            FitNotice.booking_id.in_(bookings), FitNotice.resolution.is_not(None)
-        )
+        select(FitNotice).where(FitNotice.booking_id.in_(bookings))
     ):
-        notice.resolution = {**(notice.resolution or {}), "reason": ""}
+        if notice.resolution is not None:
+            notice.resolution = {**notice.resolution, "reason": ""}
+        if notice.staff_attestation is not None:
+            notice.staff_attestation = {**notice.staff_attestation, "reason": ""}
 
     # Unsent mail finds its proof or its contact gone and is dropped.
     linked = (
@@ -535,7 +556,7 @@ def erase(db: Database, user: User, owned: list[UUID], visits: list[UUID]) -> No
     db.execute(delete(Identity).where(Identity.user_id == user.id))
     db.execute(delete(LoginSession).where(LoginSession.user_id == user.id))
 
-    # The row stays: orders, reviews and points refer to it.
+    # The row stays: orders, reviews, points and votes refer to it.
     user.email = f"deleted-{user.id}@deleted.invalid"
     user.password_hash = None
     user.email_verified_at = None

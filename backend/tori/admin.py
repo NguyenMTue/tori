@@ -8,6 +8,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
+from tori.accents import fold, folded
 from tori.admin_audit import AuditAction, audit_change
 from tori.auth import current_user, require_origin
 from tori.catalogue import Kind
@@ -131,7 +132,8 @@ class AuditEntry(BaseModel):
     occurred_at: datetime
     actor_id: UUID
     actor_email: str | None = None
-    action: AuditAction
+    # Any name: after a rollback, a newer release has left actions this one does not know.
+    action: str
     subject_id: str | None
     store_id: int | None
     details: dict[str, int | None] | None
@@ -266,11 +268,11 @@ def products(
         query = query.where(CatalogueProduct.kind == kind)
     if category is not None:
         query = query.where(CatalogueProduct.category == category)
-    if search is not None and (term := search.strip()):
+    if search is not None and (term := fold(search.strip())):
         query = query.where(
             or_(
                 CatalogueProduct.slug.icontains(term, autoescape=True),
-                translations.icontains(term, autoescape=True),
+                folded(translations).contains(term, autoescape=True),
             )
         )
     rows = db.execute(query.limit(limit).offset(offset))

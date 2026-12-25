@@ -3,7 +3,7 @@ from datetime import date, datetime, timedelta
 from itertools import pairwise
 from uuid import UUID, uuid4
 
-from pydantic import AwareDatetime, BaseModel, Field, PrivateAttr
+from pydantic import BaseModel, Field, PrivateAttr
 from sqlalchemy import func, select, tuple_
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
@@ -18,7 +18,7 @@ from tori.models import (
     Service,
     WorkshopDay,
 )
-from tori.rates import local_time
+from tori.rates import Moment, local_time
 
 
 class FittedReturnTerms(BaseModel):
@@ -68,7 +68,7 @@ def slot_available(
 class ServiceSelection(BaseModel):
     service: str = Field(min_length=1, max_length=80)
     store_id: int = Field(gt=0, le=2_147_483_647)
-    starts_at: AwareDatetime
+    starts_at: Moment
     goods_skus: list[str] = Field(default_factory=list, max_length=100)
     fit_pin: str | None = Field(default=None, min_length=1, max_length=128)
 
@@ -256,6 +256,15 @@ def reserve(
     ]
     db.add_all(bookings)
     return bookings
+
+
+def service_names(db: Session, booking: Booking) -> dict[str, str]:
+    """Both names of a booked service: the booking keeps only the one it was made with."""
+    # The visit after an accepted repair quote carries the code of its assessment.
+    if booking.name == "Repair":
+        return {"name_en": "Repair", "name_vi": "Sửa xe"}
+    service = db.get_one(Service, booking.service_code)
+    return {"name_en": service.name_en, "name_vi": service.name_vi}
 
 
 def services_by_code(

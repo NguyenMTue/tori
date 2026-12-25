@@ -1277,6 +1277,7 @@ class Service(Base):
     minutes: Mapped[int]
     price_vnd: Mapped[int] = mapped_column(BigInteger)
     assessment: Mapped[bool]
+    active: Mapped[bool] = mapped_column(server_default=text("true"))
     revision: Mapped[int] = mapped_column(server_default="1")
 
 
@@ -1678,6 +1679,47 @@ class WarrantyRequest(Base):
     note: Mapped[str | None] = mapped_column(Text)
     requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class LaunchItem(Base):
+    """Something the shop might stock, when enough buyers vote for it."""
+
+    __tablename__ = "launch_items"
+    __table_args__ = (
+        CheckConstraint("(opened_at IS NULL) = (closes_at IS NULL)", name="opening"),
+        CheckConstraint("outcome IN ('stocked', 'declined')", name="outcome"),
+        CheckConstraint("outcome IS NULL OR closes_at IS NOT NULL", name="closing"),
+        CheckConstraint(
+            "(reason_vi IS NOT NULL) = (outcome IS NOT DISTINCT FROM 'declined')"
+            " AND (reason_en IS NOT NULL) = (reason_vi IS NOT NULL)",
+            name="reason",
+        ),
+    )
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    name_vi: Mapped[str] = mapped_column(Text)
+    name_en: Mapped[str] = mapped_column(Text)
+    intro_vi: Mapped[str] = mapped_column(Text)
+    intro_en: Mapped[str] = mapped_column(Text)
+    photo_id: Mapped[UUID | None] = mapped_column(Uuid, unique=True)
+    opened_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    closes_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    outcome: Mapped[str | None] = mapped_column(Text)
+    reason_vi: Mapped[str | None] = mapped_column(Text)
+    reason_en: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class LaunchVote(Base):
+    __tablename__ = "launch_votes"
+    item_id: Mapped[UUID] = mapped_column(
+        ForeignKey("launch_items.id"), primary_key=True
+    )
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
 
 
 class HandoverEvent(Base):
