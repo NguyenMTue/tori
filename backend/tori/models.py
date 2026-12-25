@@ -1228,6 +1228,7 @@ class Service(Base):
     minutes: Mapped[int]
     price_vnd: Mapped[int] = mapped_column(BigInteger)
     assessment: Mapped[bool]
+    active: Mapped[bool] = mapped_column(server_default=text("true"))
     revision: Mapped[int] = mapped_column(server_default="1")
 
 
