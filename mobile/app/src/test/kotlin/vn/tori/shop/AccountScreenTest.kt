@@ -13,6 +13,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -25,8 +26,10 @@ import vn.tori.shop.data.api.Aftercare
 import vn.tori.shop.data.api.Cash
 import vn.tori.shop.data.api.Load
 import vn.tori.shop.data.api.LoadError
+import vn.tori.shop.data.api.OrderDetail
 import vn.tori.shop.data.api.Pickup
 import vn.tori.shop.data.api.Profile
+import vn.tori.shop.data.api.ReturnClaim
 import vn.tori.shop.data.api.WorkshopVisit
 import vn.tori.shop.data.visitOf
 import vn.tori.shop.feature.account.AccountScreen
@@ -226,5 +229,106 @@ class AccountScreenTest {
     fun `TalkBack can jump to the title of a page`() {
         show(AccountState(customer, Load.Ready(emptyList())))
         rule.onNode(hasText("Account") and isHeading()).assertIsDisplayed()
+    }
+
+    /** An order as the server sends it. */
+    private fun sent(more: String) = Json { ignoreUnknownKeys = true }.decodeFromString<OrderDetail>(orderJson(more))
+    private fun said(words: String) = rule.onNodeWithText(words, substring = true).performScrollTo().assertIsDisplayed()
+
+    @Test
+    fun `the total is explained by the fee, the discount, the points and the old bike`() {
+        show(OrderState(Load.Ready(sent(""""total_minor":1000000,"fee_minor":30000,"discount_minor":50000,"reward_minor":20000,"trade_in_minor":400000"""))))
+        said("Delivery fee: ₫30,000")
+        said("Discount: ₫50,000")
+        said("Points discount: ₫20,000")
+        said("Trade-in credit: ₫400,000")
+    }
+
+    @Test
+    fun `an order paid at the counter says until when the store waits`() {
+        show(OrderState(Load.Ready(sent(""""cash":{"method":"cash_pickup","state":"cash_due","amount_minor":500000},"deadline":"2026-12-28T03:00:00Z""""))))
+        said("Not paid yet. Pay ₫500,000 in cash when you receive the order.")
+        said("Pay at the counter of the pickup store by Mon 28/12, 10:00. After that the order is cancelled.")
+    }
+
+    @Test
+    fun `a paid deposit is not called unpaid, and only the rest is asked for`() {
+        show(
+            OrderState(
+                Load.Ready(
+                    sent(
+                        """"total_minor":100000000,"deposit_minor":20000000,"deadline":"2026-12-28T03:00:00Z",
+                        "cash":{"method":"cash_pickup","state":"cash_due","amount_minor":80000000,"deposit_minor":20000000}""",
+                    ),
+                ),
+            ),
+        )
+        said("Deposit of ₫20,000,000 paid. Pay the remaining ₫80,000,000 at the store.")
+        said("Deposit paid by card: ₫20,000,000")
+        said("Rest, paid at the store: ₫80,000,000")
+        rule.onNodeWithText("Not paid yet", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun `a payment that is being checked is not to be paid again`() {
+        show(OrderState(Load.Ready(sent(""""state":"checking","total_minor":100000000,"deposit_minor":20000000"""))))
+        said("Payment is not confirmed. Do not repay the same order.")
+        said("The deposit by card is ₫20,000,000, the remaining ₫80,000,000 is paid at the store.")
+    }
+
+    @Test
+    fun `an order that ended because of the old bike says why`() {
+        val refusal = """"trade_in_refusal":{"problem":"not_as_quoted","reason":"The frame is cracked","credit_kept":false}"""
+        show(OrderState(Load.Ready(sent(""""cancelled":true,$refusal"""))))
+        said("Reason: The frame is cracked")
+        said("The trade-in credit has ended.")
+    }
+
+    @Test
+    fun `a parcel does not list what was given back`() {
+        show(
+            OrderState(
+                Load.Ready(
+                    sent(
+                        """"lines":[{"id":"l1","name":"Bottle","options":{},"quantity":2}],
+                        "units":[{"id":"u1","line_id":"l1","shipment_id":"s1","disposition":"active"},{"id":"u2","line_id":"l1","shipment_id":"s1","disposition":"restored"}],
+                        "shipments":[{"id":"s1","status":"delivered","promised_on":"2026-12-28","tracking":null,"cash_delivery_attempts":0},
+                        {"id":"s2","status":"preparing","promised_on":"2026-12-28","tracking":null,"cash_delivery_attempts":0}]""",
+                    ),
+                ),
+            ),
+        )
+        said("1 × Bottle")
+    }
+
+    @Test
+    fun `a real ride has a quarter of an hour of play`() {
+        val slow = deliveries.deliveries[0].let { it.copy(trip = it.trip.copy(pace = "real")) }
+        show(orderState.copy(deliveries = deliveries.copy(deliveries = listOf(slow))))
+        said("Expected at 10:40 – 10:55")
+    }
+
+    @Test
+    fun `an approved return names the store that takes it`() {
+        val approved = order.copy(
+            shipments = listOf(order.shipments[0].copy(storeId = 2)),
+            aftercare = Aftercare(claims = listOf(ReturnClaim("u1", "approved", "2026-12-24T19:00:00Z"))),
+        )
+        show(OrderState(Load.Ready(approved), stores = stores))
+        said("Approved, bring the item to Hanoi")
+    }
+
+    @Test
+    fun `a workshop visit has its name in the language of the app`() {
+        show(OrderState(Load.Ready(sent(""""workshop":[{"id":"w1","name":"Kiểm tra nhanh","name_vi":"Kiểm tra nhanh","name_en":"Quick check","starts_at":"2026-12-28T03:00:00Z","state":"completed"}]"""))))
+        said("Quick check")
+    }
+
+    @Test
+    fun `an order in the list is named by its day and its goods`() {
+        val named = AccountOrder("o1", "kept", false, "VND", 500_000, "2026-12-24T18:30:00Z", "Bình nước", "Sample Bottle", 3)
+        show(AccountState(customer, Load.Ready(listOf(named))))
+        said("25/12/2026 · Sample Bottle · 3 items")
+        said("Order reference: o1")
     }
 }

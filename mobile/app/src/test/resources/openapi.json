@@ -51,6 +51,9 @@
     "/api/products/{slug}": {
       "$ref": "#/components/schemas/BikeDetail"
     },
+    "/api/services": {
+      "$ref": "#/components/schemas/ServiceCatalogue"
+    },
     "/api/stock": {
       "$ref": "#/components/schemas/StockSnapshot"
     },
@@ -172,6 +175,7 @@
       "locale": false,
       "slug": true
     },
+    "/api/services": {},
     "/api/stock": {
       "locale": false,
       "sku": false,
@@ -230,8 +234,44 @@
         "deadline": {
           "type": "string"
         },
+        "has_bike": {
+          "type": "boolean"
+        },
+        "item_count": {
+          "type": "integer"
+        },
+        "name_en": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name_vi": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "order_id": {
           "type": "string"
+        },
+        "placed_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "state": {
           "type": "string"
@@ -244,6 +284,11 @@
         "order_id",
         "state",
         "cancelled",
+        "has_bike",
+        "placed_at",
+        "name_en",
+        "name_vi",
+        "item_count",
         "currency",
         "total_minor",
         "deadline"
@@ -879,6 +924,9 @@
         "currency": {
           "type": "string"
         },
+        "deposit_minor": {
+          "type": "integer"
+        },
         "method": {
           "type": "string"
         },
@@ -1161,6 +1209,20 @@
       ],
       "type": "object"
     },
+    "FittedReturnTerms": {
+      "properties": {
+        "notice_en": {
+          "type": "string"
+        },
+        "notice_vi": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
     "LineView": {
       "properties": {
         "finish": {
@@ -1317,6 +1379,9 @@
         "deadline": {
           "type": "string"
         },
+        "deposit_minor": {
+          "type": "integer"
+        },
         "discount_minor": {
           "type": "integer"
         },
@@ -1438,6 +1503,7 @@
         "currency",
         "total_minor",
         "cash",
+        "deposit_minor",
         "fee_minor",
         "discount_minor",
         "reward_points",
@@ -1735,6 +1801,69 @@
         "unit_id",
         "cutoff_at",
         "change_of_mind"
+      ],
+      "type": "object"
+    },
+    "ServiceCatalogue": {
+      "properties": {
+        "fitted_return_terms": {
+          "$ref": "#/components/schemas/FittedReturnTerms"
+        },
+        "services": {
+          "items": {
+            "$ref": "#/components/schemas/ServiceView"
+          },
+          "type": "array"
+        },
+        "stores": {
+          "items": {
+            "$ref": "#/components/schemas/WorkshopStore"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "services",
+        "stores"
+      ],
+      "type": "object"
+    },
+    "ServiceView": {
+      "properties": {
+        "active": {
+          "type": "boolean"
+        },
+        "assessment": {
+          "type": "boolean"
+        },
+        "code": {
+          "type": "string"
+        },
+        "minutes": {
+          "type": "integer"
+        },
+        "name_en": {
+          "type": "string"
+        },
+        "name_vi": {
+          "type": "string"
+        },
+        "price_vnd": {
+          "type": "integer"
+        },
+        "revision": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "code",
+        "name_en",
+        "name_vi",
+        "minutes",
+        "price_vnd",
+        "assessment",
+        "active",
+        "revision"
       ],
       "type": "object"
     },
@@ -2482,12 +2611,37 @@
       ],
       "type": "object"
     },
+    "WorkshopStore": {
+      "properties": {
+        "id": {
+          "type": "integer"
+        },
+        "name_en": {
+          "type": "string"
+        },
+        "name_vi": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name_en",
+        "name_vi"
+      ],
+      "type": "object"
+    },
     "WorkshopView": {
       "properties": {
         "id": {
           "type": "string"
         },
         "name": {
+          "type": "string"
+        },
+        "name_en": {
+          "type": "string"
+        },
+        "name_vi": {
           "type": "string"
         },
         "net_minor": {

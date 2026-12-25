@@ -1,6 +1,9 @@
 package vn.tori.shop
 
+import android.app.Activity
+import android.content.ClipData
 import android.content.ComponentName
+import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.view.View
@@ -8,6 +11,7 @@ import android.view.ViewGroup
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebView
+import androidx.activity.compose.LocalActivity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.StateRestorationTester
@@ -33,9 +37,11 @@ class WebScreenTest {
     private val origin = "https://shop.example"
     private val restoration by lazy { StateRestorationTester(rule) }
     private lateinit var window: View
+    private lateinit var activity: Activity
 
     private fun open() = restoration.setContent {
         window = LocalView.current.rootView
+        activity = LocalActivity.current!!
         ToriTheme { WebScreen(origin, "/checkout", "en", "Checkout", {}) }
     }
 
@@ -89,5 +95,34 @@ class WebScreenTest {
             override fun createIntent() = android.content.Intent(android.content.Intent.ACTION_GET_CONTENT).setType("image/*")
         }
         assertTrue(rule.runOnIdle { shadowOf(page()).webChromeClient?.onShowFileChooser(page(), { _: Array<Uri>? -> }, asked) == true })
+    }
+
+    @Test
+    fun `a file page cannot hand the shop's page a file of the app itself`() {
+        open()
+        var given: Array<Uri>? = null
+        val asked = object : WebChromeClient.FileChooserParams() {
+            override fun getMode() = MODE_OPEN_MULTIPLE
+            override fun getAcceptTypes() = arrayOf("image/jpeg")
+            override fun isCaptureEnabled() = false
+            override fun getTitle() = null
+            override fun getFilenameHint() = null
+            override fun createIntent() = Intent(Intent.ACTION_GET_CONTENT).setType("image/*")
+        }
+        rule.runOnIdle { shadowOf(page()).webChromeClient!!.onShowFileChooser(page(), { answer: Array<Uri>? -> given = answer }, asked) }
+        val photo = Uri.parse("content://media/photo/1")
+        val chosen = ClipData.newRawUri("", Uri.parse("file:///data/data/vn.tori.shop/app_webview/Default/Cookies")).apply { addItem(ClipData.Item(photo)) }
+        rule.runOnIdle {
+            val shadow = shadowOf(activity)
+            shadow.receiveResult(shadow.nextStartedActivityForResult.intent, Activity.RESULT_OK, Intent().apply { clipData = chosen })
+        }
+        assertEquals(listOf(photo), given?.toList())
+    }
+
+    @Test
+    fun `the dark theme of the evening does not build the page anew either`() {
+        val app = RuntimeEnvironment.getApplication()
+        val kept = app.packageManager.getActivityInfo(ComponentName(app, MainActivity::class.java), 0).configChanges
+        assertEquals(ActivityInfo.CONFIG_UI_MODE, kept and ActivityInfo.CONFIG_UI_MODE)
     }
 }

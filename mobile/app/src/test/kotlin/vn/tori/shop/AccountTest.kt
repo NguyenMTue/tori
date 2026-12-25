@@ -122,4 +122,34 @@ class AccountTest {
         assertEquals("an@example.test", state.profile.data?.email)
         assertEquals(1, state.orders.data?.size)
     }
+
+    @Test
+    fun `somebody else who signed in on the shop's page never sees the orders before`() {
+        serve()
+        model.signIn("an@example.test", "a long password")
+        settled { it.orders is Load.Ready }
+        val before = changes
+        shop.answers["GET /api/me"] = { shop.reply("""{"email":"binh@example.test","role":"customer"}""") }
+        shop.answers["GET /api/me/orders"] = { shop.reply("oops", 502) }
+        model.refresh()
+        val state = settled { it.profile.data?.email == "binh@example.test" && it.orders !is Load.Loading }
+        assertNull(state.orders.data)
+        assertEquals(1, forgotten)
+        assertEquals(before + 1, changes)
+    }
+
+    @Test
+    fun `a sign-out on the shop's page forgets the same as the app's own button`() {
+        serve()
+        model.signIn("an@example.test", "a long password")
+        settled { it.orders is Load.Ready }
+        val before = changes
+        shop.close()
+        model.ended()
+        val state = settled { it.profile !is Load.Loading }
+        assertNull(state.profile.data)
+        assertNull(state.orders.data)
+        assertEquals(1, forgotten)
+        assertEquals(before + 1, changes)
+    }
 }

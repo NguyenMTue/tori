@@ -13,7 +13,9 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import vn.tori.shop.data.api.CartService
 import vn.tori.shop.data.api.LineStock
+import vn.tori.shop.data.api.Service
 import vn.tori.shop.feature.cart.CartNotice
 import vn.tori.shop.feature.cart.CartScreen
 import vn.tori.shop.feature.cart.CartState
@@ -113,5 +115,13 @@ class CartScreenTest {
         rule.setContent { ToriTheme { Tabs(Tab.BIKES, inCart = 3) { chosen += it } } }
         listOf("Gear", "Cart (3)", "Account").forEach { rule.onNodeWithText(it).performClick() }
         assertEquals(listOf(Tab.GEAR, Tab.CART, Tab.ACCOUNT), chosen)
+    }
+
+    @Test
+    fun `a workshop service is shown by its name`() {
+        val service = CartService("v1", "quick-check", "2026-12-28T03:00:00Z")
+        show(CartState(cart.copy(services = listOf(service)), services = mapOf("quick-check" to Service("quick-check", "Kiểm tra nhanh", "Quick check"))))
+        rule.onNodeWithText("Quick check").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("quick-check").assertDoesNotExist()
     }
 }

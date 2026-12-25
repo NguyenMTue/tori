@@ -31,6 +31,8 @@ data class OrderState(
     val refreshing: Boolean = false,
     /** Why the page still shows an older answer. */
     val problem: LoadError? = null,
+    /** Known only when the order names one. */
+    val stores: List<Store> = emptyList(),
 )
 
 /** The parcel has left, so the shop knows where it is. */

@@ -61,6 +61,9 @@ class AccountViewModel(private val api: ToriApi, private val onSignOut: () -> Un
         }
     }
 
+    /** The shop's page inside the app signed somebody out. */
+    fun ended() = refresh()
+
     fun signIn(email: String, password: String) = change {
         // The server trims and lowers the address itself.
         api.signIn(Credentials(email, password))

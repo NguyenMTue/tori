@@ -5,6 +5,9 @@ import okhttp3.Cookie
 import okhttp3.CookieJar
 import okhttp3.HttpUrl
 
+/** Whether the shop's page inside the app ended the visit: [before] and [now] are the shop's cookies around it. */
+fun signedOut(before: String?, now: String?): Boolean = false
+
 /**
  * The cookies of the app's web pages. Sharing them lets the shop's checkout page show the cart and the sign-in
  * of the app, and Android keeps them when the app closes.

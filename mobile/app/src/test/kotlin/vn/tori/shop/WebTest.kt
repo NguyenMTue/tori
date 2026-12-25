@@ -4,12 +4,14 @@ import android.webkit.CookieManager
 import okhttp3.Cookie
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import vn.tori.shop.data.api.WebCookies
+import vn.tori.shop.data.api.signedOut
 import vn.tori.shop.feature.web.Way
 import vn.tori.shop.feature.web.entryPage
 import vn.tori.shop.feature.web.shopPath
@@ -60,5 +62,19 @@ class WebTest {
         // Robolectric's cookie store keeps no ages, so here an ended cookie stays, but empty.
         assertEquals(listOf("g"), cookies.loadForRequest(url).map { it.value }.filter { it.isNotEmpty() })
         assertEquals(emptyList<Cookie>(), cookies.loadForRequest("https://bank.example/".toHttpUrl()))
+    }
+
+    @Test
+    fun `a sign-out on the shop's page is noticed, a sign-in and a new guest are not one`() {
+        assertTrue(signedOut("__Host-tori=s; __Host-tori-guest=g", null))
+        // The page asks for the cart at once, and the next person is a new guest.
+        assertTrue(signedOut("__Host-tori-guest=g", "__Host-tori-guest=h"))
+        assertTrue(signedOut("__Host-tori=s", "__Host-tori-guest=h"))
+        assertTrue(signedOut("__Host-tori=s", "__Host-tori="))
+        assertFalse(signedOut(null, null))
+        assertFalse(signedOut(null, "__Host-tori-guest=g"))
+        assertFalse(signedOut("__Host-tori-guest=g", "__Host-tori=s; __Host-tori-guest=g"))
+        // A new password gives the same person a new session.
+        assertFalse(signedOut("__Host-tori=s; other=1", "other=2; __Host-tori=t"))
     }
 }

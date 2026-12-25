@@ -78,4 +78,14 @@ class OrderTest {
         model.settled()
         assertTrue("GET /api/orders/o1" in shop.asked)
     }
+
+    @Test
+    fun `the store of an approved return is known without a pickup`() {
+        shop.answers["GET /api/stores"] = { shop.reply("""[{"id":2,"code":"hn","name_vi":"Hà Nội","name_en":"Hanoi"}]""") }
+        shop.answers["GET /api/orders/o1"] = {
+            shop.reply(orderJson(""""aftercare":{"return_claims":[{"id":"c1","unit_id":"u1","status":"approved","requested_at":"2026-12-25T00:00:00Z"}]}"""))
+        }
+        val model = OrderViewModel(shop.api(), "o1").apply { refresh() }
+        assertEquals(listOf(2), model.state.await { it.stores.isNotEmpty() }.stores.map { it.id })
+    }
 }
