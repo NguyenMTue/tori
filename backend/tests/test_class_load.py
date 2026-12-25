@@ -13,7 +13,7 @@ import httpx2
 import pytest
 import uvicorn
 from fastapi.testclient import TestClient
-from sqlalchemy import func, select, text
+from sqlalchemy import event, func, select, text
 from sqlalchemy.orm import Session
 from test_checkout import checkout_data, headers, pay_request, pickup_slot
 
@@ -269,3 +269,21 @@ def test_slow_photo_uploads_leave_room_for_the_shop(
             return answer.status_code
 
     assert asyncio.run(scenario()) == 200
+
+
+def test_pickup_times_are_read_in_one_query(checkout_data: Goods) -> None:
+    client, _, stores = checkout_data
+    for _ in range(3):
+        pickup_slot(stores[0])
+    statements: list[str] = []
+
+    def count(*args: object) -> None:
+        statements.append(str(args[2]))
+
+    event.listen(database_engine(), "before_cursor_execute", count)
+    try:
+        rows = client.get(f"/api/pickup-slots?store_id={stores[0]}").json()
+    finally:
+        event.remove(database_engine(), "before_cursor_execute", count)
+    assert len(rows) >= 3
+    assert len(statements) == 1, statements
