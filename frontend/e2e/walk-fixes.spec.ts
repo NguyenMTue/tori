@@ -305,6 +305,7 @@ test("an unknown journal article has a heading, and /trade-in opens the account 
 });
 
 test("the review step asks a guest for no points and keeps the chat bird off its words", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" }); // keeps the photo: starting the 3D model blocks a page without a GPU for seconds
   const refused: string[] = [];
   page.on("response", (response) => { if (response.status() === 401) refused.push(response.url()); });
   await page.goto("/bikes/brompton-t-line-explore-12-speed");

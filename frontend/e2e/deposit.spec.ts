@@ -114,6 +114,7 @@ test("the English checkout asks the same deposit in dong, and no delivery", asyn
 });
 
 for (const locale of ["vi", "en"] as const) test(`the product page and the cart name the deposit before the checkout in ${locale}`, async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" }); // keeps the photo: starting the 3D model blocks a page without a GPU for seconds
   await page.addInitScript((value) => localStorage.setItem("tori-locale", value), locale);
   const rule = locale === "vi" ? `Đơn trên ${vnd(99_999_999)}: đặt cọc 10% qua mạng, chỉ nhận tại cửa hàng, giữ hàng 7 ngày.`
     : `Orders above ${vnd(99_999_999, "en")}: 10% deposit online in Vietnamese dong, store pickup only, goods held 7 days.`;

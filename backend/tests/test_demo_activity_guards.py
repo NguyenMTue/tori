@@ -1,4 +1,4 @@
-from datetime import date, timedelta
+from datetime import datetime, timedelta
 from uuid import UUID, uuid4
 
 import demo_helpers
@@ -27,7 +27,7 @@ from tori.models import (
     User,
     Variant,
 )
-from tori.rates import database_time
+from tori.rates import database_time, local_time
 
 # A module name, so pytest finds the fixture.
 empty_database = demo_helpers.empty_database
@@ -42,7 +42,7 @@ def test_demo_activity_leaves_a_real_order_under_a_demo_key_alone(
     status, output = run("tori.demo")
     assert status == 0, output
     engine = database_engine()
-    history = plan_history(engine, date.today(), orders=60)
+    history = plan_history(engine, datetime.now(local_time).date(), orders=60)
     activity = Activity(engine, app, history)
     plans = history.orders
     index, plan = 36, plans[36]
@@ -100,7 +100,7 @@ def test_demo_activity_rerun_moves_a_receipt_a_crash_left_at_seed_time(
         now = database_time(db)
         received = list(db.scalars(select(DeskStockMovement.recorded_at)))
         assert len(received) == len(
-            plan_history(engine, date.today(), orders=60).receipts
+            plan_history(engine, datetime.now(local_time).date(), orders=60).receipts
         )
         assert all(at < now - timedelta(days=90) for at in received)
 
@@ -114,7 +114,7 @@ def test_demo_activity_refuses_a_rerun_with_another_plan(
     status, output = run("tori.demo")
     assert status == 0, output
     engine = database_engine()
-    plans = plan_history(engine, date.today(), orders=20).orders
+    plans = plan_history(engine, datetime.now(local_time).date(), orders=20).orders
     place = Activity.place
 
     def crash(self: Activity, plan: Plan, index: int) -> tuple[TestClient, UUID, int]:
@@ -194,7 +194,7 @@ def test_desk_samples_go_only_into_a_local_demo_without_real_customers(
                 db.delete(row)
                 db.flush()
             db.commit()
-    history = plan_history(engine, date.today(), orders=20)
+    history = plan_history(engine, datetime.now(local_time).date(), orders=20)
     with monkeypatch.context() as patch:
         patch.setattr(
             "tori.demo_activity.customer_email", lambda number: "real@example.test"
