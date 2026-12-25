@@ -77,6 +77,11 @@ def test_demo_activity_is_opt_in_quiet_and_added_once(
     assert status == 0, output
     assert "Added 0 orders, 0 workshop bookings, 0 stock receipts." in output
     assert activity_counts() == first
+    # Another end day would be a second history.
+    status, output = run("tori.demo", "--activity", "--until", "2026-11-30")
+    assert status == 1, output
+    assert "already has a demo history" in output
+    assert activity_counts() == first
 
     engine = database_engine()
     mail = NoMail()
@@ -100,7 +105,7 @@ def test_demo_activity_is_opt_in_quiet_and_added_once(
         # The money adds up: cash taken is the order's total, refunds stay below it.
         for payment in db.scalars(select(Payment)):
             order = db.get_one(Order, payment.order_id)
-            assert payment.expected_minor == order.snapshot["total_minor"]
+            assert payment.expected_minor == order.snapshot["quote"]["total_minor"]
             taken = db.scalar(
                 select(func.sum(CaptureDecision.amount_minor)).where(
                     CaptureDecision.order_id == order.id

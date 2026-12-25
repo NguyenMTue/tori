@@ -19,6 +19,8 @@ from tori.rates import local_time
 default_seed = 2026
 default_orders = 400
 weeks = 26
+# The staff accounts are this much older than the history.
+staff_before = timedelta(days=14)
 customer_count = 60
 # The shop allows ten orders in half an hour from one address.
 orders_per_customer = 9
@@ -326,6 +328,4 @@ def plan_history(
             default=last,
         )
         joined[number] = first - timedelta(days=rng.randint(0, 9), minutes=30)
-    return History(
-        plans, receipts, tastes, joined, moment(start - timedelta(days=14), 8)
-    )
+    return History(plans, receipts, tastes, joined, moment(start - staff_before, 8))

@@ -37,7 +37,9 @@ from tori.demo_history import (
     open_outcomes,
     plan_history,
     planned,
+    staff_before,
     store_codes,
+    weeks,
 )
 from tori.models import (
     Appointment,
@@ -704,6 +706,18 @@ def has_real_orders(db: Session) -> bool:
     return db.scalar(select(Order.id).where(real).limit(1)) is not None
 
 
+def first_end(db: Session) -> date | None:
+    """The end day of the first run, so a rerun on a later day keeps its plan."""
+    opened = db.scalar(
+        select(func.min(User.created_at)).where(
+            func.lower(User.email).in_(staff_emails.values())
+        )
+    )
+    if opened is None:
+        return None
+    return opened.astimezone(local_time).date() + staff_before + timedelta(weeks=weeks)
+
+
 def seed_activity(
     engine: Engine,
     until: date | None = None,
@@ -719,9 +733,16 @@ def seed_activity(
     os.environ["TORI_CASH_ENABLED"] = "1"
     with Session(engine) as db:
         today = database_time(db).astimezone(local_time).date()
-    if until is not None and until > today:
+        ends = first_end(db)
+    if ends is not None and (ends > today or until not in (None, ends)):
+        raise SystemExit(
+            f"This database already has a demo history that ends on {ends}, "
+            "so nothing was changed."
+        )
+    until = until or ends or today
+    if until > today:
         raise SystemExit(f"The history can't end after today, {today}.")
-    history = plan_history(engine, until or today, seed, orders)
+    history = plan_history(engine, until, seed, orders)
     activity = Activity(engine, app, history)
     added = {
         "stock_moves": 0,
