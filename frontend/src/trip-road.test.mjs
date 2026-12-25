@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test } from "vitest";
 import { along } from "./trip-road.ts";
 
 test("the courier covers the road by distance, not by corner", () => {
