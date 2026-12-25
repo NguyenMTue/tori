@@ -187,7 +187,12 @@ def customer_life(shop: Shop) -> Person:
     review = f"Rides well {uuid4().hex}"
     reviewed = buyer.post(
         f"/api/products/{shop.sku}/reviews",
-        json={"line_id": detail["lines"][0]["id"], "rating": 5, "body": review},
+        json={
+            "line_id": detail["lines"][0]["id"],
+            "rating": 5,
+            "body": review,
+            "display_name": "Reviewer name",
+        },
     )
     assert reviewed.status_code == 201, reviewed.text
 
@@ -381,6 +386,7 @@ def test_export_holds_the_customers_own_data_and_nothing_else(shop: Shop) -> Non
     assert booking["contact"] == f"zalo-{person.mark}@example.test"
     [review] = data["reviews"]
     assert (review["rating"], review["body"]) == (5, person.review)
+    assert (review["display_name"], review["hidden"]) == ("Reviewer name", False)
     [thread] = data["support"]
     assert [(row["from"], row["body"]) for row in thread["messages"]] == [
         ("you", f"I am {person.mark}"),

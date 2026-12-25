@@ -49,6 +49,7 @@ from tori.models import (
     RepairQuote,
     ReturnClaim,
     ReturnPhoto,
+    Review,
     Setup,
     Shipment,
     SocialSignupProof,
@@ -608,6 +609,11 @@ def erase(db: Database, user: User, owned: list[UUID], visits: list[UUID]) -> No
     )
     db.execute(delete(Identity).where(Identity.user_id == user.id))
     db.execute(delete(LoginSession).where(LoginSession.user_id == user.id))
+
+    # What it says about the goods stays public, without the name.
+    db.execute(
+        update(Review).where(Review.author_id == user.id).values(display_name=None)
+    )
 
     # The row stays: orders, reviews, points and votes refer to it.
     user.email = f"deleted-{user.id}@deleted.invalid"

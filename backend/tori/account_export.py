@@ -438,10 +438,13 @@ def account_data(db: Database, user: User, now: datetime) -> Record:
                 OrderLine.name,
                 Review.rating,
                 Review.body,
+                Review.display_name,
+                (~Review.shown).label("hidden"),
+                Review.sample.label("sample"),
                 Review.created_at,
             )
             .join(OrderLine, OrderLine.id == Review.line_id)
-            .where(Review.author_id == user.id)
+            .where(Review.author_id == user.id, Review.deleted_at.is_(None))
             .order_by(Review.created_at, Review.id),
         ),
         "support": support_records(db, user),

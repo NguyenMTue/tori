@@ -258,7 +258,7 @@ def main() -> None:
         print(
             f"Added {added['handovers']} bike handovers, {added['repairs']} repairs, "
             f"{added['warranties']} warranty requests, {added['chats']} support chats, "
-            f"{added['trade_ins']} trade-ins."
+            f"{added['trade_ins']} trade-ins, {added['reviews']} sample reviews."
         )
         if added["resumed"]:
             print(f"Finished {added['resumed']} half-done orders.")

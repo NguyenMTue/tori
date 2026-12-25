@@ -840,6 +840,7 @@ def seed_activity(
     skipped because a row the seed did not make already uses them, and the
     bookings skipped because their workshop time is full or closed."""
     from tori.demo_life import Life
+    from tori.demo_reviews import add_reviews, plan_reviews
     from tori.main import app
 
     # Cash is the only payment that needs no provider; this process only.
@@ -911,4 +912,7 @@ def seed_activity(
             full.append(f"demo-activity-booking-{number:02}")
     life = Life(activity, history.orders, moment(until, 0), orders)
     followed, stopped = life.run(workshop)
+    added["reviews"] = add_reviews(
+        engine, plan_reviews(engine, history, seed, orders), moment(until, 0)
+    )
     return added | followed, stuck + stopped, taken, full

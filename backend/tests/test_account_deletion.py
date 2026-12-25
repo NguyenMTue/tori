@@ -189,9 +189,10 @@ def test_confirmed_deletion_removes_the_person_and_keeps_the_accounts(
         # Points are part of the books: the database refuses to change them.
         kept = select(func.count()).where(RewardEntry.user_id == person.id)
         assert db.scalar(kept) == 1
-    # The review was public without a name, and stays so.
-    reviews = shop.admin.get(f"/api/products/{shop.sku}/reviews").json()
-    assert {"rating": 5, "body": person.review} in reviews
+    # What the review says stays public; the name its author chose does not.
+    reviews = shop.admin.get(f"/api/products/{shop.sku}/reviews").json()["items"]
+    [kept_review] = [row for row in reviews if row["body"] == person.review]
+    assert (kept_review["rating"], kept_review["display_name"]) == (5, None)
 
     assert person.client.get("/api/me").status_code == 401
     login = {"email": person.email, "password": "local-test"}
