@@ -14,6 +14,7 @@ from tori.checkout import lock_login_user
 from tori.db import Database
 from tori.models import (
     GuestSession,
+    MailProof,
     Order,
     OrderAccessGrant,
     OrderClaim,
@@ -68,7 +69,9 @@ def guest_order(db: Database, order: Order | None, email: str) -> Order | None:
     return order
 
 
-@router.post("/order-access", status_code=202, dependencies=mutation)
+@router.post(
+    "/order-access", status_code=202, response_class=Response, dependencies=mutation
+)
 def request_access(data: OrderMailbox, request: Request, db: Database) -> Response:
     rate_limit(db, request, account=data.email)
     with db.begin():
@@ -122,6 +125,19 @@ def redeem(
         now = database_time(db)
         proof.used_at = now
         clear_grant(db, request)
+        # Only the newest link opens the order, so a forwarded or forgotten one ends.
+        db.execute(
+            update(MailProof)
+            .where(
+                MailProof.purpose == "access",
+                MailProof.order_id == order.id,
+                MailProof.used_at.is_(None),
+            )
+            .values(used_at=now)
+        )
+        db.execute(
+            delete(OrderAccessGrant).where(OrderAccessGrant.order_id == order.id)
+        )
         token = secrets.token_urlsafe(32)
         db.add(
             OrderAccessGrant(
@@ -150,7 +166,12 @@ def revoke(request: Request, db: Database) -> Response:
     return response
 
 
-@router.post("/order-claims/request", status_code=202, dependencies=mutation)
+@router.post(
+    "/order-claims/request",
+    status_code=202,
+    response_class=Response,
+    dependencies=mutation,
+)
 def request_claim(data: OrderMailbox, request: Request, db: Database) -> Response:
     rate_limit(db, request, account=data.email)
     with db.begin():
