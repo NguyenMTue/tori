@@ -44,6 +44,29 @@ async function words(page: Page, path: string, locale: "vi" | "en") {
 
 const plain = (text: string) => text.replace(/\s+/g, " ").trim().toLowerCase();
 
+/** What people wrote themselves keeps their language: other tests leave orders and notes in the same shop. */
+const written = /^(customer_name|reason|note|condition|bike|inspection_reason)$/;
+function peoplesWords(page: Page) {
+  const found = new Set<string>();
+  const look = (value: unknown): void => {
+    if (value && typeof value === "object") for (const [key, part] of Object.entries(value)) {
+      if (typeof part === "string" && written.test(key)) found.add(plain(part));
+      else look(part);
+    }
+  };
+  const read = reading(page, look);
+  return async () => { await read(); return (text: string) => text.split(" · ").some((part) => found.has(plain(part))); };
+}
+
+/** Hands every answer of the API to `use`; the returned function waits for those still being read. */
+function reading(page: Page, use: (json: unknown) => void) {
+  const reads: Promise<void>[] = [];
+  page.on("response", (response) => {
+    if (response.url().includes("/api/") && response.ok()) reads.push(response.json().then(use, () => {}));
+  });
+  return () => Promise.all(reads);
+}
+
 /** The names and values the API sends to a Vietnamese page: products, makers, colours and what makers say of them stay as they are. */
 function facts(page: Page) {
   const known = new Set<string>();
@@ -52,23 +75,22 @@ function facts(page: Page) {
     // The English half of a text in both languages is no excuse for showing it.
     else if (value && typeof value === "object") for (const [key, part] of Object.entries(value)) if (!key.endsWith("_en") && key !== "en") add(part);
   };
-  const reading: Promise<void>[] = [];
-  page.on("response", (response) => {
-    if (response.url().includes("/api/") && response.ok()) reading.push(response.json().then(add, () => {}));
-  });
+  const read = reading(page, add);
   return async () => {
-    await Promise.all(reading);
+    await read();
     const fact = (text: string) => same.test(text) || known.has(plain(text)) || (text.length > 7 && [...known].some((value) => value.includes(plain(text))));
     return (text: string) => fact(text) || text.replace(/ \| Tori$/, "").split(/ · |, /).every((part) => fact(part) || !/[a-z]{3}/i.test(part));
   };
 }
 
 async function check(page: Page, path: string) {
+  const people = peoplesWords(page);
   const en = await words(page, path, "en");
+  const isWritten = await people();
   const read = facts(page);
   const vi = await words(page, path, "vi");
   const isFact = await read();
-  expect.soft(en.filter((text) => vietnamese.test(text.replace(names, ""))), "Vietnamese on the English page").toEqual([]);
+  expect.soft(en.filter((text) => vietnamese.test(text.replace(names, "")) && !isWritten(text)), "Vietnamese on the English page").toEqual([]);
   expect.soft(vi.filter((text) => en.includes(text) && /[a-z]{3}/i.test(text) && !isFact(text)), "the same words on both pages").toEqual([]);
   expect.soft([...en, ...vi].filter((text) => code.test(text)), "codes").toEqual([]);
 }
