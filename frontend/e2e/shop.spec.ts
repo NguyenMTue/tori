@@ -139,7 +139,7 @@ test("gets a fit result and switches from Vietnamese VND to English USD", async 
   await model.focus();
   await page.keyboard.press("ArrowDown");
   await expect(model).toHaveValue("city");
-  const height = page.getByRole("spinbutton", { name: "Chiều cao (cm)" });
+  const height = page.getByRole("textbox", { name: "Chiều cao (cm)" });
   await page.keyboard.press("Tab");
   await expect(height).toBeFocused();
   await height.fill("170");
@@ -534,7 +534,7 @@ test("compares the main parts, then only the differences, then every maker's row
 
 test("shows both sizes when a height falls in two, and leads to the bikes", async ({ page }) => {
   await page.goto("/fit");
-  const height = page.getByRole("spinbutton", { name: "Chiều cao (cm)" });
+  const height = page.getByRole("textbox", { name: "Chiều cao (cm)" });
   await height.fill("173");
   await page.keyboard.press("Enter");
   await expect(page.getByText("S · M", { exact: true })).toBeVisible();
@@ -544,4 +544,20 @@ test("shows both sizes when a height falls in two, and leads to the bikes", asyn
   await page.keyboard.press("Enter");
   await expect(page.getByText("Chiều cao nằm ngoài khoảng công bố của mẫu này.")).toBeVisible();
   await expect(page.getByText("Cỡ của bạn")).toHaveCount(0);
+});
+
+for (const vi of [true, false]) test(`reads a height in metres and says when it cannot in ${vi ? "vi" : "en"}`, async ({ page }) => {
+  await page.addInitScript((locale) => localStorage.setItem("tori-locale", locale), vi ? "vi" : "en");
+  await page.goto("/fit");
+  const height = page.getByLabel(vi ? "Chiều cao (cm)" : "Height (cm)");
+  for (const text of ["1.7", "1,7", "1m70"]) {
+    await height.fill("");
+    await height.pressSequentially(text);
+    await height.press("Enter");
+    await expect(page.getByText("170 cm", { exact: true })).toBeVisible();
+  }
+  await height.fill("tall");
+  await height.press("Enter");
+  await expect(height).toHaveAccessibleDescription(vi ? "Hãy nhập chiều cao bằng cm, ví dụ 170." : "Enter your height in cm, for example 170.");
+  await page.screenshot({ path: test.info().outputPath("height.png") });
 });

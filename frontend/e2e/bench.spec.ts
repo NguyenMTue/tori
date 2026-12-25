@@ -372,3 +372,23 @@ test("keeps the light opening headline at 3:1 in rendered frames", async ({ page
     expect(ratio, "Rendered headline contrast at " + time + " ms").toBeGreaterThanOrEqual(3);
   }
 });
+
+for (const vi of [true, false]) test(`shows the photo of the chosen bike instead of the drawing in ${vi ? "vi" : "en"}`, async ({ page }) => {
+  await page.addInitScript((locale) => localStorage.setItem("tori-locale", locale), vi ? "vi" : "en");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/bench");
+  const drawing = page.getByRole("img", { name: vi ? "Hình minh họa xe đạp" : "Bicycle illustration" });
+  const bikes = page.getByLabel(vi ? "Xe của bạn" : "Your bike");
+  await expect(drawing).toBeVisible();
+  for (const [slug, name] of [["giant-escape-disc-2", /^Giant Escape Disc 2/], ["brompton-g-line-8-speed", /^Brompton G Line/]] as const) {
+    await bikes.selectOption(slug);
+    const photo = page.locator(".bench-stage").getByRole("img", { name });
+    await expect(photo).toBeInViewport({ ratio: .99 });
+    await expect(drawing).toHaveCount(0);
+    await expect(page.getByText(vi ? "Hình minh họa, không phải xe đã chọn" : "Illustration, not the chosen bike")).toHaveCount(0);
+    await expect.poll(() => photo.evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0)).toBe(true);
+    await page.screenshot({ path: test.info().outputPath(`${slug}.png`) });
+  }
+  await bikes.selectOption("trek-fx-2-gen-4");
+  await expect(drawing).toBeVisible();
+});

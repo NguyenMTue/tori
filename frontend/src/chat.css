@@ -99,15 +99,18 @@
 @media (min-width: 721px) {
   body:has(.film-switch) .chat-open { bottom: calc(clamp(1.75rem, 7svh, 4.5rem) + 4rem); }
 }
-/* Above the pay bar of the cart, which is as wide as in shop.css. */
+/* Each line of the cart ends in buttons, so the bird waits below them at the end of the footer, and passes behind the pay bar. As wide as in shop.css. */
 @media (max-width: 860px) {
-  body:has(.cart-checkout) .chat-open { bottom: calc(5.5rem + env(safe-area-inset-bottom)); }
+  #root:has(.cart-page .cart-lines) { position: relative; }
+  body:has(.cart-page .cart-lines) .chat-open { position: absolute; z-index: 10; bottom: calc(5.5rem + env(safe-area-inset-bottom)); }
 }
 @media (max-width: 720px) {
   .chat-panel { inset: 0; width: 100%; height: 100dvh; border: 0; border-radius: 0; }
   .chat-panel > .chat { padding-bottom: max(.7rem, env(safe-area-inset-bottom)); }
   /* Above the buy button of a product. */
   body:has(main > .product) .chat-open { bottom: calc(5.5rem + env(safe-area-inset-bottom)); }
+  /* The message below the button makes that bar higher. */
+  body:has(main > .product .purchase > p) .chat-open { bottom: calc(10.75rem + env(safe-area-inset-bottom)); }
   /* The review of an order is all text to read, so the bird waits below it, in its room at the end of the footer. */
   #root:has(.checkout-review) { position: relative; }
   body:has(.checkout-review) .chat-open { position: absolute; }

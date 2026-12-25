@@ -6,6 +6,7 @@ import type { Cart, Currency, Locale } from "./api";
 import { CashChoice, cashErrorKey, cashReason, type CashMethod } from "./cash-choice";
 import { SignInToBuy, type PaymentMethods } from "./sign-in-to-buy";
 import { aboveCardLimit, cartProblems, depositInstead, PickupOnly, pickupOnlyNames, staffCart, useCart } from "./cart";
+import { isOnePhone } from "./one-phone";
 import { clearDraft, readDraft, savedDraft, writeDraft } from "./checkout-draft";
 import { Button } from "./components/ui/button";
 import { FieldError } from "./components/ui/field";
@@ -78,7 +79,8 @@ const serverFields = { name: "name", email: "email", phone: "phone", pickup_stor
 type Field = (typeof serverFields)[keyof typeof serverFields] | "ward";
 
 const wrongContact = (contact: Draft["contact"]) => contactFields.filter((field) =>
-  field === "email" ? !/^[^\s@]+@[^\s@]+[.\u3002\uff0e\uff61][^\s@]+$/.test(contact.email.trim()) : !contact[field].trim());
+  field === "email" ? !/^[^\s@]+@[^\s@]+[.\u3002\uff0e\uff61][^\s@]+$/.test(contact.email.trim())
+    : field === "phone" ? !isOnePhone(contact.phone) : !contact[field].trim());
 
 const messages = {
   vi: {

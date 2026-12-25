@@ -181,7 +181,7 @@ export function AddToCart({ sku, locale, loose = false, label }: { sku: string |
 
   return <div className="purchase">
     <WaitButton className="w-full" busy={busy} disabled={!skus.length} onClick={() => void add()}>{label ?? (loose ? text.addLoose : text.add)}</WaitButton>
-    {result === "added" && <p role="status" className="notice" data-tone="success">{text.added}</p>}
+    {result === "added" && <p role="status" className="notice" data-tone="success">{text.added} <Link to="/cart">{text.page}</Link></p>}
     {result === "failed" && notice && <p role="alert">{text[notice]}</p>}
     {typeof result === "number" && <p role="alert">{text.partial(result, skus.length)} {notice && text[notice]}</p>}
   </div>;
@@ -295,6 +295,7 @@ export function CartTray({ locale, currency }: Display) {
     <SheetTrigger render={<Button variant="outline" size="sm" className="cart-trigger" />} aria-label={label} data-added={added || undefined} onAnimationEnd={() => setAdded(false)}>
       <ShoppingBag aria-hidden="true" className="cart-trigger-icon" />
       <span className="cart-trigger-label">{label}</span>
+      {!!count && <span className="cart-trigger-count" aria-hidden="true">{count}</span>}
     </SheetTrigger>
     <SheetContent className="cart-tray">
       <SheetHeader>
