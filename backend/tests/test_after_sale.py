@@ -1103,6 +1103,7 @@ def test_trade_in_credit_pays_once_and_comes_back_only_unused(shop: Shop) -> Non
     assert unit_amounts(order_id) == [(2_000_000, 4_500_125)]
     detail = buyer.get(f"/api/orders/{order_id}").json()
     assert (detail["trade_in_minor"], detail["discount_minor"]) == (2_000_000, 0)
+    assert detail["bring_old_bike"] is True
     # The order holds it: no second quote can take it.
     status, refused = quote(
         buyer,
@@ -1457,6 +1458,7 @@ def test_the_desk_does_not_ask_twice_for_an_old_bike_the_store_has(
     _, admin, _, _ = shop
     terms = {"payment_method": "cash_pickup"} if cash else {}
     credit, first, second = bought_again(shop, **terms)
+    assert shop[0].get(f"/api/orders/{second}").json()["bring_old_bike"] is False
     desk = f"/api/admin/orders/{second}"
     page = admin.get(desk).json()
     assert page["trade_in"]["received_order_id"] == str(first)

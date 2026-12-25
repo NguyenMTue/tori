@@ -493,6 +493,29 @@ for (const locale of ["vi", "en"] as const) for (const paid of [true, false]) te
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
 
+for (const locale of ["vi", "en"] as const) test(`an order with a trade-in shows the price it starts from and asks for the old bike while it is open (${locale})`, async ({ page, baseURL }) => {
+  const vi = locale === "vi";
+  const order = { id: "3f0e8c1a-5b7d-4a52-9c7e-2d1f6b8a9e40", state: "kept", payment_status: "unpaid", currency: "VND", total_minor: 11_790_000, cash: { method: "cash_pickup", state: "cash_due", amount_minor: 11_790_000 }, fee_minor: 0, discount_minor: 0, trade_in_minor: 3_000_000, bring_old_bike: true,
+    refunds: [], shipments: [], transfers: [], lines: [], units: [], appointment: { slot_id: 1, state: "booked", starts_at: slot, ready: false }, pickup_store_id: 2, can_book: false, workshop_management: true, workshop: [] };
+  await mock(page, baseURL, (path) => {
+    if (path === "/stores") return { json: stores };
+    if (path === `/orders/${order.id}`) return { json: order };
+  });
+  await page.addInitScript((value) => { localStorage.setItem("tori-locale", value); }, locale);
+  await page.goto(`/orders/${order.id}`);
+  const bring = page.getByText(vi ? "Mang xe cũ khi đến nhận xe mới." : "Bring the old bike when you come to collect the new one.");
+  await expect(bring).toBeVisible();
+  const amount = (label: string) => page.locator(".checkout-totals dt", { hasText: label }).locator("xpath=following-sibling::dd[1]");
+  await expect(amount(vi ? "Giá trước khi trừ" : "Price before credit")).toHaveText(vi ? /^14\.790\.000\s₫$/ : "₫14,790,000");
+  await expect(amount(vi ? "Trừ khoản thu cũ" : "Trade-in credit")).toHaveText(vi ? /^3\.000\.000\s₫$/ : "₫3,000,000");
+  await expect(page.getByText(vi ? /Hãy trả 11\.790\.000\s₫ tiền mặt/ : /Pay ₫11,790,000 in cash/)).toBeVisible();
+  // Once the store has the old bike there is nothing left to bring.
+  order.bring_old_bike = false;
+  await page.reload();
+  await expect(amount(vi ? "Giá trước khi trừ" : "Price before credit")).toBeVisible();
+  await expect(bring).toHaveCount(0);
+});
+
 const desk = {
   vi: { panel: "Thu cũ đổi mới", credit: /^Old Trek 2019 · 2\.000\.000\s₫$/, store: "Cửa hàng báo giá: Tori Hà Nội", used: "Đã dùng cho đơn hàng", quoted: "Đã báo giá", collected: "Xác nhận đã nhận hàng", photo: "Ảnh 2" },
   en: { panel: "Trade-in", credit: "Old Trek 2019 · ₫2,000,000", store: "Quoted by: Tori Hanoi", used: "Used on an order", quoted: "Quoted", collected: "Mark collected", photo: "Photo 2" },

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
 import { formatPrice, shopRequest, trackingText } from "./api";
 import type { Currency, Locale } from "./api";
@@ -17,8 +17,11 @@ import { storeName, useStores } from "./use-stores";
 import { refundStatus } from "./refund-status";
 import { Loading, WaitButton } from "./states";
 import { GuestDone } from "./guest-done";
+import { PartBoundary } from "./lazy-page";
 
-interface Order {
+const TradeInNotice = lazy(async () => ({ default: (await import("./order-trade-in")).TradeInNotice }));
+
+export interface Order {
   id: string;
   state: string;
   cancelled?: boolean;
@@ -36,6 +39,7 @@ interface Order {
   cash?: { method: string; state: string; amount_minor: number; deposit_minor?: number } | null;
   deposit_minor?: number;
   trade_in_refusal?: { problem: string; reason: string; credit_kept: boolean } | null;
+  bring_old_bike?: boolean;
   appointment: { state: string; starts_at: string | null; ready?: boolean } | null;
   pickup_store_id: number | null;
   pickup_earliest_at: string | null;
@@ -72,28 +76,6 @@ const copy = {
 export function CustomerOrder({ locale, result = false }: { locale: Locale; result?: boolean }) {
   const { orderId } = useParams();
   return <OrderView key={`${orderId}:${result}`} locale={locale} orderId={orderId ?? ""} result={result} />;
-}
-
-function RefusedHandover({ refusal, order, money, time, locale }: { refusal: NonNullable<Order["trade_in_refusal"]>; order: Order; money: (amount: number) => string; time: (value: string) => string; locale: Locale }) {
-  const vi = locale === "vi";
-  const why = refusal.problem === "not_brought"
-    ? vi ? "Cửa hàng không giao xe mới vì bạn không mang xe cũ đến." : "The store did not hand over the new bike because you did not bring the old one."
-    : vi ? "Cửa hàng không giao xe mới vì xe cũ không đúng như báo giá." : "The store did not hand over the new bike because the old one did not match its quote.";
-  const refund = order.refunds.reduce((sum, row) => sum + row.amount_minor, 0);
-  const visits = (...states: string[]) => order.workshop.filter((visit) => states.includes(visit.state)).map((visit) => `${visit.name} (${time(visit.starts_at)})`).join(", ");
-  const ended = visits("cancelled_by_shop");
-  const staying = visits("checked_in", "completed");
-  return <div className="notice" data-tone="info">
-    <p><strong>{vi ? "Cửa hàng đã hủy đơn hàng này khi bạn đến nhận xe." : "The store cancelled this order when you came to collect the bike."}</strong></p>
-    <p>{why} {vi ? "Lý do" : "Reason"}: {refusal.reason}</p>
-    <p>{refund
-      ? vi ? `Bạn được hoàn tổng cộng ${money(refund)}. Trạng thái nằm ở mục Hoàn tiền của trang đơn hàng.` : `You get back ${money(refund)} in total. The status is under Refunds on the order page.`
-      : vi ? "Không có khoản tiền nào phải hoàn." : "There is no money to refund."} {refusal.credit_kept
-      ? vi ? "Bạn dùng lại được khoản thu cũ cho đơn khác khi báo giá còn hiệu lực." : "You can use the credit on another order while its quote is valid."
-      : vi ? "Khoản thu cũ đã kết thúc." : "The trade-in credit has ended."}</p>
-    {ended && <p>{vi ? "Lịch xưởng đã hủy và được hoàn tiền" : "Workshop visits cancelled and refunded"}: {ended}.</p>}
-    {staying && <p>{vi ? "Lịch xưởng đã tiếp nhận hoặc đã xong, vẫn giữ và không hoàn tiền" : "Workshop visits already checked in or done, kept and not refunded"}: {staying}.</p>}
-  </div>;
 }
 
 function OrderView({ locale, orderId, result }: { locale: Locale; orderId: string; result: boolean }) {
@@ -207,7 +189,7 @@ function OrderView({ locale, orderId, result }: { locale: Locale; orderId: strin
         : <p><strong>{text.paymentStatus[order.payment_status][0]}</strong>{paymentStatusNote && ` — ${paymentStatusNote}`}</p>}</>}
       <p>{text.reference}: <strong>{order.id}</strong></p>
       {order.placed_at && <p>{locale === "vi" ? "Ngày đặt" : "Ordered on"}: <strong>{day(order.placed_at, locale)}</strong></p>}
-      {order.trade_in_refusal && <RefusedHandover refusal={order.trade_in_refusal} order={order} money={money} time={time} locale={locale} />}
+      {(order.trade_in_refusal || order.bring_old_bike) && <PartBoundary message={vi ? "Không tải được thông tin xe cũ. Hãy tải lại trang." : "The trade-in details could not load. Reload the page."}><Suspense><TradeInNotice order={order} money={money} time={time} locale={locale} /></Suspense></PartBoundary>}
       {pickupStore && <p>{text.pickup}: <strong>{storeName(pickupStore, locale)}</strong></p>}
       {result && order.state === "pending" && <p>{text.pendingPayment}</p>}
       {result && order.state === "checking" && <p>{text.payment}</p>}
@@ -227,7 +209,7 @@ function OrderView({ locale, orderId, result }: { locale: Locale; orderId: strin
         : `You get the whole deposit of ${money(deposit)} back and do not have to pay the rest.`}</p>}
       {order.state === "pending" && order.payment_status === "unpaid" && order.total_minor > 0 && <p><Link to={`/checkout?payment=${encodeURIComponent(order.id)}`}>{text.resume}</Link></p>}
       <dl className="checkout-totals">
-        {!result && <><dt>{text.fee}</dt><dd>{money(order.fee_minor)}</dd><dt>{text.discount}</dt><dd>{money(order.discount_minor)}</dd>{!!order.reward_minor && <><dt>{text.rewards} ({rewardNumber(order.reward_points ?? 0, locale)})</dt><dd>{money(order.reward_minor)}</dd></>}{!!order.trade_in_minor && <><dt>{text.tradeIn}</dt><dd>{money(order.trade_in_minor)}</dd></>}</>}
+        {!result && <>{!!order.trade_in_minor && <><dt>{vi ? "Giá trước khi trừ" : "Price before credit"}</dt><dd>{money(order.total_minor + order.trade_in_minor + order.discount_minor + (order.reward_minor ?? 0) - order.fee_minor)}</dd></>}<dt>{text.fee}</dt><dd>{money(order.fee_minor)}</dd><dt>{text.discount}</dt><dd>{money(order.discount_minor)}</dd>{!!order.reward_minor && <><dt>{text.rewards} ({rewardNumber(order.reward_points ?? 0, locale)})</dt><dd>{money(order.reward_minor)}</dd></>}{!!order.trade_in_minor && <><dt>{text.tradeIn}</dt><dd>{money(order.trade_in_minor)}</dd></>}</>}
         <dt>{text.total}</dt><dd>{money(order.total_minor)}</dd>
         {deposit > 0 && order.state !== "closed" && <>
           <dt>{order.cash ? vi ? "Đã đặt cọc bằng thẻ" : "Deposit paid by card" : vi ? "Đặt cọc bằng thẻ" : "Deposit by card"}</dt><dd>{money(deposit)}</dd>

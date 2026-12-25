@@ -59,7 +59,7 @@ from tori.orders import (
 )
 from tori.rates import calendar_date, database_time
 from tori.rewards import sync_rewards
-from tori.trade_in_credit import require_old_bike, sync_trade_in
+from tori.trade_in_credit import awaits_old_bike, require_old_bike, sync_trade_in
 from tori.workshop import (
     earliest_pickup,
     has_dependent_work,
@@ -284,6 +284,7 @@ class OrderDetail(BaseModel):
     reward_minor: int
     trade_in_minor: int
     trade_in_refusal: TradeInRefusal | None
+    bring_old_bike: bool
     refunds: list["RefundView"]
     shipments: list[ShipmentView]
     transfers: list[TransferView]
@@ -774,6 +775,7 @@ def get_order(
             trade_in_refusal=trade_in_refusal(db, order)
             if quote.trade_in_minor
             else None,
+            bring_old_bike=order_state != "closed" and awaits_old_bike(db, order),
             shipments=[ShipmentView.model_validate(shipment) for shipment in shipments],
             transfers=[TransferView.model_validate(transfer) for transfer in transfers],
             appointment=PickupView(
