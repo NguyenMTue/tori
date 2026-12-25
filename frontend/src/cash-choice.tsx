@@ -30,7 +30,7 @@ export const cashErrorKey = (caught: unknown) => caught instanceof ShopApiError 
 
 /** Card or cash on receipt. The server decides whether this order can be paid in cash; its reason is shown when not. */
 export function CashChoice({ locale, method, body, chosen, busy, onChoose, onCardOff }: {
-  locale: Locale; method: CashMethod; body: object; chosen: boolean; busy: boolean; onChoose: (method?: CashMethod) => void; onCardOff: () => void;
+  locale: Locale; method: CashMethod; body: object; chosen: boolean; busy: boolean; onChoose: (method?: CashMethod) => void; onCardOff: (off: boolean) => void;
 }) {
   const [answer, setAnswer] = useState<{ total?: number; reason?: string }>();
   const [card, setCard] = useState(true);
@@ -38,7 +38,7 @@ export function CashChoice({ locale, method, body, chosen, busy, onChoose, onCar
     let active = true;
     void (async () => {
       const shop = await shopRequest<PaymentMethods>("/checkout/payment-methods");
-      if (active && shop.card === false) { setCard(false); onCardOff(); }
+      if (active) { setCard(shop.card !== false); onCardOff(shop.card === false); }
       if (!shop.cash_methods.includes(method)) return { reason: "cash_disabled" };
       if (shop.cash_sign_in_required) return { reason: "cash_sign_in_required" };
       return { total: (await shopRequest<{ total_minor: number }>("/quotes/preview", "POST", { ...body, payment_method: method })).total_minor };
