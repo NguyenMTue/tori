@@ -144,6 +144,22 @@ test("a guest reads that the free first-year service needs an account", async ({
   await page.goto(`/orders/${order_id}`);
   await expect(page.getByText(/^Để đặt, mở hoặc hủy lịch này, hãy đăng nhập và thêm đơn hàng này vào tài khoản/)).toBeVisible();
   await expect(page.getByRole("button", { name: "Đặt lịch bảo dưỡng" })).toHaveCount(0);
+  await page.getByRole("link", { name: "Thêm đơn hàng vào tài khoản" }).click();
+  await expect(page.getByRole("heading", { name: "Thêm đơn hàng vào tài khoản" })).toBeVisible();
+  await expect(page.getByText(/^Hãy đăng nhập trước\. Sau đó nhập email và mã của đơn hàng/)).toBeVisible();
+  await expect(page.getByLabel("Mã đơn hàng")).toBeVisible();
+});
+
+for (const locale of ["vi", "en"] as const) test(`the page of a first-year visit tells a guest to sign in and claim the order (${locale})`, async ({ page, baseURL }) => {
+  const vi = locale === "vi";
+  await mock(page, baseURL, (path) => path === "/bookings/visit" ? { status: 401, json: { detail: { code: "order_owner_sign_in_required" } } } : undefined);
+  await page.addInitScript((value) => { localStorage.setItem("tori-locale", value); }, locale);
+  await page.goto("/workshop/bookings/visit");
+  await expect(page.getByText(vi ? /^Để đặt, mở hoặc hủy lịch này, hãy đăng nhập và thêm đơn hàng/ : /^To book, open or cancel this visit, sign in and claim this order/)).toBeVisible();
+  await expect(page.getByRole("main").getByRole("alert")).toHaveCount(0);
+  const main = page.getByRole("main");
+  await expect(main.getByRole("link", { name: vi ? "Đăng nhập" : "Sign in", exact: true })).toHaveAttribute("href", "/account/login");
+  await expect(main.getByRole("link", { name: vi ? "Thêm đơn hàng vào tài khoản" : "Claim a guest order" })).toHaveAttribute("href", "/account/claim");
 });
 
 test("asks for a trade-in quote with a photo and sees the quoted credit", async ({ page, baseURL }, testInfo) => {
