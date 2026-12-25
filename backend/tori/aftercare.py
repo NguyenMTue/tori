@@ -59,7 +59,7 @@ from tori.size_exchange import (
     release_exchange,
     reserve_exchange,
 )
-from tori.workshop import has_dependent_work
+from tori.workshop import has_dependent_work, visit_cancellable
 
 router = APIRouter()
 
@@ -217,6 +217,41 @@ def pickup_cancellable(units: list[OrderUnit], appointment: Appointment | None) 
     )
 
 
+def cancel_visits(
+    db: Session,
+    order: Order,
+    capture: CaptureDecision | None,
+    actor: UUID,
+    now: datetime,
+) -> int:
+    """Cancel the visits that have not begun and reserve their refund."""
+    amount = 0
+    for booking in db.scalars(
+        select(Booking)
+        .where(Booking.order_id == order.id)
+        .order_by(Booking.id)
+        .with_for_update()
+    ).all():
+        if not visit_cancellable(booking, now):
+            continue
+        booking.state = "cancelled_by_shop"
+        booking.revision += 1
+        reserve_refund(
+            db,
+            order,
+            capture,
+            f"booking:{booking.id}:cancel",
+            [],
+            service_amount=booking.net_minor,
+            booking_id=booking.id,
+        )
+        amount += booking.net_minor
+        operation = f"booking:{booking.id}:cancel:{booking.revision}"
+        record(db, order, operation, actor, now)
+        audit_change(db, actor, "booking.action", subject_id=booking.id)
+    return amount
+
+
 def cancel_goods(
     db: Session,
     order: Order,
@@ -227,8 +262,12 @@ def cancel_goods(
     *,
     details: dict[str, str | int] | None = None,
     ended_credit: TradeIn | None = None,
+    end_visits: bool = False,
 ) -> dict[str, object]:
-    """Release the goods and reserve the refund. The caller holds the order lock."""
+    """Release the goods and reserve the refund. The caller holds the order lock.
+
+    A visit that needs the goods stops this, unless end_visits cancels those not begun.
+    """
     payment = db.get(Payment, order.id, with_for_update=True)
     unpaid_cash = payment is not None and payment.state == "cash_due"
     capture = None if unpaid_cash else capture_for_refund(db, order)
@@ -257,7 +296,11 @@ def cancel_goods(
             fee = QuoteView.model_validate(order.snapshot["quote"]).fee_minor
     elif selected or not pickup_cancellable([unit for unit, _ in units], appointment):
         raise conflict("pickup_not_cancellable", revision=order.revision)
-    if has_dependent_work(db, {unit.id for unit, _ in units}):
+    now = database_time(db)
+    visit_refund = 0
+    if end_visits:
+        visit_refund = cancel_visits(db, order, capture, actor, now)
+    elif has_dependent_work(db, {unit.id for unit, _ in units}):
         raise conflict("goods_needed_by_booking")
     transfer_by_id = {transfer.id: transfer for transfer in transfers}
     restored: list[tuple[OrderUnit, int, int]] = []
@@ -296,7 +339,6 @@ def cancel_goods(
         assert payment is not None
         payment.state = "void"
         order.state = "closed"
-    now = database_time(db)
     if ended_credit is not None:
         # Before record, which gives a credit back that the order still holds.
         assert details is not None
@@ -307,8 +349,8 @@ def cancel_goods(
     record(db, order, operation, actor, now, details=details)
     result: dict[str, object] = {
         "revision": order.revision,
-        "refund_minor": refund.amount_minor if refund else 0,
-        "refund_pending": refund is not None,
+        "refund_minor": (refund.amount_minor if refund else 0) + visit_refund,
+        "refund_pending": refund is not None or visit_refund > 0,
     }
     db.add(OrderAction(order_id=order.id, key=key, digest=digest, response=result))
     return result

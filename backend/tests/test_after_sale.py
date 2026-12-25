@@ -18,6 +18,7 @@ from alembic.operations import Operations
 from alembic.script import ScriptDirectory
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
+from httpx2 import Response as HTTPResponse
 from sqlalchemy import func, select, text, update
 from sqlalchemy.orm import Session
 from test_cash import cash_headers, sign_in
@@ -773,6 +774,90 @@ def test_no_handover_until_staff_check_the_old_bike(
         pickup_slot_id=pickup_slot(stores[0]),
     )
     assert status == (201 if has_bike else 409)
+
+
+@pytest.mark.parametrize("visit", ["booked", "started", "checked_in", "completed"])
+def test_a_workshop_visit_never_blocks_a_refused_handover(
+    shop: Shop, visit: str
+) -> None:
+    buyer, admin, sku, stores = shop
+    credit = quoted_credit(sku, stores[0], 2_000_000)
+    cart, first, _ = test_checkout.quote_mixed_workshop((buyer, sku, stores))
+    assert first.status_code == 201, first.text
+    terms = {
+        "checkout_id": cart["checkout_id"],
+        "revision": cart["revision"],
+        "locale": "vi",
+        "pickup_store_id": stores[0],
+        "pickup_slot_id": first.json()["pickup_slot_id"],
+        "trade_in_id": str(credit),
+    }
+    in_cash = buyer.post(
+        "/api/quotes", headers=headers, json={**terms, "payment_method": "cash_pickup"}
+    )
+    # So a refused cash order never has a visit.
+    assert in_cash.json()["detail"]["code"] == "cash_ineligible"
+    offer = buyer.post("/api/quotes", headers=headers, json=terms)
+    assert offer.status_code == 201, offer.text
+    placed = buyer.post(
+        "/api/orders",
+        headers=cash_headers(uuid4().hex),
+        json={
+            "checkout_id": cart["checkout_id"],
+            "revision": cart["revision"],
+            "quote_id": offer.json()["quote_id"],
+            "email": "buyer@example.test",
+            "name": "Buyer",
+            "phone": "000123",
+        },
+    )
+    assert placed.status_code == 201, placed.text
+    order_id = UUID(placed.json()["order_id"])
+    capture(order_id)
+    [work] = buyer.get(f"/api/orders/{order_id}").json()["workshop"]
+    booking, price = f"/api/admin/bookings/{work['id']}", work["net_minor"]
+    assert price > 0
+
+    def act_on(action: str) -> HTTPResponse:
+        with Session(database_engine()) as db:
+            revision = db.get_one(Booking, UUID(work["id"])).revision
+        return admin.post(
+            f"{booking}/{action}", headers=headers, json={"revision": revision}
+        )
+
+    if visit == "started":
+        with Session(database_engine()) as db, db.begin():
+            row = db.get_one(Booking, UUID(work["id"]))
+            row.starts_at = database_time(db) - timedelta(minutes=1)
+    for action in {
+        "checked_in": ["check-in"],
+        "completed": ["check-in", "complete"],
+    }.get(visit, []):
+        assert act_on(action).status_code == 200
+    ends = visit == "booked"
+    paid = 4_500_125 + (price if ends else 0)
+    pickup = admin.get(f"/api/admin/orders/{order_id}").json()["pickup"]
+    assert pickup["trade_in_refund_minor"] == paid
+    [told] = pickup["trade_in_visits"]
+    assert (told["name"], told["ends"]) == (work["name"], ends)
+
+    answer = refuse(admin, order_id)
+    assert answer == (200, {"refund_minor": paid, "refund_pending": True})
+    assert refuse(admin, order_id) == answer
+    detail = buyer.get(f"/api/orders/{order_id}").json()
+    assert detail["cancelled"] and detail["trade_in_refusal"]
+    assert sorted(row["amount_minor"] for row in detail["refunds"]) == sorted(
+        [price, 4_500_125] if ends else [4_500_125]
+    )
+    state = {"booked": "cancelled_by_shop", "started": "booked"}.get(visit, visit)
+    assert [row["state"] for row in detail["workshop"]] == [state]
+    assert credit_order(credit) is None
+    # Work that had begun can still be closed, though the bike is back in stock.
+    if visit == "checked_in":
+        closed = act_on("complete")
+        assert closed.status_code == 200, closed.text
+        assert closed.json()["state"] == "completed"
+        assert len(buyer.get(f"/api/orders/{order_id}").json()["refunds"]) == 1
 
 
 @pytest.mark.parametrize("other", ["cancel", "collect"])

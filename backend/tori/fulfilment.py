@@ -560,6 +560,7 @@ def cancelled_orders(db: Session, order_ids: list[UUID]) -> set[UUID]:
     """The orders of which every item and visit was cancelled, none handed over.
 
     Goods that could not be delivered are coming back, so their order is cancelled too.
+    A refused handover cancels the order, also when a visit had begun and stays.
     """
     items = select(OrderUnit.id).join(OrderLine).where(OrderLine.order_id == Order.id)
     return set(
@@ -575,10 +576,16 @@ def cancelled_orders(db: Session, order_ids: list[UUID]) -> set[UUID]:
                 ~exists().where(
                     Appointment.order_id == Order.id, Appointment.state == "collected"
                 ),
-                ~exists().where(
-                    Booking.order_id == Order.id,
-                    Booking.state.not_in(
-                        ("cancelled_by_customer", "cancelled_by_shop")
+                or_(
+                    ~exists().where(
+                        Booking.order_id == Order.id,
+                        Booking.state.not_in(
+                            ("cancelled_by_customer", "cancelled_by_shop")
+                        ),
+                    ),
+                    exists().where(
+                        OrderHistory.order_id == Order.id,
+                        OrderHistory.details.has_key("trade_in_problem"),
                     ),
                 ),
             )

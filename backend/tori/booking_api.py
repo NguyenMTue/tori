@@ -37,6 +37,7 @@ from tori.fulfilment import (
     require_store,
     staff_order,
     staff_user,
+    trade_in_refusal,
 )
 from tori.hardware_fit import fit_pairs
 from tori.models import (
@@ -69,6 +70,7 @@ from tori.workshop import (
     no_show_fee,
     pinned_fit_valid,
     service_names,
+    visit_cancellable,
     within_day,
 )
 
@@ -675,6 +677,12 @@ def change_booking(
         keys = {(booking.store_id, booking.day)}
         if data.starts_at is not None:
             keys.add(day_key(booking.store_id, data.starts_at))
+        # Work begun before a refused handover is still closed; the goods are in stock.
+        refused = (
+            action == "complete"
+            and order is not None
+            and trade_in_refusal(db, order) is not None
+        )
         fit_valid = False
         if booking.fit_pin is not None and action in (
             "reschedule",
@@ -693,7 +701,7 @@ def change_booking(
             variant_ids = set(variants.values())
             lock_variants(db, variant_ids)
             pairs = fit_pairs(db, {booking.fit_pin}, variant_ids)
-            fit_valid = pinned_fit_valid(
+            fit_valid = refused or pinned_fit_valid(
                 booking,
                 pairs.get(booking.fit_pin),
                 [(variants[unit.line_id], unit) for _, unit in links],
@@ -705,7 +713,7 @@ def change_booking(
             appointment = db.get(Appointment, order.id, with_for_update=True)
             if appointment and appointment.state == "booked":
                 slot = db.get(PickupSlot, appointment.slot_id, with_for_update=True)
-        if links and action in ("reschedule", "check-in", "complete"):
+        if links and not refused and action in ("reschedule", "check-in", "complete"):
             if any(not goods_ready(unit, booking.store_id) for _, unit in links):
                 raise conflict("workshop_goods_unavailable")
             shipment_ids = {
@@ -784,7 +792,7 @@ def change_booking(
                     "reason": data.reason.strip() if data.reason else "",
                 }
         elif action == "cancel":
-            if booking.state != "booked" or now >= booking.starts_at:
+            if not visit_cancellable(booking, now):
                 raise conflict("booking_not_cancellable")
             booking.state = "cancelled_by_shop" if staff else "cancelled_by_customer"
             entitlement = booking.net_minor

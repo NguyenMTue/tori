@@ -270,7 +270,8 @@ for (const locale of ["vi", "en"] as const) test(`the customer reads until when 
 for (const locale of ["vi", "en"] as const) test(`staff check the old bike before the handover or cancel with the refund named (${locale})`, async ({ page, baseURL }) => {
   const vi = locale === "vi";
   const sent: unknown[] = [];
-  const order = { id: "order", state: "kept", currency: "VND", payment_reviews: [], operator_store_id: 2, cash: null, shipments: [], transfers: [], returns: [], units: [], pickup: { store_id: 2, starts_at: slot, state: "booked", trade_in_refund_minor: 4_500_000 },
+  const order = { id: "order", state: "kept", currency: "VND", payment_reviews: [], operator_store_id: 2, cash: null, shipments: [], transfers: [], returns: [], units: [], pickup: { store_id: 2, starts_at: slot, state: "booked", trade_in_refund_minor: 4_500_000,
+    trade_in_visits: [{ id: "v1", name: "Fitting", starts_at: slot, ends: true }, { id: "v2", name: "Quick check", starts_at: slot, ends: false }] },
     trade_in: { id: "t1", bike: "Old Trek", condition: "Scratched", photo_ids: [], amount_minor: 2_000_000, currency: "VND", store_id: 1 } };
   await mock(page, baseURL, (path, _method, body) => {
     if (path === "/me") return { json: { role: "staff", email: "staff@example.test" } };
@@ -291,6 +292,7 @@ for (const locale of ["vi", "en"] as const) test(`staff check the old bike befor
   const question = page.getByRole("alertdialog");
   await expect(question).toContainText(vi ? "4.500.000" : "4,500,000");
   await expect(question).toContainText(vi ? "Không thể hoàn tác" : "cannot be undone");
+  await expect(question).toContainText(vi ? /bị hủy và hoàn tiền cùng đơn: Fitting \([^)]+\)\. .*vẫn giữ và không hoàn tiền: Quick check \(/ : /cancelled and refunded with the order: Fitting \([^)]+\)\. .*kept and not refunded: Quick check \(/);
   expect(sent).toEqual([]);
   await question.getByRole("button", { name: vi ? "Không giao xe và hủy đơn" : "Do not hand over, cancel the order" }).click();
   await expect.poll(() => sent).toEqual([{ problem: "does_not_match", reason: "Cracked", customer_has_bike: true }]);

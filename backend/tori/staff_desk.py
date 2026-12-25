@@ -53,7 +53,7 @@ from tori.rates import Day, database_time, local_time
 from tori.size_exchange import exchange_views
 from tori.staff_pickup_queue import router as pickup_queue_router
 from tori.trade_in_credit import trade_in_photos
-from tori.workshop import capacity_states, service_names
+from tori.workshop import capacity_states, service_names, visit_cancellable
 
 router = APIRouter(prefix="/admin")
 router.include_router(pickup_queue_router)
@@ -119,6 +119,15 @@ class DeskUnit(BaseModel):
     pickup_store_id: int | None
 
 
+class HandoverVisit(BaseModel):
+    """A visit of the order: refusing the handover ends it, or it stays unrefunded."""
+
+    id: UUID
+    name: str
+    starts_at: datetime
+    ends: bool
+
+
 class DeskPickup(BookingView):
     store_id: int
     day: date
@@ -127,6 +136,7 @@ class DeskPickup(BookingView):
     can_mark_ready: bool
     # What goes back if the old bike that pays for a part is not as quoted.
     trade_in_refund_minor: int | None
+    trade_in_visits: list[HandoverVisit]
 
 
 class DeskReturn(BaseModel):
@@ -378,6 +388,19 @@ def order_detail(
         appointment = db.execute(pickup).one_or_none()
         credit = db.scalar(trade_in)
         cash = cash_view(db.get(Payment, order.id))
+        now = database_time(db)
+        visits = (
+            db.scalars(
+                select(Booking)
+                .where(
+                    Booking.order_id == order_id,
+                    Booking.state.in_(("booked", "checked_in", "completed")),
+                )
+                .order_by(Booking.starts_at, Booking.id)
+            ).all()
+            if credit is not None
+            else []
+        )
         photos = claim_photos(db, order.id)
         exchanges = exchange_views(db, order.id)
         return DeskOrder(
@@ -435,21 +458,36 @@ def order_detail(
                     day=appointment[1].starts_at.astimezone(local_time).date(),
                     starts_at=appointment[1].starts_at,
                     state=appointment[0].state,
-                    ready=pickup_announced(
-                        db, order, appointment[0], database_time(db)
-                    ),
+                    ready=pickup_announced(db, order, appointment[0], now),
                     can_mark_ready=can_mark_ready(db, order, appointment[0]),
                     trade_in_refund_minor=(
                         0
                         if cash is not None and cash.state == "cash_due"
-                        else db.scalar(
-                            select(func.sum(OrderUnit.net_minor))
-                            .join(OrderLine)
-                            .where(OrderLine.order_id == order_id)
+                        else (
+                            db.scalar(
+                                select(func.sum(OrderUnit.net_minor))
+                                .join(OrderLine)
+                                .where(OrderLine.order_id == order_id)
+                            )
+                            or 0
+                        )
+                        + sum(
+                            visit.net_minor
+                            for visit in visits
+                            if visit_cancellable(visit, now)
                         )
                     )
                     if credit is not None and appointment[0].state == "booked"
                     else None,
+                    trade_in_visits=[
+                        HandoverVisit(
+                            id=visit.id,
+                            name=visit.name,
+                            starts_at=visit.starts_at,
+                            ends=visit_cancellable(visit, now),
+                        )
+                        for visit in visits
+                    ],
                 )
                 if appointment
                 else None

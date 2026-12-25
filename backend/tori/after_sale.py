@@ -692,6 +692,7 @@ def refuse_handover(
                 "credit_kept": int(data.customer_has_bike),
             },
             ended_credit=None if data.customer_has_bike else credit,
+            end_visits=True,
         )
         audit_change(
             db,
