@@ -213,3 +213,14 @@ for (const locale of locales) test(`an order names its workshop visit in the pag
   await open(page, locale, `/orders/${id}`, { ...customerOrder, workshop: [visit] });
   await expect(page.getByRole("listitem").filter({ hasText: locale === "vi" ? "Kiểm tra nhanh" : "Quick Check" })).toBeVisible();
 });
+
+for (const locale of locales) test(`the desk names a confirmed order and says who decides on a return in ${locale}`, async ({ page }) => {
+  const claim = { id: "claim", unit_id: "unit", status: "requested", reason: "Small", condition: null, verified_issue: null, inspection_reason: null };
+  await open(page, locale, `/admin/orders/${id}`, { ...deskOrder, returns: [claim] });
+  await expect(page.locator(".staff-id")).toHaveText(`${id} · ${locale === "vi" ? "Đã xác nhận" : "confirmed"}`);
+  const waits = page.getByRole("note").filter({ hasText: locale === "vi" ? "Đang chờ quản trị viên xử lý." : "Waiting for an admin." });
+  await expect(waits).toBeVisible();
+  await open(page, locale, `/admin/orders/${id}`, { ...deskOrder, returns: [claim] }, "admin");
+  await expect(page.getByRole("button", { name: locale === "vi" ? "Duyệt" : "Approve", exact: true })).toBeVisible();
+  await expect(waits).toHaveCount(0);
+});
