@@ -67,6 +67,7 @@ from tori.workshop import (
     minutes,
     no_show_fee,
     pinned_fit_valid,
+    service_names,
     within_day,
 )
 
@@ -398,6 +399,9 @@ class BookingDetail(BaseModel):
     order_id: UUID | None
     service_code: str
     name: str
+    # Optional: older rows of assessments.response_data have no such names.
+    name_en: str = ""
+    name_vi: str = ""
     store_id: int
     store_name_en: str = ""
     store_name_vi: str = ""
@@ -423,6 +427,8 @@ def booking_detail(
     db: Database, booking: Booking, refund_minor: int = 0, *, staff: bool = False
 ) -> BookingDetail:
     detail = BookingDetail.model_validate(booking)
+    names = service_names(db, booking)
+    detail.name_en, detail.name_vi = names["name_en"], names["name_vi"]
     store = db.get(Store, booking.store_id)
     if store is not None:
         detail.store_name_en = store.name_en
