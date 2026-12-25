@@ -7,6 +7,7 @@ import pytest
 import test_checkout
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
+
 from tori.db import database_engine
 from tori.demo import seed_journal
 from tori.knowledge import (
