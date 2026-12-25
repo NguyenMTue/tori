@@ -1,11 +1,8 @@
 package vn.tori.shop
 
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.test.resetMain
-import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -41,14 +38,13 @@ import vn.tori.shop.feature.bike.BikeViewModel
 import vn.tori.shop.feature.bike.Moved
 import java.time.Instant
 
-@OptIn(ExperimentalCoroutinesApi::class)
 class BikeTest {
     private val server = MockWebServer()
     private val answers = mutableMapOf<String, String>()
 
     @Before
     fun start() {
-        Dispatchers.setMain(Dispatchers.Unconfined)
+        startMain()
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val body = answers[request.target.substringBefore("&locale")]
@@ -61,7 +57,6 @@ class BikeTest {
     @After
     fun stop() {
         server.close()
-        Dispatchers.resetMain()
     }
 
     private val api by lazy { toriApi(server.url("/").toString()) }
