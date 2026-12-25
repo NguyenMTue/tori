@@ -7,7 +7,6 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, HTTPException, Path, Query, Request, Response
 from pydantic import (
-    AwareDatetime,
     BaseModel,
     ConfigDict,
     Field,
@@ -57,7 +56,7 @@ from tori.models import (
     WorkshopDay,
 )
 from tori.orders import IdempotencyKey, lock_variants
-from tori.rates import database_time, local_time
+from tori.rates import Day, Moment, database_time, local_time
 from tori.workshop import (
     FittedReturnTerms,
     capacity_states,
@@ -179,7 +178,7 @@ def free_room(
 @router.get("/workshop/availability")
 def workshop_availability(
     store_id: Annotated[int, Query(gt=0, le=2_147_483_647)],
-    day: date,
+    day: Day,
     service: Annotated[str, Query(min_length=1, max_length=80)],
     response: Response,
     db: Database,
@@ -363,7 +362,7 @@ def update_service(
 
 
 class BookingAction(CartRevision):
-    starts_at: AwareDatetime | None = None
+    starts_at: Moment | None = None
     reason: str | None = Field(default=None, min_length=1, max_length=1000)
     fitted_unit_ids: list[UUID] = Field(default_factory=list, max_length=100)
     confirmed_not_fitted: bool = False
@@ -447,13 +446,14 @@ class AssessmentRequest(BaseModel):
             StringConstraints(
                 strip_whitespace=True,
                 max_length=254,
-                pattern=r"^(\+?[0-9][0-9 .()-]{7,19}|[^\s@]+@[^\s@]+\.[^\s@]+)$",
+                pattern=r"^(\+?[0-9][0-9 .()-]{7,19}"
+                r"|[^\s@]+@[^\s@]+[.\u3002\uff0e\uff61][^\s@]+)$",
             ),
         ]
         | None
     ) = None
     store_id: int = Field(gt=0, le=2_147_483_647)
-    starts_at: AwareDatetime
+    starts_at: Moment
     service_revision: int = Field(gt=0)
 
 
