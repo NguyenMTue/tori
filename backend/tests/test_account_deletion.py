@@ -377,6 +377,13 @@ def test_handover_and_frame_history_still_refuse_any_other_change(shop: Shop) ->
         ):
             # text() would read a colon in the JSON as a parameter.
             db.connection().exec_driver_sql(f"{change} WHERE id = %s", (row["id"],))
+    for table in ("handover_events", "frame_serials"):
+        with (
+            pytest.raises(DBAPIError, match="append-only|immutable"),
+            Session(database_engine()) as db,
+        ):
+            # Never committed, so a missing guard fails here and loses nothing.
+            db.execute(text(f"TRUNCATE {table} CASCADE"))
     assert desk_rows(person) == before
 
 

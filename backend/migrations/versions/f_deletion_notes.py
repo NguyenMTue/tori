@@ -37,6 +37,13 @@ def upgrade() -> None:
         END;
         $$
     """)
+    # Row triggers never see a TRUNCATE.
+    op.execute("""
+        CREATE TRIGGER handover_no_truncate BEFORE TRUNCATE ON handover_events
+            FOR EACH STATEMENT EXECUTE FUNCTION protect_handover();
+        CREATE TRIGGER frame_serials_no_truncate BEFORE TRUNCATE ON frame_serials
+            FOR EACH STATEMENT EXECUTE FUNCTION keep_frame_serials();
+    """)
     # Accounts deleted before this kept these words; their orders carry the marker.
     op.execute("""
         UPDATE handover_events
@@ -62,6 +69,8 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.execute("DROP TRIGGER handover_no_truncate ON handover_events")
+    op.execute("DROP TRIGGER frame_serials_no_truncate ON frame_serials")
     op.execute("""
         CREATE OR REPLACE FUNCTION protect_handover() RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN RAISE EXCEPTION 'Handover history is append-only'; END $$
