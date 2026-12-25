@@ -26,12 +26,14 @@ from tori.models import (
     Appointment,
     Assessment,
     AssistantDailyTurn,
+    AssistantExchange,
     Booking,
     CartLine,
     CartProposal,
     CartService,
     Checkout,
     DeliveryTrip,
+    DeskRoleChange,
     FitNotice,
     FrameSerial,
     HandoverEvent,
@@ -647,10 +649,21 @@ def erase(db: Database, user: User, owned: list[UUID], visits: list[UUID]) -> No
     )
     db.execute(delete(Identity).where(Identity.user_id == user.id))
     db.execute(delete(LoginSession).where(LoginSession.user_id == user.id))
+    # A guest's chat outlives the visit for as long as the order names its session.
+    # After the sessions, as at sign-in; else the two can deadlock.
+    guests = select(Order.principal).where(Order.id.in_(owned))
+    db.execute(delete(AssistantExchange).where(AssistantExchange.guest_id.in_(guests)))
 
     # What it says about the goods stays public, without the name.
     db.execute(
         update(Review).where(Review.author_id == user.id).values(display_name=None)
+    )
+
+    # Role changes keep their steps; staff's words go.
+    db.execute(
+        update(DeskRoleChange)
+        .where(DeskRoleChange.user_id == user.id)
+        .values(reason=removed)
     )
 
     # The row stays: orders, reviews, points and votes refer to it.
