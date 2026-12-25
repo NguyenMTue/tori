@@ -159,7 +159,7 @@ function BikePage({ locale, currency }: Display) {
         stage={(viewer) => <>
           <ProductStage product={bike} variant={variant} choose={choose} shown={shown} locale={locale} currency={currency} photos={viewer}
             back={<Link className="back-link" to={`/bikes?category=${encodeURIComponent(bike.category)}`}>← {bike.category_name ?? bike.category}{bike.demo && ` · ${copy.demo}`}</Link>}
-            extra={<div className="product-links"><Link className="link" to={`/compare?bike=${encodeURIComponent(bike.slug)}`}>{vi ? "So với xe khác" : "Compare"}</Link><Link className="link" to={`/test-ride?product=${encodeURIComponent(bike.slug)}`}>{vi ? "Đặt lịch thử xe" : "Test ride"}</Link></div>} />
+            extra={<div className="product-links"><Link className="link" to={`/compare?bike=${encodeURIComponent(bike.slug)}`}>{vi ? "So với xe khác" : "Compare"}</Link><Link className="link" to={`/test-ride?product=${encodeURIComponent(bike.slug)}${variant ? `&sku=${encodeURIComponent(variant.sku)}` : ""}`}>{vi ? "Đặt lịch thử xe" : "Test ride"}</Link></div>} />
           <ProductFacts product={bike} locale={locale} />
           <ProductWarranty slug={bike.slug} locale={locale} />
         </>} />
