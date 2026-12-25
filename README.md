@@ -140,7 +140,7 @@ order action tools. A cart proposal needs a request that names the cart, or a si
 SKU.
 
 The model makes at most four calls per turn within 20 seconds. PostgreSQL
-reserves a conservative upper bound (US$0.048) for each turn, also for the calls after the
+reserves a conservative upper bound (US$0.036) for each turn, also for the calls after the
 first one, and records the spend per shop day and month. An answer costs about US$0.001. The
 caps are US$2 a day and US$20 a month until an admin changes them at `/admin/assistant`; an
 empty field there means no cap, and the same page switches the assistant off. Each account or

@@ -92,7 +92,8 @@ DEADLINE = 20
 OUTPUT_TOKENS = 2500  # With what the model thinks before it writes.
 PROMPT_BYTES = 80_000
 MAX_ROUND_COST = 12_000_000
-MAX_TURN_COST = ROUNDS * MAX_ROUND_COST
+# Less than four of the dearest calls: a call is made only when its most still fits.
+MAX_TURN_COST = 3 * MAX_ROUND_COST
 # How well a search has to hit. Four in five questions about something else stay under the
 # first line, and only 1 of 183 right answers is lost under the second.
 CLOSE, FAR = 0.5, 0.3
@@ -625,6 +626,8 @@ async def rounds(
         last = round_index == ROUNDS - 1
         payload = len(json.dumps(messages, ensure_ascii=False).encode())
         if payload + len(shop.encode()) + prompt_overhead > PROMPT_BYTES:
+            raise TurnLimit
+        if turn.spend + MAX_ROUND_COST > MAX_TURN_COST:
             raise TurnLimit
         said: list[str] = []
         held: tuple[str, Kind] | None = None
