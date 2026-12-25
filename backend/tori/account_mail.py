@@ -477,6 +477,29 @@ def deposit_text(order: Order, payment: Payment, locale: Locale) -> str:
     )
 
 
+def cash_door_text(db: Session, order: Order, payment: Payment, locale: Locale) -> str:
+    goods = "\n".join(
+        f"- {quantity} × {name}"
+        for quantity, name in db.execute(
+            select(OrderLine.quantity, OrderLine.name)
+            .where(OrderLine.order_id == order.id)
+            .order_by(OrderLine.name, OrderLine.sku)
+        )
+    )
+    amount = f"{payment.expected_minor:,}".replace(",", "." if locale == "vi" else ",")
+    if locale == "en":
+        return (
+            f"Order ID: {order.id}\nItems:\n{goods}\n"
+            f"Total with delivery: {amount} ₫. Not paid yet: pay cash to the courier on "
+            "delivery."
+        )
+    return (
+        f"Mã đơn hàng: {order.id}\nSản phẩm:\n{goods}\n"
+        f"Tổng cộng, gồm phí giao hàng: {amount} ₫. Bạn chưa thanh toán: hãy trả tiền mặt "
+        "cho người giao khi nhận hàng."
+    )
+
+
 def render_message(message: MailMessage) -> tuple[str, str]:
     return message.subject, f"{message.body}\n\n{message.link}"
 
@@ -750,6 +773,12 @@ def prepare_message(db: Session, job: OutboxJob) -> MailMessage | None:
             payment = db.get(Payment, order.id)
             if payment is not None and payment.state == "deposit_paid":
                 body = deposit_text(order, payment, locale) + "\n\n" + body
+            elif (
+                payment is not None
+                and payment.method == "cash_delivery"
+                and payment.state == "cash_due"
+            ):
+                body = f"{body}\n\n{cash_door_text(db, order, payment, locale)}"
             return MailMessage(email, "confirm_order", link, subject, body)
         text = order_mail(db, job, order)
         return None if text is None else MailMessage(email, job.kind, link, *text)

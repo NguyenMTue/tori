@@ -30,6 +30,39 @@ test("signup and verification wait for deliberate submission", async ({ page }) 
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
+for (const [locale, field, send, sent, wait, again, repeated, later, change, rule] of [
+  ["vi", "Địa chỉ email", "Gửi email", "Nếu địa chỉ này chưa có tài khoản, một liên kết sẽ được gửi đến lan@exmaple.test.", "Gửi lại được sau 30 giây", "Gửi lại email", "Đã yêu cầu gửi lại.", "hãy thử lại sau 30 phút", "Dùng địa chỉ khác", "Mật khẩu cần ít nhất 12 ký tự."],
+  ["en", "Email address", "Send email", "If this address has no account yet, a link will arrive at lan@exmaple.test.", "Send again in 30 seconds", "Send the email again", "Requested again.", "try again in 30 minutes", "Use another address", "The password needs at least 12 characters."],
+] as const) test(`sign-up names the address, sends again after a wait and shows the password rule (${locale})`, async ({ page }) => {
+  await page.clock.install();
+  await page.addInitScript((value) => localStorage.setItem("tori-locale", value), locale);
+  const asked: unknown[] = [];
+  await page.route("**/api/auth/email/signup", (route) => {
+    asked.push(route.request().postDataJSON());
+    return route.fulfill({ status: 202, json: { accepted: true } });
+  });
+  await page.goto("/account/signup");
+  await page.getByLabel(field).fill("lan@exmaple.test");
+  await page.getByRole("button", { name: send }).click();
+  await expect(page.getByRole("status")).toContainText(sent);
+  for (const count of [2, 3]) {
+    await expect(page.getByRole("button", { name: wait })).toBeDisabled();
+    await page.clock.fastForward(30_000);
+    await page.getByRole("button", { name: again }).click();
+    await expect(page.getByRole("status")).toContainText(repeated);
+    await expect.poll(() => asked).toEqual(Array(count).fill({ email: "lan@exmaple.test" }));
+  }
+  // The server sends no fourth email in this half hour, so the page offers none.
+  await expect(page.getByText(later)).toBeVisible();
+  await expect(page.getByRole("button", { name: wait })).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.getByRole("button", { name: change }).click();
+  await expect(page.getByLabel(field)).toBeVisible();
+  await page.goto(`/account/verify#token=${token}`);
+  await expect(page.getByText(rule)).toBeVisible();
+  await expect(page.locator("input[name=password]")).toHaveAccessibleDescription(rule);
+});
+
 for (const [locale, field, words] of [
   ["vi", "Mật khẩu mới", "Chưa thực hiện được yêu cầu. Hãy thử lại sau ít phút."],
   ["en", "New password", "Could not complete this request. Try again in a few minutes."],
