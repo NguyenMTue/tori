@@ -18,14 +18,14 @@ import { TripDesk } from "./staff-trip";
 import { storeName, useStores, type Store } from "./use-stores";
 import { Loading, Nothing, WaitButton } from "./states";
 import { saved } from "./staff-saved";
-import { refusals, StaffCash } from "./staff-cash";
+import { ReceivedBike, refusals, StaffCash } from "./staff-cash";
 import { BikePhotos } from "./trade-in";
 import { NoNamesHint } from "./no-names-hint";
 
 type Summary = { id: string; state: string; cancelled?: boolean; payment_reviews: string[] };
 type Row = Summary & { customer_name?: string | null; placed_at?: string | null; currency: Currency; total_minor?: number | null };
 type OwnedBike = { id: string; sku: string; last_event_id: number };
-type TradeInCredit = { id: string; bike: string; condition: string; photo_ids: string[]; amount_minor: number; currency: Currency; store_id: number };
+type TradeInCredit = { id: string; bike: string; condition: string; photo_ids: string[]; amount_minor: number; currency: Currency; store_id: number; received_order_id?: string | null };
 type Order = Summary & {
   customer_name?: string | null;
   operator_store_id: number | null;
@@ -175,6 +175,8 @@ export function StaffOrder({ locale, role }: { locale: Locale; role: string }) {
     return store ? storeName(store, locale) : id;
   };
   const [oldBikeChecked, setOldBikeChecked] = useState(false);
+  const receivedWith = data?.trade_in?.received_order_id;
+  const checkBike = !!data?.trade_in && !receivedWith;
   const pickupStatus = useRef<HTMLParagraphElement>(null);
 
   async function act(action: string, body?: object, key?: string) {
@@ -240,11 +242,12 @@ export function StaffOrder({ locale, role }: { locale: Locale; role: string }) {
         <p ref={pickupStatus} tabIndex={-1}>{statusLabel(data.pickup.ready ? "ready_to_collect" : data.pickup.state, locale)}{!["collected", "released"].includes(data.pickup.state) && ` · ${new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Ho_Chi_Minh" }).format(new Date(data.pickup.starts_at))}`}</p>
         {data.pickup.state === "booked" && <div className="staff-actions">
           {/* "Ready" stays last: it goes away once pressed, and a late second click must not mark the order collected. */}
-          {data.trade_in && data.cash?.state !== "cash_due" && <label><input type="checkbox" checked={oldBikeChecked} onChange={(event) => setOldBikeChecked(event.target.checked)} /> {vi ? "Khách đã mang xe cũ đến và xe đúng như báo giá" : "The old bike is here and matches the quote"}</label>}
-          {data.cash?.state !== "cash_due" && <WaitButton busy={busy} error={problem} disabled={!!data.trade_in && !oldBikeChecked} onClick={() => void act("/collect", data.trade_in ? { trade_in_confirmed: true } : undefined)}>{vi ? "Xác nhận đã nhận hàng" : "Mark collected"}</WaitButton>}
+          {receivedWith && data.cash?.state !== "cash_due" && <ReceivedBike order={receivedWith} locale={locale} />}
+          {checkBike && data.cash?.state !== "cash_due" && <label><input type="checkbox" checked={oldBikeChecked} onChange={(event) => setOldBikeChecked(event.target.checked)} /> {vi ? "Khách đã mang xe cũ đến và xe đúng như báo giá" : "The old bike is here and matches the quote"}</label>}
+          {data.cash?.state !== "cash_due" && <WaitButton busy={busy} error={problem} disabled={checkBike && !oldBikeChecked} onClick={() => void act("/collect", checkBike ? { trade_in_confirmed: true } : undefined)}>{vi ? "Xác nhận đã nhận hàng" : "Mark collected"}</WaitButton>}
           {data.pickup.can_mark_ready && <WaitButton busy={busy} error={problem} onClick={() => void act("/ready")}>{vi ? "Báo sẵn sàng" : "Mark ready"}</WaitButton>}
         </div>}
-        {data.pickup.state === "booked" && data.trade_in && data.pickup.trade_in_refund_minor != null && <RefuseHandover locale={locale} busy={busy}
+        {data.pickup.state === "booked" && checkBike && data.pickup.trade_in_refund_minor != null && <RefuseHandover locale={locale} busy={busy}
           refund={data.pickup.trade_in_refund_minor} visits={data.pickup.trade_in_visits ?? []} currency={data.currency} send={(body) => void act("/trade-in-refusal", body, crypto.randomUUID())} />}
       </section>}
       {!!data.refunds?.length && <section className="admin-panel"><h2>{vi ? "Hoàn tiền" : "Refunds"}</h2>

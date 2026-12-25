@@ -52,7 +52,7 @@ from tori.orders import CashPaymentView, cash_view
 from tori.rates import Day, database_time, local_time
 from tori.size_exchange import exchange_views
 from tori.staff_pickup_queue import router as pickup_queue_router
-from tori.trade_in_credit import trade_in_photos
+from tori.trade_in_credit import old_bike_order, trade_in_photos
 from tori.workshop import capacity_states, service_names
 
 router = APIRouter(prefix="/admin")
@@ -167,6 +167,8 @@ class DeskTradeIn(BaseModel):
     currency: str
     # The store that quoted it from the photos.
     store_id: int
+    # An earlier order brought the old bike: staff do not ask for it again.
+    received_order_id: UUID | None
 
 
 class DeskOrder(DeskOrderSummary):
@@ -402,6 +404,7 @@ def order_detail(
             trade_in = trade_in.where(trade_in_scope(store_id))
         appointment = db.execute(pickup).one_or_none()
         credit = db.scalar(trade_in)
+        received = old_bike_order(db, credit) if credit is not None else None
         cash = cash_view(order, db.get(Payment, order.id))
         now = database_time(db)
         visits = (
@@ -493,7 +496,9 @@ def order_detail(
                             if visit.state == "booked"
                         )
                     )
-                    if credit is not None and appointment[0].state == "booked"
+                    if credit is not None
+                    and received is None
+                    and appointment[0].state == "booked"
                     else None,
                     trade_in_visits=[
                         HandoverVisit(
@@ -517,6 +522,7 @@ def order_detail(
                     amount_minor=order.snapshot["quote"]["trade_in_minor"],
                     currency=order.currency,
                     store_id=credit.store_id,
+                    received_order_id=received if received != order_id else None,
                 )
                 if credit is not None
                 else None
