@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useParams } from "react-router";
 import { Button } from "./components/ui/button";
 import { formatPrice, trackingText, type Currency, type Locale } from "./api";
+import { statusLabel } from "./staff-status";
 import { request, RequestError, useAdminData } from "./staff-request";
 import { pageName } from "./admin-nav";
 import { actions } from "./handover";
@@ -42,23 +43,6 @@ type Order = Summary & {
   returns: { id: string; unit_id: string; status: string; reason: string; condition: string | null; verified_issue: string | null; inspection_reason: string | null; photos?: string[]; exchange?: { sku: string; options: Record<string, string>; reserved: boolean; expires_at: string | null } | null; exchange_lot?: string | null }[];
 };
 
-// States whose own word would say something else, or nothing, to a reader.
-const englishStates: Record<string, string> = {
-  kept: "confirmed", active: "in progress", returning: "going back to the store", returned: "back at the store", restored: "back in stock",
-  quarantined: "set aside", allocated: "assigned", released: "hold released", saleable: "can be sold", wrong: "wrong item", ineligible: "not eligible",
-};
-const states: Record<string, string> = {
-  pending: "Đang chờ", checking: "Đang kiểm tra", kept: "Đã xác nhận", closed: "Đã đóng",
-  reserved: "Đã giữ chỗ", preparing: "Đang chuẩn bị", shipped: "Đã gửi", delivered: "Đã giao", cancelled: "Đã hủy",
-  returning: "Đang chuyển về cửa hàng", returned: "Đã về cửa hàng",
-  allocated: "Đã phân bổ", in_transit: "Đang chuyển", arrived: "Đã đến",
-  active: "Đang xử lý", awaiting_receipt: "Chờ nhận", quarantined: "Đã cách ly", restored: "Đã nhập lại kho",
-  held: "Đã giữ chỗ", booked: "Đã đặt lịch", collected: "Đã nhận hàng", released: "Đã hủy giữ chỗ", ready_to_collect: "Sẵn sàng để nhận",
-  requested: "Đã yêu cầu", approved: "Đã duyệt", rejected: "Đã từ chối", received: "Đã tiếp nhận", completed: "Đã hoàn tất", withdrawn: "Khách đã rút", exchanged: "Đã đổi",
-  saleable: "Có thể bán", damaged: "Hư hỏng", unused: "Chưa sử dụng", faulty: "Có lỗi", wrong: "Sai sản phẩm",
-  wrong_fit: "Không vừa", ineligible: "Không đủ điều kiện",
-};
-
 export const reviewReasons: Record<string, { vi: string; en: string }> = {
   invalid_provider_record: { vi: "Dữ liệu Stripe không khớp với đơn hàng", en: "The Stripe record does not match the order" },
   settlement_mismatch: { vi: "Stripe đã thu số tiền khác với đơn hàng", en: "Stripe collected a different amount than the order" },
@@ -90,10 +74,6 @@ const problems: Record<string, { vi: string; en: string }> = {
 
 function reviewText(reasons: string[], locale: Locale) {
   return `${locale === "vi" ? "Cần kiểm tra thanh toán" : "Payment needs review"}: ${reasons.map((reason) => reviewReasons[reason]?.[locale] ?? statusLabel(reason, locale)).join(" · ")}`;
-}
-
-export function statusLabel(state: string, locale: Locale) {
-  return (locale === "vi" ? states[state] : englishStates[state]) ?? state.replaceAll("_", " ");
 }
 
 /** "active" says only that a unit was not cancelled or returned; the shipment or pickup says whether the customer has it. */
