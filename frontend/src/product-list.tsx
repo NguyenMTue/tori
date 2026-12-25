@@ -1,15 +1,17 @@
 import { startTransition, useEffect, useOptimistic, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { Link, useSearchParams } from "react-router";
+import { Link, useLocation, useSearchParams } from "react-router";
 import { formatPrice, priceText } from "./api";
 import type { Display, Locale, ProductCard } from "./api";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
 import { Sheet, SheetClose, SheetContent, SheetFooter, SheetHeader, SheetTitle, SheetTrigger } from "./components/ui/sheet";
 import { BrandLogo } from "./brand-logo";
+import { useChat } from "./chat";
 import { bikeCutout, cutouts } from "./cutouts";
 import { ProductPhoto } from "./media";
 import { dongBound, RateCredit, usdCents } from "./rate-credit";
+import { pathTitle } from "./page-title";
 import { useReflow } from "./reflow";
 import { CardShapes, Nothing } from "./states";
 import { storeName, useStores } from "./use-stores";
@@ -125,6 +127,13 @@ export function ProductList<Card extends ProductCard>({ title, groupBy, groups, 
     ...(inStock ? [["in_stock", stockLabel] as [string, string]] : []),
     ...(place ? [["store", `${copy.at} ${storeName(place, locale)}`] as [string, string]] : []),
   ];
+  const { setDraft, setOpen } = useChat();
+  const { pathname } = useLocation();
+  function askAssistant() {
+    const wish = `${pathTitle(pathname, locale)}: ${active.map(([, label]) => label).join(", ")}.`;
+    setDraft(`${wish} ${locale === "vi" ? "Tori có sản phẩm nào gần với yêu cầu này không?" : "Which of your products come closest to this?"}`);
+    setOpen(true);
+  }
   const clear = () => set({ [groupBy]: "", size: "", min_price_vnd: "", max_price_vnd: "", in_stock: "", store: "" });
   // A group without products leaves the wheel; a size of another group would only give an empty list.
   const present = groups.filter(({ key }) => !all || all.some((card) => card[groupBy] === key));
@@ -186,7 +195,11 @@ export function ProductList<Card extends ProductCard>({ title, groupBy, groups, 
       </div>
     </div>
     {!swapped && items === undefined && !listed?.length && <CardShapes count={Math.min(result?.items?.length || 8, 12)} />}
-    {items?.length === 0 && !swapped && active.length > 0 && <Nothing next={<Button onClick={clear}>{locale === "vi" ? "Xem tất cả" : "Show all"}</Button>}>{locale === "vi" ? "Bỏ bớt bộ lọc để thấy thêm sản phẩm." : "Remove a filter to see more products."}</Nothing>}
+    {items?.length === 0 && !swapped && active.length > 0 && <Nothing next={<div className="toolbar justify-center">
+      <Button onClick={clear}>{locale === "vi" ? "Xem tất cả" : "Show all"}</Button>
+      <Button variant="outline" onClick={askAssistant}>{locale === "vi" ? "Hỏi trợ lý AI" : "Ask the AI assistant"}</Button>
+      <Link className="link" to="/faq">{locale === "vi" ? "Câu hỏi thường gặp" : "Frequently asked questions"}</Link>
+    </div>}>{locale === "vi" ? "Bỏ bớt bộ lọc để thấy thêm sản phẩm." : "Remove a filter to see more products."}</Nothing>}
     {!!listed?.length && <ul className="shop-list" aria-label={title} aria-busy={items === undefined || undefined} ref={list}>
       {listed.map((card, index) => <li key={card.slug}>
         <Link className="shop-tile" to={path(card)} viewTransition={!!transitionName}>
