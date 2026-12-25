@@ -32,7 +32,7 @@ type Quote = { version: number; reason: string; starts_at: string | null; total_
 type StaffQuote = Quote & { held_parts: Part[]; consumed_parts: Part[] };
 
 class ApiError extends Error {
-  constructor(public status: number, public code?: string, public detail: { minutes?: number; since?: string; allowed_from?: string } = {}) { super(`${status}: ${code ?? "request_failed"}`); }
+  constructor(public status: number, public code?: string, public detail?: unknown) { super(`${status}: ${code ?? "request_failed"}`); }
 }
 
 async function read<T>(path: string, options?: RequestInit): Promise<T> {
@@ -61,20 +61,6 @@ const when = (locale: Locale, date: string, dateStyle?: "medium") => clock(local
 
 const switchedOff = (text: Text) => text("The workshop is not taking bookings for this service right now.", "Xưởng hiện tạm ngừng nhận lịch cho dịch vụ này.");
 
-/** Why the finished work was not saved, and from when it can be. */
-function workRefused({ code, detail: { minutes = 0, since = "", allowed_from = "" } }: ApiError, text: Text) {
-  const at = (time: string) => when(text("en", "vi") as Locale, time, "medium");
-  // The clock shows whole minutes, so name the first one that is late enough.
-  const from = allowed_from && at(new Date(Date.parse(allowed_from) + 59_999).toISOString());
-  if (code === "repair_work_over_clock") return text(`Only ${minutes} min have passed since this work could begin (${at(since)}). Enter the minutes really worked, or save this number from ${from}.`, `Mới qua ${minutes} phút kể từ lúc được phép làm (${at(since)}). Hãy nhập đúng số phút đã làm, hoặc lưu số phút này từ ${from}.`);
-  if (code === "repair_work_not_begun") return text(`With 0 minutes there is no work to save yet. Enter the minutes worked. From ${from}, the planned start, 0 minutes ends this booking and frees its parts.`, `0 phút thì chưa có việc nào để lưu. Hãy nhập số phút đã làm. Từ ${from}, giờ bắt đầu dự kiến, 0 phút sẽ kết thúc lịch này và trả lại phụ tùng đang giữ.`);
-  if (code === "repair_work_over_quote") return text(`The customer approved ${minutes} min. Save at most that, then send a new quote for the rest.`, `Khách đã duyệt ${minutes} phút. Chỉ lưu tối đa số phút đó, rồi gửi báo giá mới cho phần còn lại.`);
-  if (code === "repair_work_parts_not_held") return text("More parts were entered than are held for this work. Lower the used quantity.", "Số phụ tùng đã nhập nhiều hơn số đang giữ cho công việc này. Hãy giảm số lượng đã dùng.");
-  if (code === "repair_work_minutes_missing") return text("Enter the minutes worked: parts were used or the repair is marked finished.", "Hãy nhập số phút đã làm, vì đã có phụ tùng được dùng hoặc đã chọn “Đã sửa xong”.");
-  if (code === "repair_work_not_active") return text("This work was already saved. Reload the page to see it.", "Công việc này đã được lưu trước đó. Hãy tải lại trang để xem.");
-  if (code === "repair_work_finished") return text("This repair is finished. It takes no new quote.", "Xe này đã sửa xong, không gửi thêm báo giá được.");
-}
-
 function errorCopy(cause: unknown, text: Text) {
   if (cause instanceof ApiError) {
     if (cause.code === "service_unavailable") return switchedOff(text);
@@ -89,8 +75,6 @@ function errorCopy(cause: unknown, text: Text) {
     if (cause.code === "repair_quote_changed") return text("The quote changed. Review the current version before deciding.", "Báo giá đã thay đổi. Hãy xem phiên bản hiện tại trước khi quyết định.");
     if (cause.code === "repair_parts_unavailable" || cause.code === "repair_fit_unavailable") return text("The listed parts could not be confirmed. Ask the workshop to update the quote.", "Chưa thể xác nhận phụ tùng trong báo giá. Hãy yêu cầu xưởng cập nhật.");
     if (cause.code === "repair_work_report_required") return text("Record completed minutes and used parts before issuing a new quote.", "Hãy ghi số phút đã làm và phụ tùng đã dùng trước khi gửi báo giá mới.");
-    const refused = workRefused(cause, text);
-    if (refused) return refused;
     if (cause.status === 429) return text("Too many requests. Wait one minute and try again.", "Có quá nhiều yêu cầu. Hãy đợi một phút rồi thử lại.");
     if (cause.status === 401 || cause.status === 403) return text("You don’t have access to this page or action.", "Bạn không có quyền truy cập trang hoặc thao tác này.");
   }
@@ -307,7 +291,8 @@ export function WorkshopBooking({ locale }: { locale: Locale }) {
   </section>;
 }
 
-export function AssessmentDesk({ locale }: { locale: Locale }) {
+/** `refused` comes from the staff pages, so customers do not load its texts. */
+export function AssessmentDesk({ locale, refused }: { locale: Locale; refused: Refused }) {
   const text = language(locale);
   const [bookings, setBookings] = useState<StaffBooking[]>();
   const [selected, setSelected] = useState<StaffBooking>();
@@ -338,11 +323,13 @@ export function AssessmentDesk({ locale }: { locale: Locale }) {
       <PageButtons locale={locale} offset={offset} go={setOffset} size={50} more={bookings?.length === 50} />
       </ViewTabs>
     </article>
-    {selected && <AssessmentEditor key={selected.id} locale={locale} initial={selected} onChange={refresh} />}
+    {selected && <AssessmentEditor key={selected.id} locale={locale} refused={refused} initial={selected} onChange={refresh} />}
   </section>;
 }
 
-function AssessmentEditor({ locale, initial, onChange }: { locale: Locale; initial: StaffBooking; onChange: () => void }) {
+type Refused = (cause: unknown, locale: Locale) => string | undefined;
+
+function AssessmentEditor({ locale, refused, initial, onChange }: { locale: Locale; refused: Refused; initial: StaffBooking; onChange: () => void }) {
   const text = language(locale);
   const path = `/admin/bookings/${initial.id}`;
   const [booking, setBooking] = useState<Booking>(initial);
@@ -374,7 +361,7 @@ function AssessmentEditor({ locale, initial, onChange }: { locale: Locale; initi
     {initial.visit && <p>{[initial.visit[`name_${locale}`] ?? initial.visit.name, options(initial.visit, locale), initial.visit.sku].filter(Boolean).join(" · ")}</p>}
     <Link to={`/workshop/bookings/${booking.id}`}>{text("Customer booking link", "Liên kết lịch hẹn cho khách")}</Link>
     <p>{text("Contact", "Liên hệ")}: {initial.contact ?? text("Not recorded", "Chưa có")}</p>
-    {error != null && !quoteProblem && <p role="alert">{errorCopy(error, text)}</p>}
+    {error != null && !quoteProblem && <p role="alert">{refused(error, locale) ?? errorCopy(error, text)}</p>}
     {(booking.state === "booked" || booking.state === "checked_in") && <WaitButton busy={busy} onClick={() => act(async () => {
       setBooking(await post<Booking>(`${path}/${booking.state === "booked" ? "check-in" : "complete"}`, { revision: booking.revision })); onChange();
     })}>{booking.state === "booked" ? text("Check in bike", "Tiếp nhận xe") : repair ? text("Complete assessment", "Hoàn tất kiểm tra") : text("Complete visit", "Hoàn tất lịch hẹn")}</WaitButton>}
