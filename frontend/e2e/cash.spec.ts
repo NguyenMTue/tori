@@ -71,3 +71,22 @@ for (const [reason, sentence] of [
   await expect(page.getByText(sentence)).toBeVisible();
   await expect(page.getByRole("radio")).toHaveCount(0);
 });
+
+test("a fourth unpaid cash order is refused in the choice", async ({ page, isMobile }) => {
+  await signIn(page, `cash-${isMobile ? "phone" : "desktop"}@example.test`);
+  await page.route("**/api/orders", (route) => route.fulfill({ status: 409, json: { detail: { code: "cash_phone_limit" } } }));
+  await review(page);
+  await page.getByRole("radio", { name: /Trả tiền mặt tại quầy khi nhận hàng/ }).click();
+  await expect(page.getByRole("radio", { name: /Trả tiền mặt/ })).toBeChecked();
+  await page.getByRole("button", { name: "Đặt hàng, trả tiền khi nhận" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "Số điện thoại này đang có 3 đơn chưa trả tiền." })).toBeVisible();
+  await expect(page.getByRole("radio", { name: "Trả bằng thẻ ngay bây giờ" })).toBeEnabled();
+  await accessible(page, "checkout-phone-limit");
+  // The account's own limit is known before the order is sent.
+  await page.route("**/api/quotes/preview", (route) => route.request().postDataJSON().payment_method
+    ? route.fulfill({ status: 409, json: { detail: { code: "cash_order_limit" } } }) : route.continue());
+  await page.getByRole("button", { name: "Đặt hàng, trả tiền khi nhận" }).click();
+  await expect(page.getByText("Bạn đang có 3 đơn chưa trả tiền.")).toBeVisible();
+  await page.getByRole("radio", { name: "Trả bằng thẻ ngay bây giờ" }).click();
+  await expect(page.getByRole("button", { name: "Đặt hàng, trả tiền khi nhận" })).toHaveCount(0);
+});

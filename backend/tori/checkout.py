@@ -42,6 +42,7 @@ from tori.models import (
     GuestSession,
     Inventory,
     Order,
+    Payment,
     PickupSlot,
     Product,
     ProductTranslation,
@@ -77,6 +78,7 @@ router = APIRouter()
 guest_cookie = "__Host-tori-guest"
 max_line_quantity = 10
 max_cart_lines = 10
+max_cash_orders = 3
 unwritten_cart = UUID(int=0)
 CashMethod = Literal["cash_pickup", "cash_delivery"]
 PaymentMethod = Literal["card", "no_charge", "cash_pickup", "cash_delivery"]
@@ -298,12 +300,40 @@ def lock_login_user(
     return user
 
 
-def require_cash_customer(request: Request, db: Database) -> None:
+def require_cash_customer(request: Request, db: Database) -> UUID:
     user = lock_login_user(request, db)
     if user is None or user.role != "customer":
         raise HTTPException(401, detail={"code": "cash_sign_in_required"})
     if user.email_verified_at is None:
         raise HTTPException(403, detail={"code": "cash_email_unverified"})
+    return user.id
+
+
+def cash_phone(value: str) -> str:
+    """One Vietnamese number has one form: 0901..., +84 901... and 0084901... agree."""
+    digits = "".join(str(int(char)) for char in value if char.isdecimal()).lstrip("0")
+    if len(digits) >= 11:
+        digits = digits.removeprefix("84").lstrip("0")
+    return digits
+
+
+def limit_cash_orders(db: Database, account: UUID, phone: str | None = None) -> None:
+    """Refuse a fourth open unpaid cash order; the caller holds the account's lock."""
+    open_orders = select(Order).join(Payment).where(Payment.state == "cash_due")
+    mine = open_orders.where(Order.principal == account).with_only_columns(func.count())
+    if db.scalars(mine).one() >= max_cash_orders:
+        raise conflict("cash_order_limit")
+    if phone is None:
+        return
+    phone = cash_phone(phone)
+    # Held to the end: orders of other accounts with this number wait and then see ours.
+    db.execute(select(func.pg_advisory_xact_lock(15026, func.hashtext(phone))))
+    # shortcut: reads every open cash order, add a column when there are thousands.
+    phones = db.scalars(
+        open_orders.with_only_columns(Order.snapshot["contact"]["phone"].astext)
+    )
+    if sum(cash_phone(row or "") == phone for row in phones) >= max_cash_orders:
+        raise conflict("cash_phone_limit")
 
 
 def lock_guest(
@@ -785,8 +815,10 @@ def project_checkout(
     *,
     preview: bool,
 ) -> tuple[Checkout, CartView, CheckoutOffer, PickupSlot | None, datetime | None]:
-    if data.payment_method is not None:
-        require_cash_customer(request, db)
+    # A preview leaves a guest's checkout with the guest, so ask the session who it is.
+    payer = (
+        require_cash_customer(request, db) if data.payment_method is not None else None
+    )
     checkout = active_checkout(request, response, db, create=not preview)
     if checkout.id != data.checkout_id:
         raise HTTPException(404, detail={"code": "checkout_not_found"})
@@ -796,6 +828,8 @@ def project_checkout(
     snapshot = cart_view(db, cart)
     now = snapshot.server_time
     rate = checkout_rate(db, data, now)
+    if payer is not None:
+        limit_cash_orders(db, payer)
     services = service_offers(db, snapshot, data, rate)
     keys = {day_key(service.store_id, service.starts_at) for service in services}
     bind_fit(

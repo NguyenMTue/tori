@@ -26,6 +26,7 @@ from tori import staff_pickup_queue
 from tori.account_mail import mails_per_recipient, recipient_allowed
 from tori.aftercare import reserve_refund
 from tori.auth import half_hour, passwords
+from tori.checkout import cash_phone
 from tori.db import database_engine
 from tori.main import app
 from tori.models import (
@@ -1779,3 +1780,132 @@ def test_cash_method_mismatch_and_void_order_refund_payout(
                 db.scalars(select(Refund.id).where(Refund.order_id == cash_id)).all()
                 == []
             )
+
+
+def restock(sku: str, quantity: int) -> None:
+    with Session(database_engine()) as db, db.begin():
+        db.execute(
+            update(Inventory)
+            .where(
+                Inventory.variant_id.in_(select(Variant.id).where(Variant.sku == sku))
+            )
+            .values(on_hand=quantity)
+        )
+
+
+def test_an_account_has_at_most_three_open_unpaid_cash_orders(
+    checkout_data: tuple[TestClient, str, list[int]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    buyer, sku, stores = checkout_data
+    monkeypatch.setenv("TORI_CASH_ENABLED", "1")
+    sign_in(buyer)
+    restock(sku, 10)
+    orders = [pickup_order(buyer, sku, stores[0], str(n))[0] for n in range(3)]
+    destination = {
+        "pickup_store_id": stores[0],
+        "pickup_slot_id": pickup_slot(stores[0]),
+    }
+    card = pay_request(buyer, sku, 1, **destination)
+    asked = {
+        "checkout_id": card["checkout_id"],
+        "revision": card["revision"],
+        "locale": "vi",
+        "payment_method": "cash_pickup",
+        **destination,
+    }
+    for path in ("/api/quotes/preview", "/api/quotes"):
+        refused = buyer.post(path, headers=headers, json=asked)
+        assert refused.status_code == 409, refused.text
+        assert refused.json()["detail"]["code"] == "cash_order_limit"
+    revision = buyer.get(f"/api/orders/{orders[0]}").json()["revision"]
+    cancelled = buyer.post(
+        f"/api/orders/{orders[0]}/cancel",
+        headers=cash_headers("cancel"),
+        json={"revision": revision},
+    )
+    assert cancelled.status_code == 200, cancelled.text
+    pickup_order(buyer, sku, stores[0], "again")
+    # Only cash is limited.
+    card = pay_request(buyer, sku, 1, **destination)
+    paid = buyer.post("/api/orders", headers=cash_headers("card"), json=card)
+    assert paid.status_code == 201, paid.text
+
+
+def test_racing_accounts_share_the_three_cash_orders_of_one_phone(
+    checkout_data: tuple[TestClient, str, list[int]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    buyer, sku, stores = checkout_data
+    monkeypatch.setenv("TORI_CASH_ENABLED", "1")
+    # One product each: another order's stock change would refuse the frozen quote.
+    skus = [sku, *(f"{sku}-{n}" for n in range(4))]
+    with Session(database_engine()) as db, db.begin():
+        bike = db.scalars(select(Variant).where(Variant.sku == sku)).one()
+        for n, other in enumerate(skus[1:]):
+            twin = Variant(
+                product_id=bike.product_id,
+                bike_id=bike.bike_id,
+                options={"size": f"M{n}", "finish": "black"},
+                size=f"M{n}",
+                finish="black",
+                sku=other,
+                price_vnd=bike.price_vnd,
+                weight_grams=bike.weight_grams,
+            )
+            db.add(twin)
+            db.flush()
+            db.add(Inventory(store_id=stores[0], variant_id=twin.id, on_hand=1))
+    number = f"84{uuid4().int % 10**7:07d}"
+    spellings = [f"0{number}", f"+84 {number}", f"0084-{number}", f"84 0{number}"]
+    buyers = [
+        buyer,
+        *(TestClient(app, base_url=origin, client=(f"{n}-{sku}", 1)) for n in range(4)),
+    ]
+    bodies: list[dict[str, object]] = []
+    phones = [*spellings, f"1{number}"]
+    for client, phone, item in zip(buyers, phones, skus, strict=True):
+        sign_in(client)
+        body = pay_request(
+            client,
+            item,
+            1,
+            pickup_store_id=stores[0],
+            pickup_slot_id=pickup_slot(stores[0]),
+            payment_method="cash_pickup",
+        )
+        bodies.append({**body, "payment_method": "cash_pickup", "phone": phone})
+    assert together(
+        *(
+            (client, "/api/orders", "race", body)
+            for client, body in zip(buyers[:4], bodies[:4], strict=True)
+        )
+    ) == [201, 201, 201, 409]
+    # Orders already placed answer their own retry; the refused one names the phone.
+    answers = [
+        client.post("/api/orders", headers=cash_headers("race"), json=body)
+        for client, body in zip(buyers, bodies, strict=True)
+    ]
+    assert sorted(answer.status_code for answer in answers) == [201, 201, 201, 201, 409]
+    assert [
+        answer.json()["detail"]["code"]
+        for answer in answers
+        if answer.status_code == 409
+    ] == ["cash_phone_limit"]
+    assert sum(on_hand(item)[0][0] for item in skus) == 1
+
+
+@pytest.mark.parametrize(
+    ("typed", "form"),
+    [
+        ("0901 234 567", "901234567"),
+        ("+84 (0)901-234-567", "901234567"),
+        ("0084901234567", "901234567"),
+        ("0841 234 567", "841234567"),
+        ("+84841234567", "841234567"),
+        ("٠٩٠١٢٣٤٥٦٧", "901234567"),
+        ("none", ""),
+    ],
+)
+def test_one_phone_has_one_form(typed: str, form: str) -> None:
+    assert cash_phone(typed) == form
