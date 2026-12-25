@@ -138,37 +138,47 @@ class RefundView(BaseModel):
     includes_delivery_fee: bool
 
 
-PaymentStatus = Literal["unpaid", "checking", "paid", "no_charge", "refunded"]
+PaymentStatus = Literal[
+    "unpaid", "checking", "deposit_paid", "paid", "no_charge", "refunded"
+]
 
 
 def customer_payment_status(
-    order_state: str, payment: Payment | None, refunds: list[Refund]
+    order_state: str,
+    total_minor: int,
+    payment: Payment | None,
+    refunds: list[Refund],
 ) -> PaymentStatus:
     """Return a customer-safe payment state without trusting the order state alone."""
     if payment is None:
         return "checking"
     if payment.method == "no_charge" or payment.state == "no_charge":
         return "no_charge"
+    # The order kept its first payment, so a reversal only sends a second one back.
+    kept = payment.state in ("captured", "deposit_paid", "cash_received", "void")
     effective_refunds = [
         refund
         for refund in refunds
-        if not (
-            refund.operation.startswith("reversal:") and payment.state == "captured"
-        )
+        if not (kept and refund.operation.startswith("reversal:"))
     ]
+    # After a deposit the rest was paid in cash: both parts have to be back.
+    paid_minor = (
+        total_minor if payment.state == "cash_received" else payment.expected_minor
+    )
     succeeded_refunds = [
         refund for refund in effective_refunds if refund.status == "succeeded"
     ]
     if (
         succeeded_refunds
-        and sum(refund.amount_minor for refund in succeeded_refunds)
-        >= payment.expected_minor
+        and sum(refund.amount_minor for refund in succeeded_refunds) >= paid_minor
     ):
         return "refunded"
-    if payment.method in ("cash_pickup", "cash_delivery"):
-        return "paid" if payment.state == "cash_received" else "unpaid"
-    if payment.state == "captured":
+    if payment.state in ("captured", "cash_received"):
         return "paid"
+    if payment.method in ("cash_pickup", "cash_delivery"):
+        return "unpaid"
+    if payment.state == "deposit_paid":
+        return "deposit_paid"
     if (
         order_state == "checking"
         or payment.review_reason is not None
@@ -729,7 +739,9 @@ def get_order(
             deadline=order.deadline,
             currency=order.currency,
             total_minor=order.total_minor,
-            payment_status=customer_payment_status(order_state, payment, refunds),
+            payment_status=customer_payment_status(
+                order_state, order.total_minor, payment, refunds
+            ),
             cash=cash_view(order, payment),
             deposit_minor=quote.deposit_minor,
             fee_minor=quote.fee_minor,

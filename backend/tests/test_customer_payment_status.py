@@ -34,22 +34,24 @@ def payment(
             payment(state="cash_received", method="cash_pickup"),
             "paid",
         ),
+        ("kept", payment(state="deposit_paid"), "deposit_paid"),
+        ("kept", payment(state="cash_received"), "paid"),
     ],
 )
 def test_customer_payment_statuses(
     order_state: str, payment_row: Payment, expected: str
 ) -> None:
-    assert customer_payment_status(order_state, payment_row, []) == expected
+    assert customer_payment_status(order_state, 100, payment_row, []) == expected
 
 
 def test_customer_payment_status_checks_when_payment_is_missing() -> None:
-    assert customer_payment_status("pending", None, []) == "checking"
+    assert customer_payment_status("pending", 100, None, []) == "checking"
 
 
 def test_customer_payment_status_checks_payment_marked_for_review() -> None:
     assert (
         customer_payment_status(
-            "kept", payment(state="pending", review_reason="manual_review"), []
+            "kept", 100, payment(state="pending", review_reason="manual_review"), []
         )
         == "checking"
     )
@@ -61,7 +63,7 @@ def test_customer_payment_status_keeps_paid_until_refund_is_confirmed() -> None:
     )
     assert (
         customer_payment_status(
-            "kept", payment(state="captured"), cast(list[Refund], [refund])
+            "kept", 100, payment(state="captured"), cast(list[Refund], [refund])
         )
         == "paid"
     )
@@ -73,7 +75,7 @@ def test_customer_payment_status_reports_confirmed_full_refund() -> None:
     )
     assert (
         customer_payment_status(
-            "kept", payment(state="captured"), cast(list[Refund], [refund])
+            "kept", 100, payment(state="captured"), cast(list[Refund], [refund])
         )
         == "refunded"
     )
@@ -85,7 +87,7 @@ def test_customer_payment_status_ignores_reversal_refund_for_captured_payment() 
     )
     assert (
         customer_payment_status(
-            "kept", payment(state="captured"), cast(list[Refund], [refund])
+            "kept", 100, payment(state="captured"), cast(list[Refund], [refund])
         )
         == "paid"
     )
@@ -97,7 +99,7 @@ def test_customer_payment_status_reports_reversal_refund_when_reversal_is_due() 
     )
     assert (
         customer_payment_status(
-            "checking", payment(state="reversal_due"), cast(list[Refund], [refund])
+            "checking", 100, payment(state="reversal_due"), cast(list[Refund], [refund])
         )
         == "refunded"
     )
@@ -109,7 +111,7 @@ def test_customer_payment_status_reports_reversal_refund_after_payment_closed() 
     )
     assert (
         customer_payment_status(
-            "closed", payment(state="closed"), cast(list[Refund], [refund])
+            "closed", 100, payment(state="closed"), cast(list[Refund], [refund])
         )
         == "refunded"
     )
@@ -120,5 +122,48 @@ def test_customer_payment_status_keeps_closed_or_void_payment_unpaid(
     payment_state: str,
 ) -> None:
     assert (
-        customer_payment_status("closed", payment(state=payment_state), []) == "unpaid"
+        customer_payment_status("closed", 100, payment(state=payment_state), [])
+        == "unpaid"
     )
+
+
+def refund_row(
+    amount: int, status: str = "succeeded", operation: str = "refund:original"
+) -> Refund:
+    return Refund(
+        order_id=uuid4(), amount_minor=amount, status=status, operation=operation
+    )
+
+
+@pytest.mark.parametrize(
+    ("order_state", "payment_state", "expected"),
+    [
+        ("kept", "deposit_paid", "deposit_paid"),
+        ("kept", "cash_received", "paid"),
+        ("closed", "void", "checking"),
+    ],
+)
+def test_customer_payment_status_ignores_a_second_deposit_sent_back(
+    order_state: str, payment_state: str, expected: str
+) -> None:
+    refunds = [refund_row(100, operation="reversal:second-payment")]
+    if payment_state == "void":
+        refunds.append(refund_row(100, "due"))
+    row = payment(state=payment_state)
+    assert customer_payment_status(order_state, 1000, row, refunds) == expected
+
+
+def test_customer_payment_status_reports_a_returned_deposit() -> None:
+    row = payment(state="void")
+    assert customer_payment_status("closed", 1000, row, [refund_row(100)]) == "refunded"
+
+
+@pytest.mark.parametrize(
+    ("cash_status", "expected"), [("cash_due", "paid"), ("succeeded", "refunded")]
+)
+def test_customer_payment_status_waits_for_the_card_and_the_cash_refund(
+    cash_status: str, expected: str
+) -> None:
+    refunds = [refund_row(100), refund_row(900, cash_status, "refund:original:rest")]
+    row = payment(state="cash_received")
+    assert customer_payment_status("kept", 1000, row, refunds) == expected
