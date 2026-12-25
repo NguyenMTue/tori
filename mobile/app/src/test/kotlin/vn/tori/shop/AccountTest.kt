@@ -20,11 +20,13 @@ class AccountTest {
 
     /** Keeps the cookies of one test, as the phone's web engine does. */
     private object Cookies : CookieJar {
+        @Volatile
         var kept = emptyList<Cookie>()
         override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) { kept = cookies.filter { it.expiresAt > System.currentTimeMillis() } }
         override fun loadForRequest(url: HttpUrl) = kept
     }
 
+    @Volatile
     private var changes = 0
     private val signedIn get() = shop.requests.last().headers["Cookie"] == "__Host-tori=secret"
     private val model by lazy {

@@ -74,8 +74,9 @@ class AccountViewModel(private val api: ToriApi, private val onSession: () -> Un
                 mutableState.update { it.copy(busy = false, error = answer.error) }
                 return@launch
             }
-            mutableState.value = AccountState(profile = answer)
+            // First, so that no page shows the new account beside the old cart.
             onSession()
+            mutableState.value = AccountState(profile = answer)
             refresh()
         }
     }
