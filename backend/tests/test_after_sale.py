@@ -231,6 +231,15 @@ def test_a_test_ride_needs_the_bike_in_stock_at_that_store(
         assert quoted.status_code == 404
 
 
+def test_every_bike_on_the_floor_can_be_chosen_for_a_test_ride(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    client, sku, stores = checkout_data
+    added = [add_size(sku, f"S{number}", stores) for number in range(201)]
+    listed = {row["sku"] for row in client.get("/api/test-rides/bikes").json()}
+    assert {sku, *added} <= listed
+
+
 @contextmanager
 def switched_off(code: str) -> Iterator[None]:
     """What the administrator's "Turn off service" button leaves behind."""
