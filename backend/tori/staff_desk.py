@@ -16,8 +16,10 @@ from tori.fulfilment import (
     BookingView,
     CashRefundView,
     ExchangeView,
+    RefundView,
     ShipmentView,
     TransferView,
+    cancelled_orders,
     pickup_announced,
     require_announceable,
     require_store,
@@ -33,6 +35,7 @@ from tori.models import (
     Payment,
     PickupSlot,
     Refund,
+    RefundUnit,
     ReturnClaim,
     Shipment,
     Transfer,
@@ -42,7 +45,7 @@ from tori.orders import CashPaymentView, cash_view
 from tori.rates import Day, database_time, local_time
 from tori.size_exchange import exchange_views
 from tori.staff_pickup_queue import router as pickup_queue_router
-from tori.workshop import capacity_states
+from tori.workshop import capacity_states, service_names
 
 router = APIRouter(prefix="/admin")
 router.include_router(pickup_queue_router)
@@ -73,6 +76,7 @@ def review_reasons(db: Session, order_ids: list[UUID]) -> dict[UUID, list[str]]:
 class DeskOrderSummary(BaseModel):
     id: UUID
     state: str
+    cancelled: bool
     payment_reviews: list[str]
 
 
@@ -120,6 +124,8 @@ class DeskOrder(DeskOrderSummary):
     cash: CashPaymentView | None
     cash_deadline: datetime | None
     cash_refunds: list[CashRefundView]
+    currency: str
+    refunds: list[RefundView]
     shipments: list[ShipmentView]
     transfers: list[TransferView]
     units: list[DeskUnit]
@@ -172,6 +178,36 @@ def can_mark_ready(db: Session, order: Order, appointment: Appointment) -> bool:
     except HTTPException:
         return False
     return True
+
+
+def store_refunds(
+    db: Session, order_id: UUID, store_id: int | None
+) -> list[RefundView]:
+    """Every refund, or for a store its own part of those with items of more stores."""
+    query = (
+        select(Refund, func.count(RefundUnit.unit_id), func.sum(OrderUnit.net_minor))
+        .outerjoin(RefundUnit, RefundUnit.refund_id == Refund.id)
+        .outerjoin(OrderUnit, OrderUnit.id == RefundUnit.unit_id)
+        .where(Refund.order_id == order_id)
+        .group_by(Refund.id)
+        .order_by(Refund.id)
+    )
+    items = {refund.id: count for refund, count, _ in db.execute(query)}
+    if store_id is not None:
+        # A payment that was not kept goes back whole; a delivery fee alone is no store's.
+        whole = Refund.operation.startswith("reversal:")
+        visits = select(Booking.id).where(Booking.store_id == store_id)
+        query = query.where(
+            or_(whole, unit_scope(store_id), Refund.booking_id.in_(visits))
+        )
+    return [
+        RefundView.model_validate(refund)
+        if count == items[refund.id]
+        else RefundView(
+            amount_minor=own, status=refund.status, includes_delivery_fee=False
+        )
+        for refund, count, own in db.execute(query)
+    ]
 
 
 def order_match(term: str) -> ColumnElement[bool]:
@@ -229,10 +265,12 @@ def orders(
             .limit(limit)
         ).all()
         reasons = review_reasons(db, [order_id for order_id, _, _ in rows])
+        cancelled = cancelled_orders(db, list(reasons))
         return [
             DeskOrderRow(
                 id=order_id,
                 state=state,
+                cancelled=order_id in cancelled,
                 payment_reviews=reasons[order_id],
                 customer_name=name,
             )
@@ -284,6 +322,7 @@ def order_detail(
         return DeskOrder(
             id=order.id,
             state=order.state,
+            cancelled=order.id in cancelled_orders(db, [order.id]),
             payment_reviews=review_reasons(db, [order.id])[order.id],
             operator_store_id=store_id,
             cash=cash,
@@ -298,6 +337,8 @@ def order_detail(
             ]
             if cash is not None and actor.role == "admin"
             else [],
+            currency=order.currency,
+            refunds=store_refunds(db, order.id, store_id),
             shipments=[
                 ShipmentView.model_validate(row)
                 for row in db.scalars(shipments.order_by(Shipment.id))
@@ -424,6 +465,8 @@ class DeskBooking(BaseModel):
     id: UUID
     order_id: UUID | None
     name: str
+    name_en: str
+    name_vi: str
     starts_at: datetime
     ends_at: datetime
     state: str
@@ -465,6 +508,7 @@ def workshop_calendar(
                     id=row.id,
                     order_id=row.order_id,
                     name=row.name,
+                    **service_names(db, row),
                     starts_at=row.starts_at,
                     ends_at=row.ends_at,
                     state=row.state,

@@ -15,7 +15,7 @@ type Store = { id: number; name_en: string; name_vi: string };
 type Service = { code: string; name_en: string; name_vi: string; assessment: boolean; price_vnd: number; minutes: number };
 type Catalogue = { services: Service[]; stores: Store[] };
 type Availability = { starts_at: string[]; service_revision: number };
-type Booking = { id: string; name: string; store_id: number; store_name_en: string; store_name_vi: string; service_code: string; revision: number; state: string; starts_at: string; ends_at: string };
+type Booking = { id: string; name: string; name_en?: string; name_vi?: string; store_id: number; store_name_en: string; store_name_vi: string; service_code: string; revision: number; state: string; starts_at: string; ends_at: string };
 type Part = { variant_id: number; lot: string; quantity: number };
 type Line = { kind: "labour" | "part"; description: string; amount_vnd: number; minutes: number; part?: Part; fit_evidence_id?: number | null };
 type StaffBooking = Booking & { contact: string | null };
@@ -70,7 +70,7 @@ const scopes: Record<string, [string, string]> = {
   "build-check": ["Assembly and safety check.", "Lắp ráp và kiểm tra an toàn."],
 };
 
-function SlotPicker({ locale, service, stores, storeId, askContact, onPick, busy }: { locale: Locale; service: string; stores: Store[]; storeId?: number; askContact?: boolean; onPick: (store: number, start: string, revision: number, contact: string) => Promise<void>; busy: boolean }) {
+function SlotPicker({ locale, service, stores, storeId, bookingId, askContact, onPick, busy }: { locale: Locale; service: string; stores: Store[]; storeId?: number; bookingId?: string; askContact?: boolean; onPick: (store: number, start: string, revision: number, contact: string) => Promise<void>; busy: boolean }) {
   const text = language(locale);
   const [store, setStore] = useState(storeId ?? stores[0]?.id ?? 0);
   const [day, setDay] = useState(today);
@@ -82,11 +82,11 @@ function SlotPicker({ locale, service, stores, storeId, askContact, onPick, busy
   useEffect(() => {
     const controller = new AbortController();
     setSlots(undefined); setChosen(""); setError(undefined);
-    if (store && day) read<Availability>(`/workshop/availability?${new URLSearchParams({ store_id: String(store), day, service })}`, { signal: controller.signal })
+    if (store && day) read<Availability>(`/workshop/availability?${new URLSearchParams({ store_id: String(store), day, service, ...(bookingId ? { booking_id: bookingId } : {}) })}`, { signal: controller.signal })
       .then((result) => { if (!controller.signal.aborted) setSlots(result); })
       .catch((cause) => { if (!controller.signal.aborted) setError(cause); });
     return () => controller.abort();
-  }, [store, day, service, attempt]);
+  }, [store, day, service, bookingId, attempt]);
   return <form className="workshop-panel workshop-form" onSubmit={async (event) => {
     event.preventDefault();
     if (chosen && slots && !busy) { setError(undefined); try { await onPick(store, chosen, slots.service_revision, contact.trim()); } catch (cause) { setError(cause); } }
@@ -219,7 +219,7 @@ export function WorkshopBooking({ locale }: { locale: Locale }) {
     {error != null && <p role="alert">{errorCopy(error, text)}</p>}
     {!booking && error == null && <Loading locale={locale} />}
     {booking && <article className="workshop-panel">
-      <h2>{booking.service_code === "repair-assessment" ? text("Repair Assessment", "Kiểm tra trước khi sửa") : booking.name}</h2>
+      <h2>{booking[`name_${locale}`] || booking.name}</h2>
       <p>{booking[`store_name_${locale}`]}</p>
       <p>{when(locale, booking.starts_at, "medium")}–{when(locale, booking.ends_at)} · {text("Vietnam time", "Giờ Việt Nam")}</p>
       <p role="status">{bookingStates[booking.state] ? text(...bookingStates[booking.state]) : text("Pending", "Đang chờ")}</p>
@@ -227,7 +227,7 @@ export function WorkshopBooking({ locale }: { locale: Locale }) {
         <Button variant="outline" type="button" disabled={busy} onClick={() => setMove(!move)}>{text("Reschedule", "Đổi lịch")}</Button>
         <WaitButton variant="outline" type="button" busy={busy} onClick={() => act(async () => setBooking(await post<Booking>(`${path}/cancel`, { revision: booking.revision })))}>{text("Cancel booking", "Hủy lịch hẹn")}</WaitButton>
       </div>}
-      {move && booking.state === "booked" && <SlotPicker locale={locale} service={booking.service_code} stores={[]} storeId={booking.store_id} busy={busy} onPick={async (_, starts_at) => {
+      {move && booking.state === "booked" && <SlotPicker locale={locale} service={booking.service_code} stores={[]} storeId={booking.store_id} bookingId={booking.id} busy={busy} onPick={async (_, starts_at) => {
         setBusy(true); try { setBooking(await post<Booking>(`${path}/reschedule`, { revision: booking.revision, starts_at })); setMove(false); } finally { setBusy(false); }
       }} />}
     </article>}

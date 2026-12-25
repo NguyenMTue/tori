@@ -23,8 +23,8 @@ def normalize_code(value: str) -> str:
     return code
 
 
-def discount_error(code: str) -> HTTPException:
-    return HTTPException(409, detail={"code": code})
+def discount_error(code: str, **limit: int | str) -> HTTPException:
+    return HTTPException(409, detail={"code": code, **limit})
 
 
 class AppliedCode(BaseModel):
@@ -138,8 +138,10 @@ def check_charge(total: int, currency: str, positive_line_count: int) -> None:
     # Local fixture bounds, to be verified for the merchant's settlement account.
     minimum = {"USD": 50, "VND": 10_000}[currency]
     if total < minimum:
-        raise discount_error("charge_below_minimum")
-    if total > 99_999_999:
-        raise discount_error("charge_above_maximum")
-    if positive_line_count > 100:
-        raise discount_error("charge_too_many_lines")
+        raise discount_error("charge_below_minimum", limit=minimum, currency=currency)
+    maximum = 99_999_999
+    if total > maximum:
+        raise discount_error("charge_above_maximum", limit=maximum, currency=currency)
+    max_lines = 100
+    if positive_line_count > max_lines:
+        raise discount_error("charge_too_many_lines", limit=max_lines)

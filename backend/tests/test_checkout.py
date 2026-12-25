@@ -717,9 +717,10 @@ def test_pickup_quote_rate_outage_and_immutable_rounding(
     assert detail["usd_rate"] == {
         "source": source,
         "effective_on": (today - timedelta(days=1)).isoformat(),
+        "vnd_per_usd": "25000",
     }
 
-    adapter.current = RateObservation(source, today, Decimal(26000))
+    adapter.current = RateObservation(source, today, Decimal("26000.0000004"))
     assert refresh_rate(engine, adapter)
     newer = client.post("/api/quotes", headers=headers, json=request).json()
     assert newer["rate_id"] != frozen["rate_id"]
@@ -735,6 +736,9 @@ def test_pickup_quote_rate_outage_and_immutable_rounding(
     cards = client.get("/api/bikes?locale=en&limit=100").json()
     card = next(item for item in cards if item["slug"] == sku)
     assert card["from_price_usd_minor"] == 25_000
+    assert card["usd_rate"]["vnd_per_usd"] == "26000.0000004"
+    cart = client.get("/api/cart", headers=headers).json()
+    assert cart["usd_rate"] == card["usd_rate"]
     local = client.post(
         "/api/quotes", headers=headers, json={**request, "locale": "vi"}
     ).json()
@@ -2678,14 +2682,25 @@ def test_discount_rounding_and_stable_unit_ties() -> None:
         unavailable_detail: object = unavailable.value.detail
         assert unavailable_detail == {"code": "discount_unavailable"}
     for total, currency, line_count, expected in (
-        (100_000_000, "USD", 1, "charge_above_maximum"),
-        (10_000, "VND", 101, "charge_too_many_lines"),
+        (
+            100_000_000,
+            "USD",
+            1,
+            {"code": "charge_above_maximum", "limit": 99_999_999, "currency": "USD"},
+        ),
+        (
+            9_999,
+            "VND",
+            1,
+            {"code": "charge_below_minimum", "limit": 10_000, "currency": "VND"},
+        ),
+        (10_000, "VND", 101, {"code": "charge_too_many_lines", "limit": 100}),
     ):
         with pytest.raises(HTTPException) as limit_err:
             check_charge(total, currency, line_count)
         assert limit_err.value.status_code == 409
         limit_detail: object = limit_err.value.detail
-        assert limit_detail == {"code": expected}
+        assert limit_detail == expected
 
 
 def test_discount_stack_and_version_revalidated_on_pay(
@@ -3950,6 +3965,9 @@ def test_repair_quote_requires_fresh_exact_consent_and_releases_future_work(
         calendar = staff.get(calendar_path)
         assert calendar.status_code == 200, calendar.text
         assessment, repair = calendar.json()["bookings"]
+        assert assessment["name_vi"] == "Đánh giá sửa chữa"
+        assert (repair["name_en"], repair["name_vi"]) == ("Repair", "Sửa xe")
+        assert buyer.get(public).json()["name_vi"] == "Đánh giá sửa chữa"
         assert assessment["id"] == booking_id
         assert assessment["order_id"] is None
         assert repair["order_id"] is None and repair["name"] == "Repair"
@@ -4325,6 +4343,12 @@ def test_split_cancellation_refunds_delivery_once_and_checks_first_and_retried_s
     submit_refund(engine, fake, refund_id)
     fake.dispute = False
     fake.fail = False
+    with Session(engine) as db, db.begin():
+        db.execute(
+            update(RefundAttempt)
+            .where(RefundAttempt.refund_id == refund_id)
+            .values(first_sent_at=RefundAttempt.first_sent_at - timedelta(minutes=10))
+        )
     submit_refund(engine, fake, refund_id)
     assert fake.calls == [
         "check",
@@ -4456,6 +4480,17 @@ def test_return_one_unit_uses_original_net_without_shipping(
     with Session(database_engine()) as db:
         refund = db.scalar(select(Refund).where(Refund.order_id == order_id))
         assert refund is not None and not refund.includes_delivery_fee
+    rest = client.post(
+        f"{path}/cancel",
+        headers={**headers, "Idempotency-Key": "rest"},
+        json={
+            "revision": client.get(path).json()["revision"],
+            "shipment_ids": [detail["shipments"][1]["id"]],
+        },
+    )
+    assert rest.status_code == 200, rest.text
+    # Nothing is left with the customer, but one parcel was delivered.
+    assert not client.get(path).json()["cancelled"]
 
 
 def test_cancelled_transfer_credits_destination_only_after_receipt(
@@ -6067,7 +6102,9 @@ def test_booking_move_cancel_and_dependent_pickup(
     assert cancelled.status_code == 200, cancelled.text
     assert cancelled.json()["state"] == "cancelled_by_customer"
     assert cancelled.json()["refund_minor"] == 190000
+    assert not client.get(f"/api/orders/{order_id}").json()["cancelled"]
     assert cancel_goods("after-booking").status_code == 200
+    assert client.get(f"/api/orders/{order_id}").json()["cancelled"]
 
 
 def test_no_show_correction_reserves_only_delta_during_refund_send(
