@@ -69,8 +69,7 @@ test("the table holds what the chart shows, for each period", async ({ page }) =
   const days = await rows(page, "Từng ngày");
   expect(days).toHaveLength(30);
   expect(days.map((row) => row.slice(1).map(Number))).toEqual(month);
-  const drawn = (series: number) => page.locator(".recharts-bar").nth(series).locator(".recharts-bar-rectangle path").evaluateAll((list) => list.filter((bar) => (bar as SVGPathElement).getBBox().height >= 2.9).length);
-  expect([await drawn(0), await drawn(1)]).toEqual([10, 1]);
+  expect(await chart(page).locator(".recharts-bar-rectangle path").evaluateAll((list) => list.filter((bar) => (bar as SVGPathElement).getBBox().height >= 2.9).length)).toBe(10);
   expect(await page.getByRole("table").evaluateAll((list) => list.filter((table) => table.scrollWidth > table.parentElement!.clientWidth).length)).toBe(0);
   expect(await bars(page, 30)).toEqual(days);
   await noSidewaysScroll(page);
@@ -82,6 +81,20 @@ test("the table holds what the chart shows, for each period", async ({ page }) =
   expect(await bars(page, 12)).toEqual(table);
   await noSidewaysScroll(page);
   await expect(page.getByRole("tabpanel")).toContainText("+100% · kỳ trước");
+});
+
+test("the chart draws money taken only and tells refunds in its tooltip", async ({ page }) => {
+  await open(page);
+  await expect(chart(page).locator(".recharts-bar")).toHaveCount(1);
+  await expect(page.locator(".recharts-legend-wrapper")).toHaveText("Đã thu");
+  const axis = page.locator(".recharts-yAxis-tick-labels .recharts-cartesian-axis-tick-value");
+  await expect(axis.first()).toHaveText("0");
+  expect((await axis.allTextContents()).join()).not.toMatch(/[-\u2212]/);
+  await chart(page).focus();
+  for (let index = 0; index < 7; index++) await page.keyboard.press("ArrowRight");
+  // A day with a refund and nothing taken, announced to screen readers as well.
+  await expect(page.getByRole("status").filter({ hasText: "Đã hoàn" })).toHaveText(/Đã thu0.₫Đã hoàn2\.500\.000.₫$/);
+  await noSidewaysScroll(page);
 });
 
 test("money that nothing explains has its own row beside the delivery fees", async ({ page }) => {
