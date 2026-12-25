@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from tori.admin import Operator
 from tori.admin_audit import audit_change
 from tori.auth import require_origin
-from tori.db import Database
+from tori.db import Database, LongDatabase
 from tori.fulfilment import require_store, staff_user
 from tori.models import (
     DeskStockMovement,
@@ -99,7 +99,7 @@ def csv_response(
 @router.get("/export/{kind}")
 def export_csv(
     kind: Export,
-    db: Database,
+    db: LongDatabase,
     actor: Operator,
     store_id: Annotated[int | None, Query(gt=0, le=max_integer)] = None,
     start: date | None = None,
