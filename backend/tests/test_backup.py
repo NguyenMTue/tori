@@ -7,6 +7,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tarfile
 from collections.abc import Callable
 from pathlib import Path
 from uuid import uuid4
@@ -82,8 +83,13 @@ def script(
     docker = tmp_path / "bin" / "docker"
     docker.write_text(FAKE_COMPOSE)
     docker.chmod(0o755)
+    # Tests that run at the same moment share a server and name databases by the time.
+    monkeypatch.setenv("STAMP", str(uuid4().int)[:14])
+    clock = tmp_path / "bin" / "date"
+    clock.write_text('#!/bin/sh\necho "$STAMP"\n')
+    clock.chmod(0o755)
 
-    def call(name: str, *arguments: str) -> str:
+    def call(name: str, *arguments: str, fails: bool = False) -> str:
         done = subprocess.run(
             [backend.parent / name, *arguments],
             stdin=subprocess.DEVNULL,
@@ -92,8 +98,8 @@ def script(
             timeout=120,
             check=False,
         )
-        assert done.returncode == 0, done.stderr
-        return done.stdout.strip()
+        assert (done.returncode != 0) == fails, done.stderr
+        return (done.stderr if fails else done.stdout).strip()
 
     return call
 
@@ -157,3 +163,57 @@ def test_the_replaced_database_keeps_no_rows_about_addresses(
         assert services == ["stop api", "start api"]
     finally:
         on_server(f"DROP DATABASE IF EXISTS {kept}")
+
+
+def exists(name: str) -> bool:
+    engine = create_engine(os.environ["TORI_TEST_DATABASE_URL"])
+    try:
+        with engine.connect() as db:
+            found = text("SELECT count(*) FROM pg_database WHERE datname = :name")
+            return db.scalar(found, {"name": name}) == 1
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize(
+    ("live", "newer"), [(False, False), (True, False), (True, True)]
+)
+def test_a_failed_restore_leaves_no_copy_of_the_data(
+    script: Callable[..., str], tmp_path: Path, live: bool, newer: bool
+) -> None:
+    if newer:
+        on_database("UPDATE alembic_version SET version_num = 'f_from_a_newer_release'")
+    backup = Path(script("backup.sh"))
+    if not newer:  # A backup that was cut off while it was copied.
+        with tarfile.open(backup) as whole:
+            whole.extractall(tmp_path / "parts", filter="data")
+        dump = tmp_path / "parts" / "database.dump"
+        os.truncate(dump, dump.stat().st_size // 2)
+        with tarfile.open(backup, "w") as cut:
+            for part in ("database.dump", "photos.tar"):
+                cut.add(tmp_path / "parts" / part, part)
+    filled = on_database()
+    rehearsal = f"rehearsal_{uuid4().hex}"
+    copy = f"restore_{os.environ['STAMP']}" if live else rehearsal
+    try:
+        target = "--live" if live else rehearsal
+        message = script("restore.sh", str(backup), target, fails=True)
+        assert "live database was not changed" in message
+        assert not exists(copy)
+        assert on_database() == filled
+        assert not (tmp_path / "services").exists()
+    finally:
+        on_server(f"DROP DATABASE IF EXISTS {copy}")
+
+
+def test_a_rehearsal_never_drops_a_database_that_was_there(
+    script: Callable[..., str],
+) -> None:
+    backup = script("backup.sh")
+    name = f"rehearsal_{uuid4().hex}"
+    on_server(f"CREATE DATABASE {name}")
+    try:
+        assert "already exists" in script("restore.sh", backup, name, fails=True)
+        assert exists(name)
+    finally:
+        on_server(f"DROP DATABASE {name}")
