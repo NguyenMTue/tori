@@ -147,4 +147,13 @@ class BikeScreenTest {
         rule.onNodeWithText("Try again").assertDoesNotExist()
         assertTrue(done.isEmpty())
     }
+
+    @Test
+    fun `a size that cannot be bought still leads to a test ride of another one`() {
+        val soldOut = bike.variants[1]
+        show(bikeState().copy(variant = soldOut))
+        rule.onNodeWithText("Add to cart").assertDoesNotExist()
+        rule.onNodeWithText("Book a free test ride").performScrollTo().performClick()
+        assertEquals(listOf("ride"), done)
+    }
 }
