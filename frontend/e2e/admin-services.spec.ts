@@ -202,7 +202,7 @@ test("audit log renders service.edit entries without crashing", async ({
   await page.goto("/admin/audit");
   await expect(page.getByRole("heading", { name: "Nhật ký thay đổi" })).toBeVisible();
   await expect(
-    page.getByRole("listitem").getByText("Sửa dịch vụ sửa xe", { exact: true }),
+    page.getByRole("listitem").getByText("Sửa dịch vụ xưởng", { exact: true }),
   ).toBeVisible();
   await expect(page.getByText("Mã đối tượng: quick-check")).toBeVisible();
 });

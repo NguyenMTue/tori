@@ -523,8 +523,8 @@ export function AdminServices({ locale }: { locale: Locale }) {
     return (
       <p role="alert" className="notice">
         {vi
-          ? "Không thể tải danh sách dịch vụ sửa xe."
-          : "Could not load repair services."}
+          ? "Không thể tải danh sách dịch vụ xưởng."
+          : "Could not load workshop services."}
       </p>
     );
   }
@@ -664,7 +664,7 @@ export function AdminServices({ locale }: { locale: Locale }) {
 
         {visible.length === 0 ? (
           <Nothing>
-            {vi ? "Không có dịch vụ phù hợp." : "No matching repair services."}
+            {vi ? "Không có dịch vụ phù hợp." : "No matching workshop services."}
           </Nothing>
         ) : (
           <div className="service-table-wrap">
