@@ -337,6 +337,15 @@ def test_an_english_order_at_the_limit_stays_in_dollars(
     assert (seen["cash"], seen["deposit_minor"]) == (None, 0)
 
 
+@pytest.mark.usefixtures("dollar_rate")
+def test_the_workshop_list_carries_the_rate_its_checkout_charges_with(
+    shop: tuple[TestClient, str, int],
+) -> None:
+    assert Decimal(shop[0].get("/api/services").json()["usd_rate"]["vnd_per_usd"]) == (
+        25000
+    )
+
+
 def test_deposit_then_rest_at_the_desk(
     shop: tuple[TestClient, str, int], desk: TestClient
 ) -> None:
