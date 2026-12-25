@@ -24,7 +24,7 @@ function report(period: string, demo: boolean, sums: Sums[]) {
 const month: Sums[] = Array.from({ length: 30 }, (_, index) => [index % 3 ? 0 : (index + 1) * 12_345_000, index === 7 ? 2_500_000 : 0]);
 const weeks: Sums[] = Array.from({ length: 12 }, (_, index) => [(index + 1) * 98_765_000, index % 5 ? 0 : 1_000_000]);
 
-async function open(page: Page, days = month) {
+async function open(page: Page, days = month, currencies = ["VND"]) {
   const asked: string[] = [];
   await page.route("**/api/me", (route) => route.fulfill({ json: { email: "admin@example.test", role: "admin" } }));
   await page.route("**/api/admin/revenue**", (route) => {
@@ -35,7 +35,8 @@ async function open(page: Page, days = month) {
   await page.route("**/api/admin/revenue/report**", (route) => {
     const query = new URL(route.request().url()).searchParams;
     asked.push(route.request().url());
-    return route.fulfill({ json: report(query.get("period")!, query.get("demo") === "true", query.get("period") === "30d" ? days : weeks) });
+    const found = report(query.get("period")!, query.get("demo") === "true", query.get("period") === "30d" ? days : weeks);
+    return route.fulfill({ json: { ...found, currencies: found.currencies.flatMap((row) => currencies.map((currency) => ({ ...row, currency }))) } });
   });
   await page.goto("/admin/revenue");
   return asked;
@@ -109,6 +110,14 @@ test("money that nothing explains has its own row beside the delivery fees", asy
 test("the screen says that the period runs until now and the one before is of full days", async ({ page }) => {
   await open(page);
   await expect(page.getByRole("tabpanel")).toContainText("Tính đến lúc này, hôm nay chưa hết ngày. So với kỳ trước, đủ ngày:");
+});
+
+test("two currencies on one screen keep their ids apart", async ({ page }) => {
+  await open(page, month, ["VND", "USD"]);
+  await expect(chart(page)).toHaveCount(2);
+  await expect(page.getByRole("region", { name: "USD" }).getByRole("table", { name: "Theo cửa hàng" })).toContainText("US$");
+  const ids = await page.locator("[id]").evaluateAll((list) => list.map((element) => element.id));
+  expect(ids.filter((id, index) => ids.indexOf(id) !== index)).toEqual([]);
 });
 
 test("the switch leaves demo orders out of all figures", async ({ page }) => {

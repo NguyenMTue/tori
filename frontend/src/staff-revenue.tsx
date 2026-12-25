@@ -39,11 +39,12 @@ const dayRange = (first: string, last: string, locale: Locale, options: Intl.Dat
   new Intl.DateTimeFormat(locale, { ...options, timeZone: "UTC" }).formatRange(new Date(first), new Date(last));
 
 /** The same three columns for the days, the stores and the kinds of goods, with their sum. */
-function MoneyTable({ locale, title, first, rows, total, money, shares }: {
-  locale: Locale; title: string; first: string; rows: (Takings & { key: string; name: string })[]; total: Takings; money: (minor: number) => string; shares?: boolean;
+function MoneyTable({ locale, title, first, rows, total, currency, shares }: {
+  locale: Locale; title: string; first: string; rows: (Takings & { key: string; name: string })[]; total: Takings; currency: string; shares?: boolean;
 }) {
   const vi = locale === "vi";
-  const id = `revenue-${rows[0]?.key}`;
+  const money = moneyIn(currency, locale);
+  const id = `revenue-${currency}-${rows[0]?.key}`;
   const percent = new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 0 });
   return <section><h3 id={id}>{title}</h3>
     <Table className="revenue-table" aria-labelledby={id}>
@@ -88,12 +89,12 @@ function CurrencyPanel({ locale, row, weekly, heading }: { locale: Locale; row: 
     {current.captured_sales_minor || current.settled_sale_refunds_minor ? <>
       <Suspense fallback={<Loading locale={locale}><Skeleton className="revenue-chart" /></Loading>}><RevenueChart locale={locale} currency={row.currency} money={money} points={points} /></Suspense>
       <div className="revenue-splits">
-        <MoneyTable locale={locale} shares title={vi ? "Theo cửa hàng" : "By store"} first={vi ? "Cửa hàng" : "Store"} total={current} money={money}
+        <MoneyTable locale={locale} shares title={vi ? "Theo cửa hàng" : "By store"} first={vi ? "Cửa hàng" : "Store"} total={current} currency={row.currency}
           rows={row.stores.map((part) => ({ ...part, key: `store-${part.store_id ?? part.kind}`, name: (vi ? part.name_vi : part.name_en) ?? kindNames[part.kind ?? "unexplained"][vi ? 0 : 1] }))} />
-        <MoneyTable locale={locale} shares title={vi ? "Theo loại hàng" : "By kind of goods"} first={vi ? "Loại hàng" : "Kind"} total={current} money={money}
+        <MoneyTable locale={locale} shares title={vi ? "Theo loại hàng" : "By kind of goods"} first={vi ? "Loại hàng" : "Kind"} total={current} currency={row.currency}
           rows={row.kinds.map((part) => ({ ...part, key: part.kind, name: kindNames[part.kind]?.[vi ? 0 : 1] ?? part.kind }))} />
       </div>
-      <MoneyTable locale={locale} title={weekly ? (vi ? "Từng tuần" : "Week by week") : (vi ? "Từng ngày" : "Day by day")} first={weekly ? (vi ? "Tuần" : "Week") : (vi ? "Ngày" : "Day")} rows={points} total={current} money={money} />
+      <MoneyTable locale={locale} title={weekly ? (vi ? "Từng tuần" : "Week by week") : (vi ? "Từng ngày" : "Day by day")} first={weekly ? (vi ? "Tuần" : "Week") : (vi ? "Ngày" : "Day")} rows={points} total={current} currency={row.currency} />
     </> : <Nothing>{vi ? "Kỳ này chưa có khoản thu." : "No money was taken in this period."}</Nothing>}
   </section>;
 }
