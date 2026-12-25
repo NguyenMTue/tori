@@ -19,6 +19,7 @@ from tori.models import (
     Assessment,
     Booking,
     Checkout,
+    CustomerAddress,
     FrameSerial,
     Identity,
     LaunchItem,
@@ -326,7 +327,7 @@ def support_records(db: Database, user: User) -> list[Record]:
 
 
 def address_records(db: Database, user: User) -> list[Record]:
-    """Addresses live in orders and in prices asked for at checkout."""
+    """Addresses live in orders, in checkout quotes, and in the saved address book."""
     typed = (
         select(Quote.snapshot)
         .join(Checkout)
@@ -343,9 +344,16 @@ def address_records(db: Database, user: User) -> list[Record]:
         for snapshot in db.scalars(query)
         if (request := snapshot.get("request", {})).get("delivery_address")
     }
+    for saved in db.scalars(
+        select(CustomerAddress).where(CustomerAddress.user_id == user.id)
+    ):
+        full = ", ".join(part for part in (saved.street, saved.ward) if part)
+        found.add((saved.locality, full))
     return [
         {"locality": locality, "address": address}
-        for locality, address in sorted(found)
+        for locality, address in sorted(
+            found, key=lambda pair: (pair[0] or "", pair[1])
+        )
     ]
 
 

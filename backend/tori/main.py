@@ -15,6 +15,7 @@ from tori.account import router as account_router
 from tori.account_deletion import router as account_deletion_router
 from tori.account_export import router as account_export_router
 from tori.account_security import router as account_security_router
+from tori.address_book import router as address_book_router
 from tori.admin import router as admin_router
 from tori.admin_csv import router as admin_csv_router
 from tori.aftercare import router as aftercare_router
@@ -100,6 +101,7 @@ app.include_router(account_router, prefix="/api")
 app.include_router(account_security_router, prefix="/api")
 app.include_router(account_export_router, prefix="/api")
 app.include_router(account_deletion_router, prefix="/api")
+app.include_router(address_book_router, prefix="/api")
 app.include_router(order_access_router, prefix="/api")
 app.include_router(admin_router, prefix="/api")
 app.include_router(photo_router, prefix="/api")
