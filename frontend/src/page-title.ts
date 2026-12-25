@@ -12,6 +12,7 @@ const names: Record<string, Record<Locale, string>> = {
   cart: { vi: "Giỏ hàng", en: "Cart" },
   checkout: { vi: "Thanh toán", en: "Checkout" },
   compare: { vi: "So sánh xe đạp", en: "Compare bikes" },
+  faq: { vi: "Câu hỏi thường gặp", en: "Frequently asked questions" },
   fit: { vi: "Tìm cỡ xe", en: "Find my fit" },
   gear: { vi: "Sản phẩm", en: "Product" },
   journal: { vi: "Nhật ký", en: "Journal" },

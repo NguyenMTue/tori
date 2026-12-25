@@ -30,6 +30,7 @@ import { CartPage, CartProvider, CartTray } from "./cart";
 import { Stores } from "./stores";
 import { Look } from "./look";
 import { useTheme } from "./use-theme";
+import { useKeptFocus } from "./kept-focus";
 import { Home } from "./home";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
@@ -53,6 +54,7 @@ const Privacy = lazyPage(async () => (await import("./privacy")).Privacy);
 const Terms = lazyPage(async () => (await import("./policies")).Terms);
 const Shipping = lazyPage(async () => (await import("./policies")).Shipping);
 const Returns = lazyPage(async () => (await import("./policies")).Returns);
+const Faq = lazyPage(async () => (await import("./faq")).Faq);
 const Support = lazyPage(async () => (await import("./support")).Support);
 const Workshop = lazyPage(async () => (await import("./workshop")).Workshop);
 const WorkshopBooking = lazyPage(async () => (await import("./workshop")).WorkshopBooking);
@@ -278,11 +280,18 @@ function App() {
   const { pathname } = useLocation();
   const navigation = useNavigationType();
 
+  useKeptFocus();
+
   // A link opens the next page at its top; Back and Forward keep the browser's own position.
   const page = useRef("");
   useLayoutEffect(() => {
     // A colour or filter only replaces the address of the same page.
-    if (navigation !== "POP" && !(navigation === "REPLACE" && page.current === pathname)) window.scrollTo({ top: 0, behavior: "instant" });
+    if (navigation !== "POP" && !(navigation === "REPLACE" && page.current === pathname)) {
+      window.scrollTo({ top: 0, behavior: "instant" });
+      // The next Tab starts at the new page too. The chat stays open beside it and keeps the focus; so does a field of the page that asked for it.
+      const main = document.getElementById("main");
+      if (page.current !== pathname && !document.activeElement?.closest("#main, [role=dialog]")) main?.focus({ preventScroll: true });
+    }
     page.current = pathname;
   }, [pathname, navigation]);
 
@@ -331,6 +340,7 @@ function App() {
           <Route path="/shipping" element={<Shipping locale={locale} />} />
           <Route path="/returns" element={<Returns locale={locale} />} />
           <Route path="/privacy" element={<Privacy locale={locale} />} />
+          <Route path="/faq" element={<Faq locale={locale} />} />
           <Route path="/assistant" element={<Assistant key={locale} locale={locale} />} />
           <Route path="/support" element={<Support locale={locale} />} />
           <Route path="/trade-in" element={<Navigate to="/account/trade-in" replace />} />
