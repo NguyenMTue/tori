@@ -10,7 +10,9 @@ import { Bars, Loading, Nothing, useNavCount, WaitButton } from "./states";
 import { ViewTabs } from "./view-tabs";
 import { saved } from "./staff-saved";
 import { NoNamesHint } from "./no-names-hint";
+import { ConfirmButton } from "./confirm-button";
 import { GuestDone } from "./guest-done";
+import { usePageTitle } from "./page-title";
 import "./workshop.css";
 import { optionText } from "./variant-choices";
 
@@ -231,6 +233,8 @@ export function WorkshopBooking({ locale }: { locale: Locale }) {
     if (current.service_code === "repair-assessment") setQuote(await readQuote(path));
   };
   useEffect(() => { refresh().catch(setError); }, [path]);
+  const title = booking?.service_code === "test-ride" ? text("Test ride booking", "Lịch thử xe") : text("Workshop booking", "Lịch hẹn xưởng");
+  usePageTitle(booking && title);
   const act = async (callback: () => Promise<void>) => {
     setBusy(true); setError(undefined);
     try { await callback(); } catch (cause) { setError(cause); }
@@ -238,7 +242,7 @@ export function WorkshopBooking({ locale }: { locale: Locale }) {
   };
   return <section className="workshop-page">
     <Link to="/workshop">{text("Back to workshop", "Quay lại xưởng")}</Link>
-    <h1>{text("Workshop booking", "Lịch hẹn xưởng")}</h1>
+    <h1>{title}</h1>
     {error instanceof ApiError && error.code === "order_owner_sign_in_required" ? <NeedsAccount text={text} />
       : error != null && <p role="alert">{errorCopy(error, text)}</p>}
     {!booking && error == null && <Loading locale={locale} />}
@@ -252,7 +256,10 @@ export function WorkshopBooking({ locale }: { locale: Locale }) {
       <p role="status">{bookingStates[booking.state] ? text(...bookingStates[booking.state]) : text("Pending", "Đang chờ")}</p>
       {booking.state === "booked" && <div className="workshop-actions">
         <Button variant="outline" type="button" disabled={busy} onClick={() => setMove(!move)}>{text("Reschedule", "Đổi lịch")}</Button>
-        <WaitButton variant="outline" type="button" busy={busy} onClick={() => act(async () => setBooking(await post<Booking>(`${path}/cancel`, { revision: booking.revision })))}>{text("Cancel booking", "Hủy lịch hẹn")}</WaitButton>
+        <ConfirmButton locale={locale} disabled={busy} label={text("Cancel booking", "Hủy lịch hẹn")} keep={text("Keep booking", "Giữ lịch hẹn")}
+          title={text("Cancel this booking?", "Hủy lịch hẹn này?")}
+          text={text("This time opens up for others. To come after all, you need a new booking.", "Khung giờ này sẽ mở lại cho người khác. Nếu vẫn muốn đến, bạn cần đặt lịch mới.")}
+          onConfirm={() => void act(async () => setBooking(await post<Booking>(`${path}/cancel`, { revision: booking.revision })))} />
       </div>}
       {move && booking.state === "booked" && <SlotPicker locale={locale} service={booking.service_code} stores={[]} storeId={booking.store_id} bookingId={booking.id} busy={busy} onPick={async (_, starts_at) => {
         setBusy(true); try { setBooking(await post<Booking>(`${path}/reschedule`, { revision: booking.revision, starts_at })); setMove(false); } finally { setBusy(false); }

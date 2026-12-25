@@ -104,6 +104,27 @@ test("shows handlebar heights in Vietnamese in the test ride list", async ({ pag
   await expect(page.getByLabel("Xe và cỡ").locator("option")).toHaveText("C Line · Tay lái Cao");
 });
 
+test("a test ride booking is named after the ride and asks before it is cancelled", async ({ page, baseURL }) => {
+  let state = "booked";
+  let cancelled = 0;
+  await mock(page, baseURL, (path) => {
+    if (path === "/bookings/visit/cancel") { cancelled += 1; state = "cancelled_by_customer"; }
+    if (path.startsWith("/bookings/visit")) return { json: visit("test-ride", { name: "Test Ride", state }) };
+  });
+  await page.goto("/workshop/bookings/visit");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Test ride booking");
+  await expect(page).toHaveTitle("Test ride booking | Tori");
+  await page.getByRole("button", { name: "Cancel booking" }).click();
+  const question = page.getByRole("alertdialog");
+  await question.getByRole("button", { name: "Keep booking" }).click();
+  await expect(question).toHaveCount(0);
+  expect(cancelled).toBe(0);
+  await page.getByRole("button", { name: "Cancel booking" }).click();
+  await question.getByRole("button", { name: "Cancel booking" }).click();
+  await expect(page.getByRole("status").getByText("Cancelled", { exact: true })).toBeVisible();
+  expect(cancelled).toBe(1);
+});
+
 test("shows handlebar heights in Vietnamese on the visit and at the staff desk", async ({ page, baseURL }) => {
   const booking = visit("test-ride", { name: "Test Ride", name_en: "Test Ride", name_vi: "Đạp thử xe", visit: { name_en: "C Line", name_vi: "C Line", size: "High handlebar", finish: "standard", sku: "CL-H" } });
   await mock(page, baseURL, (path) => {
