@@ -5,7 +5,7 @@ from uuid import UUID
 
 from sqlalchemy import Engine, func, select
 from sqlalchemy.exc import InterfaceError, OperationalError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
 from tori.models import CaptureDecision, Payment, Refund, RefundAttempt
 from tori.orders import locked_order
@@ -121,7 +121,19 @@ def final_refusal(attempt: RefundAttempt) -> str | None:
     """Why staff must repay the customer another way, if no new send may follow."""
     if attempt.status == "bounced":
         return "refund_bounced"
-    if attempt.status in negative and attempt.generation > len(retry_waits):
+    if attempt.status not in negative:
+        return None
+    db = object_session(attempt)
+    assert db is not None
+    # After a bounce only staff ask for a new send, so its refusal is theirs to answer.
+    if attempt.generation > len(retry_waits) or db.scalar(
+        select(RefundAttempt.key)
+        .where(
+            RefundAttempt.refund_id == attempt.refund_id,
+            RefundAttempt.status == "bounced",
+        )
+        .limit(1)
+    ):
         return "refund_refused"
     return None
 

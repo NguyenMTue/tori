@@ -235,6 +235,30 @@ def test_a_refund_that_bounced_can_be_retried(
     assert len(provider.sent) == 2
 
 
+def test_a_refused_retry_of_a_bounced_refund_is_held_at_once(
+    checkout_data: Data, provider: RefundProvider
+) -> None:
+    client, engine = checkout_data[0], database_engine()
+    intent, [refund_id] = refund_for(checkout_data, price)
+    refund_tick(engine, provider)
+    [(key, remote)] = provider.refunds.items()
+    provider.refunds[key] = replace(remote, status="failed")
+    with Session(engine) as db, db.begin():
+        observe_charge(db, provider.check_charge(intent))
+    staff_login(client, None)
+
+    provider.status = "failed"
+    for sends in (2, 3):
+        assert retry(client, refund_id).status_code == 204
+        for _ in range(3):
+            refund_tick(engine, provider)
+            assert refund_state(refund_id) == ("needs_review", "refund_refused")
+            pass_time(refund_id, timedelta(days=1))
+        assert len(provider.sent) == sends
+    held = row(client, refund_id)
+    assert held is not None and held["can_settle"] is True
+
+
 def test_two_held_refunds_of_one_charge_are_both_retried(
     checkout_data: Data, provider: RefundProvider
 ) -> None:
