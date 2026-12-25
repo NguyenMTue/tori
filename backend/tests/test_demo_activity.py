@@ -17,6 +17,7 @@ from tori.demo_activity import (
     seed_activity,
 )
 from tori.demo_history import plan_history, weeks
+from tori.demo_reviews import plan_reviews
 from tori.main import app
 from tori.models import (
     Assessment,
@@ -32,13 +33,16 @@ from tori.models import (
     OrderUnit,
     OutboxJob,
     Payment,
+    Product,
     Refund,
     RepairQuote,
+    Review,
     Service,
     Shipment,
     SupportThread,
     TradeIn,
     User,
+    Variant,
     WarrantyRequest,
     WorkshopDay,
 )
@@ -124,7 +128,29 @@ def test_demo_activity_is_opt_in_quiet_and_added_once(
     assert first["assessments"] == 34
     assert first["desk_stock_movements"] >= 40
     assert first["refunds"] == 2
-    assert first["reviews"] == first["review_changes"] == 0
+    assert first["review_changes"] == 0
+    with Session(database_engine()) as db:
+        reviews = db.execute(
+            select(Review, User.email, OrderLine.order_id, Product.kind)
+            .join(User, User.id == Review.author_id)
+            .join(OrderLine, OrderLine.id == Review.line_id)
+            .join(Variant, Variant.id == OrderLine.variant_id)
+            .join(Product, Product.id == Variant.product_id)
+        ).all()
+        assert len(reviews) == first["reviews"] >= 10
+        assert {kind for *_, kind in reviews} > {"bike"}
+        for review, email, order_id, _ in reviews:
+            assert review.sample and email.endswith("@demo-activity.test")
+            assert db.get_one(Order, order_id).principal == review.author_id
+            collected = select(func.max(OrderHistory.recorded_at)).where(
+                OrderHistory.order_id == order_id, OrderHistory.operation == "collect"
+            )
+            delivered = select(func.max(Shipment.delivered_at)).where(
+                Shipment.order_id == order_id
+            )
+            handed = db.scalar(delivered) or db.scalar(collected)
+            assert handed is not None
+            assert handed < review.created_at < database_time(db)
     after = stock()
     assert after.keys() == before.keys()
     assert all(after[row] >= before[row] for row in before)
@@ -295,6 +321,37 @@ def test_demo_history_is_the_same_plan_for_the_same_seed_and_end_day(
     placed = [plan.placed for plan in history.orders if plan.placed]
     first = until - timedelta(weeks=weeks)
     assert all(first <= at.date() < until for at in placed)
+
+    reviews = plan_reviews(engine, history, 2026, 400)
+    assert reviews == plan_reviews(engine, history, 2026, 400)
+    assert history == plan_history(engine, until)
+    assert len(reviews) == 80
+    assert sum(review.plan.bike for review in reviews) >= 25
+    with Session(engine) as db:
+        bikes = set(db.scalars(select(Product.slug).where(Product.kind == "bike")))
+        # A slug starts with the maker's name.
+        brands = {slug.split("-")[0] for slug in db.scalars(select(Product.slug))}
+    assert sum(review.slug in bikes for review in reviews) == 25
+    assert len({(review.slug, review.plan.customer) for review in reviews}) == 80
+    assert {review.rating for review in reviews} == {3, 4, 5}
+    # Real brands: nothing about safety, defects, prizes, rivals or speed.
+    claims = (
+        "an toàn",
+        "lỗi",
+        "hỏng",
+        "gãy",
+        "giải thưởng",
+        "tốt nhất",
+        "hơn xe",
+        "hãng",
+        "nhanh hơn",
+        "km",
+        "%",
+        "bền",
+    )
+    for review in reviews:
+        text = review.body.lower()
+        assert not [word for word in (*claims, *brands) if word in text], text
     # Weekends are two days in seven, but draw more than that share.
     assert sum(at.weekday() >= 5 for at in placed) > len(placed) * 0.33
     assert sum(len(plan.basket) > 1 for plan in history.orders) > 200
