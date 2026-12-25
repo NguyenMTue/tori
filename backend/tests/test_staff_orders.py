@@ -323,6 +323,7 @@ def test_order_search_and_filters_stay_inside_store_rights(
         for term in (
             str(here),
             str(here).upper()[:13],
+            str(here).upper()[:8],
             f"  nguyễn văn {mark} ",
             f"AN_{mark}@example",
         ):

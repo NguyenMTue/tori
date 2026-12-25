@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useParams } from "react-router";
 import { Button } from "./components/ui/button";
-import { formatPrice, trackingText, type Currency, type Locale } from "./api";
+import { formatPrice, orderCode, trackingText, type Currency, type Locale } from "./api";
 import { statusLabel } from "./staff-status";
 import { DeskPicker } from "./staff-desk-controls";
 import { request, RequestError, useAdminData } from "./staff-request";
@@ -155,7 +155,7 @@ export function StaffOrders({ locale }: { locale: Locale }) {
       {error ? <p role="alert">{vi ? "Không tải được đơn hàng." : "Could not load orders."}</p>
         : !data ? <Loading locale={locale} rows={8} />
         : data.length ? <ul className="admin-product-list staff-list">{data.map((row) =>
-          <li key={row.id}><Link to={`/admin/orders/${row.id}`} state={{ list: key }}><div>{bought(row, locale) && <><strong>{bought(row, locale)}</strong><br /></>}<strong>{row.id}</strong><br /><span>{row.customer_name?.trim() || (vi ? "Khách chưa có tên" : "No customer name")}</span></div><span>{[row.placed_at && day(row.placed_at, locale), row.total_minor != null && formatPrice(row.total_minor, locale, row.currency)].filter(Boolean).join(" · ")}</span><span>{[statusLabel(row.cancelled ? "cancelled" : row.state, locale), payments[row.payment_status ?? ""]?.[locale], ways[row.fulfilment ?? ""]?.[locale], row.payment_reviews.length && reviewText(row.payment_reviews, locale)].filter(Boolean).join(" · ")}</span></Link></li>)}</ul>
+          <li key={row.id}><Link to={`/admin/orders/${row.id}`} state={{ list: key }}><div>{bought(row, locale) && <><strong>{bought(row, locale)}</strong><br /></>}<strong title={row.id}>{orderCode(row.id)}</strong><br /><span>{row.customer_name?.trim() || (vi ? "Khách chưa có tên" : "No customer name")}</span></div><span>{[row.placed_at && day(row.placed_at, locale), row.total_minor != null && formatPrice(row.total_minor, locale, row.currency)].filter(Boolean).join(" · ")}</span><span>{[statusLabel(row.cancelled ? "cancelled" : row.state, locale), payments[row.payment_status ?? ""]?.[locale], ways[row.fulfilment ?? ""]?.[locale], row.payment_reviews.length && reviewText(row.payment_reviews, locale)].filter(Boolean).join(" · ")}</span></Link></li>)}</ul>
         : <Nothing next={vi ? "Đổi từ khóa, trạng thái hoặc cửa hàng để tìm đơn khác." : "Change the search, status or store to find other orders."}>{vi ? "Không có đơn hàng." : "No orders found."}</Nothing>}
       <div className="staff-actions">
         <Button disabled={!offset} onClick={() => setOffset(offset - 25)}>{vi ? "Trang trước" : "Previous page"}</Button>
@@ -207,7 +207,7 @@ export function StaffOrder({ locale, role }: { locale: Locale; role: string }) {
 
   return <>
     <Link className="back-link" to={from} state={opened}>← {pageName(from, locale)}</Link>
-    <h1>{vi ? "Chi tiết đơn hàng" : "Order details"}</h1>
+    <h1>{vi ? "Chi tiết đơn hàng" : "Order details"} {orderCode(orderId ?? "")}</h1>
     {error ? <p role="alert">{vi ? "Không tìm thấy đơn hàng hoặc bạn không có quyền truy cập." : "Order not found or access denied."}</p>
       : !data ? <Loading locale={locale} /> : <div className="staff-panels">
       <p className="staff-id">{data.id} · {statusLabel(data.cancelled ? "cancelled" : data.state, locale)}</p>

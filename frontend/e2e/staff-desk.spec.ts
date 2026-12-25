@@ -28,7 +28,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     });
     await page.goto("/admin");
     const fitsViewport = async () => expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(await page.evaluate(() => innerWidth));
-    const order = page.getByRole("link", { name: new RegExp(orderId) });
+    const order = page.getByRole("link", { name: "FC9AA5B0" });
     await expect(order).toContainText("Cần kiểm tra thanh toán: Khách đang khiếu nại khoản thanh toán");
     await order.focus();
     await order.press("Enter");
@@ -77,7 +77,7 @@ for (const { locale, headline, refunds, reason } of [
       refunds: [{ amount_minor: 14_790_000, status: "needs_review", includes_delivery_fee: false }, { amount_minor: 50_000, status: "succeeded", includes_delivery_fee: true }],
     } }));
     await page.goto("/admin/orders");
-    const order = page.getByRole("link", { name: new RegExp(orderId) });
+    const order = page.getByRole("link", { name: "FC9AA5B0" });
     await expect(order).toContainText(headline);
     await order.click();
     await expect(page.getByText(`${orderId} · ${headline}`)).toBeVisible();
@@ -191,7 +191,7 @@ test("staff announce a pickup order and its customer sees that it is ready", asy
     const signedIn = await desk.request.post("/api/auth/login", { headers, data: { email: "aftercare-staff@example.test", password: "aftercare-fixture" } });
     expect(signedIn.status(), await signedIn.text()).toBe(200);
     await desk.goto("/admin/orders");
-    const row = desk.getByRole("link", { name: new RegExp(order) });
+    const row = desk.getByRole("link", { name: order.slice(0, 8).toUpperCase() });
     await expect(row).toContainText("Nguyễn Thị Ngọc Ánh");
     await painted(desk);
     await desk.screenshot({ path: info.outputPath("list.png") });
