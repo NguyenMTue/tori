@@ -223,6 +223,27 @@ test("a busy minute asks the visitor to wait", async ({ page }) => {
   await expect(panel.getByText("AI chưa thể trả lời")).toHaveCount(0);
 });
 
+for (const ending of ["Stop", "the deadline"] as const) {
+  test(`${ending} ends the wait for the bikes of a busy minute`, async ({ page }) => {
+    await page.clock.install();
+    await page.route("**/api/chat/stream", (route) => route.fulfill({ status: 429, json: { detail: "Too many questions" } }));
+    await page.route("**/api/recommendations", () => undefined); // Never answers.
+    await page.goto("/assistant");
+    const question = page.getByRole("textbox", { name: "Câu hỏi cho AI" });
+    await question.fill("Tìm xe đi phố");
+    const asked = page.waitForRequest("**/api/recommendations");
+    await question.press("Enter");
+    await asked;
+    const panel = page.locator(".assistant-chat");
+    const stop = panel.getByRole("button", { name: "Dừng trả lời" });
+    await expect(stop).toBeVisible();
+    if (ending === "Stop") await stop.click();
+    else await page.clock.runFor(31_000);
+    await expect(stop).toHaveCount(0);
+    await expect(panel.locator("p:not(.sr-only)", { hasText: "Hãy đợi một phút" })).toBeVisible();
+  });
+}
+
 for (const [code, vi, en] of [
   ["turn_limit", "Hôm nay bạn đã dùng hết lượt hỏi AI", "You have used all your AI questions for today"],
   ["address_limit", "Hôm nay mạng bạn đang dùng đã hết lượt hỏi AI", "The network you are on has used all its AI questions for today"],

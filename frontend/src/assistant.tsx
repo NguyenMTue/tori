@@ -193,7 +193,7 @@ function AssistantChat({ locale, threadId, product, questions, getFilters, manua
         announce(why(code));
         if (code === "too_many" && filters) {
           // This refusal comes before the stream, so the matching bikes are asked for here.
-          const bikes = await send<Choice[]>(filters, "/api/recommendations").catch(() => []);
+          const bikes = await send<Choice[]>(filters, "/api/recommendations", active.signal).catch(() => []);
           if (!active.signal.aborted) addCards(bikes.slice(0, 8).map((bike) => ({
             slug: bike.slug, kind: "bike", category: filters.style, name: bike.name, poster_path: bike.poster_path, from_price_vnd: bike.unit_vnd, available: null,
           })));
@@ -318,9 +318,9 @@ function AssistantChat({ locale, threadId, product, questions, getFilters, manua
   </section>;
 }
 
-async function send<T>(body: object, path = "/api/chat"): Promise<T> {
+async function send<T>(body: object, path = "/api/chat", signal?: AbortSignal): Promise<T> {
   const response = await fetch(path, {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    method: "POST", signal, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   });
   if (response.status === 409 && (await response.json()).detail === "bot_paused") throw "bot_paused";
   if (!response.ok) throw response.status;
