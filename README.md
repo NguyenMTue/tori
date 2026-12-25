@@ -55,9 +55,9 @@ following weeks. It stops without changes when the database has orders;
 `--allow-orders` adds the missing data anyway.
 
 For a staff desk with something to pick in a local demo, run it with `--activity` and
-then with `--desk-samples`: open returns, workshop visits and fit evidence that nobody
-measured. Never use the last one on a public shop, because it would tell customers
-that those parts fit.
+then with `--desk-samples --local-only`: open returns, workshop visits and fit evidence
+that nobody measured. Never use the last one on a public shop, because it would tell
+customers that those parts fit; without `--local-only` it stops and changes nothing.
 
 The same command creates the demo accounts whose passwords (12 to 256
 characters) are in its environment. An existing account keeps its password.
