@@ -374,7 +374,9 @@ class TripStart(BaseModel):
 
 
 class TripChange(BaseModel):
-    # The trip the staff screen showed: two people pressing at once change it once.
+    # The trip the staff screen showed: two people pressing at once change it once, and
+    # a page left open on one ride never changes the next.
+    trip_id: UUID
     revision: int = Field(ge=1, strict=True)
 
 
@@ -425,12 +427,12 @@ def audit_trip(
     )
 
 
-def running(db: Database, shipment: Shipment, revision: int) -> DeliveryTrip:
+def running(db: Database, shipment: Shipment, data: TripChange) -> DeliveryTrip:
     """The trip on the road, if it still is the one the staff screen showed."""
     trip = last_trip(db, shipment.id)
     if shipment.status != "shipped" or trip is None or trip.failed_at is not None:
         raise conflict("trip_not_running")
-    if trip.revision != revision:
+    if (trip.id, trip.revision) != (data.trip_id, data.revision):
         raise conflict("trip_changed", revision=trip.revision)
     return trip
 
@@ -455,7 +457,7 @@ def steer(
         actor = staff_user(request, db)
         staff_order(db, order_id)
         shipment = locked_shipment(db, order_id, shipment_id, actor)
-        trip = running(db, shipment, data.revision)
+        trip = running(db, shipment, data)
         now = database_time(db)
         settle(trip, now)
         if trip.arrived_at is not None:
@@ -485,7 +487,7 @@ def fail(
         actor = staff_user(request, db)
         order = staff_order(db, order_id)
         shipment = locked_shipment(db, order_id, shipment_id, actor)
-        trip = running(db, shipment, data.revision)
+        trip = running(db, shipment, data)
         cash = db.get_one(Payment, order.id).method == "cash_delivery"
         if not cash:
             now = database_time(db)

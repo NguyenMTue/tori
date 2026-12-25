@@ -32,6 +32,7 @@ from tori.admin_audit import audit_change
 from tori.auth import token_hash
 from tori.cash import cash_delivery
 from tori.db import database_engine
+from tori.delivery_trips import last_trip
 from tori.main import app
 from tori.models import (
     AdminAuditEvent,
@@ -262,7 +263,16 @@ def test_two_people_start_one_trip(
         assert [row.attempt for row in rows] == [1]
 
 
+def shown_trip(path: str) -> str:
+    with Session(database_engine()) as db:
+        trip = last_trip(db, UUID(path.rsplit("/", 1)[1]))
+    return str(trip.id if trip else uuid4())
+
+
 def steer(staff: TestClient, path: str, code: int = 200, **body: object) -> Any:
+    """Press a button on a page that shows the last trip, unless `trip_id` differs."""
+    if "revision" in body and "trip_id" not in body:
+        body["trip_id"] = shown_trip(path)
     answer = staff.post(f"{path}/trip", headers=headers, json=body)
     assert answer.status_code == code, answer.text
     return answer.json()["trip" if code == 200 else "detail"]
@@ -297,7 +307,9 @@ def test_staff_pause_speed_up_and_skip_a_trip(
         steer(there, path, 404, action="resume", revision=2)
         assert (
             buyer.post(
-                f"{path}/trip", headers=headers, json={"action": "next", "revision": 2}
+                f"{path}/trip",
+                headers=headers,
+                json={"action": "next", "revision": 2, "trip_id": stopped["id"]},
             ).status_code
             == 403
         )
@@ -406,6 +418,12 @@ def test_a_failed_attempt_keeps_its_reason_and_the_next_start_is_a_new_attempt(
         again = steer(staff, path, action="start", pace="demo")
         assert again["attempt"] == 2 and again["state"] == "moving"
         assert again["failed_reason"] is None
+        # A page left open on the first ride: its revision fits, its ride is over.
+        for action in ({"action": "fail", "reason": "Vắng"}, {"action": "pause"}):
+            stale = steer(staff, path, 409, trip_id=failed["id"], revision=1, **action)
+            assert stale["code"] == "trip_changed"
+        now = buyer.get(seen).json()["deliveries"][0]["trip"]
+        assert (now["id"], now["state"], now["revision"]) == (again["id"], "moving", 1)
     with Session(database_engine()) as db:
         logged = db.scalars(
             select(AdminAuditEvent.action).where(
@@ -435,7 +453,12 @@ def test_a_failed_attempt_with_cash_counts_as_a_missed_visit(
         staff_login(staff, stores[0])
         staff_login(two, stores[0])
         steer(staff, path, action="start", pace="demo")
-        fail: dict[str, object] = {"action": "fail", "revision": 1, "reason": "Vắng"}
+        fail: dict[str, Any] = {
+            "action": "fail",
+            "trip_id": shown_trip(path),
+            "revision": 1,
+            "reason": "Vắng",
+        }
         # Two people report the same visit: it counts once.
         assert 200 in together(
             (staff, f"{path}/trip", "a", fail), (two, f"{path}/trip", "b", fail)
@@ -443,6 +466,9 @@ def test_a_failed_attempt_with_cash_counts_as_a_missed_visit(
         assert len(history(order_id, "cash:absent:")) == 1
         # Arriving never takes the money: the order is still unpaid at the door.
         steer(staff, path, action="start", pace="demo")
+        # A page left open on the first ride does not count against the second.
+        assert steer(two, path, 409, **fail)["code"] == "trip_changed"
+        assert len(history(order_id, "cash:absent:")) == 1
         rewind(5000)
         assert buyer.get(f"/api/orders/{order_id}").json()["cash"]["state"] == (
             "cash_due"

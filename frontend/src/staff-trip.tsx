@@ -14,13 +14,13 @@ export function TripDesk({ locale, path, shipment, seen, late, name, cash, busy,
   const vi = locale === "vi";
   const latest = useRef(seen);
   latest.current = seen;
-  // After a change the buttons wait for the new state: the old one names a revision that is gone.
+  // After a change the buttons wait for the new state: the old one names a trip and a revision that are gone.
   const [stale, setStale] = useState<Seen>();
   const row = seen?.deliveries.find((delivery) => delivery.shipment_id === shipment.id);
   const trip = row?.trip;
   const send = async (body: object) => { await act(`/shipments/${shipment.id}/trip`, body); setStale(latest.current); };
   const wait = !!seen && stale === seen;
-  const steer = (action: string, more = {}) => void send({ action, revision: trip?.revision, ...more });
+  const steer = (action: string, more = {}) => void send({ action, trip_id: trip?.id, revision: trip?.revision, ...more });
   const riding = trip?.state === "moving" || trip?.state === "paused";
   if (shipment.status === "shipped" && shipment.tracking && !trip) return <p className="trip-note">{vi ? "Kiện hàng đã có mã vận đơn nên không giao mô phỏng được." : "The parcel has a tracking number, so its delivery cannot be simulated."}</p>;
   return <>

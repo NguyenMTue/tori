@@ -445,6 +445,7 @@ def test_a_simulated_delivery_is_exported_and_then_loses_its_words(
         f"{shipment}/trip",
         json={
             "action": "fail",
+            "trip_id": started.json()["trip"]["id"],
             "revision": 1,
             "reason": f"Nobody home, call {person.mark}",
         },
