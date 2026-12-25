@@ -140,6 +140,30 @@ def test_a_service_is_recorded_only_with_its_own_finished_visit(desk: Desk) -> N
         )
 
 
+def test_staff_see_a_saved_check_and_a_second_press_adds_none(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bike = str(desk.bikes[0])
+    path = f"/api/admin/orders/{desk.order_id}"
+    entry = {"kind": "inspection", "bike_unit_id": bike, "unit_id": bike}
+    assert desk.clerk.get(path).json()["checks"] == []
+    first = desk.clerk.post(f"{path}/handover", json={**entry, "previous": 0})
+    assert first.status_code == 201, first.text
+    event = first.json()["id"]
+    again = desk.clerk.post(f"{path}/handover", json={**entry, "previous": event})
+    assert (again.status_code, again.json()) == (201, {"id": event})
+    (check,) = desk.clerk.get(path).json()["checks"]
+    assert check["id"] == event
+    assert (check["kind"], check["bike_unit_id"]) == ("inspection", bike)
+    assert "@" in check["recorded_by"] and check["recorded_at"]
+    # The same check on a later day is a new one.
+    monkeypatch.setattr(
+        "tori.handover.database_time", lambda db: database_time(db) + timedelta(days=1)
+    )
+    later = desk.clerk.post(f"{path}/handover", json={**entry, "previous": event})
+    assert later.status_code == 201 and later.json()["id"] != event
+
+
 def test_a_part_goes_only_on_a_bike_the_customer_has_from_this_store(
     desk: Desk,
 ) -> None:

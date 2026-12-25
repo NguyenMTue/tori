@@ -406,3 +406,17 @@ for (const [locale, record, texts] of [
     await expect(page.getByRole("alert").filter({ hasText: text })).toBeVisible();
   }
 });
+
+for (const [locale, title, row] of [
+  ["vi", "Đã ghi nhận khi bàn giao", /Kiểm tra xe · BIKE-1 · xe aaaaaaaa.*08:05.*mai@example\.test/],
+  ["en", "Recorded at handover", /Inspection · BIKE-1 · bike aaaaaaaa.*8:05 AM.*mai@example\.test/],
+] as const) test(`an order lists its saved handover checks in ${locale}`, async ({ page }) => {
+  await page.addInitScript((value) => localStorage.setItem("tori-locale", value), locale);
+  await page.route("**/api/me", (route) => route.fulfill({ json: { email: "staff@example.test", role: "staff" } }));
+  await page.route("**/api/admin/orders/order", (route) => route.fulfill({ json: {
+    id: "order", state: "kept", payment_reviews: [], operator_store_id: 1, transfers: [], returns: [], shipments: [], pickup: null, units: [],
+    checks: [{ id: 1, recorded_at: "2030-01-03T01:05:00Z", recorded_by: "mai@example.test", bike_unit_id: "aaaaaaaa-0000", kind: "inspection", sku: "BIKE-1", position: null, service: null }],
+  } }));
+  await page.goto("/admin/orders/order");
+  await expect(page.locator("section", { has: page.getByRole("heading", { name: title }) }).last().getByRole("listitem")).toHaveText(row);
+});

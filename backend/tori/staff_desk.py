@@ -6,7 +6,18 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Path, Query, Request, Response
 from pydantic import BaseModel
-from sqlalchemy import DateTime, Select, Text, and_, cast, false, func, or_, select
+from sqlalchemy import (
+    DateTime,
+    Select,
+    Text,
+    and_,
+    cast,
+    false,
+    func,
+    or_,
+    select,
+    true,
+)
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -39,6 +50,7 @@ from tori.handover import (
 from tori.models import (
     Appointment,
     Booking,
+    HandoverEvent,
     Order,
     OrderLine,
     OrderUnit,
@@ -51,6 +63,7 @@ from tori.models import (
     Shipment,
     TradeIn,
     Transfer,
+    User,
     WorkshopDay,
 )
 from tori.orders import CashPaymentView, cash_view
@@ -90,6 +103,17 @@ def review_reasons(payment: Payment | None, refunds: list[Refund]) -> list[str]:
     if payment is not None and payment.review_reason is not None:
         reasons.add(payment.review_reason)
     return sorted(reasons)
+
+
+class HandoverCheck(BaseModel):
+    id: int
+    recorded_at: datetime
+    recorded_by: str
+    bike_unit_id: UUID
+    kind: str
+    sku: str
+    position: str | None
+    service: str | None
 
 
 class DeskOrderSummary(BaseModel):
@@ -190,6 +214,7 @@ class DeskOrder(DeskOrderSummary):
     refunds: list[RefundView]
     shipments: list[ShipmentView]
     transfers: list[TransferView]
+    checks: list[HandoverCheck]
     units: list[DeskUnit]
     pickup: DeskPickup | None
     trade_in: DeskTradeIn | None
@@ -598,6 +623,31 @@ def order_detail(
             transfers=[
                 TransferView.model_validate(row)
                 for row in db.scalars(transfers.order_by(Transfer.id))
+            ],
+            checks=[
+                HandoverCheck(
+                    id=event.id,
+                    recorded_at=event.recorded_at,
+                    recorded_by=email,
+                    bike_unit_id=event.bike_unit_id,
+                    kind=event.facts["kind"],
+                    sku=event.facts["sku"],
+                    position=event.facts.get("position"),
+                    service=event.facts.get("service"),
+                )
+                for event, email in db.execute(
+                    select(HandoverEvent, User.email)
+                    .join(User, User.id == HandoverEvent.actor_id)
+                    .where(
+                        HandoverEvent.unit_id.in_(
+                            units.with_only_columns(OrderUnit.id).order_by(None)
+                        ),
+                        true()
+                        if store_id is None
+                        else HandoverEvent.store_id == store_id,
+                    )
+                    .order_by(HandoverEvent.id)
+                )
             ],
             units=[
                 DeskUnit(
