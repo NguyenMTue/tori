@@ -1123,7 +1123,8 @@ def send_parcel(
     queue(
         db,
         order,
-        "notify_shipped",
+        # Its own kind: the mail worker of an older release would speak of a number.
+        "notify_shipped" if tracking is not None else "notify_shipped_simulated",
         f":{shipment.id}",
         shipment_id=str(shipment.id),
     )

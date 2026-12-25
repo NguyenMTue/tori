@@ -47,7 +47,11 @@ logger = logging.getLogger(__name__)
 # Order mail older than this is old news, for example jobs that waited for this code.
 order_mail_lifetime = timedelta(hours=24)
 # The shipment status each mail reports; a later status makes the mail stale.
-shipment_mail_status = {"notify_shipped": "shipped", "notify_delivered": "delivered"}
+shipment_mail_status = {
+    "notify_shipped": "shipped",
+    "notify_shipped_simulated": "shipped",
+    "notify_delivered": "delivered",
+}
 order_mail_kinds = (*shipment_mail_status, "invite_pickup", "notify_fit_withdrawal")
 # Accounts made by `python -m tori.demo --activity`: their mail closes unsent.
 demo_activity_domain = "demo-activity.test"
@@ -603,8 +607,10 @@ def order_mail(db: Session, job: OutboxJob, order: Order) -> tuple[str, str] | N
         shipment = db.get(Shipment, UUID(job.payload["shipment_id"]))
         if shipment is None or shipment.status != shipment_mail_status[job.kind]:
             return None
-        if db.scalar(select(exists().where(DeliveryTrip.shipment_id == shipment.id))):
-            text = f"{job.kind}_simulated"
+        if job.kind == "notify_delivered" and db.scalar(
+            select(exists().where(DeliveryTrip.shipment_id == shipment.id))
+        ):
+            text = "notify_delivered_simulated"
     request = order.snapshot.get("request")
     english = isinstance(request, dict) and request.get("locale") == "en"
     subject, body = order_mail_text[text]["en" if english else "vi"]
