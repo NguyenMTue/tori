@@ -54,7 +54,6 @@ export function StaffPickupQueue({ locale }: { locale: Locale }) {
             {first.unpaid_vnd !== null && first.pay_by && <div className="notice">
               <p><strong>{vi ? "Chưa thanh toán" : "Unpaid"}</strong> · {vi ? "Cần thu" : "Collect"} {vnd.format(first.unpaid_vnd)} · {vi ? "Hạn" : "Deadline"} <time dateTime={first.pay_by}>{format.format(new Date(first.pay_by))}</time></p>
               <p>{vi ? "Phải thu tiền trước khi giao hàng." : "Take payment before handing over the items."}</p>
-              {/* Issue #11: the button that records the cash goes here. */}
             </div>}
             <ul className="staff-list">{items.map((item) => <li key={`${item.sku}:${item.state}`}><strong>{item.sku}</strong> × {item.quantity} · {statusLabel(item.state, locale)}</li>)}</ul>
             <Link to={`/admin/orders/${first.order_id}`}>{vi ? "Mở đơn hàng" : "Open order"} <span className="staff-id">{first.order_id}</span></Link>

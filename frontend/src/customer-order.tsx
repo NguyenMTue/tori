@@ -167,7 +167,7 @@ function OrderView({ locale, orderId, result }: { locale: Locale; orderId: strin
       {order.cash?.state === "cash_due" && <p className="notice" data-tone="info">{locale === "vi"
         ? `Chưa thanh toán. Hãy trả ${money(order.cash.amount_minor)} tiền mặt khi nhận hàng.`
         : `Not paid yet. Pay ${money(order.cash.amount_minor)} in cash when you receive the order.`} {order.cash.method === "cash_delivery"
-        ? locale === "vi" ? "Người giao nhận tiền mặt trước khi đưa hàng. Ngày dự kiến giao ở phần giao hàng bên dưới." : "The courier takes the cash before handing over the parcel. The expected day is in the delivery part below."
+        ? locale === "vi" ? "Người giao nhận tiền mặt trước khi đưa hàng. Ngày dự kiến giao có trong chi tiết đơn hàng." : "The courier takes the cash before handing over the parcel. The expected day is in the order details."
         : <>{locale === "vi" ? "Trả tại quầy của cửa hàng nhận hàng" : "Pay at the counter of the pickup store"}{order.deadline && <>{locale === "vi" ? ", chậm nhất " : ", at the latest "}<time dateTime={order.deadline}>{new Intl.DateTimeFormat(locale === "vi" ? "vi-VN" : "en-US", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Ho_Chi_Minh" }).format(new Date(order.deadline))}</time>{locale === "vi" ? ". Sau giờ này đơn bị hủy." : ". After that the order is cancelled."}</>}</>}</p>}
       {order.state === "pending" && order.total_minor > 0 && <p><Link to={`/checkout?payment=${encodeURIComponent(order.id)}`}>{text.resume}</Link></p>}
       <dl className="checkout-totals">

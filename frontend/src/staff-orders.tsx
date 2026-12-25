@@ -16,6 +16,7 @@ import { TripDesk } from "./staff-trip";
 import { storeName, useStores, type Store } from "./use-stores";
 import { Loading, Nothing, WaitButton } from "./states";
 import { saved } from "./staff-saved";
+import { StaffCash } from "./staff-cash";
 
 type Summary = { id: string; state: string; cancelled?: boolean; payment_reviews: string[] };
 type Row = Summary & { customer_name?: string | null };
@@ -28,6 +29,7 @@ type Order = Summary & {
   units: { last_event_id: number; owned_bike: OwnedBike | null; can_hand_over?: boolean; id: string; name: string; sku: string; size: string | null; finish: string | null; disposition: string; shipment_id: string | null; pickup_store_id?: number | null }[];
   pickup: { store_id: number; starts_at: string; state: string; ready?: boolean; can_mark_ready?: boolean } | null;
   cash?: { state: string; amount_minor: number } | null;
+  cash_deadline?: string | null;
   trade_in?: TradeInCredit | null;
   currency: Currency;
   refunds?: { amount_minor: number; status: string; includes_delivery_fee: boolean }[];
@@ -90,7 +92,7 @@ function unitState(unit: Order["units"][number], order: Order) {
 function missedDelivery({ status, cash_delivery_attempts }: Order["shipments"][number], locale: Locale) {
   const vi = locale === "vi";
   if (status === "returned") return vi ? "Không giao được hàng nên sẽ không giao lại. Khách không phải trả tiền." : "The parcel could not be delivered and will not be sent again. The customer has nothing to pay.";
-  if (status === "returning") return vi ? "Không giao được hàng nên sẽ không giao lại. Khách không phải trả tiền. Khi hàng về cửa hàng, hãy kiểm tra hàng. Trang này chưa ghi nhận được việc nhận lại hàng." : "The parcel could not be delivered and will not be sent again. The customer has nothing to pay. Inspect the items when they are back at the store. This page cannot record their return yet.";
+  if (status === "returning") return vi ? "Không giao được hàng nên sẽ không giao lại. Khách không phải trả tiền. Khi hàng về cửa hàng, hãy kiểm tra hàng rồi ghi nhận ở mục “Tiền mặt”." : "The parcel could not be delivered and will not be sent again. The customer has nothing to pay. When the items are back at the store, inspect them and record it under “Cash”.";
   if (status === "shipped" && cash_delivery_attempts) return vi ? "Lần giao đầu không gặp khách. Còn giao thêm một lần nữa. Nếu vẫn không gặp, đơn hàng bị hủy và khách không phải trả tiền." : "The customer was missed on the first visit. One more visit is left. If they are missed again, the order is cancelled and they have nothing to pay.";
 }
 
@@ -181,10 +183,7 @@ export function StaffOrder({ locale, role }: { locale: Locale; role: string }) {
       : !data ? <Loading locale={locale} /> : <div className="staff-panels">
       <p className="staff-id">{data.id} · {statusLabel(data.cancelled ? "cancelled" : data.state, locale)}</p>
       {!!data.payment_reviews.length && <p role="alert">{reviewText(data.payment_reviews, locale)}</p>}
-      {data.cash?.state === "cash_due" && <div className="notice">
-        <p><strong>{vi ? "Chưa thanh toán" : "Unpaid"}</strong> · {vi ? "Cần thu" : "Collect"} {formatPrice(data.cash.amount_minor, locale, "VND")}</p>
-        <p>{vi ? "Phải thu tiền mặt trước khi giao hàng. Trang này không ghi nhận được tiền mặt nên chưa thể xác nhận khách đã nhận hàng." : "Take the cash before handing over the items. This page cannot record cash, so it cannot confirm that the customer has the items."}</p>
-      </div>}
+      <StaffCash locale={locale} path={path} order={data} reload={async () => { setData(await request<Order>(path)); setActed((count) => count + 1); }} />
       <section className="admin-panel"><h2>{vi ? "Sản phẩm" : "Items"}</h2>
         {data.units.length ? <ul>{data.units.map((unit) => <li key={unit.id}>
           <strong>{unit.name}</strong> · {[unit.sku, optionText({ size: unit.size ?? "", finish: unit.finish ?? "" }, locale), statusLabel(unitState(unit, data), locale)].filter(Boolean).join(" · ")}

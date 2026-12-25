@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
-import type { Page } from "@playwright/test";
+import type { Browser, Page } from "@playwright/test";
 
 const password = "aftercare-fixture";
 const origin = (page: Page) => ({ Origin: new URL(page.url()).origin });
@@ -17,18 +17,38 @@ async function accessible(page: Page, name: string) {
   await page.screenshot({ path: test.info().outputPath(`${name}.png`), fullPage: true });
 }
 
+/** A signed-in colleague in a browser of their own. */
+const desk = async (browser: Browser, page: Page, email: string) => {
+  const own = await browser.newContext({ baseURL: new URL(page.url()).origin, viewport: page.viewportSize(), colorScheme: test.info().project.name === "phone" ? "dark" : "light", reducedMotion: "reduce" });
+  const screen = await own.newPage();
+  await signIn(screen, email);
+  return screen;
+};
+
 /** Up to the review step with a sensor of the Ho Chi Minh City store, collected at the counter. */
-async function review(page: Page) {
+async function review(page: Page, sku = "TORI-WAHOO-RPM-CADENCE-SENSOR-1", delivered = false) {
   const cart = await (await page.request.get("/api/cart")).json();
-  const line = await page.request.put("/api/cart/lines/TORI-WAHOO-RPM-CADENCE-SENSOR-1", {
+  const line = await page.request.put(`/api/cart/lines/${sku}`, {
     headers: origin(page), data: { checkout_id: cart.checkout_id, revision: cart.revision, quantity: 1 },
   });
   expect(line.ok(), await line.text()).toBe(true);
   await page.goto("/checkout");
   await page.getByRole("textbox", { name: "Họ và tên" }).fill("Cash Buyer");
   await page.getByRole("textbox", { name: "Email" }).fill("cash-buyer@example.test");
-  await page.getByRole("textbox", { name: "Điện thoại" }).fill(test.info().project.name === "phone" ? "0900000021" : "0900000022");
+  await page.getByRole("textbox", { name: "Điện thoại" }).fill(`09000000${delivered ? 3 : 2}${test.info().project.name === "phone" ? 1 : 2}`);
   await page.getByRole("button", { name: "Tiếp tục", exact: true }).click();
+  if (delivered) {
+    await page.getByRole("combobox", { name: "Cách nhận hàng" }).selectOption("delivery");
+    const province = page.getByRole("combobox", { name: "Tỉnh hoặc thành phố" });
+    await province.fill("ho chi minh");
+    await province.press("Enter");
+    const ward = page.getByRole("combobox", { name: "Phường, xã hoặc đặc khu" });
+    await ward.fill("sai gon");
+    await page.getByRole("option", { name: "Phường Sài Gòn", exact: true }).click();
+    await page.getByRole("textbox", { name: "Số nhà, tên đường" }).fill("12 Lê Lợi");
+    await page.getByRole("button", { name: "Kiểm tra đơn", exact: true }).click();
+    return;
+  }
   await page.getByRole("combobox", { name: "Cửa hàng", exact: true }).selectOption({ label: "Thành phố Hồ Chí Minh" });
   await page.getByRole("button", { name: "Kiểm tra đơn", exact: true }).click();
   await page.getByRole("combobox", { name: "Giờ nhận hàng" }).selectOption({ index: 1 });
@@ -90,3 +110,152 @@ test("a fourth unpaid cash order is refused in the choice", async ({ page, isMob
   await page.getByRole("radio", { name: "Trả bằng thẻ ngay bây giờ" }).click();
   await expect(page.getByRole("button", { name: "Đặt hàng, trả tiền khi nhận" })).toHaveCount(0);
 });
+
+async function order(page: Page, delivered: boolean) {
+  // Only accessories under 1,000,000 ₫ can be paid at the door.
+  await review(page, delivered ? "TORI-BONTRAGER-HANDLEBAR-WATER-BOTTLE-CAGE-CLAMP-1" : undefined, delivered);
+  await page.getByRole("radio", { name: delivered ? /Trả tiền mặt cho người giao/ : /Trả tiền mặt tại quầy/ }).click();
+  await page.getByRole("button", { name: "Đặt hàng, trả tiền khi nhận" }).click();
+  await expect(page).toHaveURL(/\/orders\/[^/]+\/result$/);
+  return new URL(page.url()).pathname.split("/")[2];
+}
+
+test("the desk takes the cash of a pickup once, and only at its own store", async ({ page, browser, isMobile }) => {
+  await signIn(page, `cash-${isMobile ? "phone" : "desktop"}@example.test`);
+  const id = await order(page, false);
+  const other = await desk(browser, page, "cash-other-store@example.test");
+  await other.goto(`/admin/orders/${id}`);
+  await expect(other.getByText("Không tìm thấy đơn hàng hoặc bạn không có quyền truy cập.")).toBeVisible();
+
+  const staff = await desk(browser, page, "aftercare-staff@example.test");
+  await staff.goto(`/admin/orders/${id}`);
+  const panel = staff.getByRole("region", { name: "Tiền mặt" });
+  const amount = (await panel.getByText(/Chưa thanh toán · Cần thu/).textContent())!.match(/[\d.]+\s₫/)![0];
+  const take = panel.getByRole("button", { name: `Đã thu ${amount}` });
+  const sent: string[] = [];
+  await staff.route("**/cash/pickup", async (route) => {
+    sent.push(route.request().headers()["idempotency-key"]);
+    // The first answer is lost on its way back; the money is recorded.
+    const answer = await route.fetch();
+    return sent.length === 1 ? route.abort() : route.fulfill({ response: answer });
+  });
+  await accessible(staff, "desk-cash-due");
+  // The keyboard alone: the question opens, Escape records nothing.
+  await take.focus();
+  await staff.keyboard.press("Enter");
+  const question = staff.getByRole("alertdialog", { name: `Đã nhận đủ ${amount} tiền mặt?` });
+  await expect(question).toBeVisible();
+  await accessible(staff, "desk-cash-question");
+  await staff.keyboard.press("Escape");
+  await expect(question).toHaveCount(0);
+  await expect(take).toBeFocused();
+  expect(sent).toEqual([]);
+  await take.click();
+  await question.getByRole("button", { name: `Đã thu ${amount}` }).dblclick();
+  await expect(panel.getByRole("alert")).toHaveText("Chưa biết đã ghi nhận hay chưa. Hãy ghi lại lần nữa: tiền không bị ghi hai lần.");
+  await expect(panel.getByRole("alert")).toBeFocused();
+  expect(sent).toHaveLength(1);
+  await take.click();
+  await question.getByRole("button", { name: `Đã thu ${amount}` }).click();
+  const done = panel.getByText(`Đã thu ${amount} tiền mặt.`);
+  await expect(done).toBeFocused();
+  expect(new Set(sent).size).toBe(1);
+  await expect(panel.getByRole("button")).toHaveCount(0);
+  await expect(staff.getByText("Đã nhận hàng", { exact: true })).toBeVisible();
+  await accessible(staff, "desk-cash-received");
+  await page.reload();
+  await expect(page.getByText(/Chưa thanh toán/)).toHaveCount(0);
+});
+
+test("a delivered cash order is paid at the door", async ({ page, browser, isMobile }) => {
+  await signIn(page, `cash-door-${isMobile ? "phone" : "desktop"}@example.test`);
+  const id = await order(page, true);
+  await accessible(page, "order-cash-delivery");
+  const staff = await desk(browser, page, "aftercare-staff@example.test");
+  await staff.goto(`/admin/orders/${id}`);
+  const panel = staff.getByRole("region", { name: "Tiền mặt" });
+  await expect(panel.getByText("Hãy xác nhận gửi kiện hàng trước.")).toBeVisible();
+  await expect(panel.getByRole("button")).toHaveCount(0);
+  await staff.getByRole("textbox", { name: "Mã vận đơn" }).fill("CASH-1");
+  await staff.getByRole("button", { name: "Xác nhận gửi" }).click();
+  await panel.getByRole("textbox", { name: "Lý do" }).fill("Gọi hai lần không ai nghe máy");
+  await panel.getByRole("button", { name: "Không gặp khách" }).click();
+  const missed = staff.getByRole("alertdialog", { name: "Ghi nhận không gặp khách?" });
+  await expect(missed).toContainText("Kiện hàng sẽ được giao thêm một lần nữa.");
+  await missed.getByRole("button", { name: "Không gặp khách" }).click();
+  await expect(staff.getByText(/Còn giao thêm một lần nữa/)).toBeVisible();
+  await accessible(staff, "desk-cash-missed");
+  await panel.getByRole("button", { name: /^Đã thu/ }).click();
+  const question = staff.getByRole("alertdialog", { name: /Đã nhận đủ .* tiền mặt\?/ });
+  await expect(question).toContainText("kiện hàng được ghi là đã giao");
+  await question.getByRole("button", { name: /^Đã thu/ }).click();
+  await expect(panel.getByText(/^Đã thu .* tiền mặt\.$/)).toBeFocused();
+  await accessible(staff, "desk-cash-delivered");
+  await page.goto(`/orders/${id}`);
+  await expect(page.getByRole("listitem").filter({ hasText: "Đã giao" }).first()).toBeVisible();
+  await expect(page.getByText(/Chưa thanh toán/)).toHaveCount(0);
+  await accessible(page, "order-cash-paid");
+});
+
+const deskOrder = { id: "cash-order", state: "kept", payment_reviews: [], operator_store_id: 1, pickup: null, shipments: [], transfers: [], units: [], returns: [], currency: "VND", cash_refunds: [] };
+const due = { method: "cash_delivery", state: "cash_due", amount_minor: 850000, currency: "VND" };
+const parcel = { id: "parcel", store_id: 1, status: "shipped", promised_on: "2026-12-26", tracking: "VN1", cash_delivery_attempts: 0 };
+const pickup = { store_id: 1, starts_at: "2026-12-26T02:00:00Z", state: "booked" };
+
+async function openDesk(page: Page, locale: "vi" | "en", json: object, role = "staff") {
+  await page.addInitScript((value) => localStorage.setItem("tori-locale", value), locale);
+  await page.route("**/api/me", (route) => route.fulfill({ json: { email: "staff@example.test", role } }));
+  await page.route("**/api/**/warranty", (route) => route.fulfill({ json: [] }));
+  await page.route("**/api/admin/orders/cash-order", (route) => route.fulfill({ json }));
+  await page.goto("/admin/orders/cash-order");
+}
+
+for (const locale of ["vi", "en"] as const) {
+  const vi = locale === "vi";
+  const amount = vi ? "850.000 ₫" : "₫850,000";
+  test(`each refusal of a cash record has its own sentence in ${locale}`, async ({ page }) => {
+    let answer = { status: 409, code: "" };
+    await page.route("**/cash/pickup", (route) => route.fulfill({ status: answer.status, json: { detail: { code: answer.code } } }));
+    await openDesk(page, locale, { ...deskOrder, cash: { ...due, method: "cash_pickup" }, cash_deadline: "2026-12-27T03:00:00Z", pickup });
+    const panel = page.getByRole("region", { name: vi ? "Tiền mặt" : "Cash" });
+    await expect(panel.getByText(vi ? "Khách nhận hàng chậm nhất" : "The customer must collect by")).toBeVisible();
+    const said = new Set<string>();
+    for (const [status, code] of [[409, "cash_deadline_passed"], [409, "cash_amount_mismatch"], [409, "pickup_not_ready"], [409, "cash_method_mismatch"], [409, "goods_needed_by_booking"],
+      [409, "fit_withdrawal_unresolved"], [409, "idempotency_conflict"], [404, "fulfilment_not_found"], [401, "session_required"], [503, "database_unavailable"]] as const) {
+      answer = { status, code };
+      await panel.getByRole("button", { name: vi ? `Đã thu ${amount}` : `Received ${amount}` }).click();
+      await page.getByRole("alertdialog").getByRole("button", { name: vi ? /^Đã thu/ : /^Received/ }).click();
+      const alert = panel.getByRole("alert");
+      await expect(alert).toBeFocused();
+      said.add((await alert.textContent())!);
+    }
+    expect(said.size).toBe(10);
+    await accessible(page, `desk-refused-${locale}`);
+  });
+
+  test(`a parcel that nobody took comes back into stock in ${locale}`, async ({ page }) => {
+    const bodies: unknown[] = [];
+    await page.route("**/shipments/parcel/cash", (route) => { bodies.push(route.request().postDataJSON()); return route.fulfill({ json: {} }); });
+    await openDesk(page, locale, { ...deskOrder, cash: due, shipments: [{ ...parcel, cash_delivery_attempts: 1 }] });
+    const panel = page.getByRole("region", { name: vi ? "Tiền mặt" : "Cash" });
+    const reason = panel.getByRole("textbox", { name: vi ? "Lý do" : "Reason" });
+    const refused = panel.getByRole("button", { name: vi ? "Khách từ chối" : "Customer refused" });
+    await reason.fill("   ");
+    await refused.click();
+    await expect(page.getByRole("alertdialog")).toHaveCount(0);
+    await reason.fill("Đổi ý");
+    await panel.getByRole("button", { name: vi ? "Không gặp khách" : "Customer missed" }).click();
+    await expect(page.getByRole("alertdialog")).toContainText(vi ? "Đây là lần thứ hai: đơn bị hủy" : "This is the second time: the order is cancelled");
+    await page.getByRole("alertdialog").getByRole("button", { name: vi ? "Hủy" : "Cancel" }).click();
+    await refused.click();
+    await page.getByRole("alertdialog").getByRole("button", { name: vi ? "Khách từ chối" : "Customer refused" }).click();
+    await expect.poll(() => bodies).toEqual([{ action: "refuse", reason: "Đổi ý" }]);
+    await openDesk(page, locale, { ...deskOrder, cash: { ...due, state: "void" }, shipments: [{ ...parcel, status: "returning", cash_delivery_attempts: 2 }] });
+    await panel.getByRole("combobox", { name: vi ? "Tình trạng hàng" : "Condition of the items" }).selectOption("quarantine");
+    await reason.fill("Hộp móp");
+    await panel.getByRole("button", { name: vi ? "Đã nhận lại kiện hàng" : "Parcel is back" }).click();
+    await accessible(page, `desk-return-${locale}`);
+    await page.getByRole("alertdialog").getByRole("button", { name: vi ? "Đã nhận lại kiện hàng" : "Parcel is back" }).click();
+    await expect.poll(() => bodies[1]).toEqual({ action: "return", condition: "quarantine", reason: "Hộp móp" });
+  });
+}
