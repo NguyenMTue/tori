@@ -33,7 +33,6 @@ from tori.models import (
     Checkout,
     FitNotice,
     Identity,
-    KnowledgeGap,
     MailProof,
     Order,
     OrderAccessGrant,
@@ -509,7 +508,6 @@ def erase(db: Database, user: User, owned: list[UUID], visits: list[UUID]) -> No
     db.execute(
         delete(AssistantDailyTurn).where(AssistantDailyTurn.principal == user.id)
     )
-    db.execute(delete(KnowledgeGap).where(KnowledgeGap.user_id == user.id))
     db.execute(delete(Identity).where(Identity.user_id == user.id))
     db.execute(delete(LoginSession).where(LoginSession.user_id == user.id))
 

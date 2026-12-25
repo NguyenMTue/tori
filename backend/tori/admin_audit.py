@@ -21,8 +21,6 @@ AuditAction = Literal[
     "journal.publish",
     "journal.unpublish",
     "journal.archive",
-    "knowledge.answer",
-    "knowledge.gap",
     "assistant.setting",
     "booking.action",
     "cash.delivery",
