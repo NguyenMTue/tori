@@ -18,6 +18,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -104,6 +105,10 @@ fun showReminder(context: Context, visit: Visit) {
 fun ReminderSwitch(visits: Visits, visit: Visit) {
     val context = LocalContext.current
     val all by visits.all.collectAsStateWithLifecycle()
+    LaunchedEffect(visit.startsAt) {
+        // The shop's page may have moved it; what is kept about the store stays.
+        visits.all.value.find { it.id == visit.id }?.let { visits.keep(it.copy(startsAt = visit.startsAt)) }
+    }
     val on = all.any { it.id == visit.id && it.remind }
     if (!on && visit.copy(told = Instant.now().epochSecond).reminders.isEmpty()) return
     fun allowed() = NotificationManagerCompat.from(context).areNotificationsEnabled()
