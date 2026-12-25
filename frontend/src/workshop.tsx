@@ -49,6 +49,8 @@ const language = (locale: Locale): Text => (english, vietnamese) => locale === "
 const money = (locale: Locale, amount: number) => formatPrice(amount, locale, "VND");
 const localDay = (time: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Ho_Chi_Minh", year: "numeric", month: "2-digit", day: "2-digit" }).format(time);
 const today = () => localDay(new Date());
+const nextDay = (day: string) => new Date(Date.parse(day) + 86_400_000).toISOString().slice(0, 10);
+const daysAhead = 14;
 const clock = (locale: Locale, dateStyle?: "medium") => new Intl.DateTimeFormat(locale === "vi" ? "vi-VN" : "en-US", { timeZone: "Asia/Ho_Chi_Minh", dateStyle, timeStyle: "short" });
 const when = (locale: Locale, date: string, dateStyle?: "medium") => clock(locale, dateStyle).format(new Date(date));
 
@@ -85,7 +87,11 @@ const scopes: Record<string, [string, string]> = {
 export function SlotPicker({ locale, service, stores, storeId, bookingId, from, askContact, onPick, busy }: { locale: Locale; service: string; stores: Store[]; storeId?: number; bookingId?: string; from?: string; askContact?: boolean; onPick: (store: number, start: string, revision: number, contact: string) => Promise<void>; busy: boolean }) {
   const text = language(locale);
   const [store, setStore] = useState(storeId ?? stores[0]?.id ?? 0);
-  const [day, setDay] = useState(() => from && localDay(new Date(from)) > today() ? localDay(new Date(from)) : today());
+  const firstDay = () => from && localDay(new Date(from)) > today() ? localDay(new Date(from)) : today();
+  const [day, setDay] = useState(firstDay);
+  const [picked, setPicked] = useState(false);
+  // Days still to try for the first free time, until the visitor picks a date.
+  const [ahead, setAhead] = useState(daysAhead);
   const [slots, setSlots] = useState<Availability>();
   const [chosen, setChosen] = useState("");
   const [contact, setContact] = useState("");
@@ -95,7 +101,11 @@ export function SlotPicker({ locale, service, stores, storeId, bookingId, from, 
     const controller = new AbortController();
     setSlots(undefined); setChosen(""); setError(undefined);
     if (store && day) read<Availability>(`/workshop/availability?${new URLSearchParams({ store_id: String(store), day, service, ...(bookingId ? { booking_id: bookingId } : {}) })}`, { signal: controller.signal })
-      .then((result) => { if (!controller.signal.aborted) setSlots(result); })
+      .then((result) => {
+        if (controller.signal.aborted) return;
+        if (result.starts_at.length || !ahead) return setSlots(result);
+        setAhead(ahead - 1); setDay(ahead > 1 ? nextDay(day) : firstDay());
+      })
       .catch((cause) => { if (!controller.signal.aborted) setError(cause); });
     return () => controller.abort();
   }, [store, day, service, bookingId, attempt]);
@@ -104,8 +114,11 @@ export function SlotPicker({ locale, service, stores, storeId, bookingId, from, 
     if (chosen && slots && !busy) { setError(undefined); try { await onPick(store, chosen, slots.service_revision, contact.trim()); } catch (cause) { setError(cause); } }
   }}>
     <div className="workshop-fields">
-      {storeId === undefined && <label>{text("Store", "Cửa hàng")}<select value={store} onChange={(event) => setStore(Number(event.target.value))}>{stores.map((item) => <option key={item.id} value={item.id}>{item[`name_${locale}`]}</option>)}</select></label>}
-      <label>{text("Date", "Ngày hẹn")}<Input type="date" min={today()} value={day} onChange={(event) => setDay(event.target.value)} required /></label>
+      {storeId === undefined && <label>{text("Store", "Cửa hàng")}<select value={store} onChange={(event) => {
+        setStore(Number(event.target.value));
+        if (!picked) { setAhead(daysAhead); setDay(firstDay()); }
+      }}>{stores.map((item) => <option key={item.id} value={item.id}>{item[`name_${locale}`]}</option>)}</select></label>}
+      <label>{text("Date", "Ngày hẹn")}<Input type="date" min={today()} value={day} onChange={(event) => { setPicked(true); setAhead(0); setDay(event.target.value); }} required /></label>
       <label>{text("Time (Vietnam)", "Giờ Việt Nam")}<select value={chosen} onChange={(event) => setChosen(event.target.value)} required disabled={!slots?.starts_at.length}>
         <option value="">{slots || error != null || !day ? text("Choose a time", "Chọn khung giờ") : text("Loading times…", "Đang tải giờ…")}</option>{slots?.starts_at.map((slot) => <option key={slot} value={slot}>{when(locale, slot)}</option>)}
       </select></label>
@@ -416,12 +429,13 @@ function useVisit(path: string) {
 
 const options = (item: { size?: string | null; finish?: string | null }, locale: Locale) => optionText({ size: item.size ?? "", finish: item.finish ?? "" }, locale);
 
-type RideBike = { variant_id: number; product: string; name_en: string; name_vi: string; size: string | null; finish: string | null; store_id: number };
+type RideBike = { variant_id: number; sku: string; product: string; name_en: string; name_vi: string; size: string | null; finish: string | null; store_id: number };
 
 export function TestRide({ locale }: { locale: Locale }) {
   const text = language(locale);
   const [params] = useSearchParams();
   const product = params.get("product");
+  const sku = params.get("sku");
   const stores = useStores();
   const [bikes, setBikes] = useState<RideBike[]>();
   const [error, setError] = useState<unknown>();
@@ -432,9 +446,9 @@ export function TestRide({ locale }: { locale: Locale }) {
   useEffect(() => {
     read<RideBike[]>(`/test-rides/bikes${product ? `?${new URLSearchParams({ product })}` : ""}`).then(setBikes).catch(setError);
   }, [product]);
-  const chosen = store || stores?.find((item) => item.code === params.get("store"))?.id || bikes?.[0]?.store_id || 0;
+  const chosen = store || stores?.find((item) => item.code === params.get("store"))?.id || (bikes?.find((item) => item.sku === sku) ?? bikes?.[0])?.store_id || 0;
   const here = bikes?.filter((bike) => bike.store_id === chosen) ?? [];
-  const bike = here.find((item) => item.variant_id === variant) ?? here[0];
+  const bike = here.find((item) => item.variant_id === variant) ?? here.find((item) => item.sku === sku) ?? here[0];
   return <section className="workshop-page">
     <p className="workshop-kicker">{text("TORI / TEST RIDE", "TORI / THỬ XE")}</p>
     <h1>{text("Book a test ride", "Đặt lịch thử xe")}</h1>

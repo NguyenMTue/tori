@@ -230,8 +230,10 @@ test("rescheduling opens on the day of the visit, or today when that day is over
   const visit = { id: "visit", name: "Quick Check", store_id: 1, store_name_en: "Hanoi", store_name_vi: "Hà Nội", service_code: "quick-check", revision: 1, state: "booked" };
   const days: (string | null)[] = [];
   await page.route("**/api/workshop/availability?*", (route) => {
-    days.push(new URL(route.request().url()).searchParams.get("day"));
-    return route.fulfill({ json: { starts_at: [], service_revision: 1 } });
+    const day = new URL(route.request().url()).searchParams.get("day");
+    days.push(day);
+    // A free time on every day: with none the picker goes on to the next day.
+    return route.fulfill({ json: { starts_at: [`${day}T03:00:00Z`], service_revision: 1 } });
   });
   const date = page.locator("input[type=date]");
   // 18:00 UTC is already the next day in Vietnam.
