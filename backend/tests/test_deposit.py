@@ -57,6 +57,7 @@ from tori.models import (
     OutboxJob,
     Payment,
     PickupSlot,
+    Quote,
     Refund,
     RefundUnit,
     TradeIn,
@@ -242,13 +243,13 @@ def dollar_rate(shop: tuple[TestClient, str, int]) -> Iterator[None]:
             ExchangeRate(source=source, effective_on=today, vnd_per_usd=Decimal(25000))
         )
     yield
-    # The kept order names this rate, so it only gets too old for the next tests.
+    # Left behind, it would give every later test a price in dollars.
     with Session(database_engine()) as db, db.begin():
-        db.execute(
-            update(ExchangeRate)
-            .where(ExchangeRate.source == source)
-            .values(effective_on=today - timedelta(days=30))
-        )
+        rate = db.scalars(
+            select(ExchangeRate).where(ExchangeRate.source == source)
+        ).one()
+        db.execute(update(Quote).where(Quote.rate_id == rate.id).values(rate_id=None))
+        db.delete(rate)
 
 
 @pytest.mark.usefixtures("dollar_rate")

@@ -48,6 +48,7 @@ from test_rewards import (
 )
 from test_size_exchange import act, add_size, asked, done, passed
 
+from tori import return_photos
 from tori.account_deletion import blockers, erase
 from tori.account_export import account_data
 from tori.auth import token_hash
@@ -2034,6 +2035,15 @@ def test_the_contact_mailbox_cannot_claim_an_order_of_an_account(shop: Shop) -> 
         assert db.scalars(sent).all() == []
 
 
+@pytest.fixture
+def photos_as_sent(monkeypatch: pytest.MonkeyPatch) -> None:
+    """For tests about who may use a photo: CI has no ImageMagick to re-encode one."""
+    monkeypatch.setattr(
+        return_photos, "reencode", lambda content, output: output.write_bytes(content)
+    )
+
+
+@pytest.mark.usefixtures("photos_as_sent")
 def test_trade_ins_and_photos_stay_with_their_owner_and_store(shop: Shop) -> None:
     from test_admin import png
 
@@ -2104,6 +2114,7 @@ def test_a_late_payment_that_goes_back_frees_the_credit(shop: Shop) -> None:
     assert credit_order(credit) is None
 
 
+@pytest.mark.usefixtures("photos_as_sent")
 def test_a_customer_has_three_open_trade_ins_and_a_declined_one_is_final(
     shop: Shop,
 ) -> None:
