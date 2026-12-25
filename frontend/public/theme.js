@@ -13,6 +13,8 @@
   document.documentElement.dataset.theme = saved === "dark" || saved !== "light" &&
     matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 
+  if (english) document.documentElement.lang = "en";
+
   // The first picture of the home page; src/film.tsx shows the same file.
   if (location.pathname === "/") {
     const poster = document.createElement("link");
