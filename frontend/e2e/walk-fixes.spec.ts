@@ -245,3 +245,24 @@ test("rescheduling opens on the day of the visit, or today when that day is over
   await page.getByRole("button", { name: "Đổi lịch" }).click();
   await expect(date).toHaveValue((await date.getAttribute("min"))!);
 });
+
+for (const [answers, notice] of [
+  [[503, 201], "Đã gửi yêu cầu. Báo giá của cửa hàng sẽ hiện ở đây."],
+  [[503, 503], "Không thể hoàn tất yêu cầu. Chưa có gì thay đổi, hãy thử lại."],
+  [[415], "Hãy kiểm tra lại thông tin. Ảnh phải là JPEG hoặc PNG, tối đa 8 MiB và 4096 px mỗi chiều."],
+] as const) test(`a trade-in photo that gets ${answers.join(", ")} is sent ${answers.length} times`, async ({ page }) => {
+  await page.route("**/api/me", (route) => route.fulfill({ json: { email: "buyer@example.test", role: "customer" } }));
+  await page.route("**/api/me/orders", (route) => route.fulfill({ json: [] }));
+  await page.route("**/api/me/trade-ins", (route) => route.fulfill({ json: [] }));
+  await page.route("**/api/trade-ins", (route) => route.fulfill({ status: 201, json: {} }));
+  let sent = 0;
+  await page.route("**/api/trade-in-photos", (route) => route.fulfill({ status: answers[sent++] ?? 500, json: { id: "photo" } }));
+  await page.goto("/account");
+  const form = page.getByRole("region", { name: "Thu cũ đổi mới" });
+  await form.locator("input[name=bike]").fill("Giant Escape 2019");
+  await form.getByLabel("Tình trạng").fill("Used");
+  await form.locator("input[type=file]").setInputFiles({ name: "bike.jpg", mimeType: "image/jpeg", buffer: Buffer.from("photo") });
+  await form.getByRole("button", { name: "Gửi yêu cầu báo giá" }).click();
+  await expect(form).toContainText(notice);
+  expect(sent).toBe(answers.length);
+});
