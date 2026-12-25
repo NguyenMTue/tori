@@ -208,7 +208,7 @@ export function RideBench({ locale, currency }: Display) {
       <div className="bench-stage" data-mode={sceneStatus} data-intro={intro}>
         <div className="bench-inner">
           <div className="bench-intro">
-            <p className="eyebrow">{vi ? "Bàn lắp" : "Ride Bench"} <span>·</span> {bike?.name ?? ""}</p>
+            <p className="eyebrow">{vi ? "Ráp thử" : "Ride Bench"} <span>·</span> {bike?.name ?? ""}</p>
             <h1 id="bench-heading" ref={headline} data-ready={titleReady === locale}>{vi ? "Lắp theo ý bạn." : "Build it your way."}</h1>
           </div>
           <div ref={stage} className="bench-plane">

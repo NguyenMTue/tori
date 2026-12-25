@@ -20,8 +20,8 @@ test("the list and a bike's page load the first photo before everything else", a
   await expect(wheel).toHaveCount(7);
   if (isMobile) for (const photo of await wheel.all()) await expect.poll(() => photo.evaluate((image: HTMLImageElement) => image.currentSrc)).toContain("-280.webp");
   await page.waitForLoadState("networkidle");
-  // Once early for the list itself, once for the filters.
-  expect(times("/api/bikes")).toBe(2);
+  // Once, early: the filters take their sizes from the same answer.
+  expect(times("/api/bikes")).toBe(1);
   // The Vietnamese files hold every Vietnamese letter and ₫.
   expect(asked.filter((path) => path.includes("-latin-ext-"))).toEqual([]);
   expect(asked.some((path) => /be-vietnam-pro-vietnamese-400/.test(path))).toBe(true);
@@ -509,7 +509,7 @@ test("shows price, stock, terms and a whole buy button in the first view", async
   await expect(page.getByText(/trả hàng trong 7 ngày sau ngày nhận/)).toBeVisible();
   await expect(page.locator("article a[href='/support']")).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Bên trong chiếc xe." })).toBeVisible();
-  await expect(page.getByText("Phanh", { exact: true })).toBeVisible();
+  await expect(page.getByRole("term").filter({ hasText: /^Phanh$/ })).toBeVisible();
   await expect(page.getByText("Phụ tùng và dịch vụ")).toHaveCount(0);
 });
 
