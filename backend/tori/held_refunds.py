@@ -5,7 +5,6 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy import select
 
-from tori.account_deletion import removed
 from tori.admin import Administrator
 from tori.admin_audit import audit_change
 from tori.aftercare import action_digest, replay
@@ -13,7 +12,7 @@ from tori.cash import save_action
 from tori.checkout import conflict
 from tori.db import Database
 from tori.fulfilment import mutation, record, staff_order, staff_user
-from tori.models import Order, Payment, Refund, User
+from tori.models import Order, Payment, Refund, User, removed
 from tori.orders import IdempotencyKey
 from tori.payments import payment_adapter
 from tori.rates import database_time

@@ -50,6 +50,7 @@ from tori.models import (
     ReturnClaim,
     ReturnPhoto,
     Review,
+    ReviewChange,
     Setup,
     Shipment,
     SocialSignupProof,
@@ -58,6 +59,7 @@ from tori.models import (
     TradeIn,
     User,
     WarrantyRequest,
+    removed,
 )
 from tori.models import Session as LoginSession
 from tori.order_access import customer
@@ -68,7 +70,6 @@ from tori.rewards import lots
 router = APIRouter()
 # What the desk can confirm comes first, then the rest, oldest first.
 page_size = 50
-removed = "[deleted]"
 
 
 class DeletionState(BaseModel):
@@ -489,6 +490,16 @@ def erase(db: Database, user: User, owned: list[UUID], visits: list[UUID]) -> No
     db.execute(
         update(FrameSerial)
         .where(FrameSerial.unit_id.in_(units), FrameSerial.reason.is_not(None))
+        .values(reason=removed)
+    )
+    # A review stays, and so does the record of who hid it; staff's words go.
+    db.execute(
+        update(ReviewChange)
+        .where(
+            ReviewChange.review_id.in_(
+                select(Review.id).where(Review.author_id == user.id)
+            )
+        )
         .values(reason=removed)
     )
     # Missed and refused visits, and returns, keep their steps; staff's words go.
