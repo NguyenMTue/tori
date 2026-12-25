@@ -108,15 +108,16 @@ test("asks every 15 seconds, every minute after a missed visit, and only while t
   await page.clock.install();
   await page.addInitScript(() => Object.defineProperty(document, "hidden", { get: () => !!(window as { away?: boolean }).away }));
   const away = (value: boolean) => page.evaluate((next) => { (window as { away?: boolean }).away = next; document.dispatchEvent(new Event("visibilitychange")); }, value);
-  let asked = 0;
-  page.on("request", (request) => { if (request.url().endsWith("/trips")) asked += 1; });
+  let asked = 0, answered = 0, total = 0;
+  page.on("requestfinished", (request) => { if (request.url().endsWith("/trips")) answered += 1; });
+  page.on("request", (request) => { if (request.url().endsWith("/trips")) { asked += 1; total += 1; } });
   // Steps of one second, so that every timer on the way runs when it is due.
   const wait = async (seconds: number) => { for (let second = 0; second < seconds; second++) await page.clock.runFor(1000); };
   const now = await openOrder(page);
   await expect(card(page)).toBeVisible();
   await page.clock.pauseAt(Date.now() + 60_000);
   await page.waitForLoadState("networkidle");
-  const next = async (what: () => Promise<unknown>) => { const answer = page.waitForResponse((response) => response.url().endsWith("/trips")); await what(); await answer; await page.waitForLoadState("networkidle"); };
+  const next = async (what: () => Promise<unknown>) => { const answer = page.waitForResponse((response) => response.url().endsWith("/trips")); await what(); await (await answer).finished(); await page.waitForLoadState("networkidle"); };
   await next(() => away(false));
   asked = 0;
   await wait(14);
@@ -133,9 +134,13 @@ test("asks every 15 seconds, every minute after a missed visit, and only while t
   expect(asked).toBe(3);
   // A missed visit moves nothing until staff start again, so the page asks slowly and then shows the new attempt.
   now.trip = ride({ state: "failed", step: "arrived", fraction: 1, rate: 0, remaining_seconds: 0, failed_at: "2027-01-12T02:03:00Z", failed_reason: "Không có người nhận" });
+  await expect.poll(() => answered).toBe(total);
+  asked = answered = 0;
   await next(() => wait(16));
   await expect(card(page).getByRole("heading")).toHaveText("Lần giao này chưa thành công");
-  await page.waitForLoadState("networkidle");
+  // The page around the card loads again with the new outcome and asks once more: that one is not part of the wait below.
+  await expect.poll(() => answered).toBe(2);
+  expect(asked).toBe(2);
   asked = 0;
   await wait(40);
   expect(asked).toBe(0);
