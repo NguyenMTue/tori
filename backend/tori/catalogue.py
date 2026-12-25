@@ -499,7 +499,7 @@ def similar_products(
     locale: Language = "vi",
     limit: Annotated[int, Query(ge=1, le=12)] = 4,
 ) -> list[BikeCard]:
-    """Return active, in-stock alternatives of the same kind (same category first)."""
+    """Return active, in-stock alternatives in the same kind and category."""
     source = db.scalar(
         select(Product).where(Product.slug == slug, Product.lifecycle == "active")
     )
@@ -518,48 +518,42 @@ def similar_products(
         .scalar_subquery()
     )
 
-    def fetch(same_category: bool) -> list[Any]:
-        query = (
-            select(
-                Product,
-                Bike.demo,
-                ProductTranslation.name,
-                label,
-                poster,
-                func.min(Variant.price_vnd),
-                func.sum(quantity),
-                func.array_agg(size_option.distinct()).filter(size_option != ""),
-            )
-            .outerjoin(Bike, Product.bike_id == Bike.id)
-            .join(ProductCategory, Product.category == ProductCategory.code)
-            .join(ProductTranslation, ProductTranslation.product_id == Product.id)
-            .join(Variant, Variant.product_id == Product.id)
-            .outerjoin(availability, availability.c.variant_id == Variant.id)
-            .where(
-                Product.lifecycle == "active",
-                Product.id != source.id,
-                Product.kind == source.kind,
-                ProductTranslation.locale == locale,
-                visible_variants,
-                quantity > 0,
-            )
-            .group_by(Product.id, Bike.demo, ProductTranslation.name, label)
-            .limit(limit)
+    query = (
+        select(
+            Product,
+            Bike.demo,
+            ProductTranslation.name,
+            label,
+            poster,
+            func.min(Variant.price_vnd),
+            func.sum(quantity),
+            func.array_agg(size_option.distinct()).filter(size_option != ""),
         )
-        if same_category:
-            query = query.where(Product.category == source.category)
-        if source_price is not None:
-            query = query.order_by(
-                func.abs(func.min(Variant.price_vnd) - source_price).nulls_last(),
-                Product.slug,
-            )
-        else:
-            query = query.order_by(Product.slug)
-        return list(db.execute(query))
-
-    rows = fetch(same_category=True)
-    if not rows and source.kind != "bike":
-        rows = fetch(same_category=False)
+        .outerjoin(Bike, Product.bike_id == Bike.id)
+        .join(ProductCategory, Product.category == ProductCategory.code)
+        .join(ProductTranslation, ProductTranslation.product_id == Product.id)
+        .join(Variant, Variant.product_id == Product.id)
+        .outerjoin(availability, availability.c.variant_id == Variant.id)
+        .where(
+            Product.lifecycle == "active",
+            Product.id != source.id,
+            Product.kind == source.kind,
+            Product.category == source.category,
+            ProductTranslation.locale == locale,
+            visible_variants,
+            quantity > 0,
+        )
+        .group_by(Product.id, Bike.demo, ProductTranslation.name, label)
+        .limit(limit)
+    )
+    if source_price is not None:
+        query = query.order_by(
+            func.abs(func.min(Variant.price_vnd) - source_price).nulls_last(),
+            Product.slug,
+        )
+    else:
+        query = query.order_by(Product.slug)
+    rows = list(db.execute(query))
 
     rate = catalogue_rate(db, locale)
     rate_view = RateView.model_validate(rate) if rate else None

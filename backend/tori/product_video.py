@@ -62,8 +62,18 @@ def parse_video_source(raw: str) -> tuple[Provider, str, str]:
             raise HTTPException(422, detail={"code": "invalid_video_url"})
         return "self", value, value
 
-    parts = urlsplit(value)
-    if parts.scheme != "https" or parts.username or parts.password or parts.port:
+    try:
+        parts = urlsplit(value)
+        port = parts.port
+    except ValueError as exc:
+        raise HTTPException(422, detail={"code": "invalid_video_url"}) from exc
+    if (
+        parts.scheme != "https"
+        or parts.username
+        or parts.password
+        or port is not None
+        or ":" in parts.netloc
+    ):
         raise HTTPException(422, detail={"code": "invalid_video_url"})
     host = (parts.hostname or "").lower()
 
@@ -221,7 +231,7 @@ def save_product_video(
         )
         db.add(row)
     else:
-        if data.revision is not None and row.revision != data.revision:
+        if data.revision != row.revision:
             raise HTTPException(
                 409, detail={"code": "video_changed", "revision": row.revision}
             )

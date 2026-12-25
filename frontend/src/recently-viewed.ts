@@ -24,10 +24,6 @@ export interface ViewedProduct {
   category_name: string;
   categories: Partial<Record<Locale, string>>;
   poster_path: string | null;
-  from_price_vnd: number | null;
-  from_price_usd_minor: number | null;
-  price_converted: boolean;
-  available: number;
   viewed_at: number;
 }
 
@@ -67,10 +63,6 @@ function normalize(raw: unknown): ViewedProduct | null {
     category_name: categoryName,
     categories: asLocaleMap(item.categories),
     poster_path: typeof item.poster_path === "string" ? item.poster_path : null,
-    from_price_vnd: typeof item.from_price_vnd === "number" && Number.isFinite(item.from_price_vnd) ? item.from_price_vnd : null,
-    from_price_usd_minor: typeof item.from_price_usd_minor === "number" && Number.isFinite(item.from_price_usd_minor) ? item.from_price_usd_minor : null,
-    price_converted: item.price_converted === true,
-    available: typeof item.available === "number" && Number.isFinite(item.available) && item.available > 0 ? Math.floor(item.available) : 0,
     viewed_at: typeof item.viewed_at === "number" && Number.isFinite(item.viewed_at) ? item.viewed_at : 0,
   };
 }
@@ -113,13 +105,6 @@ export function toViewedProduct(
   locale: Locale,
   posterPath: string | null = null,
 ): ViewedProduct {
-  const cheapest = product.variants.reduce<BikeDetail["variants"][number] | undefined>(
-    (lowest, variant) =>
-      variant.price_vnd !== null && (lowest?.price_vnd == null || variant.price_vnd < lowest.price_vnd)
-        ? variant
-        : lowest,
-    undefined,
-  );
   const categoryName = product.category_name ?? product.category;
   return {
     slug: product.slug,
@@ -131,10 +116,6 @@ export function toViewedProduct(
     category_name: categoryName,
     categories: { [locale]: categoryName },
     poster_path: posterPath,
-    from_price_vnd: cheapest?.price_vnd ?? null,
-    from_price_usd_minor: cheapest?.price_usd_minor ?? null,
-    price_converted: product.provenance.price?.converted === true,
-    available: product.variants.reduce((sum, variant) => sum + Math.max(0, variant.available), 0),
     viewed_at: Date.now(),
   };
 }
@@ -147,7 +128,6 @@ export function recordRecentlyViewed(item: ViewedProduct): ViewedProduct[] {
     names: { ...previous?.names, ...item.names },
     categories: { ...previous?.categories, ...item.categories },
     poster_path: item.poster_path ?? previous?.poster_path ?? null,
-    from_price_usd_minor: item.from_price_usd_minor ?? previous?.from_price_usd_minor ?? null,
     viewed_at: item.viewed_at || Date.now(),
   };
   const next = [merged, ...current.filter((entry) => entry.slug !== item.slug)].slice(0, RECENTLY_VIEWED_LIMIT);

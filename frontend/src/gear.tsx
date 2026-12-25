@@ -94,7 +94,7 @@ export function GearPage({ locale, currency }: Display) {
       <SimilarProducts slug={product.slug} outOfStock={outOfStock} allOutOfStock={allOutOfStock} locale={locale} currency={currency} />
       <ProductFacts product={product} gear locale={locale} />
       <ProductWarranty slug={product.slug} locale={locale} />
-      <RecentlyViewed locale={locale} currency={currency} excludeSlug={product.slug} />
+      <RecentlyViewed locale={locale} excludeSlug={product.slug} />
     </article>
     <ProductQuestions locale={locale} slug={product.slug} />
     <ProductReviews key={slug} slug={slug} locale={locale} />

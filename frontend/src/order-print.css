@@ -35,6 +35,23 @@
   }
 
   :root,
+  :root[data-theme="dark"] {
+    color-scheme: light;
+    --surface: #fff;
+    --panel: #fff;
+    --stage: #f4f5f6;
+    --text: #111;
+    --muted: #333;
+    --border: #444;
+    --line: #ccc;
+    --foreground: #111;
+    --muted-foreground: #333;
+    --card: #fff;
+    --card-foreground: #111;
+    --background: #fff;
+  }
+
+  :root,
   :root[data-theme="dark"],
   body,
   main,
@@ -50,6 +67,8 @@
   .skip-link,
   .chat-dock,
   .chat-button,
+  .chat-open,
+  .chat-panel,
   .pointer-layer,
   .no-print,
   .order-sheet button,
@@ -70,6 +89,16 @@
     width: 100% !important;
     margin: 0 !important;
     padding: 0 !important;
+  }
+
+  .order-sheet h1 {
+    font-size: 1.5rem;
+    margin-block: .5rem;
+  }
+
+  .order-sheet h2 {
+    font-size: 1.1rem;
+    margin-block: .85rem .35rem;
   }
 
   .order-print-head {
@@ -98,9 +127,21 @@
     break-inside: avoid;
   }
 
+  .order-sheet .notice,
+  .order-sheet p[role="alert"] {
+    background: #fff !important;
+    color: #111 !important;
+    border-color: #444 !important;
+  }
+
   .order-slip-notice {
     border-color: #111 !important;
     background: #fff !important;
+    color: #111 !important;
+  }
+
+  .order-slip-notice p,
+  .order-slip-notice strong {
     color: #111 !important;
   }
 

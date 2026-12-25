@@ -206,6 +206,6 @@ export function ProductList<Card extends ProductCard>({ title, groupBy, groups, 
     </ul>}
     {currency === "USD" && <RateCredit locale={locale} rate={items?.[0]?.usd_rate} />}
     {items !== undefined && children}
-    <RecentlyViewed locale={locale} currency={currency} />
+    <RecentlyViewed locale={locale} />
   </>;
 }

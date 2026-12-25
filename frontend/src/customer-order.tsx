@@ -213,6 +213,15 @@ function OrderView({ locale, orderId, result }: { locale: Locale; orderId: strin
         : <p><strong>{text.paymentStatus[order.payment_status][0]}</strong>{paymentStatusNote && ` — ${paymentStatusNote}`}</p>}</>}
       <p>{text.reference}: <strong>{order.id}</strong></p>
       {order.placed_at && <p>{locale === "vi" ? "Ngày đặt" : "Ordered on"}: <strong>{day(order.placed_at, locale)}</strong></p>}
+      {!result && <div className="order-slip-notice" data-order-slip-notice>
+        {locale === "vi" ? <>
+          <p><strong>Phiếu đơn hàng — không phải hóa đơn thuế / hóa đơn giá trị gia tăng (GTGT).</strong></p>
+          <p lang="en">Order slip — not a tax or VAT invoice.</p>
+        </> : <>
+          <p><strong>Order slip — not a tax or VAT invoice.</strong></p>
+          <p lang="vi">Phiếu đơn hàng — không phải hóa đơn thuế / hóa đơn giá trị gia tăng (GTGT).</p>
+        </>}
+      </div>}
       {order.trade_in_refusal && <RefusedHandover refusal={order.trade_in_refusal} order={order} money={money} time={time} locale={locale} />}
       {pickupStore && <p>{text.pickup}: <strong>{storeName(pickupStore, locale)}</strong></p>}
       {result && order.state === "pending" && <p>{text.pendingPayment}</p>}
@@ -275,15 +284,6 @@ function OrderView({ locale, orderId, result }: { locale: Locale; orderId: strin
         {order.aftercare && <CustomerAftercare locale={locale} path={path} order={order} stores={stores} money={money} time={time} refreshVersion={version} reload={async () => {
           setOrder(await shopRequest<Order>(path));
         }} />}
-        <div className="order-slip-notice" data-order-slip-notice>
-          {locale === "vi" ? <>
-            <p><strong>Phiếu đơn hàng — không phải hóa đơn thuế / hóa đơn giá trị gia tăng (GTGT).</strong></p>
-            <p lang="en">Order slip — not a tax or VAT invoice.</p>
-          </> : <>
-            <p><strong>Order slip — not a tax or VAT invoice.</strong></p>
-            <p lang="vi">Phiếu đơn hàng — không phải hóa đơn thuế / hóa đơn giá trị gia tăng (GTGT).</p>
-          </>}
-        </div>
       </>}
     </>}
     <div className="order-actions no-print">

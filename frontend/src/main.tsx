@@ -181,7 +181,7 @@ function BikePage({ locale, currency }: Display) {
           <ProductFacts product={bike} locale={locale} />
           <ProductWarranty slug={bike.slug} locale={locale} />
           <Ownership locale={locale} />
-          <RecentlyViewed locale={locale} currency={currency} excludeSlug={bike.slug} />
+          <RecentlyViewed locale={locale} excludeSlug={bike.slug} />
         </>} />
     </article>
     <ProductQuestions locale={locale} slug={bike.slug} />

@@ -25,6 +25,7 @@ const sampleOrder = {
   placed_at: "2026-12-20T03:00:00Z",
   currency: "VND",
   total_minor: 14_790_000,
+  payment_status: "paid",
   fee_minor: 0,
   discount_minor: 0,
   appointment: null,
@@ -50,14 +51,15 @@ const sampleOrder = {
   aftercare: { cancel_pickup: false, cancel_shipment_ids: [], return_units: [], return_claims: [] },
 };
 
-test("out-of-stock product shows in-stock similar models while in-stock skips the call", async ({ page }) => {
+test("out-of-stock product shows in-stock similar models, hides when empty, and skips call when in-stock", async ({ page }) => {
   const { errors, badResponses } = trackErrors(page);
   let similarCalls = 0;
+  let emptySimilar = false;
 
   await page.route("**/api/products/*/similar*", async (route) => {
     similarCalls += 1;
     await route.fulfill({
-      json: [
+      json: emptySimilar ? [] : [
         {
           kind: "bike",
           slug: "trek-fx-2-gen-4",
@@ -109,11 +111,18 @@ test("out-of-stock product shows in-stock similar models while in-stock skips th
   await expect(section).toContainText("Còn 3 sản phẩm");
   expect(similarCalls).toBe(1);
   expect(await fits(page)).toBe(true);
+
+  // When no similar models are in stock, hide the entire section.
+  emptySimilar = true;
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Giant Escape Disc 2", level: 1 })).toBeVisible();
+  await expect.poll(() => similarCalls).toBe(2);
+  await expect(section).toHaveCount(0);
   expect(errors).toEqual([]);
   expect(badResponses).toEqual([]);
 });
 
-test("recently viewed records visits, removes one item, clears all, and survives blocked localStorage", async ({ page }) => {
+test("recently viewed records visits without stale price or stock, keeps focus on keyboard remove, and survives blocked localStorage", async ({ page }) => {
   const { errors, badResponses } = trackErrors(page);
 
   await page.goto("/bikes/giant-escape-disc-2");
@@ -124,19 +133,36 @@ test("recently viewed records visits, removes one item, clears all, and survives
   const recentOnProduct = page.getByRole("region", { name: "Vừa xem" });
   await expect(recentOnProduct).toBeVisible();
   await expect(recentOnProduct.getByRole("heading", { name: "Giant Escape Disc 2" })).toBeVisible();
+  await expect(recentOnProduct).not.toContainText("₫");
+  await expect(recentOnProduct).not.toContainText("Còn ");
+  await expect(recentOnProduct).not.toContainText("Hết hàng");
 
   await page.goto("/bikes");
   const recentOnList = page.getByRole("region", { name: "Vừa xem" });
   await expect(recentOnList.getByRole("heading", { name: "Giant Escape Disc 2" })).toBeVisible();
   await expect(recentOnList.getByRole("heading", { name: "Giant Defy Advanced 2" })).toBeVisible();
 
-  await recentOnList.getByRole("button", { name: "Xóa Giant Escape Disc 2 khỏi vừa xem" }).click();
-  await expect(recentOnList.getByRole("heading", { name: "Giant Escape Disc 2" })).toHaveCount(0);
-  await expect(recentOnList.getByRole("heading", { name: "Giant Defy Advanced 2" })).toBeVisible();
+  // Removing newest item with keyboard moves focus to the next remove button; removing last moves focus to #main.
+  const removeDefy = recentOnList.getByRole("button", { name: "Xóa Giant Defy Advanced 2 khỏi vừa xem" });
+  const removeEscape = recentOnList.getByRole("button", { name: "Xóa Giant Escape Disc 2 khỏi vừa xem" });
+  await removeDefy.focus();
+  await page.keyboard.press("Enter");
+  await expect(recentOnList.getByRole("heading", { name: "Giant Defy Advanced 2" })).toHaveCount(0);
+  await expect(removeEscape).toBeFocused();
 
   await page.reload();
-  await expect(page.getByRole("region", { name: "Vừa xem" }).getByRole("heading", { name: "Giant Defy Advanced 2" })).toBeVisible();
+  const afterReload = page.getByRole("region", { name: "Vừa xem" });
+  const removeEscapeAfterReload = afterReload.getByRole("button", { name: "Xóa Giant Escape Disc 2 khỏi vừa xem" });
+  await expect(removeEscapeAfterReload).toBeVisible();
+  await removeEscapeAfterReload.focus();
+  await page.keyboard.press("Enter");
+  await expect(afterReload).toHaveCount(0);
+  await expect(page.locator("#main")).toBeFocused();
 
+  // Visit again and verify Clear all removes everything.
+  await page.goto("/bikes/giant-escape-disc-2");
+  await expect(page.getByRole("heading", { name: "Giant Escape Disc 2", level: 1 })).toBeVisible();
+  await page.goto("/bikes");
   await page.getByRole("region", { name: "Vừa xem" }).getByRole("button", { name: "Xóa tất cả" }).click();
   await expect(page.getByRole("region", { name: "Vừa xem" })).toHaveCount(0);
   expect(await fits(page)).toBe(true);
@@ -168,6 +194,42 @@ test("recently viewed records visits, removes one item, clears all, and survives
   expect(blockedErrors.errors).toEqual([]);
   expect(blockedErrors.badResponses).toEqual([]);
   await blockedPage.close();
+});
+
+test("recently viewed clears on sign-out and account deletion request", async ({ page }) => {
+  const { errors, badResponses } = trackErrors(page);
+  await page.route("**/api/me", (route) => route.fulfill({ json: { email: "buyer@example.test", role: "customer" } }));
+  await page.route("**/api/me/orders", (route) => route.fulfill({ json: [] }));
+  await page.route("**/api/me/rewards", (route) => route.fulfill({ json: { balance: 0, terms: null, waiting: [], next_expiry: null, entries: [] } }));
+  await page.route("**/api/me/trade-ins", (route) => route.fulfill({ json: [] }));
+  await page.route("**/api/logout", (route) => route.fulfill({ status: 204 }));
+  await page.route("**/api/me/password", (route) => route.fulfill({ json: { set: true } }));
+  await page.route("**/api/me/sessions", (route) => route.fulfill({ json: [] }));
+  await page.route("**/api/me/deletion", (route) => route.request().method() === "POST"
+    ? route.fulfill({ json: { requested_at: "2026-12-25T10:00:00Z" } })
+    : route.fulfill({ json: { requested_at: null } }));
+
+  // Clear on sign-out
+  await page.goto("/bikes/giant-escape-disc-2");
+  await expect(page.getByRole("heading", { name: "Giant Escape Disc 2", level: 1 })).toBeVisible();
+  expect(await page.evaluate(() => localStorage.getItem("tori-recently-viewed"))).not.toBeNull();
+  await page.goto("/account");
+  await page.getByRole("button", { name: "Đăng xuất" }).click();
+  await expect(page).toHaveURL(/\/account\/login$/);
+  expect(await page.evaluate(() => localStorage.getItem("tori-recently-viewed"))).toBeNull();
+
+  // Clear on account deletion request
+  await page.goto("/bikes/giant-defy-advanced-2");
+  await expect(page.getByRole("heading", { name: "Giant Defy Advanced 2", level: 1 })).toBeVisible();
+  expect(await page.evaluate(() => localStorage.getItem("tori-recently-viewed"))).not.toBeNull();
+  await page.goto("/account/security");
+  await page.getByRole("button", { name: "Yêu cầu xóa tài khoản" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Yêu cầu xóa tài khoản" }).click();
+  await expect(page.getByRole("status").getByText("Đã gửi yêu cầu.")).toBeVisible();
+  expect(await page.evaluate(() => localStorage.getItem("tori-recently-viewed"))).toBeNull();
+
+  expect(errors).toEqual([]);
+  expect(badResponses).toEqual([]);
 });
 
 for (const locale of ["vi", "en"] as const) {
@@ -209,6 +271,82 @@ for (const locale of ["vi", "en"] as const) {
     expect(badResponses).toEqual([]);
   });
 }
+
+test("multi-item order slip prints cleanly in dark mode with page-1 notice, hidden chat and cancel section", async ({ page }) => {
+  const { errors, badResponses } = trackErrors(page);
+  const lines = Array.from({ length: 12 }, (_, idx) => ({
+    id: `line-${idx + 1}`,
+    sku: `TORI-ITEM-${String(idx + 1).padStart(2, "0")}`,
+    unit_minor: 500_000,
+    name: `Tori Accessory ${idx + 1}`,
+    options: { size: "M" },
+    quantity: 1,
+  }));
+  const bigOrder = {
+    ...sampleOrder,
+    id: "f1af9251-d199-4575-b2ca-59a20ae39ab9",
+    total_minor: 6_000_000,
+    payment_status: "unpaid",
+    cash: { method: "cash_delivery", state: "cash_due", amount_minor: 6_000_000 },
+    lines,
+    aftercare: { cancel_pickup: true, cancel_shipment_ids: [], return_units: [], return_claims: [] },
+  };
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.route("**/api/me", (route) => route.fulfill({ json: { email: "buyer@example.test", role: "customer" } }));
+  await page.route("**/api/orders/*/warranty", (route) => route.fulfill({ json: [] }));
+  await page.route("**/api/orders/*/first-service", (route) => route.fulfill({ json: [] }));
+  await page.route(`**/api/orders/${bigOrder.id}`, (route) => route.fulfill({ json: bigOrder }));
+
+  await page.goto(`/orders/${bigOrder.id}`);
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect(page.locator(".chat-open")).toBeVisible();
+  const cancelHeading = page.getByRole("heading", { name: "Hủy hàng" });
+  await expect(cancelHeading).toBeVisible();
+
+  await page.emulateMedia({ media: "print", colorScheme: "dark" });
+  await expect(page.locator(".chat-open")).toBeHidden();
+  await expect(cancelHeading).toBeHidden();
+  await expect(page.getByRole("button", { name: "Hủy toàn bộ hàng nhận tại cửa hàng" })).toBeHidden();
+
+  const notice = page.locator("[data-order-slip-notice]");
+  await expect(notice).toBeVisible();
+  const firstLine = page.getByRole("listitem").filter({ hasText: /^1 × Tori Accessory 1 · / });
+  const noticeBox = await notice.boundingBox();
+  const firstLineBox = await firstLine.boundingBox();
+  expect(noticeBox).not.toBeNull();
+  expect(firstLineBox).not.toBeNull();
+  expect(noticeBox!.y + noticeBox!.height).toBeLessThan(600);
+  expect(noticeBox!.y).toBeLessThan(firstLineBox!.y);
+
+  const colors = await page.evaluate(() => {
+    const strong = document.querySelector("[data-order-slip-notice] strong")!;
+    const sub = document.querySelector("[data-order-slip-notice] p + p")!;
+    const info = document.querySelector(".order-sheet .notice")!;
+    const box = document.querySelector("[data-order-slip-notice]")!;
+    return {
+      strong: getComputedStyle(strong).color,
+      sub: getComputedStyle(sub).color,
+      boxBg: getComputedStyle(box).backgroundColor,
+      infoColor: getComputedStyle(info).color,
+      infoBg: getComputedStyle(info).backgroundColor,
+    };
+  });
+  expect(colors.strong).toBe("rgb(17, 17, 17)");
+  expect(colors.sub).toBe("rgb(51, 51, 51)");
+  expect(colors.boxBg).toBe("rgb(255, 255, 255)");
+  expect(colors.infoColor).toBe("rgb(17, 17, 17)");
+  expect(colors.infoBg).toBe("rgb(255, 255, 255)");
+
+  for (let i = 1; i <= 12; i += 1) {
+    const item = page.getByRole("listitem").filter({ hasText: new RegExp(`^1 × Tori Accessory ${i} · `) });
+    await expect(item).toBeVisible();
+    const meta = await item.evaluate((el) => getComputedStyle(el, "::after").content);
+    expect(meta).toContain(`TORI-ITEM-${String(i).padStart(2, "0")}`);
+  }
+  expect(await fits(page)).toBe(true);
+  expect(errors).toEqual([]);
+  expect(badResponses).toEqual([]);
+});
 
 test("official product video only loads after click and respects reduced motion", async ({ page }) => {
   const { errors, badResponses } = trackErrors(page);

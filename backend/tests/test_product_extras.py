@@ -113,6 +113,11 @@ def test_parse_video_source_valid(raw: str, expected: tuple[str, str, str]) -> N
         "javascript:alert(1)",
         "https://user:pass@youtube.com/watch?v=dQw4w9WgXcQ",
         "https://youtube.com:8443/watch?v=dQw4w9WgXcQ",
+        "https://www.youtube.com:99999/watch?v=dQw4w9WgXcQ",
+        "https://www.youtube.com:abc/watch?v=dQw4w9WgXcQ",
+        "https://www.youtube.com:0/watch?v=dQw4w9WgXcQ",
+        "https://www.youtube.com:/watch?v=dQw4w9WgXcQ",
+        "https://[invalid/watch?v=dQw4w9WgXcQ",
         "https://evil.example/watch?v=dQw4w9WgXcQ",
         "https://youtube.com/watch?v=short",
         "https://youtube.com/channel/UC1234567890",
@@ -496,14 +501,11 @@ def test_similar_products_filters_orders_and_scopes_by_kind(
     assert [row["slug"] for row in limited] == [w.bike_near]
     assert limited[0]["name"] == "Bike Near (en)"
 
-    # Gear falls back to same kind when its own category has no other in-stock item.
+    # Gear also stays strictly inside its own category (no cross-category fallback).
     gear_rows = client.get(
         f"/api/products/{w.gear_oos}/similar", params={"limit": 12}
     ).json()
-    assert gear_rows
-    assert all(row["kind"] == "helmet" and row["available"] > 0 for row in gear_rows)
-    assert w.gear_oos not in {row["slug"] for row in gear_rows}
-    assert w.gear_other_cat in {row["slug"] for row in gear_rows}
+    assert gear_rows == []
 
     # Missing or archived source product -> 404.
     assert client.get(f"/api/products/missing-{w.unique}/similar").status_code == 404
@@ -570,6 +572,11 @@ def test_product_video_crud_guards_audit_and_public_projection(
     assert en_detail["video"]["provider"] == "youtube"
 
     # Replace with Vimeo video (revision 1 -> 2, max 1 video enforced)
+    missing_rev = admin.put(path, headers=headers, json=payload)
+    assert missing_rev.status_code == 409 and missing_rev.json()["detail"] == {
+        "code": "video_changed",
+        "revision": 1,
+    }
     stale = admin.put(path, headers=headers, json={**payload, "revision": 99})
     assert (
         stale.status_code == 409 and stale.json()["detail"]["code"] == "video_changed"
@@ -595,11 +602,20 @@ def test_product_video_crud_guards_audit_and_public_projection(
         == "https://player.vimeo.com/video/123456789?dnt=1"
     )
 
-    # Invalid URL -> 422
+    # Invalid URL and malformed port -> 422 (never 500)
     bad = admin.put(
         path, headers=headers, json={**payload, "source_url": "http://evil.test/x.mp4"}
     )
     assert bad.status_code == 422
+    bad_port = admin.put(
+        path,
+        headers=headers,
+        json={
+            **payload,
+            "source_url": "https://www.youtube.com:99999/watch?v=dQw4w9WgXcQ",
+        },
+    )
+    assert bad_port.status_code == 422
 
     # Delete video -> 204, second delete -> 404, public video -> None
     deleted = admin.delete(path, headers=headers)

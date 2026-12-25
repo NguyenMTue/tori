@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { X } from "lucide-react";
 import { getSimilarProducts, priceText } from "./api";
-import type { Currency, Display, Locale, ProductCard } from "./api";
+import type { Display, Locale, ProductCard } from "./api";
 import { BrandLogo } from "./brand-logo";
 import { Button } from "./components/ui/button";
 import { bikeCutout, cutouts } from "./cutouts";
@@ -39,7 +39,7 @@ export function SimilarProducts({ slug, outOfStock, allOutOfStock, locale, curre
 
   if (!outOfStock) return null;
   const loaded = state?.key === key ? state.items : undefined;
-  if (loaded === undefined) return null;
+  if (!loaded?.length) return null;
 
   return <section className="product-extras" aria-labelledby="similar-heading">
     <div className="extras-head">
@@ -50,7 +50,7 @@ export function SimilarProducts({ slug, outOfStock, allOutOfStock, locale, curre
           : (vi ? "Phiên bản bạn chọn đang tạm hết. Bạn có thể xem các mẫu cùng loại còn hàng." : "The selected option is out of stock. You can also check similar models available now.")}</p>
       </div>
     </div>
-    {loaded.length ? <ul className="extras-grid">
+    <ul className="extras-grid">
       {loaded.map((card) => <li key={card.slug} className="extras-card">
         <Link className="shop-tile" to={productPath(card.kind, card.slug)}>
           <span className="shop-photo" data-bike={!!bikeCutout(card.slug) || undefined} data-plain={!cutouts[card.slug] || undefined}>
@@ -64,34 +64,64 @@ export function SimilarProducts({ slug, outOfStock, allOutOfStock, locale, curre
           <small data-in="true">{vi ? `Còn ${card.available} sản phẩm` : `${card.available} in stock`}</small>
         </Link>
       </li>)}
-    </ul> : <p className="extras-note" role="status">{vi ? "Hiện chưa có mẫu cùng loại đang còn hàng." : "No similar models are currently in stock."}</p>}
+    </ul>
   </section>;
 }
 
-export function RecentlyViewed({ locale, currency, excludeSlug }: {
+export function RecentlyViewed({ locale, excludeSlug }: {
   locale: Locale;
-  currency: Currency;
   excludeSlug?: string;
 }) {
   const vi = locale === "vi";
   const all = useRecentlyViewed();
   const items = excludeSlug ? all.filter((entry) => entry.slug !== excludeSlug) : all;
+  const removeRefs = useRef(new Map<string, HTMLButtonElement>());
+  const pendingFocus = useRef<string | null>(null);
+
+  useEffect(() => {
+    const target = pendingFocus.current;
+    if (!target) return;
+    pendingFocus.current = null;
+    if (target === "__main__") {
+      document.getElementById("main")?.focus();
+      return;
+    }
+    removeRefs.current.get(target)?.focus();
+  }, [items]);
+
   if (!items.length) return null;
 
   return <section className="product-extras" aria-labelledby="recent-heading">
     <div className="extras-head">
       <h2 id="recent-heading">{vi ? "Vừa xem" : "Recently viewed"}</h2>
-      <Button type="button" variant="ghost" className="extras-clear" onClick={() => clearRecentlyViewed()}>
+      <Button type="button" variant="ghost" className="extras-clear" onClick={() => {
+        pendingFocus.current = "__main__";
+        clearRecentlyViewed();
+      }}>
         {vi ? "Xóa tất cả" : "Clear all"}
       </Button>
     </div>
     <ul className="extras-grid">
-      {items.map((item) => {
+      {items.map((item, index) => {
         const displayName = item.names[locale] ?? item.name;
         const displayCategory = item.categories[locale] ?? item.category_name;
-        const displayCurrency: Currency = currency === "USD" && item.from_price_usd_minor === null && item.from_price_vnd !== null ? "VND" : currency;
         return <li key={item.slug} className="extras-card">
-          <Button type="button" variant="outline" className="extras-remove" aria-label={vi ? `Xóa ${displayName} khỏi vừa xem` : `Remove ${displayName} from recently viewed`} onClick={() => removeRecentlyViewed(item.slug)}>
+          <Button
+            ref={(node) => {
+              if (node) removeRefs.current.set(item.slug, node);
+              else removeRefs.current.delete(item.slug);
+            }}
+            type="button"
+            variant="outline"
+            className="extras-remove"
+            aria-label={vi ? `Xóa ${displayName} khỏi vừa xem` : `Remove ${displayName} from recently viewed`}
+            onClick={() => {
+              pendingFocus.current = items.length > 1
+                ? (items[index + 1]?.slug ?? items[index - 1]?.slug ?? "__main__")
+                : "__main__";
+              removeRecentlyViewed(item.slug);
+            }}
+          >
             <X aria-hidden="true" />
           </Button>
           <Link className="shop-tile" to={productPath(item.kind, item.slug)}>
@@ -101,8 +131,6 @@ export function RecentlyViewed({ locale, currency, excludeSlug }: {
             <small>{displayCategory}</small>
             <BrandLogo brand={item.brand} name={displayName} />
             <h3>{displayName}</h3>
-            <strong>{priceText(item.from_price_vnd, item.from_price_usd_minor, item.price_converted, { locale, currency: displayCurrency })}</strong>
-            <small data-in={item.available > 0}>{item.available > 0 ? (vi ? `Còn ${item.available} sản phẩm` : `${item.available} in stock`) : (vi ? "Hết hàng" : "Out of stock")}</small>
           </Link>
         </li>;
       })}

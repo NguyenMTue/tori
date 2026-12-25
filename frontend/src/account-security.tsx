@@ -4,6 +4,7 @@ import { formatPrice, type Locale } from "./api";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
 import { ConfirmButton } from "./confirm-button";
+import { clearRecentlyViewed } from "./recently-viewed";
 import { rewardNumber, type Wallet } from "./rewards";
 import { request, RequestError, requestError, useAdminData } from "./staff-request";
 import type { TradeIn } from "./trade-in";
@@ -23,7 +24,10 @@ function useAction(locale: Locale) {
     } catch (error) {
       const status = error instanceof RequestError ? error.status : 0;
       // Back here after signing in; a step that needs a fresh sign-in says why there.
-      if (status === 401) navigate("/account/login", { replace: true, state: { next: "/account/security", reason: error instanceof RequestError ? error.code : undefined } });
+      if (status === 401) {
+        clearRecentlyViewed();
+        navigate("/account/login", { replace: true, state: { next: "/account/security", reason: error instanceof RequestError ? error.code : undefined } });
+      }
       setNotice({ failed: true, text: reasons[status] ?? (status === 429
         ? (vi ? "Bạn đã thử quá nhiều lần. Hãy đợi rồi thử lại." : "Too many tries. Wait a while and try again.")
         : (vi ? "Không thể hoàn tất. Hãy thử lại." : "Could not complete this. Try again.")) });
@@ -171,6 +175,7 @@ function DeletionSection({ locale }: { locale: Locale }) {
         text={`${loss ? `${loss} ` : ""}${vi ? "Bạn có thể rút yêu cầu cho đến khi quản trị viên xác nhận. Hãy tải dữ liệu trước nếu bạn cần giữ lại." : "You can withdraw it until an administrator confirms. Download your data first if you want to keep it."}`}
         onConfirm={() => void run(async () => {
           setData(await request<{ requested_at: string }>("/me/deletion", { method: "POST" }));
+          clearRecentlyViewed();
           return vi ? "Đã gửi yêu cầu." : "Request sent.";
         }, { 429: vi ? "Bạn vừa gửi yêu cầu nhiều lần. Hãy thử lại sau 30 phút." : "You have sent several requests just now. Try again in 30 minutes." })} />
     </>}
