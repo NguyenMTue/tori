@@ -341,7 +341,9 @@ def test_demo_activity_skips_a_booking_whose_workshop_day_is_closed(
     status, output = run("tori.demo")
     assert status == 0, output
     engine = database_engine()
-    activity = Activity(engine, app, plan_history(engine, date.today()))
+    activity = Activity(
+        engine, app, plan_history(engine, datetime.now(local_time).date())
+    )
     # Bookings 1 and 15 both fall on the Hanoi workshop three days ahead.
     with Session(engine) as db, db.begin():
         today = database_time(db).astimezone(local_time).date()
@@ -487,7 +489,7 @@ def test_demo_activity_refuses_a_shop_with_real_customers(
     assert "support chats of real customers, so nothing was changed" in output
     assert activity_counts() == before
 
-    history = plan_history(engine, date.today(), orders=20)
+    history = plan_history(engine, datetime.now(local_time).date(), orders=20)
     with monkeypatch.context() as patch:
         patch.setattr(
             "tori.demo_activity.customer_email", lambda number: "real@example.test"
