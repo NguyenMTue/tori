@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager, suppress
 from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from psycopg.errors import UntranslatableCharacter
 from sqlalchemy import Engine
 from sqlalchemy.exc import DataError
 from starlette.middleware.base import RequestResponseEndpoint
@@ -182,9 +183,12 @@ async def validation_error(request: Request, error: RequestValidationError) -> R
 
 @app.exception_handler(DataError)
 async def nul_text(request: Request, error: DataError) -> Response:
-    # psycopg refuses NUL in text parameters before the query is sent; the session
-    # rolls back, so this is bad input, not a server fault. Other data errors stay 500.
-    if "cannot contain NUL" not in str(error.orig):
+    # psycopg refuses NUL in text parameters before the query is sent, and PostgreSQL
+    # refuses it in JSON; the session rolls back, so this is bad input, not a server
+    # fault. Other data errors stay 500.
+    if not isinstance(
+        error.orig, UntranslatableCharacter
+    ) and "cannot contain NUL" not in str(error.orig):
         raise error
     return JSONResponse(
         status_code=422,
