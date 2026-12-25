@@ -121,6 +121,7 @@ async function order(page: Page, delivered: boolean) {
 }
 
 test("the desk takes the cash of a pickup once, and only at its own store", async ({ page, browser, isMobile }) => {
+  test.slow(); // A whole order with two or three people signed in.
   await signIn(page, `cash-${isMobile ? "phone" : "desktop"}@example.test`);
   const id = await order(page, false);
   const other = await desk(browser, page, "cash-other-store@example.test");
@@ -168,6 +169,7 @@ test("the desk takes the cash of a pickup once, and only at its own store", asyn
 });
 
 test("a delivered cash order is paid at the door", async ({ page, browser, isMobile }) => {
+  test.slow(); // A whole order with two or three people signed in.
   await signIn(page, `cash-door-${isMobile ? "phone" : "desktop"}@example.test`);
   const id = await order(page, true);
   await accessible(page, "order-cash-delivery");
@@ -195,6 +197,58 @@ test("a delivered cash order is paid at the door", async ({ page, browser, isMob
   await expect(page.getByRole("listitem").filter({ hasText: "Đã giao" }).first()).toBeVisible();
   await expect(page.getByText(/Chưa thanh toán/)).toHaveCount(0);
   await accessible(page, "order-cash-paid");
+});
+
+test("an administrator pays a cash refund back once", async ({ page, browser, isMobile }) => {
+  test.slow(); // A whole order with two or three people signed in.
+  await signIn(page, `cash-${isMobile ? "phone" : "desktop"}@example.test`);
+  const id = await order(page, false);
+  const staff = await desk(browser, page, "aftercare-staff@example.test");
+  const admin = await desk(browser, page, "delivery-admin@example.test");
+  const post = async (screen: Page, path: string, data: object) => {
+    const answer = await screen.request.post(`/api${path}`, { headers: { ...origin(screen), "Idempotency-Key": crypto.randomUUID() }, data });
+    expect(answer.ok(), await answer.text()).toBe(true);
+    return answer.json();
+  };
+  const { cash } = await (await staff.request.get(`/api/admin/orders/${id}`)).json();
+  await post(staff, `/admin/orders/${id}/cash/pickup`, { action: "collect", amount_minor: cash.amount_minor });
+  const { units, revision } = await (await page.request.get(`/api/orders/${id}`)).json();
+  const { claim_ids: [claim] } = await post(page, `/orders/${id}/returns`, { unit_ids: [units[0].id], reason: "Unused", revision });
+  for (const action of ["approve", "receive", "settle"])
+    await post(admin, `/admin/orders/${id}/returns/${claim}`, { action, condition: "saleable", verified_issue: "unused", reason: "Unused" });
+
+  // The store sees the debt and who pays it, and has no button.
+  await staff.goto(`/admin/orders/${id}`);
+  const closed = staff.getByRole("region", { name: "Tiền mặt" });
+  await expect(closed.getByText("Còn khoản tiền mặt phải trả lại khách. Hãy báo cho quản trị viên. Đừng tự trả tiền cho khách.")).toBeVisible();
+  await expect(closed.getByRole("button")).toHaveCount(0);
+
+  await admin.goto(`/admin/orders/${id}`);
+  const panel = admin.getByRole("region", { name: "Tiền mặt" });
+  const amount = "1.100.000 ₫";
+  await expect(panel.getByText(`Cần trả lại khách ${amount}`)).toBeVisible();
+  const sent: string[] = [];
+  await admin.route("**/cash/refunds/*/pay", async (route) => {
+    sent.push(route.request().headers()["idempotency-key"]);
+    const answer = await route.fetch();
+    return sent.length === 1 ? route.abort() : route.fulfill({ response: answer });
+  });
+  await accessible(admin, "desk-refund-due");
+  const pay = panel.getByRole("button", { name: `Đã trả lại ${amount}` });
+  const question = admin.getByRole("alertdialog", { name: `Đã trả lại khách đủ ${amount} tiền mặt?` });
+  await pay.click();
+  await question.getByRole("button", { name: `Đã trả lại ${amount}` }).dblclick();
+  await expect(panel.getByRole("alert")).toHaveText("Chưa biết đã ghi nhận hay chưa. Hãy ghi lại lần nữa: tiền không bị ghi hai lần.");
+  expect(sent).toHaveLength(1);
+  await pay.focus();
+  await admin.keyboard.press("Enter");
+  await accessible(admin, "desk-refund-question");
+  await question.getByRole("button", { name: `Đã trả lại ${amount}` }).click();
+  await expect(panel.getByText(`Đã trả lại khách ${amount} tiền mặt.`)).toBeFocused();
+  expect(new Set(sent).size).toBe(1);
+  await expect(panel.getByRole("button")).toHaveCount(0);
+  await expect(admin.getByText(`${amount} · Đã hoàn tiền`)).toBeVisible();
+  await accessible(admin, "desk-refund-paid");
 });
 
 const deskOrder = { id: "cash-order", state: "kept", payment_reviews: [], operator_store_id: 1, pickup: null, shipments: [], transfers: [], units: [], returns: [], currency: "VND", cash_refunds: [] };
@@ -259,3 +313,29 @@ for (const locale of ["vi", "en"] as const) {
     await expect.poll(() => bodies[1]).toEqual({ action: "return", condition: "quarantine", reason: "Hộp móp" });
   });
 }
+
+for (const locale of ["vi", "en"] as const) test(`each refusal of a cash payout has its own sentence in ${locale}`, async ({ page }) => {
+  const vi = locale === "vi";
+  const amount = vi ? "400.000 ₫" : "₫400,000";
+  let answer = { status: 409, code: "" };
+  await page.route("**/cash/refunds/second/pay", (route) => {
+    expect(route.request().postDataJSON()).toEqual({ amount_minor: 400000 });
+    return route.fulfill({ status: answer.status, json: { detail: { code: answer.code } } });
+  });
+  const refund = { status: "cash_due", includes_delivery_fee: false };
+  await openDesk(page, locale, { ...deskOrder, cash: { ...due, state: "cash_received" }, shipments: [{ ...parcel, status: "delivered" }],
+    cash_refunds: [{ ...refund, id: "first", amount_minor: 100000, status: "succeeded" }, { ...refund, id: "second", amount_minor: 400000 }] }, "admin");
+  const panel = page.getByRole("region", { name: vi ? "Tiền mặt" : "Cash" });
+  const pay = panel.getByRole("button", { name: vi ? `Đã trả lại ${amount}` : `Paid back ${amount}` });
+  await expect(panel.getByRole("button")).toHaveCount(1);
+  const said = new Set<string>();
+  for (const [status, code] of [[404, "cash_refund_not_found"], [409, "cash_refund_not_due"], [409, "cash_amount_mismatch"], [403, "staff_access_required"], [500, ""]] as const) {
+    answer = { status, code };
+    await pay.click();
+    await page.getByRole("alertdialog").getByRole("button", { name: vi ? /^Đã trả lại/ : /^Paid back/ }).click();
+    await expect(panel.getByRole("alert")).toBeFocused();
+    said.add((await panel.getByRole("alert").textContent())!);
+  }
+  expect(said.size).toBe(5);
+  await accessible(page, `desk-refund-refused-${locale}`);
+});

@@ -11,6 +11,9 @@ import { request, RequestError } from "./staff-request";
 type CashOrder = {
   cash?: { state: string; amount_minor: number } | null;
   cash_deadline?: string | null;
+  refunds?: { status: string }[];
+  /** Sent to an administrator only: nobody else may pay cash back. */
+  cash_refunds?: { id: string; amount_minor: number; status: string }[];
   pickup: { state: string } | null;
   shipments: { id: string; status: string; cash_delivery_attempts?: number }[];
 };
@@ -28,6 +31,8 @@ const refusals: Record<string, { vi: string; en: string }> = {
   order_not_accepted: { vi: "Đơn này không còn hiệu lực. Đừng thu tiền và đừng giao hàng.", en: "This order is no longer active. Do not take cash or hand over the items." },
   goods_needed_by_booking: { vi: "Lịch hẹn xưởng còn cần món hàng trong đơn này. Hãy hoàn tất lịch hẹn trước.", en: "A workshop booking still needs an item of this order. Finish the booking first." },
   fit_withdrawal_unresolved: { vi: "Lịch hẹn xưởng của món hàng này có thông báo về độ tương thích chưa xử lý. Hãy xử lý thông báo trước.", en: "The workshop booking for this item has an open notice about its fit. Resolve the notice first." },
+  cash_refund_not_due: { vi: "Khoản này đã được trả lại rồi. Đừng trả thêm cho khách.", en: "This refund has already been paid back. Do not pay the customer again." },
+  cash_refund_not_found: { vi: "Không tìm thấy khoản phải trả lại này. Đừng trả tiền cho khách.", en: "This refund was not found. Do not pay the customer." },
   idempotency_conflict: { vi: "Lần ghi này trùng mã với một lần khác. Hãy tải lại trang rồi xem đơn trước khi ghi lại.", en: "This record clashes with another one. Reload the page and check the order before you record it again." },
   fulfilment_not_found: { vi: "Đơn này không thuộc cửa hàng của bạn. Hãy nhờ cửa hàng của đơn ghi nhận.", en: "This order does not belong to your store. Ask the store of the order to record it." },
   order_not_found: { vi: "Không tìm thấy đơn này ở cửa hàng của bạn.", en: "This order was not found at your store." },
@@ -107,6 +112,7 @@ export function StaffCash({ locale, path, order, reload }: { locale: Locale; pat
       done: vi ? "Đã ghi nhận khách từ chối." : "The refusal is recorded." });
   }
 
+  const owed = order.cash_refunds?.filter(({ status }) => status === "cash_due") ?? [];
   const received = vi ? `Đã thu ${amount}` : `Received ${amount}`;
   return <section className="admin-panel" aria-labelledby="staff-cash">
     <h2 id="staff-cash">{vi ? "Tiền mặt" : "Cash"}</h2>
@@ -130,6 +136,18 @@ export function StaffCash({ locale, path, order, reload }: { locale: Locale; pat
         {atDoor && <Button type="submit" value="absent" variant="outline" disabled={busy}>{vi ? "Không gặp khách" : "Customer missed"}</Button>}
         <Button type="submit" value="refuse" variant="outline" disabled={busy}>{vi ? "Khách từ chối" : "Customer refused"}</Button></>}
     </form>}
+    {owed.map((refund) => {
+      const sum = formatPrice(refund.amount_minor, locale, "VND");
+      const label = vi ? `Đã trả lại ${sum}` : `Paid back ${sum}`;
+      return <div key={refund.id}>
+        <p className="text-2xl font-semibold">{vi ? "Cần trả lại khách" : "Pay back to the customer"} {sum}</p>
+        <div className="staff-actions"><Button type="button" disabled={busy} onClick={() => ask({ action: `/cash/refunds/${refund.id}/pay`, body: { amount_minor: refund.amount_minor }, label,
+          title: vi ? `Đã trả lại khách đủ ${sum} tiền mặt?` : `Has the customer received the full ${sum} in cash?`,
+          text: vi ? "Khoản này được ghi là đã hoàn tiền. Không sửa lại được." : "The refund is recorded as paid. This cannot be undone.",
+          done: vi ? `Đã trả lại khách ${sum} tiền mặt.` : `${sum} paid back in cash.` })}>{label}</Button></div>
+      </div>;
+    })}
+    {!owed.length && order.refunds?.some(({ status }) => status === "cash_due") && <p role="note">{vi ? "Còn khoản tiền mặt phải trả lại khách. Hãy báo cho quản trị viên. Đừng tự trả tiền cho khách." : "Cash is still owed to the customer. Tell an admin. Do not repay the customer yourself."}</p>}
     <AlertDialog open={open} onOpenChange={setOpen}>
       {question && <AlertDialogContent>
         <AlertDialogHeader>

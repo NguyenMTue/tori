@@ -30,6 +30,7 @@ type Order = Summary & {
   pickup: { store_id: number; starts_at: string; state: string; ready?: boolean; can_mark_ready?: boolean } | null;
   cash?: { state: string; amount_minor: number } | null;
   cash_deadline?: string | null;
+  cash_refunds?: { id: string; amount_minor: number; status: string }[];
   trade_in?: TradeInCredit | null;
   currency: Currency;
   refunds?: { amount_minor: number; status: string; includes_delivery_fee: boolean }[];
