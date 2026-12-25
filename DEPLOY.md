@@ -234,6 +234,17 @@ Nếu bản trước chưa có trang bảo mật tài khoản, lệnh cũng dừ
 
 Nếu bản trước chưa có dịch vụ sau bán hàng, lệnh cũng dừng khi đã có yêu cầu thu cũ nào: bản đó sẽ xóa ảnh xe cũ sau 24 giờ và không trả lại khoản thu cũ khi đơn bị hủy. Không quay lại bản đó nữa, hãy sửa lỗi rồi đưa bản mới lên bằng `./deploy.sh`. Lịch thử xe và lịch bảo dưỡng năm đầu không chặn lệnh này.
 
+Nếu bản trước đã có thu cũ nhưng chưa có quy định thu cũ (migration `f_trade_in_rules`), lệnh vẫn chạy và các trang vẫn dùng được. Giá đang chờ quản trị viên duyệt không hiện cho khách và không dùng để mua được. Trong lúc chạy bản đó, hệ thống **không** kiểm tra:
+
+- Xe cũ khi giao xe mới. Nhân viên phải tự xem xe cũ trước khi bấm "Xác nhận đã nhận hàng", và không có nút hủy đơn khi xe cũ không đúng.
+- Hạn 30 ngày của báo giá, và việc khoản thu cũ chỉ dùng cho đơn nhận tại cửa hàng.
+- Báo giá từ 20.000.000 ₫: nhân viên báo là khách dùng được ngay, không chờ duyệt. Nhật ký thay đổi ghi giá đang chờ duyệt như một báo giá thường.
+
+Lịch xưởng đang làm dở của đơn đã hủy khi giao xe thì chỉ hoàn tất được sau khi đưa bản mới lên lại. Khi đã đưa bản mới lên lại, làm thêm hai việc:
+
+- Mở danh sách báo giá chờ duyệt và từ chối các giá cũ không còn đúng, kể cả của tài khoản đã xóa: bản trước không xóa giá và ghi chú đang chờ.
+- Báo giá lại cho khách có báo giá đã hết hạn mà được báo lại trong lúc chạy bản trước: báo giá đó vẫn mang hạn cũ.
+
 ## 8. Khôi phục dữ liệu
 
 Tập dượt, không đụng tới trang đang chạy:
