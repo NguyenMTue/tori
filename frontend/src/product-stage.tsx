@@ -4,7 +4,7 @@ import { Link } from "react-router";
 import { priceText, shopRequest } from "./api";
 import type { BikeDetail, Display, Locale } from "./api";
 import { BrandLogo } from "./brand-logo";
-import { mainFacts, specValue } from "./bike-facts";
+import { mainFacts, namedSpecs } from "./bike-facts";
 import { AddToCart, PickupOnly } from "./cart";
 import { bikeCutout, cutoutFile, cutouts, finishCutout } from "./cutouts";
 import type { BikeCutout, Cutout } from "./cutouts";
@@ -250,7 +250,7 @@ export function ProductFacts({ product, gear = false, locale }: { product: BikeD
   const vi = locale === "vi";
   const specs = product.specs ?? {};
   const facts = mainFacts(specs, gear, locale);
-  const all = gear ? [] : Object.entries(specs).flatMap(([key, raw]) => { const value = specValue(raw, locale); return value ? [[key, value]] : []; });
+  const all = gear ? [] : [...namedSpecs(specs, locale)];
   if (!product.description && !facts.length) return null;
   return <section className="product-facts" aria-labelledby="facts-heading">
     <h2 id="facts-heading">{gear ? (vi ? "Thông tin." : "Details.") : (vi ? "Bên trong chiếc xe." : "Inside the bike.")}</h2>
