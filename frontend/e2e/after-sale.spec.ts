@@ -374,6 +374,7 @@ for (const locale of ["vi", "en"] as const) test(`staff check the old bike befor
   await expect.poll(() => sent).toEqual([{ problem: "does_not_match", reason: "Cracked", customer_has_bike: true }]);
   await page.getByRole("checkbox", { name: vi ? "Khách đã mang xe cũ đến và xe đúng như báo giá" : "The old bike is here and matches the quote" }).check();
   await collected.click();
+  await question.getByRole("button", { name: vi ? "Xác nhận đã nhận hàng" : "Mark collected" }).click();
   await expect.poll(() => sent.at(-1)).toEqual({ trade_in_confirmed: true });
 });
 
@@ -441,8 +442,9 @@ for (const locale of ["vi", "en"] as const) for (const cash of [true, false]) te
   await expect(page.getByText(vi ? `Đã nhận xe cũ cùng đơn ${first}` : `Old bike already received with order ${first}`)).toHaveCount(1);
   await expect(page.getByRole("checkbox")).toHaveCount(0);
   await expect(page.getByRole("button", { name: vi ? "Không giao xe và hủy đơn" : "Do not hand over, cancel the order" })).toHaveCount(0);
-  await page.getByRole("button", { name: cash ? vi ? /^Đã thu / : /^Received / : vi ? "Xác nhận đã nhận hàng" : "Mark collected" }).click();
-  if (cash) await page.getByRole("alertdialog").getByRole("button", { name: vi ? /^Đã thu / : /^Received / }).click();
+  const handOver = cash ? vi ? /^Đã thu / : /^Received / : vi ? "Xác nhận đã nhận hàng" : "Mark collected";
+  await page.getByRole("button", { name: handOver }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: handOver }).click();
   await expect.poll(() => sent).toEqual([cash ? { action: "collect", amount_minor: 4_500_000 } : null]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
