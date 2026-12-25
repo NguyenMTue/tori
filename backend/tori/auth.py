@@ -351,7 +351,8 @@ def issue_session(
     guest_id = end_guest_conversation(db, req)
     if guest_id is not None:
         db.execute(delete(CartProposal).where(CartProposal.principal == guest_id))
-        # A browser forgets an expired session's cookie, so the guest ends with it.
+        # A browser forgets an expired session's cookie, so the guest ends with it,
+        # a visit booked as a guest too: the account page (logoutHelp) says so.
         db.execute(
             update(GuestSession)
             .where(GuestSession.id == guest_id, GuestSession.expires_at > expires_at)

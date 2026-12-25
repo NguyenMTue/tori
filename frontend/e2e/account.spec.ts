@@ -105,6 +105,21 @@ test("reset and guest recovery work without exposing tokens during navigation", 
   await expect(page).toHaveURL(new RegExp(`/orders/${order}$`));
 });
 
+for (const [locale, ends, again] of [
+  ["vi", "Khi bạn đăng xuất hoặc khi phiên đăng nhập hết hạn sau 7 ngày", "Đơn hàng mở lại được bằng mã đơn và email đã đặt. Về lịch hẹn, bạn hãy liên hệ cửa hàng."],
+  ["en", "When you sign out, or when your sign-in ends after 7 days", "You can reopen an order with its order ID and your email. For a visit, ask the store."],
+] as const) {
+  test(`account says when guest visits close and how to reach them again (${locale})`, async ({ page }) => {
+    await page.addInitScript((value) => localStorage.setItem("tori-locale", value), locale);
+    await page.route("**/api/me", (route) => route.fulfill({ json: { email: "test@example.test", role: "customer" } }));
+    await page.route("**/api/me/orders", (route) => route.fulfill({ json: [] }));
+    await page.goto("/account");
+    const help = page.locator("p", { hasText: ends });
+    await expect(help).toBeVisible();
+    await expect(help).toContainText(again);
+  });
+}
+
 test("account lists owned orders and claiming uses separate confirmation", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("tori-locale", "en"));
   await page.route("**/api/auth/login", (route) => route.fulfill({ json: { email: "test@example.test", role: "customer" } }));
