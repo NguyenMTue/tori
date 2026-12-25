@@ -85,4 +85,10 @@ SELECT format('TRUNCATE %I', name)
 FROM unnest(ARRAY['assistant_address_keys', 'assistant_daily_turns', 'login_limits']) AS name
 WHERE to_regclass(name) IS NOT NULL \gexec
 SQL
+if (( ${#stopped[@]} )); then compose start "${stopped[@]}"; fi
+stopped=()
+if ! compose up -d --no-deps --no-build --pull never --no-recreate --wait --wait-timeout 90 api; then
+    echo "The data was replaced, but the site does not answer; check docker logs. The replaced database is kept as before_$database." >&2
+    exit 1
+fi
 echo "Restored. The replaced database is kept as before_$database."

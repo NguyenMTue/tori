@@ -41,6 +41,9 @@ run)
     cd "$BACKEND" && exec "${@:2}" ;;
 ps) echo api ;;
 stop | start) echo "$*" >> "$SERVICES" ;;
+up)
+    echo "wait for ${!#}" >> "$SERVICES"
+    exit "${API_STATUS:-0}" ;;
 *) exit 64 ;;
 esac
 """
@@ -160,7 +163,23 @@ def test_the_replaced_database_keeps_no_rows_about_addresses(
             filled, PRIVATE | {"assistant_daily_turns"}
         )
         services = (tmp_path / "services").read_text().splitlines()
-        assert services == ["stop api", "start api"]
+        assert services == ["stop api", "start api", "wait for api"]
+    finally:
+        on_server(f"DROP DATABASE IF EXISTS {kept}")
+
+
+def test_a_restore_is_not_called_done_while_the_site_is_down(
+    script: Callable[..., str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    backup = script("backup.sh")
+    monkeypatch.setenv("API_STATUS", "1")
+    kept = f"before_restore_{os.environ['STAMP']}"
+    try:
+        message = script("restore.sh", backup, "--live", fails=True)
+        # The data was swapped, so the way back has to be named.
+        assert f"kept as {kept}" in message
+        assert "does not answer" in message
+        assert exists(kept)
     finally:
         on_server(f"DROP DATABASE IF EXISTS {kept}")
 
