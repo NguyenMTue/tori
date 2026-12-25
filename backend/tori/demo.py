@@ -239,12 +239,12 @@ def main() -> None:
     )
     args = parser.parse_args()
     if args.activity:
-        from tori.demo_activity import has_real_orders, seed_activity
+        from tori.demo_activity import real_rows, seed_activity
 
         with Session(database_engine()) as db:
-            if not args.allow_orders and has_real_orders(db):
+            if not args.allow_orders and (found := real_rows(db)):
                 raise SystemExit(
-                    "This database has orders of real customers, so nothing was "
+                    f"This database has {found} of real customers, so nothing was "
                     "changed. Use --allow-orders to add the demo activity anyway."
                 )
         added, stuck, taken, full = seed_activity(

@@ -60,6 +60,8 @@ from tori.models import (
     Service,
     Shipment,
     Store,
+    SupportThread,
+    TradeIn,
     User,
     Variant,
 )
@@ -748,11 +750,25 @@ class Activity:
         return "added"
 
 
-def has_real_orders(db: Session) -> bool:
-    """Whether anyone but the demo people has ordered here."""
+def real_rows(db: Session) -> str | None:
+    """What anyone but the demo people has made here, if anything."""
     email = func.lower(Order.snapshot["contact"]["email"].astext)
     real = func.coalesce(email, "").not_like(f"%@{demo_activity_domain}")
-    return db.scalar(select(Order.id).where(real).limit(1)) is not None
+    if db.scalar(select(Order.id).where(real).limit(1)) is not None:
+        return "orders"
+    demo = select(User.id).where(
+        func.lower(User.email).like(f"%@{demo_activity_domain}")
+    )
+    owners: tuple[tuple[str, Mapped[Any]], ...] = (
+        ("workshop bookings", Assessment.principal),
+        ("support chats", SupportThread.customer_id),
+        ("trade-ins", TradeIn.user_id),
+    )
+    for name, owner in owners:
+        # A chat without an account belongs to an order, checked above.
+        if db.scalar(select(owner).where(owner.not_in(demo)).limit(1)) is not None:
+            return name
+    return None
 
 
 def first_end(db: Session) -> date | None:

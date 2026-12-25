@@ -99,7 +99,7 @@ Muốn trang trình diễn trông như đã bán được một thời gian (dan
 docker compose -p tori-prod --env-file .env.prod -f compose.prod.yaml exec api python -m tori.demo --activity
 ```
 
-- Nếu cơ sở dữ liệu đã có đơn của khách thật (email không phải `@demo-activity.test`), lệnh dừng và không đổi gì. Muốn thêm vẫn được thì ghi thêm `--allow-orders`, sau khi đã sao lưu.
+- Nếu cơ sở dữ liệu đã có đơn, lịch xưởng, cuộc trò chuyện hỗ trợ hay xe cũ đổi mới của khách thật (email không phải `@demo-activity.test`), lệnh dừng và không đổi gì; chỉ có tài khoản khách thì không sao. Muốn thêm vẫn được thì ghi thêm `--allow-orders`, sau khi đã sao lưu.
 - Lệnh tạo 400 đơn trả tiền mặt của 60 khách trong 26 tuần (nhận tại cửa hàng và giao hàng thu tiền), mỗi đơn đi tới một kết quả: đã nhận, đã giao đúng hẹn hay trễ hẹn, vắng nhà lần đầu, đang chờ, khách hủy, khách không nhận, trả hàng và hoàn tiền. Thêm 30 lịch kiểm tra xe miễn phí ở xưởng và các lần nhập kho đủ cho số đơn đó, nên không sản phẩm nào hết hàng vì các đơn này.
 - `--until 2026-12-25` đặt ngày cuối của lịch sử (mặc định là hôm nay), `--seed` đổi bộ số ngẫu nhiên, `--orders` đổi số đơn. Cùng ba giá trị này thì ra cùng một lịch sử. Khi chạy lại, hãy ghi đúng ba giá trị của lần đầu. Nếu `--seed`, `--orders` hay danh mục hàng đang bán làm lịch sử khác với các đơn và lần nhập kho demo đã có, lệnh dừng trước khi ghi và không đổi gì.
 - Khách và nhân viên đều là người giả, email `@demo-activity.test`. Mật khẩu được tạo ngẫu nhiên mỗi lần chạy và không được in ra, nên không ai đăng nhập bằng các tài khoản này. Không có đánh giá, số sao hay lượt bán nào được thêm.

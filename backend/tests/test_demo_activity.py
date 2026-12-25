@@ -1,6 +1,7 @@
 import shutil
 from collections import Counter, defaultdict
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
+from uuid import uuid4
 
 import demo_helpers
 import pytest
@@ -12,6 +13,7 @@ from tori.account_mail import MailMessage, deliver_mail, is_demo_activity
 from tori.db import database_engine
 from tori.demo_activity import (
     Activity,
+    real_rows,
     seed_activity,
 )
 from tori.demo_history import plan_history, weeks
@@ -32,6 +34,7 @@ from tori.models import (
     Payment,
     Refund,
     RepairQuote,
+    Service,
     Shipment,
     SupportThread,
     TradeIn,
@@ -299,7 +302,7 @@ def test_demo_history_is_the_same_plan_for_the_same_seed_and_end_day(
     assert 0.08 < sum(p.late_days > 0 for p in delivered) / len(delivered) < 0.22
 
 
-def test_demo_activity_refuses_a_shop_with_real_orders(
+def test_demo_activity_refuses_a_shop_with_real_customers(
     empty_database: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("TORI_CASH_ENABLED", "1")
@@ -308,6 +311,67 @@ def test_demo_activity_refuses_a_shop_with_real_orders(
     status, output = run("tori.demo")
     assert status == 0, output
     engine = database_engine()
+    visitor, booking = uuid4(), uuid4()
+    with Session(engine) as db, db.begin():
+        db.add(User(id=visitor, email="visitor@example.test", password_hash="none"))
+        db.flush()
+        # An account alone is no reason to stop.
+        assert real_rows(db) is None
+        day = db.scalars(select(WorkshopDay).order_by(WorkshopDay.day.desc())).first()
+        service = db.get_one(Service, "repair-assessment")
+        assert day is not None
+        starts = datetime.combine(day.day, time(9), local_time)
+        visit = Booking(
+            id=booking,
+            service_code=service.code,
+            service_revision=service.revision,
+            name=service.name_en,
+            store_id=day.store_id,
+            day=day.day,
+            starts_at=starts,
+            ends_at=starts + timedelta(minutes=30),
+            state="booked",
+            gross_minor=0,
+            discount_minor=0,
+            net_minor=0,
+            policy={},
+        )
+        # A guest books without an account.
+        assessment = Assessment(
+            booking_id=booking,
+            principal=uuid4(),
+            request_key="real",
+            request_data={},
+            response_data={},
+        )
+        trade_in = TradeIn(
+            user_id=visitor,
+            store_id=day.store_id,
+            request_key="real",
+            bike="Bike",
+            condition="Used",
+            status="requested",
+            requested_at=starts,
+            updated_at=starts,
+        )
+        for rows, name in (
+            ((visit, assessment), "workshop bookings"),
+            ((SupportThread(customer_id=visitor, first_id=uuid4()),), "support chats"),
+            ((trade_in,), "trade-ins"),
+        ):
+            with db.begin_nested() as undo:
+                for row in rows:
+                    db.add(row)
+                    db.flush()
+                assert real_rows(db) == name
+                undo.rollback()
+        db.add(SupportThread(customer_id=visitor, first_id=uuid4()))
+    before = activity_counts()
+    status, output = run("tori.demo", "--activity", "--orders", "20")
+    assert status == 1, output
+    assert "support chats of real customers, so nothing was changed" in output
+    assert activity_counts() == before
+
     history = plan_history(engine, date.today(), orders=20)
     with monkeypatch.context() as patch:
         patch.setattr(
