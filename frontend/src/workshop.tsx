@@ -12,6 +12,7 @@ import { saved } from "./staff-saved";
 import { NoNamesHint } from "./no-names-hint";
 import { ConfirmButton } from "./confirm-button";
 import { GuestDone } from "./guest-done";
+import { Ownership } from "./ownership";
 import { usePageTitle } from "./page-title";
 import "./workshop.css";
 import { optionText } from "./variant-choices";
@@ -172,6 +173,7 @@ export function Workshop({ locale }: { locale: Locale }) {
         } finally { setBusy(false); }
       }} />
     </section>}
+    <Ownership locale={locale} />
   </section>;
 }
 
