@@ -1,6 +1,6 @@
 """A parcel paid by card that nobody takes: back to the store, then one refund."""
 
-from datetime import timedelta
+from datetime import date, datetime, time, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -29,7 +29,8 @@ from test_delivery_trips import (
     shown_trip,
     steer,
 )
-from test_payment_recovery import RefundProvider
+from test_held_refunds import retry
+from test_payment_recovery import RefundProvider, pass_time, refund_state
 from test_rewards import (
     ask_return,
     capture,
@@ -53,15 +54,17 @@ from tori.models import (
     DeliveryCoverage,
     DeliveryTrip,
     Order,
+    OrderHistory,
     OrderUnit,
     Refund,
+    RefundAttempt,
     Shipment,
     User,
 )
 from tori.orders import decide_capture
-from tori.rates import database_time
+from tori.rates import database_time, local_time
 from tori.refunds import ChargeSnapshot, submit_refund
-from tori.revenue import money
+from tori.revenue import money, revenue_report
 
 pytestmark = test_checkout.pytestmark
 checkout_data = test_checkout.checkout_data
@@ -483,3 +486,188 @@ def test_a_bike_with_a_finished_visit_comes_back_and_its_serial_is_free_again(
         collect(staff, resold)
         [again] = order_units(resold)
         assert put_serial(staff, again, resold, serial=serial)[0] == 200
+
+
+@pytest.mark.parametrize("checkout_data", ["accessory"], indirect=True)
+def test_a_refund_that_stripe_refuses_waits_for_staff_and_is_paid_once(
+    shop: Shop,
+) -> None:
+    buyer, admin, sku, stores = shop
+    order_id = split_delivery(buyer, sku, stores, 0)
+    path = parcel_paths(buyer, order_id)[0]
+    dispatch(admin, path)
+    send(admin, path, "a", refuse)
+    send(admin, path, "b", back)
+
+    class Provider(RefundProvider):
+        def check_charge(self, intent_id: str) -> ChargeSnapshot:
+            found = tuple(self.refunds.values())
+            return ChargeSnapshot(intent_id, "VND", 2_100_000, False, found)
+
+    provider, engine = Provider(), database_engine()
+    provider.status = "failed"
+    with Session(engine) as db:
+        refund_id = db.scalars(
+            select(Refund.id).where(Refund.order_id == order_id)
+        ).one()
+
+    def later() -> None:
+        pass_time(refund_id, timedelta(days=1))
+        submit_refund(engine, provider, refund_id)
+
+    for _ in range(5):
+        later()
+    assert refund_state(refund_id) == ("needs_review", "refund_refused")
+    assert len(provider.sent) == 3
+    # The goods stay taken back, and recording that again makes no second refund.
+    assert send(admin, path, "b", back)["shipment_status"] == "returned"
+    again = send(admin, path, "c", back, 409)
+    assert again["detail"]["code"] == "parcel_return_unavailable"
+    desk = admin.get(f"/api/admin/orders/{order_id}").json()
+    assert desk["payment_reviews"] == ["refund_refused"]
+    held = {"amount_minor": 1_000_000, "includes_delivery_fee": False}
+    assert desk["refunds"] == [{**held, "status": "needs_review"}]
+    provider.status = "succeeded"
+    assert retry(admin, refund_id).status_code == 204
+    later()
+    later()
+    assert refund_state(refund_id) == ("succeeded", None)
+    assert [row.status for row in provider.refunds.values()].count("succeeded") == 1
+    assert refunds(order_id) == [(1_000_000, False, "succeeded")]
+
+
+@pytest.mark.parametrize("checkout_data", ["accessory"], indirect=True)
+def test_revenue_loses_the_goods_on_the_day_they_are_paid_back(shop: Shop) -> None:
+    buyer, admin, sku, stores = shop
+    order_id = split_delivery(buyer, sku, stores, 0)
+    path = parcel_paths(buyer, order_id)[0]
+    dispatch(admin, path)
+    send(admin, path, "a", refuse)
+    send(admin, path, "b", back)
+    # So far ahead that no other test has money there; nothing of this is kept.
+    today = date(2072, 3, 10)
+
+    def noon(days_ago: int) -> datetime:
+        day = today - timedelta(days=days_ago)
+        return datetime.combine(day, time(12), local_time)
+
+    def by_day() -> dict[int, tuple[int, int]]:
+        [report] = revenue_report(db, today, "30d", True).currencies
+        return {
+            (today - point.first_day).days: (
+                point.captured_sales_minor,
+                point.settled_sale_refunds_minor,
+            )
+            for point in report.points
+            if point.captured_sales_minor or point.settled_sale_refunds_minor
+        }
+
+    with Session(database_engine()) as db:
+        order = db.get_one(Order, order_id)
+        order.snapshot = {**order.snapshot, "reserved_at": noon(5).isoformat()}
+        refund = db.scalars(select(Refund).where(Refund.order_id == order_id)).one()
+        db.flush()
+        # The goods are back, but the money is still with the shop.
+        assert by_day() == {5: (2_100_000, 0)}
+        refund.status = "succeeded"
+        db.add(
+            RefundAttempt(
+                key=uuid4().hex,
+                refund_id=refund.id,
+                generation=1,
+                first_sent_at=noon(2),
+                status="succeeded",
+            )
+        )
+        db.flush()
+        assert by_day() == {5: (2_100_000, 0), 2: (0, 1_000_000)}
+        db.rollback()
+
+
+def written(order_id: UUID, path: str) -> list[tuple[str, UUID, Any]]:
+    """What the history of the order says about this parcel, oldest first."""
+    with Session(database_engine()) as db:
+        return [
+            (row.operation.replace(path[-36:], "parcel"), row.actor_id, row.details)
+            for row in db.scalars(
+                select(OrderHistory)
+                .where(
+                    OrderHistory.order_id == order_id,
+                    OrderHistory.operation.contains(path[-36:]),
+                )
+                .order_by(OrderHistory.id)
+            )
+        ]
+
+
+def change_log(admin: TestClient, path: str) -> list[tuple[str, str, Any]]:
+    """What an administrator reads about this parcel, oldest first."""
+    page = admin.get("/api/admin/audit?limit=100").json()["entries"]
+    return [
+        (row["action"], row["actor_id"], row["details"])
+        for row in reversed(page)
+        if row["subject_id"] == path[-36:]
+    ]
+
+
+@pytest.mark.parametrize("checkout_data", ["accessory"], indirect=True)
+def test_the_history_names_who_recorded_each_step_and_why(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    buyer, sku, stores = checkout_data
+    order_id, path, store, _ = hanoi_order(buyer, sku, stores)
+    with client("staff") as staff, client("two") as two, client("boss") as boss:
+        first, second = staff_login(staff, store), staff_login(two, store)
+        staff_login(boss, None)
+        dispatch(staff, path)
+        send(staff, path, "a", absent)
+        send(two, path, "b", {**absent, "failed_attempts": 1, "reason": "Đi xa"})
+        send(staff, path, "c", {**back, "condition": "quarantine"})
+        log = change_log(boss, path)
+    assert written(order_id, path)[1:] == [
+        ("cash:absent:parcel:1", first, {"store_id": store, "reason": "Vắng"}),
+        ("cash:absent:parcel:2", second, {"store_id": store, "reason": "Đi xa"}),
+        (
+            "cash:return:parcel",
+            first,
+            {"store_id": store, "reason": "Còn nguyên", "condition": "quarantine"},
+        ),
+    ]
+    assert log[1:] == [
+        ("shipment.miss", str(first), {"absent": 1}),
+        ("shipment.miss", str(second), {"absent": 2}),
+        ("shipment.miss", str(first), {"return": 1}),
+    ]
+
+
+@pytest.mark.parametrize("checkout_data", ["accessory"], indirect=True)
+@pytest.mark.parametrize("ride", [False, True])
+def test_a_visit_missed_and_then_delivered_the_same_day_shows_both(
+    checkout_data: tuple[TestClient, str, list[int]], ride: bool
+) -> None:
+    """The second visit may follow at once. The first one stays in the history."""
+    buyer, sku, stores = checkout_data
+    order_id, path, store, _ = hanoi_order(buyer, sku, stores)
+    with client("staff") as staff, client("boss") as boss:
+        actor = staff_login(staff, store)
+        staff_login(boss, None)
+        if ride:
+            steer(staff, path, action="start", pace="demo")
+            steer(staff, path, action="fail", revision=1, reason="Vắng")
+        else:
+            dispatch(staff, path)
+            send(staff, path, "a", absent)
+        done = staff.post(f"{path}/deliver", headers=headers)
+        assert done.status_code == 200, done.text
+        log = change_log(boss, path)
+    assert [row[0] for row in written(order_id, path)[-2:]] == [
+        "cash:absent:parcel:1",
+        "deliver:parcel",
+    ]
+    assert log[-2:] == [
+        ("shipment.miss", str(actor), {"absent": 1}),
+        ("shipment.deliver", str(actor), None),
+    ]
+    [parcel] = buyer.get(f"/api/orders/{order_id}").json()["shipments"]
+    assert (parcel["status"], parcel["cash_delivery_attempts"]) == ("delivered", 1)
+    assert refunds(order_id) == []

@@ -88,7 +88,7 @@ export const policyCopy = {
           "Dịch vụ giao hàng áp dụng cho các khu vực đang hoạt động tại 34 tỉnh, thành phố của Việt Nam.",
           "Phí giao hàng tính theo tỉnh, thành phố và tổng khối lượng đơn hàng (mức thử mặc định chia theo mốc tối đa 2 kg, 5 kg và 30 kg, với phí ở Hà Nội và TP.HCM thấp hơn các tỉnh khác). Phí chính xác và ngày dự kiến giao hiện ở bước Kiểm tra đơn trước khi bạn đặt đơn.",
           "Sản phẩm chưa có cân nặng chính thức hoặc đơn vượt mức khối lượng hỗ trợ không thể giao tận nơi và chỉ nhận tại cửa hàng.",
-          "Mỗi kiện được giao tối đa 2 lần. Kiện không giao được sẽ về cửa hàng; nếu bạn đã trả bằng thẻ, tiền hàng được hoàn vào thẻ sau khi hàng về, còn phí giao hàng không được hoàn.",
+          "Mỗi kiện được giao tối đa 2 lần. Nếu không gặp bạn cả 2 lần hoặc bạn từ chối nhận, kiện về cửa hàng. Nếu bạn đã trả bằng thẻ, số tiền bạn đã trả cho các món trong kiện được hoàn vào thẻ sau khi hàng về, còn phí giao hàng không được hoàn.",
           "Chuyến giao hiện ở trang đơn hàng là mô phỏng. Không có hãng vận chuyển nào, và điểm đến trên bản đồ chỉ là khoảng giữa phường, xã, không phải địa chỉ của bạn.",
         ]],
         ["Nhận tại 2 cửa hàng Hà Nội và TP.HCM", [
@@ -100,7 +100,7 @@ export const policyCopy = {
         ["Hủy trước khi giao hoặc nhận", [
           "Với đơn giao hàng, bạn có thể hủy từng kiện hàng khi kiện còn đang chuẩn bị (chưa gửi đi). Phí giao hàng chỉ được hoàn khi mọi kiện trong đơn đều bị hủy trước khi gửi.",
           "Với đơn nhận tại cửa hàng, bạn có thể hủy toàn bộ hàng trước khi nhân viên ghi nhận đã giao hàng. Nếu lịch hẹn xưởng cần món hàng này, hãy hủy lịch hẹn trước.",
-          "Email trạng thái đơn (sẵn sàng nhận, đã gửi, đã giao) đi qua hàng đợi thư của hệ thống và được gửi vào hộp thư thử Mailtrap của nhóm.",
+          "Email trạng thái đơn (sẵn sàng nhận, đã gửi, đã giao, đã về cửa hàng) đi qua hàng đợi thư của hệ thống và được gửi vào hộp thư thử Mailtrap của nhóm.",
         ]],
       ] as const,
       stores: "Xem cửa hàng và tồn kho",
@@ -114,7 +114,7 @@ export const policyCopy = {
           "Delivery covers active localities across Vietnam’s 34 provinces and cities.",
           "Fees depend on the province or city and total order weight (default test bands cover up to 2 kg, 5 kg, and 30 kg, with lower fees in Hanoi and Ho Chi Minh City than other provinces). The exact fee and estimated delivery date appear at Checkout Review before you place the order.",
           "Items without an official weight or orders exceeding supported weight bands cannot be delivered and are store pickup only.",
-          "Each shipment gets at most 2 delivery attempts. One that cannot be delivered goes back to the store; if you paid by card, the price of its items is refunded to your card once they are back, but the delivery fee is not refunded.",
+          "Each shipment gets at most 2 delivery attempts. If we miss you both times, or you refuse it, it goes back to the store. If you paid by card, what you paid for its items is refunded to your card once they are back, but the delivery fee is not refunded.",
           "The delivery trip on the order page is simulated. There is no carrier, and the destination on the map is only the middle of the ward or commune, not your address.",
         ]],
         ["Pickup at our Hanoi and Ho Chi Minh City stores", [
@@ -126,7 +126,7 @@ export const policyCopy = {
         ["Cancelling before dispatch or pickup", [
           "For delivery orders, you may cancel individual shipments while they are still preparing (before dispatch). The delivery fee is refunded only if every shipment in the order is cancelled before dispatch.",
           "For store pickup orders, you may cancel all goods before staff record collection. If a workshop booking needs these goods, cancel the booking first.",
-          "Status emails (ready to collect, shipped, delivered) are queued through the outbox and go to the team’s Mailtrap test inbox.",
+          "Status emails (ready to collect, shipped, delivered, back at the store) are queued through the outbox and go to the team’s Mailtrap test inbox.",
         ]],
       ] as const,
       stores: "View stores and stock",
