@@ -1,0 +1,407 @@
+"""Revenue over time for administrators.
+
+Revenue is what `/api/admin/revenue` counts: money taken for sales, less refunds that
+went through. Money counts on the shop's day it was received, a refund on the day it was
+paid back, so the figures of all days add up to the all-time total.
+"""
+
+from collections.abc import Iterator
+from datetime import date, timedelta
+from typing import Any, Literal
+
+from fastapi import APIRouter, Request, Response
+from pydantic import BaseModel
+from sqlalchemy import (
+    CTE,
+    BigInteger,
+    ColumnElement,
+    Date,
+    DateTime,
+    Text,
+    case,
+    cast,
+    func,
+    literal,
+    null,
+    or_,
+    select,
+    tuple_,
+    union_all,
+)
+from sqlalchemy.orm import Session
+
+from tori.account_mail import demo_activity_domain
+from tori.db import Database
+from tori.fulfilment import staff_user
+from tori.models import (
+    Booking,
+    CaptureDecision,
+    Order,
+    OrderHistory,
+    OrderLine,
+    OrderUnit,
+    Payment,
+    Product,
+    Refund,
+    RefundAttempt,
+    RefundUnit,
+    Shipment,
+    Store,
+    User,
+    Variant,
+)
+from tori.rates import database_time, local_time
+
+router = APIRouter(prefix="/admin")
+Period = Literal["30d", "12w", "6m"]
+# Days in one step and steps in the period. Whole blocks that end today, so the last
+# bar and the period before are as long as the others.
+steps: dict[Period, tuple[int, int]] = {"30d": (1, 30), "12w": (7, 12), "6m": (7, 26)}
+
+
+class Takings(BaseModel):
+    captured_sales_minor: int
+    settled_sale_refunds_minor: int
+    net_minor: int
+    # Orders paid, not placed.
+    orders: int
+
+
+class Totals(Takings):
+    average_order_minor: int | None
+
+
+class Point(Takings):
+    first_day: date
+    last_day: date
+
+
+class StorePart(Takings):
+    # None: a delivery fee belongs to no single store.
+    store_id: int | None
+    name_vi: str | None
+    name_en: str | None
+
+
+class KindPart(Takings):
+    # A product kind, or "service" or "delivery".
+    kind: str
+
+
+class CurrencyReport(BaseModel):
+    currency: str
+    current: Totals
+    previous: Totals
+    points: list[Point]
+    stores: list[StorePart]
+    kinds: list[KindPart]
+
+
+class RevenueReport(BaseModel):
+    first_day: date
+    last_day: date
+    previous_first_day: date
+    previous_last_day: date
+    step_days: int
+    # The shop holds paid demo orders, also when they are left out here.
+    has_demo: bool
+    currencies: list[CurrencyReport]
+
+
+def by_demo_customer() -> ColumnElement[bool]:
+    """Holds for an order that a customer of `python -m tori.demo --activity` placed."""
+    return Order.principal.in_(
+        select(User.id).where(
+            func.lower(User.email).endswith("@" + demo_activity_domain)
+        )
+    )
+
+
+def is_demo_sale() -> ColumnElement[bool]:
+    return CaptureDecision.order_id.in_(select(Order.id).where(by_demo_customer()))
+
+
+def money(demo: bool) -> CTE:
+    """Every sale and settled refund, cut into the parts of one store and one kind."""
+    collected = (
+        select(func.min(OrderHistory.recorded_at))
+        .where(
+            OrderHistory.order_id == CaptureDecision.order_id,
+            or_(
+                OrderHistory.operation == "collect",
+                OrderHistory.operation.startswith("deliver:"),
+            ),
+        )
+        .scalar_subquery()
+    )
+    sales_query = (
+        select(
+            CaptureDecision.settlement_key,
+            CaptureDecision.order_id,
+            Payment.currency,
+            CaptureDecision.amount_minor.label("amount"),
+            # shortcut: no capture time is stored, so a card counts from the order
+            # (charged within the 30-minute hold), as in `warranty.purchased`.
+            func.coalesce(
+                case((CaptureDecision.source == "cash", collected)),
+                cast(Order.snapshot["reserved_at"].astext, DateTime(timezone=True)),
+                Order.deadline,
+            ).label("at"),
+        )
+        .join(Order, Order.id == CaptureDecision.order_id)
+        .join(Payment, Payment.order_id == CaptureDecision.order_id)
+        .where(CaptureDecision.outcome == "sale")
+    )
+    if not demo:
+        sales_query = sales_query.where(~by_demo_customer())
+    sales = sales_query.cte("sales")
+    paid_back = (
+        select(OrderHistory.recorded_at)
+        .where(
+            OrderHistory.order_id == Refund.order_id,
+            OrderHistory.operation == "cash:refund:" + cast(Refund.id, Text),
+        )
+        .scalar_subquery()
+    )
+    sent = (
+        select(func.max(RefundAttempt.first_sent_at))
+        .where(
+            RefundAttempt.refund_id == Refund.id, RefundAttempt.status == "succeeded"
+        )
+        .scalar_subquery()
+    )
+    refunds = (
+        select(
+            Refund.id,
+            Refund.booking_id,
+            sales.c.currency,
+            Refund.amount_minor.label("amount"),
+            func.coalesce(paid_back, sent, Refund.next_attempt_at).label("at"),
+        )
+        .join(sales, sales.c.settlement_key == Refund.settlement_key)
+        .where(Refund.status == "succeeded")
+        .cte("settled_refunds")
+    )
+    units = (
+        select(
+            OrderUnit.id,
+            OrderLine.order_id,
+            func.coalesce(OrderUnit.pickup_store_id, Shipment.store_id).label("store"),
+            Product.kind,
+            OrderUnit.net_minor.label("net"),
+        )
+        .join(OrderLine, OrderLine.id == OrderUnit.line_id)
+        .join(Variant, Variant.id == OrderLine.variant_id)
+        .join(Product, Product.id == Variant.product_id)
+        .outerjoin(Shipment, Shipment.id == OrderUnit.shipment_id)
+        .where(OrderLine.order_id.in_(select(sales.c.order_id)))
+        .cte("sold_units")
+    )
+    nothing = literal(0, BigInteger)
+    no_store = cast(null(), OrderUnit.pickup_store_id.type)
+    sold = (
+        select(units.c.order_id, func.sum(units.c.net).label("net"))
+        .group_by(units.c.order_id)
+        .subquery()
+    )
+    booked = (
+        select(Booking.order_id, func.sum(Booking.net_minor).label("net"))
+        .group_by(Booking.order_id)
+        .subquery()
+    )
+    returned = (
+        select(RefundUnit.refund_id, func.sum(units.c.net).label("net"))
+        .join(units, units.c.id == RefundUnit.unit_id)
+        .group_by(RefundUnit.refund_id)
+        .subquery()
+    )
+    # What no item and no visit accounts for is the delivery fee.
+    sale_rest = (
+        sales.c.amount - func.coalesce(sold.c.net, 0) - func.coalesce(booked.c.net, 0)
+    )
+    refund_rest = refunds.c.amount - func.coalesce(returned.c.net, 0)
+    is_visit = refunds.c.booking_id.is_not(None)
+    no_order = cast(null(), Order.id.type)
+    return union_all(
+        select(
+            sales.c.currency,
+            sales.c.at,
+            sales.c.order_id,
+            units.c.store,
+            units.c.kind,
+            units.c.net.label("sale"),
+            nothing.label("refund"),
+        ).join(units, units.c.order_id == sales.c.order_id),
+        select(
+            sales.c.currency,
+            sales.c.at,
+            sales.c.order_id,
+            Booking.store_id,
+            literal("service"),
+            Booking.net_minor,
+            nothing,
+        )
+        .join(Booking, Booking.order_id == sales.c.order_id)
+        .where(Booking.net_minor > 0),
+        select(
+            sales.c.currency,
+            sales.c.at,
+            sales.c.order_id,
+            no_store,
+            literal("delivery"),
+            sale_rest,
+            nothing,
+        )
+        .outerjoin(sold, sold.c.order_id == sales.c.order_id)
+        .outerjoin(booked, booked.c.order_id == sales.c.order_id)
+        .where(sale_rest != 0),
+        select(
+            refunds.c.currency,
+            refunds.c.at,
+            no_order,
+            units.c.store,
+            units.c.kind,
+            nothing,
+            units.c.net,
+        )
+        .join(RefundUnit, RefundUnit.refund_id == refunds.c.id)
+        .join(units, units.c.id == RefundUnit.unit_id),
+        select(
+            refunds.c.currency,
+            refunds.c.at,
+            no_order,
+            Booking.store_id,
+            case((is_visit, "service"), else_="delivery"),
+            nothing,
+            refund_rest,
+        )
+        .outerjoin(returned, returned.c.refund_id == refunds.c.id)
+        .outerjoin(Booking, Booking.id == refunds.c.booking_id)
+        .where(refund_rest != 0),
+    ).cte("money")
+
+
+def takings(row: Any) -> dict[str, int]:
+    sales, refunds = (int(row.sales), int(row.refunds)) if row else (0, 0)
+    return {
+        "captured_sales_minor": sales,
+        "settled_sale_refunds_minor": refunds,
+        "net_minor": sales - refunds,
+        "orders": row.orders if row else 0,
+    }
+
+
+def totals(row: Any) -> Totals:
+    values = takings(row)
+    orders = values["orders"]
+    average = values["captured_sales_minor"] // orders if orders else None
+    return Totals(**values, average_order_minor=average)
+
+
+def revenue_report(
+    db: Session, today: date, period: Period, demo: bool
+) -> RevenueReport:
+    step, count = steps[period]
+    first = today - timedelta(days=step * count - 1)
+    before = first - timedelta(days=step * count)
+    entry = money(demo)
+    day = cast(func.timezone(local_time.key, entry.c.at), Date)
+    dated = (
+        select(
+            entry,
+            # Steps 0 to count - 1 are the period before.
+            ((day - cast(before, Date)) // step).label("step"),
+            (day >= first).label("now"),
+        )
+        .where(day >= before, day <= today)
+        .subquery()
+    )
+    keys = (dated.c.currency, dated.c.now)
+    parts = (dated.c.step, dated.c.store, dated.c.kind)
+    rows = db.execute(
+        select(
+            *keys,
+            *parts,
+            func.grouping(*parts).label("cut"),
+            func.sum(dated.c.sale).label("sales"),
+            func.sum(dated.c.refund).label("refunds"),
+            func.count(dated.c.order_id.distinct()).label("orders"),
+        ).group_by(
+            func.grouping_sets(tuple_(*keys), *(tuple_(*keys, part) for part in parts))
+        )
+    ).all()
+    stores = {row.id: row for row in db.scalars(select(Store))}
+
+    def currency_report(currency: str) -> CurrencyReport:
+        def cut(number: int, now: bool = True) -> Iterator[Any]:
+            """Rows of one grouping set: a bit of `cut` is on for a column left out."""
+            return (
+                row
+                for row in rows
+                if (row.currency, row.cut, row.now) == (currency, number, now)
+            )
+
+        by_step = {row.step - count: row for row in cut(0b011)}
+        return CurrencyReport(
+            currency=currency,
+            current=totals(next(cut(0b111), None)),
+            previous=totals(next(cut(0b111, now=False), None)),
+            points=[
+                Point(
+                    first_day=first + timedelta(days=step * number),
+                    last_day=first + timedelta(days=step * (number + 1) - 1),
+                    **takings(by_step.get(number)),
+                )
+                for number in range(count)
+            ],
+            stores=[
+                StorePart(
+                    store_id=row.store,
+                    name_vi=stores[row.store].name_vi if row.store else None,
+                    name_en=stores[row.store].name_en if row.store else None,
+                    **takings(row),
+                )
+                for row in sorted(cut(0b101), key=lambda row: row.store or 2**31)
+            ],
+            kinds=[
+                KindPart(kind=row.kind, **takings(row))
+                for row in sorted(
+                    cut(0b110), key=lambda row: (row.refunds - row.sales, row.kind)
+                )
+            ],
+        )
+
+    return RevenueReport(
+        first_day=first,
+        last_day=today,
+        previous_first_day=before,
+        previous_last_day=first - timedelta(days=1),
+        step_days=step,
+        has_demo=db.scalar(
+            select(
+                select(CaptureDecision.settlement_key)
+                .where(CaptureDecision.outcome == "sale", is_demo_sale())
+                .exists()
+            )
+        )
+        or False,
+        currencies=[
+            currency_report(currency)
+            for currency in sorted({row.currency for row in rows}, reverse=True)
+        ],
+    )
+
+
+@router.get("/revenue/report")
+def report(
+    request: Request,
+    response: Response,
+    db: Database,
+    period: Period = "30d",
+    demo: bool = True,
+) -> RevenueReport:
+    response.headers["Cache-Control"] = "no-store"
+    with db.begin():
+        staff_user(request, db, admin_only=True)
+        today = database_time(db).astimezone(local_time).date()
+        return revenue_report(db, today, period, demo)

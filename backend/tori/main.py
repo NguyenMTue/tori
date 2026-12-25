@@ -49,6 +49,7 @@ from tori.rates import refresh_daily
 from tori.repair import router as repair_router
 from tori.return_photos import drop_left_photos
 from tori.return_photos import router as return_photos_router
+from tori.revenue import router as revenue_router
 from tori.reviews import router as reviews_router
 from tori.rewards import router as rewards_router
 from tori.setups import router as setups_router
@@ -123,6 +124,7 @@ app.include_router(repair_router, prefix="/api")
 app.include_router(booking_router, prefix="/api")
 app.include_router(staff_desk_router, prefix="/api")
 app.include_router(staff_operations_router, prefix="/api")
+app.include_router(revenue_router, prefix="/api")
 app.include_router(assistant_router, prefix="/api")
 app.include_router(assistant_ai_router, prefix="/api")
 app.include_router(assistant_budget_router, prefix="/api")

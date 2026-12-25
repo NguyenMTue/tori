@@ -1,0 +1,385 @@
+from collections.abc import Iterator
+from dataclasses import dataclass
+from datetime import date, datetime, time, timedelta
+from uuid import uuid4
+
+import pytest
+import test_checkout
+from fastapi.testclient import TestClient
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+from test_checkout import origin, staff_login
+
+from tori.account_mail import demo_activity_domain
+from tori.db import database_engine
+from tori.main import app
+from tori.models import (
+    Booking,
+    CaptureDecision,
+    Checkout,
+    Order,
+    OrderHistory,
+    OrderLine,
+    OrderUnit,
+    Payment,
+    Quote,
+    Refund,
+    RefundAttempt,
+    RefundUnit,
+    Service,
+    User,
+    Variant,
+    WorkshopDay,
+)
+from tori.rates import local_time
+from tori.revenue import CurrencyReport, Period, money, revenue_report
+from tori.staff_operations import all_time_revenue
+
+pytestmark = test_checkout.pytestmark
+checkout_data = test_checkout.checkout_data
+path = "/api/admin/revenue"
+# So far ahead that no other test has money in these periods.
+today = date(2071, 3, 10)
+
+
+def at(days_ago: int, clock: str = "12:00") -> datetime:
+    day = today - timedelta(days=days_ago)
+    return datetime.combine(day, time.fromisoformat(clock), local_time)
+
+
+@dataclass
+class Till:
+    """Writes paid orders straight into the tables, inside one transaction."""
+
+    db: Session
+    variant: Variant
+    stores: list[int]
+
+    def sell(
+        self,
+        placed: datetime,
+        prices: list[tuple[int, int]],
+        *,
+        fee: int = 0,
+        service: int = 0,
+        collected: datetime | None = None,
+        email: str | None = None,
+        currency: str = "VND",
+        outcome: str = "sale",
+        dated: bool = True,
+    ) -> tuple[Order, list[OrderUnit]]:
+        """`prices` is a store and an amount per item; the fee and visit come on top."""
+        db, total = self.db, sum(price for _, price in prices) + fee + service
+        user = User(email=email or f"{uuid4().hex}@example.test")
+        db.add(user)
+        db.flush()
+        checkout = Checkout(user_id=user.id)
+        db.add(checkout)
+        db.flush()
+        quote = Quote(
+            checkout_id=checkout.id, cart_revision=1, expires_at=placed, snapshot={}
+        )
+        db.add(quote)
+        db.flush()
+        order = Order(
+            checkout_id=checkout.id,
+            quote_id=quote.id,
+            principal=user.id,
+            request_key=uuid4().hex,
+            request_digest="",
+            state="kept",
+            deadline=placed + timedelta(minutes=30),
+            currency=currency,
+            total_minor=total,
+            snapshot={"reserved_at": placed.isoformat()} if dated else {},
+        )
+        db.add(order)
+        db.flush()
+        cash = collected is not None
+        db.add(
+            Payment(
+                order_id=order.id,
+                currency=currency,
+                expected_minor=total,
+                state="cash_received" if cash else "captured",
+                method="cash_pickup" if cash else "card",
+            )
+        )
+        db.add(
+            CaptureDecision(
+                settlement_key=f"cash:{order.id}" if cash else str(order.id),
+                source="cash" if cash else "stripe",
+                order_id=order.id,
+                outcome=outcome,
+                amount_minor=total,
+            )
+        )
+        if collected is not None:
+            self.note(order, "collect", collected)
+        line = OrderLine(
+            order_id=order.id,
+            variant_id=self.variant.id,
+            sku=self.variant.sku,
+            name="Bike",
+            options={},
+            quantity=len(prices),
+            unit_minor=0,
+        )
+        db.add(line)
+        if service:
+            db.add(
+                WorkshopDay(store_id=self.stores[0], day=placed.date(), intervals=[])
+            )
+            db.flush()
+            db.add(
+                Booking(
+                    id=uuid4(),
+                    order_id=order.id,
+                    service_code=self.service_code(),
+                    service_revision=1,
+                    name="Fit",
+                    store_id=self.stores[0],
+                    day=placed.date(),
+                    starts_at=placed,
+                    ends_at=placed + timedelta(hours=1),
+                    state="released",
+                    gross_minor=service,
+                    discount_minor=0,
+                    net_minor=service,
+                    policy={},
+                )
+            )
+        db.flush()
+        units = [
+            OrderUnit(
+                line_id=line.id,
+                ordinal=number,
+                source_store_id=store,
+                pickup_store_id=store,
+                gross_minor=price,
+                discount_minor=0,
+                net_minor=price,
+            )
+            for number, (store, price) in enumerate(prices, 1)
+        ]
+        db.add_all(units)
+        db.flush()
+        return order, units
+
+    def service_code(self) -> str:
+        code = self.db.scalar(select(Service.code).limit(1))
+        assert code is not None
+        return code
+
+    def note(self, order: Order, operation: str, when: datetime) -> None:
+        self.db.add(
+            OrderHistory(
+                order_id=order.id,
+                operation=operation,
+                actor_id=order.principal,
+                recorded_at=when,
+            )
+        )
+
+    def pay_back(
+        self,
+        order: Order,
+        units: list[OrderUnit],
+        when: datetime,
+        *,
+        fee: int = 0,
+        status: str = "succeeded",
+        cash: bool = False,
+    ) -> Refund:
+        refund = Refund(
+            order_id=order.id,
+            settlement_key=f"cash:{order.id}" if cash else str(order.id),
+            operation=uuid4().hex,
+            amount_minor=sum(unit.net_minor for unit in units) + fee,
+            includes_delivery_fee=fee > 0,
+            status=status,
+            # The worker moves this on; it must not date the refund.
+            next_attempt_at=when + timedelta(days=9),
+        )
+        self.db.add(refund)
+        self.db.flush()
+        self.db.add_all(RefundUnit(refund_id=refund.id, unit_id=u.id) for u in units)
+        if cash:
+            self.note(order, f"cash:refund:{refund.id}", when)
+        else:
+            self.db.add(
+                RefundAttempt(
+                    key=uuid4().hex,
+                    refund_id=refund.id,
+                    generation=1,
+                    first_sent_at=when,
+                    status=status,
+                )
+            )
+        self.db.flush()
+        return refund
+
+    def report(self, period: Period = "30d", demo: bool = True) -> CurrencyReport:
+        [row] = revenue_report(self.db, today, period, demo).currencies
+        return row
+
+
+@pytest.fixture
+def till(checkout_data: tuple[TestClient, str, list[int]]) -> Iterator[Till]:
+    _, sku, stores = checkout_data
+    with Session(database_engine()) as db:
+        variant = db.scalars(select(Variant).where(Variant.sku == sku)).one()
+        yield Till(db, variant, stores)
+        db.rollback()
+
+
+def test_money_counts_on_the_shop_day_it_was_received(till: Till) -> None:
+    store = till.stores[0]
+    # Card: the day of the order. Half past midnight here is the day before in UTC.
+    till.sell(at(3, "00:30"), [(store, 100)])
+    till.sell(at(3, "23:59"), [(store, 10)])
+    # Cash: the day it was handed over, not the day of the order.
+    till.sell(at(40), [(store, 7)], collected=at(2, "09:00"))
+    # An old row without the order time still counts, near its deadline.
+    till.sell(at(5), [(store, 1)], dated=False)
+    # Not kept, so never revenue.
+    till.sell(at(3), [(store, 5000)], outcome="reversal")
+    report = till.report()
+    paid = {
+        (today - point.first_day).days: point.captured_sales_minor
+        for point in report.points
+        if point.orders
+    }
+    assert paid == {3: 110, 2: 7, 5: 1}
+    assert len(report.points) == 30
+    assert report.points[-1].last_day == today
+    assert (report.current.orders, report.current.average_order_minor) == (4, 118 // 4)
+    assert report.previous.orders == 0 and report.previous.average_order_minor is None
+
+
+def test_a_refund_counts_on_the_day_it_was_paid_back(till: Till) -> None:
+    store = till.stores[0]
+    card, card_units = till.sell(at(31), [(store, 100), (store, 60)])
+    till.pay_back(card, card_units[:1], at(1))
+    till.pay_back(card, card_units[1:], at(1), status="checking")
+    cash, cash_units = till.sell(at(9), [(store, 30)], collected=at(8))
+    till.pay_back(cash, cash_units, at(4), cash=True)
+    report = till.report()
+    paid_back = {
+        (today - point.first_day).days: point.settled_sale_refunds_minor
+        for point in report.points
+        if point.settled_sale_refunds_minor
+    }
+    assert paid_back == {1: 100, 4: 30}
+    assert report.current.net_minor == 30 - 130
+    assert report.previous.net_minor == 160
+
+
+@pytest.mark.parametrize(("period", "days"), [("30d", 30), ("12w", 84), ("6m", 182)])
+def test_the_period_before_has_the_same_length_and_no_day_is_lost(
+    till: Till, period: Period, days: int
+) -> None:
+    store = till.stores[0]
+    for days_ago, amount in (
+        (0, 1),
+        (days - 1, 10),
+        (days, 100),
+        (2 * days - 1, 1000),
+        (2 * days, 10000),
+        (-1, 100000),
+    ):
+        till.sell(at(days_ago), [(store, amount)])
+    report = till.report(period)
+    assert report.current.captured_sales_minor == 11
+    assert report.previous.captured_sales_minor == 1100
+    assert report.points[0].captured_sales_minor == 10
+    assert report.points[-1].captured_sales_minor == 1
+    days_shown = [
+        (point.last_day - point.first_day).days + 1 for point in report.points
+    ]
+    assert sum(days_shown) == days and len(set(days_shown)) == 1
+
+
+def test_stores_and_kinds_each_add_up_to_the_period(till: Till) -> None:
+    near, far = till.stores
+    order, units = till.sell(at(2), [(near, 100), (far, 40)], fee=15, service=9)
+    till.sell(at(1), [(far, 60)])
+    till.pay_back(order, [units[1]], at(1), fee=15)
+    report = till.report()
+    assert [
+        (row.store_id, row.captured_sales_minor, row.net_minor, row.orders)
+        for row in report.stores
+    ] == [(near, 109, 109, 1), (far, 100, 60, 2), (None, 15, 0, 1)]
+    assert [
+        (row.kind, row.captured_sales_minor, row.net_minor) for row in report.kinds
+    ] == [("bike", 200, 160), ("service", 9, 9), ("delivery", 15, 0)]
+    for rows in (report.stores, report.kinds, report.points):
+        assert sum(row.net_minor for row in rows) == report.current.net_minor == 169
+    assert report.current.orders == 2
+
+
+def test_currencies_stay_apart(till: Till) -> None:
+    till.sell(at(2), [(till.stores[0], 100)])
+    till.sell(at(2), [(till.stores[0], 5)], currency="USD")
+    rows = revenue_report(till.db, today, "30d", True).currencies
+    assert [(row.currency, row.current.net_minor) for row in rows] == [
+        ("VND", 100),
+        ("USD", 5),
+    ]
+
+
+def test_demo_orders_are_marked_and_can_be_left_out(till: Till) -> None:
+    store = till.stores[0]
+    till.sell(at(2), [(store, 100)])
+    assert not revenue_report(till.db, today, "30d", True).has_demo
+    order, units = till.sell(
+        at(2), [(store, 40)], email=f"x{uuid4().hex}@{demo_activity_domain.upper()}"
+    )
+    till.pay_back(order, units, at(1))
+    assert revenue_report(till.db, today, "30d", True).has_demo
+    assert till.report().current.captured_sales_minor == 140
+    without = till.report(demo=False)
+    assert without.current.captured_sales_minor == without.current.net_minor == 100
+    assert revenue_report(till.db, today, "30d", False).has_demo
+
+
+def test_all_days_add_up_to_the_all_time_total(till: Till) -> None:
+    """Over whatever the database holds, and money on both sides of the change."""
+    near, far = till.stores
+    demo = f"y{uuid4().hex}@{demo_activity_domain}"
+    order, units = till.sell(at(900), [(near, 100), (far, 40)], fee=15, service=9)
+    till.pay_back(order, units[:1], at(2))
+    till.sell(at(5), [(near, 7)], dated=False, currency="USD")
+    till.sell(at(5), [(near, 70)], collected=at(1), email=demo)
+    for demo_too in (True, False):
+        every = money(demo_too)
+        days = till.db.execute(
+            select(every.c.currency, func.sum(every.c.sale), func.sum(every.c.refund))
+            .where(every.c.at.is_not(None))
+            .group_by(every.c.currency)
+        ).all()
+        assert len(days) >= 2
+        assert {currency: (sold, back) for currency, sold, back in days} == {
+            row.currency: (row.captured_sales_minor, row.settled_sale_refunds_minor)
+            for row in all_time_revenue(till.db, demo_too)
+        }
+
+
+def test_only_administrators_read_the_report(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    guest, _, stores = checkout_data
+    with (
+        TestClient(app, base_url=origin) as staff,
+        TestClient(app, base_url=origin) as admin,
+    ):
+        staff_login(staff, stores[0])
+        staff_login(admin, None)
+        assert guest.get(f"{path}/report").status_code == 403
+        assert staff.get(f"{path}/report").status_code == 403
+        assert staff.get(path, params={"demo": False}).status_code == 403
+        shown = admin.get(f"{path}/report", params={"period": "12w"})
+        assert shown.status_code == 200
+        assert shown.headers["cache-control"] == "no-store"
+        assert shown.json()["step_days"] == 7
+        assert admin.get(f"{path}/report?period=1y").status_code == 422
