@@ -54,7 +54,7 @@ const lean3d: Plugin = {
 };
 
 // Astryx brings the styles of every component it has, and Tailwind those of every file in src, used or not.
-// A rule in their layers stays only if the finished code names its classes; both need whole class names in the code.
+// A rule in their layers stays only if the finished code names its class; both need whole class names in the code.
 const leanCss: Plugin = {
   name: "tori-lean-css",
   apply: "build",
@@ -69,17 +69,14 @@ const leanCss: Plugin = {
       const texts = [String(page.source), ...files.flatMap((file) => file.type === "chunk" ? file.code : [])];
       const names = new Set(texts.flatMap((text) => text.split(/[\s"'`]+/)));
       // A name with a quote in it is cut in pieces above, so it stays.
-      const used = (name: string) => names.has(name) || /["'`]/.test(name);
-      const classes = (selector: string) => {
-        // What stands in :not(), :is() and the like may be missing and the rule still counts.
-        for (let last = ""; last !== selector;) [last, selector] = [selector, selector.replace(/(?<!\\)\([^()]*(?<!\\)\)/g, "")];
-        return [...selector.matchAll(/\.((?:\\.|[\w-])+)/g)].map(([, name]) => name.replace(/\\(.)/g, "$1"));
-      };
+      const used = (name?: string) => !name || names.has(name) || /["'`]/.test(name);
+      // The first class is the rule's own. Later ones can be a library's, put together in the browser, as "recharts-" and a part.
+      const own = (selector: string) => /^\.((?:\\.|[\w-])+)/.exec(selector)?.[1].replace(/\\(.)/g, "$1");
       const styles = postcss.parse(String(sheet.source));
       styles.each((layer) => {
         if (layer.type !== "atrule" || layer.name !== "layer" || !["astryx-base", "utilities"].includes(layer.params)) return;
         layer.walkRules((rule) => {
-          const kept = rule.selectors.filter((selector) => classes(selector).every(used));
+          const kept = rule.selectors.filter((selector) => used(own(selector)));
           if (!kept.length) rule.remove();
           else if (kept.length < rule.selectors.length) rule.selectors = kept;
         });

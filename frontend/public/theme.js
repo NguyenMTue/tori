@@ -27,7 +27,7 @@
     const link = document.createElement("link");
     link.rel = rel;
     if (as) link.as = as;
-    if (as !== "style") link.crossOrigin = "anonymous";
+    link.crossOrigin = "anonymous";
     link.href = href;
     document.head.append(link);
   };
@@ -43,5 +43,8 @@
 
   // Their code would otherwise wait for the application. The build writes the names of the files, see vite.config.ts.
   const files = JSON.parse(document.currentScript.dataset.pages ?? "{}")[admin ? "admin" : order ? "order" : checkout ? "checkout" : ""] ?? [];
-  for (const file of files) file.endsWith(".css") ? ask("preload", `/${file}`, "style") : ask("modulepreload", `/${file}`);
+  for (const file of files) {
+    if (file.endsWith(".css")) ask("preload", `/${file}`, "style");
+    else ask("modulepreload", `/${file}`);
+  }
 })();
