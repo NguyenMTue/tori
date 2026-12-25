@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Link } from "react-router";
+import { Link, useLocation } from "react-router";
 import { ShopApiError, shopRequest } from "./api";
 import type { Locale } from "./api";
 import { Input } from "./components/ui/input";
@@ -44,6 +44,12 @@ export function StaffWarranty({ path, order, locale }: { path: string; order: ob
     return () => { active = false; };
   }, [path, order, version, vi]);
 
+  // From the list of open requests: the request stands far down the page of its order.
+  const { hash } = useLocation();
+  const request = useRef<HTMLHeadingElement>(null);
+  const loaded = units.length > 0;
+  useEffect(() => { if (loaded && hash === "#warranty") request.current?.focus(); }, [loaded, hash]);
+
   async function send(action: string, method: string, body: object) {
     setBusy(true);
     setNotice("");
@@ -84,7 +90,7 @@ export function StaffWarranty({ path, order, locale }: { path: string; order: ob
       </form>}
     </div>)}
     {claimed.map((unit) => <div key={unit.unit_id}>
-      <h3>{vi ? "Yêu cầu bảo hành" : "Warranty request"} · {[unit.name, optionText({ size: unit.size ?? "" }, locale), `#${unit.ordinal}`].filter(Boolean).join(" · ")}</h3>
+      <h3 ref={unit === claimed.find((item) => item.next_steps.length) ? request : undefined} tabIndex={-1}>{vi ? "Yêu cầu bảo hành" : "Warranty request"} · {[unit.name, optionText({ size: unit.size ?? "" }, locale), `#${unit.ordinal}`].filter(Boolean).join(" · ")}</h3>
       <WarrantyDates unit={unit} locale={locale} />
       {!unit.terms.length && <p>{vi ? "Chưa ghi nhận điều kiện bảo hành của hãng này." : "No recorded warranty terms for this brand."}</p>}
       <RequestList requests={unit.requests} locale={locale} />
@@ -108,6 +114,6 @@ export function OpenWarrantyRequests({ locale }: { locale: Locale }) {
   if (!data?.length) return null;
   return <section className="admin-panel">
     <h2>{vi ? "Yêu cầu bảo hành đang mở" : "Open warranty requests"}</h2>
-    <ul>{data.map((row) => <li key={row.id}><Link to={`/admin/orders/${row.order_id}`}>{row.name}</Link> · {warrantyStates[row.status][locale]} · {day(row.requested_at, locale)}</li>)}</ul>
+    <ul>{data.map((row) => <li key={row.id}><Link to={`/admin/orders/${row.order_id}#warranty`}>{row.name}</Link> · {warrantyStates[row.status][locale]} · {day(row.requested_at, locale)}</li>)}</ul>
   </section>;
 }

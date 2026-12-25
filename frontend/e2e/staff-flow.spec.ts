@@ -70,4 +70,24 @@ for (const locale of ["vi", "en"]) {
     await answer.getByRole("button", { name: vi ? "Từ chối" : "Refuse" }).click();
     await expect(done).toBeFocused();
   });
+
+  test(`the list of visits names the contact and an open warranty request opens at the request in ${locale}`, async ({ page }) => {
+    const visit = { id: "0a1b2c3d-6da9-4daf-8a83-56dace17bf45", name: "Kiểm tra", name_en: "Assessment", name_vi: "Kiểm tra", store_id: 1, service_code: "repair-assessment", revision: 1, state: "booked", starts_at: "2030-01-03T03:00:00Z", ends_at: "2030-01-03T03:30:00Z" };
+    const unit = { unit_id: "u1", name: "Escape", sku: "E-1", size: "M", ordinal: 1, serial: "S-1", can_record_serial: false, delivered_at: "2030-01-01T03:00:00Z", terms: [], can_request: false, next_steps: ["accepted"], requests: [{ id: "w1", status: "requested", description: "Brake noise", requested_at: "2030-01-02T03:00:00Z", note: null }] };
+    await desk(page, locale, {
+      "/api/admin/workshop/assessments": [{ ...visit, contact: "0901234567" }, { ...visit, id: "1a1b2c3d-6da9-4daf-8a83-56dace17bf45", contact: null }],
+      "/api/admin/orders": [], "/api/admin/warranty-requests": [{ id: "w1", order_id: orderId, name: "Escape", status: "requested", requested_at: "2030-01-02T03:00:00Z" }],
+      [`/api/admin/orders/${orderId}/warranty`]: [unit],
+      [`/api/admin/orders/${orderId}`]: { ...order, units: Array.from({ length: 40 }, (_, index) => ({ id: `u${index}`, last_event_id: 0, owned_bike: null, name: "Bell", sku: `B-${index}`, size: null, finish: null, disposition: "active", shipment_id: null })) },
+    });
+    await page.goto("/admin/workshop/assessments");
+    await expect(page.getByRole("button", { name: /0901234567/ })).toBeVisible();
+    // Without a contact the number of the booking still tells two visits apart.
+    await expect(page.getByRole("button", { name: /1a1b2c3d/ })).toBeVisible();
+    await page.goto("/admin/orders");
+    await page.getByRole("link", { name: "Escape" }).click();
+    const request = page.getByRole("heading", { name: vi ? /^Yêu cầu bảo hành/ : /^Warranty request/ });
+    await expect(request).toBeInViewport();
+    await expect(request).toBeFocused();
+  });
 }
