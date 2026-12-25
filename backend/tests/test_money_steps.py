@@ -5,14 +5,20 @@ one story, and CI tells a few. To search longer, give a range of seeds:
 
     TORI_MONEY_SEEDS=1000-1499 uv run --locked pytest tests/test_money_steps.py -n 4
 
-A failure prints the steps of its story.
+A failure prints its seed and the steps of its story; that seed alone tells it again.
+
+What an order must cost, give back and earn is worked out here from the prices and rules
+of the story, never with the functions of the shop.
 """
 
 import os
+import socket
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
+from fractions import Fraction
 from random import Random
 from typing import Any
 from uuid import UUID, uuid4
@@ -23,7 +29,7 @@ from fastapi.testclient import TestClient
 from httpx2 import Response as HTTPResponse
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
-from test_after_sale import open_day
+from test_after_sale import soon_day
 from test_cash import cash_headers, delivery_zone, sign_in
 from test_checkout import (
     add_code,
@@ -60,7 +66,7 @@ from tori.models import (
     RefundUnit,
     ReturnClaim,
     RewardEntry,
-    RewardRule,
+    Service,
     Shipment,
     StockMovement,
     Store,
@@ -72,14 +78,17 @@ from tori.models import (
 from tori.orders import close_without_capture, decide_capture, expire_due, locked_order
 from tori.rates import database_time, local_time
 from tori.refunds import ChargeSnapshot, ProviderRefund, RefundStatus, submit_refund
-from tori.rewards import balance, earned_points, lots, sync_rewards
+from tori.rewards import balance, lots, sync_rewards
 from tori.size_exchange import expire_exchanges
-from tori.workshop import no_show_fee
 
 pytestmark = test_checkout.pytestmark
 first, last = os.environ.get("TORI_MONEY_SEEDS", "1-8").split("-")
 start_stock = 4
 ends = ("reject", "withdraw")
+bike_price, part_price, delivery_price = 6_500_125, 333_337, 100_000
+deposit_price = 120_158_574
+vnd_per_usd = Fraction("26123.5")
+most_by_card = 99_999_999
 # How often each step comes: most of them go on with what has begun.
 weights = {
     "buy": 5,
@@ -98,6 +107,87 @@ weights = {
     "terms": 1,
     "shelf": 1,
 }
+
+
+# What the shop may refuse, because these steps are random. Any other refusal is a fault
+# of the shop, or a new rule that belongs in this list.
+refusals = {
+    "ask exchange: exchange_out_of_stock",
+    "ask exchange: exchange_price_differs",
+    "ask exchange: return_already_requested",
+    "ask exchange: return_window_unavailable",
+    "ask return: return_already_requested",
+    "ask return: return_window_unavailable",
+    "book pickup: order_not_accepted",
+    "book pickup: pickup_not_ready",
+    "cancel: order_not_accepted",
+    "cancel: pickup_not_cancellable",
+    "cancel: shipment_not_cancellable",
+    "cart: stock_unavailable",
+    "collect: cash_confirmation_required",
+    "collect: pickup_not_ready",
+    "deliver: order_not_accepted",
+    "deliver: shipment_not_deliverable",
+    "dispatch: order_not_accepted",
+    "dispatch: shipment_not_dispatchable",
+    "old bike refused: pickup_not_ready",
+    "order: payment_unresolved",
+    "parcel absent: order_not_accepted",
+    "parcel absent: shipment_not_deliverable",
+    "parcel refuse: order_not_accepted",
+    "parcel refuse: shipment_not_deliverable",
+    "parcel return: parcel_return_unavailable",
+    "quote: cash_ineligible",
+    "quote: cash_item_limit",
+    "quote: charge_above_maximum",
+    "quote: charge_below_minimum",
+    "quote: deposit_item_limit",
+    "quote: reward_above_maximum",
+    "quote: stock_unavailable",
+    "quote: trade_in_needs_bike",
+    "quote: trade_in_pickup_only",
+    "return reject: return_transition_unavailable",
+    "return settle: return_transition_unavailable",
+    "return settle: voluntary_return_unavailable",
+    "shelf: stock_outside_bounds",
+    "transfer dispatch: order_not_accepted",
+    "transfer receive: order_not_accepted",
+    "transfer receive: transfer_not_receivable",
+    "visit cancel: booking_not_cancellable",
+    "visit check-in: booking_not_confirmed",
+    "visit complete: booking_not_checked_in",
+    "visit correct: booking_correction_unavailable",
+    "visit no-show: booking_no_show_unavailable",
+    "withdraw: return_transition_unavailable",
+}
+
+
+@dataclass
+class Deal:
+    """What one order must come to."""
+
+    goods: int
+    saving: int
+    on_bikes: bool
+    fee: int
+    services: int
+    deposit: int
+    points: int
+    earn_vnd: int
+    english: bool
+
+    @property
+    def total(self) -> int:
+        return self.goods - self.saving + self.fee + self.services
+
+
+def rounded(amount: Fraction) -> int:
+    return int(amount + Fraction(1, 2))
+
+
+def charged(vnd: int, english: bool) -> int:
+    """VND, or cents of at least one for anything that has a price."""
+    return max(int(vnd > 0), rounded(vnd * 100 / vnd_per_usd)) if english else vnd
 
 
 class Provider:
@@ -139,10 +229,16 @@ class Shop:
         sign_in(self.buyer, email=f"{self.name}@example.test")
         self.provider = Provider()
         self.done: Counter[str] = Counter()
+        self.may_refuse = True
+        self.deals: dict[UUID, Deal] = {}
+        self.prices = [bike_price, bike_price, part_price]
+        # What the staff of this story found: goods that must not be sold again.
+        self.damaged: set[UUID] = set()
         with Session(database_engine()) as db, db.begin():
             self.user = db.scalars(
                 select(User.id).where(User.email == f"{self.name}@example.test")
             ).one()
+            self.cap = db.scalars(select(DiscountPolicy.cap_bps)).one()
             self.stores = list(db.scalars(select(Store.id).order_by(Store.id)))
             frame = Bike(slug=self.name, category="city", published=True)
             db.add(frame)
@@ -164,7 +260,7 @@ class Shop:
                     size=size,
                     finish="black",
                     options={"size": size, "finish": "black"},
-                    price_vnd=6_500_125,
+                    price_vnd=bike_price,
                     weight_grams=5000,
                 )
                 for size in ("M", "L")
@@ -174,7 +270,7 @@ class Shop:
                     product_id=part.id,
                     sku=f"{self.name}-part",
                     options={},
-                    price_vnd=333_337,
+                    price_vnd=part_price,
                     weight_grams=300,
                 )
             )
@@ -199,7 +295,7 @@ class Shop:
             add_code(self.name, kind="fixed", value=77_777),
             add_code(self.name, value=10_000, stackable=False),
         ]
-        self.workshop = open_day(self.stores[0])
+        self.workshop = soon_day(self.stores[0])
         self.publish(1_000, 100, 50)
         grant(self.name, 20_000)
 
@@ -214,11 +310,21 @@ class Shop:
         with Session(database_engine(), expire_on_commit=False) as db:
             found = db.scalars(select(model).where(model.order_id.in_(self.orders)))
             place = ("requested_at", "sku", "store_id", "source_store_id", "starts_at")
+            # Two items sent back in one request have one time.
+            items: list[UUID] = []
+            if model is ReturnClaim:
+                items += db.scalars(
+                    select(OrderUnit.id)
+                    .join(OrderLine)
+                    .where(OrderLine.order_id.in_(self.orders))
+                    .order_by(OrderLine.sku, OrderUnit.ordinal)
+                )
             return sorted(
                 found,
                 key=lambda row: (
                     self.orders.index(row.order_id),
                     [getattr(row, name) for name in place if hasattr(row, name)],
+                    items.index(row.unit_id) if items else 0,
                 ),
             )
 
@@ -232,6 +338,9 @@ class Shop:
         assert response.status_code not in (400, 401, 403, 404, 405, 422), response.text
         result = "ok" if response.is_success else response.json()["detail"]["code"]
         self.done[f"{step}: {result}"] += 1
+        assert response.is_success or (
+            self.may_refuse and f"{step}: {result}" in refusals
+        ), f"the shop refused: {step}: {response.text}"
         return response.is_success
 
     def desk(self, step: str, path: str, **data: object) -> bool:
@@ -247,11 +356,12 @@ class Shop:
     # The steps.
 
     def publish(self, earn: int, redeem: int, percent: int) -> None:
+        self.earn, self.redeem, self.percent = earn, min(redeem, earn // 10), percent
         publish(
             self.admin,
             {
                 "earn_vnd": earn,
-                "redeem_vnd": min(redeem, earn // 10),
+                "redeem_vnd": self.redeem,
                 "min_points": 1,
                 "max_percent": percent,
                 "max_vnd": 5_000_000,
@@ -263,6 +373,8 @@ class Shop:
         self, earn: int, redeem: int, percent: int, cap: int, price: int, bikes: bool
     ) -> None:
         self.publish(earn, redeem, percent)
+        self.cap = cap
+        self.prices[slice(0, 2) if bikes else slice(2, 3)] = [price] * (1 + bikes)
         with Session(database_engine()) as db, db.begin():
             db.execute(update(DiscountPolicy).values(cap_bps=cap))
             # Both sizes keep one price, so that they can be exchanged.
@@ -288,6 +400,7 @@ class Shop:
     ) -> None:
         if not bikes + parts:
             return
+        credit = 0
         cart = self.buyer.get("/api/cart").json()
 
         def version() -> dict[str, object]:
@@ -360,7 +473,8 @@ class Shop:
         elif saving == "all":
             terms["discount_codes"] = self.codes[2:]
         elif saving == "trade-in":
-            terms["trade_in_id"] = str(self.credit(share * 100_003))
+            credit = share * 100_003
+            terms["trade_in_id"] = str(self.credit(credit))
         method = {}
         if cash:
             method = {
@@ -373,6 +487,10 @@ class Shop:
         )
         if not self.answered("quote", quoted):
             return
+        deal = self.deal(
+            bikes, parts, way, english, cash, terms, credit, bool(cart["services"])
+        )
+        assert quoted.json()["total_minor"] == deal.total, "not the price of the goods"
         body = {
             **version(),
             **method,
@@ -388,8 +506,68 @@ class Shop:
             again = self.buyer.post("/api/orders", headers=key, json=body)
             assert again.json()["order_id"] == placed.json()["order_id"]
             self.orders.append(UUID(placed.json()["order_id"]))
+            self.deals[self.orders[-1]] = deal
             if paid and not cash:
                 self.capture(UUID(placed.json()["order_id"]), "first")
+
+    def deal(
+        self,
+        bikes: int,
+        parts: int,
+        way: str,
+        english: bool,
+        cash: bool,
+        terms: dict[str, object],
+        credit: int,
+        service: bool,
+    ) -> Deal:
+        """The price by the rules of the shop as they are written for customers."""
+        bike, part = self.prices[0], self.prices[2]
+        goods_vnd = bikes * bike + parts * part
+        # Cash, and goods above the limit of one charge, are in VND in either language.
+        english = english and not cash and goods_vnd <= most_by_card
+        on_bikes = bikes * charged(bike, english)
+        goods = on_bikes + parts * charged(part, english)
+        points = terms.get("reward_points", 0)
+        assert isinstance(points, int)
+        codes = terms.get("discount_codes")
+        saving = 0
+        if codes:
+            left = Fraction(goods_vnd)
+            if codes == self.codes[2:]:
+                left = Fraction(0)
+            else:
+                left *= Fraction(10_000 - 3_333, 10_000)
+                if codes == self.codes[:2]:
+                    left = max(Fraction(0), left - 77_777)
+            saved = min(rounded(goods_vnd - left), goods_vnd * self.cap // 10_000)
+            saving = goods
+            if saved < goods_vnd:
+                saving = min(charged(saved, english), goods * self.cap // 10_000)
+        elif points:
+            saving = min(
+                charged(points * self.redeem, english), goods * self.percent // 100
+            )
+        elif credit:
+            saving = min(charged(credit, english), on_bikes)
+        with Session(database_engine()) as db:
+            visit = db.get_one(Service, "quick-check").price_vnd if service else 0
+        deal = Deal(
+            goods=goods,
+            saving=saving,
+            on_bikes=credit > 0,
+            fee=charged(delivery_price, english) if way == "delivery" else 0,
+            services=charged(visit, english),
+            deposit=0,
+            points=points,
+            earn_vnd=self.earn,
+            english=english,
+        )
+        whole = way != "pickup" or cash or english or service
+        if deal.total > most_by_card and not whole:
+            # A tenth, in whole thousands and never less than a tenth.
+            deal.deposit = -(-deal.total // 10_000) * 1_000
+        return deal
 
     def fill_shelves(self, free: int) -> None:
         with Session(database_engine()) as db:
@@ -589,11 +767,17 @@ class Shop:
             data["failed_attempts"] = min(row.cash_delivery_attempts, 1)
         elif action == "return":
             data["condition"] = "saleable" if saleable else "quarantine"
-        self.desk(
+        done = self.desk(
             f"parcel {'cash ' if cash else ''}{action}",
             f"{path}/{'cash' if cash else 'attempt'}",
             **data,
         )
+        if done and action == "return" and not saleable:
+            self.damaged |= {
+                unit.id
+                for unit in self.units(row.order_id)
+                if unit.shipment_id == row.id
+            }
 
     def cancel(self, index: int, one: bool) -> None:
         order = self.order(index, "kept", "closed")
@@ -666,7 +850,7 @@ class Shop:
                 ),
             )
             return
-        self.desk(
+        done = self.desk(
             f"return {action}",
             f"{claim.order_id}/returns/{claim.id}",
             action=action,
@@ -674,6 +858,8 @@ class Shop:
             condition="damaged" if damaged else "saleable",
             verified_issue=found,
         )
+        if done and action == "receive" and damaged:
+            self.damaged.add(claim.unit_id)
 
     def visit(self, index: int, action: str, by_shop: bool) -> None:
         if not (visits := self.rows(Booking)):
@@ -769,6 +955,43 @@ class Shop:
             ),
         )
 
+    def opening(self, deposit: bool) -> list[Callable[[], object]]:
+        """A sale and a return that the shop has no reason to refuse.
+
+        So no story passes only because the shop refused all of its random steps.
+        """
+        price = deposit_price if deposit else bike_price
+
+        def buy() -> None:
+            self.buy(
+                bikes=2,
+                parts=1,
+                size=False,
+                way="pickup",
+                english=not deposit,
+                cash=False,
+                saving="codes",
+                share=1,
+                service=False,
+                paid=True,
+            )
+            [deal] = self.deals.values()
+            assert deal.saving and bool(deal.deposit) == deposit
+
+        def go_on() -> None:
+            self.go_on_with_return(0, None, False, "unused")
+
+        return [
+            lambda: self.new_terms(1_000, 100, 50, 3_000, price, bikes=True),
+            buy,
+            lambda: self.pick_up(0, "collect"),
+            lambda: self.ask_return(0, "change_of_mind", exchange=False, both=False),
+            go_on,
+            go_on,
+            go_on,
+            lambda: self.send_refunds("succeeded"),
+        ]
+
     def step(self, random: Random) -> None:
         kind = random.choices(list(weights), list(weights.values()))[0]
         index, yes = random.randrange(8), random.random() < 0.5
@@ -798,7 +1021,7 @@ class Shop:
                 redeem=choice([1, 10, 100]),
                 percent=choice([1, 10, 50]),
                 cap=choice([3_000, 9_999, 10_000]),
-                price=choice([1, 999, 6_500_125, 6_500_125, 120_158_574]),
+                price=choice([1, 999, bike_price, bike_price, deposit_price]),
                 bikes=yes,
             )
         elif kind == "pay":
@@ -884,6 +1107,13 @@ class Shop:
         ).items():
             [paid] = [c.amount_minor for c in captures if c.settlement_key == key]
             assert sent <= paid, "the card company was asked for more than was paid"
+        collected = {
+            row.order_id for row in self.rows(Appointment) if row.state == "collected"
+        }
+        bike_lines = {
+            row.id for row in self.rows(OrderLine) if row.sku in self.skus[:2]
+        }
+        methods = {row.order_id: row.method for row in self.rows(Payment)}
         with Session(database_engine(), expire_on_commit=False) as db:
             orders = db.scalars(select(Order).where(Order.id.in_(self.orders))).all()
             parts = {
@@ -910,7 +1140,18 @@ class Shop:
                 for unit in units
             )
             assert sum(unit.discount_minor for unit in bought) == saving
+            deal = self.deals[order.id]
+            assert sum(unit.gross_minor for unit in bought) == deal.goods
+            assert saving == deal.saving
+            # Every item carries its part of the saving, to one dong or cent.
+            shared = [u for u in bought if not deal.on_bikes or u.line_id in bike_lines]
+            whole = sum(unit.gross_minor for unit in shared)
+            for unit in bought:
+                part = saving * unit.gross_minor if unit in shared else 0
+                assert abs(unit.discount_minor - Fraction(part, whole or 1)) <= 1
             services = sum(row.net_minor for row in visits)
+            assert services == deal.services and quote["fee_minor"] == deal.fee
+            assert quote["deposit_minor"] == deal.deposit
             total = sum(unit.net_minor for unit in bought) + services
             assert (
                 total + quote["fee_minor"] == order.total_minor == quote["total_minor"]
@@ -921,6 +1162,15 @@ class Shop:
                 for row in captures
                 if row.order_id == order.id and row.outcome == "sale"
             }
+            parcels = [r for r in self.rows(Shipment) if r.order_id == order.id]
+            if order.state == "kept":
+                taken = sum(sales.values())
+                if order.id in collected or any(row.delivered_at for row in parcels):
+                    assert taken == deal.total, "handed over for another price"
+                elif methods[order.id] == "card":
+                    assert taken == (deal.deposit or deal.total)
+                else:
+                    assert not taken
             mine = [row for row in refunds if row.settlement_key in sales]
             if order.state == "pending" or not sales:
                 assert not mine
@@ -939,7 +1189,6 @@ class Shop:
                     and "rejected" not in claims.get(unit.id, set())
                 )
             ]
-            parcels = [r for r in self.rows(Shipment) if r.order_id == order.id]
             coming = {row.id for row in parcels if row.status == "returning"}
             due = sum(u.net_minor for u in given_back if u.shipment_id not in coming)
             if parcels and all(row.status == "cancelled" for row in parcels):
@@ -952,7 +1201,8 @@ class Shop:
                 ):
                     due += row.net_minor
                 elif row.state == "no_show":
-                    due += row.net_minor - no_show_fee(row.net_minor)
+                    # The shop keeps 30 percent of a visit that nobody came to.
+                    due += row.net_minor - rounded(Fraction(row.net_minor * 30, 100))
             assert back == due, "refunds are not the price of what came back"
             for unit in units:
                 shares = [
@@ -1023,16 +1273,12 @@ class Shop:
             still_saved = sum(unit.discount_minor for unit in kept)
             share = spent * (saved - still_saved) // max(saved, 1) if kept else spent
             assert restored == share, "not the points that paid for what came back"
-            with Session(database_engine()) as db:
-                rule = db.get_one(
-                    RewardRule, order.snapshot["quote"]["reward_rule_version"]
-                )
-                rate_id = order.snapshot["quote"]["rate_id"]
-                rate = db.get(ExchangeRate, rate_id) if rate_id else None
-                assert rule.earn_vnd is not None
-                due = earned_points(
-                    rule.earn_vnd, sum(unit.net_minor for unit in kept), rate
-                )
+            deal = self.deals[paid]
+            assert spent == deal.points, "not the points the customer chose"
+            kept_vnd = sum(unit.net_minor for unit in kept)
+            if deal.english:
+                kept_vnd = int(kept_vnd * vnd_per_usd / 100)
+            due = kept_vnd // deal.earn_vnd
             assert 0 <= taken <= earned
             # Points that ran out are not taken a second time.
             if earned and f"earn:{paid}" not in expired:
@@ -1068,8 +1314,19 @@ class Shop:
             assert stock.held == held[key]
         exchanges = sum(row.exchange_lot is not None for row in self.rows(ReturnClaim))
         assert sum(s.held for s in stocks) == exchanges + sum(q for *_, q in waiting)
+        ended = {
+            row.unit_id
+            for row in self.rows(ReturnClaim)
+            if row.status in ("completed", "exchanged")
+        }
+        returned = {row.id for row in self.rows(Shipment) if row.status == "returned"}
         for line in {row.order_id for row in self.rows(OrderLine)}:
-            gone = [u for u in self.units(line) if u.disposition != "restored"]
+            units = self.units(line)
+            for unit in units:
+                if unit.id in ended or unit.shipment_id in returned:
+                    place = "quarantined" if unit.id in self.damaged else "restored"
+                    assert unit.disposition == place, "a returned item is not in stock"
+            gone = [u for u in units if u.disposition != "restored"]
             order = self.order_by_id(line)
             never_sold = order.state in ("pending", "checking") or not out[line]
             assert out[line] == (0 if never_sold else len(gone))
@@ -1084,11 +1341,17 @@ def money_shop(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv("STRIPE_SECRET_KEY", "sk_test_fixture")
     monkeypatch.setenv("TORI_CASH_ENABLED", "1")
     monkeypatch.delenv("STRIPE_LOG", raising=False)
+
+    def no_network(*_: object) -> None:
+        raise AssertionError("a story wants to reach the network")
+
+    # The database driver has its own sockets; everything else goes through here.
+    monkeypatch.setattr(socket.socket, "connect", no_network)
     with Session(database_engine()) as db:
         cap = db.scalars(select(DiscountPolicy.cap_bps)).one()
         rate = ExchangeRate(
             source=uuid4().hex,
-            vnd_per_usd=Decimal("26123.5"),
+            vnd_per_usd=Decimal(str(float(vnd_per_usd))),
             effective_on=database_time(db).astimezone(local_time).date(),
         )
         db.add(rate)
@@ -1115,10 +1378,20 @@ def test_money_points_and_stock_add_up_after_any_steps(
     money_shop: None, seed: int
 ) -> None:
     random = Random(seed)
+    print(f"TORI_MONEY_SEEDS={seed}-{seed}")
     shop = Shop()
     try:
-        for _ in range(40):
-            shop.step(random)
+        opening = shop.opening(deposit=seed % 2 == 0)
+        for number in range(40):
+            shop.may_refuse = number >= len(opening)
+            if shop.may_refuse:
+                shop.step(random)
+            else:
+                opening[number]()
+            if number == len(opening) - 1:
+                assert shop.done["return settle: ok"] == 1
+                # After a deposit both the card and the cash give some back.
+                assert {row.status for row in shop.rows(Refund)} == {"succeeded"}
             shop.money_adds_up()
             shop.points_add_up()
             shop.stock_adds_up()
