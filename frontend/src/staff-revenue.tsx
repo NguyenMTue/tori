@@ -17,7 +17,7 @@ type Totals = Takings & { orders: number; average_order_minor: number | null };
 type CurrencyReport = {
   currency: string; current: Totals; previous: Totals;
   points: (Takings & { first_day: string; last_day: string })[];
-  stores: (Takings & { store_id: number | null; name_vi: string | null; name_en: string | null })[];
+  stores: (Takings & { store_id: number | null; kind: string | null; name_vi: string | null; name_en: string | null })[];
   kinds: (Takings & { kind: string })[];
 };
 type Report = {
@@ -29,7 +29,7 @@ type Period = "30d" | "12w" | "6m";
 // Its own file, so that the chart library loads here and nowhere else.
 const RevenueChart = lazyPage(async () => (await import("./revenue-chart")).RevenueChart);
 
-const kindNames: Record<string, string[]> = { ...kinds, service: ["Dịch vụ sửa xe", "Workshop services"], delivery: ["Phí giao hàng", "Delivery fees"] };
+const kindNames: Record<string, string[]> = { ...kinds, service: ["Dịch vụ sửa xe", "Workshop services"], delivery: ["Phí giao hàng", "Delivery fees"], unexplained: ["Chưa rõ nguồn", "Unexplained"] };
 const moneyIn = (currency: string, locale: Locale) => {
   const format = new Intl.NumberFormat(locale, { style: "currency", currency });
   return (minor: number) => format.format(minor / (currency === "VND" ? 1 : 100));
@@ -89,7 +89,7 @@ function CurrencyPanel({ locale, row, weekly, heading }: { locale: Locale; row: 
       <Suspense fallback={<Loading locale={locale}><Skeleton className="revenue-chart" /></Loading>}><RevenueChart locale={locale} currency={row.currency} money={money} points={points} /></Suspense>
       <div className="revenue-splits">
         <MoneyTable locale={locale} shares title={vi ? "Theo cửa hàng" : "By store"} first={vi ? "Cửa hàng" : "Store"} total={current} money={money}
-          rows={row.stores.map((part) => ({ ...part, key: `store-${part.store_id}`, name: (vi ? part.name_vi : part.name_en) ?? kindNames.delivery[vi ? 0 : 1] }))} />
+          rows={row.stores.map((part) => ({ ...part, key: `store-${part.store_id ?? part.kind}`, name: (vi ? part.name_vi : part.name_en) ?? kindNames[part.kind ?? "unexplained"][vi ? 0 : 1] }))} />
         <MoneyTable locale={locale} shares title={vi ? "Theo loại hàng" : "By kind of goods"} first={vi ? "Loại hàng" : "Kind"} total={current} money={money}
           rows={row.kinds.map((part) => ({ ...part, key: part.kind, name: kindNames[part.kind]?.[vi ? 0 : 1] ?? part.kind }))} />
       </div>

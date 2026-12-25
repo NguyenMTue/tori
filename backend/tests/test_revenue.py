@@ -32,6 +32,7 @@ from tori.models import (
     RefundAttempt,
     RefundUnit,
     Service,
+    Shipment,
     User,
     Variant,
     WorkshopDay,
@@ -69,14 +70,21 @@ class Till:
         *,
         fee: int = 0,
         service: int = 0,
+        discount: int = 0,
+        extra: int = 0,
+        shipped: bool = False,
         collected: datetime | None = None,
         email: str | None = None,
         currency: str = "VND",
         outcome: str = "sale",
         dated: bool = True,
     ) -> tuple[Order, list[OrderUnit]]:
-        """`prices` is a store and an amount per item; the fee and visit come on top."""
-        db, total = self.db, sum(price for _, price in prices) + fee + service
+        """`prices` is a store and an amount per item; the fee and visit come on top.
+
+        `discount` comes off every item and `extra` is money that nothing explains.
+        """
+        goods = sum(price - discount for _, price in prices)
+        db, total = self.db, goods + fee + service + extra
         user = User(email=email or f"{uuid4().hex}@example.test")
         db.add(user)
         db.flush()
@@ -98,7 +106,10 @@ class Till:
             deadline=placed + timedelta(minutes=30),
             currency=currency,
             total_minor=total,
-            snapshot={"reserved_at": placed.isoformat()} if dated else {},
+            snapshot={
+                "quote": {"fee_minor": fee},
+                **({"reserved_at": placed.isoformat()} if dated else {}),
+            },
         )
         db.add(order)
         db.flush()
@@ -157,15 +168,30 @@ class Till:
                 )
             )
         db.flush()
+        parcels = {
+            store: Shipment(
+                order_id=order.id,
+                store_id=store,
+                status="preparing",
+                promised_on=placed.date(),
+                coverage_revision=1,
+                fee_vnd=0,
+            )
+            for store, _ in prices
+            if shipped
+        }
+        db.add_all(parcels.values())
+        db.flush()
         units = [
             OrderUnit(
                 line_id=line.id,
                 ordinal=number,
                 source_store_id=store,
-                pickup_store_id=store,
+                pickup_store_id=None if shipped else store,
+                shipment_id=parcels[store].id if shipped else None,
                 gross_minor=price,
-                discount_minor=0,
-                net_minor=price,
+                discount_minor=discount,
+                net_minor=price - discount,
             )
             for number, (store, price) in enumerate(prices, 1)
         ]
@@ -197,12 +223,16 @@ class Till:
         fee: int = 0,
         status: str = "succeeded",
         cash: bool = False,
+        visit: int = 0,
+        extra: int = 0,
     ) -> Refund:
+        booked = select(Booking.id).where(Booking.order_id == order.id)
         refund = Refund(
             order_id=order.id,
             settlement_key=f"cash:{order.id}" if cash else str(order.id),
             operation=uuid4().hex,
-            amount_minor=sum(unit.net_minor for unit in units) + fee,
+            booking_id=self.db.scalars(booked).one() if visit else None,
+            amount_minor=sum(unit.net_minor for unit in units) + fee + visit + extra,
             includes_delivery_fee=fee > 0,
             status=status,
             # The worker moves this on; it must not date the refund.
@@ -323,6 +353,63 @@ def test_stores_and_kinds_each_add_up_to_the_period(till: Till) -> None:
     for rows in (report.stores, report.kinds, report.points):
         assert sum(row.net_minor for row in rows) == report.current.net_minor == 169
     assert report.current.orders == 2
+
+
+def parts(report: CurrencyReport) -> tuple[list[object], list[object]]:
+    return (
+        [
+            (row.store_id, row.kind, row.captured_sales_minor, row.net_minor)
+            for row in report.stores
+        ],
+        [(row.kind, row.captured_sales_minor, row.net_minor) for row in report.kinds],
+    )
+
+
+def test_discounted_items_in_parcels_count_for_the_store_that_sends_them(
+    till: Till,
+) -> None:
+    near, far = till.stores
+    order, units = till.sell(
+        at(2), [(near, 100), (far, 40)], discount=10, fee=15, shipped=True
+    )
+    assert parts(till.report()) == (
+        [(near, None, 90, 90), (far, None, 30, 30), (None, "delivery", 15, 15)],
+        [("bike", 120, 120), ("delivery", 15, 15)],
+    )
+    till.pay_back(order, units[1:], at(1))
+    assert parts(till.report()) == (
+        [(near, None, 90, 90), (far, None, 30, 0), (None, "delivery", 15, 15)],
+        [("bike", 120, 90), ("delivery", 15, 15)],
+    )
+
+
+def test_a_refunded_visit_comes_off_the_service_of_its_store(till: Till) -> None:
+    near, far = till.stores
+    order, _ = till.sell(at(2), [(far, 100)], fee=15, service=50)
+    # A customer who did not come gets a part back.
+    till.pay_back(order, [], at(1), visit=35)
+    assert parts(till.report()) == (
+        [(near, None, 50, 15), (far, None, 100, 100), (None, "delivery", 15, 15)],
+        [("bike", 100, 100), ("delivery", 15, 15), ("service", 50, 15)],
+    )
+
+
+def test_money_that_nothing_explains_is_not_called_a_delivery_fee(till: Till) -> None:
+    store = till.stores[0]
+    order, units = till.sell(at(2), [(store, 100)], fee=15, extra=7)
+    till.pay_back(order, units, at(1), fee=15, extra=2)
+    till.sell(at(1), [(store, 50)], extra=-3)
+    report = till.report()
+    assert parts(report) == (
+        [
+            (store, None, 150, 50),
+            (None, "delivery", 15, 0),
+            (None, "unexplained", 4, 2),
+        ],
+        [("bike", 150, 50), ("unexplained", 4, 2), ("delivery", 15, 0)],
+    )
+    for rows in (report.stores, report.kinds, report.points):
+        assert sum(row.net_minor for row in rows) == report.current.net_minor
 
 
 def test_currencies_stay_apart(till: Till) -> None:

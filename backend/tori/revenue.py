@@ -78,14 +78,15 @@ class Point(Takings):
 
 
 class StorePart(Takings):
-    # None: a delivery fee belongs to no single store.
+    # None: money of no single store, and `kind` says which: "delivery" or "unexplained".
     store_id: int | None
+    kind: str | None
     name_vi: str | None
     name_en: str | None
 
 
 class KindPart(Takings):
-    # A product kind, or "service" or "delivery".
+    # A product kind, "service", "delivery" or "unexplained".
     kind: str
 
 
@@ -141,6 +142,9 @@ def money(demo: bool) -> CTE:
             CaptureDecision.order_id,
             Payment.currency,
             CaptureDecision.amount_minor.label("amount"),
+            func.coalesce(
+                cast(Order.snapshot["quote"]["fee_minor"].astext, BigInteger), 0
+            ).label("fee"),
             # shortcut: no capture time is stored, so a card counts from the order
             # (charged within the 30-minute hold), as in `warranty.purchased`.
             func.coalesce(
@@ -177,6 +181,7 @@ def money(demo: bool) -> CTE:
             Refund.booking_id,
             sales.c.currency,
             Refund.amount_minor.label("amount"),
+            case((Refund.includes_delivery_fee, sales.c.fee), else_=0).label("fee"),
             func.coalesce(paid_back, sent, Refund.next_attempt_at).label("at"),
         )
         .join(sales, sales.c.settlement_key == Refund.settlement_key)
@@ -222,12 +227,14 @@ def money(demo: bool) -> CTE:
         .group_by(RefundUnit.refund_id)
         .subquery()
     )
-    # What no item and no visit accounts for is the delivery fee.
+    # Zero, unless the shop's own records disagree: shown, never put under a wrong name.
     sale_rest = (
-        sales.c.amount - func.coalesce(sold.c.net, 0) - func.coalesce(booked.c.net, 0)
+        sales.c.amount
+        - sales.c.fee
+        - func.coalesce(sold.c.net, 0)
+        - func.coalesce(booked.c.net, 0)
     )
-    refund_rest = refunds.c.amount - func.coalesce(returned.c.net, 0)
-    is_visit = refunds.c.booking_id.is_not(None)
+    refund_rest = refunds.c.amount - refunds.c.fee - func.coalesce(returned.c.net, 0)
     no_order = cast(null(), Order.id.type)
     return union_all(
         select(
@@ -256,6 +263,15 @@ def money(demo: bool) -> CTE:
             sales.c.order_id,
             no_store,
             literal("delivery"),
+            sales.c.fee,
+            nothing,
+        ).where(sales.c.fee != 0),
+        select(
+            sales.c.currency,
+            sales.c.at,
+            sales.c.order_id,
+            no_store,
+            literal("unexplained"),
             sale_rest,
             nothing,
         )
@@ -278,13 +294,30 @@ def money(demo: bool) -> CTE:
             refunds.c.at,
             no_order,
             Booking.store_id,
-            case((is_visit, "service"), else_="delivery"),
+            literal("service"),
+            nothing,
+            refunds.c.amount,
+        ).join(Booking, Booking.id == refunds.c.booking_id),
+        select(
+            refunds.c.currency,
+            refunds.c.at,
+            no_order,
+            no_store,
+            literal("delivery"),
+            nothing,
+            refunds.c.fee,
+        ).where(refunds.c.fee != 0),
+        select(
+            refunds.c.currency,
+            refunds.c.at,
+            no_order,
+            no_store,
+            literal("unexplained"),
             nothing,
             refund_rest,
         )
         .outerjoin(returned, returned.c.refund_id == refunds.c.id)
-        .outerjoin(Booking, Booking.id == refunds.c.booking_id)
-        .where(refund_rest != 0),
+        .where(refunds.c.booking_id.is_(None), refund_rest != 0),
     ).cte("money")
 
 
@@ -319,6 +352,7 @@ def revenue_report(
             # Steps 0 to count - 1 are the period before.
             ((day - cast(before, Date)) // step).label("step"),
             (day >= first).label("now"),
+            case((entry.c.store.is_(None), entry.c.kind)).label("storeless"),
         )
         .where(day >= before, day <= today)
         .subquery()
@@ -329,12 +363,18 @@ def revenue_report(
         select(
             *keys,
             *parts,
+            dated.c.storeless,
             func.grouping(*parts).label("cut"),
             func.sum(dated.c.sale).label("sales"),
             func.sum(dated.c.refund).label("refunds"),
             func.count(dated.c.order_id.distinct()).label("orders"),
         ).group_by(
-            func.grouping_sets(tuple_(*keys), *(tuple_(*keys, part) for part in parts))
+            func.grouping_sets(
+                tuple_(*keys),
+                tuple_(*keys, dated.c.step),
+                tuple_(*keys, dated.c.store, dated.c.storeless),
+                tuple_(*keys, dated.c.kind),
+            )
         )
     ).all()
     stores = {row.id: row for row in db.scalars(select(Store))}
@@ -364,11 +404,14 @@ def revenue_report(
             stores=[
                 StorePart(
                     store_id=row.store,
+                    kind=row.storeless,
                     name_vi=stores[row.store].name_vi if row.store else None,
                     name_en=stores[row.store].name_en if row.store else None,
                     **takings(row),
                 )
-                for row in sorted(cut(0b101), key=lambda row: row.store or 2**31)
+                for row in sorted(
+                    cut(0b101), key=lambda row: (row.store or 2**31, row.storeless)
+                )
             ],
             kinds=[
                 KindPart(kind=row.kind, **takings(row))

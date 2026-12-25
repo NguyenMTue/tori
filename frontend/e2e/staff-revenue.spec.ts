@@ -15,8 +15,8 @@ function report(period: string, demo: boolean, sums: Sums[]) {
       current: { ...takings(total, 4), average_order_minor: Math.floor(total[0] / 4) },
       previous: { ...takings([total[0] / 2, 0], 0), average_order_minor: null },
       points: sums.map((sum, index) => ({ first_day: day(index * step), last_day: day(index * step + step - 1), ...takings(sum) })),
-      stores: [{ store_id: 1, name_vi: "Hà Nội", name_en: "Hanoi", ...takings([total[0] - 50_000, total[1]]) }, { store_id: null, name_vi: null, name_en: null, ...takings([50_000, 0]) }],
-      kinds: [{ kind: "bike", ...takings([total[0] - 50_000, total[1]]) }, { kind: "delivery", ...takings([50_000, 0]) }],
+      stores: [{ store_id: 1, kind: null, name_vi: "Hà Nội", name_en: "Hanoi", ...takings([total[0] - 57_000, total[1]]) }, ...["delivery", "unexplained"].map((kind, index) => ({ store_id: null, kind, name_vi: null, name_en: null, ...takings([[50_000, 7_000][index], 0]) }))],
+      kinds: [{ kind: "bike", ...takings([total[0] - 57_000, total[1]]) }, { kind: "delivery", ...takings([50_000, 0]) }, { kind: "unexplained", ...takings([7_000, 0]) }],
     }] : [],
   };
 }
@@ -82,6 +82,15 @@ test("the table holds what the chart shows, for each period", async ({ page }) =
   expect(await bars(page, 12)).toEqual(table);
   await noSidewaysScroll(page);
   await expect(page.getByRole("tabpanel")).toContainText("+100% · kỳ trước");
+});
+
+test("money that nothing explains has its own row beside the delivery fees", async ({ page }) => {
+  await open(page);
+  for (const name of ["Theo cửa hàng", "Theo loại hàng"]) {
+    await expect(page.getByRole("table", { name })).toBeVisible();
+    const last = (await rows(page, name)).slice(1);
+    expect(last.map(([label, taken]) => [label.replace(/ \d+%$/, ""), taken])).toEqual([["Phí giao hàng", "50000"], ["Chưa rõ nguồn", "7000"]]);
+  }
 });
 
 test("the switch leaves demo orders out of all figures", async ({ page }) => {
