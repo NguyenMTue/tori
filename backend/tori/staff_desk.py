@@ -170,6 +170,7 @@ class DeskTradeIn(BaseModel):
 
 
 class DeskOrder(DeskOrderSummary):
+    customer_name: str | None
     operator_store_id: int | None
     cash: CashPaymentView | None
     cash_deadline: datetime | None
@@ -422,6 +423,7 @@ def order_detail(
             state=order.state,
             cancelled=order.id in cancelled_orders(db, [order.id]),
             payment_reviews=review_reasons(db, [order.id], store_id)[order.id],
+            customer_name=(order.snapshot.get("contact") or {}).get("name"),
             operator_store_id=store_id,
             cash=cash,
             cash_deadline=order.deadline if cash is not None else None,
@@ -541,6 +543,7 @@ def order_detail(
 
 class DeskAppointment(BaseModel):
     order_id: UUID
+    customer_name: str | None
     state: str
 
 
@@ -578,13 +581,18 @@ def pickup_calendar(
             )
         )
         appointments: dict[int, list[DeskAppointment]] = {slot.id: [] for slot in slots}
-        for appointment in db.scalars(
-            select(Appointment)
+        for appointment, name in db.execute(
+            select(Appointment, Order.snapshot["contact"]["name"].astext)
+            .join(Order, Order.id == Appointment.order_id)
             .where(Appointment.slot_id.in_(appointments))
             .order_by(Appointment.order_id)
         ):
             appointments[appointment.slot_id].append(
-                DeskAppointment(order_id=appointment.order_id, state=appointment.state)
+                DeskAppointment(
+                    order_id=appointment.order_id,
+                    customer_name=name,
+                    state=appointment.state,
+                )
             )
         return [
             DeskSlot(

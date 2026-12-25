@@ -2086,6 +2086,16 @@ def test_transfer_invites_once_and_reserves_booking_only_after_arrival(
         assert client.get(queue_path).status_code == 403
         assert steps(source, stores[1]) == {"dispatch": 1}
         assert steps(destination, stores[0]) == {"pick": 1, "waiting_transfer": 1}
+        # The queue, the order and the order list give this store the same name.
+        listed = destination.get(f"/api/admin/orders?q={order_id}").json()[0]
+        detail = destination.get(f"/api/admin/orders/{order_id}").json()
+        queued = [
+            row["customer_name"]
+            for row in destination.get(queue_path).json()["items"]
+            if row["order_id"] == str(order_id)
+        ]
+        assert listed["customer_name"]
+        assert {*queued, detail["customer_name"]} == {listed["customer_name"]}
         assert (
             destination.post(f"{action}/dispatch", headers=headers).status_code == 404
         )
