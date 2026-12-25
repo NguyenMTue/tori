@@ -23,15 +23,25 @@
     document.head.append(poster);
   }
 
-  // The bike list and a bike's page wait for this answer, so it is asked for while the application still loads.
-  // The address must be the one that src/api.ts asks for.
-  const bike = /^\/bikes(\/[^/]+)?$/.exec(location.pathname);
-  if (bike && (bike[1] || !location.search)) {
+  const ask = (rel, href, as) => {
     const link = document.createElement("link");
-    link.rel = "preload";
-    link.as = "fetch";
-    link.crossOrigin = "anonymous";
-    link.href = `/api/bikes${bike[1] ?? ""}?${bike[1] ? "" : "limit=100&"}locale=${english ? "en" : "vi"}`;
+    link.rel = rel;
+    if (as) link.as = as;
+    if (as !== "style") link.crossOrigin = "anonymous";
+    link.href = href;
     document.head.append(link);
-  }
+  };
+
+  // These pages wait for this answer, so it is asked for while the application still loads.
+  // The address must be the one that the page asks for (src/api.ts, src/customer-order.tsx, src/checkout.tsx, src/admin.tsx).
+  const bike = /^\/bikes(\/[^/]+)?$/.exec(location.pathname);
+  const order = /^(\/orders\/[^/]+)(?:\/result)?$/.exec(location.pathname);
+  const checkout = location.pathname === "/checkout" && !location.search;
+  const answer = bike && (bike[1] || !location.search) ? `/bikes${bike[1] ?? ""}?${bike[1] ? "" : "limit=100&"}locale=${english ? "en" : "vi"}`
+    : order ? order[1] : checkout ? "/cart" : admin ? "/me" : "";
+  if (answer) ask("preload", `/api${answer}`, "fetch");
+
+  // Their code would otherwise wait for the application. The build writes the names of the files, see vite.config.ts.
+  const files = JSON.parse(document.currentScript.dataset.pages ?? "{}")[admin ? "admin" : order ? "order" : checkout ? "checkout" : ""] ?? [];
+  for (const file of files) file.endsWith(".css") ? ask("preload", `/${file}`, "style") : ask("modulepreload", `/${file}`);
 })();
