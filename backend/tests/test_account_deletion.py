@@ -272,11 +272,13 @@ def test_warranty_words_go_and_the_claim_and_frame_stay(shop: Shop) -> None:
     kept, serial = warranty_life(shop, other), warranty_life(shop, person)
     assert {"warranty_requests", "order_history"} <= traces(person.mark)
     theirs = warranty_rows(other)
+    assert photos(person) == photos(other) == 3
 
     requested(person.client)
     assert confirm(shop.admin, person) == (204, None)
 
     assert traces(person.mark) == set()
+    assert (photos(person), photos(other)) == (0, 3)
     # The brand and the books still see which bike was claimed and how it ended.
     assert warranty_rows(person) == (
         [("refused", "[deleted]", "[deleted]")],

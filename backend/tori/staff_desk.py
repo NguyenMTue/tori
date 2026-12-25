@@ -212,6 +212,13 @@ def claim_scope(store_id: int) -> ColumnElement[bool]:
     )
 
 
+def warranty_scope(store_id: int) -> ColumnElement[bool]:
+    """The one store that handed the item over, as handover_store names it."""
+    return (
+        func.coalesce(OrderUnit.pickup_store_id, OrderUnit.source_store_id) == store_id
+    )
+
+
 def trade_in_scope(store_id: int) -> ColumnElement[bool]:
     """The store that quoted the old bike, or one that hands over the new one."""
     return or_(
