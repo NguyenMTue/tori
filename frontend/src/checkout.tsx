@@ -365,6 +365,7 @@ function CheckoutForm({ locale, cardReady, checkoutId }: { locale: Locale; cardR
       requestKey.current = undefined;
       setFailure({ code: "cash", step, cash: cashErrorKey(caught) });
       setCashAsked(cashAsked + 1);
+      setCardOff(false);
     } else if (caught.sku) {
       // The server refused this one item, so nothing was placed: name it and read the cart again.
       clearOffer();
@@ -641,7 +642,7 @@ function CheckoutForm({ locale, cardReady, checkoutId }: { locale: Locale; cardR
         <p>{text.expiry}: <time dateTime={quote.expires_at}>{timestamp(quote.expires_at, locale)}</time></p>
         {terms && <><p>{locale === "vi" ? terms.notice_vi : terms.notice_en}</p><label><input type="checkbox" required disabled={busy || !!requestKey.current} checked={consent} onChange={(event) => setConsent(event.target.checked)} />{text.consent}</label></>}
         {cart.lines.length > 0 && quote.total_minor > 0 && !requestKey.current && <CashChoice key={`${quote.cart_revision}:${cashAsked}`} locale={locale} method={method === "pickup" ? "cash_pickup" : "cash_delivery"}
-          body={sameOffer(quote)} chosen={!!quote.payment_method} busy={busy} onChoose={(payment) => void choosePayment(payment)} onCardOff={setCardOff} />}
+          body={sameOffer(quote)} chosen={!!quote.payment_method} busy={busy} onChoose={(payment) => void choosePayment(payment)} onCardOff={() => setCardOff(true)} />}
         {cardMissing ? <p role="alert">{cardOff ? cashReason("card_off", locale) : text.cardUnavailable}</p> : quote.total_minor > 0 && !quote.payment_method && <><p>{text.reserved}</p>{quote.services.length > 0 && <p>{text.reservedVisit}</p>}{quote.delivery_routes.length > 0 && <p>{text.missedDelivery}</p>}<p>{testMode[locale]}</p></>}
         <div className="toolbar"><Button type="button" variant="outline" disabled={busy || !!requestKey.current} onClick={() => goTo(1)}>{text.back}</Button>
           {!(cardMissing && cardOff) && <Button type="submit" disabled={busy || currencyChanged || cardMissing || (!!terms && !consent)}>{quote.payment_method ? locale === "vi" ? "Đặt hàng, trả tiền khi nhận" : "Place order, pay on receipt" : quote.total_minor === 0 ? text.free : text.pay}</Button>}</div>
