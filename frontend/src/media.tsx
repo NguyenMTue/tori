@@ -32,7 +32,7 @@ export function ProductPhoto({ slug, path, name, locale, sizes, upload, ...image
   const source = `/cutouts/${slug}`;
   const fail = (key: string) => () => setFailed((known) => [...known, key]);
   if (cutout && !failed.includes(slug)) return <img className="cutout" src={`${source}.webp`} width={cutout.w} height={cutout.h}
-    srcSet={cutout.ground ? `${cutoutFile(slug, 280)} 280w, ${cutoutFile(slug, 600)} 600w${cutout.w > 600 ? `, ${cutoutFile(slug)} ${cutout.w}w` : ""}` : `${cutoutFile(slug)} 1x`}
+    srcSet={cutout.ground ? `${cutoutFile(slug, 280)} 280w, ${cutoutFile(slug, 440)} 440w, ${cutoutFile(slug, 600)} 600w${cutout.w > 600 ? `, ${cutoutFile(slug)} ${cutout.w}w` : ""}` : `${cutoutFile(slug)} 1x`}
     sizes={cutout.ground ? sizes : undefined} alt={name} onError={fail(slug)} {...image} />;
   return <span className="photo-disc" style={image.style}>
     {path && !failed.includes(path) ? <Poster path={path} name={name} locale={locale} eager={image.fetchPriority === "high"} sizes={sizes} onError={fail(path)} />
