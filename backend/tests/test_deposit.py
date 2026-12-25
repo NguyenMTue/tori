@@ -1,10 +1,15 @@
 """A card order above the limit of one charge: a deposit online, the rest at the store."""
 
+import os
+import subprocess
+import sys
 import time
 from collections import Counter
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+from decimal import Decimal
+from pathlib import Path
 from uuid import UUID
 
 import pytest
@@ -42,6 +47,7 @@ from tori.main import app
 from tori.models import (
     Appointment,
     CaptureDecision,
+    ExchangeRate,
     Order,
     OrderLine,
     OrderUnit,
@@ -54,7 +60,7 @@ from tori.models import (
     Variant,
 )
 from tori.orders import close_without_capture, decide_capture, expire_due
-from tori.rates import database_time
+from tori.rates import database_time, local_time
 from tori.revenue import money
 
 price = 120_158_574
@@ -212,6 +218,53 @@ def test_quote_splits_only_above_the_limit_and_only_for_pickup(
     status, refused = quote(pickup_store_id=store, pickup_slot_id=late_id)
     assert status == 409
     assert refused["detail"]["code"] == "deposit_slot_too_late"  # type: ignore[index]
+
+
+def test_an_english_order_above_the_limit_is_charged_in_full_in_dollars(
+    shop: tuple[TestClient, str, int],
+) -> None:
+    client, sku, store = shop
+    with Session(database_engine()) as db, db.begin():
+        db.add(
+            ExchangeRate(
+                source=f"fake-{sku}",
+                effective_on=database_time(db).astimezone(local_time).date(),
+                vnd_per_usd=Decimal(25000),
+            )
+        )
+    body = pay_request(
+        client,
+        sku,
+        1,
+        locale="en",
+        pickup_store_id=store,
+        pickup_slot_id=pickup_slot(store),
+    )
+    placed = client.post("/api/orders", headers=cash_headers("order"), json=body)
+    assert placed.status_code == 201, placed.text
+    order_id = UUID(placed.json()["order_id"])
+    with Session(database_engine()) as db:
+        order, payment = db.get(Order, order_id), db.get(Payment, order_id)
+        assert order is not None and payment is not None
+        total = order.total_minor
+        quote = order.snapshot["quote"]
+        assert total == round(price / 250)
+        assert (order.currency, payment.expected_minor) == ("USD", total)
+        assert (quote["total_minor"], quote["deposit_minor"]) == (total, 0)
+        job = db.scalars(
+            select(OutboxJob).where(
+                OutboxJob.order_id == order_id, OutboxJob.kind == "create_session"
+            )
+        ).one()
+        [line] = job.payload["request"]["line_items"]
+        assert line["price_data"]["currency"] == "usd"
+        assert line["price_data"]["unit_amount"] * line["quantity"] == total
+    with Session(database_engine()) as db, db.begin():
+        decided = decide_capture(db, order_id, f"pi_{order_id}", total, "USD")
+    assert decided == "sale"
+    assert state(order_id) == ("kept", "captured")
+    seen = client.get(f"/api/orders/{order_id}").json()
+    assert (seen["cash"], seen["deposit_minor"]) == (None, 0)
 
 
 def test_deposit_then_rest_at_the_desk(
@@ -674,3 +727,70 @@ def test_partial_returns_never_give_back_more_than_each_payment(
     paid_back(order_id)
     assert sold(order_id) == total
     assert refunded() - before == {"bike": total}
+
+
+@pytest.mark.parametrize(
+    "found",
+    ["unpaid", "deposit paid", "rest received", "cancelled", "same release"],
+)
+def test_rollback_stops_while_a_deposit_waits_for_the_rest(
+    shop: tuple[TestClient, str, int], desk: TestClient, found: str, tmp_path: Path
+) -> None:
+    client, sku, store = shop
+    order_id = order_bike(client, sku, store)
+    if found != "unpaid":
+        capture(order_id)
+    if found == "rest received":
+        assert collect(desk, order_id) == 200
+    if found == "cancelled":
+        end(client, desk, order_id, "cancel")
+
+    here = Path(__file__).parents[2]
+    marker = "backend/migrations/versions/f_deposit.py"
+    assert (here / marker).exists()
+    for release in ("new", "old"):
+        saved = tmp_path / "state/releases" / release / marker
+        saved.parent.mkdir(parents=True)
+        if release == "new" or found == "same release":
+            saved.touch()
+    active = tmp_path / "state/active"
+    active.write_text("new\nold\n")
+    (tmp_path / "settings").touch()
+    docker = tmp_path / "bin/docker"
+    docker.parent.mkdir()
+    # Stands in for Docker, but the question goes to the real database.
+    docker.write_text(
+        f"""#!{sys.executable}
+import os, sys
+from sqlalchemy import create_engine, text
+if "psql" in " ".join(sys.argv):
+    with create_engine(os.environ["DATABASE_URL"]).connect() as db:
+        # Other tests leave deposits behind: only this order counts.
+        db.execute(text(
+            "CREATE TEMP TABLE payments AS SELECT * FROM public.payments "
+            "WHERE order_id = '{order_id}'"
+        ))
+        print("t" if db.scalar(text(sys.stdin.read())) else "f")
+"""
+    )
+    docker.chmod(0o755)
+    result = subprocess.run(
+        [here / "rollback.sh"],
+        check=False,
+        env={
+            **os.environ,
+            "PATH": f"{docker.parent}:{os.environ['PATH']}",
+            "TORI_DEPLOY_DIR": str(tmp_path / "state"),
+            "TORI_ENV_FILE": str(tmp_path / "settings"),
+        },
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    if found == "deposit paid":
+        assert result.returncode == 1
+        assert "cannot handle the open deposit orders" in result.stderr
+        assert active.read_text() == "new\nold\n"
+    else:
+        assert result.returncode == 0, result.stderr
+        assert active.read_text() == "old\nnew\n"
