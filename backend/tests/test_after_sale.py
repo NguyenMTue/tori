@@ -56,7 +56,9 @@ from tori.models import (
     OrderHistory,
     OrderLine,
     OrderUnit,
+    ReturnPhoto,
     TradeIn,
+    Transfer,
     User,
     Variant,
     WorkshopDay,
@@ -1009,7 +1011,10 @@ def test_the_desk_order_shows_the_trade_in_it_was_paid_with(shop: Shop) -> None:
     order_id = credit_purchase(buyer, sku, stores[0], credit)
     page = f"/api/admin/orders/{order_id}"
     shown = {
+        "id": str(credit),
         "bike": "Old city bike",
+        "condition": "Rides well",
+        "photo_ids": [],
         "amount_minor": 6_500_125,
         "currency": "VND",
         "store_id": stores[1],
@@ -1036,6 +1041,82 @@ def test_the_desk_order_shows_the_trade_in_it_was_paid_with(shop: Shop) -> None:
         assert (row["order_id"], row["order_open"]) == (str(order_id), False)
     cancel(buyer, order_id)
     assert admin.get(page).json()["trade_in"] is None
+
+
+def test_the_store_that_hands_over_the_bike_sees_the_old_bike(shop: Shop) -> None:
+    buyer, admin, sku, stores = shop
+    credit = quoted_credit(sku, stores[0], 2_000_000)
+    with Session(database_engine()) as db, db.begin():
+        shot = ReturnPhoto(
+            owner_id=buyer_id(sku),
+            trade_in_id=credit,
+            content=b"old bike",
+            created_at=database_time(db),
+        )
+        db.add(shot)
+        db.flush()
+        photo = f"/api/admin/trade-ins/{credit}/photos/{shot.id}"
+    with (
+        TestClient(app, base_url=origin, client=(f"quote-{sku}", 5000)) as quoting,
+        TestClient(app, base_url=origin, client=(f"desk-{sku}", 5000)) as other,
+        TestClient(app, base_url=origin, client=(f"guest-{sku}", 5000)) as guest,
+    ):
+        staff_login(quoting, stores[0])
+        staff_login(other, stores[1])
+        start_guest(guest)
+
+        def seen() -> tuple[int, int]:
+            assert guest.get(photo).status_code == 403
+            assert buyer.get(photo).status_code == 403
+            assert admin.get(photo).status_code == 200
+            return quoting.get(photo).status_code, other.get(photo).status_code
+
+        assert seen() == (200, 404)
+        # Collected at the store that quoted: the other store has no part in it,
+        # not even when it sends the bike there.
+        order_id = credit_purchase(buyer, sku, stores[0], credit)
+        capture(order_id)
+        assert seen() == (200, 404)
+        with Session(database_engine()) as db, db.begin():
+            sent = Transfer(
+                order_id=order_id,
+                source_store_id=stores[1],
+                destination_store_id=stores[0],
+                status="arrived",
+            )
+            db.add(sent)
+            db.flush()
+            for unit in db.scalars(
+                select(OrderUnit).join(OrderLine).where(OrderLine.order_id == order_id)
+            ):
+                unit.transfer_id = sent.id
+        assert other.get(f"/api/admin/orders/{order_id}").json()["trade_in"] is None
+        assert seen() == (200, 404)
+        cancel(buyer, order_id)
+
+        order_id = credit_purchase(buyer, sku, stores[1], credit)
+        capture(order_id)
+        page = f"/api/admin/orders/{order_id}"
+        assert other.get(page).json()["trade_in"] == {
+            "id": str(credit),
+            "bike": "Old city bike",
+            "condition": "Rides well",
+            "photo_ids": [photo.rsplit("/", 1)[1]],
+            "amount_minor": 2_000_000,
+            "currency": "VND",
+            "store_id": stores[0],
+        }
+        assert seen() == (200, 200)
+        # A look at the photos gives no say in the quote.
+        refused = other.post(
+            f"/api/admin/trade-ins/{credit}/decline",
+            headers=headers,
+            json={"revision": revision_of(credit), "note": "No"},
+        )
+        assert refused.status_code == 404
+        cancel(buyer, order_id)
+        assert other.get(page).json()["trade_in"] is None
+        assert seen() == (200, 404)
 
 
 def test_the_audit_log_keeps_old_and_new_trade_in_amounts(shop: Shop) -> None:

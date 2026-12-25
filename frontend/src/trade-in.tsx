@@ -49,6 +49,11 @@ async function upload(file: File) {
   return (await response.json() as { id: string }).id;
 }
 
+export function BikePhotos({ ids, locale, photo }: { ids: string[]; locale: Locale; photo: (id: string) => string }) {
+  return <span className="flex flex-wrap gap-2">{ids.map((id, index) => <a key={id} href={photo(id)} target="_blank" rel="noreferrer">
+    <img className="h-20 w-20 object-cover" src={photo(id)} alt={`${language(locale)("Photo", "Ảnh")} ${index + 1}`} loading="lazy" /></a>)}</span>;
+}
+
 function Details({ row, locale, photo }: { row: TradeIn; locale: Locale; photo: (id: string) => string }) {
   const text = language(locale);
   const used = text("Used on an order", "Đã dùng cho đơn hàng");
@@ -60,8 +65,7 @@ function Details({ row, locale, photo }: { row: TradeIn; locale: Locale; photo: 
     </> : <p>{text("This quote is over. The credit needs a new quote from the store.", "Báo giá đã hết hạn. Cần cửa hàng báo giá lại để dùng khoản thu cũ.")}</p>)}
     <p>{row.condition}</p>
     {row.note && <p>{text("Store note", "Ghi chú của cửa hàng")}: {row.note}</p>}
-    <span className="flex flex-wrap gap-2">{row.photo_ids.map((id, index) => <a key={id} href={photo(id)} target="_blank" rel="noreferrer">
-      <img className="h-20 w-20 object-cover" src={photo(id)} alt={`${text("Photo", "Ảnh")} ${index + 1}`} loading="lazy" /></a>)}</span>
+    <BikePhotos ids={row.photo_ids} locale={locale} photo={photo} />
   </>;
 }
 
@@ -103,7 +107,7 @@ export function TradeIns({ locale }: { locale: Locale }) {
       <label>{text("Old bike (brand, model, year)", "Xe cũ (hãng, mẫu, năm)")}<Input name="bike" required maxLength={200} /></label>
       <label>{text("Condition", "Tình trạng")}<Textarea name="condition" required maxLength={1000} /></label>
       <FileDrop accept="image/jpeg,image/png" label={text("Photos of the old bike", "Ảnh xe cũ")} button={text("Choose photos", "Chọn ảnh")} disabled={busy}
-        onFiles={(files) => setPhotos([...photos, ...files].slice(0, 3))}>{text("1 to 3 JPEG or PNG photos. Only you and the store can see them.", "1 đến 3 ảnh JPEG hoặc PNG. Chỉ bạn và cửa hàng xem được.")}</FileDrop>
+        onFiles={(files) => setPhotos([...photos, ...files].slice(0, 3))}>{text("1 to 3 JPEG or PNG photos. Only you, this store and the store where you collect the new bike can see them.", "1 đến 3 ảnh JPEG hoặc PNG. Chỉ bạn, cửa hàng này và cửa hàng giao xe mới xem được.")}</FileDrop>
       {photos.length > 0 && <p>{photos.map((file) => file.name).join(", ")} <Button type="button" variant="ghost" onClick={() => setPhotos([])}>{text("Remove photos", "Bỏ ảnh")}</Button></p>}
       <p role="status">{notice}</p>
       <WaitButton type="submit" busy={busy} disabled={!photos.length || !stores?.length}>{text("Ask for a quote", "Gửi yêu cầu báo giá")}</WaitButton>

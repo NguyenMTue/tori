@@ -47,8 +47,8 @@ from tori.orders import IdempotencyKey
 from tori.product_photos import read_body
 from tori.rates import database_time
 from tori.return_photos import count_upload, finish_upload, photo_response
-from tori.staff_desk import order_scope
-from tori.trade_in_credit import quote_ends, quote_validity
+from tori.staff_desk import order_scope, trade_in_scope
+from tori.trade_in_credit import quote_ends, quote_validity, trade_in_photos
 
 router = APIRouter()
 
@@ -365,13 +365,7 @@ class StaffTradeIn(TradeInView):
 
 def trade_in_view(db: Session, row: TradeIn) -> TradeInView:
     view = TradeInView.model_validate(row)
-    view.photo_ids = list(
-        db.scalars(
-            select(ReturnPhoto.id)
-            .where(ReturnPhoto.trade_in_id == row.id)
-            .order_by(ReturnPhoto.created_at, ReturnPhoto.id)
-        )
-    )
+    view.photo_ids = trade_in_photos(db, row.id)
     view.expires_at = quote_ends(row)
     view.usable = (
         view.expires_at is not None
@@ -550,14 +544,16 @@ def staff_trade_in_photo(
     trade_in_id: UUID, photo_id: UUID, request: Request, db: Database
 ) -> Response:
     with db.begin():
-        staff_trade_in(db, request, trade_in_id)
-        return photo_response(
-            db.scalar(
-                select(ReturnPhoto.content).where(
-                    ReturnPhoto.id == photo_id, ReturnPhoto.trade_in_id == trade_in_id
-                )
-            )
+        actor = staff_user(request, db)
+        photo = (
+            select(ReturnPhoto.content)
+            .join(TradeIn, TradeIn.id == ReturnPhoto.trade_in_id)
+            .where(ReturnPhoto.id == photo_id, TradeIn.id == trade_in_id)
         )
+        if actor.role != "admin":
+            # A staff account always has a store.
+            photo = photo.where(trade_in_scope(actor.store_id or 0))
+        return photo_response(db.scalar(photo))
 
 
 # From this amount on, staff submit a quote and an administrator decides on it.

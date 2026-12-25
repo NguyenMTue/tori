@@ -52,6 +52,7 @@ from tori.orders import CashPaymentView, cash_view
 from tori.rates import Day, database_time, local_time
 from tori.size_exchange import exchange_views
 from tori.staff_pickup_queue import router as pickup_queue_router
+from tori.trade_in_credit import trade_in_photos
 from tori.workshop import capacity_states, service_names
 
 router = APIRouter(prefix="/admin")
@@ -144,7 +145,10 @@ class DeskReturn(BaseModel):
 class DeskTradeIn(BaseModel):
     """The credit this order holds, so staff know which old bike to ask for."""
 
+    id: UUID
     bike: str
+    condition: str
+    photo_ids: list[UUID]
     amount_minor: int
     currency: str
     # The store that quoted it from the photos.
@@ -188,6 +192,21 @@ def claim_scope(store_id: int) -> ColumnElement[bool]:
     return or_(
         OrderUnit.pickup_store_id == store_id,
         OrderUnit.shipment_id.in_(select(Shipment.id).where(shipment_scope(store_id))),
+    )
+
+
+def trade_in_scope(store_id: int) -> ColumnElement[bool]:
+    """The store that quoted the old bike, or one that hands over the new one."""
+    return or_(
+        TradeIn.store_id == store_id,
+        select(OrderUnit.id)
+        .join(OrderLine)
+        .where(
+            OrderLine.order_id == TradeIn.order_id,
+            OrderUnit.discount_minor > 0,
+            claim_scope(store_id),
+        )
+        .exists(),
     )
 
 
@@ -355,20 +374,7 @@ def order_detail(
             units = units.where(unit_scope(store_id))
             pickup = pickup.where(PickupSlot.store_id == store_id)
             claims = claims.where(claim_scope(store_id))
-            # The store that quoted the credit, or one that hands over a bike.
-            trade_in = trade_in.where(
-                or_(
-                    TradeIn.store_id == store_id,
-                    select(OrderUnit.id)
-                    .join(OrderLine)
-                    .where(
-                        OrderLine.order_id == order_id,
-                        OrderUnit.discount_minor > 0,
-                        claim_scope(store_id),
-                    )
-                    .exists(),
-                )
-            )
+            trade_in = trade_in.where(trade_in_scope(store_id))
         appointment = db.execute(pickup).one_or_none()
         credit = db.scalar(trade_in)
         cash = cash_view(db.get(Payment, order.id))
@@ -450,7 +456,10 @@ def order_detail(
             ),
             trade_in=(
                 DeskTradeIn(
+                    id=credit.id,
                     bike=credit.bike,
+                    condition=credit.condition,
+                    photo_ids=trade_in_photos(db, credit.id),
                     amount_minor=order.snapshot["quote"]["trade_in_minor"],
                     currency=order.currency,
                     store_id=credit.store_id,

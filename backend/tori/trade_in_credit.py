@@ -7,7 +7,7 @@ from fastapi import HTTPException
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from tori.models import Order, OrderLine, OrderUnit, ReturnClaim, TradeIn
+from tori.models import Order, OrderLine, OrderUnit, ReturnClaim, ReturnPhoto, TradeIn
 from tori.rates import database_time
 
 quote_validity = timedelta(days=30)
@@ -18,6 +18,16 @@ def quote_ends(row: TradeIn) -> datetime | None:
         return None
     # The release before this rule writes quotes without a date.
     return row.expires_at or row.updated_at + quote_validity
+
+
+def trade_in_photos(db: Session, trade_in_id: UUID) -> list[UUID]:
+    return list(
+        db.scalars(
+            select(ReturnPhoto.id)
+            .where(ReturnPhoto.trade_in_id == trade_in_id)
+            .order_by(ReturnPhoto.created_at, ReturnPhoto.id)
+        )
+    )
 
 
 def usable_trade_in(

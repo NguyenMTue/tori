@@ -15,11 +15,12 @@ import { Label } from "./components/ui/label";
 import { storeName, useStores, type Store } from "./use-stores";
 import { Loading, Nothing, WaitButton } from "./states";
 import { saved } from "./staff-saved";
+import { BikePhotos } from "./trade-in";
 
 type Summary = { id: string; state: string; cancelled?: boolean; payment_reviews: string[] };
 type Row = Summary & { customer_name?: string | null };
 type OwnedBike = { id: string; sku: string; last_event_id: number };
-type TradeInCredit = { bike: string; amount_minor: number; currency: Currency; store_id: number };
+type TradeInCredit = { id: string; bike: string; condition: string; photo_ids: string[]; amount_minor: number; currency: Currency; store_id: number };
 type Order = Summary & {
   operator_store_id: number | null;
   shipments: { id: string; store_id: number; status: string; promised_on: string; tracking: string | null; cash_delivery_attempts?: number }[];
@@ -277,6 +278,8 @@ function TradeInPanel({ credit, store, locale }: { credit: TradeInCredit; store:
   return <section className="admin-panel"><h2>{vi ? "Thu cũ đổi mới" : "Trade-in"}</h2>
     <p><strong>{credit.bike}</strong> · {formatPrice(credit.amount_minor, locale, credit.currency)}</p>
     <p>{vi ? "Cửa hàng báo giá" : "Quoted by"}: {store}</p>
+    <p>{vi ? "Tình trạng khách mô tả" : "Condition the customer described"}: {credit.condition}</p>
+    <BikePhotos ids={credit.photo_ids} locale={locale} photo={(id) => `/api/admin/trade-ins/${credit.id}/photos/${id}`} />
   </section>;
 }
 

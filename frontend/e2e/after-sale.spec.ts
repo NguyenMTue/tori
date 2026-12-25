@@ -255,7 +255,7 @@ for (const locale of ["vi", "en"] as const) test(`staff check the old bike befor
   const vi = locale === "vi";
   const sent: unknown[] = [];
   const order = { id: "order", state: "kept", currency: "VND", payment_reviews: [], operator_store_id: 2, cash: null, shipments: [], transfers: [], returns: [], units: [], pickup: { store_id: 2, starts_at: slot, state: "booked", trade_in_refund_minor: 4_500_000 },
-    trade_in: { bike: "Old Trek", amount_minor: 2_000_000, currency: "VND", store_id: 1 } };
+    trade_in: { id: "t1", bike: "Old Trek", condition: "Scratched", photo_ids: [], amount_minor: 2_000_000, currency: "VND", store_id: 1 } };
   await mock(page, baseURL, (path, _method, body) => {
     if (path === "/me") return { json: { role: "staff", email: "staff@example.test" } };
     if (path === "/stores") return { json: stores };
@@ -284,15 +284,15 @@ for (const locale of ["vi", "en"] as const) test(`staff check the old bike befor
 });
 
 const desk = {
-  vi: { panel: "Thu cũ đổi mới", credit: /^Old Trek 2019 · 2\.000\.000\s₫$/, store: "Cửa hàng báo giá: Tori Hà Nội", used: "Đã dùng cho đơn hàng", quoted: "Đã báo giá", collected: "Xác nhận đã nhận hàng" },
-  en: { panel: "Trade-in", credit: "Old Trek 2019 · ₫2,000,000", store: "Quoted by: Tori Hanoi", used: "Used on an order", quoted: "Quoted", collected: "Mark collected" },
+  vi: { panel: "Thu cũ đổi mới", credit: /^Old Trek 2019 · 2\.000\.000\s₫$/, store: "Cửa hàng báo giá: Tori Hà Nội", used: "Đã dùng cho đơn hàng", quoted: "Đã báo giá", collected: "Xác nhận đã nhận hàng", photo: "Ảnh 2" },
+  en: { panel: "Trade-in", credit: "Old Trek 2019 · ₫2,000,000", store: "Quoted by: Tori Hanoi", used: "Used on an order", quoted: "Quoted", collected: "Mark collected", photo: "Photo 2" },
 };
 for (const locale of ["vi", "en"] as const) {
   test(`the desk order shows its trade-in and the used credit links to it (${locale})`, async ({ page, baseURL }, testInfo) => {
     const text = desk[locale];
     const row = { id: "t1", store_id: 1, bike: "Old Trek 2019", condition: "Scratched", status: "quoted", credit_vnd: 2_000_000, note: null, order_id: "order", order_open: true, requested_at: slot, revision: 2, photo_ids: [], usable: false, customer_email: "open@example.test" };
     const order = { id: "order", state: "kept", payment_reviews: [], operator_store_id: 2, cash: null, shipments: [], transfers: [], returns: [], pickup: { store_id: 2, starts_at: slot, state: "booked" },
-      units: [{ id: "unit", last_event_id: 1, owned_bike: null, name: "Sirrus", sku: "SIR-M", size: "M", finish: "Gloss", disposition: "active" }], trade_in: { bike: "Old Trek 2019", amount_minor: 2_000_000, currency: "VND", store_id: 1 } };
+      units: [{ id: "unit", last_event_id: 1, owned_bike: null, name: "Sirrus", sku: "SIR-M", size: "M", finish: "Gloss", disposition: "active" }], trade_in: { id: "t1", bike: "Old Trek 2019", condition: "Scratched top tube", photo_ids: ["p1", "p2"], amount_minor: 2_000_000, currency: "VND", store_id: 1 } };
     await mock(page, baseURL, (path) => {
       if (path === "/me") return { json: { role: "staff", email: "staff@example.test" } };
       if (path === "/stores") return { json: stores };
@@ -311,6 +311,9 @@ for (const locale of ["vi", "en"] as const) {
     const panel = page.locator("section").filter({ has: page.getByRole("heading", { name: text.panel, exact: true }) });
     await expect(panel.getByText(text.credit)).toBeVisible();
     await expect(panel.getByText(text.store, { exact: true })).toBeVisible();
+    // Staff compare the bike in front of them with what the other store saw.
+    await expect(panel.getByText("Scratched top tube")).toBeVisible();
+    await expect(panel.getByRole("link", { name: text.photo })).toHaveAttribute("href", "/api/admin/trade-ins/t1/photos/p2");
     await expect(page.getByRole("button", { name: text.collected })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(await page.evaluate(() => innerWidth));
     await page.screenshot({ path: testInfo.outputPath(`desk-order-${locale}.png`), fullPage: true });
