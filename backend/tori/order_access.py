@@ -15,6 +15,7 @@ from tori.auth import rate_limit, require_origin, token_hash
 from tori.checkout import lock_login_user
 from tori.db import Database
 from tori.models import (
+    AccountDeletion,
     Booking,
     GuestSession,
     MailProof,
@@ -62,6 +63,19 @@ def customer(request: Request, db: Database) -> User:
     if user is None or user.role != "customer":
         raise HTTPException(401, detail={"code": "customer_session_required"})
     return user
+
+
+def account_deleted(db: Session, user_id: UUID) -> bool:
+    """Its words are gone for good: new ones about it would stay for ever."""
+    return (
+        db.scalar(
+            select(AccountDeletion.id).where(
+                AccountDeletion.user_id == user_id,
+                AccountDeletion.confirmed_at.is_not(None),
+            )
+        )
+        is not None
+    )
 
 
 def lock_photo_limit(db: Session, owner_id: UUID) -> None:

@@ -48,7 +48,8 @@ from test_rewards import (
 )
 from test_size_exchange import act, add_size, asked, done, passed
 
-from tori.account_deletion import erase
+from tori.account_deletion import blockers, erase
+from tori.account_export import account_data
 from tori.auth import token_hash
 from tori.db import database_engine
 from tori.main import app
@@ -1284,6 +1285,104 @@ def test_a_size_exchange_gives_no_second_first_year_service(shop: Shop) -> None:
     assert first_service(buyer, order_id)[0]["can_book"] is True
 
 
+def test_a_returned_bike_takes_its_free_visit_along(shop: Shop) -> None:
+    buyer, admin, sku, stores = shop
+    large = add_size(sku, "L", stores)
+    order_id = card_order(buyer, sku, stores[0])
+    capture(order_id)
+    collect(admin, order_id)
+    [bought] = first_service(buyer, order_id)
+    day = soon_day(stores[0])
+    first, *_ = starts(buyer, stores[0], day, "first-year-service")
+    status, visit = book_service(
+        buyer, order_id, bought["unit_id"], stores[0], first, "visit"
+    )
+    assert status == 201, visit
+    # An exchange keeps the visit: it is for the bike the customer now has.
+    exchange(buyer, admin, order_id, large)
+    [held] = first_service(buyer, order_id)
+    assert (held["booking_id"], held["booking_state"]) == (visit["id"], "booked")
+
+    mark = audit_mark()
+    claim = asked(buyer, order_id, None)
+    done(act(admin, order_id, claim, "approve"))
+    done(act(admin, order_id, claim, "receive", **passed))
+    booking = f"/api/bookings/{visit['id']}"
+    assert buyer.get(booking).json()["state"] == "booked"
+    done(act(admin, order_id, claim, "settle"))
+    # The order page no longer shows the bike, so nobody could cancel it there.
+    assert first_service(buyer, order_id) == []
+    assert buyer.get(booking).json()["state"] == "cancelled_by_shop"
+    assert "booking.action" in audit_actions(mark)
+    assert first in starts(buyer, stores[0], day, "first-year-service")
+    with Session(database_engine()) as db:
+        owner = db.get_one(User, buyer_id(sku))
+        assert "workshop" not in blockers(db, owner)
+        assert [
+            event["action"]
+            for event in db.get_one(Assessment, UUID(str(visit["id"]))).events
+        ] == ["cancel"]
+
+
+def test_no_free_visit_for_a_bike_on_its_way_back(shop: Shop) -> None:
+    buyer, admin, sku, stores = shop
+    order_id = card_order(buyer, sku, stores[0])
+    capture(order_id)
+    collect(admin, order_id)
+    [bike] = first_service(buyer, order_id)
+    assert bike["can_book"] is True
+    start = starts(buyer, stores[0], soon_day(stores[0]), "first-year-service")[0]
+    claim = asked(buyer, order_id, None)
+    assert first_service(buyer, order_id)[0]["can_book"] is False
+    assert book_service(
+        buyer, order_id, bike["unit_id"], stores[0], start, "returning"
+    ) == (409, {"code": "first_service_unavailable"})
+    # The bike stays after all, and so does its free visit.
+    done(act(admin, order_id, claim, "reject"))
+    assert first_service(buyer, order_id)[0]["can_book"] is True
+
+
+def test_a_credit_whose_old_bike_the_store_took_comes_back_usable(
+    shop: Shop,
+) -> None:
+    buyer, admin, sku, stores = shop
+    credit = quoted_credit(sku, stores[0], 2_000_000)
+    order_id = credit_purchase(buyer, sku, stores[0], credit)
+    capture(order_id)
+    collect_checked(admin, order_id)
+    # A fault can show long after the thirty days of the quote.
+    expire_credit(credit)
+    assert return_unit(buyer, admin, order_id, 0, "faulty") == 4_500_125
+    [mine] = buyer.get("/api/me/trade-ins").json()
+    assert (mine["order_id"], mine["usable"]) == (None, True)
+    left = datetime.fromisoformat(mine["expires_at"]) - datetime.fromisoformat(
+        mine["updated_at"]
+    )
+    assert left == timedelta(days=30)
+
+
+def test_giving_a_credit_back_does_not_wait_for_the_customer(shop: Shop) -> None:
+    buyer, admin, sku, stores = shop
+    credit = quoted_credit(sku, stores[0], 2_000_000)
+    order_id = credit_purchase(buyer, sku, stores[0], credit)
+    capture(order_id)
+    collect_checked(admin, order_id)
+    claim = asked(buyer, order_id, None)
+    done(act(admin, order_id, claim, "approve"))
+    done(act(admin, order_id, claim, "receive", **passed))
+    # A customer's request holds the account and then waits for the order: if the desk,
+    # which holds the order, waited for the account, neither could go on.
+    with (
+        ThreadPoolExecutor(max_workers=1) as pool,
+        Session(database_engine()) as db,
+        db.begin(),
+    ):
+        db.get_one(User, buyer_id(sku), with_for_update=True)
+        settled = pool.submit(act, admin, order_id, claim, "settle")
+        done(settled.result(timeout=10))
+    assert credit_order(credit) is None
+
+
 def test_the_desk_order_shows_the_trade_in_it_was_paid_with(shop: Shop) -> None:
     buyer, admin, sku, stores = shop
     credit = quoted_credit(sku, stores[1], 9_000_000)
@@ -1661,6 +1760,50 @@ def test_deleting_the_account_declines_an_open_trade_in(shop: Shop) -> None:
         assert db.get_one(TradeIn, quoted).status == "quoted"
     waiting = admin.get("/api/admin/trade-ins").json()
     assert str(asked_for) not in {item["id"] for item in waiting}
+
+
+def test_no_new_words_on_the_trade_in_of_a_deleted_account(shop: Shop) -> None:
+    buyer, admin, sku, stores = shop
+    credit = quoted_credit(sku, stores[0], 2_000_000)
+    assert buyer.post("/api/me/deletion", headers=headers).status_code == 200
+    with Session(database_engine()) as db:
+        request = db.scalars(
+            select(AccountDeletion.id).where(AccountDeletion.user_id == buyer_id(sku))
+        ).one()
+    confirmed = admin.post(
+        f"/api/admin/account-deletions/{request}/confirm", headers=headers
+    )
+    assert confirmed.status_code == 204, confirmed.text
+    for action in ("quote", "decline"):
+        late = admin.post(
+            f"/api/admin/trade-ins/{credit}/{action}",
+            headers=headers,
+            json={"revision": 1, "credit_vnd": 5, "note": "Called Jo"},
+        )
+        assert late.status_code == 409, late.text
+        assert late.json()["detail"]["code"] == "trade_in_closed"
+
+
+def test_the_export_tells_what_the_order_page_tells_about_the_old_bike(
+    shop: Shop,
+) -> None:
+    buyer, admin, sku, stores = shop
+    credit = quoted_credit(sku, stores[0], 2_000_000)
+    order_id = credit_purchase(buyer, sku, stores[0], credit)
+    capture(order_id)
+
+    def exported() -> dict[str, object]:
+        with Session(database_engine()) as db:
+            owner = db.get_one(User, buyer_id(sku))
+            [order] = account_data(db, owner, database_time(db))["orders"]
+            return dict(order)
+
+    assert exported()["trade_in_minor"] == 2_000_000
+    assert exported()["trade_in_refusal"] is None
+    assert refuse(admin, order_id)[0] == 200
+    page = buyer.get(f"/api/orders/{order_id}").json()["trade_in_refusal"]
+    assert page["reason"] == "The frame is cracked"
+    assert exported()["trade_in_refusal"] == page
 
 
 def test_two_orders_cannot_spend_one_credit(shop: Shop) -> None:
