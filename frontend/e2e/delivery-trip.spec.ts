@@ -12,7 +12,7 @@ function ride(over: Trip = {}): Trip {
   };
 }
 
-type Parcel = { id: string; status: string; place: string | null; delivered_at: string | null; trip: Trip | null };
+type Parcel = { id: string; status: string; place: string | null; delivered_at: string | null; trip: Trip | null; down?: boolean };
 const parcel = (over: Partial<Parcel> = {}): Parcel => ({ id: "parcel", status: "shipped", place: "Phường Phú Nhuận", delivered_at: null, trip: ride(), ...over });
 
 /** An order page whose parcels the test moves by hand; everything else comes from the real build. */
@@ -25,7 +25,7 @@ async function openOrder(page: Page, first: Partial<Parcel> = {}, order: object 
     shipments: parcels.map(({ id, status }) => ({ id, status, promised_on: "2027-01-12", tracking: null })), workshop: [], transfers: [], refunds: [],
     aftercare: { cancel_pickup: false, cancel_shipment_ids: [], return_units: [], return_claims: [] }, ...order,
   } }));
-  await page.route(`**/api${path}/trips`, (route) => route.fulfill({ json: {
+  await page.route(`**/api${path}/trips`, (route) => now.down ? route.fulfill({ status: 503, json: {} }) : route.fulfill({ json: {
     server_time: "2027-01-12T02:00:48Z",
     deliveries: parcels.filter(({ trip }) => trip).map(({ id, ...row }) => ({ ...row, shipment_id: id, store_id: 1, promised_on: "2027-01-12" })),
   } }));
@@ -176,13 +176,42 @@ test("shows only the reason once a missed parcel goes back", async ({ page }) =>
   await expect(page.getByText("Đã hủy", { exact: true })).toBeVisible();
 });
 
-const desk = async (page: Page, over: object, trip: Trip | null) => {
+test("still says that a refused parcel was a simulation, on its way back and at the store", async ({ page }) => {
+  const order = { cancelled: true, state: "kept" };
+  const now = await openOrder(page, { status: "returning", trip: ride({ state: "returning", rate: 0 }) }, order);
+  await expect(card(page)).toHaveText("Giao hàng mô phỏng");
+  await expect(page.getByText(honest)).toHaveCount(1);
+  now.status = "returned";
+  order.state = "closed";
+  await page.reload();
+  await expect(page.getByText("Đã về cửa hàng")).toBeVisible();
+  await expect(card(page)).toHaveText("Giao hàng mô phỏng");
+});
+
+const unknown = "Chưa tải được trạng thái giao hàng mô phỏng. Đang thử lại.";
+test("says that a ride is simulated also when its state cannot be loaded, and asks again", async ({ page }) => {
+  await page.clock.install();
+  const sent = { status: "shipped", promised_on: "2027-01-12" };
+  const now = await openOrder(page, { down: true }, { shipments: [{ ...sent, id: "parcel", tracking: null }, { ...sent, id: "carried", tracking: "VN1" }] });
+  const simulated = page.getByRole("region", { name: /^Giao hàng mô phỏng/ });
+  await expect(simulated.getByRole("alert")).toHaveText(unknown);
+  // The parcel with a number really is on the road.
+  await expect(simulated).toHaveCount(1);
+  await expect(page.getByRole("listitem").filter({ hasText: "VN1" })).not.toContainText("mô phỏng");
+  now.down = false;
+  await page.clock.fastForward(15_000);
+  await expect(simulated.getByRole("heading")).toContainText("Đang tới");
+  await expect(page.getByText(unknown)).toHaveCount(0);
+});
+
+/** No trip given: the test answers for the trips itself. */
+const desk = async (page: Page, over: object, trip: Trip | null | undefined) => {
   await page.route("**/api/me", (route) => route.fulfill({ json: { email: "staff@example.test", role: "staff" } }));
   await page.route(`**/api/admin${path}`, (route) => route.fulfill({ json: {
     id: "trip-browser-fixture", state: "kept", payment_reviews: [], operator_store_id: 1, pickup: null, transfers: [], units: [], returns: [],
     shipments: [{ id: "parcel", store_id: 1, status: "shipped", promised_on: "2027-01-12", tracking: null, cash_delivery_attempts: 0 }], ...over,
   } }));
-  await page.route(`**/api/admin${path}/trips`, (route) => route.fulfill({ json: {
+  if (trip !== undefined) await page.route(`**/api/admin${path}/trips`, (route) => route.fulfill({ json: {
     server_time: "2027-01-12T02:00:48Z", deliveries: trip ? [{ shipment_id: "parcel", store_id: 1, status: "shipped", promised_on: "2027-01-12", delivered_at: null, place: null, trip }] : [],
   } }));
   await page.goto(`/admin${path}`);
@@ -201,6 +230,19 @@ test("the desk starts no simulation for a parcel with a tracking number", async 
   await expect(page.getByText("Kiện hàng đã có mã vận đơn nên không giao mô phỏng được.")).toBeVisible();
   await expect(page.getByRole("button", { name: /mô phỏng/ })).toHaveCount(0);
   await expect(card(page)).toHaveCount(0);
+});
+
+test("the desk starts no simulation for a cash order and says why", async ({ page }) => {
+  await desk(page, { cash: { method: "cash_delivery", state: "cash_due", amount_minor: 480_000, currency: "VND" }, shipments: [{ id: "parcel", store_id: 1, status: "preparing", promised_on: "2027-01-12", tracking: null, cash_delivery_attempts: 0 }] }, null);
+  await expect(page.getByText("Đơn trả tiền mặt không giao mô phỏng được")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Xác nhận gửi" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /mô phỏng/ })).toHaveCount(0);
+});
+
+test("the desk says when the state of a ride cannot be loaded", async ({ page }) => {
+  await page.route(`**/api/admin${path}/trips`, (route) => route.fulfill({ status: 503, json: {} }));
+  await desk(page, {}, undefined);
+  await expect(card(page).getByRole("alert")).toHaveText(unknown);
 });
 
 test("a finger on the map still moves the page", async ({ page, isMobile }) => {
@@ -278,6 +320,23 @@ test("keeps still for reduced motion until asked", async ({ page }) => {
   await card(page).getByRole("button", { name: "Cho chuyển động" }).click();
   await expect.poll(async () => JSON.stringify(await rider.boundingBox())).not.toBe(JSON.stringify(place));
 });
+
+for (const [name, state] of [["with reduced motion", "moving"], ["on a paused trip", "paused"]] as const) {
+  test(`moves the marker on the open map to the next step ${name}`, async ({ page }) => {
+    if (state === "moving") await page.emulateMedia({ reducedMotion: "reduce" });
+    const still = state === "paused" ? { state, rate: 0 } : {};
+    const now = await openOrder(page, { trip: ride(still) });
+    await openMap(page);
+    const rider = card(page).getByRole("img", { name: "Chim Tori đang giao hàng" });
+    const target = card(page).getByRole("img", { name: /Phú Nhuận/ });
+    const gap = async () => { const [a, b] = [(await rider.boundingBox())!, (await target.boundingBox())!]; return Math.hypot(a.x + a.width / 2 - b.x - b.width / 2, a.y + a.height / 2 - b.y - b.height / 2); };
+    const before = await gap();
+    now.trip = ride({ ...still, step: "near", fraction: .85, remaining_seconds: 18, position: line[3], revision: 2 });
+    await page.getByRole("button", { name: "Cập nhật trạng thái" }).click();
+    await expect(card(page).getByRole("listitem").filter({ hasText: "Sắp đến nơi" })).toHaveAttribute("aria-current", "step");
+    await expect.poll(gap).toBeLessThan(before - 40);
+  });
+}
 
 test("keeps the names of both ends clear of the bird", async ({ page }) => {
   type Box = { x: number; y: number; width: number; height: number };

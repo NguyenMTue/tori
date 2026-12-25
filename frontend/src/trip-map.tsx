@@ -56,8 +56,8 @@ const copy = {
   en: { "Map.Title": "Map of the simulated delivery", "Marker.Title": "Point on the map", "CooperativeGesturesHandler.MobileHelpText": "Use two fingers to move the map" },
 };
 
-export default function TripMap({ locale, road, share, moving, tilted, store, target, onFail }: {
-  locale: Locale; road: Road; share: () => number; moving: boolean; tilted: boolean; store: string; target: string; onFail: () => void;
+export default function TripMap({ locale, road, share, stand, tilted, store, target, onFail }: {
+  locale: Locale; road: Road; share: () => number; /** Where the marker stands; none while it moves. */ stand?: number; tilted: boolean; store: string; target: string; onFail: () => void;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const courier = useRef<HTMLDivElement>(null);
@@ -119,7 +119,7 @@ export default function TripMap({ locale, road, share, moving, tilted, store, ta
     const { map, rider } = ready;
     let frame = 0, painted = -Infinity, heading: number | undefined;
     const draw = (now: number) => {
-      const covered = share();
+      const covered = stand ?? share();
       const { here, ridden } = along(road.line, covered);
       rider.setLngLat(here);
       if (now - painted > 400) {
@@ -133,11 +133,11 @@ export default function TripMap({ locale, road, share, moving, tilted, store, ta
         heading = (heading ?? wanted) + turn * .04;
         map.jumpTo({ center: here, zoom: 16.2, pitch: 58, bearing: heading });
       }
-      if (moving) frame = requestAnimationFrame(draw);
+      if (stand === undefined) frame = requestAnimationFrame(draw);
     };
     draw(performance.now());
     return () => cancelAnimationFrame(frame);
-  }, [ready, tilted, moving, share, road]);
+  }, [ready, tilted, stand, share, road]);
 
   return <div className="trip-map" data-ready={!!ready || undefined} data-tilted={tilted || undefined}>
     <div ref={box} className="trip-canvas" />

@@ -26,7 +26,7 @@ const copy = {
     tilt: "Xem 3D", flat: "Xem từ trên xuống", drawn: "Xem đường vẽ", map: "Xem bản đồ", stop: "Dừng chuyển động", go: "Cho chuyển động", loading: "Đang mở bản đồ…",
     about: (place: string) => `Điểm đến trên bản đồ là khoảng giữa ${place}, không phải địa chỉ của bạn. Vị trí cửa hàng cũng chỉ là ước chừng.`,
     aboutDesk: (place: string) => `Điểm đến trên bản đồ là khoảng giữa ${place}, không phải địa chỉ của khách. Vị trí cửa hàng cũng chỉ là ước chừng.`, far: "Bản đồ chỉ có cho nội thành Hà Nội và TP. Hồ Chí Minh, nên đây là đường vẽ minh họa.", broken: "Không mở được bản đồ, nên đây là đường vẽ minh họa. Các bước bên dưới vẫn đúng.",
-    store: "Cửa hàng Tori", target: (place: string | null) => place ? `Khoảng ${place}` : "Nơi nhận", picture: "Hình vẽ chim Tori trên đường giao hàng mô phỏng", late: "Mất kết nối. Đang thử lại.",
+    store: "Cửa hàng Tori", target: (place: string | null) => place ? `Khoảng ${place}` : "Nơi nhận", picture: "Hình vẽ chim Tori trên đường giao hàng mô phỏng", late: "Mất kết nối. Đang thử lại.", unknown: "Chưa tải được trạng thái giao hàng mô phỏng. Đang thử lại.",
   },
   en: {
     label: "Simulated delivery", honest: "This is a simulation for a course. There is no carrier and no real parcel on the road.",
@@ -36,7 +36,7 @@ const copy = {
     tilt: "View in 3D", flat: "View from above", drawn: "View drawn road", map: "View map", stop: "Stop motion", go: "Allow motion", loading: "Opening the map…",
     about: (place: string) => `The destination on the map is roughly the middle of ${place}, not your address. The store's position is approximate too.`,
     aboutDesk: (place: string) => `The destination on the map is roughly the middle of ${place}, not the customer's address. The store's position is approximate too.`, far: "The map covers only the inner areas of Hanoi and Ho Chi Minh City, so this is a drawing.", broken: "The map could not open, so this is a drawing. The steps below are still correct.",
-    store: "Tori store", target: (place: string | null) => place ? `Around ${place}` : "Destination", picture: "Drawing of the Tori bird on the simulated delivery road", late: "Connection lost. Trying again.",
+    store: "Tori store", target: (place: string | null) => place ? `Around ${place}` : "Destination", picture: "Drawing of the Tori bird on the simulated delivery road", late: "Connection lost. Trying again.", unknown: "Could not load the state of the simulated delivery. Trying again.",
   },
 };
 // Where the marker stands when it does not move: at the start of its step.
@@ -89,7 +89,7 @@ export function useTrips(path: string | undefined, version: number) {
 }
 
 /** An order asks about its rides only once a parcel has left. */
-export const hasLeft = ({ status }: { status: string }) => ["shipped", "delivered", "returning"].includes(status);
+export const hasLeft = ({ status }: { status: string }) => ["shipped", "delivered", "returning", "returned"].includes(status);
 
 class MapBoundary extends Component<{ onFail: () => void; children: ReactNode }, { failed: boolean }> {
   state = { failed: false };
@@ -158,7 +158,7 @@ export function TripCard({ locale, path, row, seen, name, desk, cashDue }: { loc
   }, []);
 
   if (trip.state === "returning") return <section className="trip" aria-label={name ?? text.label}>
-    <div className="trip-text"><span className="trip-label">{text.label}</span><p>{text.reason}: {trip.failed_reason}</p></div>
+    <div className="trip-text"><span className="trip-label">{text.label}</span>{trip.failed_reason && <p>{text.reason}: {trip.failed_reason}</p>}</div>
   </section>;
 
   const clock = (value: string | number) => new Intl.DateTimeFormat(locale === "vi" ? "vi-VN" : "en-US", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Ho_Chi_Minh" }).format(new Date(value));
@@ -174,7 +174,7 @@ export function TripCard({ locale, path, row, seen, name, desk, cashDue }: { loc
   return <section className="trip" aria-label={name ?? text.label}>
     <div className="trip-view" data-map={map || undefined}>
       {map ? <MapBoundary onFail={fail}><Suspense fallback={<p role="status">{text.loading}</p>}>
-        {road ? <TripMap key={`${trip.id}:${locale}:${theme}`} locale={locale} road={road} share={share} moving={moving} tilted={tilted} store={text.store} target={target} onFail={fail} /> : <p role="status">{text.loading}</p>}
+        {road ? <TripMap key={`${trip.id}:${locale}:${theme}`} locale={locale} road={road} share={share} stand={moving ? undefined : share()} tilted={tilted} store={text.store} target={target} onFail={fail} /> : <p role="status">{text.loading}</p>}
       </Suspense></MapBoundary> : <DrawnRoad share={share()} moving={moving} label={text.picture} store={text.store} target={target} />}
     </div>
     <div className="trip-text">
@@ -196,6 +196,15 @@ export function TripCard({ locale, path, row, seen, name, desk, cashDue }: { loc
       </div>
       {broken ? <p className="trip-note" role="status">{text.broken}</p> : map && row.place && <p className="trip-note">{desk ? text.aboutDesk(row.place) : text.about(row.place)}</p>}
     </div>
+  </section>;
+}
+
+/** In place of the card until the trips are known: a parcel that left without a number is a simulated one. */
+export function TripUnknown({ locale, shipment, seen, late, name }: { locale: Locale; shipment: { status: string; tracking: string | null }; seen?: Seen; late: boolean; name?: string }) {
+  const text = copy[locale];
+  if (!hasLeft(shipment) || shipment.tracking || (seen && !late)) return null;
+  return <section className="trip" aria-label={name ?? text.label}>
+    <div className="trip-text"><span className="trip-label">{text.label}</span>{late && <p role="alert">{text.unknown}</p>}</div>
   </section>;
 }
 

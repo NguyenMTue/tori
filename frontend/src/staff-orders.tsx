@@ -66,6 +66,7 @@ const problems: Record<string, { vi: string; en: string }> = {
   exchange_out_of_stock: { vi: "Món mới đã hết ở cửa hàng này. Có thể duyệt như trả hàng.", en: "The new item is out of stock at this store. You can approve it as a return." },
   exchange_price_differs: { vi: "Món mới nay đã khác giá. Có thể duyệt như trả hàng.", en: "The new item now has a different price. You can approve it as a return." },
   parcel_has_tracking: { vi: "Kiện hàng này đã có mã vận đơn nên không giao mô phỏng được. Hãy tải lại đơn.", en: "This parcel already has a tracking number, so its delivery cannot be simulated. Reload the order." },
+  cash_not_simulated: { vi: "Đơn trả tiền mặt không giao mô phỏng được. Hãy tải lại đơn.", en: "The delivery of a cash order cannot be simulated. Reload the order." },
   exchange_unavailable: { vi: "Món mới không còn bán. Có thể duyệt như trả hàng.", en: "The new item is no longer sold. You can approve it as a return." },
 };
 
@@ -146,7 +147,7 @@ export function StaffOrder({ locale, role }: { locale: Locale; role: string }) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
   const [acted, setActed] = useState(0);
-  const trips = useTrips(data?.state === "kept" && data.shipments.some(hasLeft) ? path : undefined, acted);
+  const trips = useTrips(data?.shipments.some(hasLeft) ? path : undefined, acted);
   const stores = useStores();
   const storeOf = (id: number) => {
     const store = stores?.find((item) => item.id === id);
@@ -206,7 +207,7 @@ export function StaffOrder({ locale, role }: { locale: Locale; role: string }) {
         }}><label>{vi ? "Mã vận đơn" : "Tracking number"}<input name="tracking" required maxLength={200} /></label>
           <WaitButton type="submit" busy={busy} error={problem}>{vi ? "Xác nhận gửi" : "Dispatch"}</WaitButton></form>}
         {data.state === "kept" && row.status === "shipped" && data.cash?.state !== "cash_due" && <WaitButton busy={busy} error={problem} onClick={() => void act(`/shipments/${row.id}/deliver`)}>{vi ? "Xác nhận đã giao" : "Mark delivered"}</WaitButton>}
-        {data.state === "kept" && <TripDesk locale={locale} path={path} shipment={row} seen={trips.seen} name={data.shipments.length > 1 ? `${vi ? "Giao hàng mô phỏng" : "Simulated delivery"}, ${storeOf(row.store_id)}` : undefined} cashDue={data.cash?.state === "cash_due"} busy={busy} error={problem} act={act} />}
+        {(data.state === "kept" || row.status === "returned") && <TripDesk locale={locale} path={path} shipment={row} {...trips} name={data.shipments.length > 1 ? `${vi ? "Giao hàng mô phỏng" : "Simulated delivery"}, ${storeOf(row.store_id)}` : undefined} cashDue={data.cash?.state === "cash_due"} busy={busy} error={problem} act={act} />}
       </section>)}
       <TripNotes locale={locale} {...trips} />
       {data.transfers.map((row) => <section key={row.id} className="admin-panel">
