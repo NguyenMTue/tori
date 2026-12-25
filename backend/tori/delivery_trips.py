@@ -17,7 +17,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy import select
 
-from tori.admin_audit import audit_change
+from tori.admin_audit import AuditAction, audit_change
 from tori.cash import CashAbsence, cash_delivery
 from tori.checkout import conflict
 from tori.db import Database
@@ -402,16 +402,29 @@ TripAction = Annotated[
 ]
 
 
+steered: dict[str, AuditAction] = {
+    "pause": "trip.pause",
+    "resume": "trip.resume",
+    "next": "trip.next",
+    "speed": "trip.speed",
+}
+
+
 def audit_trip(
-    db: Database, actor_id: UUID, shipment: Shipment, details: dict[str, str | int]
+    db: Database,
+    actor_id: UUID,
+    shipment: Shipment,
+    action: AuditAction,
+    speed: int | None = None,
 ) -> None:
+    # Whole numbers only: the change log, also that of the release before, reads no text.
     audit_change(
         db,
         actor_id,
-        "shipment.trip",
+        action,
         subject_id=shipment.id,
         store_id=shipment.store_id,
-        details=details,
+        details={"speed": speed} if speed else None,
     )
 
 
@@ -450,15 +463,15 @@ def steer(
         settle(trip, now)
         if trip.arrived_at is not None:
             raise conflict("trip_arrived", revision=trip.revision)
-        details: dict[str, str | int] = {"action": data.action}
         if isinstance(data, TripSpeed):
-            trip.speed = details["speed"] = data.speed
+            trip.speed = data.speed
         elif data.action == "next":
             skip(trip, now)
         else:
             trip.paused = data.action == "pause"
         trip.revision += 1
-        audit_trip(db, actor.id, shipment, details)
+        speed = data.speed if isinstance(data, TripSpeed) else None
+        audit_trip(db, actor.id, shipment, steered[data.action], speed)
         db.flush()
         return delivery_view(db, order, shipment, now)
 
@@ -573,6 +586,6 @@ def start(
                 moved_at=now,
             )
         )
-        audit_trip(db, actor.id, shipment, {"action": "start", "pace": pace})
+        audit_trip(db, actor.id, shipment, "trip.start")
         db.flush()
         return delivery_view(db, order, shipment, now)

@@ -18,6 +18,7 @@ from test_cash import (
 )
 from test_checkout import headers, origin, pay_request, set_price, staff_login
 
+from tori.admin_audit import audit_change
 from tori.auth import token_hash
 from tori.cash import cash_delivery
 from tori.db import database_engine
@@ -293,22 +294,48 @@ def test_staff_pause_speed_up_and_skip_a_trip(
     # Each change staff made is on the record, the refused ones are not.
     with Session(database_engine()) as db:
         logged = db.execute(
-            select(AdminAuditEvent.store_id, AdminAuditEvent.details)
+            select(
+                AdminAuditEvent.store_id,
+                AdminAuditEvent.action,
+                AdminAuditEvent.details,
+            )
             .where(
                 AdminAuditEvent.subject_id == shipment["id"],
-                AdminAuditEvent.action == "shipment.trip",
+                AdminAuditEvent.action.startswith("trip."),
             )
             .order_by(AdminAuditEvent.id)
         ).all()
     assert {row.store_id for row in logged} == {store}
-    assert [row.details for row in logged] == [
-        {"action": "start", "pace": "demo"},
-        {"action": "pause"},
-        {"action": "resume"},
-        {"action": "speed", "speed": 10},
-        {"action": "next"},
-        {"action": "next"},
+    assert [(row.action, row.details) for row in logged] == [
+        ("trip.start", None),
+        ("trip.pause", None),
+        ("trip.resume", None),
+        ("trip.speed", {"speed": 10}),
+        ("trip.next", None),
+        ("trip.next", None),
     ]
+
+
+@pytest.mark.parametrize("checkout_data", ["accessory"], indirect=True)
+def test_the_change_log_opens_with_trips_and_trade_ins(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    buyer, sku, stores = checkout_data
+    _, path, store, _ = hanoi_order(buyer, sku, stores)
+    with client("admin") as admin:
+        staff_login(admin, None)
+        steer(admin, path, action="start", pace="demo")
+        steer(admin, path, action="speed", revision=1, speed=10)
+        with Session(database_engine()) as db, db.begin():
+            actor = db.scalars(select(AdminAuditEvent.actor_id)).first()
+            assert actor is not None
+            quote = {"old_vnd": None, "new_vnd": 5_000_000}
+            audit_change(db, actor, "trade_in.quote", store_id=store, details=quote)
+        page = admin.get("/api/admin/audit")
+        assert page.status_code == 200, page.text
+        rows = {row["action"]: row["details"] for row in page.json()["entries"]}
+        assert rows["trade_in.quote"] == quote
+        assert rows["trip.start"] is None and rows["trip.speed"] == {"speed": 10}
 
 
 @pytest.mark.parametrize("checkout_data", ["accessory"], indirect=True)
@@ -343,8 +370,8 @@ def test_a_failed_attempt_keeps_its_reason_and_the_next_start_is_a_new_attempt(
     assert sorted(logged) == [
         "shipment.dispatch",
         "shipment.miss",
-        "shipment.trip",
-        "shipment.trip",
+        "trip.start",
+        "trip.start",
     ]
 
 
