@@ -12,7 +12,7 @@
 .chat-turn { display: grid; align-content: start; gap: 1rem; padding-block: .5rem 1.75rem; }
 /* Room below the newest question, so it stays in place while the answer grows. */
 .chat-turn:last-child:not(:first-child) { min-height: 100%; }
-.chat-question { justify-self: end; max-width: 85%; padding: .6rem 1rem; background: var(--stage); border-radius: 1.2rem 1.2rem .3rem 1.2rem; white-space: pre-line; }
+.chat-question { justify-self: end; max-width: 85%; padding: .6rem 1rem; background: var(--stage); border-radius: var(--radius) var(--radius) var(--radius-sm) var(--radius); white-space: pre-line; }
 .chat-answer { display: grid; grid-template-columns: 1.75rem minmax(0, 1fr); gap: .75rem; }
 .chat-answer > .bird-mark { width: 1.75rem; height: auto; color: var(--inverse); transform-origin: 55% 90%; }
 .chat-answer > div { display: grid; justify-items: start; gap: .8rem; min-width: 0; }
@@ -24,7 +24,7 @@
 .chat-goods { display: grid; gap: .25rem; width: 100%; padding: 0; list-style: none; }
 .chat-goods li { display: grid; grid-template-columns: 4.75rem minmax(0, 1fr); align-items: center; gap: .85rem; padding-block: .5rem; border-top: 1px solid var(--line); }
 .chat-goods :is(.cutout, .photo-disc) { width: 4.75rem; height: 3.5rem; object-fit: contain; }
-.chat-goods .photo-disc { display: grid; overflow: hidden; border-radius: .6rem; }
+.chat-goods .photo-disc { display: grid; overflow: hidden; border-radius: var(--radius-md); }
 .chat-goods .photo-disc > * { width: 100%; height: 100%; object-fit: contain; font-size: .7rem; }
 .chat-goods a { font-weight: 600; }
 .chat-goods p { display: flex; flex-wrap: wrap; gap: .1rem .75rem; font-variant-numeric: tabular-nums; }
@@ -37,7 +37,7 @@
 .chat-comparison .link { display: inline-block; margin-top: .75rem; }
 .chat-comparison tbody th { min-width: 5.5rem; font-weight: 500; color: var(--muted); }
 
-.chat-proposal, .chat-handover { display: grid; gap: .5rem; width: 100%; padding: 1rem 1.1rem; background: var(--panel); border: 1px solid var(--line); border-radius: 1.2rem; }
+.chat-proposal, .chat-handover { display: grid; gap: .5rem; width: 100%; padding: 1rem 1.1rem; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
 .chat-handover label { display: flex; align-items: center; gap: .65rem; font-weight: 500; }
 .chat-handover blockquote { display: grid; gap: .3rem; margin: 0; font-size: .875rem; color: var(--muted); }
 
@@ -73,7 +73,7 @@
   display: flex; flex-direction: column;
   width: min(27rem, calc(100vw - 2rem)); height: min(46rem, calc(100dvh - 2rem));
   color: var(--text); background: var(--surface); overflow: hidden;
-  border: 1px solid var(--line); border-radius: 1.4rem;
+  border: 1px solid var(--line); border-radius: var(--radius);
   box-shadow: 0 1rem 3rem var(--bench-shadow);
 }
 .chat-panel > header { display: flex; align-items: center; gap: .1rem; padding: .5rem .5rem .5rem 1.1rem; color: var(--on-inverse); background: var(--inverse); }
@@ -99,11 +99,15 @@
 @media (min-width: 721px) {
   body:has(.film-switch) .chat-open { bottom: calc(clamp(1.75rem, 7svh, 4.5rem) + 4rem); }
 }
+/* Above the pay bar of the cart, which is as wide as in shop.css. */
+@media (max-width: 860px) {
+  body:has(.cart-checkout) .chat-open { bottom: calc(5.5rem + env(safe-area-inset-bottom)); }
+}
 @media (max-width: 720px) {
   .chat-panel { inset: 0; width: 100%; height: 100dvh; border: 0; border-radius: 0; }
   .chat-panel > .chat { padding-bottom: max(.7rem, env(safe-area-inset-bottom)); }
-  /* Above the pay bar of the cart and the buy button of a product. */
-  body:has(.cart-checkout, main > .product) .chat-open { bottom: calc(5.5rem + env(safe-area-inset-bottom)); }
+  /* Above the buy button of a product. */
+  body:has(main > .product) .chat-open { bottom: calc(5.5rem + env(safe-area-inset-bottom)); }
   /* The home page opens with links of its own down there, so the bird comes with the scrolling. */
   @supports (animation-timeline: scroll()) {
     body:has(main > .home) .chat-open { animation: chat-arrive linear both; animation-timeline: scroll(root); animation-range: 0 40svh; }

@@ -16,6 +16,7 @@ import type { Locale } from "./api";
 import { AdminMenu, AdminNav } from "./admin-nav";
 import { AdminCsv } from "./admin-csv";
 import { AdminRewards } from "./admin-rewards";
+import { useChat } from "./chat";
 import { clearDraft } from "./checkout-draft";
 import { StaffOrder, StaffOrders } from "./staff-orders";
 import { ReviewDesk } from "./review-desk";
@@ -275,6 +276,8 @@ export function Admin({ locale, dark, setDark }: { locale: Locale; dark: boolean
     return () => controller.abort();
   }, []);
 
+  const { forget } = useChat();
+
   async function signIn(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -284,6 +287,7 @@ export function Admin({ locale, dark, setDark }: { locale: Locale; dark: boolean
       setProfile(await request<Profile>("/auth/login", {
         method: "POST", body: JSON.stringify({ email: form.get("email"), password: form.get("password") }),
       }));
+      forget(false); // The tab may still show the talk of a customer.
     } catch {
       setError(true);
     } finally {
@@ -297,6 +301,7 @@ export function Admin({ locale, dark, setDark }: { locale: Locale; dark: boolean
     try {
       await request("/logout", { method: "POST" });
       clearDraft();
+      forget(false);
       setProfile(null);
     } catch {
       setError(true);

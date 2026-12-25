@@ -1,4 +1,4 @@
-import { createContext, memo, useContext, useEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
+import { createContext, memo, useContext, useEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { Dialog } from "@base-ui/react/dialog";
 import { ArrowUp, Headset, Square, SquarePen, ThumbsDown, ThumbsUp, X } from "lucide-react";
 import { Link, useMatch } from "react-router";
@@ -17,7 +17,7 @@ const words = {
   vi: {
     open: "Trò chuyện với Tori", title: "Trợ lý AI của Tori", close: "Đóng khung chat", fresh: "Chat mới",
     hello: "Bạn cần tìm xe, chọn cỡ, hỏi giá, phí giao hay sửa xe? Mình đọc dữ liệu của cửa hàng rồi trả lời ngay.",
-    kept: "Câu nào mình trả lời chưa tốt sẽ được cửa hàng xem lại, và xóa sau 90 ngày.",
+    kept: "Câu nào mình trả lời chưa tốt sẽ được cửa hàng xem lại để dạy mình. Câu không dùng tới bị xóa sau 90 ngày.",
     privacy: "AI có thể sai. Đừng nhập tên, số điện thoại, email, địa chỉ, số giấy tờ hay thông tin thanh toán.",
     log: "Cuộc trò chuyện", question: "Câu hỏi cho AI", hint: "Nhắn cho Tori…", ask: "Gửi câu hỏi", stop: "Dừng trả lời", again: "Hỏi lại",
     ideas: ["Xe đi làm dưới 20 triệu", "Bé 7 tuổi nên đi xe nào?", "Mình cao 1m70 thì đi cỡ nào?", "Ship về Cần Thơ bao nhiêu?", "Mua rồi đổi trả thế nào?"],
@@ -28,6 +28,7 @@ const words = {
     } as Record<string, string>,
     stopped: "Đã dừng câu trả lời.", complete: "AI đã trả lời.",
     fallback: "AI chưa thể trả lời. Bạn có thể dùng bộ lọc xe hoặc hỏi nhân viên.", filter: "Mở bộ lọc xe",
+    cut: "Câu trả lời bị ngắt giữa chừng. Bạn có thể hỏi lại hoặc hỏi nhân viên.",
     ready: "AI đang bận. Đây là câu trả lời có sẵn gần nhất của cửa hàng.",
     tooMany: "Đang có nhiều người hỏi cùng lúc. Hãy đợi một phút rồi hỏi lại.",
     paused: "Nhân viên đang trả lời cuộc trò chuyện này, nên AI tạm dừng.",
@@ -49,7 +50,7 @@ const words = {
   en: {
     open: "Chat with Tori", title: "Tori AI assistant", close: "Close chat", fresh: "New chat",
     hello: "Looking for a bike, your size, a price, delivery or a repair? I read the shop's data and answer right away.",
-    kept: "Questions I could not answer well are reviewed by the shop and deleted after 90 days.",
+    kept: "Questions I could not answer well are reviewed by the shop to teach me. Those it does not use are deleted after 90 days.",
     privacy: "AI can be wrong. Do not enter names, phone numbers, email addresses, street addresses, ID numbers, or payment details.",
     log: "Conversation", question: "Question for AI", hint: "Message Tori…", ask: "Send question", stop: "Stop answer", again: "Ask again",
     ideas: ["Commuter bikes under 20 million VND", "Which bike suits a 7-year-old?", "What size should I try at 170 cm?", "How much is delivery to Cần Thơ?", "How do I return something?"],
@@ -60,6 +61,7 @@ const words = {
     } as Record<string, string>,
     stopped: "Answer stopped.", complete: "AI replied.",
     fallback: "AI could not answer. Try the bike filter or ask staff.", filter: "Open the bike filter",
+    cut: "The answer was cut off. Ask again or ask staff.",
     ready: "The AI is busy. This is the closest answer that the shop has ready.",
     tooMany: "Many people are asking right now. Wait one minute and ask again.",
     paused: "A team member is answering this conversation, so the AI is paused.",
@@ -81,6 +83,7 @@ const words = {
 };
 
 type Turn = {
+  key: number;
   question: string;
   text: string[]; // Whole sentences. One that ends a line keeps its line end.
   sources: string[];
@@ -90,7 +93,9 @@ type Turn = {
   cart?: "added" | "failed";
   handover?: string;
   notice?: string;
-  id?: string;
+  cut?: boolean; // It stopped in the middle, so the words are not a whole answer.
+  proof?: string; // The server knows by this whose talk it is.
+  id?: string; // Set when the answer can be rated.
   rating?: "helpful" | "unhelpful" | "failed";
   state: "asking" | "done" | "stopped" | "failed";
 };
@@ -131,6 +136,12 @@ function useChatState() {
 
   useEffect(() => sessionStorage.setItem(store, JSON.stringify(talk)), [talk]);
 
+  // The tab outlives a sign-in: somebody else may be here now.
+  useEffect(() => {
+    const proof = turns.findLast((turn) => turn.proof)?.proof;
+    if (proof) void fetch(`/api/chat/turns/${proof}`).then((response) => { if (response.status === 404) forget(false); }, () => undefined);
+  }, []);
+
   function change(at: number, news: Partial<Turn> | ((turn: Turn) => Partial<Turn>)) {
     setTalk((old) => ({
       ...old,
@@ -146,11 +157,13 @@ function useChatState() {
     const active = controller.current = new AbortController();
     const before = turns.filter((_, index) => index !== instead).slice(-kept);
     const at = before.length;
-    setTalk((old) => ({ ...old, turns: [...before, { question: message, text: [], sources: [], cards: [], comparison: [], state: "asking" }] }));
+    setTalk((old) => ({ ...old, turns: [...before, { key: Date.now(), question: message, text: [], sources: [], cards: [], comparison: [], state: "asking" }] }));
     setFlow(undefined);
     setStatus(copy.waiting);
     announce(copy.waiting);
     const answer: string[] = [];
+    let cut = false;
+    let paused = false;
     const starts: Flow["starts"] = [];
     let free = 0; // When the words so far have all shown.
     const deadline = window.setTimeout(() => active.abort("timeout"), 30_000); // The server stops at 20 s.
@@ -184,12 +197,14 @@ function useChatState() {
         } else if (name === "proposal") {
           change(at, { proposal: data });
         } else if (name === "notice") {
-          change(at, data.code === "handover" ? { handover: data.reason ?? "other" } : { ...nothing, notice: data.code });
+          if (data.code !== "handover") cut = !!answer.length;
+          if (data.code === "bot_paused") paused = true;
+          change(at, data.code === "handover" ? { handover: data.reason ?? "other" } : { ...nothing, notice: data.code, cut });
         } else if (name === "done") {
           setTalk((old) => ({ ...old, recent: [...new Set([...data.product_ids, ...old.recent])].slice(0, 8) }));
-          const failed = data.mode === "fallback" && !answer.length;
-          change(at, { state: failed ? "failed" : "done", sources: data.sources, id: data.mode === "fallback" ? undefined : data.turn_id });
-          announce(failed ? copy.fallback : [copy.complete, ...answer].join(" ").trim());
+          const failed = data.mode === "fallback" && (cut || !answer.length);
+          change(at, { state: failed ? "failed" : "done", sources: data.sources, proof: data.turn_id, id: data.mode === "fallback" ? undefined : data.turn_id });
+          announce(paused ? copy.paused : failed ? cut ? copy.cut : copy.fallback : [copy.complete, ...answer].join(" ").trim());
         }
       });
       if (active.signal.aborted) throw new Error("stopped");
@@ -356,11 +371,12 @@ export function Talk({ locale, threadId, getFilters, chosen = [], input }: {
   const log = useRef<HTMLDivElement>(null);
   const newest = turns.at(-1);
   const paused = newest?.notice === "bot_paused";
+  const shown = newest?.key;
 
   useEffect(() => {
     const last = log.current?.lastElementChild;
-    if (turns.length && last instanceof HTMLElement) log.current!.scrollTop = last.offsetTop;
-  }, [turns.length]);
+    if (shown && last instanceof HTMLElement) log.current!.scrollTop = last.offsetTop;
+  }, [shown]);
 
   function ask(question: string, instead?: number) {
     // The button they pressed may be gone now. This keeps their place without a phone's keyboard.
@@ -399,13 +415,13 @@ export function Talk({ locale, threadId, getFilters, chosen = [], input }: {
         const last = index === turns.length - 1;
         const starts = flow?.turn === index ? flow.starts : undefined;
         const { id, proposal } = turn;
-        return <section key={index} className="chat-turn">
+        return <section key={turn.key} className="chat-turn">
           <p className="chat-question">{turn.question}</p>
           <div className="chat-answer" data-flowing={!!starts} data-waiting={turn.state === "asking" && !turn.text.length} aria-busy={turn.state === "asking"}>
             <BirdMark />
             <div>
               {turn.state === "asking" && !turn.text.length && <p className="chat-status">{chat.status}</p>}
-              {!!turn.text.length && turn.notice && <small>{copy.ready}</small>}
+              {!!turn.text.length && turn.notice && !turn.cut && <small>{copy.ready}</small>}
               {!!turn.text.length && <Words text={turn.text} starts={starts} />}
               {turn.comparison.length > 1 && turn.state !== "asking" && <Comparison items={turn.comparison} locale={locale} />}
               {!!turn.cards.length && <Goods cards={turn.cards} locale={locale} />}
@@ -422,7 +438,7 @@ export function Talk({ locale, threadId, getFilters, chosen = [], input }: {
               </div>}
               {turn.cart && <p role="status">{copy[turn.cart]} {turn.cart === "added" && <Link to="/cart">{copy.cart}</Link>}</p>}
               {turn.state === "stopped" && <p className="chat-status">{copy.stopped}</p>}
-              {turn.state === "failed" && <p role="alert">{turn.notice === "bot_paused" ? copy.paused : turn.notice === "too_many" ? copy.tooMany : copy.fallback}</p>}
+              {turn.state === "failed" && <p role="alert">{turn.notice === "bot_paused" ? copy.paused : turn.notice === "too_many" ? copy.tooMany : turn.cut ? copy.cut : copy.fallback}</p>}
               {turn.state === "failed" && last && !paused && <div className="chat-choices">
                 <Button variant="outline" onClick={() => ask(turn.question, index)}>{copy.again}</Button>
                 {turn.notice !== "too_many" && !getFilters && <Link className="button" to="/assistant">{copy.filter}</Link>}
@@ -433,7 +449,10 @@ export function Talk({ locale, threadId, getFilters, chosen = [], input }: {
                 <Button variant="ghost" aria-label={copy.unhelpful} title={copy.unhelpful} aria-pressed={turn.rating === "unhelpful"} onClick={() => void chat.rate(index, id, false)}><ThumbsDown aria-hidden="true" /></Button>
                 {turn.rating && <small role="status">{turn.rating === "helpful" ? copy.thanks : turn.rating === "unhelpful" ? copy.sorry : copy.unrated}</small>}
               </div>}
-              {last && !busy && (turn.handover || turn.state === "failed") && <Handover summary={summary} locale={locale} threadId={threadId} />}
+              {last && !busy && (turn.handover || turn.state === "failed"
+                ? <Handover summary={summary} locale={locale} threadId={threadId} />
+                // The panel has this link in its header; the page has it here.
+                : getFilters && <Link className="link chat-late" to="/support" state={{ threadId }}>{copy.staff}</Link>)}
             </div>
           </div>
         </section>;
@@ -463,20 +482,28 @@ export function NewChat({ locale }: { locale: Locale }) {
   return !!turns.length && <Button variant="ghost" className="chat-fresh" aria-label={label} title={label} onClick={() => forget()}><SquarePen aria-hidden="true" /></Button>;
 }
 
+const narrow = "(max-width: 720px)"; // As in chat.css: here the panel covers the page.
+function watchWidth(changed: () => void) {
+  const query = matchMedia(narrow);
+  query.addEventListener("change", changed);
+  return () => query.removeEventListener("change", changed);
+}
+
 /** The bird in the corner of every shop page. Its panel stays open while browsing. */
 export function ChatDock({ locale }: { locale: Locale }) {
   const copy = words[locale];
   const { open, setOpen } = useChat();
   const input = useRef<HTMLTextAreaElement>(null);
+  const covers = useSyncExternalStore(watchWidth, () => matchMedia(narrow).matches);
   if (useMatch("/assistant")) return null;
 
   /** On a phone the panel covers the page that a link in it opens. */
   function follow({ target }: MouseEvent) {
     const link = (target as Element).closest("a");
-    if (link && (link.pathname === "/support" || matchMedia("(max-width: 720px)").matches)) setOpen(false);
+    if (link && (link.pathname === "/support" || covers)) setOpen(false);
   }
 
-  return <Dialog.Root open={open} onOpenChange={setOpen} modal={false} disablePointerDismissal>
+  return <Dialog.Root open={open} onOpenChange={setOpen} modal={covers} disablePointerDismissal>
     <Dialog.Trigger className="chat-open" aria-label={copy.open}><BirdMark /></Dialog.Trigger>
     <Dialog.Portal>
       <Dialog.Popup className="chat-panel" onClick={follow} initialFocus={(type) => type === "touch" ? true : input.current}>

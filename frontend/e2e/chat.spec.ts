@@ -97,6 +97,7 @@ for (const reducedMotion of ["no-preference", "reduce"] as const) {
     await hear("done", done);
     await expect.poll(() => page.locator(".chat-answer *").evaluateAll((all) =>
       all.every((item) => getComputedStyle(item).opacity === "1"))).toBe(true);
+    await expect(page.getByRole("log").getByRole("link", { name: "Trò chuyện với nhân viên" })).toHaveAttribute("href", "/support");
     // Reading it again later, nothing moves.
     await page.reload();
     await expect(page.locator(".chat-text")).toContainText("Hết.");
@@ -212,4 +213,80 @@ test("the bird lies on no button of a page that opens", async ({ page }) => {
   await page.goto("/");
   await page.mouse.wheel(0, 900);
   await expect(open(page)).toBeVisible();
+});
+
+test("an answer that breaks off says so and can be asked again", async ({ page }) => {
+  const { hear } = await chatServer(page);
+  await page.goto("/gear");
+  await open(page).click();
+  const panel = panelOf(page);
+  await field(page).fill("Phí giao thế nào?");
+  await field(page).press("Enter");
+  await hear("text", "Phí giao tính theo cân nặng.");
+  await hear("notice", { code: "unavailable" });
+  await hear("done", { ...done, mode: "fallback" });
+  await expect(panel.getByRole("alert")).toHaveText(/Câu trả lời bị ngắt giữa chừng/);
+  await expect(panel.getByText("Phí giao tính theo cân nặng.", { exact: true })).toBeVisible();
+  await expect(panel.getByText(/câu trả lời có sẵn gần nhất/)).toHaveCount(0);
+  await expect(panel.getByRole("link", { name: "Trò chuyện với nhân viên" }).last()).toBeVisible();
+  await panel.getByRole("button", { name: "Hỏi lại" }).click();
+  await hear("text", "Phí từ 20.000 ₫.");
+  await hear("notice", { code: "bot_paused" });
+  await hear("done", { ...done, mode: "fallback" });
+  await expect(panel.getByRole("alert")).toHaveText(/Nhân viên đang trả lời/);
+  await expect(panel.getByRole("button", { name: "Hỏi lại" })).toHaveCount(0);
+});
+
+test("the next person in this tab does not see the talk", async ({ page }) => {
+  const talk = (proof?: string) => page.evaluate((id) => sessionStorage.setItem("tori-talk", JSON.stringify({ recent: [], turns: [
+    { key: 1, question: "Đơn của tôi đâu?", text: ["Đơn đang giao."], sources: [], cards: [], comparison: [], proof: id, state: "done" }] })), proof);
+  await page.goto("/gear");
+  await talk("6f0a7a52-7a3e-4d0e-9d7c-3a1f6a1c2b11"); // A turn of a session that has ended.
+  await page.reload();
+  await open(page).click();
+  await expect(panelOf(page).getByText("Bạn cần tìm xe")).toBeVisible();
+
+  await talk();
+  await page.goto("/account/login");
+  await page.getByLabel("Địa chỉ email").fill("delivery-admin@example.test");
+  await page.getByLabel("Mật khẩu").fill("aftercare-fixture");
+  await page.getByRole("button", { name: "Đăng nhập", exact: true }).click();
+  await expect(page).toHaveURL(/\/account$/);
+  await expect.poll(() => page.evaluate(() => sessionStorage.getItem("tori-talk"))).not.toContain("Đơn của tôi");
+});
+
+test("the panel that covers a phone keeps the keyboard inside", async ({ page, isMobile }) => {
+  test.skip(!isMobile, "Beside the panel the page stays in use.");
+  await page.goto("/gear");
+  await open(page).click();
+  await expect(panelOf(page)).toBeVisible();
+  for (let step = 0; step < 14; step++) await page.keyboard.press("Tab");
+  const outside = await page.evaluate(() => !document.activeElement?.closest(".chat-panel, [data-base-ui-focus-guard]") && document.activeElement !== document.body);
+  expect(outside).toBe(false);
+});
+
+test("the bird leaves the pay button of the cart free on a tablet", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/bikes/giant-escape-disc-2");
+  await page.getByRole("button", { name: "Thêm vào giỏ" }).click();
+  await expect(page.getByText("Đã thêm vào giỏ hàng.")).toBeVisible();
+  await page.setViewportSize({ width: 800, height: 900 });
+  await page.goto("/cart");
+  const bar = (await page.locator(".cart-checkout").boundingBox())!;
+  const bird = (await open(page).boundingBox())!;
+  expect(bird.y + bird.height).toBeLessThanOrEqual(bar.y);
+});
+
+test("scrolls to the newest question also in a long talk", async ({ page }) => {
+  const { hear } = await chatServer(page);
+  await page.goto("/gear");
+  await page.evaluate(() => sessionStorage.setItem("tori-talk", JSON.stringify({ recent: [], turns: Array.from({ length: 21 }, (_, at) => (
+    { key: at + 1, question: `Câu ${at + 1}`, text: ["Trả lời."], sources: [], cards: [], comparison: [], state: "done" })) })));
+  await page.reload();
+  await open(page).click();
+  await field(page).fill("Câu mới nhất");
+  await field(page).press("Enter");
+  await hear("text", "Đây.");
+  await hear("done", done);
+  await expect(panelOf(page).getByText("Câu mới nhất")).toBeInViewport();
 });

@@ -15,7 +15,7 @@ const copy = {
   vi: {
     title: "Dạy trợ lý", loading: "Đang tải…", failed: "Chưa hoàn tất. Tải lại trang rồi thử lại.",
     gaps: "Câu cần xem lại", none: "Không còn câu nào đang chờ.",
-    gapsHelp: "Trợ lý chưa trả lời tốt những câu này. Chỉ cho nó một lần, những câu gần giống sẽ được trả lời đúng ngay. Thông tin riêng của khách đã được bỏ đi, và câu hỏi tự xóa sau 90 ngày.",
+    gapsHelp: "Trợ lý chưa trả lời tốt những câu này. Chỉ cho nó một lần, những câu gần giống sẽ được trả lời đúng ngay. Thông tin riêng của khách đã được bỏ đi, và câu hỏi tự xóa sau 90 ngày. Câu bạn đem dạy trợ lý thì được giữ lại.",
     reasons: { unknown: "Cửa hàng chưa có thông tin này", handover: "Đã chuyển cho nhân viên", unhelpful: "Khách báo chưa hữu ích", fallback: "Trợ lý không trả lời được" } as Record<string, string>,
     before: "Trước đó khách hỏi: ", said: "Trợ lý đáp: ", means: "Câu này hỏi về", choose: "Chọn một câu trả lời", teach: "Dạy trợ lý", drop: "Bỏ qua",
     write: "Chưa có câu nào hợp, viết câu trả lời mới",
@@ -30,7 +30,7 @@ const copy = {
   en: {
     title: "Teach the assistant", loading: "Loading…", failed: "Not completed. Reload the page and try again.",
     gaps: "Questions to review", none: "Nothing is waiting.",
-    gapsHelp: "The assistant did not answer these well. Show it once, and questions like them are answered right away. Private details are taken out, and a question deletes itself after 90 days.",
+    gapsHelp: "The assistant did not answer these well. Show it once, and questions like them are answered right away. Private details are taken out, and a question deletes itself after 90 days. One that you teach the assistant is kept.",
     reasons: { unknown: "The shop has not written this down", handover: "Sent to staff", unhelpful: "Marked not helpful", fallback: "The assistant had no answer" } as Record<string, string>,
     before: "Asked before that: ", said: "The assistant said: ", means: "This question is about", choose: "Choose an answer", teach: "Teach the assistant", drop: "Dismiss",
     write: "Nothing fits, so write a new answer",

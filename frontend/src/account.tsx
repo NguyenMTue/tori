@@ -52,6 +52,7 @@ async function api<T>(path: string, body?: Record<string, FormDataEntryValue | s
 
 function AccountForm({ locale, mode }: { locale: Locale; mode: AccountMode }) {
   const { invalidate } = useCart();
+  const { forget } = useChat();
   const copy = labels[locale];
   const navigate = useNavigate();
   const location = useLocation();
@@ -88,10 +89,12 @@ function AccountForm({ locale, mode }: { locale: Locale; mode: AccountMode }) {
     try {
       if (mode === "login") {
         await api("/auth/login", body);
+        forget(false); // The tab may still show the talk of somebody before them.
         invalidate();
         navigate(location.state?.next === "/account/security" ? "/account/security" : "/account", { replace: true });
       } else if (mode === "reset") {
         await api("/auth/email/reset", body);
+        forget(false);
         invalidate();
         navigate("/account", { replace: true });
       } else if ((mode === "claim" || mode === "order-access") && token) {
@@ -163,7 +166,10 @@ function AccountHome({ locale }: { locale: Locale }) {
       }
     }).catch((error: unknown) => {
       if (!active) return;
-      if (error === 401) navigate("/account/login", { replace: true });
+      if (error === 401) {
+        forget(false);
+        navigate("/account/login", { replace: true });
+      }
       else setFailed(true);
     });
     return () => { active = false; };
@@ -201,6 +207,7 @@ function SocialConfirmation() {
   const location = useLocation();
   const navigate = useNavigate();
   const { invalidate } = useCart();
+  const { forget } = useChat();
   const [token] = useState(() => new URLSearchParams(location.hash.slice(1)).get("token"));
   const [status, setStatus] = useState<"ready" | "working" | "failed" | "other-browser">("ready");
 
@@ -214,6 +221,7 @@ function SocialConfirmation() {
     setStatus("working");
     try {
       await api("/auth/social/confirm", { token });
+      forget(false);
       invalidate();
       navigate("/account", { replace: true });
     } catch (error) {
