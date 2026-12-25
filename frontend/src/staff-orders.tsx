@@ -72,7 +72,7 @@ export const reviewReasons: Record<string, { vi: string; en: string }> = {
 const goneBy = { vi: "Bước này đã được ghi nhận hoặc không còn làm được. Hãy tải lại đơn để xem trạng thái mới.", en: "This step was already recorded or is no longer possible. Reload the order to see its new state." };
 
 const problems: Record<string, { vi: string; en: string }> = {
-  ...Object.fromEntries(["pickup_not_ready", "shipment_not_dispatchable", "shipment_not_deliverable", "transfer_not_dispatchable", "transfer_not_receivable", "return_transition_unavailable", "order_changed", "handover_changed"].map((code) => [code, goneBy])),
+  ...Object.fromEntries(["shipment_not_dispatchable", "shipment_not_deliverable", "transfer_not_dispatchable", "transfer_not_receivable", "return_transition_unavailable", "order_changed", "handover_changed"].map((code) => [code, goneBy])),
   goods_needed_by_booking: refusals.goods_needed_by_booking,
   fit_withdrawal_unresolved: refusals.fit_withdrawal_unresolved,
   order_refunded: { vi: "Đơn này đã được hoàn tiền. Đừng giao hàng.", en: "This order was refunded. Do not hand over the items." },
