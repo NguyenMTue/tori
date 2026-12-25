@@ -6,6 +6,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 from uuid import UUID, uuid4
 
@@ -41,6 +42,7 @@ from tori.account_export import guest_visits, linked_orders
 from tori.account_mail import queue_proof
 from tori.auth import login_provider, passwords
 from tori.db import Base, database_engine
+from tori.held_refunds import refund_provider
 from tori.login_providers import VerifiedIdentity
 from tori.main import app
 from tori.models import (
@@ -75,8 +77,9 @@ from tori.models import (
     WarrantyRequest,
 )
 from tori.models import Session as LoginSession
-from tori.orders import close_without_capture
+from tori.orders import close_without_capture, decide_capture
 from tori.rates import database_time
+from tori.refunds import ChargeSnapshot
 
 pytestmark = test_checkout.pytestmark
 checkout_data = test_checkout.checkout_data
@@ -365,6 +368,74 @@ def test_staff_words_on_a_cash_order_go_and_the_amounts_stay(shop: Shop) -> None
     for order, amount in (kept, paid):
         collected = {"store_id": shop.stores[0], "amount_minor": amount}
         assert history(order, "deliver:") == [(shop.staff_id, collected)]
+
+
+@accessory
+def test_reasons_of_refunds_paid_by_hand_go_and_never_come_back(
+    shop: Shop, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    person = customer_life(shop)
+
+    def refunded() -> tuple[UUID, UUID, int]:
+        order_id = test_account_data.place(person.client, shop, person.mark, None)
+        with Session(database_engine()) as db, db.begin():
+            order = db.get_one(Order, order_id)
+            total = order.total_minor
+            decide_capture(db, order_id, f"pi_{uuid4().hex}", total, order.currency)
+        detail = person.client.get(f"/api/orders/{order_id}").json()
+        cancelled = person.client.post(
+            f"/api/orders/{order_id}/cancel",
+            headers=cash_headers(uuid4().hex),
+            json={
+                "revision": detail["revision"],
+                "shipment_ids": [row["id"] for row in detail["shipments"]],
+            },
+        )
+        assert cancelled.status_code == 200, cancelled.text
+        with Session(database_engine()) as db, db.begin():
+            refund = db.scalars(select(Refund).where(Refund.order_id == order_id)).one()
+            assert refund.amount_minor == total
+            refund.status = "succeeded"
+            return order_id, refund.id, total
+
+    def close_by_hand(refund_id: UUID, total: int) -> None:
+        with Session(database_engine()) as db, db.begin():
+            refund = db.get_one(Refund, refund_id)
+            refund.status, refund.review_reason = "needs_review", "refund_bounced"
+        asked = SimpleNamespace(
+            check_charge=lambda intent: ChargeSnapshot(intent, "VND", total, False, ())
+        )
+        monkeypatch.setitem(app.dependency_overrides, refund_provider, lambda: asked)
+        closed = shop.admin.post(
+            f"/api/admin/refunds/{refund_id}/paid-by-hand",
+            headers=cash_headers(uuid4().hex),
+            json={"amount_minor": total, "reason": f"Transfer to {person.mark}"},
+        )
+        assert closed.status_code == 200, closed.text
+
+    def logged(refund_id: UUID) -> object:
+        page = shop.admin.get("/api/admin/audit?action=refund.paid_by_hand").json()
+        [entry] = [e for e in page["entries"] if e["subject_id"] == str(refund_id)]
+        return entry["refund"]["reason"]
+
+    before, before_refund, total = refunded()
+    after, after_refund, _ = refunded()
+    close_by_hand(before_refund, total)
+    assert logged(before_refund) == f"Transfer to {person.mark}"
+
+    requested(person.client)
+    assert confirm(shop.admin, person) == (204, None)
+    assert traces(person.mark) == set()
+    assert logged(before_refund) == "[deleted]"
+
+    # Stripe can take a refund back long after the account is gone.
+    close_by_hand(after_refund, total)
+    assert traces(person.mark) == set()
+    assert logged(after_refund) == "[deleted]"
+    for order_id in (before, after):
+        assert history(order_id, "cash:by_hand:") == [
+            (shop.admin_id, {"amount_minor": total, "reason": "[deleted]"})
+        ]
 
 
 @accessory

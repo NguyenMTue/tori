@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy import select
 
+from tori.account_deletion import removed
 from tori.admin import Administrator
 from tori.admin_audit import audit_change
 from tori.aftercare import action_digest, replay
@@ -128,14 +129,16 @@ def settle(
     now = database_time(db)
     if isinstance(data, Repayment):
         refund.status, refund.review_reason = "succeeded", None
-        # The prefix "cash:" lets account deletion remove the reason.
+        # The prefix "cash:" lets account deletion remove the reason. On an order that a
+        # deletion has already cleared (it marks the digest) nothing would remove it.
+        reason = removed if order.request_digest == removed else data.reason
         record(
             db,
             order,
             f"cash:by_hand:{refund.id}",
             actor.id,
             now,
-            details={"amount_minor": refund.amount_minor, "reason": data.reason},
+            details={"amount_minor": refund.amount_minor, "reason": reason},
         )
     else:
         refund.status, refund.review_reason = "due", retry_requested
