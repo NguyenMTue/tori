@@ -127,6 +127,38 @@ class RefundView(BaseModel):
     includes_delivery_fee: bool
 
 
+PaymentStatus = Literal["unpaid", "checking", "paid", "no_charge", "refunded"]
+
+
+def customer_payment_status(
+    order_state: str, payment: Payment | None, refunds: list[Refund]
+) -> PaymentStatus:
+    """Return a customer-safe payment state without trusting the order state alone."""
+    if payment is None:
+        return "checking"
+    if payment.method == "no_charge" or payment.state == "no_charge":
+        return "no_charge"
+    if (
+        any(refund.status == "succeeded" for refund in refunds)
+        and sum(
+            refund.amount_minor for refund in refunds if refund.status == "succeeded"
+        )
+        >= payment.expected_minor
+    ):
+        return "refunded"
+    if payment.method in ("cash_pickup", "cash_delivery"):
+        return "paid" if payment.state == "cash_received" else "unpaid"
+    if payment.state == "captured":
+        return "paid"
+    if (
+        order_state == "checking"
+        or payment.review_reason is not None
+        or payment.state == "reversal_due"
+    ):
+        return "checking"
+    return "unpaid"
+
+
 class CashRefundView(RefundView):
     id: UUID
 
@@ -179,6 +211,7 @@ class OrderDetail(BaseModel):
     deadline: datetime
     currency: str
     total_minor: int
+    payment_status: PaymentStatus
     cash: CashPaymentView | None
     fee_minor: int
     discount_minor: int
@@ -567,27 +600,28 @@ def get_order(
             and ready_to_book(transfers, appointment)
             and pickup_units_active(db, order)
         )
+        refunds = list(
+            db.scalars(
+                select(Refund).where(Refund.order_id == order.id).order_by(Refund.id)
+            )
+        )
+        payment = db.get(Payment, order.id)
+        order_state = view(order, now).state
         return OrderDetail(
             id=order.id,
-            state=view(order, now).state,
+            state=order_state,
             revision=order.revision,
             server_time=now,
             deadline=order.deadline,
             currency=order.currency,
             total_minor=order.total_minor,
-            cash=cash_view(db.get(Payment, order.id)),
+            payment_status=customer_payment_status(order_state, payment, refunds),
+            cash=cash_view(payment),
             fee_minor=quote.fee_minor,
             discount_minor=quote.discount_minor,
             reward_points=quote.reward_points,
             reward_minor=quote.reward_minor,
-            refunds=[
-                RefundView.model_validate(refund)
-                for refund in db.scalars(
-                    select(Refund)
-                    .where(Refund.order_id == order.id)
-                    .order_by(Refund.id)
-                )
-            ],
+            refunds=[RefundView.model_validate(refund) for refund in refunds],
             shipments=[ShipmentView.model_validate(shipment) for shipment in shipments],
             transfers=[TransferView.model_validate(transfer) for transfer in transfers],
             appointment=PickupView(
