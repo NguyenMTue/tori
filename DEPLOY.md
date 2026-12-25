@@ -264,7 +264,7 @@ sudo snap start amazon-ssm-agent
 
 Quay lại bản ngay trước. Lệnh này không lùi cơ sở dữ liệu. Trang ngừng khoảng 10 giây.
 
-Lệnh chỉ lùi một lần: chạy lần nữa thì nó báo `No earlier release is recorded` và không đổi gì. Muốn đưa bản mới lên lại thì chạy `./deploy.sh origin/main` như thường, vì chỉ lệnh đó mới sao lưu và cập nhật cơ sở dữ liệu.
+Chỉ chạy lệnh này **một lần**. Chạy lần nữa không lùi thêm mà đưa lại chính bản vừa bỏ; nếu bản đó có migration thì lệnh từ chối với `Not rolled back: ... is newer`. Muốn đưa bản mới lên lại thì dùng `./deploy.sh origin/main`, vì chỉ lệnh đó mới sao lưu và cập nhật cơ sở dữ liệu.
 
 Cần biết trước khi quay lại hoặc revert:
 

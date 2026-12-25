@@ -79,9 +79,17 @@ trap 'exit 143' TERM
 if [[ $1 == --rollback ]]; then
     target=$previous
     if [[ -z $target ]]; then
-        echo 'No earlier release is recorded. After a rollback, go forward with ./deploy.sh COMMIT.' >&2
+        echo 'No previous release is recorded.' >&2
         exit 1
     fi
+    # After a rollback the recorded release is the newer one. A restore can have put the
+    # database back to before its migrations, and only a deployment runs those.
+    for path in "$state/releases/$target"/backend/migrations/versions/*.py; do
+        if [[ -e $path && ! -e $state/releases/$current/backend/migrations/versions/${path##*/} ]]; then
+            echo "Not rolled back: $target is newer than the active release. Go forward with ./deploy.sh $target" >&2
+            exit 1
+        fi
+    done
     docker image inspect "$COMPOSE_PROJECT_NAME-api:$target" "$COMPOSE_PROJECT_NAME-web:$target" >/dev/null
     # Data an older release would misread: the migration that brought it, its name and
     # the question. A release from before size exchanges would keep their stock held for
@@ -134,9 +142,8 @@ else
     fi
 fi
 
-# A second rollback would start the newer release without its migrations; only a deployment
-# runs them. Deploying the active commit again only applies a changed environment file.
-if [[ $1 == --rollback ]]; then previous=; elif [[ $target != "$current" ]]; then previous=$current; fi
+# Deploying the active commit again only applies a changed environment file.
+if [[ $target != "$current" ]]; then previous=$current; fi
 staged_state=$(mktemp -- "$state/.active.XXXXXX")
 printf '%s\n%s\n' "$target" "$previous" > "$staged_state"
 switching=1

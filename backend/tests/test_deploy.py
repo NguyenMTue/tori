@@ -22,7 +22,12 @@ def script(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Script:
     docker.write_text('#!/bin/sh\necho "$*" >> "$CALLS"\n')
     docker.chmod(0o755)
     for release in ("new", "old"):
-        (tmp_path / "state" / "releases" / release).mkdir(parents=True)
+        migrations = "backend/migrations/versions"
+        folder = tmp_path / "state" / "releases" / release / migrations
+        folder.mkdir(parents=True)
+        (folder / "f_both.py").touch()
+        if release == "new":
+            (folder / "f_only_new.py").touch()
     for name, value in {
         "PATH": f"{docker.parent}:{os.environ['PATH']}",
         "CALLS": tmp_path / "calls",
@@ -51,15 +56,15 @@ def test_a_second_rollback_does_not_bring_the_newer_release_back(
     active.write_text("new\nold\n")
     first = script(root / "rollback.sh")
     assert first.returncode == 0, first.stderr
-    assert active.read_text() == "old\n\n"
+    assert active.read_text() == "old\nnew\n"
 
     # It would start without its migrations, on a database that may have been
     # restored to the older release since.
     (tmp_path / "calls").unlink()
     second = script(root / "rollback.sh")
     assert second.returncode == 1
-    assert "./deploy.sh" in second.stderr
-    assert active.read_text() == "old\n\n"
+    assert "./deploy.sh new" in second.stderr
+    assert active.read_text() == "old\nnew\n"
     assert not (tmp_path / "calls").exists()
 
 
