@@ -55,6 +55,24 @@ for (const locale of locales) test(`the account list says which orders are cance
   expect(below!.y).toBeGreaterThanOrEqual(number!.y + number!.height - 1);
 });
 
+for (const locale of locales) test(`an order has a short code people can say, and the list says what is paid, in ${locale}`, async ({ page }) => {
+  const vi = locale === "vi";
+  const row = { order_id: id, state: "kept", cancelled: false, currency: "VND", total_minor: 120160000, placed_at: "2026-12-26T03:00:00Z", name_en: "Escape 3", name_vi: "Escape 3", item_count: 1 };
+  await page.route("**/api/me", (route) => route.fulfill({ json: { email: "buyer@example.test", role: "customer" } }));
+  await page.route("**/api/me/orders", (route) => route.fulfill({ json: [{ ...row, payment_status: "deposit_paid" }, { ...row, payment_status: "paid" }, { ...row, payment_status: "unpaid" }, { ...row, state: "closed", cancelled: true, payment_status: "unpaid" }] }));
+  await open(page, locale, "/account", {});
+  const list = page.locator(".account-orders > li");
+  for (const [index, words] of (vi ? ["Đã đặt cọc", "Đã trả", "Chưa trả"] : ["Deposit paid", "Paid", "Not paid"]).entries())
+    await expect(list.nth(index)).toContainText(new RegExp(`Escape 3 · .*120.160.000.* · ${words}.*E0AF9251$`));
+  await expect(list.nth(3)).not.toContainText(vi ? "Chưa trả" : "Not paid");
+  for (const path of [`/orders/${id}`, `/orders/${id}/result`]) {
+    await page.route(`**/api/orders/${id}`, (route) => route.fulfill({ json: customerOrder }));
+    await page.goto(path);
+    await expect(page.locator("main strong").getByText("E0AF9251", { exact: true })).toBeVisible();
+    await expect(page.locator("main")).toContainText(id); // A guest finds the order again with the full one.
+  }
+});
+
 for (const locale of locales) test(`the handover form waits until the customer has the bike in ${locale}`, async ({ page }) => {
   const bike = { id: "bike", name: "Escape", sku: "ESCAPE-M", size: "M", finish: null, disposition: "active", shipment_id: null, last_event_id: 0, owned_bike: null, can_hand_over: false };
   const pickup = { store_id: 1, starts_at: "2026-12-26T02:00:00Z", state: "booked" };

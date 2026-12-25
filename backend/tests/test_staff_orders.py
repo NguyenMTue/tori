@@ -451,6 +451,8 @@ def test_the_account_list_says_which_orders_have_a_bike(
     order_id = create_paid_split_delivery(buyer, sku, stores)
     [row] = buyer.get("/api/me/orders").json()
     assert row["has_bike"] is True
+    page = buyer.get(f"/api/orders/{order_id}").json()
+    assert row["payment_status"] == page["payment_status"] == "paid"
     # Only the line of a bike records a frame size, see handover.cards.
     with Session(database_engine()) as db, db.begin():
         db.execute(
