@@ -12,6 +12,7 @@ import { bikeCutout, cutouts } from "./cutouts";
 import { ProductPhoto } from "./media";
 import { dongBound, RateCredit, usdCents } from "./rate-credit";
 import { pathTitle } from "./page-title";
+import { ReloadOrHome } from "./lazy-page";
 import { useReflow } from "./reflow";
 import { CardShapes, Nothing } from "./states";
 import { storeName, useStores } from "./use-stores";
@@ -200,6 +201,7 @@ export function ProductList<Card extends ProductCard>({ title, groupBy, groups, 
         {active.length > 0 && <Button variant="ghost" className="filter-clear" onClick={clear}>{copy.clear}</Button>}
       </div>
     </div>
+    {items === null && !swapped && <ReloadOrHome locale={locale} />}
     {!swapped && items === undefined && !listed?.length && <CardShapes count={Math.min(result?.items?.length || 8, 12)} />}
     {items?.length === 0 && !swapped && active.length > 0 && <Nothing next={<div className="toolbar justify-center">
       <Button onClick={clear}>{locale === "vi" ? "Xem tất cả" : "Show all"}</Button>
