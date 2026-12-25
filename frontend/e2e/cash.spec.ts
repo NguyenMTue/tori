@@ -27,7 +27,7 @@ const desk = async (browser: Browser, page: Page, email: string) => {
 };
 
 /** Up to the review step with a sensor of the Ho Chi Minh City store, collected at the counter. */
-async function review(page: Page, sku = "TORI-WAHOO-RPM-CADENCE-SENSOR-1", delivered = false, phone = `09000000${delivered ? 3 : 2}${test.info().project.name === "phone" ? 1 : 2}`) {
+async function review(page: Page, sku = "TORI-WAHOO-RPM-CADENCE-SENSOR-1", delivered = false) {
   const cart = await (await page.request.get("/api/cart")).json();
   const line = await page.request.put(`/api/cart/lines/${sku}`, {
     headers: origin(page), data: { checkout_id: cart.checkout_id, revision: cart.revision, quantity: 1 },
@@ -36,7 +36,7 @@ async function review(page: Page, sku = "TORI-WAHOO-RPM-CADENCE-SENSOR-1", deliv
   await page.goto("/checkout");
   await page.getByRole("textbox", { name: "Họ và tên" }).fill("Cash Buyer");
   await page.getByRole("textbox", { name: "Email" }).fill("cash-buyer@example.test");
-  await page.getByRole("textbox", { name: "Điện thoại" }).fill(phone);
+  await page.getByRole("textbox", { name: "Điện thoại" }).fill(`09000000${delivered ? 3 : 2}${test.info().project.name === "phone" ? 1 : 2}`);
   await page.getByRole("button", { name: "Tiếp tục", exact: true }).click();
   if (delivered) {
     await page.getByRole("combobox", { name: "Cách nhận hàng" }).selectOption("delivery");
@@ -170,7 +170,9 @@ for (const locale of ["vi", "en"] as const) test(`a third unit of one item is re
 for (const locale of ["vi", "en"] as const) test(`a cash order asks for one phone number at the field in ${locale}`, async ({ page, isMobile }) => {
   const vi = locale === "vi";
   await signIn(page, `cash-${isMobile ? "phone" : "desktop"}@example.test`);
-  await review(page, undefined, false, "0901234567 #2");
+  // The first step refuses such a number itself, so it is put into the request: the server's own answer is tested here.
+  await page.route("**/api/orders", (route) => route.continue({ postData: JSON.stringify({ ...route.request().postDataJSON(), phone: "0901234567 #2" }) }));
+  await review(page);
   await page.getByRole("radio", { name: /Trả tiền mặt tại quầy/ }).click();
   await expect(page.getByRole("radio", { name: /Trả tiền mặt tại quầy/ })).toBeChecked();
   if (!vi) await page.getByRole("combobox", { name: "Ngôn ngữ" }).selectOption({ label: "English · USD" });
