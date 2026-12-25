@@ -344,6 +344,8 @@ def cancel_goods(
         assert details is not None
         ended_credit.status, ended_credit.note = "declined", str(details["reason"])
         ended_credit.credit_vnd = ended_credit.order_id = None
+        ended_credit.proposed_vnd = ended_credit.proposed_note = None
+        ended_credit.proposed_by = None
         ended_credit.expires_at, ended_credit.updated_at = None, now
         ended_credit.revision += 1
     record(db, order, operation, actor, now, details=details)

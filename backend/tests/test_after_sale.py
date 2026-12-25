@@ -1385,6 +1385,74 @@ def test_a_large_quote_waits_for_an_administrator(shop: Shop) -> None:
     ]
 
 
+@pytest.mark.parametrize(
+    "ending",
+    ["collected", "paid at the desk", "refused", "bike gone", "cancelled", "unpaid"],
+)
+def test_no_price_waits_once_an_order_used_the_old_quote(
+    shop: Shop, ending: str
+) -> None:
+    buyer, admin, sku, stores = shop
+    set_stock(sku, stores[0], 1)
+    credit = quoted_credit(sku, stores[0], 1_000_000)
+    path = f"/api/admin/trade-ins/{credit}"
+
+    def waits() -> bool:
+        rows = admin.get("/api/admin/trade-ins?view=waiting").json()
+        return str(credit) in {row["id"] for row in rows}
+
+    with TestClient(app, base_url=origin, client=(f"wait-{sku}", 5000)) as desk:
+        staff_login(desk, stores[0])
+        sent = desk.post(
+            f"{path}/quote",
+            headers=headers,
+            json={"revision": 1, "credit_vnd": 25_000_000, "note": "Carbon"},
+        )
+    assert sent.status_code == 200, sent.text
+    assert waits()
+    cash = ending == "paid at the desk"
+    terms = {"payment_method": "cash_pickup"} if cash else {}
+    order_id = credit_purchase(buyer, sku, stores[0], credit, 1, **terms)
+    # Nobody can decide on it while the order holds the credit.
+    assert not waits()
+    if ending == "unpaid":
+        with Session(database_engine()) as db, db.begin():
+            close_without_capture(db, order_id)
+        # The old quote was never used, so the new price can still be approved.
+        assert waits()
+        approved = admin.post(
+            f"{path}/approve", headers=headers, json={"revision": revision_of(credit)}
+        )
+        assert approved.json()["credit_vnd"] == 25_000_000
+        return
+    if cash:
+        paid = admin.post(
+            f"/api/admin/orders/{order_id}/cash/pickup",
+            headers=cash_headers("paid"),
+            json={
+                "action": "collect",
+                "amount_minor": 5_500_125,
+                "trade_in_confirmed": True,
+            },
+        )
+        assert paid.status_code == 200, paid.text
+    else:
+        capture(order_id)
+    if ending == "collected":
+        collect_checked(admin, order_id)
+    elif ending == "cancelled":
+        cancel(buyer, order_id)
+    elif not cash:
+        assert refuse(admin, order_id, has_bike=ending == "refused")[0] == 200
+    assert not waits()
+    with Session(database_engine()) as db:
+        row = db.get_one(TradeIn, credit)
+        assert (row.proposed_vnd, row.proposed_note, row.proposed_by) == (None,) * 3
+        assert (row.order_id is None) == (
+            ending not in ("collected", "paid at the desk")
+        )
+
+
 def test_an_approval_cannot_change_a_credit_an_order_took_first(shop: Shop) -> None:
     buyer, admin, sku, stores = shop
     credit = quoted_credit(sku, stores[0], 1_000_000)

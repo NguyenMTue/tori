@@ -1169,7 +1169,7 @@ def close_without_capture(
             payment.state = "closed"
             payment.review_reason = None
         sync_rewards(db, order)
-        sync_trade_in(db, order)
+        sync_trade_in(db, order, unpaid=True)
 
 
 def decide_capture(
@@ -1292,7 +1292,7 @@ def decide_capture(
             if payment is not None:
                 payment.state = "reversal_due"
             sync_rewards(db, order)
-            sync_trade_in(db, order)
+            sync_trade_in(db, order, unpaid=True)
     outcome = "sale" if keep else "reversal"
     db.add(
         CaptureDecision(

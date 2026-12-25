@@ -509,7 +509,8 @@ def staff_trade_ins(
             select(TradeIn, User.email)
             .join(User, User.id == TradeIn.user_id)
             .where(
-                TradeIn.proposed_vnd.is_not(None)
+                # Nobody can decide while an order holds the credit.
+                TradeIn.proposed_vnd.is_not(None) & TradeIn.order_id.is_(None)
                 if view == "waiting"
                 else TradeIn.status == view
             )

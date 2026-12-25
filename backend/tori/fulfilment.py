@@ -4,7 +4,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
-from sqlalchemy import String, cast, exists, func, or_, select
+from sqlalchemy import String, cast, exists, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 from starlette.routing import NoMatchFound
@@ -32,6 +32,7 @@ from tori.models import (
     Shipment,
     ShippingWeightBand,
     Store,
+    TradeIn,
     Transfer,
     User,
 )
@@ -1324,3 +1325,9 @@ def complete_pickup(db: Database, order: Order, appointment: Appointment) -> Non
         raise conflict("goods_needed_by_booking")
     db.get(PickupSlot, appointment.slot_id, with_for_update=True)
     appointment.state = "collected"
+    # The old quote paid for the bike: a higher price still waiting has no use.
+    db.execute(
+        update(TradeIn)
+        .where(TradeIn.order_id == order.id)
+        .values(proposed_vnd=None, proposed_note=None, proposed_by=None)
+    )

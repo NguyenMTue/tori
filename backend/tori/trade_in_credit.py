@@ -71,9 +71,10 @@ def require_old_bike(db: Session, order: Order, confirmed: bool) -> None:
         raise HTTPException(409, detail={"code": "trade_in_check_required"})
 
 
-def sync_trade_in(db: Session, order: Order) -> None:
+def sync_trade_in(db: Session, order: Order, *, unpaid: bool = False) -> None:
     """Give the credit back once the buyer keeps no bike it paid for.
 
+    A price waiting for approval ends with the order, but not with an unpaid checkout.
     Repeating it changes nothing. The caller holds the order lock.
     """
     row = db.scalar(
@@ -108,5 +109,7 @@ def sync_trade_in(db: Session, order: Order) -> None:
     # A quote without a date counts from updated_at: the change must not extend it.
     row.expires_at = quote_ends(row)
     row.order_id = None
+    if not unpaid:
+        row.proposed_vnd = row.proposed_note = row.proposed_by = None
     row.updated_at = now
     row.revision += 1
