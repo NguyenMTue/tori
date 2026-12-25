@@ -486,7 +486,9 @@ def page(db: Session, locale: Language) -> Page:
             f"{service.name_vi if vi else service.name_en}: "
             f"{vnd(service.price_vnd) if service.price_vnd else 'free'}, "
             f"about {service.minutes} minutes"
-            for service in db.scalars(select(Service).order_by(Service.price_vnd))
+            for service in db.scalars(
+                select(Service).where(Service.active).order_by(Service.price_vnd)
+            )
         ],
         "DELIVERY by the weight of the whole order": [
             *table(sent_to),
