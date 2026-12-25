@@ -26,7 +26,7 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from httpx2 import Client
 from httpx2 import Response as HTTPResponse
-from sqlalchemy import delete, func, select, text, update
+from sqlalchemy import ColumnElement, delete, func, select, text, update
 from sqlalchemy import event as sqlalchemy_event
 from sqlalchemy.exc import DBAPIError, IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -63,6 +63,7 @@ from tori.models import (
     EventInbox,
     ExchangeRate,
     FitNotice,
+    GuestSession,
     HandoverEvent,
     HardwareFitEvidence,
     Hold,
@@ -97,6 +98,7 @@ from tori.models import (
     Variant,
     WorkshopDay,
 )
+from tori.models import Session as LoginSession
 from tori.order_access import grant_cookie, lock_photo_limit
 from tori.orders import close_without_capture, decide_capture, expire_due
 from tori.payments import (
@@ -3595,6 +3597,78 @@ def test_sign_out_ends_guest_rights_and_new_link_ends_old_grants(
         assert late.status_code == 400
         assert late.json()["detail"]["code"] == "invalid_mail_proof"
         assert second.get(order_path).status_code == 200
+
+
+@pytest.mark.parametrize("session", ["live", "expired", "unknown", "none"])
+def test_guest_access_ends_with_the_signed_in_time(
+    checkout_data: tuple[TestClient, str, list[int]], session: str
+) -> None:
+    buyer, _, _ = checkout_data
+    emails = [f"{uuid4().hex}@example.test" for _ in range(2)]
+    engine = database_engine()
+    start_guest(buyer)
+    token = buyer.cookies.get(guest_cookie)
+    assert token
+    row = select(GuestSession).where(GuestSession.token_hash == token_hash(token))
+    with Session(engine) as db, db.begin():
+        for email in emails:
+            db.add(User(email=email, password_hash=passwords.hash("member password")))
+        # As a booked assessment does.
+        db.scalars(row).one().expires_at += timedelta(days=60)
+
+    def sign_in(email: str) -> None:
+        answer = buyer.post(
+            "/api/auth/login",
+            headers=headers,
+            json={"email": email, "password": "member password"},
+        )
+        assert answer.status_code == 200, answer.text
+
+    def its_sessions() -> ColumnElement[bool]:
+        user = select(User.id).where(User.email == emails[0]).scalar_subquery()
+        return LoginSession.user_id == user
+
+    if session != "none":
+        sign_in(emails[0])
+        with Session(engine) as db, db.begin():
+            until = db.scalars(select(LoginSession.expires_at).where(its_sessions()))
+            assert db.scalars(row).one().expires_at == until.one()
+            if session == "expired":
+                past = database_time(db) - timedelta(minutes=1)
+                db.execute(
+                    update(LoginSession).where(its_sessions()).values(expires_at=past)
+                )
+            elif session == "unknown":
+                db.execute(delete(LoginSession).where(its_sessions()))
+    sign_in(emails[1])
+    with Session(engine) as db:
+        kept = db.scalars(row).one_or_none()
+        assert (kept is not None) == (session in ("live", "none"))
+
+
+def test_a_new_password_keeps_the_guest_of_this_browser(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    buyer, _, _ = checkout_data
+    start_guest(buyer)
+    token = buyer.cookies.get(guest_cookie)
+    assert token
+    email = f"{uuid4().hex}@example.test"
+    with Session(database_engine()) as db, db.begin():
+        db.add(User(email=email, password_hash=passwords.hash("member password")))
+    login = {"email": email, "password": "member password"}
+    assert buyer.post("/api/auth/login", headers=headers, json=login).is_success
+    changed = buyer.post(
+        "/api/me/password",
+        headers=headers,
+        json={"current_password": "member password", "password": "another password"},
+    )
+    assert changed.status_code == 204, changed.text
+    with Session(database_engine()) as db:
+        found = select(GuestSession.id).where(
+            GuestSession.token_hash == token_hash(token)
+        )
+        assert db.scalar(found) is not None
 
 
 def test_fee_only_quote_respects_charge_minimum(

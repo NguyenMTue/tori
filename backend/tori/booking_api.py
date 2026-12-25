@@ -18,7 +18,7 @@ from sqlalchemy.dialects.postgresql import insert
 
 from tori.admin_audit import audit_change
 from tori.aftercare import capture_for_refund, reserve_refund
-from tori.auth import client_address, count_attempt, rate_limit
+from tori.auth import client_address, count_attempt, rate_limit, session_cookie
 from tori.catalogue import RateView
 from tori.checkout import (
     CartRevision,
@@ -515,7 +515,8 @@ def keep_guest_access(
     principal: UUID,
 ) -> None:
     """The guest session is the only key to a guest's assessment, quote and approval."""
-    guest = lock_guest(request, db)
+    # Signed in, the guest ends with the sign-in: see issue_session.
+    guest = None if session_cookie in request.cookies else lock_guest(request, db)
     if (
         guest is None
         or guest.id != principal

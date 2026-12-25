@@ -270,6 +270,25 @@ def end_guest_conversation(db: Session, request: Request) -> UUID | None:
     return guest_id
 
 
+def end_guest_access(db: Session, request: Request) -> None:
+    """The next person on this browser gets no guest orders or bookings. The guest
+    row stays under a token nobody holds, so its mailed order links still work."""
+    guest = request.cookies.get("__Host-tori-guest")
+    if guest:
+        db.execute(
+            update(GuestSession)
+            .where(GuestSession.token_hash == token_hash(guest))
+            .values(token_hash=token_hash(secrets.token_urlsafe(32)))
+        )
+    grant = request.cookies.get("__Host-tori-order")
+    if grant:
+        db.execute(
+            delete(OrderAccessGrant).where(
+                OrderAccessGrant.token_hash == token_hash(grant)
+            )
+        )
+
+
 def device_words(agent: str) -> tuple[str | None, str | None]:
     """The browser and system by name. The full text would single out a person."""
 
@@ -299,10 +318,12 @@ def issue_session(
     db: Session, req: Request, res: Response, user: User, *, proved: bool = False
 ) -> Profile:
     old_token = req.cookies.get(session_cookie)
-    if old_token:
-        db.execute(
-            delete(LoginSession).where(LoginSession.token_hash == token_hash(old_token))
-        )
+    ended = old_token is not None and not db.scalar(
+        delete(LoginSession)
+        .where(LoginSession.token_hash == token_hash(old_token))
+        .returning(LoginSession.expires_at > func.now())
+    )
+    expires_at = datetime.now(UTC) + session_lifetime
     db.execute(
         delete(LoginSession).where(
             LoginSession.user_id == user.id, LoginSession.expires_at <= func.now()
@@ -312,6 +333,15 @@ def issue_session(
     guest_id = end_guest_conversation(db, req)
     if guest_id is not None:
         db.execute(delete(CartProposal).where(CartProposal.principal == guest_id))
+        # A browser forgets an expired session's cookie, so the guest ends with it.
+        db.execute(
+            update(GuestSession)
+            .where(GuestSession.id == guest_id, GuestSession.expires_at > expires_at)
+            .values(expires_at=expires_at)
+        )
+    if ended:
+        # No guest starts beside a session cookie, so this one is from before the end.
+        end_guest_access(db, req)
     token = secrets.token_urlsafe(32)
     browser, system = device_words(req.headers.get("user-agent", ""))
     db.add(
@@ -321,7 +351,7 @@ def issue_session(
             role=user.role,
             browser=browser,
             system=system,
-            expires_at=datetime.now(UTC) + session_lifetime,
+            expires_at=expires_at,
             proved_at=func.now() if proved else None,
         )
     )
@@ -423,22 +453,7 @@ def logout(request: Request, db: Database) -> Response:
             delete(LoginSession).where(LoginSession.token_hash == token_hash(token))
         )
     end_guest_conversation(db, request)
-    # The next person on this browser gets no guest orders or bookings. The guest
-    # row stays under a token nobody holds, so its mailed order links still work.
-    guest = request.cookies.get("__Host-tori-guest")
-    if guest:
-        db.execute(
-            update(GuestSession)
-            .where(GuestSession.token_hash == token_hash(guest))
-            .values(token_hash=token_hash(secrets.token_urlsafe(32)))
-        )
-    grant = request.cookies.get("__Host-tori-order")
-    if grant:
-        db.execute(
-            delete(OrderAccessGrant).where(
-                OrderAccessGrant.token_hash == token_hash(grant)
-            )
-        )
+    end_guest_access(db, request)
     db.commit()
     response = Response(status_code=204)
     for cookie in (session_cookie, "__Host-tori-guest", "__Host-tori-order"):
