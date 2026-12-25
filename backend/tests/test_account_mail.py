@@ -109,6 +109,12 @@ def queued_mail() -> Iterator[tuple[Engine, str, str]]:
     engine = engine_for(os.environ["TORI_TEST_DATABASE_URL"])
     recipient = f"{uuid4().hex}@example.test"
     with Session(engine) as db, db.begin():
+        # Mail that earlier tests left waiting would be sent in place of this one.
+        db.execute(
+            update(OutboxJob)
+            .where(OutboxJob.status == "pending")
+            .values(next_run_at=func.clock_timestamp() + timedelta(days=1))
+        )
         queue_proof(db, "verify", recipient)
         proof_id = db.scalar(select(MailProof.id).where(MailProof.email == recipient))
         key = f"send_mail_proof:{proof_id}"
