@@ -7,18 +7,20 @@ stands in the queue, and only then changes it.
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import test_checkout
 import test_rewards
 from fastapi.testclient import TestClient
 from httpx2 import Response
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from test_abuse_limits import code, open_days, visitor
 from test_account_deletion import wait_until_blocking
 from test_after_sale import quoted_credit
+from test_cash import sign_in
 from test_checkout import add_code, headers, pickup_slot, staff_login
+from test_launch import add as launch_item
 from test_returns import Shop, bought
 from test_rewards import capture, card_order
 
@@ -28,10 +30,13 @@ from tori.models import (
     DiscountCode,
     DiscountPolicy,
     Inventory,
+    LaunchItem,
+    LaunchVote,
     PickupSlot,
     Review,
     TradeIn,
     Transfer,
+    User,
     Variant,
     WorkshopDay,
 )
@@ -219,3 +224,54 @@ def test_a_review_cannot_be_rewritten_while_it_is_taken_down(shop: Shop) -> None
     assert late == (409, "review_hidden")
     with Session(database_engine()) as db:
         assert db.get_one(Review, review).body == "Fits well"
+
+
+def test_a_vote_waits_for_the_end_of_the_round(shop: Shop) -> None:
+    _, admin, _, _ = shop
+    item = UUID(launch_item(admin))
+    with visitor(uuid4().hex) as voter:
+        sign_in(voter)
+
+        def end(row: LaunchItem) -> None:
+            row.outcome = "declined"
+            row.reason_vi, row.reason_en = "Hết hàng", "Sold out"
+
+        path = f"/api/launch/items/{item}/vote"
+        assert behind(lambda: voter.put(path), LaunchItem, item, end) == (
+            409,
+            "voting_closed",
+        )
+    with Session(database_engine()) as db:
+        votes = select(LaunchVote.user_id).where(LaunchVote.item_id == item)
+        assert db.scalars(votes).all() == []
+
+
+def test_two_administrators_cannot_remove_each_other(checkout_data: Data) -> None:
+    """Else the shop can be left without one, or both requests end in a deadlock."""
+    with visitor(uuid4().hex) as one, visitor(uuid4().hex) as two:
+        ids = [staff_login(client, None) for client in (one, two)]
+        body = {
+            "role": "customer",
+            "store_id": None,
+            "previous_role": "admin",
+            "previous_store_id": None,
+            "reason": "Left the shop",
+        }
+
+        def remove(client: TestClient, user_id: UUID) -> Response:
+            return client.put(f"/api/admin/users/{user_id}/role", json=body)
+
+        with ThreadPoolExecutor(2) as pool:
+            with Session(database_engine()) as db, db.begin():
+                db.execute(select(func.pg_advisory_xact_lock(15021, 20)))
+                answers = [
+                    pool.submit(remove, one, ids[1]),
+                    pool.submit(remove, two, ids[0]),
+                ]
+                wait_until_blocking(db, 2)
+            codes = sorted(answer.result(timeout=20).status_code for answer in answers)
+    # The one who was removed first has no session left.
+    assert codes == [200, 401]
+    with Session(database_engine()) as db:
+        roles = {db.get_one(User, user_id).role for user_id in ids}
+    assert roles == {"admin", "customer"}

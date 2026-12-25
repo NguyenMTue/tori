@@ -2224,6 +2224,30 @@ def test_provider_error_is_logged_without_key_or_text(
     assert line.exc_info is None
 
 
+def test_what_one_question_gives_back_stays_with_its_address(
+    checkout_data: Data,
+) -> None:
+    cost = assistant_ai.MAX_TURN_COST
+    with caps(daily_nanodollars=100 * cost, monthly_nanodollars=None):
+        mine, other = (
+            assistant_budget.reserve(uuid4(), f"198.51.100.{last}", cost)
+            for last in (201, 202)
+        )
+        assert isinstance(mine, Reservation) and isinstance(other, Reservation)
+
+        def booked() -> list[int]:
+            with Session(database_engine()) as db:
+                return [
+                    db.get_one(AssistantDailyTurn, (one.day, one.network)).nanodollars
+                    for one in (mine, other)
+                ]
+
+        assert booked() == [cost, cost]
+        assistant_budget.settle(mine, 1)
+    # Else every answer would lower the share that all the others have used.
+    assert booked() == [1, cost]
+
+
 def test_the_first_turn_of_a_day_prunes_old_rows(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
