@@ -135,4 +135,27 @@ for (const locale of ["vi", "en"]) {
     const refusal = page.getByRole("alert").filter({ hasText: vi ? "Hãy kiểm tra số tiền, số phút, phụ tùng và giờ bắt đầu trong báo giá rồi gửi lại." : "Check the amounts, minutes, parts and start time of the quote, then send it again." });
     await expect(refusal).toBeInViewport();
   });
+
+  test(`the pickup queue, the pickup calendar and the order name the customer in ${locale}`, async ({ page }) => {
+    const name = "Trần Thị Bình";
+    await desk(page, locale, {
+      "/api/admin/pickup-queue/2": { day: "2030-01-03", items: [{ order_id: orderId, customer_name: name, step: "collect", state: "booked", due_at: "2030-01-03T01:00:00Z", sku: "E-1", quantity: 1, unpaid_vnd: null, pay_by: null }] },
+      "/api/admin/pickup-queue/1": { day: "2030-01-03", items: [] },
+      [`/api/admin/orders/${orderId}`]: { ...order, customer_name: name },
+    });
+    await page.route(/\/api\/admin\/pickup-calendar\/\d\/[\d-]+/, (route) => route.fulfill({ json: [{ id: 1, starts_at: "2030-01-03T01:00:00Z", ends_at: "2030-01-03T02:00:00Z", capacity: 1, closed: false, revision: 1, appointments: [{ order_id: orderId, customer_name: name, state: "booked" }] }] }));
+    const store = page.getByRole("combobox", { name: vi ? "Cửa hàng" : "Store" });
+    await page.goto("/admin/pickup-queue");
+    await store.selectOption("2");
+    await expect(page.getByText(name)).toBeVisible();
+    await page.getByRole("link", { name: new RegExp(orderId) }).click();
+    await expect(page.getByText(name)).toBeVisible();
+    await page.getByRole("link", { name: vi ? "← Hàng chờ nhận tại cửa hàng" : "← Pickup queue" }).click();
+    await expect(store).toHaveValue("2");
+    await page.goto("/admin/pickup-calendar");
+    await page.getByLabel(vi ? "Ngày (giờ Việt Nam)" : "Date (Vietnam time)").fill("2030-01-03");
+    await page.getByRole("link", { name }).click();
+    await page.getByRole("link", { name: vi ? "← Lịch nhận hàng" : "← Pickup calendar" }).click();
+    await expect(page.getByLabel(vi ? "Ngày (giờ Việt Nam)" : "Date (Vietnam time)")).toHaveValue("2030-01-03");
+  });
 }

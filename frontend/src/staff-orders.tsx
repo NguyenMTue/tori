@@ -26,6 +26,7 @@ type Row = Summary & { customer_name?: string | null; placed_at?: string | null;
 type OwnedBike = { id: string; sku: string; last_event_id: number };
 type TradeInCredit = { id: string; bike: string; condition: string; photo_ids: string[]; amount_minor: number; currency: Currency; store_id: number };
 type Order = Summary & {
+  customer_name?: string | null;
   operator_store_id: number | null;
   shipments: { id: string; store_id: number; status: string; promised_on: string; tracking: string | null; cash_delivery_attempts?: number }[];
   transfers: { id: string; source_store_id: number; destination_store_id: number; status: string }[];
@@ -200,6 +201,7 @@ export function StaffOrder({ locale, role }: { locale: Locale; role: string }) {
     {error ? <p role="alert">{vi ? "Không tìm thấy đơn hàng hoặc bạn không có quyền truy cập." : "Order not found or access denied."}</p>
       : !data ? <Loading locale={locale} /> : <div className="staff-panels">
       <p className="staff-id">{data.id} · {statusLabel(data.cancelled ? "cancelled" : data.state, locale)}</p>
+      {data.customer_name?.trim() && <p><strong>{data.customer_name}</strong></p>}
       {!!data.payment_reviews.length && <p role="alert">{reviewText(data.payment_reviews, locale)}</p>}
       <StaffCash locale={locale} path={path} order={data} missed={trips.seen?.deliveries.some(({ trip }) => trip.state === "failed")} reload={async () => { setData(await request<Order>(path)); setActed((count) => count + 1); }} />
       <section className="admin-panel"><h2>{vi ? "Sản phẩm" : "Items"}</h2>
