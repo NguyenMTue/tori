@@ -161,6 +161,8 @@ Lệnh này giữ nguyên phiên bản đang chạy, chỉ áp dụng cấu hìn
 | Đăng nhập Facebook | `FACEBOOK_APP_ID`, `FACEBOOK_APP_SECRET` | `https://<SITE>/api/auth/facebook/callback` |
 | Trợ lý | `ANTHROPIC_API_KEY` | Đặt hạn mức chi tiêu cho khóa |
 
+Migration `f_assistant_limits` đặt hạn mức chi tiêu của trợ lý đang để trống thành 2 USD mỗi ngày và 20 USD mỗi tháng. Quản trị viên không muốn có hạn mức thì xóa trống lại ô đó ở `/admin/assistant` sau khi đưa bản này lên.
+
 `VITE_STRIPE_PUBLISHABLE_KEY` (`pk_test_...`) nằm công khai trong trang web, đừng dán nhầm khóa bí mật vào đó.
 
 Xem trạng thái và nhật ký:
