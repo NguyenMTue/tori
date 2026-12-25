@@ -91,10 +91,12 @@ function Rig({ goal, now, framing, fov, decay, hotspots, onRest }: {
  * After a turn `nameSide` tells a screen reader what is in view.
  * Children with data-position="x y z", in metres, stay at that point of the model.
  */
-export function ModelScene({ src, label, nameSide, orbit, fov = 30, decay, shadow, className, ar, onLoad, onError, ref, children }: {
+export function ModelScene({ src, label, nameSide, orbit, fov = 30, decay, shadow, className, ar, asked, onLoad, onError, ref, children }: {
   src: string; label?: string; nameSide?: (theta: number, phi: number) => string; orbit: string; fov?: number; /** Milliseconds; 0 jumps. */ decay: number; shadow?: boolean; className: string;
   /** The part that shows the model on the visitor's floor, and the words of its way out. */
   ar?: { Ar: ComponentType<{ foot: Vector3; leave: string; children: ReactNode }>; leave: string };
+  /** The visitor asked for 3D, so it waits for nothing. */
+  asked?: boolean;
   onLoad: () => void; onError: () => void; ref?: Ref<ModelSceneHandle>; children?: ReactNode;
 }) {
   const host = useRef<HTMLDivElement>(null);
@@ -135,11 +137,16 @@ export function ModelScene({ src, label, nameSide, orbit, fov = 30, decay, shado
 
   // Without a graphics card the first drawing blocks the page for seconds, so a running cart change gets its answer on the screen first.
   useEffect(() => {
-    if (busy) return setQuiet(false);
+    if (asked) return setQuiet(true);
+    if (busy) {
+      setQuiet(false);
+      const late = setTimeout(() => setQuiet(true), 8000);
+      return () => clearTimeout(late);
+    }
     let painted: number | undefined;
     const next = requestAnimationFrame(() => { painted = window.setTimeout(() => setQuiet(true)); });
     return () => { cancelAnimationFrame(next); clearTimeout(painted); };
-  }, [busy]);
+  }, [asked, busy]);
 
   function push(theta: number, phi: number) {
     goal.current.theta += theta;

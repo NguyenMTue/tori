@@ -4,7 +4,7 @@ import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import { formatPrice, getCart, ShopApiError, shopRequest } from "./api";
 import type { Cart, Currency, Locale } from "./api";
 import { CashChoice, cashErrorKey, cashReason, type CashMethod } from "./cash-choice";
-import { aboveCardLimit, cartProblems, PickupOnly, pickupOnlyNames, staffCart, useCart } from "./cart";
+import { aboveCardLimit, cartProblems, depositInstead, PickupOnly, pickupOnlyNames, staffCart, useCart } from "./cart";
 import { clearDraft, readDraft, savedDraft, writeDraft } from "./checkout-draft";
 import { Button } from "./components/ui/button";
 import { FieldError } from "./components/ui/field";
@@ -545,9 +545,7 @@ function CheckoutForm({ locale, cardReady, checkoutId }: { locale: Locale; cardR
     <h2 tabIndex={-1} ref={heading}>{text.steps[step]}</h2>
     {problems.length ? <p role="alert">{problems.join(" ")} {text.fixCart}</p>
       : error?.step === step && <p role="alert">{failedName && `${failedName}: `}{error.code === "cash" ? cashReason(error.cash ?? "", locale) : text[error.code]}{error.limit && `: ${error.limit.currency ? formatPrice(error.limit.value, locale, error.limit.currency) : error.limit.value}.`}
-        {error.code === "aboveMaximum" && error.limit?.currency === "VND" && (locale === "vi"
-          ? " Để đặt cọc 10% và trả phần còn lại tại cửa hàng, hãy chọn nhận tại cửa hàng đang có đủ hàng và bỏ dịch vụ sửa xe khỏi giỏ."
-          : " To pay a 10% deposit and the rest at the store, choose pickup at a store that has all the items and remove workshop services from the cart.")}</p>}
+        {error.code === "aboveMaximum" && error.limit?.currency === "VND" && ` ${depositInstead(locale)}`}</p>}
     {step < 2 && pickupOnly.length > 0 && <PickupOnly locale={locale} names={pickupOnly} />}
     {!cart ? <p role="status">{notice ? text.cartError : text.loading}</p> : !cart.lines.length && !cart.services.length ? <p>{text.empty}</p> : <>
       {step === 0 && <form className="checkout-fields" noValidate onSubmit={reviewContact}>
