@@ -294,9 +294,9 @@ def test_only_the_buyer_and_the_sending_store_read_the_address_and_phone(
         staff_login(there, elsewhere)
         staff_login(admin, None)
         sign_in(other)
-        for page in (buyer.get(seen), here.get(desk)):
-            assert page.headers["Cache-Control"] == "no-store"
-            assert page.json()["delivery"] == {"address": address, "phone": phone}
+        for shown in (buyer.get(seen), here.get(desk)):
+            assert shown.headers["Cache-Control"] == "no-store"
+            assert shown.json()["delivery"] == {"address": address, "phone": phone}
         for reader, page, status in (
             (guest, seen, 401),
             (other, seen, 404),
@@ -338,12 +338,12 @@ def test_only_the_buyer_and_the_sending_store_read_the_address_and_phone(
         elsewhere_seen = there.get(desk)
         assert elsewhere_seen.status_code == 200
         assert elsewhere_seen.json()["delivery"] is None
-        for status, told in (("cancelled", False), ("preparing", True)):
+        for parcel, told in (("cancelled", False), ("preparing", True)):
             with Session(database_engine()) as db, db.begin():
                 db.execute(
                     update(Shipment)
                     .where(Shipment.order_id == order_id)
-                    .values(status=status)
+                    .values(status=parcel)
                 )
             assert (here.get(desk).json()["delivery"] is not None) is told
 
