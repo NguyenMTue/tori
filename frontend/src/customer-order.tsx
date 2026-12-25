@@ -172,7 +172,6 @@ function OrderView({ locale, orderId, result }: { locale: Locale; orderId: strin
     if (value === "allocated") return text.statuses.preparing;
     return text.statuses[value as keyof typeof text.statuses] ?? bookingStates[value]?.[locale === "vi" ? 1 : 0] ?? value;
   };
-  const headline = order && status(order.cancelled ? "cancelled" : order.state);
   const paymentStatusNote = order
     ? order.payment_status === "unpaid"
       ? order.cancelled || order.state === "closed" || order.cash?.state === "void"
@@ -202,6 +201,8 @@ function OrderView({ locale, orderId, result }: { locale: Locale; orderId: strin
     && order.refunds.reduce((sum, refund) => sum + refund.amount_minor, 0) >= order.units.reduce((sum, unit) => sum + unit.net_minor, 0)
     && !order.workshop.some((visit) => ["booked", "checked_in"].includes(visit.state));
   const moneyBack = order && (order.cancelled || order.state === "closed" || returned) ? refundNote(order.refunds, money, locale) : undefined;
+  const headline = order && (returned ? moneyBack ? vi ? "Đã trả hàng" : "Order returned" : vi ? "Đã trả hàng và hoàn tiền" : "Order returned and refunded"
+    : status(order.cancelled ? "cancelled" : order.state));
   const time = (value: string) => new Intl.DateTimeFormat(locale === "vi" ? "vi-VN" : "en-US", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Ho_Chi_Minh" }).format(new Date(value));
 
   return <section className="checkout-page">

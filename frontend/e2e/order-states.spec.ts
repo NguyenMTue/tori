@@ -151,6 +151,25 @@ for (const locale of locales) test(`an order that ended says one thing about its
   }
 });
 
+for (const locale of locales) test(`the headline of a returned order says returned, not confirmed, in ${locale}`, async ({ page }) => {
+  const vi = locale === "vi";
+  const refund = { amount_minor: 850000, status: "succeeded", includes_delivery_fee: false };
+  const units = [{ id: "unit", line_id: "line", shipment_id: null, net_minor: 850000, disposition: "restored" }];
+  let shown: object = { units, refunds: [refund], payment_status: "refunded" };
+  await open(page, locale, `/orders/${id}`, {});
+  await page.route(`**/api/orders/${id}`, (route) => route.fulfill({ json: { ...customerOrder, ...shown } }));
+  const headline = page.locator("main p[role=status]").first();
+  await page.reload();
+  await expect(headline).toHaveText(vi ? "Đã trả hàng và hoàn tiền" : "Order returned and refunded");
+  shown = { units, refunds: [{ ...refund, status: "due" }], payment_status: "paid" };
+  await page.reload();
+  await expect(headline).toHaveText(vi ? "Đã trả hàng" : "Order returned");
+  // One of two items came back: the order goes on.
+  shown = { units: [...units, { ...units[0], id: "kept", disposition: "active" }], refunds: [refund], payment_status: "partly_refunded" };
+  await page.reload();
+  await expect(headline).toHaveText(vi ? "Đơn hàng đã được xác nhận" : "Order confirmed");
+});
+
 for (const locale of locales) test(`cancelling an order with a paid deposit does not say that nothing is owed in ${locale}`, async ({ page }) => {
   const held = { method: "cash_pickup", state: "cash_due", amount_minor: 765000, currency: "VND", deposit_minor: 85000 };
   await open(page, locale, `/orders/${id}`, { ...customerOrder, payment_status: "deposit_paid", deposit_minor: 85000, cash: held, aftercare: { ...customerOrder.aftercare, cancel_pickup: true } });
