@@ -106,6 +106,11 @@ test("money that nothing explains has its own row beside the delivery fees", asy
   }
 });
 
+test("the screen says that the period runs until now and the one before is of full days", async ({ page }) => {
+  await open(page);
+  await expect(page.getByRole("tabpanel")).toContainText("Tính đến lúc này, hôm nay chưa hết ngày. So với kỳ trước, đủ ngày:");
+});
+
 test("the switch leaves demo orders out of all figures", async ({ page }) => {
   const asked = await open(page);
   await expect(page.getByText("Có dữ liệu mẫu")).toBeVisible();

@@ -115,7 +115,7 @@ export function StaffRevenue({ locale }: { locale: Locale }) {
     <ViewTabs label={vi ? "Kỳ" : "Period"} value={period} choose={setPeriod} views={[["30d", vi ? "30 ngày" : "30 days"], ["12w", vi ? "12 tuần" : "12 weeks"], ["6m", vi ? "6 tháng" : "6 months"]]}>
       {!data ? <><LoadStatus locale={locale} error={error} />{error && <Button variant="outline" disabled={refreshing} onClick={() => setTries(tries + 1)}>{vi ? "Thử lại" : "Try again"}</Button>}</> : <>
         <h2>{full(data.first_day, data.last_day)}</h2>
-        <p>{vi ? "So với kỳ trước:" : "Compared with the period before:"} {full(data.previous_first_day, data.previous_last_day)}</p>
+        <p>{vi ? "Tính đến lúc này, hôm nay chưa hết ngày. So với kỳ trước, đủ ngày:" : "Up to now, so today is not a full day yet. Compared with the period before, all full days:"} {full(data.previous_first_day, data.previous_last_day)}</p>
         {data.currencies.length ? <div className="staff-panels">{data.currencies.map((row) => <CurrencyPanel key={row.currency} locale={locale} row={row} weekly={data.step_days > 1} heading={data.currencies.length > 1 ? row.currency : undefined} />)}</div>
           : <Nothing>{vi ? "Kỳ này chưa có khoản thu." : "No money was taken in this period."}</Nothing>}
       </>}
