@@ -106,4 +106,16 @@ class AccountTest {
         settled { it.profile.data?.role == "staff" }
         assertEquals(emptyList<String>(), shop.asked.filter { "orders" in it })
     }
+
+    @Test
+    fun `the account and its orders stay on the page when the connection is lost`() {
+        serve()
+        model.signIn("an@example.test", "a long password")
+        settled { it.orders is Load.Ready }
+        shop.close()
+        model.refresh()
+        Thread.sleep(300)
+        assertEquals("an@example.test", model.state.value.profile.data?.email)
+        assertEquals(1, model.state.value.orders.data?.size)
+    }
 }

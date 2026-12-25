@@ -4,6 +4,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -131,5 +132,17 @@ class AccountScreenTest {
         show(OrderState(Load.Failed(LoadError.MISSING)))
         rule.onNodeWithText("Could not find this order in your account.").assertIsDisplayed()
         rule.onNodeWithText("Try again").assertDoesNotExist()
+    }
+
+    @Test
+    fun `an order page whose session has ended leads to the sign-in`() {
+        show(OrderState(Load.Failed(LoadError.SIGN_IN)))
+        rule.onNode(hasText("Sign in") and hasClickAction()).assertIsDisplayed()
+    }
+
+    @Test
+    fun `TalkBack can jump to the title of a page`() {
+        show(AccountState(customer, Load.Ready(emptyList())))
+        rule.onNode(hasText("Account") and isHeading()).assertIsDisplayed()
     }
 }
