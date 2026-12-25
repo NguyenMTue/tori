@@ -154,10 +154,10 @@ function ProductEditor({ locale, role }: { locale: Locale; role: string }) {
             </p>}
             {(["vi", "en"] as const).map((language) => {
               const value = data.translations[language] ?? emptyTranslation;
-              return <fieldset key={language} disabled={saveStatus === "saving"}>
+              return <fieldset key={language} lang={language} disabled={saveStatus === "saving"}>
                 <legend>{language === "vi" ? "Tiếng Việt" : "English"}</legend>
-                <label>{vi ? "Tên" : "Name"}<input name={`${language}-name`} defaultValue={value.name} required maxLength={180} readOnly={readonly} /></label>
-                <label>{vi ? "Mô tả" : "Description"}<textarea name={`${language}-description`} defaultValue={value.description} maxLength={5000} readOnly={readonly} /></label>
+                <label><span lang={locale}>{vi ? "Tên" : "Name"}</span><input name={`${language}-name`} defaultValue={value.name} required maxLength={180} readOnly={readonly} /></label>
+                <label><span lang={locale}>{vi ? "Mô tả" : "Description"}</span><textarea name={`${language}-description`} defaultValue={value.description} maxLength={5000} readOnly={readonly} /></label>
               </fieldset>;
             })}
             {!readonly && <WaitButton type="submit" busy={saveStatus === "saving"} disabled={saveStatus === "conflict"}>{vi ? "Lưu thay đổi" : "Save changes"}</WaitButton>}
@@ -181,13 +181,25 @@ type AssistantReport = {
   turns: { id: string; at: string; mode: string; reason: string | null; tools: string[]; stops: string[]; milliseconds: number; nanodollars: number; helpful: boolean | null; corrections: string[] }[];
 };
 
+// What the assistant's log records for a turn: why it fell back, what it looked up and how each call to the model ended.
+const logWords: Record<string, [string, string]> = {
+  disabled: ["đang tắt", "switched off"], bot_paused: ["đang tắt", "switched off"], budget: ["hết mức chi", "spending cap reached"], turn_limit: ["hết lượt trong ngày", "daily turns used up"],
+  address_limit: ["mạng này hỏi quá nhiều", "too many from this network"], no_model: ["chưa cài khóa AI", "no AI key set"], timeout: ["quá thời gian", "took too long"],
+  unavailable: ["AI không trả lời", "AI unavailable"], session_required: ["phiên đã hết hạn", "session ended"],
+  search_products: ["tìm sản phẩm", "product search"], get_products: ["đọc sản phẩm", "product details"], read_answers: ["đọc câu trả lời có sẵn", "shop answers"],
+  check_part_fit: ["kiểm tra độ vừa", "fit check"], get_my_orders: ["xem đơn của khách", "customer's orders"], propose_cart_item: ["đề xuất vào giỏ", "cart proposal"], handover_to_staff: ["chuyển nhân viên", "hand over to staff"],
+  tool_use: ["gọi công cụ", "used a tool"], end_turn: ["trả lời xong", "finished"], max_tokens: ["quá dài", "too long"], refusal: ["từ chối", "refused"], none: ["không rõ", "unknown"],
+};
+const logWord = (code: string, locale: Locale) => logWords[code]?.[locale === "vi" ? 0 : 1] ?? code.replaceAll("_", " ");
+
 function AssistantSettings({ locale }: { locale: Locale }) {
   const vi = locale === "vi";
   const { data, error, setData } = useAdminData<AssistantSetting>("/admin/assistant");
   const { data: report, error: reportError } = useAdminData<AssistantReport>("/admin/assistant/turns");
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
-  const usd = (nanodollars: number, digits = 2) => `US$${(nanodollars / 1e9).toFixed(digits)}`;
+  const decimal = (value: number, digits: number) => new Intl.NumberFormat(vi ? "vi-VN" : "en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits }).format(value);
+  const usd = (nanodollars: number) => `US$${decimal(nanodollars / 1e9, 4)}`;
   const corrections: Record<string, string> = vi
     ? { price: "giá", stock: "tồn kho", size: "cỡ", offer: "ưu đãi", warranty: "bảo hành", product: "sản phẩm lạ", length: "quá dài", rule: "quy định", delivery: "cách nhận hàng", colour: "màu", parts: "trang bị, thông số", contact: "liên hệ/liên kết", measure: "số đo", promise: "hứa quá quyền", language: "ngôn ngữ" }
     : { price: "price", stock: "stock", size: "size", offer: "offer", warranty: "warranty", product: "unknown product", length: "too long", rule: "shop rule", delivery: "delivery", colour: "colour", parts: "parts and specs", contact: "contact or link", measure: "measure", promise: "promise", language: "language" };
@@ -234,7 +246,7 @@ function AssistantSettings({ locale }: { locale: Locale }) {
     {reportError && <p role="alert">{vi ? "Không thể tải nhật ký AI." : "Could not load the AI log."}</p>}
     {!report && !reportError && (!data && !error ? <Rows count={4} /> : <Loading locale={locale} />)}
     {report && <>
-      <p>{vi ? "Hôm nay" : "Today"} {usd(report.today_nanodollars, 4)} · {vi ? "Tháng này" : "This month"} {usd(report.month_nanodollars, 4)} · {vi ? "Hữu ích" : "Helpful"} {report.helpful} · {vi ? "Chưa hữu ích" : "Not helpful"} {report.unhelpful} · {vi ? "Có câu bị thay" : "Corrected answers"} {report.corrected}</p>
+      <p>{vi ? "Hôm nay" : "Today"} {usd(report.today_nanodollars)} · {vi ? "Tháng này" : "This month"} {usd(report.month_nanodollars)} · {vi ? "Hữu ích" : "Helpful"} {report.helpful} · {vi ? "Chưa hữu ích" : "Not helpful"} {report.unhelpful} · {vi ? "Có câu bị thay" : "Corrected answers"} {report.corrected}</p>
       <Table>
         <TableCaption>{vi ? "50 lượt gần nhất, không lưu nội dung chat trong bảng này" : "Latest 50 turns; this table holds no chat text"}</TableCaption>
         <TableHeader><TableRow>
@@ -242,12 +254,12 @@ function AssistantSettings({ locale }: { locale: Locale }) {
             .map((heading) => <TableHead key={heading} scope="col">{heading}</TableHead>)}
         </TableRow></TableHeader>
         <TableBody>{report.turns.map((turn) => <TableRow key={turn.id}>
-          <TableCell>{new Date(turn.at).toLocaleString(locale, { timeZone: "Asia/Ho_Chi_Minh", dateStyle: "short", timeStyle: "short" })}</TableCell>
-          <TableCell>{modes[turn.mode] ?? turn.mode}{turn.reason && ` (${turn.reason})`}</TableCell>
-          <TableCell>{turn.tools.join(", ") || "—"}</TableCell>
-          <TableCell>{turn.stops.join(", ") || "—"}</TableCell>
-          <TableCell>{(turn.milliseconds / 1000).toFixed(1)} s</TableCell>
-          <TableCell>{usd(turn.nanodollars, 4)}</TableCell>
+          <TableCell>{new Date(turn.at).toLocaleString(vi ? "vi-VN" : "en-US", { timeZone: "Asia/Ho_Chi_Minh", dateStyle: "medium", timeStyle: "short" })}</TableCell>
+          <TableCell>{modes[turn.mode] ?? turn.mode}{turn.reason && ` (${logWord(turn.reason, locale)})`}</TableCell>
+          <TableCell>{turn.tools.map((tool) => logWord(tool, locale)).join(", ") || "—"}</TableCell>
+          <TableCell>{turn.stops.map((stop) => logWord(stop, locale)).join(", ") || "—"}</TableCell>
+          <TableCell>{decimal(turn.milliseconds / 1000, 1)} s</TableCell>
+          <TableCell>{usd(turn.nanodollars)}</TableCell>
           <TableCell>{turn.corrections.map((kind) => corrections[kind] ?? kind).join(", ") || "—"}</TableCell>
           <TableCell>{turn.helpful === null ? "—" : turn.helpful ? (vi ? "Hữu ích" : "Helpful") : (vi ? "Chưa hữu ích" : "Not helpful")}</TableCell>
         </TableRow>)}</TableBody>

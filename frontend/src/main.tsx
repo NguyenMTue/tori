@@ -306,8 +306,8 @@ function App() {
           <label className="language">
             <span aria-hidden="true">{locale.toUpperCase()}</span>
             <NativeSelect aria-label={copy.language} value={locale} onChange={(event) => setLocale(event.target.value === "en" ? "en" : "vi")}>
-              <NativeSelectOption value="vi">Tiếng Việt · VND</NativeSelectOption>
-              <NativeSelectOption value="en">English · USD</NativeSelectOption>
+              <NativeSelectOption lang="vi" value="vi">Tiếng Việt · VND</NativeSelectOption>
+              <NativeSelectOption lang="en" value="en">English · USD</NativeSelectOption>
             </NativeSelect>
           </label>
           <label className="theme">

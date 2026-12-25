@@ -252,15 +252,15 @@ function ServiceRow({
             <strong>{row.code}</strong>
             {row.assessment && (
               <div className="service-table-sub">
-                {vi ? "Kiểm tra miễn phí (0 VND)" : "Free assessment (0 VND)"}
+                {vi ? "Lịch hẹn miễn phí (0 VND)" : "Free visit (0 VND)"}
               </div>
             )}
           </div>
         </td>
         <td data-label={vi ? "Tên dịch vụ" : "Service name"}>
           <div>
-            <div className="service-table-name">{row.name_vi}</div>
-            <div className="service-table-sub">{row.name_en}</div>
+            <div className="service-table-name" lang="vi">{row.name_vi}</div>
+            <div className="service-table-sub" lang="en">{row.name_en}</div>
           </div>
         </td>
         <td className="is-num" data-label={vi ? "Giá (VND)" : "Price (VND)"}>
@@ -546,7 +546,7 @@ export function AdminServices({ locale }: { locale: Locale }) {
 
   return (
     <div className="staff-panels service-panels">
-      <h1>{vi ? "Dịch vụ sửa xe" : "Repair services"}</h1>
+      <h1>{vi ? "Dịch vụ xưởng" : "Workshop services"}</h1>
 
       <form className="admin-panel" onSubmit={handleCreate} noValidate>
         <h2>{vi ? "Thêm dịch vụ mới" : "Add new service"}</h2>

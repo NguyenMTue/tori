@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useParams } from "react-router";
 import { Button } from "./components/ui/button";
-import { formatPrice, type Currency, type Locale } from "./api";
+import { formatPrice, trackingText, type Currency, type Locale } from "./api";
 import { request, RequestError, useAdminData } from "./staff-request";
 import { pageName } from "./admin-nav";
 import { actions } from "./handover";
@@ -42,6 +42,11 @@ type Order = Summary & {
   returns: { id: string; unit_id: string; status: string; reason: string; condition: string | null; verified_issue: string | null; inspection_reason: string | null; photos?: string[]; exchange?: { sku: string; options: Record<string, string>; reserved: boolean; expires_at: string | null } | null; exchange_lot?: string | null }[];
 };
 
+// States whose own word would say something else, or nothing, to a reader.
+const englishStates: Record<string, string> = {
+  kept: "confirmed", active: "in progress", returning: "going back to the store", returned: "back at the store", restored: "back in stock",
+  quarantined: "set aside", allocated: "assigned", released: "hold released", saleable: "can be sold", wrong: "wrong item", ineligible: "not eligible",
+};
 const states: Record<string, string> = {
   pending: "Đang chờ", checking: "Đang kiểm tra", kept: "Đã xác nhận", closed: "Đã đóng",
   reserved: "Đã giữ chỗ", preparing: "Đang chuẩn bị", shipped: "Đã gửi", delivered: "Đã giao", cancelled: "Đã hủy",
@@ -88,10 +93,7 @@ function reviewText(reasons: string[], locale: Locale) {
 }
 
 export function statusLabel(state: string, locale: Locale) {
-  if (locale === "en" && state === "returning") return "going back to the store";
-  if (locale === "en" && state === "returned") return "back at the store";
-  if (locale === "en" && state === "kept") return "confirmed";
-  return locale === "vi" ? states[state] ?? state : state.replaceAll("_", " ");
+  return (locale === "vi" ? states[state] : englishStates[state]) ?? state.replaceAll("_", " ");
 }
 
 /** "active" says only that a unit was not cancelled or returned; the shipment or pickup says whether the customer has it. */
@@ -219,7 +221,7 @@ export function StaffOrder({ locale, role }: { locale: Locale; role: string }) {
       {data.units.map(unit => unit.owned_bike && <OwnedBikeEvidence key={unit.id} unit={unit} bike={unit.owned_bike}
         locale={locale} busy={busy} error={problem} save={body => act("/handover", body)} />)}
       {data.shipments.map((row) => <section key={row.id} className="admin-panel">
-        <h2>{vi ? "Giao hàng" : "Shipment"} · {storeOf(row.store_id)}</h2><p>{statusLabel(row.status, locale)}{!["returning", "returned", "cancelled"].includes(row.status) && ` · ${day(row.promised_on, locale)}`}{row.tracking && ` · ${row.tracking}`}</p>
+        <h2>{vi ? "Giao hàng" : "Shipment"} · {storeOf(row.store_id)}</h2><p>{statusLabel(row.status, locale)}{!["returning", "returned", "cancelled"].includes(row.status) && ` · ${day(row.promised_on, locale)}`}{row.tracking && ` · ${trackingText(row.tracking, locale)}`}</p>
         {missedDelivery(row, locale) && <p>{missedDelivery(row, locale)}</p>}
         {data.state === "kept" && row.status === "preparing" && <form className="staff-actions" onSubmit={(event) => {
           event.preventDefault();
@@ -320,7 +322,7 @@ function RefuseHandover({ locale, busy, refund, visits, currency, send }: { loca
   const [bike, setBike] = useState("");
   const label = vi ? "Không giao xe và hủy đơn" : "Do not hand over, cancel the order";
   const amount = formatPrice(refund, locale, currency);
-  const named = (ends: boolean) => visits.filter((visit) => visit.ends === ends).map((visit) => `${visit.name} (${new Intl.DateTimeFormat(locale, { dateStyle: "short", timeStyle: "short", timeZone: "Asia/Ho_Chi_Minh" }).format(new Date(visit.starts_at))})`).join(", ");
+  const named = (ends: boolean) => visits.filter((visit) => visit.ends === ends).map((visit) => `${visit.name} (${new Intl.DateTimeFormat(vi ? "vi-VN" : "en-US", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Ho_Chi_Minh" }).format(new Date(visit.starts_at))})`).join(", ");
   const ending = named(true);
   const staying = named(false);
   const work = [

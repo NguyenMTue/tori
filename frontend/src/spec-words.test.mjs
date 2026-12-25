@@ -10,7 +10,7 @@ const bikes = JSON.parse(readFileSync(new URL("../../backend/data/catalogue-real
 test("an English page names and describes no part in Vietnamese", () => {
   expect(bikes.length).toBeGreaterThan(20);
   const left = bikes.flatMap(({ name, specs }) => Object.entries(specs ?? {})
-    .flatMap(([key, value]) => [specName(key, "en"), specValue(value, "en") ?? ""]).filter((text) => vietnamese.test(text)).map((text) => `${name}: ${text}`));
+    .flatMap(([key, value]) => [specName(key, "en"), specValue(value, "en") ?? ""]).filter((text) => vietnamese.test(text) || /\bvan\b|[a-z]_[a-z]/.test(text)).map((text) => `${name}: ${text}`));
   expect(left).toEqual([]);
 });
 

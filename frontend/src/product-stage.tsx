@@ -183,7 +183,7 @@ export function ProductStage({ product, variant, choose, gear = false, worn = fa
   const missing = variant && sizes ? sizes.values.filter((value) => !pairedVariant(product.variants, variant, "size", value)) : [];
   const height = size && range(size);
   const soon = nearby?.stores.filter(({ count, slot }) => slot && count).sort((a, b) => a.slot!.localeCompare(b.slot!))[0];
-  const day = (value: string) => new Intl.DateTimeFormat(vi ? "vi-VN" : "en-US", { weekday: "short", day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Ho_Chi_Minh" }).format(new Date(value));
+  const day = (value: string) => new Intl.DateTimeFormat(vi ? "vi-VN" : "en-US", { weekday: "short", day: "numeric", month: vi ? "numeric" : "short", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Ho_Chi_Minh" }).format(new Date(value));
   const stock = variant && <Link className="stock-link" to={`/stores?${new URLSearchParams({ sku: variant.sku })}`}>{vi ? "Xem tồn kho theo cửa hàng" : "Check stock by store"}</Link>;
   return <div className="product-top" ref={stage}>
     <div className="product-head">

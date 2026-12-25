@@ -12,7 +12,7 @@ const names: string[][] = [
   ["Bàn đạp", "Pedals"], ["Bộ truyền động", "Drivetrain"], ["Số tốc độ", "Speed"], ["Số cấp số", "Number of gears"], ["Tay đề", "Shifters", "Shift Lever"], ["Tay đề và tay phanh", "Shift-/ Brake Lever"],
   ["Đề trước", "Front Derailleur", "Chuyển dĩa"], ["Đề sau", "Rear Derailleur", "Chuyển líp", "Gạt líp sau", "Củ đề sau"], ["Bộ đề", "Derailleur"], ["Hãng đề sau", "Rear Derailleur Brand"], ["Loại đề sau", "Rear Derailleur Type"], ["Mẫu đề sau", "Rear Derailleur Model"], ["Pat đề", "Derailleur hanger", "Pat đề (Transmission hanger)"], ["Dẫn cáp", "Cable guide"],
   ["Giò đĩa", "Crankset", "Giò dĩa", "Giò đạp", "Chainset", "Crank"], ["Đĩa xích", "Chainring"], ["Số đĩa xích", "Number of Chainrings"], ["Cỡ đĩa xích tối đa", "Max Chainring Size"], ["Chắn xích", "Chainguard"], ["Trục giữa", "Bottom Bracket", "B.B", "Chén trục giữa", "Chén trục giữa BB"],
-  ["Líp", "Cassette", "Bộ líp", "Ổ líp"], ["Nhông", "Sprockets"], ["Xích", "Chain", "Sên", "Sên xe"],
+  ["Líp", "Cassette", "Bộ líp", "Ổ líp"], ["Nhông", "Sprockets"], ["Số răng đĩa xích", "Chainring teeth", "chainring_teeth"], ["Số răng nhông", "Sprocket teeth", "sprockets_teeth"], ["Xích", "Chain", "Sên", "Sên xe"],
   ["Phanh", "Brakes", "Bộ thắng", "Thắng Xe", "Hệ thống thắng"], ["Phanh đĩa", "Disc Brake"], ["Loại phanh", "Brake Type"], ["Hãng phanh", "Brake Brand"], ["Tay phanh", "Brake Levers", "Tay thắng"], ["Tay phanh trước", "Front brake lever"], ["Tay phanh sau", "Rear brake lever"], ["Đĩa phanh", "Brake Rotor", "Đĩa thắng"],
   ["Bánh xe", "Wheels"], ["Bánh trước", "Front Wheel"], ["Bánh sau", "Rear Wheel"], ["Hãng bánh xe", "Wheel Brand"], ["Chất liệu bánh xe", "Wheel Material"], ["Bánh và lốp", "Wheels & Tires"], ["Vành", "Rims", "Vành xe"], ["Băng vành", "Rim strip"], ["Đùm", "Hubs"], ["Đùm trước", "Front hub", "Moay-ơ trước"], ["Đùm sau", "Rear hub", "Moay-ơ sau"], ["Căm", "Spokes", "Căm xe"],
   ["Trục", "Thru Axle"], ["Trục đùm trước", "Front axle"], ["Trục đùm sau", "Rear axle", "Trục sau"], ["Trục đùm trước và sau", "Front and rear axles"],
@@ -30,7 +30,7 @@ export function specName(name: string, locale: Locale) {
   return known?.[locale] ?? name;
 }
 
-// The two Trek bikes whose maker's page was read in Vietnamese. Other values are in English or are model names.
+// Trek bikes whose maker's page was read in Vietnamese. Other values are in English or are model names.
 const english: Record<string, string> = {
   "Trọng lượng tối đa giới hạn: 125kg (gồm trọng lượng xe, người đạp xe, và hàng hóa vận chuyển trên xe)": "Maximum weight 125 kg (bike, rider and cargo together)",
   "Trọng lượng tối đa giới hạn: 136kg (gồm trọng lượng xe, người đạp xe, và hàng hóa vận chuyển trên xe)": "Maximum weight 136 kg (bike, rider and cargo together)",
@@ -84,6 +84,7 @@ const english: Record<string, string> = {
   "Trục 3/8\"-26T, 32H": "3/8\"-26T axle, 32H",
   "Trục 3/8\"-26T, 7-speed": "3/8\"-26T axle, 7-speed",
   "Hợp kim 20\", 32 lỗ, van Schrader": "Alloy 20\", 32 holes, Schrader valve",
+  "20x2.25, van Schrader": "20x2.25, Schrader valve",
   "Phanh V (V-brake) trước & sau": "V-brakes, front & rear",
   "VBL212A, màu đen": "VBL212A, black",
   "Thép, rộng 560mm, nâng 40mm, kẹp 25.4mm": "Steel, 560mm width, 40mm rise, 25.4mm clamp",

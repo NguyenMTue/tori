@@ -29,7 +29,7 @@ export const policyCopy = {
         ["Dịch vụ xưởng và bảo hành", [
           "Lịch hẹn xưởng có thể tự đổi trực tuyến đến 24 giờ trước giờ hẹn; sau đó hãy nhờ xưởng hỗ trợ. Hủy trước giờ hẹn được hoàn toàn bộ tiền dịch vụ.",
           "Phí vắng hẹn là 30% số tiền dịch vụ đã trả và chỉ áp dụng khi nhân viên ghi nhận lý do từ 15 phút sau giờ hẹn.",
-          "Chạy thử xe, đánh giá sửa chữa và một lần bảo dưỡng trong năm đầu cho mỗi xe đã mua là miễn phí. Vắng hẹn bảo dưỡng năm đầu được tính là đã dùng lượt đó, trừ khi cửa hàng điều chỉnh.",
+          "Đạp thử xe, đánh giá sửa chữa và một lần bảo dưỡng trong năm đầu cho mỗi xe đã mua là miễn phí. Vắng hẹn bảo dưỡng năm đầu được tính là đã dùng lượt đó, trừ khi cửa hàng điều chỉnh.",
           "Thông tin bảo hành trên trang sản phẩm được tóm tắt từ trang chính thức của từng hãng. Tori không cam kết bảo hành vượt ngoài những gì được ghi nhận.",
         ]],
         ["Tài khoản, đánh giá và trợ lý AI", [
@@ -108,7 +108,7 @@ export const policyCopy = {
       intro: "Tori is student coursework, so no real packages are shipped. This page describes how delivery and store pickup work in Tori’s test setup.",
       sections: [
         ["Delivery coverage and fees", [
-          "Delivery covers active localities across Vietnam’s 34 provinces and cities.",
+          "Delivery covers active areas across Vietnam’s 34 provinces and cities.",
           "Fees depend on the province or city and total order weight (default test bands cover up to 2 kg, 5 kg, and 30 kg, with lower fees in Hanoi and Ho Chi Minh City than other provinces). The exact fee and estimated delivery date appear at Checkout Review before you place the order.",
           "Items without an official weight or orders exceeding supported weight bands cannot be delivered and are store pickup only.",
           "The delivery trip on the order page is simulated. There is no carrier, and the destination on the map is only the middle of the ward or commune, not your address.",

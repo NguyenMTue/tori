@@ -30,7 +30,7 @@
   {
     "key": "book",
     "title_vi": "Đặt lịch xưởng thế nào, còn lịch không",
-    "body_vi": "Ở trang Xưởng, bạn chọn dịch vụ, Cửa hàng, Ngày hẹn, khung giờ rồi bấm Xác nhận giờ hẹn. Dịch vụ trả phí được thêm vào giỏ và trả bằng thẻ khi thanh toán; Đánh giá sửa chữa miễn phí và Chạy thử xe miễn phí thì chỉ cần để số điện thoại hoặc email. Không thấy khung giờ nghĩa là ngày đó không còn giờ trống, bạn chọn ngày khác.",
+    "body_vi": "Ở trang Xưởng, bạn chọn dịch vụ, Cửa hàng, Ngày hẹn, khung giờ rồi bấm Xác nhận giờ hẹn. Dịch vụ trả phí được thêm vào giỏ và trả bằng thẻ khi thanh toán; Đánh giá sửa chữa miễn phí và Đạp thử xe miễn phí thì chỉ cần để số điện thoại hoặc email. Không thấy khung giờ nghĩa là ngày đó không còn giờ trống, bạn chọn ngày khác.",
     "title_en": "Booking the workshop",
     "body_en": "On the Workshop page choose a service, a store, a date and a time, then press \"Confirm time\". Paid services go into your cart and are paid by card at checkout; the free Repair Assessment and the free test ride only need a phone number or email. If no time is shown, that day has no free times, so pick another one."
   },
@@ -67,7 +67,7 @@
     "title_vi": "Có tới xưởng mà bị ghi là vắng",
     "body_vi": "Nếu xưởng có lỗi hoặc ghi nhận nhầm thì bạn không bị trừ phí, được hoàn đủ tiền dịch vụ. Bạn nhắn nhân viên, gửi mã đơn hàng và kể lại lúc bạn tới để được xem xét. Mình không tự sửa ghi nhận đó được.",
     "title_en": "Marked absent by mistake",
-    "body_en": "If the workshop was at fault or marked you absent by mistake, you pay no fee and get the whole service price back. Message our staff with your order reference and when you arrived so it can be reviewed. I cannot change that record myself."
+    "body_en": "If the workshop was at fault or marked you absent by mistake, you pay no fee and get the whole service price back. Message our staff with your order ID and when you arrived so it can be reviewed. I cannot change that record myself."
   },
   {
     "key": "other_bike",
@@ -158,7 +158,7 @@
     "title_vi": "Đơn giao trễ, báo đã giao mà chưa nhận được",
     "body_vi": "Xin lỗi bạn vì phải chờ. Trang đơn hàng có ngày dự kiến giao và từng bước giao khi kiện đã gửi; chuyến giao trên bản đồ là mô phỏng cho bài học. Đã quá ngày đó, hoặc báo đã giao mà bạn chưa nhận được, thì nhắn nhân viên kèm mã đơn để được kiểm tra nhé.",
     "title_en": "Late or lost parcels",
-    "body_en": "Sorry for the wait. Your order page shows the estimated date, and the steps of the delivery once a shipment is sent; the trip on the map is a simulation for a course. If that date has passed, or it says delivered but you have nothing, message our staff with your order reference."
+    "body_en": "Sorry for the wait. Your order page shows the estimated date, and the steps of the delivery once a shipment is sent; the trip on the map is a simulation for a course. If that date has passed, or it says delivered but you have nothing, message our staff with your order ID."
   },
   {
     "key": "change_address",
@@ -345,7 +345,7 @@
   {
     "key": "test_ride",
     "title_vi": "Đi thử xe trước khi mua",
-    "body_vi": "Chạy thử xe ở Tori miễn phí. Bạn đặt lịch ở trang Đặt lịch thử xe, có đường dẫn ở trang Xưởng: chọn mẫu xe cửa hàng đang có, giờ hẹn, rồi để số điện thoại hoặc email. Mỗi buổi 30 phút, tại cửa hàng, không cần tài khoản. Bạn dùng thêm Tìm cỡ xe để tra cỡ theo chiều cao trước khi chọn.",
+    "body_vi": "Đạp thử xe ở Tori miễn phí. Bạn đặt lịch ở trang Đặt lịch thử xe, có đường dẫn ở trang Xưởng: chọn mẫu xe cửa hàng đang có, giờ hẹn, rồi để số điện thoại hoặc email. Mỗi buổi 30 phút, tại cửa hàng, không cần tài khoản. Bạn dùng thêm Tìm cỡ xe để tra cỡ theo chiều cao trước khi chọn.",
     "title_en": "Test rides",
     "body_en": "A test ride at Tori is free. You book it on the \"Book a test ride\" page, linked from the Workshop page: choose a bike that the store has, a time, and leave a phone number or email. A ride takes 30 minutes, at the store, and needs no account. Use \"Find my fit\" to look up your size by height before choosing."
   },
