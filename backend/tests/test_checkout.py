@@ -890,7 +890,7 @@ def pay_request(
         "email": "buyer@example.test",
         "name": "Buyer",
         # Its own number: open cash orders are counted per phone.
-        "phone": f"000123{uuid4().int % 10**9:09d}",
+        "phone": f"+1000123{uuid4().int % 10**8:08d}",
     }
 
 

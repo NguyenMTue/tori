@@ -26,7 +26,7 @@ const desk = async (browser: Browser, page: Page, email: string) => {
 };
 
 /** Up to the review step with a sensor of the Ho Chi Minh City store, collected at the counter. */
-async function review(page: Page, sku = "TORI-WAHOO-RPM-CADENCE-SENSOR-1", delivered = false) {
+async function review(page: Page, sku = "TORI-WAHOO-RPM-CADENCE-SENSOR-1", delivered = false, phone = `09000000${delivered ? 3 : 2}${test.info().project.name === "phone" ? 1 : 2}`) {
   const cart = await (await page.request.get("/api/cart")).json();
   const line = await page.request.put(`/api/cart/lines/${sku}`, {
     headers: origin(page), data: { checkout_id: cart.checkout_id, revision: cart.revision, quantity: 1 },
@@ -35,7 +35,7 @@ async function review(page: Page, sku = "TORI-WAHOO-RPM-CADENCE-SENSOR-1", deliv
   await page.goto("/checkout");
   await page.getByRole("textbox", { name: "Họ và tên" }).fill("Cash Buyer");
   await page.getByRole("textbox", { name: "Email" }).fill("cash-buyer@example.test");
-  await page.getByRole("textbox", { name: "Điện thoại" }).fill(`09000000${delivered ? 3 : 2}${test.info().project.name === "phone" ? 1 : 2}`);
+  await page.getByRole("textbox", { name: "Điện thoại" }).fill(phone);
   await page.getByRole("button", { name: "Tiếp tục", exact: true }).click();
   if (delivered) {
     await page.getByRole("combobox", { name: "Cách nhận hàng" }).selectOption("delivery");
@@ -109,6 +109,24 @@ test("a fourth unpaid cash order is refused in the choice", async ({ page, isMob
   await expect(page.getByText("Bạn đang có 3 đơn chưa trả tiền.")).toBeVisible();
   await page.getByRole("radio", { name: "Trả bằng thẻ ngay bây giờ" }).click();
   await expect(page.getByRole("button", { name: "Đặt hàng, trả tiền khi nhận" })).toHaveCount(0);
+});
+
+for (const locale of ["vi", "en"] as const) test(`a cash order asks for one phone number at the field in ${locale}`, async ({ page, isMobile }) => {
+  const vi = locale === "vi";
+  await signIn(page, `cash-${isMobile ? "phone" : "desktop"}@example.test`);
+  await review(page, undefined, false, "0901234567 #2");
+  await page.getByRole("radio", { name: /Trả tiền mặt tại quầy/ }).click();
+  await expect(page.getByRole("radio", { name: /Trả tiền mặt tại quầy/ })).toBeChecked();
+  if (!vi) await page.getByRole("combobox", { name: "Ngôn ngữ" }).selectOption({ label: "English · USD" });
+  const phone = page.getByRole("textbox", { name: vi ? "Điện thoại" : "Phone" });
+  const place = page.getByRole("button", { name: vi ? "Đặt hàng, trả tiền khi nhận" : "Place order, pay on receipt" });
+  await place.click();
+  await expect(phone).toBeFocused();
+  await expect(phone).toHaveAccessibleDescription(vi ? "Hãy nhập đúng một số điện thoại, ví dụ 0901234567. Số nước ngoài bắt đầu bằng dấu +." : "Enter exactly one phone number, for example 0901234567. Start a number from abroad with +.");
+  await accessible(page, `checkout-phone-field-${locale}`);
+  await phone.fill("+84 901 234 567");
+  await page.getByRole("button", { name: vi ? "Tiếp tục" : "Continue", exact: true }).click();
+  await expect(page.getByRole("button", { name: vi ? "Kiểm tra đơn" : "Review order", exact: true })).toBeVisible();
 });
 
 async function order(page: Page, delivered: boolean) {

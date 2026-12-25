@@ -1,5 +1,7 @@
 import os
+import re
 import secrets
+import unicodedata
 from collections import Counter
 from collections.abc import Iterable
 from datetime import date, datetime, timedelta
@@ -309,12 +311,28 @@ def require_cash_customer(request: Request, db: Database) -> UUID:
     return user.id
 
 
-def cash_phone(value: str) -> str:
-    """One Vietnamese number has one form: 0901..., +84 901... and 0084901... agree."""
-    digits = "".join(str(int(char)) for char in value if char.isdecimal()).lstrip("0")
-    if len(digits) >= 11:
-        digits = digits.removeprefix("84").lstrip("0")
-    return digits
+def cash_phone(value: str) -> str | None:
+    """The one form of one phone number, or none when the text is anything else.
+
+    0901..., +84 901... and 0084901... agree. A number from abroad starts with + or 00.
+    """
+    number = ""
+    for char in value:
+        if char.isdecimal():
+            number += str(int(char))
+        elif char == "+":
+            number += char
+        # Dashes of any kind, and the invisible marks that phones copy with a number.
+        elif not (
+            char.isspace()
+            or char in "()."
+            or unicodedata.category(char) in ("Pd", "Cf")
+        ):
+            return None
+    found = re.fullmatch(
+        r"(?:(?:\+|00)?84)?0?(2\d{9}|[35789]\d{8})", number
+    ) or re.fullmatch(r"(?:\+|00)((?!84)[1-9]\d{7,14})", number)
+    return found and found[1]
 
 
 def limit_cash_orders(db: Database, account: UUID, phone: str | None = None) -> None:

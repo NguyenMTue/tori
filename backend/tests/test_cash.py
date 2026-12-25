@@ -1863,7 +1863,7 @@ def test_racing_accounts_share_the_three_cash_orders_of_one_phone(
         *(TestClient(app, base_url=origin, client=(f"{n}-{sku}", 1)) for n in range(4)),
     ]
     bodies: list[dict[str, object]] = []
-    phones = [*spellings, f"1{number}"]
+    phones = [*spellings, f"09{uuid4().int % 10**8:08d}"]
     for client, phone, item in zip(buyers, phones, skus, strict=True):
         sign_in(client)
         body = pay_request(
@@ -1904,8 +1904,50 @@ def test_racing_accounts_share_the_three_cash_orders_of_one_phone(
         ("0841 234 567", "841234567"),
         ("+84841234567", "841234567"),
         ("٠٩٠١٢٣٤٥٦٧", "901234567"),
-        ("none", ""),
+        ("\u202d0901\u00a0234\u2011567\u202c", "901234567"),
+        ("024 3825 1234", "2438251234"),
+        ("+1 (415) 555-2671", "14155552671"),
+        ("+901234567", "901234567"),
+        ("0901234567 #2", None),
+        ("0901234567 2", None),
+        ("0901234567 / 0907654321", None),
+        ("0901234567 0907654321", None),
+        ("0901234567 ext 5", None),
+        ("+84 0901234567 +", None),
+        ("+84 12", None),
+        ("0901", None),
+        ("4155552671", None),
+        ("none", None),
+        ("²³", None),
     ],
 )
-def test_one_phone_has_one_form(typed: str, form: str) -> None:
+def test_one_phone_has_one_form(typed: str, form: str | None) -> None:
     assert cash_phone(typed) == form
+
+
+def test_a_cash_order_needs_one_phone_number(
+    checkout_data: tuple[TestClient, str, list[int]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    buyer, sku, stores = checkout_data
+    monkeypatch.setenv("TORI_CASH_ENABLED", "1")
+    sign_in(buyer)
+    destination = {
+        "pickup_store_id": stores[0],
+        "pickup_slot_id": pickup_slot(stores[0]),
+    }
+    body = pay_request(buyer, sku, 1, **destination, payment_method="cash_pickup")
+    body["payment_method"] = "cash_pickup"
+    for phone in ("0901234567 #2", "call my brother"):
+        refused = buyer.post(
+            "/api/orders", headers=cash_headers("cash"), json={**body, "phone": phone}
+        )
+        assert refused.status_code == 422, refused.text
+        assert [row["loc"] for row in refused.json()["detail"]] == [["body", "phone"]]
+    # A card order still takes the text as it is.
+    card = {
+        **pay_request(buyer, sku, 1, **destination),
+        "phone": "0901234567 #2",
+    }
+    paid = buyer.post("/api/orders", headers=cash_headers("card"), json=card)
+    assert paid.status_code == 201, paid.text

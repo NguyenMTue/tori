@@ -9,7 +9,7 @@ from typing import cast as typing_cast
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, ValidationInfo, field_validator
 from sqlalchemy import Connection, Engine, String, and_, cast, func, or_, select, true
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
@@ -29,6 +29,7 @@ from tori.checkout import (
     active_checkout,
     bind_fit,
     cart_view,
+    cash_phone,
     check_revision,
     checkout_rate,
     conflict,
@@ -118,6 +119,14 @@ class PayRequest(CartRevision):
         # A guest can only reach the order again through an address Mailbox takes.
         Mailbox.normalize(value)
         return with_dots(value)
+
+    @field_validator("phone")
+    @classmethod
+    def reachable(cls, value: str, info: ValidationInfo) -> str:
+        # Open cash orders are counted per number, and the store calls it.
+        if info.data.get("payment_method") is not None and cash_phone(value) is None:
+            raise ValueError("Enter one phone number")
+        return value
 
 
 class CashPaymentView(BaseModel):
