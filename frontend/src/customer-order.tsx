@@ -10,7 +10,7 @@ import { Button } from "./components/ui/button";
 import { thumbnail } from "./media";
 import { rewardNumber } from "./rewards";
 import { day, OrderWarranty } from "./warranty";
-import { FirstService } from "./workshop";
+import { bookingStates, FirstService } from "./workshop";
 import { NativeSelect, NativeSelectOption } from "./components/ui/native-select";
 import { storeName, useStores } from "./use-stores";
 import { refundStatus } from "./refund-status";
@@ -65,16 +65,25 @@ export function CustomerOrder({ locale, result = false }: { locale: Locale; resu
   return <OrderView key={`${orderId}:${result}`} locale={locale} orderId={orderId ?? ""} result={result} />;
 }
 
-function RefusedHandover({ refusal, locale }: { refusal: NonNullable<Order["trade_in_refusal"]>; locale: Locale }) {
+function RefusedHandover({ refusal, order, money, time, locale }: { refusal: NonNullable<Order["trade_in_refusal"]>; order: Order; money: (amount: number) => string; time: (value: string) => string; locale: Locale }) {
   const vi = locale === "vi";
   const why = refusal.problem === "not_brought"
-    ? vi ? "Cửa hàng chưa giao xe mới vì bạn không mang xe cũ đến." : "The store did not hand over the new bike because you did not bring the old one."
-    : vi ? "Cửa hàng chưa giao xe mới vì xe cũ không đúng như báo giá." : "The store did not hand over the new bike because the old one did not match its quote.";
+    ? vi ? "Cửa hàng không giao xe mới vì bạn không mang xe cũ đến." : "The store did not hand over the new bike because you did not bring the old one."
+    : vi ? "Cửa hàng không giao xe mới vì xe cũ không đúng như báo giá." : "The store did not hand over the new bike because the old one did not match its quote.";
+  const refund = order.refunds.reduce((sum, row) => sum + row.amount_minor, 0);
+  const visits = (...states: string[]) => order.workshop.filter((visit) => states.includes(visit.state)).map((visit) => `${visit.name} (${time(visit.starts_at)})`).join(", ");
+  const ended = visits("cancelled_by_shop");
+  const staying = visits("booked", "checked_in", "completed");
   return <div className="notice" data-tone="info">
+    <p><strong>{vi ? "Cửa hàng đã hủy đơn hàng này khi bạn đến nhận xe." : "The store cancelled this order when you came to collect the bike."}</strong></p>
     <p>{why} {vi ? "Lý do" : "Reason"}: {refusal.reason}</p>
-    <p>{vi ? "Đơn hàng đã hủy. Số tiền bạn đã trả, nếu có, được hoàn lại và ghi ở mục Hoàn tiền." : "The order is cancelled. Anything you paid is refunded and listed under Refunds."} {refusal.credit_kept
+    <p>{refund
+      ? vi ? `Bạn được hoàn tổng cộng ${money(refund)}. Trạng thái nằm ở mục Hoàn tiền của trang đơn hàng.` : `You get back ${money(refund)} in total. The status is under Refunds on the order page.`
+      : vi ? "Không có khoản tiền nào phải hoàn." : "There is no money to refund."} {refusal.credit_kept
       ? vi ? "Bạn dùng lại được khoản thu cũ cho đơn khác khi báo giá còn hiệu lực." : "You can use the credit on another order while its quote is valid."
       : vi ? "Khoản thu cũ đã kết thúc." : "The trade-in credit has ended."}</p>
+    {ended && <p>{vi ? "Lịch xưởng đã hủy và được hoàn tiền" : "Workshop visits cancelled and refunded"}: {ended}.</p>}
+    {staying && <p>{vi ? "Lịch xưởng đã bắt đầu hoặc đã xong, vẫn giữ và không hoàn tiền" : "Workshop visits that had begun or were done, kept and not refunded"}: {staying}.</p>}
   </div>;
 }
 
@@ -141,7 +150,7 @@ function OrderView({ locale, orderId, result }: { locale: Locale; orderId: strin
     if (value === "returned") return locale === "vi" ? "Đã về cửa hàng" : "Back at the store";
     if (value === "reserved") return text.statuses.held;
     if (value === "allocated") return text.statuses.preparing;
-    return text.statuses[value as keyof typeof text.statuses] ?? value;
+    return text.statuses[value as keyof typeof text.statuses] ?? bookingStates[value]?.[locale === "vi" ? 1 : 0] ?? value;
   };
   const headline = order && status(order.cancelled ? "cancelled" : order.state);
   const deliveryNote = ({ status, cash_delivery_attempts }: Order["shipments"][number]) => {
@@ -162,7 +171,7 @@ function OrderView({ locale, orderId, result }: { locale: Locale; orderId: strin
     {order && <>
       {!result && <p role="status">{headline}</p>}
       <p>{text.reference}: <strong>{order.id}</strong></p>
-      {order.trade_in_refusal && <RefusedHandover refusal={order.trade_in_refusal} locale={locale} />}
+      {order.trade_in_refusal && <RefusedHandover refusal={order.trade_in_refusal} order={order} money={money} time={time} locale={locale} />}
       {pickupStore && <p>{text.pickup}: <strong>{storeName(pickupStore, locale)}</strong></p>}
       {order.state === "pending" && <p>{text.pendingPayment}</p>}
       {order.state === "checking" && <p>{text.payment}</p>}

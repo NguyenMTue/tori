@@ -157,7 +157,7 @@ export function Workshop({ locale }: { locale: Locale }) {
   </section>;
 }
 
-const bookingStates: Record<string, [string, string]> = {
+export const bookingStates: Record<string, [string, string]> = {
   booked: ["Booked", "Đã đặt"], checked_in: ["Checked in", "Đã tiếp nhận"], completed: ["Completed", "Đã hoàn tất"],
   cancelled_by_customer: ["Cancelled", "Đã hủy"], cancelled_by_shop: ["Cancelled by shop", "Xưởng đã hủy"],
   no_show: ["Missed", "Vắng mặt"], corrected: ["Corrected", "Đã điều chỉnh"], released: ["Released", "Đã giải phóng"],

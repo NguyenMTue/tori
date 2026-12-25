@@ -301,6 +301,39 @@ for (const locale of ["vi", "en"] as const) test(`staff check the old bike befor
   await expect.poll(() => sent.at(-1)).toEqual({ trade_in_confirmed: true });
 });
 
+const refused = {
+  vi: { cancelled: "Cửa hàng đã hủy đơn hàng này khi bạn đến nhận xe.", why: "xe cũ không đúng như báo giá", absent: "bạn không mang xe cũ đến", reason: "Lý do: Khung bị nứt", refund: /Bạn được hoàn tổng cộng 4\.650\.000\s₫/, nothing: "Không có khoản tiền nào phải hoàn.", kept: "Bạn dùng lại được khoản thu cũ", ended: "Khoản thu cũ đã kết thúc", gone: /Lịch xưởng đã hủy và được hoàn tiền: Lắp phụ kiện/, stays: /Lịch xưởng đã bắt đầu hoặc đã xong, vẫn giữ và không hoàn tiền: Kiểm tra nhanh/, state: "Xưởng đã hủy", headline: "Đã hủy" },
+  en: { cancelled: "The store cancelled this order when you came to collect the bike.", why: "the old one did not match its quote", absent: "you did not bring the old one", reason: "Reason: Khung bị nứt", refund: /You get back ₫4,650,000 in total/, nothing: "There is no money to refund.", kept: "You can use the credit on another order", ended: "The trade-in credit has ended", gone: /Workshop visits cancelled and refunded: Lắp phụ kiện/, stays: /Workshop visits that had begun or were done, kept and not refunded: Kiểm tra nhanh/, state: "Cancelled by shop", headline: "Cancelled" },
+};
+for (const locale of ["vi", "en"] as const) for (const paid of [true, false]) test(`the customer reads that the order was cancelled at the handover, ${paid ? "with the refund and the visits" : "with nothing to refund"} (${locale})`, async ({ page, baseURL }) => {
+  const words = refused[locale];
+  const work = (id: string, name: string, state: string) => ({ id, name, state, starts_at: slot, net_minor: 150_000 });
+  const order = { id: "3f0e8c1a-5b7d-4a52-9c7e-2d1f6b8a9e40", state: "kept", cancelled: true, currency: "VND", total_minor: paid ? 4_800_000 : 4_500_000, cash: paid ? null : { method: "cash_pickup", state: "void", amount_minor: 4_500_000 }, fee_minor: 0, discount_minor: 0, trade_in_minor: 2_000_000,
+    trade_in_refusal: { problem: paid ? "does_not_match" : "not_brought", reason: "Khung bị nứt", credit_kept: paid },
+    refunds: paid ? [{ amount_minor: 4_500_000, status: "due", includes_delivery_fee: false }, { amount_minor: 150_000, status: "due", includes_delivery_fee: false }] : [],
+    shipments: [], transfers: [], lines: [], units: [], appointment: { slot_id: 1, state: "released", starts_at: slot, ready: false }, pickup_store_id: 2, can_book: false, workshop_management: true,
+    workshop: paid ? [work("v1", "Lắp phụ kiện", "cancelled_by_shop"), work("v2", "Kiểm tra nhanh", "checked_in")] : [] };
+  await mock(page, baseURL, (path) => {
+    if (path === "/stores") return { json: stores };
+    if (path === `/orders/${order.id}`) return { json: order };
+  });
+  await page.addInitScript((value) => { localStorage.setItem("tori-locale", value); }, locale);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`/orders/${order.id}`);
+  const notice = page.locator(".notice").filter({ hasText: words.cancelled });
+  await expect(notice).toContainText(paid ? words.why : words.absent);
+  await expect(notice).toContainText(words.reason);
+  await expect(notice).toContainText(paid ? words.refund : words.nothing);
+  await expect(notice).toContainText(paid ? words.kept : words.ended);
+  await expect(page.getByRole("status").filter({ hasText: words.headline })).toBeVisible();
+  if (paid) {
+    await expect(notice).toContainText(words.gone);
+    await expect(notice).toContainText(words.stays);
+    await expect(page.getByRole("listitem").filter({ hasText: "Lắp phụ kiện" })).toContainText(words.state);
+  } else await expect(notice).not.toContainText(locale === "vi" ? "Lịch xưởng" : "Workshop");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
+
 const desk = {
   vi: { panel: "Thu cũ đổi mới", credit: /^Old Trek 2019 · 2\.000\.000\s₫$/, store: "Cửa hàng báo giá: Tori Hà Nội", used: "Đã dùng cho đơn hàng", quoted: "Đã báo giá", collected: "Xác nhận đã nhận hàng", photo: "Ảnh 2" },
   en: { panel: "Trade-in", credit: "Old Trek 2019 · ₫2,000,000", store: "Quoted by: Tori Hanoi", used: "Used on an order", quoted: "Quoted", collected: "Mark collected", photo: "Photo 2" },
