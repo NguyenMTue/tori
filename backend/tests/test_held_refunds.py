@@ -280,6 +280,34 @@ def test_two_held_refunds_of_one_charge_are_both_retried(
     assert len(provider.sent) == 2
 
 
+def test_a_key_belongs_to_one_refund_and_one_administrator(
+    checkout_data: Data, provider: RefundProvider
+) -> None:
+    client, engine = checkout_data[0], database_engine()
+    provider.status = "failed"
+    _, [first, second] = refund_for(checkout_data, 100, 100)
+    for _ in range(4):
+        for refund_id in (first, second):
+            submit_refund(engine, provider, refund_id)
+            pass_time(refund_id, timedelta(hours=1))
+    other = TestClient(app, base_url=origin)
+    for one in (client, other):
+        staff_login(one, None)
+
+    done = by_hand(client, first, key="mine", amount=100)
+    assert done.status_code == 200, done.text
+    taken = (409, "idempotency_conflict")
+    assert code(by_hand(client, second, key="mine", amount=100)) == taken
+    assert code(retry(client, second, "mine")) == taken
+    assert code(by_hand(other, first, key="mine", amount=100)) == taken
+    assert by_hand(client, first, key="mine", amount=100).json() == done.json()
+    assert refund_state(second) == ("needs_review", "refund_refused")
+
+    assert retry(client, second, "again").status_code == 204
+    assert code(retry(other, second, "again")) == taken
+    assert code(retry(client, first, "again")) == taken
+
+
 @pytest.mark.parametrize("second", ["by_hand", "retry"])
 def test_two_administrators_at_once_give_one_way_to_pay(
     checkout_data: Data, provider: RefundProvider, second: str
