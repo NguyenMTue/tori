@@ -30,6 +30,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentType
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentType
@@ -53,6 +54,7 @@ import vn.tori.shop.ui.common.Soft
 import vn.tori.shop.ui.common.formatMoney
 import vn.tori.shop.ui.common.isVietnamese
 import vn.tori.shop.ui.common.pageBar
+import vn.tori.shop.ui.common.shopDay
 import vn.tori.shop.ui.common.shopTime
 
 /** [onOpenWeb] opens a page of the website in the phone's browser; the mail with the link leads there too. */
@@ -163,9 +165,15 @@ private fun ColumnScope.Orders(orders: Load<List<AccountOrder>>, onRefresh: () -
             orders.data.forEach { order ->
                 Card({ onOpen(order.id) }, Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(MaterialTheme.colorScheme.surface)) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        val name = listOfNotNull(
+                            order.placedAt?.let { shopDay(it, vi) },
+                            if (vi) order.nameVi else order.nameEn,
+                            if (order.itemCount > 0) pluralStringResource(R.plurals.items_count, order.itemCount, order.itemCount) else null,
+                        ).joinToString(" · ")
+                        if (name.isNotEmpty()) Text(name)
                         Text(orderState(order.state, order.cancelled), style = MaterialTheme.typography.titleMedium)
                         Text(formatMoney(order.totalMinor, order.currency, vi))
-                        Soft(order.id)
+                        Soft(if (name.isEmpty()) order.id else stringResource(R.string.order_id, order.id))
                     }
                 }
             }

@@ -134,6 +134,23 @@
     <string name="order_pay">Resume card payment</string>
     <string name="order_pending_note">Payment is not confirmed. Do not place another order.</string>
     <string name="order_cash">Not paid yet. Pay %1$s in cash when you receive the order.</string>
+    <string name="order_discount">Discount: %1$s</string>
+    <string name="order_points">Points discount: %1$s</string>
+    <string name="order_trade_in">Trade-in credit: %1$s</string>
+    <string name="order_checking_note">Payment is not confirmed. Do not repay the same order.</string>
+    <string name="order_cash_until">Pay at the counter of the pickup store by %1$s. After that the order is cancelled.</string>
+    <string name="order_cash_courier">The courier takes the cash before handing over the parcel.</string>
+    <string name="deposit_paid">Deposit of %1$s paid. Pay the remaining %2$s at the store. If you cancel before pickup or do not come in time, you get the whole deposit back.</string>
+    <string name="deposit_note">The deposit by card is %1$s, the remaining %2$s is paid at the store. The store holds the goods for 7 days from the moment the deposit is paid.</string>
+    <string name="deposit_back">You get the whole deposit of %1$s back and do not have to pay the rest.</string>
+    <string name="deposit_card">Deposit by card: %1$s</string>
+    <string name="deposit_card_paid">Deposit paid by card: %1$s</string>
+    <string name="deposit_rest">Rest, paid at the store: %1$s</string>
+    <string name="deposit_rest_paid">Paid at the store: %1$s</string>
+    <string name="refused_handover">The store cancelled this order when you came to collect the bike because of your old bike. Reason: %1$s</string>
+    <string name="refused_credit_kept">You can use the trade-in credit on another order while its quote is valid.</string>
+    <string name="refused_credit_ended">The trade-in credit has ended.</string>
+    <string name="the_store">the store</string>
     <string name="order_can_book">Choose a pickup time on the shop\'s page.</string>
     <string name="shipment_promised">expected %1$s</string>
     <string name="shipment_tracking">tracking %1$s</string>
@@ -224,7 +241,7 @@
     <string name="warranty_repaired">Repaired</string>
     <string name="claims">Return and exchange requests</string>
     <string name="claim_requested">Awaiting review</string>
-    <string name="claim_approved">Approved, bring the item to the store</string>
+    <string name="claim_approved">Approved, bring the item to %1$s</string>
     <string name="claim_received">Received for inspection</string>
     <string name="claim_rejected">Rejected</string>
     <string name="claim_completed">Return completed</string>
@@ -263,6 +280,10 @@
     <plurals name="bikes_count">
         <item quantity="one">%1$d bike</item>
         <item quantity="other">%1$d bikes</item>
+    </plurals>
+    <plurals name="items_count">
+        <item quantity="one">%1$d item</item>
+        <item quantity="other">%1$d items</item>
     </plurals>
     <plurals name="products_count">
         <item quantity="one">%1$d product</item>
