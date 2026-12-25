@@ -46,9 +46,9 @@ from tori.assistant_specs import part_makers, specs_hold
 
 _ungrounded_amount = re.compile(
     r"\b(?:giá|price|costs?|priced|giảm|discount)\s*(?:là|is|at|of|:|còn|chỉ|only|khoảng|about|tầm)*\s*\d+"
-    r"(?![\d.,]*\s*(?:xe|mẫu|chiếc|sản phẩm|loại|tốc độ|màu|cỡ|size|inch|bikes?|models?"
+    r"(?![\d.,]*\s*%)(?![\d.,]*\s*(?:xe|mẫu|chiếc|sản phẩm|loại|tốc độ|màu|cỡ|size|inch|bikes?|models?"
     r"|products?|speeds?)\b)"
-    rf"|\b(?:{spelled})\s+(?:triệu|nghìn|ngàn|đồng|củ|million|thousand|dollars?|dong)\b",
+    rf"|\b(?:{spelled})\s+(?:triệu|nghìn|ngàn|đồng(?! hồ)|củ|million|thousand|dollars?|dong)\b",
     re.IGNORECASE,
 )
 _limit = re.compile(
@@ -157,6 +157,7 @@ _proof = re.compile(r"\bIP\s?[X\d]\d\b")
 _joined = re.compile(r"(?:\s|,|/|&|\b(?:và|với|hoặc|hay|cùng|and|or|with)\b)*")
 _other = re.compile(r"\b(?:kia|còn lại|other)\b", re.IGNORECASE)
 _against = r"so với|versus|vs\.?|compared (?:to|with)"
+_hours_first = re.compile(r"\w*hours\w*['\"]?: (\d+)")
 _than = re.compile(
     rf"\b(?:hơn|than|{_against})\s+(?:(?:chiếc|con|mẫu|xe|cái|dòng|the|a)\s+)*$",
     re.IGNORECASE,
@@ -545,7 +546,7 @@ kinds = {
     "bike/city": rf"{_bike}(?:thành |thanh )?(?:phố|pho)|đô thị|do thi|đi (?:làm|học|phố)|di (?:lam|hoc|pho)|city bikes?|commut\w+",
     "bike/e-bike": rf"{_bike}(?:điện|dien)|trợ lực|tro luc|e-?bikes?|electric",
     "bike/folding": rf"{_bike}(?:gấp|gap)|gấp gọn|gap gon|folding",
-    "bike/gravel": r"gravel",
+    "bike/gravel": r"gravel|sỏi|(?:duong|da) soi|soi da",
     "bike/kids": r"trẻ (?:em|con)|tre (?:em|con)|em bé|em be|cho bé|cho be|(?:con|cháu|chau) (?:trai|gái|gai)|(?:lớp|lop) \d+|\d+ (?:tuổi|tuoi)|kids?|child\w*",
     "bike/mtb": r"địa hình|dia hinh|leo núi|leo nui|mtb|mountain",
     "bike/road": rf"{_bike}(?:đua|dua|cuộc|cuoc)|đường trường|duong truong|road bikes?",
@@ -1356,14 +1357,18 @@ class Grounding(Rules):
 
     def _makers(self, text: str, products: list[Mention]) -> list[Mention]:
         """A maker without a model: its goods that the answer has named, or any of them."""
-        made = self._brands()
-        for (
-            one
-        ) in products:  # "The Trek FX 2 is a hybrid of Trek" goes on about the FX 2.
+        made = every = self._brands()
+        named = {one.slugs for one in products}
+        # "The Trek FX 2 is a hybrid of Trek" goes on about the FX 2.
+        for one in products:
             text = _blank(text, one.start, one.end)
             made = {
                 name: slugs for name, slugs in made.items() if not slugs & one.slugs
             }
+        # Next to another product, "the Trek" is the one that was named before.
+        for name, slugs in every.items() if len(named) > 1 else ():
+            if len(own := [one for one in named if one & slugs]) == 1:
+                made[name] = set(own[0])
         return [
             Mention(
                 found.start(),
@@ -1494,6 +1499,8 @@ class Grounding(Rules):
                 self.products[slug].told for slug in about & self.products.keys()
             ]
             written = " ".join([*records, *self.documents])
+            # "battery_life_hours_max: 20" has its unit in front.
+            written += "".join(f" {n} hours" for n in _hours_first.findall(written))
             proof = "".join(_proof.findall(text)).replace(" ", "")  # "IP67"
             if proof.casefold() not in written.casefold():
                 return False

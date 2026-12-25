@@ -164,7 +164,7 @@ _no_request = re.compile(
 _needs_person = re.compile(
     r"\b(?:quản lý|quan ly|chủ (?:shop|tiệm|cửa hàng)|manager|owner"
     r"|gọi (?:lại|điện|cho (?:mình|em|anh|chị|tôi))|goi (?:lai|dien)|call (?:me|back)"
-    r"|khiếu nại|khieu nai|phàn nàn|bực|tức|tệ|thất vọng|hỏng|hư|gãy|vỡ|lỗi|thiếu|mất"
+    r"|khiếu nại|khieu nai|(?:hủy|huỷ|huy) (?:đơn|don)|hoàn tiền|hoan tien|refund|phàn nàn|bực|tức|tệ|thất vọng|hỏng|hư|gãy|vỡ|lỗi|thiếu|mất"
     r"|thất lạc|nhầm|sai (?:hàng|mẫu|cỡ|màu)|không ai|nhân viên|nhan vien|người thật"
     r"|nguoi that|gặp (?:ai|người)|complain\w*|broken|damaged|missing|lost|wrong|staff"
     r"|human|real person|someone|agent)\b",
@@ -313,14 +313,24 @@ def doubt(turn: Turn, sentence: str, *, first: bool = False) -> Kind | None:
     return kind
 
 
-def asked_to_add(turn: Turn) -> bool:
-    """The visitor asks now, or asked just before and now only picks a size or colour."""
-    finishes = {
+def picks_colour(turn: Turn) -> bool:
+    """Whether they name a recorded colour and ask nothing."""
+    said = turn.message.casefold()
+    return "?" not in said and any(name in said for name in finishes_of(turn))
+
+
+def finishes_of(turn: Turn) -> set[str]:
+    return {
         item.finish
         for record in turn.facts.products.values()
         for item in record.items
         if item.finish
     }
+
+
+def asked_to_add(turn: Turn) -> bool:
+    """The visitor asks now, or asked just before and now only picks a size or colour."""
+    finishes = finishes_of(turn)
 
     def asks(words: str) -> bool:
         if _to_cart.search(words):
@@ -513,7 +523,13 @@ def read_up(turn: Turn) -> tuple[str, dict[str, JsonValue]]:
         ((max(sums), one) for one in said if (sums := amounts_in(one))), (0, "")
     )
     if amount and (chosen := for_money(purpose, every, group)):
-        newest["for_this_budget"] = in_budget(chosen, every, amount)
+        within = in_budget(chosen, every, amount)
+        if any(cast(int, one["from_price_vnd"]) <= amount for one in chosen):
+            # Whatever costs more is only of use to those who find nothing.
+            within = {
+                key: told for key, told in within.items() if "above" not in key
+            } | {"name_nothing_outside_the_budget": True}
+        newest["for_this_budget"] = within
         turn.facts.cheapest = cast(int, chosen[0]["from_price_vnd"])
     if here:
         newest["the_visitor_is_looking_at"] = by_slug[here]["name"]
@@ -531,6 +547,11 @@ def read_up(turn: Turn) -> tuple[str, dict[str, JsonValue]]:
         newest["sizes_for_height"] = [sizes_for(every, one) for one in tall[:3]]
         for one, key in product(tall[:3], charts):
             turn.facts.read(find_fit(key, one).model_dump(mode="json"))
+    if asked_to_add(turn) and picks_colour(turn):
+        newest["cart"] = (
+            "They want this in the cart. Unless its size is still open, find the "
+            "SKU with get_products and call propose_cart_item now, without asking again."
+        )
     # Last, because models heed most what stands at the end.
     newest["question"] = turn.message
     newest["answer"] = (

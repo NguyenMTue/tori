@@ -168,7 +168,10 @@ def named_in(question: str, every: list[Goods]) -> list[str]:
     """
     names = {str(one["slug"]): _terms(str(one["name"])) for one in every}
     common = Counter(term for terms in names.values() for term in terms)
-    asked = _terms(question)
+    # "fx2" is "fx 2", too.
+    asked = _terms(question) | _terms(
+        re.sub(r"\b([a-z]{2,})(\d)\b", r"\1 \2", question)
+    )
     score = {
         slug: sum(1 / common[term] for term in terms & asked)
         for slug, terms in names.items()

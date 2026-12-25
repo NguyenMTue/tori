@@ -588,6 +588,24 @@ def test_what_a_budget_buys_is_picked_by_the_shop(
     sent = json.loads(server.requests[0]["messages"][-1]["content"])
     assert f"Tori {sku} 6.999.000 VND" in sent["for_this_budget"]["bikes_up_to_it"]
     assert of(events, "text") == [right]
+    # Something fits, so nobody is told of what costs more.
+    assert not any("above" in key for key in sent["for_this_budget"])
+
+
+def test_the_colour_they_pick_goes_into_the_cart_and_none_is_picked_for_them(
+    shop: Data, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, sku, _ = shop
+    server = Server([["Bạn chọn màu nào?"], ["Mình xem rồi."], ["Mình xem rồi."]])
+    use_server(monkeypatch, server)
+    ask(client, f"Thêm Tori {sku} vào giỏ")
+    ask(client, "Màu black còn không?")
+    ask(client, "Màu black")
+    told = [
+        "cart" in json.loads(request["messages"][-1]["content"])
+        for request in server.requests
+    ]
+    assert told == [False, False, True]
 
 
 def test_what_sending_costs_is_worked_out_by_the_shop(

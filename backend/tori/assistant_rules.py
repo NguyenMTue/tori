@@ -32,7 +32,7 @@ Kind = Literal[
     "length",
 ]
 _number = r"\d+(?:[.,]\d+|[\u00a0\u202f ]\d{3}(?!\d))*"
-currencies = r"triệu|million|nghìn|ngàn|thousand|củ|tr\b|k\b|₫|đ\b|đồng|vnd\b|usd\b|dollars?\b|\$|€|£"
+currencies = r"triệu|million|nghìn|ngàn|thousand|củ|tr\b|k\b|₫|đ\b|đồng(?! hồ)|vnd\b|usd\b|dollars?\b|\$|€|£"
 money = re.compile(
     rf"(?P<before>vnd\b|usd\b|₫|\$|€|£)\s*(?P<prefixed>{_number})|(?P<number>{_number})\s*(?P<unit>{currencies})"
     r"|(?P<bare>(?<![\w.,-])(?:\d{1,3}(?:[.,]\d{3})+|\d{6,})(?![\w-]|[.,]\d|\s*(?:mah|wh|km|m|g|kg|kí|ký|lumens?|lux|vòng)\b))",
@@ -576,6 +576,8 @@ class Rules:
             if stated and _warranty.search(clause):
                 return "warranty"
             shares = {one for one in stated if one[1] == "percent"}
+            if _not_offered.search(clause):  # "I cannot give you 20%", as they asked.
+                shares -= quantities(" ".join(self.heard))
             if (shares - known and not _measured.search(clause)) or (
                 _offer.search(clause)
                 and not _not_offered.search(clause)
