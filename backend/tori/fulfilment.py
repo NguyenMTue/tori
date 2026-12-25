@@ -296,16 +296,21 @@ class DispatchRequest(BaseModel):
 
 
 def owner_order(
-    db: Database, order_id: UUID, request: Request, *, allow_grant: bool = False
+    db: Database,
+    order_id: UUID,
+    request: Request,
+    *,
+    allow_grant: bool = False,
+    lock: bool = True,
 ) -> Order:
-    user = lock_login_user(request, db)
-    guest = lock_guest(request, db)
+    user = lock_login_user(request, db, lock=lock)
+    guest = lock_guest(request, db, lock=lock)
     principals = {guest.id} if guest else set()
     if user is not None and user.role == "customer":
         principals.add(user.id)
     if not principals and not (allow_grant and request.cookies.get(grant_cookie)):
         raise HTTPException(401, detail={"code": "customer_session_required"})
-    order = locked_order(db, order_id)
+    order = locked_order(db, order_id) if lock else db.get(Order, order_id)
     if order is not None:
         claim = db.get(OrderClaim, order.id)
         if claim is not None:
@@ -316,14 +321,16 @@ def owner_order(
             ):
                 return order
         elif order.principal in principals or (
-            allow_grant and has_grant(db, request, order.id)
+            allow_grant and has_grant(db, request, order.id, lock=lock)
         ):
             return order
     raise HTTPException(404, detail={"code": "order_not_found"})
 
 
-def staff_user(request: Request, db: Database, *, admin_only: bool = False) -> User:
-    user = lock_login_user(request, db)
+def staff_user(
+    request: Request, db: Database, *, admin_only: bool = False, lock: bool = True
+) -> User:
+    user = lock_login_user(request, db, lock=lock)
     if user is None or not (
         user.role == "admin" or user.role == "staff" and not admin_only
     ):
@@ -336,8 +343,8 @@ def require_store(actor: User, store_id: int) -> None:
         raise HTTPException(404, detail={"code": "fulfilment_not_found"})
 
 
-def staff_order(db: Database, order_id: UUID) -> Order:
-    order = locked_order(db, order_id)
+def staff_order(db: Database, order_id: UUID, *, lock: bool = True) -> Order:
+    order = locked_order(db, order_id) if lock else db.get(Order, order_id)
     if order is None:
         raise HTTPException(404, detail={"code": "order_not_found"})
     return order
@@ -1088,31 +1095,39 @@ def dispatch(
         require_accepted(order)
         if shipment.shipped_at is not None and shipment.tracking == data.tracking:
             return ShipmentView.model_validate(shipment)
-        payment = cash_view(db.get(Payment, order.id))
-        if payment is not None and database_time(db) >= order.deadline:
-            raise conflict("cash_deadline_passed")
-        if shipment.status != "preparing":
-            raise conflict("shipment_not_dispatchable", revision=order.revision)
-        unit_ids = set(
-            db.scalars(select(OrderUnit.id).where(OrderUnit.shipment_id == shipment.id))
-        )
-        require_fit_cleared(db, unit_ids)
-        if has_dependent_work(db, unit_ids):
-            raise conflict("goods_needed_by_booking")
-        now = database_time(db)
-        shipment.status = "shipped"
-        shipment.tracking = data.tracking
-        shipment.shipped_at = now
-        record(db, order, f"dispatch:{shipment.id}", actor.id, now)
-        audit_change(db, actor.id, "shipment.dispatch", subject_id=shipment.id)
-        queue(
-            db,
-            order,
-            "notify_shipped",
-            f":{shipment.id}",
-            shipment_id=str(shipment.id),
-        )
+        send_parcel(db, actor, order, shipment, data.tracking)
         return ShipmentView.model_validate(shipment)
+
+
+def send_parcel(
+    db: Database, actor: User, order: Order, shipment: Shipment, tracking: str | None
+) -> None:
+    """The parcel leaves the store; a simulated ride has no tracking number."""
+    payment = cash_view(db.get(Payment, order.id))
+    if payment is not None and database_time(db) >= order.deadline:
+        raise conflict("cash_deadline_passed")
+    if shipment.status != "preparing":
+        raise conflict("shipment_not_dispatchable", revision=order.revision)
+    unit_ids = set(
+        db.scalars(select(OrderUnit.id).where(OrderUnit.shipment_id == shipment.id))
+    )
+    require_fit_cleared(db, unit_ids)
+    if has_dependent_work(db, unit_ids):
+        raise conflict("goods_needed_by_booking")
+    now = database_time(db)
+    shipment.status = "shipped"
+    shipment.tracking = tracking
+    shipment.shipped_at = now
+    record(db, order, f"dispatch:{shipment.id}", actor.id, now)
+    audit_change(db, actor.id, "shipment.dispatch", subject_id=shipment.id)
+    queue(
+        db,
+        order,
+        # Its own kind: the mail worker of an older release would speak of a number.
+        "notify_shipped" if tracking is not None else "notify_shipped_simulated",
+        f":{shipment.id}",
+        shipment_id=str(shipment.id),
+    )
 
 
 @router.post(

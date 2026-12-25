@@ -105,6 +105,8 @@ def test_demo_activity_is_opt_in_quiet_and_added_once(
                 shipment.delivered_at is None
                 or shipment.shipped_at <= shipment.delivered_at
             )
+            # Nobody carries these parcels, so there is no made-up number.
+            assert shipment.tracking == "Dữ liệu demo"
         received = list(db.scalars(select(DeskStockMovement.recorded_at)))
         assert all(
             now - timedelta(days=60) < at < min(placed.values()) for at in received

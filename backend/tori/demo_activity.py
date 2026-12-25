@@ -461,7 +461,8 @@ class Activity:
             )
             return
         if preparing:
-            self.post(staff, f"{path}/dispatch", key, {"tracking": f"DEMO-{key}"})
+            # Not a number: nobody carries it, and a cash order has no simulated ride.
+            self.post(staff, f"{path}/dispatch", key, {"tracking": "Dữ liệu demo"})
         if plan.outcome == "deliver":
             self.post(
                 staff,

@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
 import { formatPrice, shopRequest } from "./api";
 import type { Currency, Locale } from "./api";
 import { useCart } from "./cart";
+import { hasLeft, TripCard, TripNotes, TripUnknown, useTrips } from "./delivery-trip";
 import { CustomerAftercare } from "./customer-aftercare";
 import type { Aftercare } from "./customer-aftercare";
 import { optionText } from "./variant-choices";
@@ -80,6 +81,17 @@ function OrderView({ locale, orderId, result }: { locale: Locale; orderId: strin
   const stores = useStores();
   const pickupStore = stores?.find((store) => store.id === order?.pickup_store_id);
   const storeId = order?.can_book && !result ? order.pickup_store_id : null;
+
+  const reload = useCallback(() => setVersion((current) => current + 1), []);
+
+  const trips = useTrips(!result && order?.shipments.some(hasLeft) ? path : undefined, version);
+  // Staff delivered a parcel or missed the customer: the rest of the page has to say so too.
+  const outcome = trips.seen?.deliveries.map(({ status, trip }) => `${status} ${trip.failed_at}`).join();
+  const lastOutcome = useRef<string>(undefined);
+  useEffect(() => {
+    if (lastOutcome.current !== undefined && lastOutcome.current !== outcome) reload();
+    lastOutcome.current = outcome;
+  }, [outcome, reload]);
 
   useEffect(() => { heading.current?.focus(); }, []);
   useEffect(() => {
@@ -170,7 +182,13 @@ function OrderView({ locale, orderId, result }: { locale: Locale; orderId: strin
         {order.state === "kept" && <FirstService key={version} locale={locale} path={path} />}
         <OrderWarranty path={path} version={version} reload={() => setVersion((current) => current + 1)} locale={locale} />
         {order.state === "kept" && !order.shipments.length && order.units?.length > 0 && order.appointment?.state !== "collected" && order.units.every((unit) => unit.disposition === "restored" || unit.disposition === "awaiting_receipt") && <p>{locale === "vi" ? "Đã hủy hàng nhận tại cửa hàng" : "Pickup goods cancelled"}</p>}
-        {order.shipments.length > 0 && <><h2>{text.shipments}</h2><ul>{order.shipments.map((shipment, index) => <li key={shipment.id}>{order.shipments.length > 1 && `${locale === "vi" ? "Kiện hàng" : "Shipment"} ${index + 1} · `}{status(shipment.status)}{!["returning", "returned", "cancelled"].includes(shipment.status) && ` · ${text.promise}: ${day(shipment.promised_on, locale)}`}{shipment.tracking && <> · {text.tracking}: {shipment.tracking}</>}{order.shipments.length > 1 && goodsIn(shipment) && <p>{goodsIn(shipment)}</p>}{deliveryNote(shipment) && <p>{deliveryNote(shipment)}</p>}</li>)}</ul></>}
+        {order.shipments.length > 0 && <><h2>{text.shipments}</h2><ul>{order.shipments.map((shipment, index) => {
+          const name = order.shipments.length > 1 ? `${locale === "vi" ? "Kiện hàng" : "Shipment"} ${index + 1}` : undefined;
+          const ride = trips.seen?.deliveries.find((row) => row.shipment_id === shipment.id);
+          const rideName = name && `${locale === "vi" ? "Giao hàng mô phỏng" : "Simulated delivery"}, ${name.toLowerCase()}`;
+          return <li key={shipment.id}>{name && `${name} · `}{status(shipment.status)}{!["returning", "returned", "cancelled"].includes(shipment.status) && ` · ${text.promise}: ${day(shipment.promised_on, locale)}`}{shipment.tracking && <> · {text.tracking}: {shipment.tracking}</>}{order.shipments.length > 1 && goodsIn(shipment) && <p>{goodsIn(shipment)}</p>}{deliveryNote(shipment) && <p>{deliveryNote(shipment)}</p>}
+            {trips.seen && ride ? <TripCard locale={locale} path={path} row={ride} seen={trips.seen} name={rideName} /> : <TripUnknown locale={locale} shipment={shipment} name={rideName} {...trips} />}</li>;
+        })}</ul><TripNotes locale={locale} {...trips} /></>}
         {order.transfers.length > 0 && <><h2>{text.transfers}</h2><ul>{order.transfers.map((transfer) => <li key={transfer.id}>{status(transfer.status)}</li>)}</ul></>}
         {(order.appointment || order.can_book) && <><h2>{text.pickup}</h2>
           {order.appointment && <p>{status(order.appointment.ready ? "ready" : order.appointment.state)}{order.appointment.starts_at && !["collected", "released"].includes(order.appointment.state) && ` · ${time(order.appointment.starts_at)}`}</p>}

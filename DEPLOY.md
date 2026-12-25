@@ -236,6 +236,20 @@ Nếu bản trước chưa có trang bảo mật tài khoản, lệnh cũng dừ
 
 Nếu bản trước chưa có dịch vụ sau bán hàng, lệnh cũng dừng khi đã có yêu cầu thu cũ nào: bản đó sẽ xóa ảnh xe cũ sau 24 giờ và không trả lại khoản thu cũ khi đơn bị hủy. Không quay lại bản đó nữa, hãy sửa lỗi rồi đưa bản mới lên bằng `./deploy.sh`. Lịch thử xe và lịch bảo dưỡng năm đầu không chặn lệnh này.
 
+Nếu bản trước chưa có giao hàng mô phỏng, lệnh không dừng: các trang của bản đó vẫn chạy, đơn đang giao chỉ không có mã vận đơn. Thư báo giao mô phỏng đã bắt đầu mà chưa gửi thì bản đó để nguyên trong hàng đợi; khi đưa bản mới lên lại, thư chưa quá 24 giờ mới được gửi. Nhưng khi xóa tài khoản, bản đó không xóa tên phường và lý do giao hụt trong bảng `delivery_trips`. Nếu đã xác nhận xóa tài khoản nào trong lúc chạy bản cũ, chạy lệnh sau (trên bản nào cũng được). Lệnh chỉ sửa đơn của tài khoản đã xóa, chạy lại nhiều lần không sao và in ra số dòng đã sửa:
+
+```sh
+docker exec -i tori-prod-postgres-1 sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
+UPDATE delivery_trips
+SET place = NULL,
+    failed_reason = CASE WHEN failed_reason IS NOT NULL THEN '[deleted]' END
+FROM shipments JOIN orders ON orders.id = shipments.order_id
+WHERE shipments.id = delivery_trips.shipment_id
+  AND orders.request_digest = '[deleted]'
+  AND (delivery_trips.place IS NOT NULL OR delivery_trips.failed_reason <> '[deleted]');
+SQL
+```
+
 ## 8. Khôi phục dữ liệu
 
 Tập dượt, không đụng tới trang đang chạy:

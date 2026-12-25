@@ -31,6 +31,7 @@ from tori.models import (
     CartProposal,
     CartService,
     Checkout,
+    DeliveryTrip,
     FitNotice,
     FrameSerial,
     HandoverEvent,
@@ -422,6 +423,21 @@ def erase(db: Database, user: User, owned: list[UUID], visits: list[UUID]) -> No
     # The carrier's page for this number shows who received the parcel.
     db.execute(
         update(Shipment).where(Shipment.order_id.in_(owned)).values(tracking=None)
+    )
+    # The ward comes from the address; a missed visit's reason is staff's own words.
+    db.execute(
+        update(DeliveryTrip)
+        .where(
+            DeliveryTrip.shipment_id.in_(
+                select(Shipment.id).where(Shipment.order_id.in_(owned))
+            )
+        )
+        .values(
+            place=None,
+            failed_reason=case(
+                (DeliveryTrip.failed_reason.is_(None), None), else_=removed
+            ),
+        )
     )
     db.execute(
         update(ReturnClaim)

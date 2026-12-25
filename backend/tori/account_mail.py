@@ -11,7 +11,7 @@ from typing import Literal, Protocol
 from uuid import UUID, uuid4
 
 import httpx
-from sqlalchemy import Engine, func, or_, select
+from sqlalchemy import Engine, exists, func, or_, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -20,6 +20,7 @@ from tori.auth import count_attempt, half_hour, token_hash
 from tori.models import (
     Appointment,
     Booking,
+    DeliveryTrip,
     FitNotice,
     MailProof,
     MailProofToken,
@@ -48,7 +49,11 @@ order_mail_lifetime = timedelta(hours=24)
 type Locale = Literal["vi", "en"]
 
 # The shipment status each mail reports; a later status makes the mail stale.
-shipment_mail_status = {"notify_shipped": "shipped", "notify_delivered": "delivered"}
+shipment_mail_status = {
+    "notify_shipped": "shipped",
+    "notify_shipped_simulated": "shipped",
+    "notify_delivered": "delivered",
+}
 order_mail_kinds = (*shipment_mail_status, "invite_pickup", "notify_fit_withdrawal")
 # Accounts made by `python -m tori.demo --activity`: their mail closes unsent.
 demo_activity_domain = "demo-activity.test"
@@ -133,6 +138,39 @@ order_mail_text = {
         "en": (
             "A shipment of your Tori order was delivered",
             "One shipment of your order was delivered. Open your order for details.",
+        ),
+    },
+    # A simulated ride: no number to look up, and nobody carries the parcel.
+    "notify_shipped_simulated": {
+        "vi": (
+            "Giao hàng mô phỏng cho đơn Tori của bạn đã bắt đầu",
+            (
+                "Giao hàng mô phỏng: một kiện hàng trong đơn đã rời cửa hàng trong bản mô "
+                "phỏng, không có hàng thật trên đường. Mở đơn hàng để theo dõi."
+            ),
+        ),
+        "en": (
+            "The simulated delivery of your Tori order has started",
+            (
+                "Simulated delivery: one shipment of your order has left the store in a "
+                "simulation, and no real parcel is on the road. Open your order to follow it."
+            ),
+        ),
+    },
+    "notify_delivered_simulated": {
+        "vi": (
+            "Giao hàng mô phỏng cho đơn Tori của bạn đã xong",
+            (
+                "Giao hàng mô phỏng: một kiện hàng trong đơn đã được đánh dấu là đã giao. "
+                "Mở đơn hàng để xem chi tiết."
+            ),
+        ),
+        "en": (
+            "The simulated delivery of your Tori order is done",
+            (
+                "Simulated delivery: one shipment of your order was marked as delivered. "
+                "Open your order for details."
+            ),
         ),
     },
     "notify_fit_withdrawal": {
@@ -627,6 +665,10 @@ def order_mail(db: Session, job: OutboxJob, order: Order) -> tuple[str, str] | N
         shipment = db.get(Shipment, UUID(job.payload["shipment_id"]))
         if shipment is None or shipment.status != shipment_mail_status[job.kind]:
             return None
+        if job.kind == "notify_delivered" and db.scalar(
+            select(exists().where(DeliveryTrip.shipment_id == shipment.id))
+        ):
+            text = "notify_delivered_simulated"
     subject, body = order_mail_text[text][order_locale(order)]
     return subject, body.format(
         names=", ".join(dict.fromkeys(names)), reason=job.payload.get("reason", "")

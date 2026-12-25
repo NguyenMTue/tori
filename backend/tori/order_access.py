@@ -95,22 +95,18 @@ def clear_grant(db: Database, request: Request) -> None:
         )
 
 
-def has_grant(db: Database, request: Request, order_id: UUID) -> bool:
+def has_grant(
+    db: Database, request: Request, order_id: UUID, *, lock: bool = True
+) -> bool:
     token = request.cookies.get(grant_cookie)
     if not token:
         return False
-    return (
-        db.scalar(
-            select(OrderAccessGrant.token_hash)
-            .where(
-                OrderAccessGrant.token_hash == token_hash(token),
-                OrderAccessGrant.order_id == order_id,
-                OrderAccessGrant.expires_at > func.clock_timestamp(),
-            )
-            .with_for_update()
-        )
-        is not None
+    found = select(OrderAccessGrant.token_hash).where(
+        OrderAccessGrant.token_hash == token_hash(token),
+        OrderAccessGrant.order_id == order_id,
+        OrderAccessGrant.expires_at > func.clock_timestamp(),
     )
+    return db.scalar(found.with_for_update() if lock else found) is not None
 
 
 @router.post("/order-access/redeem", dependencies=mutation)

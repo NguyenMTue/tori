@@ -60,6 +60,7 @@ AuditAction = Literal[
     "service.edit",
     "shipment.deliver",
     "shipment.dispatch",
+    "shipment.miss",
     "support.claim",
     "support.close",
     "support.hours",
@@ -67,6 +68,12 @@ AuditAction = Literal[
     "trade_in.decline",
     "trade_in.quote",
     "transfer.update",
+    # The simulated ride of a parcel, one name for each button.
+    "trip.next",
+    "trip.pause",
+    "trip.resume",
+    "trip.speed",
+    "trip.start",
     "warranty.update",
     "workshop.day",
 ]
