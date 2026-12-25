@@ -53,7 +53,7 @@ function ReviewList({ data, setData, error, locale, link }: ListProps) {
 export function ReviewDesk({ slug, locale }: { slug: string; locale: Locale }) {
   const list = useAdminData<Managed[]>("/admin/products/" + encodeURIComponent(slug) + "/reviews");
   return <section className="reviews admin-panel">
-    <h2>{locale === "vi" ? "Đánh giá từ người mua" : "Buyer reviews"}</h2>
+    <h2>{locale === "vi" ? "Đánh giá" : "Reviews"}</h2>
     <ReviewList {...list} locale={locale} />
   </section>;
 }
