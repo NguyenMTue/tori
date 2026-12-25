@@ -2147,7 +2147,6 @@ def test_two_orders_cannot_spend_one_credit(shop: Shop) -> None:
     assert credit_order(credit) is not None
 
 
-@needs_decoder
 def test_an_order_waits_for_a_change_of_the_credit_it_wants(shop: Shop) -> None:
     buyer, _, sku, stores = shop
     credit = quoted_credit(sku, stores[0], 1_000_000)
@@ -2174,6 +2173,7 @@ def test_an_order_waits_for_a_change_of_the_credit_it_wants(shop: Shop) -> None:
     assert credit_order(credit) is None
 
 
+@needs_decoder
 def test_trade_in_request_photos_and_staff_quote(shop: Shop) -> None:
     from test_admin import png
 
