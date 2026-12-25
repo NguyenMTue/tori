@@ -214,3 +214,8 @@ The map runs without any outside service. `frontend/map/build.sh` makes its file
 
 Tools used only to make the files: go-pmtiles 1.31.2 (BSD-3-Clause), tippecanoe 2.79.0
 (BSD-2-Clause), osmium-tool 1.18.0 (GPL-3.0). None of them is part of the site.
+
+## Sign-in provider marks
+
+- Google, `frontend/public/google-g.svg`: multicolor "G" mark per Google Identity branding guidelines, https://developers.google.com/identity/branding-guidelines
+- Facebook, `frontend/public/facebook-f.svg`: official 2023 Facebook icon fetched 2026-12-24 from Wikimedia Commons, https://commons.wikimedia.org/wiki/File:2023_Facebook_icon.svg

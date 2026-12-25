@@ -25,6 +25,15 @@ const labels = {
     claimHelp: "Sign in to the account that requested this link before you confirm.", logout: "Sign out",
     logoutHelp: "When you sign out, this browser forgets the orders, visits and cart made without an account, and a visit booked without an account cannot be opened online again.",
     orders: "Your orders", none: "You have no orders yet.", pending: "Payment pending", checking: "Checking payment", kept: "Confirmed", closed: "Closed", cancelled: "Cancelled",
+    socialHeading: "Or continue with", continueGoogle: "Continue with Google", continueFacebook: "Continue with Facebook",
+    socialCheckTitle: "Check your email to continue",
+    socialCheckBody: "We sent a link to your inbox. Open it in this browser to finish creating your account, or use your usual sign-in if this email already has an account.",
+    socialConfirmTitle: "Confirm your email",
+    socialConfirmPrompt: "Confirm only if you started this sign-up.",
+    socialConfirmButton: "Confirm",
+    socialConfirmFailed: "Could not confirm this link.",
+    socialConfirmOtherBrowser: "Open this link in the browser where you started.",
+    backToLogin: "Go to sign-in",
   },
   vi: {
     account: "Tài khoản của bạn", login: "Đăng nhập", signup: "Tạo tài khoản", verify: "Xác minh email", forgot: "Quên mật khẩu?",
@@ -37,6 +46,38 @@ const labels = {
     claimHelp: "Hãy đăng nhập vào tài khoản đã yêu cầu liên kết này trước khi xác nhận.", logout: "Đăng xuất",
     logoutHelp: "Khi bạn đăng xuất, trình duyệt này sẽ quên đơn hàng, lịch hẹn và giỏ hàng tạo khi chưa đăng nhập, và lịch hẹn đặt không cần tài khoản sẽ không mở lại được trên web.",
     orders: "Đơn hàng của bạn", none: "Bạn chưa có đơn hàng nào.", pending: "Chờ thanh toán", checking: "Đang kiểm tra thanh toán", kept: "Đã xác nhận", closed: "Đã đóng", cancelled: "Đã hủy",
+    socialHeading: "Hoặc tiếp tục bằng", continueGoogle: "Tiếp tục với Google", continueFacebook: "Tiếp tục với Facebook",
+    socialCheckTitle: "Kiểm tra email để tiếp tục",
+    socialCheckBody: "Chúng tôi đã gửi liên kết tới hộp thư của bạn. Hãy mở liên kết trong trình duyệt này để hoàn tất tạo tài khoản, hoặc đăng nhập bằng cách thông thường nếu email đã có tài khoản.",
+    socialConfirmTitle: "Xác nhận email của bạn",
+    socialConfirmPrompt: "Chỉ xác nhận nếu chính bạn đã bắt đầu đăng ký tài khoản này.",
+    socialConfirmButton: "Xác nhận",
+    socialConfirmFailed: "Không thể xác nhận liên kết này.",
+    socialConfirmOtherBrowser: "Hãy mở liên kết này trên chính trình duyệt bạn đã dùng để bắt đầu đăng ký.",
+    backToLogin: "Quay lại đăng nhập",
+  },
+};
+
+const oauthErrors: Record<Locale, Record<string, string>> = {
+  en: {
+    declined: "You cancelled sign-in.",
+    provider_unavailable: "This sign-in method is not enabled right now.",
+    provider_error: "Google or Facebook returned an error. Please try again.",
+    invalid_token: "Google or Facebook returned an invalid sign-in response. Please try again.",
+    invalid_state: "Your sign-in session expired or did not match. Please try again.",
+    rate_limited: "Too many attempts. Please wait a moment and try again.",
+    email_missing: "This account did not share an email address, so sign-in could not continue.",
+    account_unavailable: "This account is unavailable or has been disabled.",
+  },
+  vi: {
+    declined: "Bạn đã hủy đăng nhập.",
+    provider_unavailable: "Cửa hàng chưa bật cách đăng nhập này.",
+    provider_error: "Google hoặc Facebook vừa trả lỗi. Vui lòng thử lại.",
+    invalid_token: "Google hoặc Facebook trả về thông tin đăng nhập không hợp lệ. Vui lòng thử lại.",
+    invalid_state: "Phiên đăng nhập đã hết hạn hoặc không khớp. Vui lòng thử lại.",
+    rate_limited: "Bạn đã thử quá nhiều lần. Vui lòng chờ một lúc rồi thử lại.",
+    email_missing: "Tài khoản này chưa cung cấp địa chỉ email nên không thể đăng nhập.",
+    account_unavailable: "Tài khoản này hiện đã bị khóa hoặc không khả dụng.",
   },
 };
 
@@ -67,6 +108,10 @@ function AccountForm({ locale, mode }: { locale: Locale; mode: AccountMode }) {
   const email = mode === "login" || mode === "signup" || mode === "forgot" || (!token && (mode === "order-access" || mode === "claim"));
   const order = !token && (mode === "order-access" || mode === "claim");
   const missing = passwordProof && !token;
+  const oauthErrorCode = mode === "login" ? new URLSearchParams(location.search).get("oauth_error") : null;
+  const oauthErrorMessage = oauthErrorCode
+    ? (Object.hasOwn(oauthErrors[locale], oauthErrorCode) ? oauthErrors[locale][oauthErrorCode] : copy.error)
+    : null;
 
   useEffect(() => {
     function readMailLink() {
@@ -130,7 +175,7 @@ function AccountForm({ locale, mode }: { locale: Locale; mode: AccountMode }) {
     {mode === "login" && location.state?.reason === "recent_sign_in_required" && <p role="status">{locale === "vi" ? "Để tải dữ liệu hoặc xóa tài khoản, bạn cần đăng nhập lại bằng mật khẩu. Sau đó bạn sẽ quay về trang bảo mật. Nếu bạn đăng nhập bằng Google hoặc Facebook, hãy đặt mật khẩu ở trang bảo mật trước." : "To download your data or delete your account, sign in again with your password. You will then return to the security page. If you sign in with Google or Facebook, set a password on the security page first."}</p>}
     {mode === "claim" && <p>{token ? copy.claimHelp : copy.claimFirst} <Link target="_blank" rel="noreferrer" to="/account/login">{copy.login}</Link></p>}
     {notice && <p role="status" className="notice" data-tone={notice === "requested" ? "info" : "success"}>{copy[notice]}</p>}
-    {failed && <p role="alert">{copy.error}</p>}
+    {(failed || oauthErrorMessage) && <p role="alert">{failed ? copy.error : oauthErrorMessage}</p>}
     {missing && <p className="notice" data-tone="info">{copy.missing}</p>}
     {!missing && notice !== "changed" && notice !== "requested" && <form onSubmit={submit}>
       {email && <label>{copy.email}<Input type="email" name="email" autoComplete="email" maxLength={254} required /></label>}
@@ -140,6 +185,17 @@ function AccountForm({ locale, mode }: { locale: Locale; mode: AccountMode }) {
       </label>}
       <WaitButton type="submit" busy={busy}>{token && mode === "claim" ? copy.confirm : token && mode === "order-access" ? copy.open : mode === "login" ? copy.login : passwordProof ? copy.next : copy.send}</WaitButton>
     </form>}
+    {mode === "login" && <div className="social-login">
+      <p className="social-login-heading">{copy.socialHeading}</p>
+      <a className="button social-button" href="/api/auth/google/start">
+        <img className="social-logo social-logo-google" src="/google-g.svg" alt="" width={20} height={20} />
+        <span>{copy.continueGoogle}</span>
+      </a>
+      <a className="button social-button" href="/api/auth/facebook/start">
+        <img className="social-logo" src="/facebook-f.svg" alt="" width={20} height={20} />
+        <span>{copy.continueFacebook}</span>
+      </a>
+    </div>}
     {mode === "order-access" && !token && <WaitButton type="button" variant="outline" busy={busy} onClick={() => void revoke()}>{copy.clear}</WaitButton>}
     <nav aria-label={copy.account}>
       {(["login", "signup", "forgot", "order-access"] as const).filter((item) => item !== mode).map((item) => <Link key={item} to={`/account/${item}`}>{copy[item]}</Link>)}
@@ -199,7 +255,17 @@ function AccountHome({ locale }: { locale: Locale }) {
   </section>;
 }
 
-function SocialConfirmation() {
+function SocialCheck({ locale }: { locale: Locale }) {
+  const copy = labels[locale];
+  return <section className="account-panel" aria-labelledby="account-title">
+    <h1 id="account-title">{copy.socialCheckTitle}</h1>
+    <p>{copy.socialCheckBody}</p>
+    <nav aria-label={copy.account}><Link to="/account/login">{copy.backToLogin}</Link></nav>
+  </section>;
+}
+
+function SocialConfirmation({ locale }: { locale: Locale }) {
+  const copy = labels[locale];
   const location = useLocation();
   const navigate = useNavigate();
   const { invalidate } = useCart();
@@ -224,23 +290,21 @@ function SocialConfirmation() {
   }
 
   return <section className="account-panel" aria-labelledby="account-title">
-    <h1 id="account-title">Confirm your email</h1>
-    {!token ? <p>Open the link in your email to continue.</p> :
+    <h1 id="account-title">{copy.socialConfirmTitle}</h1>
+    {!token ? <><p>{copy.missing}</p><nav aria-label={copy.account}><Link to="/account/login">{copy.backToLogin}</Link></nav></> :
       <form onSubmit={confirm}>
-        <p>Confirm only if you started this sign-up.</p>
-        {status === "failed" && <p role="alert">Could not confirm this link. <Link to="/account/login">Go to sign-in</Link></p>}
-        {status === "other-browser" && <p role="alert">Open this link in the browser where you started.</p>}
-        <WaitButton type="submit" busy={status === "working"}>Confirm</WaitButton>
+        <p>{copy.socialConfirmPrompt}</p>
+        {status === "failed" && <p role="alert">{copy.socialConfirmFailed} <Link to="/account/login">{copy.backToLogin}</Link></p>}
+        {status === "other-browser" && <p role="alert">{copy.socialConfirmOtherBrowser}</p>}
+        <WaitButton type="submit" busy={status === "working"}>{copy.socialConfirmButton}</WaitButton>
       </form>}
   </section>;
 }
 
 export function Account({ locale }: { locale: Locale }) {
   const location = useLocation();
-  if (location.pathname === "/account/social-check") {
-    return <section className="account-panel"><h1>Check your email to continue</h1></section>;
-  }
-  if (location.pathname === "/account/social-confirm") return <SocialConfirmation key={location.key} />;
+  if (location.pathname === "/account/social-check") return <SocialCheck locale={locale} />;
+  if (location.pathname === "/account/social-confirm") return <SocialConfirmation key={location.key} locale={locale} />;
   if (location.pathname === "/account/security") return <AccountSecurity locale={locale} />;
   const mode = modes.find((entry) => location.pathname === `/account/${entry}`);
   return mode ? <AccountForm key={location.key} locale={locale} mode={mode} /> : <AccountHome locale={locale} />;
