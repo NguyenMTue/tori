@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import type { Locale } from "./api";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "./components/ui/alert-dialog";
 import { Input } from "./components/ui/input";
 import { NativeSelect, NativeSelectOption } from "./components/ui/native-select";
 import { TripCard, TripUnknown, type Seen } from "./delivery-trip";
@@ -60,20 +61,36 @@ export function ParcelBack({ locale, shipment, seen, busy, error, act }: {
   const vi = locale === "vi";
   // The same record keeps its key, so the server counts a repeated one once.
   const last = useRef({ record: "", key: "" });
+  const [question, setQuestion] = useState<{ body: object; label: string; title: string; text: string }>();
+  const [open, setOpen] = useState(false);
   const attempts = shipment.cash_delivery_attempts ?? 0;
   const trip = seen?.deliveries.find((delivery) => delivery.shipment_id === shipment.id)?.trip;
   const back = shipment.status === "returning";
   // A ride on the road ends with its own form; a counted miss waits for the next ride.
   const missable = shipment.tracking ? !trip : trip?.state === "failed" && trip.attempt > attempts;
-  return <form key={`${shipment.status} ${attempts}`} className="staff-actions" onSubmit={(event) => {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    const action = (event.nativeEvent.submitter as HTMLButtonElement | null)?.value;
-    const reason = String(form.get("reason")).trim();
-    const body = { action, reason, ...(action === "absent" && { failed_attempts: attempts }), ...(back && { condition: form.get("condition") }) };
+  const send = (body: object) => {
     const record = JSON.stringify(body);
     if (last.current.record !== record) last.current = { record, key: crypto.randomUUID() };
     void act(`/shipments/${shipment.id}/attempt`, body, last.current.key);
+  };
+  return <><form key={`${shipment.status} ${attempts}`} className="staff-actions" onSubmit={(event) => {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const submitter = event.nativeEvent.submitter as HTMLButtonElement | null;
+    const action = submitter?.value;
+    const reason = String(form.get("reason")).trim();
+    if (action === "absent") return send({ action, reason, failed_attempts: attempts });
+    const sale = form.get("condition") === "saleable";
+    setQuestion({ label: submitter?.textContent ?? "", ...(back ? {
+      body: { action, reason, condition: form.get("condition") },
+      title: vi ? "Kiện hàng đã về cửa hàng?" : "Is the parcel back at the store?",
+      text: vi ? `${sale ? "Hàng được nhập lại kho để bán." : "Hàng được để riêng, không bán."} Tiền hàng được hoàn cho khách, không gồm phí giao hàng. Không sửa lại được.` : `${sale ? "The items go back into stock for sale." : "The items are set aside and not sold."} The customer is refunded for them, without the delivery fee. This cannot be undone.`,
+    } : {
+      body: { action, reason },
+      title: vi ? "Ghi nhận khách từ chối?" : "Record that the customer refused?",
+      text: vi ? "Kiện hàng sẽ không được giao lại và phải về cửa hàng. Tiền hàng chỉ được hoàn khi hàng đã về. Không sửa lại được." : "The parcel will not be sent again and must come back to the store. Its items are refunded only once they are back. This cannot be undone.",
+    }) });
+    setOpen(true);
   }}>
     {back && <label>{vi ? "Tình trạng hàng" : "Condition of the items"}<NativeSelect name="condition" required defaultValue="">
       <NativeSelectOption value="" disabled>{vi ? "Chọn một mục" : "Choose an option"}</NativeSelectOption>
@@ -84,5 +101,17 @@ export function ParcelBack({ locale, shipment, seen, busy, error, act }: {
     {back ? <WaitButton type="submit" value="return" busy={busy} error={error}>{vi ? "Đã nhận lại, hoàn tiền hàng" : "Parcel is back, refund its items"}</WaitButton> : <>
       {missable && <WaitButton type="submit" value="absent" variant="outline" busy={busy} error={error}>{vi ? "Không gặp khách" : "Customer missed"}</WaitButton>}
       <WaitButton type="submit" value="refuse" variant="outline" busy={busy} error={error}>{vi ? "Khách từ chối" : "Customer refused"}</WaitButton></>}
-  </form>;
+  </form>
+    <AlertDialog open={open} onOpenChange={setOpen}>
+      {question && <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{question.title}</AlertDialogTitle>
+          <AlertDialogDescription>{question.text}</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>{vi ? "Hủy" : "Cancel"}</AlertDialogCancel>
+          <AlertDialogAction type="button" onClick={() => { setOpen(false); send(question.body); }}>{question.label}</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>}
+    </AlertDialog></>;
 }
