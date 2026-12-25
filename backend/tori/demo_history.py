@@ -147,10 +147,11 @@ class Plan:
     basket: dict[str, int]
     method: str
     outcome: str
-    # None: an open order keeps the time of the seed run.
+    # None: an open order, placed a few days before the seed run.
     placed: datetime | None = None
     late_days: int = 0
     early_hours: int = 0
+    bike: bool = False
 
 
 @dataclass
@@ -296,7 +297,18 @@ def plan_history(
         # Even customers live in one city, odd ones in the other.
         store = store_codes[customer % 2]
         plans.append(
-            Plan("", customer, store, basket, method, outcome, placed, late, early)
+            Plan(
+                "",
+                customer,
+                store,
+                basket,
+                method,
+                outcome,
+                placed,
+                late,
+                early,
+                bool(wants),
+            )
         )
 
     last = moment(until, 0)
@@ -327,5 +339,7 @@ def plan_history(
             (plan.placed for plan in plans if plan.customer == number and plan.placed),
             default=last,
         )
+        # Open orders are up to four days old, whatever else the customer bought.
+        first = min(first, last - timedelta(days=5))
         joined[number] = first - timedelta(days=rng.randint(0, 9), minutes=30)
     return History(plans, receipts, tastes, joined, moment(start - staff_before, 8))

@@ -6,8 +6,9 @@ history and audit rows follow the same rules as real use. Demo customers live at
 fixed key, so a second run adds nothing; an order a crashed run left half done is
 taken on to its planned outcome, each step replayed under its key. Finished orders and
 stock receipts are then given the times of the plan (`demo_history`), over the 26 weeks
-before the end day; open orders and bookings keep the seed time, and so do the
-append-only ledgers (audit, handover, rewards).
+before the end day; open orders are put one to four days back, with their deadline and
+pickup time still ahead. The append-only ledgers (audit, handover, frame numbers,
+rewards) refuse any change, so they keep the time of the seed run.
 """
 
 import os
@@ -34,7 +35,6 @@ from tori.demo_history import (
     default_orders,
     default_seed,
     moment,
-    open_outcomes,
     plan_history,
     planned,
     staff_before,
@@ -74,28 +74,39 @@ iso_time = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}\S*")
 iso_day = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
-def back(value: Any, delta: timedelta, days: int) -> Any:
-    """The value moved back by delta, a plain date by days, ISO strings in JSON too."""
+def back(value: Any, delta: timedelta, days: int, until: datetime | None = None) -> Any:
+    """The value moved back by delta, a plain date by days, ISO strings in JSON too.
+
+    What lies after `until` stays.
+    """
     if isinstance(value, datetime):
-        return value - delta
+        return value if until and value > until else value - delta
     if isinstance(value, date):
+        if until and value > until.astimezone(local_time).date():
+            return value
         return value - timedelta(days=days)
     if isinstance(value, dict):
-        return {key: back(item, delta, days) for key, item in value.items()}
+        return {key: back(item, delta, days, until) for key, item in value.items()}
     if isinstance(value, list):
-        return [back(item, delta, days) for item in value]
+        return [back(item, delta, days, until) for item in value]
     if isinstance(value, str) and iso_time.fullmatch(value):
-        moved = back(datetime.fromisoformat(value), delta, days).isoformat()
+        moved = back(datetime.fromisoformat(value), delta, days, until).isoformat()
         return moved.replace("+00:00", "Z") if value.endswith("Z") else moved
     if isinstance(value, str) and iso_day.fullmatch(value):
-        return back(date.fromisoformat(value), delta, days).isoformat()
+        return back(date.fromisoformat(value), delta, days, until).isoformat()
     return value
 
 
-def move_back(rows: Any, delta: timedelta, days: int, *names: str) -> None:
+def move_back(
+    rows: Any,
+    delta: timedelta,
+    days: int,
+    *names: str,
+    until: datetime | None = None,
+) -> None:
     for row in rows:
         for name in names:
-            setattr(row, name, back(getattr(row, name), delta, days))
+            setattr(row, name, back(getattr(row, name), delta, days, until))
 
 
 def reached(db: Session, order_id: UUID) -> str | None:
@@ -431,7 +442,7 @@ class Activity:
                 return "stuck"
             result = "resumed"
         # A voided order is finished, also when its plan would have left it open.
-        if (plan.outcome not in open_outcomes or expired) and not dated:
+        if not dated:
             if not self.backdate(order_id, plan):
                 return "taken"
             result = result or ("expired" if expired else "resumed")
@@ -556,10 +567,10 @@ class Activity:
                 order_id=order_id, key=backdated, digest="", response={}
             )
             db.add(marker)
-            if plan.placed is None:
-                # Meant to stay open, but voided by the server: it keeps its real time.
-                return True
             real = datetime.fromisoformat(order.snapshot["reserved_at"])
+            if plan.placed is None:
+                self.backdate_open(db, order, plan, real)
+                return True
             delta = real - plan.placed
             days = (real.astimezone(local_time).date() - plan.placed.date()).days
             move_back([order], delta, days, "deadline", "snapshot")
@@ -598,6 +609,40 @@ class Activity:
                 ):
                     attempt.first_sent_at = at.done + settled_after
         return True
+
+    def backdate_open(
+        self, db: Session, order: Order, plan: Plan, real: datetime
+    ) -> None:
+        """An open order was placed one to four days ago; what is still ahead stays."""
+        number = int(plan.key[-3:])
+        sent = plan.outcome == "shipped"
+        day = real.astimezone(local_time).date() - timedelta(days=1 + number % 3 + sent)
+        placed = moment(day, 9 + number % 10, number * 7 % 60)
+        delta = real - placed
+        days = (real.astimezone(local_time).date() - day).days
+        # The offer of a quote ends ten minutes after it was made.
+        until = real + timedelta(minutes=10)
+        quote = db.get(Quote, order.quote_id)
+        move_back([order], delta, days, "snapshot", until=until)
+        move_back([quote], delta, days, "expires_at", "snapshot", until=until)
+        shipped = moment(day + timedelta(days=1), 9, number % 60)
+        for shipment in db.scalars(
+            select(Shipment).where(Shipment.order_id == order.id)
+        ):
+            shipment.shipped_at = shipment.shipped_at and shipped
+        for claim in db.scalars(
+            select(OrderClaim).where(OrderClaim.order_id == order.id)
+        ):
+            claim.claimed_at -= delta
+        for step in db.scalars(
+            select(OrderHistory).where(OrderHistory.order_id == order.id)
+        ):
+            step.details = back(step.details, delta, days, until)
+            step.recorded_at = (
+                shipped
+                if step.operation.startswith("dispatch:")
+                else back(step.recorded_at, delta, days, until)
+            )
 
     def past_slot(self, db: Session, order_id: UUID, done: datetime) -> None:
         """The pickup time the goods left at, so the real ones ahead stay free."""
@@ -727,6 +772,7 @@ def seed_activity(
     """Counts of what was added or finished, the orders left half done, the keys
     skipped because a row the seed did not make already uses them, and the
     bookings skipped because their workshop time is full or closed."""
+    from tori.demo_life import Life
     from tori.main import app
 
     # Cash is the only payment that needs no provider; this process only.
@@ -734,7 +780,13 @@ def seed_activity(
     with Session(engine) as db:
         today = database_time(db).astimezone(local_time).date()
         ends = first_end(db)
-    if ends is not None and (ends > today or until not in (None, ends)):
+    if ends is not None and ends > today:
+        raise SystemExit(
+            "This database was filled by an older version of the demo activity. Its "
+            "ledgers can't be rewritten, so nothing was changed: the new history "
+            "needs a fresh database (see DEPLOY.md)."
+        )
+    if ends is not None and until not in (None, ends):
         raise SystemExit(
             f"This database already has a demo history that ends on {ends}, "
             "so nothing was changed."
@@ -774,4 +826,6 @@ def seed_activity(
             taken.append(f"demo-activity-booking-{number:02}")
         elif booked == "full":
             full.append(f"demo-activity-booking-{number:02}")
-    return added, stuck, taken, full
+    life = Life(activity, history.orders, moment(until, 0), orders)
+    followed, stopped = life.run()
+    return added | followed, stuck + stopped, taken, full

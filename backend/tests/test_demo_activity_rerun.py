@@ -15,14 +15,19 @@ from tori.demo_activity import (
     reached,
     seed_activity,
 )
-from tori.demo_history import Plan, open_outcomes, plan_history, planned
+from tori.demo_history import Plan, plan_history, planned
 from tori.main import expire_cash_orders
 from tori.models import (
+    Booking,
     Order,
     OrderAction,
     Payment,
     Refund,
+    RepairQuote,
     ReturnClaim,
+    SupportThread,
+    TradeIn,
+    WarrantyRequest,
 )
 from tori.rates import database_time
 
@@ -66,7 +71,7 @@ def test_demo_activity_rerun_finishes_an_order_a_crash_left_half_done(
             assert order_id is not None, plan.key
             assert reached(db, order_id) == planned[plan.outcome], plan.key
             marker = db.get(OrderAction, (order_id, backdated))
-            assert (marker is None) == (plan.outcome in open_outcomes), plan.key
+            assert marker is not None, plan.key
 
 
 def test_demo_activity_rerun_counts_a_voided_waiting_pickup_as_done(
@@ -162,3 +167,50 @@ def test_demo_activity_rerun_leaves_half_done_orders_the_server_voided(
     assert status == 0, output
     assert "voided" not in output
     assert activity_counts() == before
+
+
+def test_demo_activity_rerun_takes_a_half_done_repair_and_warranty_on(
+    empty_database: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TORI_CASH_ENABLED", "0")
+    status, output = run("alembic", "upgrade", "head")
+    assert status == 0, output
+    status, output = run("tori.demo")
+    assert status == 0, output
+    post = Activity.post
+    engine = database_engine()
+    # Each run stops one step further on, right after the shop took that step.
+    for last in ("-quote", "-work", "warranty-01"):
+
+        def crash(
+            self: Activity,
+            client: TestClient,
+            path: str,
+            key: str,
+            body: object,
+            last: str = last,
+        ) -> object:
+            done = post(self, client, path, key, body)
+            if key.endswith(last):
+                raise RuntimeError(f"stopped after {last}")
+            return done
+
+        monkeypatch.setattr(Activity, "post", crash)
+        with pytest.raises(RuntimeError):
+            seed_activity(engine, orders=60)
+    monkeypatch.setattr(Activity, "post", post)
+
+    _, stuck, taken, _ = seed_activity(engine, orders=60)
+    assert stuck == [] and taken == []
+    with Session(engine) as db:
+        for column in (
+            Booking.completed_at,
+            WarrantyRequest.updated_at,
+            SupportThread.created_at,
+            TradeIn.requested_at,
+        ):
+            times = [at for at in db.scalars(select(column)) if at is not None]
+            assert times and all(at.microsecond == 0 for at in times)
+        assert set(db.scalars(select(RepairQuote.version))) == {1}
+    added, stuck, _, _ = seed_activity(engine, orders=60)
+    assert stuck == [] and not any(added.values())

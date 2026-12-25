@@ -1,3 +1,4 @@
+from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta
 
 import demo_helpers
@@ -16,15 +17,25 @@ from tori.demo_history import plan_history, weeks
 from tori.main import app
 from tori.models import (
     Assessment,
+    Booking,
     CaptureDecision,
     DeskStockMovement,
+    FrameSerial,
+    HandoverEvent,
     Inventory,
     Order,
     OrderHistory,
+    OrderLine,
+    OrderUnit,
     OutboxJob,
     Payment,
     Refund,
+    RepairQuote,
     Shipment,
+    SupportThread,
+    TradeIn,
+    User,
+    WarrantyRequest,
     WorkshopDay,
 )
 from tori.rates import database_time, local_time
@@ -49,6 +60,46 @@ def stock() -> dict[tuple[int, int, str], int]:
         }
 
 
+def check_daily_stock(db: Session) -> None:
+    """Walk every shelf from the end of the history back to its start, day by day."""
+    moves: dict[tuple[int, int], Counter[date]] = defaultdict(Counter)
+
+    def day(at: datetime) -> date:
+        return at.astimezone(local_time).date()
+
+    for row in db.scalars(select(DeskStockMovement)):
+        moves[row.store_id, row.variant_id][day(row.recorded_at)] += row.delta
+    goods = db.execute(
+        select(OrderUnit, OrderLine.variant_id, Order.id, Shipment.shipped_at)
+        .join(OrderLine, OrderLine.id == OrderUnit.line_id)
+        .join(Order, Order.id == OrderLine.order_id)
+        .outerjoin(Shipment, Shipment.id == OrderUnit.shipment_id)
+    )
+    for unit, variant, order_id, shipped in goods:
+        steps = {
+            step.operation: step.recorded_at
+            for step in db.scalars(
+                select(OrderHistory).where(OrderHistory.order_id == order_id)
+            )
+        }
+        shelf = moves[unit.source_store_id, variant]
+        left = shipped or steps.get("collect")
+        if left is not None:
+            shelf[day(left)] -= 1
+        if left is not None and unit.disposition == "restored":
+            shelf[day(max(steps.values()))] += 1
+    on_hand: Counter[tuple[int, int]] = Counter()
+    for shelf_row in db.scalars(select(Inventory)):
+        on_hand[shelf_row.store_id, shelf_row.variant_id] += shelf_row.on_hand
+    assert len(moves) >= 40
+    for key, days in moves.items():
+        stock_then = on_hand[key]
+        for at in sorted(days, reverse=True):
+            assert stock_then >= 0, (key, at)
+            stock_then -= days[at]
+        assert stock_then >= 0, key
+
+
 def test_demo_activity_is_opt_in_quiet_and_added_once(
     empty_database: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -65,7 +116,8 @@ def test_demo_activity_is_opt_in_quiet_and_added_once(
     assert status == 0, output
     first = activity_counts()
     assert 55 <= first["orders"] <= 65
-    assert first["assessments"] == 30
+    # 30 visits ahead, and the repairs of the bikes already sold.
+    assert first["assessments"] == 34
     assert first["desk_stock_movements"] >= 40
     assert first["refunds"] == 2
     assert first["reviews"] == first["review_changes"] == 0
@@ -84,6 +136,18 @@ def test_demo_activity_is_opt_in_quiet_and_added_once(
     assert activity_counts() == first
 
     engine = database_engine()
+    # A shop filled by the older seed opened its accounts at the time of the seed.
+    staff = User.email.like("nhan-vien-demo-%") | User.email.like("quan-tri-demo@%")
+    with Session(engine) as db, db.begin():
+        opened = db.scalars(select(User.created_at).where(staff)).first()
+        db.execute(update(User).where(staff).values(created_at=func.now()))
+    status, output = run("tori.demo", "--activity")
+    assert status == 1, output
+    assert "older version" in output and "fresh database" in output
+    assert activity_counts() == first
+    with Session(engine) as db, db.begin():
+        db.execute(update(User).where(staff).values(created_at=opened))
+
     mail = NoMail()
     while deliver_mail(engine, mail):
         pass
@@ -131,6 +195,43 @@ def test_demo_activity_is_opt_in_quiet_and_added_once(
         assert all(
             now - timedelta(days=185) < at < now - timedelta(days=90) for at in received
         )
+        # Each bike: bought, handed over, repaired, then a warranty request.
+        for asked in db.scalars(select(WarrantyRequest)):
+            handed = db.scalars(
+                select(OrderHistory.recorded_at).where(
+                    OrderHistory.order_id == asked.order_id,
+                    OrderHistory.operation == "collect",
+                )
+            ).one()
+            buyer = db.get_one(Order, asked.order_id).principal
+            quotes = list(
+                db.scalars(
+                    select(RepairQuote)
+                    .join(
+                        Assessment, Assessment.booking_id == RepairQuote.assessment_id
+                    )
+                    .where(Assessment.principal == buyer)
+                )
+            )
+            assert quotes
+            for quote in quotes:
+                visit = db.get_one(Booking, quote.assessment_id)
+                work = db.get_one(Booking, quote.work_booking_id)
+                assert visit.completed_at and quote.decided_at and work.completed_at
+                assert placed[asked.order_id] < handed < visit.starts_at
+                assert visit.completed_at < quote.issued_at < quote.decided_at
+                assert quote.decided_at < work.starts_at < work.completed_at
+                assert work.completed_at < asked.requested_at <= asked.updated_at < now
+        assert db.scalar(select(func.count()).select_from(FrameSerial)) == db.scalar(
+            select(func.count()).select_from(HandoverEvent)
+        )
+        assert set(db.scalars(select(TradeIn.status))) == {
+            "requested",
+            "quoted",
+            "declined",
+        }
+        assert db.scalar(select(func.count()).select_from(SupportThread)) == 10
+        check_daily_stock(db)
         still_due = select(Order.deadline).join(Payment, Payment.order_id == Order.id)
         assert all(
             at > now for at in db.scalars(still_due.where(Payment.state == "cash_due"))

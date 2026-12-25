@@ -255,6 +255,11 @@ def main() -> None:
             f"Added {added['orders']} orders, {added['bookings']} workshop bookings, "
             f"{added['stock_moves']} stock receipts."
         )
+        print(
+            f"Added {added['handovers']} bike handovers, {added['repairs']} repairs, "
+            f"{added['warranties']} warranty requests, {added['chats']} support chats, "
+            f"{added['trade_ins']} trade-ins."
+        )
         if added["resumed"]:
             print(f"Finished {added['resumed']} half-done orders.")
         if added["expired"]:
@@ -264,7 +269,7 @@ def main() -> None:
             )
         if stuck:
             print(
-                "Warning: these demo orders did not reach their planned state: "
+                "Warning: these demo items did not reach their planned state: "
                 + ", ".join(stuck),
                 file=sys.stderr,
             )
