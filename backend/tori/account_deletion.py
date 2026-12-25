@@ -496,7 +496,11 @@ def erase(db: Database, user: User, owned: list[UUID], visits: list[UUID]) -> No
         update(OrderHistory)
         .where(
             OrderHistory.order_id.in_(owned),
-            OrderHistory.operation.startswith("cash:"),
+            or_(
+                OrderHistory.operation.startswith("cash:"),
+                # A handover refused because of the old bike.
+                OrderHistory.operation.startswith("cancel:"),
+            ),
             OrderHistory.details.has_key("reason"),
         )
         .values(details=OrderHistory.details.op("||")({"reason": removed}))
@@ -521,6 +525,9 @@ def erase(db: Database, user: User, owned: list[UUID], visits: list[UUID]) -> No
             bike=removed,
             condition=removed,
             note=case((TradeIn.note.is_(None), None), else_=removed),
+            proposed_vnd=None,
+            proposed_note=None,
+            proposed_by=None,
         )
     )
 

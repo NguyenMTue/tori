@@ -3,7 +3,7 @@
 from alembic import op
 
 revision = "f_deletion_notes"
-down_revision = "f_delivery_trips"
+down_revision = "f_trade_in_rules"
 branch_labels = None
 depends_on = None
 

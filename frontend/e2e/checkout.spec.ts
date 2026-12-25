@@ -477,6 +477,7 @@ paymentTest("cancels a captured pickup order and safely retries a lost response"
   });
   await page.getByRole("checkbox", { name: "Tôi muốn hủy các món hàng này" }).check();
   await cancel.click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Hủy toàn bộ hàng nhận tại cửa hàng" }).click();
   await page.getByRole("button", { name: "Gửi lại cùng yêu cầu" }).click();
   await expect(page.getByText("Đã hủy hàng nhận tại cửa hàng", { exact: true })).toBeVisible();
   await expect(page.getByText(/Chờ hoàn tiền — chưa hoàn/)).toBeVisible();
@@ -984,16 +985,23 @@ test("a quoted trade-in credit goes with the quote and shows on the review", asy
     const offer = await response.json();
     await route.fulfill({ response, json: response.ok() ? { ...offer, trade_in_minor: 50000, total_minor: offer.total_minor - 50000 } : offer });
   });
+  // Two bikes on the page: the customer reads what a return of one of them gives back.
+  await page.route("**/api/cart", async (route) => {
+    const response = await route.fetch();
+    const cart = await response.json();
+    await route.fulfill({ response, json: { ...cart, lines: cart.lines?.map((line: object) => ({ ...line, includes_bike: true, quantity: 2 })) } });
+  });
   await addPickupItem(page);
   await enterContact(page);
   await page.getByRole("combobox", { name: "Cửa hàng", exact: true }).selectOption({ label: "Thành phố Hồ Chí Minh" });
   await page.getByRole("combobox", { name: "Khoản thu cũ" }).selectOption(credit.id);
+  await expect(page.getByText(/Nếu bạn trả lại một xe, bạn được hoàn số tiền đã trả cho xe đó, không gồm phần thu cũ, và khoản thu cũ vẫn tính là đã dùng/)).toBeVisible();
   await expect(page.getByText(/^Mang xe cũ khi đến nhận xe mới\. /)).toBeVisible();
-  // A delivered order has no check of the old bike, so the note is for store pickup only.
+  // Nobody checks the old bike at the customer's door: no credit there, and the page says why.
   const method = page.getByRole("combobox", { name: "Cách nhận hàng" });
   await method.selectOption("delivery");
-  await expect(page.getByText("Khoản thu cũ chỉ trừ vào giá xe trên một đơn hàng, không đổi ra tiền mặt.", { exact: true })).toBeVisible();
-  await expect(page.getByText(/xe cũ khi đến|mang theo xe cũ/)).toHaveCount(0);
+  await expect(page.getByText(/^Khoản thu cũ chỉ dùng cho đơn nhận tại cửa hàng, vì nhân viên phải kiểm tra xe cũ/)).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "Khoản thu cũ" })).toHaveCount(0);
   await method.selectOption("pickup");
   await expect(page.getByText(/^Mang xe cũ khi đến nhận xe mới\. /)).toBeVisible();
   await expect(page.getByRole("button", { name: "Có mã giảm giá?" })).toBeDisabled();

@@ -184,6 +184,35 @@ cd /srv/tori && git pull --ff-only && ./deploy.sh origin/main
 
 Lệnh này build, sao lưu, cập nhật cơ sở dữ liệu rồi mới đổi phiên bản. Nếu bản mới không khởi động được, bản cũ tự chạy lại. Máy chỉ giữ bản đang chạy và bản ngay trước.
 
+Trước lần đầu đưa lên bản có quy định thu cũ (migration `f_trade_in_rules`), xem hai danh sách sau. Các lệnh này chỉ đọc dữ liệu:
+
+- Đơn **giao tận nơi** đã dùng khoản thu cũ từ trước vẫn được gửi đi mà hệ thống không kiểm tra xe cũ. Nhân viên phải tự xem xe cũ trước khi gửi các đơn này:
+
+  ```sh
+  docker exec -i tori-prod-postgres-1 sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
+  SELECT DISTINCT o.id AS don_hang, o.state, t.bike AS xe_cu, t.credit_vnd
+  FROM trade_ins t
+  JOIN orders o ON o.id = t.order_id AND o.state <> 'closed'
+  JOIN shipments s ON s.order_id = o.id AND s.status IN ('reserved', 'preparing')
+  ORDER BY o.id;
+  SQL
+  ```
+
+- Báo giá từ 20.000.000 ₫ mà nhân viên đã gửi khách từ trước vẫn dùng được cho tới khi hết hạn, không cần quản trị viên duyệt. Giá nào không đúng thì quản trị viên báo giá lại hoặc từ chối:
+
+  ```sh
+  docker exec -i tori-prod-postgres-1 sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
+  SELECT t.id AS yeu_cau, t.store_id AS cua_hang, t.bike AS xe_cu, t.credit_vnd, t.updated_at
+  FROM trade_ins t
+  WHERE t.status = 'quoted' AND t.order_id IS NULL
+    AND t.credit_vnd >= 20000000 AND t.bike <> '[deleted]'
+    AND (SELECT u.role FROM admin_audit_events e JOIN users u ON u.id = e.actor_id
+         WHERE e.action = 'trade_in.quote' AND e.subject_id = t.id::text
+         ORDER BY e.id DESC LIMIT 1) IS DISTINCT FROM 'admin'
+  ORDER BY t.credit_vnd DESC;
+  SQL
+  ```
+
 Mỗi lần `main` thay đổi, workflow **Deploy** trên GitHub Actions chạy lại toàn bộ CI trên commit đó. Xanh hết thì nó nhận một vai trò AWS ngắn hạn qua GitHub OIDC (không lưu khóa AWS hay khóa SSH nào trên GitHub) và gửi tài liệu **ToriDeploy** của AWS Systems Manager tới máy, kèm mã commit. Máy không cần mở thêm cổng nào: SSM Agent trên máy tự kết nối ra AWS. Tài liệu này (bản trong kho là `deploy-ssm-document.yaml`) chỉ nhận đúng 40 ký tự hex và chỉ chạy `/usr/local/bin/tori-deploy-entry` dưới quyền `ubuntu` (bản trong kho là `deploy-entry.sh`). Lệnh đó lấy `main` từ GitHub, từ chối mọi commit không phải đỉnh hiện tại rồi chạy `./deploy.sh origin/main`. Vai trò AWS chỉ gửi được tài liệu này tới đúng máy này, và chỉ job trong environment `production` (nhánh `main`) mới nhận được vai trò đó.
 
 Khi sửa một trong hai tệp trên, cập nhật lại trên máy hoặc trên AWS:
@@ -251,6 +280,21 @@ WHERE shipments.id = delivery_trips.shipment_id
   AND (delivery_trips.place IS NOT NULL OR delivery_trips.failed_reason <> '[deleted]');
 SQL
 ```
+Nếu bản trước đã có thu cũ nhưng chưa có quy định thu cũ (migration `f_trade_in_rules`), lệnh vẫn chạy và các trang vẫn dùng được. Giá đang chờ quản trị viên duyệt không hiện cho khách và không dùng để mua được. Trong lúc chạy bản đó, hệ thống **không** kiểm tra:
+
+- Xe cũ khi giao xe mới. Nhân viên phải tự xem xe cũ trước khi bấm "Xác nhận đã nhận hàng", và không có nút hủy đơn khi xe cũ không đúng.
+- Hạn 30 ngày của báo giá, và việc khoản thu cũ chỉ dùng cho đơn nhận tại cửa hàng.
+- Báo giá từ 20.000.000 ₫: nhân viên báo là khách dùng được ngay, không chờ duyệt. Nhật ký thay đổi ghi giá đang chờ duyệt như một báo giá thường.
+
+Lịch xưởng đang làm dở của đơn đã hủy khi giao xe thì chỉ hoàn tất được sau khi đưa bản mới lên lại. Khi đã đưa bản mới lên lại, làm thêm hai việc:
+
+- Xóa giá và ghi chú đang chờ duyệt của các yêu cầu đã từ chối hoặc của tài khoản đã xóa, vì bản trước không xóa chúng. Sau đó mở danh sách chờ duyệt và từ chối các giá không còn đúng.
+
+  ```sh
+  docker exec tori-prod-postgres-1 sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "UPDATE trade_ins SET proposed_vnd = NULL, proposed_note = NULL, proposed_by = NULL WHERE status = '"'declined'"' OR bike = '"'[deleted]'"'"'
+  ```
+
+- Báo giá lại cho khách có báo giá đã hết hạn mà được báo lại trong lúc chạy bản trước: báo giá đó vẫn mang hạn cũ.
 
 ## 8. Khôi phục dữ liệu
 

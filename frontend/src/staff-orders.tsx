@@ -8,6 +8,7 @@ import { refundStatus } from "./refund-status";
 import { OpenWarrantyRequests, StaffWarranty } from "./staff-warranty";
 import { day } from "./warranty";
 import { NativeSelect, NativeSelectOption } from "./components/ui/native-select";
+import { ConfirmButton } from "./confirm-button";
 import { Input } from "./components/ui/input";
 import { optionText } from "./variant-choices";
 import { Label } from "./components/ui/label";
@@ -17,17 +18,18 @@ import { storeName, useStores, type Store } from "./use-stores";
 import { Loading, Nothing, WaitButton } from "./states";
 import { saved } from "./staff-saved";
 import { StaffCash } from "./staff-cash";
+import { BikePhotos } from "./trade-in";
 
 type Summary = { id: string; state: string; cancelled?: boolean; payment_reviews: string[] };
 type Row = Summary & { customer_name?: string | null };
 type OwnedBike = { id: string; sku: string; last_event_id: number };
-type TradeInCredit = { bike: string; amount_minor: number; currency: Currency; store_id: number };
+type TradeInCredit = { id: string; bike: string; condition: string; photo_ids: string[]; amount_minor: number; currency: Currency; store_id: number };
 type Order = Summary & {
   operator_store_id: number | null;
   shipments: { id: string; store_id: number; status: string; promised_on: string; tracking: string | null; cash_delivery_attempts?: number }[];
   transfers: { id: string; source_store_id: number; destination_store_id: number; status: string }[];
   units: { last_event_id: number; owned_bike: OwnedBike | null; can_hand_over?: boolean; id: string; name: string; sku: string; size: string | null; finish: string | null; disposition: string; shipment_id: string | null; pickup_store_id?: number | null }[];
-  pickup: { store_id: number; starts_at: string; state: string; ready?: boolean; can_mark_ready?: boolean } | null;
+  pickup: { store_id: number; starts_at: string; state: string; ready?: boolean; can_mark_ready?: boolean; trade_in_refund_minor?: number | null; trade_in_visits?: HandoverVisit[] } | null;
   cash?: { state: string; amount_minor: number } | null;
   cash_deadline?: string | null;
   cash_refunds?: { id: string; amount_minor: number; status: string }[];
@@ -155,6 +157,7 @@ export function StaffOrder({ locale, role }: { locale: Locale; role: string }) {
     const store = stores?.find((item) => item.id === id);
     return store ? storeName(store, locale) : id;
   };
+  const [oldBikeChecked, setOldBikeChecked] = useState(false);
   const pickupStatus = useRef<HTMLParagraphElement>(null);
 
   async function act(action: string, body?: object, key?: string) {
@@ -219,9 +222,12 @@ export function StaffOrder({ locale, role }: { locale: Locale; role: string }) {
         <p ref={pickupStatus} tabIndex={-1}>{statusLabel(data.pickup.ready ? "ready_to_collect" : data.pickup.state, locale)}{!["collected", "released"].includes(data.pickup.state) && ` · ${new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Ho_Chi_Minh" }).format(new Date(data.pickup.starts_at))}`}</p>
         {data.pickup.state === "booked" && <div className="staff-actions">
           {/* "Ready" stays last: it goes away once pressed, and a late second click must not mark the order collected. */}
-          {data.cash?.state !== "cash_due" && <WaitButton busy={busy} error={problem} onClick={() => void act("/collect")}>{vi ? "Xác nhận đã nhận hàng" : "Mark collected"}</WaitButton>}
+          {data.trade_in && data.cash?.state !== "cash_due" && <label><input type="checkbox" checked={oldBikeChecked} onChange={(event) => setOldBikeChecked(event.target.checked)} /> {vi ? "Khách đã mang xe cũ đến và xe đúng như báo giá" : "The old bike is here and matches the quote"}</label>}
+          {data.cash?.state !== "cash_due" && <WaitButton busy={busy} error={problem} disabled={!!data.trade_in && !oldBikeChecked} onClick={() => void act("/collect", data.trade_in ? { trade_in_confirmed: true } : undefined)}>{vi ? "Xác nhận đã nhận hàng" : "Mark collected"}</WaitButton>}
           {data.pickup.can_mark_ready && <WaitButton busy={busy} error={problem} onClick={() => void act("/ready")}>{vi ? "Báo sẵn sàng" : "Mark ready"}</WaitButton>}
         </div>}
+        {data.pickup.state === "booked" && data.trade_in && data.pickup.trade_in_refund_minor != null && <RefuseHandover locale={locale} busy={busy}
+          refund={data.pickup.trade_in_refund_minor} visits={data.pickup.trade_in_visits ?? []} currency={data.currency} send={(body) => void act("/trade-in-refusal", body, crypto.randomUUID())} />}
       </section>}
       {!!data.refunds?.length && <section className="admin-panel"><h2>{vi ? "Hoàn tiền" : "Refunds"}</h2>
         <ul>{data.refunds.map((refund, index) => <li key={index}>{formatPrice(refund.amount_minor, locale, data.currency)} · {held(refund) ? vi ? "Chưa xác nhận đã hoàn tiền" : "Refund not confirmed" : refundStatus(refund.status, locale)}{refund.includes_delivery_fee && ` · ${vi ? "Bao gồm phí giao hàng" : "Includes delivery fee"}`}</li>)}</ul>
@@ -280,7 +286,47 @@ function TradeInPanel({ credit, store, locale }: { credit: TradeInCredit; store:
   return <section className="admin-panel"><h2>{vi ? "Thu cũ đổi mới" : "Trade-in"}</h2>
     <p><strong>{credit.bike}</strong> · {formatPrice(credit.amount_minor, locale, credit.currency)}</p>
     <p>{vi ? "Cửa hàng báo giá" : "Quoted by"}: {store}</p>
+    <p>{vi ? "Tình trạng khách mô tả" : "Condition the customer described"}: {credit.condition}</p>
+    <BikePhotos ids={credit.photo_ids} locale={locale} photo={(id) => `/api/admin/trade-ins/${credit.id}/photos/${id}`} />
   </section>;
+}
+
+type HandoverVisit = { id: string; name: string; starts_at: string; ends: boolean };
+
+/** The old bike is missing or not as quoted: no handover, the order is cancelled and refunded. */
+function RefuseHandover({ locale, busy, refund, visits, currency, send }: { locale: Locale; busy: boolean; refund: number; visits: HandoverVisit[]; currency: Currency; send: (body: object) => void }) {
+  const vi = locale === "vi";
+  const [problem, setProblem] = useState("");
+  const [reason, setReason] = useState("");
+  const [bike, setBike] = useState("");
+  const label = vi ? "Không giao xe và hủy đơn" : "Do not hand over, cancel the order";
+  const amount = formatPrice(refund, locale, currency);
+  const named = (ends: boolean) => visits.filter((visit) => visit.ends === ends).map((visit) => `${visit.name} (${new Intl.DateTimeFormat(locale, { dateStyle: "short", timeStyle: "short", timeZone: "Asia/Ho_Chi_Minh" }).format(new Date(visit.starts_at))})`).join(", ");
+  const ending = named(true);
+  const staying = named(false);
+  const work = [
+    ending && (vi ? `Lịch xưởng bị hủy và hoàn tiền cùng đơn: ${ending}.` : `Workshop visits cancelled and refunded with the order: ${ending}.`),
+    staying && (vi ? `Lịch xưởng đã tiếp nhận hoặc đã xong, vẫn giữ và không hoàn tiền: ${staying}.` : `Workshop visits already checked in or done, kept and not refunded: ${staying}.`),
+  ].filter(Boolean).join(" ");
+  return <fieldset className="checkout-fields" disabled={busy}>
+    <legend>{vi ? "Xe cũ không có hoặc không đúng báo giá" : "The old bike is missing or not as quoted"}</legend>
+    <label>{vi ? "Vấn đề" : "Problem"}<NativeSelect value={problem} onChange={(event) => setProblem(event.target.value)}>
+      <option value="">{vi ? "Chọn" : "Choose"}</option>
+      <option value="not_brought">{vi ? "Khách không mang xe cũ" : "The customer did not bring it"}</option>
+      <option value="does_not_match">{vi ? "Xe không đúng như báo giá" : "It does not match the quote"}</option>
+    </NativeSelect></label>
+    <label>{vi ? "Khách còn giữ xe cũ không?" : "Does the customer still have the old bike?"}<NativeSelect value={bike} onChange={(event) => setBike(event.target.value)}>
+      <option value="">{vi ? "Chọn" : "Choose"}</option>
+      <option value="yes">{vi ? "Còn, khoản thu cũ dùng lại được" : "Yes, the credit can be used again"}</option>
+      <option value="no">{vi ? "Không, khoản thu cũ kết thúc" : "No, the credit ends"}</option>
+    </NativeSelect></label>
+    <label>{vi ? "Lý do (khách đọc được)" : "Reason (the customer reads it)"}<Input value={reason} maxLength={500} onChange={(event) => setReason(event.target.value)} /></label>
+    {work && <p>{work}</p>}
+    <ConfirmButton locale={locale} label={label} keep={vi ? "Giữ đơn hàng" : "Keep the order"} disabled={busy || !problem || !bike || !reason.trim()}
+      title={refund ? vi ? `Hủy đơn và hoàn ${amount}?` : `Cancel the order and refund ${amount}?` : vi ? "Hủy đơn hàng này?" : "Cancel this order?"}
+      text={`${refund ? vi ? `Khách được hoàn ${amount}.` : `The customer gets ${amount} back.` : vi ? "Không có khoản tiền nào phải hoàn." : "There is no money to refund."} ${vi ? "Xe mới trở lại kho. Không thể hoàn tác." : "The new bike goes back to stock. This cannot be undone."}${work && ` ${work}`}`}
+      onConfirm={() => send({ problem, reason: reason.trim(), customer_has_bike: bike === "yes" })} />
+  </fieldset>;
 }
 
 function Evidence({ units, locale, busy, error, save }: {

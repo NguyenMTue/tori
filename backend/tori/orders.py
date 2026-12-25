@@ -576,7 +576,12 @@ def start_order(
     # Locked until the order holds it, so one credit never pays for two orders.
     credit = (
         usable_trade_in(
-            db, checkout.user_id, terms.trade_in_id, cart.revision, lock=True
+            db,
+            checkout.user_id,
+            terms.trade_in_id,
+            cart.revision,
+            pickup=terms.pickup_store_id is not None,
+            lock=True,
         )
         if terms.trade_in_id is not None
         else None
@@ -1176,7 +1181,7 @@ def close_without_capture(
             payment.state = "closed"
             payment.review_reason = None
         sync_rewards(db, order)
-        sync_trade_in(db, order)
+        sync_trade_in(db, order, unpaid=True)
 
 
 def decide_capture(
@@ -1299,7 +1304,7 @@ def decide_capture(
             if payment is not None:
                 payment.state = "reversal_due"
             sync_rewards(db, order)
-            sync_trade_in(db, order)
+            sync_trade_in(db, order, unpaid=True)
     outcome = "sale" if keep else "reversal"
     db.add(
         CaptureDecision(

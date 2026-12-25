@@ -33,7 +33,6 @@ from tori.models import (
     AdminAuditEvent,
     Appointment,
     CaptureDecision,
-    Checkout,
     DeliveryCoverage,
     DeliveryLocality,
     DiscountCode,
@@ -1986,43 +1985,49 @@ def test_open_cash_orders_share_the_two_units_of_an_item(
     assert cash_offer(buyer, sku, 2, stores[0]) is None
 
 
-def test_parallel_cash_orders_cannot_pass_the_item_limit_together(
+def test_two_devices_of_one_account_cannot_pass_the_item_limit_together(
     checkout_data: tuple[TestClient, str, list[int]],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     buyer, sku, stores = checkout_data
     monkeypatch.setenv("TORI_CASH_ENABLED", "1")
-    sign_in(buyer)
+    email = sign_in(buyer)
     restock(sku, 10)
-    bodies: list[dict[str, object]] = []
-    for quantity in (1, 2):
-        body = pay_request(
-            buyer,
-            sku,
-            quantity,
-            pickup_store_id=stores[0],
-            pickup_slot_id=pickup_slot(stores[0]),
-            payment_method="cash_pickup",
+    terms: dict[str, int | str] = {
+        "pickup_store_id": stores[0],
+        "pickup_slot_id": pickup_slot(stores[0]),
+        "payment_method": "cash_pickup",
+    }
+    first = pay_request(buyer, sku, 1, **terms)
+    with TestClient(app, base_url=origin, client=(f"second-{sku}", 5000)) as phone:
+        # A cart filled as a guest replaces the account's own cart after sign-in.
+        cart = phone.get("/api/cart").json()
+        filled = phone.put(
+            f"/api/cart/lines/{sku}",
+            headers=headers,
+            json={
+                "checkout_id": cart["checkout_id"],
+                "revision": cart["revision"],
+                "quantity": 2,
+            },
         )
-        bodies.append({**body, "payment_method": "cash_pickup"})
-        # Another tab: the next cart is a checkout of its own.
-        with Session(database_engine()) as db, db.begin():
-            db.execute(
-                update(Checkout)
-                .where(Checkout.id == UUID(str(body["checkout_id"])))
-                .values(is_current=False)
-            )
-    statuses = together(
-        *((buyer, "/api/orders", f"tab-{n}", body) for n, body in enumerate(bodies))
-    )
-    assert statuses == [201, 409]
-    answers = [
-        buyer.post("/api/orders", headers=cash_headers(f"tab-{n}"), json=body)
-        for n, body in enumerate(bodies)
-    ]
-    assert [
-        answer.json()["detail"]["code"] for answer in answers if answer.is_error
-    ] == ["cash_item_limit"]
+        assert filled.status_code == 200, filled.text
+        login = phone.post(
+            "/api/auth/login",
+            headers=headers,
+            json={"email": email, "password": "local-test"},
+        )
+        assert login.status_code == 200, login.text
+        second = pay_request(phone, sku, 2, **terms)
+        assert first["checkout_id"] != second["checkout_id"]
+        statuses = together(
+            (buyer, "/api/orders", "a", {**first, "payment_method": "cash_pickup"}),
+            (phone, "/api/orders", "b", {**second, "payment_method": "cash_pickup"}),
+        )
+    # Only one cart of an account can be paid for at a time.
+    assert statuses == [201, 404]
+    assert on_hand(sku)[0][0] == 8
+    assert cash_offer(buyer, sku, 1, stores[0]) == "cash_item_limit"
 
 
 @pytest.mark.parametrize(

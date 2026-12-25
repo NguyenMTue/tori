@@ -11,6 +11,8 @@ import { request, RequestError } from "./staff-request";
 type CashOrder = {
   cash?: { state: string; amount_minor: number } | null;
   cash_deadline?: string | null;
+  /** The old bike that pays for a part of the new one. */
+  trade_in?: object | null;
   refunds?: { status: string }[];
   /** Sent to an administrator only: nobody else may pay cash back. */
   cash_refunds?: { id: string; amount_minor: number; status: string }[];
@@ -23,6 +25,7 @@ const unknown = { vi: "Chưa biết đã ghi nhận hay chưa. Hãy ghi lại l�
 const refusals: Record<string, { vi: string; en: string }> = {
   cash_deadline_passed: { vi: "Đã quá hạn nhận hàng nên đơn này không thu tiền được nữa. Đừng giao hàng.", en: "The time to collect this order has passed, so its cash can no longer be taken. Do not hand over the items." },
   cash_amount_mismatch: { vi: "Số tiền trên trang không khớp với đơn. Hãy xem lại số tiền rồi ghi lại.", en: "The amount on this page does not match the order. Check the amount, then record it again." },
+  trade_in_check_required: { vi: "Đơn này có khoản thu cũ. Hãy xem xe cũ và đánh dấu ô trước khi thu tiền.", en: "This order has a trade-in credit. Check the old bike and tick the box before you take the cash." },
   pickup_not_ready: { vi: "Đơn này không còn chờ khách nhận. Có thể một đồng nghiệp đã ghi nhận rồi.", en: "This order is no longer waiting for the customer. A colleague may have recorded it already." },
   shipment_not_deliverable: { vi: "Kiện hàng này không còn chờ thu tiền. Có thể một đồng nghiệp đã ghi nhận rồi.", en: "This parcel is no longer waiting for its cash. A colleague may have recorded it already." },
   delivery_attempt_recorded: { vi: "Lần giao này đã được ghi nhận rồi. Hãy xem số lần giao hiện tại.", en: "This visit has already been recorded. Check the current number of visits." },
@@ -48,6 +51,7 @@ export function StaffCash({ locale, path, order, missed, reload }: { locale: Loc
   const [question, setQuestion] = useState<Question>();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [oldBikeChecked, setOldBikeChecked] = useState(false);
   const [note, setNote] = useState<{ text: string; refused?: boolean }>();
   const line = useRef<HTMLParagraphElement>(null);
   // `busy` reaches the button only with the next drawing; the second press of a double press comes before it.
@@ -124,7 +128,9 @@ export function StaffCash({ locale, path, order, missed, reload }: { locale: Loc
     {atCounter && order.cash_deadline && <p>{vi ? "Khách nhận hàng chậm nhất" : "The customer must collect by"} <time dateTime={order.cash_deadline}>{new Intl.DateTimeFormat(vi ? "vi-VN" : "en-US", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Ho_Chi_Minh" }).format(new Date(order.cash_deadline))}</time></p>}
     {due && parcel?.status === "preparing" && <p>{vi ? "Hãy xác nhận gửi kiện hàng trước." : "Dispatch the parcel first."}</p>}
     {text && <p ref={line} tabIndex={-1} role={note?.refused ? "alert" : "status"}>{text}</p>}
-    {(atCounter || atDoor) && <div className="staff-actions"><Button type="button" disabled={busy} onClick={() => ask({ action, body: { action: "collect", amount_minor: cash.amount_minor }, label: received,
+    {(atCounter || atDoor) && <div className="staff-actions">
+      {order.trade_in && <label><input type="checkbox" checked={oldBikeChecked} onChange={(event) => setOldBikeChecked(event.target.checked)} /> {vi ? "Khách đã mang xe cũ đến và xe đúng như báo giá" : "The old bike is here and matches the quote"}</label>}
+      <Button type="button" disabled={busy || !!order.trade_in && !oldBikeChecked} onClick={() => ask({ action, body: { action: "collect", amount_minor: cash.amount_minor, ...(order.trade_in && { trade_in_confirmed: true }) }, label: received,
       title: vi ? `Đã nhận đủ ${amount} tiền mặt?` : `Is the full ${amount} in cash received?`,
       text: pickup ? vi ? "Đơn được ghi là đã trả tiền và khách đã nhận hàng. Không sửa lại được." : "The order is recorded as paid and collected. This cannot be undone." : vi ? "Đơn được ghi là đã trả tiền và kiện hàng được ghi là đã giao. Không sửa lại được." : "The order is recorded as paid and the parcel as delivered. This cannot be undone.",
       done: vi ? `Đã thu ${amount} tiền mặt.` : `${amount} received in cash.` })}>{received}</Button></div>}

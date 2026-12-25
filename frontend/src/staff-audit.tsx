@@ -79,9 +79,16 @@ const actions: Record<string, [string, string]> = {
   "trade_in.decline": ["Từ chối thu cũ", "Decline trade-in"],
 };
 
+const steps: ["submitted" | "approved" | "rejected" | "handover", [string, string]][] = [
+  ["submitted", ["chờ quản trị viên duyệt", "waits for an administrator"]],
+  ["approved", ["quản trị viên đã duyệt", "approved by an administrator"]],
+  ["rejected", ["quản trị viên không duyệt", "refused by an administrator"]],
+  ["handover", ["không giao xe mới vì xe cũ không đúng báo giá", "new bike not handed over: the old one was not as quoted"]],
+];
+
 type Entry = { id: number; occurred_at: string; actor_id: string; actor_email: string | null; action: string; subject_id: string | null; store_id: number | null; order_id?: string | null;
   refund?: { amount_minor: number; currency: Currency; reason: string | null } | null;
-  details?: { old_vnd?: number | null; new_vnd?: number | null } | null };
+  details?: { old_vnd?: number | null; new_vnd?: number | null; submitted?: 1; approved?: 1; rejected?: 1; handover?: 1 } | null };
 type AuditPage = { entries: Entry[]; next_before: number | null };
 
 export function StaffAudit({ locale }: { locale: Locale }) {
@@ -137,7 +144,7 @@ export function StaffAudit({ locale }: { locale: Locale }) {
           {entry.order_id && <p>{vi ? "Đơn hàng" : "Order"}: <Link to={`/admin/orders/${entry.order_id}`}>{entry.order_id}</Link></p>}
           {entry.refund && <p>{vi ? "Hoàn tiền" : "Refund"}: {[formatPrice(entry.refund.amount_minor, locale, entry.refund.currency), entry.refund.reason].filter(Boolean).join(" · ")}</p>}
           {entry.store_id !== null && <p>{vi ? "Cửa hàng" : "Store"}: {store ? storeName(store, locale) : entry.store_id}</p>}
-          {entry.details?.new_vnd !== undefined && <p>{vi ? "Khoản thu cũ" : "Trade-in credit"}: {amount(entry.details.old_vnd)} → {amount(entry.details.new_vnd)}</p>}
+          {entry.details?.new_vnd !== undefined && <p>{vi ? "Khoản thu cũ" : "Trade-in credit"}: {amount(entry.details.old_vnd)} → {amount(entry.details.new_vnd)}{steps.map(([key, names]) => entry.details?.[key] && ` · ${names[vi ? 0 : 1]}`)}</p>}
         </li>; })}
       </ul> : <Nothing next={vi ? "Đổi khoảng ngày hoặc bộ lọc rồi tìm lại." : "Change the dates or filters and search again."}>{vi ? "Không có thay đổi." : "No changes found."}</Nothing>}
     <div className="flex flex-wrap gap-2">

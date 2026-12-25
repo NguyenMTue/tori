@@ -4,7 +4,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
-from sqlalchemy import String, cast, exists, func, or_, select
+from sqlalchemy import String, cast, exists, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 from starlette.routing import NoMatchFound
@@ -32,6 +32,7 @@ from tori.models import (
     Shipment,
     ShippingWeightBand,
     Store,
+    TradeIn,
     Transfer,
     User,
 )
@@ -48,7 +49,7 @@ from tori.orders import (
 )
 from tori.rates import calendar_date, database_time
 from tori.rewards import sync_rewards
-from tori.trade_in_credit import sync_trade_in
+from tori.trade_in_credit import require_old_bike, sync_trade_in
 from tori.workshop import earliest_pickup, has_dependent_work, occupied, slot_available
 
 router = APIRouter()
@@ -173,6 +174,14 @@ class AftercareView(BaseModel):
     return_claims: list[ReturnClaimView] = Field(default_factory=list)
 
 
+class TradeInRefusal(BaseModel):
+    """Why the store did not hand over the new bike, in staff's words."""
+
+    problem: str
+    reason: str
+    credit_kept: bool
+
+
 class OrderDetail(BaseModel):
     id: UUID
     state: str
@@ -188,6 +197,7 @@ class OrderDetail(BaseModel):
     reward_points: int
     reward_minor: int
     trade_in_minor: int
+    trade_in_refusal: TradeInRefusal | None
     refunds: list["RefundView"]
     shipments: list[ShipmentView]
     transfers: list[TransferView]
@@ -325,6 +335,24 @@ def owner_order(
         ):
             return order
     raise HTTPException(404, detail={"code": "order_not_found"})
+
+
+def account_order(db: Database, order_id: UUID, request: Request) -> Order:
+    """The order, for the signed-in account that owns it; a guest link is not enough."""
+    order = owner_order(db, order_id, request, allow_grant=True)
+    if not owned_by_account(db, order, request):
+        raise HTTPException(401, detail={"code": "order_owner_sign_in_required"})
+    return order
+
+
+def owned_by_account(db: Database, order: Order, request: Request) -> bool:
+    user = lock_login_user(request, db)
+    claim = db.get(OrderClaim, order.id)
+    return (
+        user is not None
+        and user.role == "customer"
+        and user.id == (claim.user_id if claim is not None else order.principal)
+    )
 
 
 def staff_user(
@@ -540,6 +568,7 @@ def cancelled_orders(db: Session, order_ids: list[UUID]) -> set[UUID]:
     """The orders of which every item and visit was cancelled, none handed over.
 
     Goods that could not be delivered are coming back, so their order is cancelled too.
+    A refused handover cancels the order, also when a visit was checked in and stays.
     """
     items = select(OrderUnit.id).join(OrderLine).where(OrderLine.order_id == Order.id)
     return set(
@@ -555,14 +584,34 @@ def cancelled_orders(db: Session, order_ids: list[UUID]) -> set[UUID]:
                 ~exists().where(
                     Appointment.order_id == Order.id, Appointment.state == "collected"
                 ),
-                ~exists().where(
-                    Booking.order_id == Order.id,
-                    Booking.state.not_in(
-                        ("cancelled_by_customer", "cancelled_by_shop")
+                or_(
+                    ~exists().where(
+                        Booking.order_id == Order.id,
+                        Booking.state.not_in(
+                            ("cancelled_by_customer", "cancelled_by_shop")
+                        ),
+                    ),
+                    exists().where(
+                        OrderHistory.order_id == Order.id,
+                        OrderHistory.details.has_key("trade_in_problem"),
                     ),
                 ),
             )
         )
+    )
+
+
+def trade_in_refusal(db: Session, order: Order) -> TradeInRefusal | None:
+    found = db.scalar(
+        select(OrderHistory.details).where(
+            OrderHistory.order_id == order.id,
+            OrderHistory.details.has_key("trade_in_problem"),
+        )
+    )
+    return found and TradeInRefusal(
+        problem=found["trade_in_problem"],
+        reason=found["reason"],
+        credit_kept=bool(found["credit_kept"]),
     )
 
 
@@ -624,6 +673,9 @@ def get_order(
             reward_points=quote.reward_points,
             reward_minor=quote.reward_minor,
             trade_in_minor=quote.trade_in_minor,
+            trade_in_refusal=trade_in_refusal(db, order)
+            if quote.trade_in_minor
+            else None,
             refunds=[
                 RefundView.model_validate(refund)
                 for refund in db.scalars(
@@ -1222,9 +1274,18 @@ def transfer_action(
         return TransferView.model_validate(transfer)
 
 
+class CollectRequest(BaseModel):
+    # The old bike is here and matches its quote.
+    trade_in_confirmed: bool = False
+
+
 @router.post("/admin/orders/{order_id}/collect", dependencies=mutation)
 def collect(
-    order_id: UUID, request: Request, response: Response, db: Database
+    order_id: UUID,
+    request: Request,
+    response: Response,
+    db: Database,
+    data: CollectRequest | None = None,
 ) -> BookingView:
     response.headers["Cache-Control"] = "no-store"
     with db.begin():
@@ -1241,6 +1302,7 @@ def collect(
         if appointment is None or appointment.state not in ("booked", "collected"):
             raise conflict("pickup_not_ready")
         if appointment.state == "booked":
+            require_old_bike(db, order, data is not None and data.trade_in_confirmed)
             complete_pickup(db, order, appointment)
             audit_change(db, actor.id, "order.collect", subject_id=order.id)
             record(db, order, "collect", actor.id, database_time(db))
@@ -1278,3 +1340,9 @@ def complete_pickup(db: Database, order: Order, appointment: Appointment) -> Non
         raise conflict("goods_needed_by_booking")
     db.get(PickupSlot, appointment.slot_id, with_for_update=True)
     appointment.state = "collected"
+    # The old quote paid for the bike: a higher price still waiting has no use.
+    db.execute(
+        update(TradeIn)
+        .where(TradeIn.order_id == order.id)
+        .values(proposed_vnd=None, proposed_note=None, proposed_by=None)
+    )

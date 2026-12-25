@@ -49,6 +49,7 @@ def test_operations_open_to_store_staff() -> None:
         "POST /api/admin/orders/{order_id}/shipments/{shipment_id}/deliver",
         "POST /api/admin/orders/{order_id}/shipments/{shipment_id}/dispatch",
         "POST /api/admin/orders/{order_id}/shipments/{shipment_id}/trip",
+        "POST /api/admin/orders/{order_id}/trade-in-refusal",
         "POST /api/admin/orders/{order_id}/transfers/{transfer_id}/{action}",
         "POST /api/admin/orders/{order_id}/warranty-requests/{request_id}",
         "POST /api/admin/stock/{store_id}",
