@@ -48,6 +48,8 @@ const noSidewaysScroll = async (page: Page) => expect(await page.evaluate(() => 
 /** What the chart says of each bar, read with the arrow keys. */
 async function bars(page: Page, count: number) {
   await chart(page).focus();
+  // A pointer that rests on the chart decides which bar shows, before the keys do.
+  await page.mouse.move(0, 0);
   const read: string[][] = [];
   for (let index = 0; index < count; index++) {
     if (index) await page.keyboard.press("ArrowRight");
