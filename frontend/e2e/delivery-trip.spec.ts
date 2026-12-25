@@ -12,18 +12,22 @@ function ride(over: Trip = {}): Trip {
   };
 }
 
-/** An order page whose parcel the test moves by hand; everything else comes from the real build. */
-async function openOrder(page: Page, first: { status?: string; place?: string | null; trip: Trip | null }) {
-  const now = { status: "shipped", place: "Phường Phú Nhuận" as string | null, delivered_at: null as string | null, ...first };
+type Parcel = { id: string; status: string; place: string | null; delivered_at: string | null; trip: Trip | null };
+const parcel = (over: Partial<Parcel> = {}): Parcel => ({ id: "parcel", status: "shipped", place: "Phường Phú Nhuận", delivered_at: null, trip: ride(), ...over });
+
+/** An order page whose parcels the test moves by hand; everything else comes from the real build. */
+async function openOrder(page: Page, first: Partial<Parcel> = {}, order: object = {}, ...others: Parcel[]) {
+  const now = parcel(first);
+  const parcels = [now, ...others];
   await page.route(`**/api${path}`, (route) => route.fulfill({ json: {
     id: "trip-browser-fixture", state: "kept", revision: 1, currency: "VND", total_minor: 480_000, fee_minor: 30_000, discount_minor: 0, appointment: null, pickup_store_id: null, can_book: false,
-    lines: [{ id: "line", name: "Wahoo RPM Cadence Sensor", quantity: 1, size: null, finish: null }], units: [],
-    shipments: [{ id: "parcel", status: now.status, promised_on: "2027-01-12", tracking: "TORI-1" }], workshop: [], transfers: [], refunds: [],
-    aftercare: { cancel_pickup: false, cancel_shipment_ids: [], return_units: [], return_claims: [] },
+    lines: [{ id: "line", name: "Wahoo RPM Cadence Sensor", quantity: 1, size: null, finish: null, options: {} }], units: [],
+    shipments: parcels.map(({ id, status }) => ({ id, status, promised_on: "2027-01-12", tracking: null })), workshop: [], transfers: [], refunds: [],
+    aftercare: { cancel_pickup: false, cancel_shipment_ids: [], return_units: [], return_claims: [] }, ...order,
   } }));
   await page.route(`**/api${path}/trips`, (route) => route.fulfill({ json: {
     server_time: "2027-01-12T02:00:48Z",
-    deliveries: [{ shipment_id: "parcel", store_id: 1, status: now.status, promised_on: "2027-01-12", delivered_at: now.delivered_at, place: now.place, trip: now.trip }],
+    deliveries: parcels.filter(({ trip }) => trip).map(({ id, ...row }) => ({ ...row, shipment_id: id, store_id: 1, promised_on: "2027-01-12" })),
   } }));
   await page.route(`**/api${path}/trips/trip/road`, (route) => route.fulfill({ json: { store: "hcmc", bounds: [106.52, 10.62, 106.9, 10.96], line } }));
   await page.goto(path);
@@ -31,6 +35,12 @@ async function openOrder(page: Page, first: { status?: string; place?: string | 
 }
 
 const card = (page: Page) => page.getByRole("region", { name: "Giao hàng mô phỏng", exact: true });
+const honest = /Đây là mô phỏng cho bài học/;
+/** The map opens only when somebody asks for it. */
+async function openMap(page: Page) {
+  await card(page).getByRole("button", { name: "Xem bản đồ" }).click();
+  await expect(card(page).locator(".trip-map[data-ready]")).toBeVisible({ timeout: 20_000 });
+}
 const width = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
 
 test("draws the city from our own host, under the strict policy, and rides along in 3D", async ({ page, baseURL }) => {
@@ -39,10 +49,17 @@ test("draws the city from our own host, under the strict policy, and rides along
   // vite preview sends the Caddyfile policy (vite.config.ts), so the map is checked under the real one.
   page.on("request", (request) => { if (!/^(data|blob):/.test(request.url()) && !request.url().startsWith(baseURL!)) outside.push(request.url()); });
   page.on("console", (message) => { if (/Content Security Policy/i.test(message.text())) refused.push(message.text()); });
+  const files: string[] = [];
+  page.on("request", (request) => { const file = /\.pmtiles|trip-map|maplibre|\/road$/.exec(request.url()); if (file) files.push(file[0]); });
   const tiles = page.waitForResponse((response) => response.url().endsWith(".pmtiles") && response.status() === 206);
-  await openOrder(page, { trip: ride() });
+  await openOrder(page);
+  await expect(card(page).getByRole("img", { name: /Hình vẽ chim Tori/ })).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  // The map is several times as large as the page: nothing of it loads before somebody asks.
+  expect(files).toEqual([]);
+  await openMap(page);
   await tiles;
-  await expect(card(page).locator(".trip-map[data-ready]")).toBeVisible({ timeout: 20_000 });
+  expect([...new Set(files)].sort()).toEqual([".pmtiles", "/road", "maplibre", "trip-map"]);
   await expect(card(page).getByRole("link", { name: "© OpenStreetMap" })).toBeVisible();
   await expect(card(page)).toContainText("không phải địa chỉ của bạn");
   const rider = card(page).getByRole("img", { name: "Chim Tori đang giao hàng" });
@@ -61,19 +78,145 @@ test("draws the city from our own host, under the strict policy, and rides along
 });
 
 test("says every step in words and never delivers by itself", async ({ page }) => {
+  await page.clock.install();
   const now = await openOrder(page, { status: "preparing", trip: null });
-  await expect(card(page).getByRole("heading")).toHaveText("Cửa hàng đang chuẩn bị");
-  await expect(card(page).getByRole("listitem").filter({ hasText: "Đang chuẩn bị" })).toHaveAttribute("aria-current", "step");
-  Object.assign(now, { status: "shipped", trip: ride() });
-  await expect(card(page).getByRole("heading")).toHaveText(/Đang tới, còn khoảng 80 giây/, { timeout: 15_000 });
+  await expect(page.getByRole("listitem").filter({ hasText: "Đang chuẩn bị" })).toBeVisible();
+  await expect(card(page)).toHaveCount(0);
+  await expect(page.getByText(honest)).toHaveCount(0);
+  Object.assign(now, { status: "shipped", trip: ride({ remaining_seconds: 79 }) });
+  await page.getByRole("button", { name: "Cập nhật trạng thái" }).click();
+  await expect(card(page).getByRole("heading")).toHaveText(/Đang tới, còn khoảng [78]0 giây/);
   await expect(card(page)).toContainText("Dự kiến tới lúc 09:02");
   await expect(card(page).getByRole("listitem").filter({ hasText: "Đã rời cửa hàng" })).toContainText("09:00");
+  await expect(card(page).getByRole("listitem").filter({ hasText: "Đang giao" })).toHaveAttribute("aria-current", "step");
+  await expect(page.getByText(honest)).toHaveCount(1);
   now.trip = ride({ state: "arrived", step: "arrived", fraction: 1, rate: 0, remaining_seconds: 0, position: line[4] });
-  await expect(card(page).getByRole("heading")).toHaveText("Đã tới nơi", { timeout: 10_000 });
+  await page.clock.fastForward(15_000);
+  await expect(card(page).getByRole("heading")).toHaveText("Đã tới nơi");
   await expect(card(page)).toContainText("Nhân viên xác nhận sau khi bạn nhận hàng");
+  await expect(card(page).locator("[aria-current]")).toHaveCount(0);
   Object.assign(now, { status: "delivered", delivered_at: "2027-01-12T02:03:00Z", trip: ride({ state: "delivered", step: "arrived", fraction: 1, rate: 0, remaining_seconds: 0, position: line[4] }) });
-  await expect(card(page).getByRole("heading")).toHaveText("Đã giao", { timeout: 10_000 });
-  await expect(card(page).getByRole("status").first()).toHaveText("Đã giao");
+  await page.clock.fastForward(15_000);
+  await expect(card(page).getByRole("status")).toHaveText("Đã giao");
+  await expect(card(page).getByRole("listitem").filter({ hasText: "Đã giao" })).toHaveAttribute("aria-current", "step");
+  // The line of the parcel says it, so the card has no heading of its own.
+  await expect(card(page).getByRole("heading")).toHaveCount(0);
+  await expect(page.getByRole("listitem").filter({ hasText: "Đã giao · Dự kiến" })).toBeVisible();
+});
+
+test("asks every 15 seconds, only while a parcel is under way and the tab is in view", async ({ page }) => {
+  await page.clock.install();
+  await page.addInitScript(() => Object.defineProperty(document, "hidden", { get: () => !!(window as { away?: boolean }).away }));
+  const away = (value: boolean) => page.evaluate((next) => { (window as { away?: boolean }).away = next; document.dispatchEvent(new Event("visibilitychange")); }, value);
+  let asked = 0;
+  page.on("request", (request) => { if (request.url().endsWith("/trips")) asked += 1; });
+  // Steps of one second, so that every timer on the way runs when it is due.
+  const wait = async (seconds: number) => { for (let second = 0; second < seconds; second++) await page.clock.runFor(1000); };
+  const now = await openOrder(page);
+  await expect(card(page)).toBeVisible();
+  await page.clock.pauseAt(Date.now() + 60_000);
+  await page.waitForLoadState("networkidle");
+  const next = async (what: () => Promise<unknown>) => { const answer = page.waitForResponse((response) => response.url().endsWith("/trips")); await what(); await answer; await page.waitForLoadState("networkidle"); };
+  await next(() => away(false));
+  asked = 0;
+  await wait(14);
+  expect(asked).toBe(0);
+  await next(() => wait(2));
+  expect(asked).toBe(1);
+  await next(() => wait(16));
+  expect(asked).toBe(2);
+  await away(true);
+  await wait(60);
+  expect(asked).toBe(2);
+  // Back in view: at once, not after the rest of the 15 seconds.
+  await next(() => away(false));
+  expect(asked).toBe(3);
+  // A missed visit moves nothing until staff start again.
+  now.trip = ride({ state: "failed", step: "arrived", fraction: 1, rate: 0, remaining_seconds: 0, failed_at: "2027-01-12T02:03:00Z", failed_reason: "Không có người nhận" });
+  await next(() => wait(16));
+  await expect(card(page).getByRole("heading")).toHaveText("Lần giao này chưa thành công");
+  await page.waitForLoadState("networkidle");
+  asked = 0;
+  await wait(60);
+  expect(asked).toBe(0);
+});
+
+test("shows each of two parcels in its own card and says once that it is a simulation", async ({ page }) => {
+  await openOrder(page, {}, {}, parcel({ id: "second", place: null, trip: ride({ id: "far", position: null }) }));
+  const [one, two] = [1, 2].map((number) => page.getByRole("region", { name: `Giao hàng mô phỏng, kiện hàng ${number}` }));
+  await expect(one.getByRole("button", { name: "Xem bản đồ" })).toBeVisible();
+  await expect(two.getByRole("heading")).toContainText("Đang tới");
+  await expect(two.getByRole("button", { name: "Xem bản đồ" })).toHaveCount(0);
+  await expect(page.getByText(honest)).toHaveCount(1);
+  expect(await width(page)).toBeLessThanOrEqual(0);
+});
+
+test("shows only the reason once a missed parcel goes back", async ({ page }) => {
+  await openOrder(page, { status: "returning", trip: ride({ state: "returning", rate: 0, failed_at: "2027-01-12T02:03:00Z", failed_reason: "Không có người nhận" }) }, { cancelled: true });
+  await expect(card(page)).toHaveText("Giao hàng mô phỏngLý do: Không có người nhận");
+  await expect(page.getByText("Đang chuyển về cửa hàng")).toHaveCount(1);
+  await expect(page.getByText("Đã hủy", { exact: true })).toBeVisible();
+});
+
+const desk = async (page: Page, over: object, trip: Trip | null) => {
+  await page.route("**/api/me", (route) => route.fulfill({ json: { email: "staff@example.test", role: "staff" } }));
+  await page.route(`**/api/admin${path}`, (route) => route.fulfill({ json: {
+    id: "trip-browser-fixture", state: "kept", payment_reviews: [], operator_store_id: 1, pickup: null, transfers: [], units: [], returns: [],
+    shipments: [{ id: "parcel", store_id: 1, status: "shipped", promised_on: "2027-01-12", tracking: null, cash_delivery_attempts: 0 }], ...over,
+  } }));
+  await page.route(`**/api/admin${path}/trips`, (route) => route.fulfill({ json: {
+    server_time: "2027-01-12T02:00:48Z", deliveries: trip ? [{ shipment_id: "parcel", store_id: 1, status: "shipped", promised_on: "2027-01-12", delivered_at: null, place: null, trip }] : [],
+  } }));
+  await page.goto(`/admin${path}`);
+};
+
+test("the desk cannot confirm a parcel at the door while its cash is unpaid", async ({ page }) => {
+  await desk(page, { cash: { method: "cash_delivery", state: "cash_due", amount_minor: 480_000, currency: "VND" } }, ride({ state: "arrived", step: "arrived", fraction: 1, rate: 0, remaining_seconds: 0, position: null }));
+  await expect(card(page).getByRole("heading")).toHaveText("Đã tới nơi");
+  await expect(page.getByText("Phải thu tiền mặt trước khi giao hàng")).toBeVisible();
+  await expect(page.getByText("Hãy xác nhận sau khi khách nhận hàng")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Xác nhận đã giao" })).toHaveCount(0);
+});
+
+test("the desk starts no simulation for a parcel with a tracking number", async ({ page }) => {
+  await desk(page, { shipments: [{ id: "parcel", store_id: 1, status: "shipped", promised_on: "2027-01-12", tracking: "VN1", cash_delivery_attempts: 0 }] }, null);
+  await expect(page.getByText("Kiện hàng đã có mã vận đơn nên không giao mô phỏng được.")).toBeVisible();
+  await expect(page.getByRole("button", { name: /mô phỏng/ })).toHaveCount(0);
+  await expect(card(page)).toHaveCount(0);
+});
+
+test("a finger on the map still moves the page", async ({ page, isMobile }) => {
+  test.skip(!isMobile, "touch only");
+  await openOrder(page);
+  await openMap(page);
+  await card(page).locator(".trip-map").evaluate((element) => element.scrollIntoView({ block: "center", behavior: "instant" }));
+  const box = (await card(page).locator(".trip-map").boundingBox())!;
+  const [x, y] = [Math.round(box.x + box.width / 2), Math.round(box.y + box.height * .75)];
+  const before = await page.evaluate(() => scrollY);
+  const touch = await page.context().newCDPSession(page);
+  await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+  for (let step = 1; step <= 10; step++) await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y - step * 12 }] });
+  await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(before + 50);
+});
+
+test("keeps the bird and both names inside the drawn picture", async ({ page }) => {
+  const now = await openOrder(page, { trip: ride({ state: "paused", step: "left", fraction: 0, rate: 0, position: line[0] }) });
+  const inside = async () => {
+    const frame = (await card(page).locator(".trip-drawn").boundingBox())!;
+    for (const part of [card(page).locator(".trip-bird"), card(page).getByText("Cửa hàng Tori"), card(page).getByText("Khoảng Phường Phú Nhuận")]) {
+      const box = (await part.boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(frame.x);
+      expect(box.x + box.width).toBeLessThanOrEqual(frame.x + frame.width);
+      expect(box.y + box.height).toBeLessThanOrEqual(frame.y + frame.height);
+    }
+  };
+  await expect(card(page).getByRole("heading")).toHaveText("Đang tạm dừng");
+  await inside();
+  now.trip = ride({ state: "arrived", step: "arrived", fraction: 1, rate: 0, remaining_seconds: 0, position: line[4] });
+  await page.reload();
+  await expect(card(page).getByRole("heading")).toHaveText("Đã tới nơi");
+  await inside();
 });
 
 test("shows the drawn road when the map cannot open", async ({ page }) => {
@@ -83,34 +226,33 @@ test("shows the drawn road when the map cannot open", async ({ page }) => {
       return /webgl/.test(kind) ? null : (real as (...all: unknown[]) => unknown).call(this, kind, ...rest);
     } as typeof real;
   });
-  await openOrder(page, { trip: ride() });
-  await expect(card(page).getByRole("img", { name: /Hình vẽ chim Tori/ })).toBeVisible({ timeout: 20_000 });
-  await expect(card(page)).toContainText("Không mở được bản đồ");
+  await openOrder(page);
+  await card(page).getByRole("button", { name: "Xem bản đồ" }).click();
+  await expect(card(page)).toContainText("Không mở được bản đồ", { timeout: 20_000 });
+  await expect(card(page).getByRole("img", { name: /Hình vẽ chim Tori/ })).toBeVisible();
   await expect(card(page).getByRole("heading")).toContainText("Đang tới");
   await expect(card(page).getByRole("button", { name: "Xem 3D" })).toHaveCount(0);
 });
 
 test("shows the drawn road when the map file is missing or the parcel leaves the city", async ({ page }) => {
   await page.route("**/*.pmtiles", (route) => route.fulfill({ status: 404 }));
-  const now = await openOrder(page, { trip: ride() });
+  const now = await openOrder(page);
+  await card(page).getByRole("button", { name: "Xem bản đồ" }).click();
   await expect(card(page)).toContainText("Không mở được bản đồ", { timeout: 20_000 });
   Object.assign(now, { place: null, trip: ride({ position: null }) });
   await page.reload();
-  await expect(card(page)).toContainText("Bản đồ chỉ có cho nội thành");
+  await expect(page.getByText("Bản đồ chỉ có cho nội thành")).toBeVisible();
+  await expect(card(page).getByRole("heading")).toContainText("Đang tới");
   await expect(card(page).getByRole("button", { name: "Xem bản đồ" })).toHaveCount(0);
 });
 
 test("keeps still for reduced motion until asked", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
-  let opened = false;
-  page.on("request", (request) => { opened ||= request.url().endsWith(".pmtiles"); });
-  await openOrder(page, { trip: ride() });
+  await openOrder(page);
   await expect(card(page).getByRole("img", { name: /Hình vẽ chim Tori/ })).toBeVisible();
   const bird = card(page).locator(".trip-bird");
   await expect(bird).not.toHaveAttribute("data-moving");
-  expect(opened).toBe(false);
-  await card(page).getByRole("button", { name: "Xem bản đồ" }).click();
-  await expect(card(page).locator(".trip-map[data-ready]")).toBeVisible({ timeout: 20_000 });
+  await openMap(page);
   const rider = card(page).getByRole("img", { name: "Chim Tori đang giao hàng" });
   const place = await rider.boundingBox();
   await page.waitForTimeout(1500);
@@ -124,17 +266,17 @@ test("keeps the names of both ends clear of the bird", async ({ page }) => {
   const apart = (a: Box, b: Box) => a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y;
   const now = await openOrder(page, { trip: ride({ state: "paused", step: "left", fraction: 0, rate: 0, position: line[0] }) });
   const rider = card(page).getByRole("img", { name: "Chim Tori đang giao hàng" });
-  await expect(card(page).locator(".trip-map[data-ready]")).toBeVisible({ timeout: 20_000 });
+  await openMap(page);
   expect(apart((await rider.boundingBox())!, (await card(page).getByRole("img", { name: "Cửa hàng Tori" }).boundingBox())!)).toBe(true);
   now.trip = ride({ state: "arrived", step: "arrived", fraction: 1, rate: 0, remaining_seconds: 0, position: line[4] });
   await page.reload();
-  await expect(card(page).locator(".trip-map[data-ready]")).toBeVisible({ timeout: 20_000 });
+  await openMap(page);
   await expect(card(page).getByRole("heading")).toHaveText("Đã tới nơi");
   expect(apart((await rider.boundingBox())!, (await card(page).getByRole("img", { name: /Phú Nhuận/ }).boundingBox())!)).toBe(true);
 });
 
 test("staff send a real order on its way and the buyer follows it", async ({ page, browser, baseURL, isMobile }) => {
-  test.setTimeout(90_000);
+  test.setTimeout(120_000);
   const headers = { Origin: baseURL! };
   const cart = await (await page.request.get("/api/cart")).json();
   const { checkout_id, revision } = await (await page.request.put("/api/cart/lines/TORI-WAHOO-RPM-CADENCE-SENSOR-1", { headers, data: { checkout_id: cart.checkout_id, revision: cart.revision, quantity: 1 } })).json();
@@ -152,13 +294,13 @@ test("staff send a real order on its way and the buyer follows it", async ({ pag
     await expect(card(desk).getByRole("heading")).toContainText(/Vừa rời cửa hàng|Đang tới/);
     expect(await width(desk)).toBeLessThanOrEqual(0);
     await page.goto(order);
-    await expect(card(page).locator(".trip-map[data-ready]")).toBeVisible({ timeout: 20_000 });
+    await openMap(page);
     // Staff stop, hurry and skip with the keyboard; the buyer's page follows.
     const controls = desk.getByRole("group", { name: "Điều khiển mô phỏng" });
     await controls.getByRole("button", { name: "Tạm dừng" }).focus();
     await desk.keyboard.press("Enter");
     await expect(card(desk).getByRole("heading")).toHaveText("Đang tạm dừng");
-    await expect(card(page).getByRole("heading")).toHaveText("Đang tạm dừng", { timeout: 15_000 });
+    await expect(card(page).getByRole("heading")).toHaveText("Đang tạm dừng", { timeout: 20_000 });
     await controls.getByRole("button", { name: "Đi tiếp" }).click();
     await controls.getByRole("combobox", { name: "Tốc độ đi" }).selectOption("30");
     await expect(card(desk).getByRole("heading")).toHaveText("Đã tới nơi", { timeout: 20_000 });
@@ -168,7 +310,7 @@ test("staff send a real order on its way and the buyer follows it", async ({ pag
     await expect(reason).toHaveAccessibleDescription("Khách sẽ thấy lý do này.");
     await reason.fill("Không có người nhận");
     await desk.getByRole("button", { name: "Ghi nhận giao hụt" }).click();
-    await expect(card(page).getByRole("heading")).toHaveText("Lần giao này chưa thành công", { timeout: 15_000 });
+    await expect(card(page).getByRole("heading")).toHaveText("Lần giao này chưa thành công", { timeout: 20_000 });
     await expect(card(page)).toContainText("Không có người nhận");
     await desk.getByRole("button", { name: "Giao lại (mô phỏng)" }).click();
     await expect(card(desk)).toContainText("Lần giao thứ 2");
@@ -176,8 +318,11 @@ test("staff send a real order on its way and the buyer follows it", async ({ pag
     await expect(card(desk).getByRole("heading")).toContainText("Đang tới");
     // The exact address stays on the server.
     expect(await (await page.request.get(`/api${order}/trips`)).text()).not.toContain("Đường Thử");
+    // The page stopped asking at the missed visit; the buyer's own button finds the new attempt.
+    await page.getByRole("button", { name: "Cập nhật trạng thái" }).click();
+    await expect(card(page)).toContainText("Lần giao thứ 2");
     await desk.getByRole("button", { name: "Xác nhận đã giao" }).click();
-    await expect(card(page).getByRole("heading")).toHaveText("Đã giao", { timeout: 15_000 });
+    await expect(card(page).getByRole("status")).toHaveText("Đã giao", { timeout: 20_000 });
   } finally {
     await context.close();
   }
