@@ -383,7 +383,11 @@ data class WorkshopVisit(
 }
 
 @Serializable
-data class Refund(@SerialName("amount_minor") val amountMinor: Long, val status: String)
+data class Refund(
+    @SerialName("amount_minor") val amountMinor: Long,
+    val status: String,
+    @SerialName("includes_delivery_fee") val includesDeliveryFee: Boolean = false,
+)
 
 @Serializable
 data class Aftercare(

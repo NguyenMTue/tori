@@ -105,7 +105,7 @@ class BikeTest {
         answers["/api/stores"] = """[{"id":1,"code":"hcmc","name_vi":"Thành phố Hồ Chí Minh","name_en":"HCMC"},{"id":2,"code":"hanoi","name_vi":"Hà Nội","name_en":"Hanoi"}]"""
         answers["/api/stock?store=hcmc&sku=x"] = """{"entries":[{"sku":"x","available":2}]}"""
         answers["/api/stock?store=hanoi&sku=x"] = """{"entries":[]}"""
-        answers["/api/pickup-slots?store_id=1"] = """[{"starts_at":"2026-12-23T07:59:00Z","available":1},
+        answers["/api/pickup-slots?store_id=1"] = """[{"starts_at":"soon","available":1},{"starts_at":"2026-12-23T07:59:00Z","available":1},
             {"starts_at":"2026-12-23T09:00:00Z","available":0},{"starts_at":"2026-12-24T16:00:00+07:00","available":3}]"""
         answers["/api/pickup-slots?store_id=2"] = """[{"starts_at":"2026-12-23T08:00:00Z","available":1}]"""
         answers["/api/zones"] = """[{"lead_days":3},{"lead_days":2}]"""

@@ -31,6 +31,7 @@ import vn.tori.shop.data.api.Store
 import vn.tori.shop.data.api.UnitWarranty
 import vn.tori.shop.data.api.data
 import vn.tori.shop.data.goodsIn
+import vn.tori.shop.data.instantOf
 import vn.tori.shop.data.lifetime
 import vn.tori.shop.data.optionText
 import vn.tori.shop.data.unitName
@@ -49,7 +50,6 @@ import vn.tori.shop.ui.common.shopClock
 import vn.tori.shop.ui.common.shopDay
 import vn.tori.shop.ui.common.shopTime
 import vn.tori.shop.ui.common.stateText
-import java.time.OffsetDateTime
 
 /** What was ordered and where it is now. Changing it, and paying, is the shop's own page. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -236,8 +236,8 @@ private fun Ride(delivery: Delivery, serverTime: String) {
         else -> null
     }
     now?.let { Text(stringResource(it), Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.titleSmall) }
-    if (trip.state == "moving") {
-        val arrives = OffsetDateTime.parse(serverTime).toInstant().plusSeconds(trip.remainingSeconds.toLong())
+    val arrives = instantOf(serverTime)?.plusSeconds(trip.remainingSeconds.toLong())
+    if (trip.state == "moving" && arrives != null) {
         val until = if (trip.pace == "real") " – " + shopClock(arrives.plusSeconds(15 * 60)) else ""
         Text(stringResource(R.string.trip_expected, shopClock(arrives) + until))
     }
@@ -346,7 +346,15 @@ private fun Progress(order: OrderDetail, pickupStore: Store?, onOpenVisit: (Stri
             }
         }
     }
-    Section(R.string.refunds, order.refunds.map { "${formatMoney(it.amountMinor, order.currency, vi)} · ${refundText(it.status)}" })
+    Section(
+        R.string.refunds,
+        order.refunds.map {
+            listOfNotNull(
+                formatMoney(it.amountMinor, order.currency, vi), refundText(it.status),
+                if (it.includesDeliveryFee) stringResource(R.string.refund_with_fee) else null,
+            ).joinToString(" · ")
+        },
+    )
 }
 
 @Composable

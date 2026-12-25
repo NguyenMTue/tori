@@ -33,6 +33,7 @@ import vn.tori.shop.data.api.OrderDetail
 import vn.tori.shop.data.api.Pickup
 import vn.tori.shop.data.api.Profile
 import vn.tori.shop.data.api.ReturnClaim
+import vn.tori.shop.data.api.TripStep
 import vn.tori.shop.data.api.WorkshopVisit
 import vn.tori.shop.data.visitOf
 import vn.tori.shop.feature.account.AccountScreen
@@ -132,6 +133,20 @@ class AccountScreenTest {
         rule.onNodeWithText("Refund due, not yet refunded", substring = true).performScrollTo().assertIsDisplayed()
         rule.onNodeWithText("Refresh status").performScrollTo().performClick()
         assertEquals(listOf("refresh"), done)
+    }
+
+    @Test
+    fun `a refund says when the delivery fee is in it`() {
+        show(OrderState(Load.Ready(sent(""""refunds":[{"amount_minor":50000,"status":"succeeded","includes_delivery_fee":true},{"amount_minor":70000,"status":"succeeded","includes_delivery_fee":false}]"""))))
+        said("₫50,000 · Refunded · Includes delivery fee")
+        rule.onNodeWithText("₫70,000 · Refunded").assertExists()
+    }
+
+    @Test
+    @Config(qualifiers = "+vi")
+    fun `a refund says so in Vietnamese too`() {
+        show(OrderState(Load.Ready(sent(""""refunds":[{"amount_minor":50000,"status":"succeeded","includes_delivery_fee":true},{"amount_minor":70000,"status":"succeeded","includes_delivery_fee":false}]"""))))
+        said("Đã hoàn tiền · Bao gồm phí giao hàng")
     }
 
     @Test
@@ -349,6 +364,35 @@ class AccountScreenTest {
         )
         show(state)
         listOf("new_state", "new_pickup", "new_parcel", "new_visit", "new_refund", "new_claim", "new_request").forEach(::said)
+    }
+
+    @Test
+    fun `a time the app cannot read is shown as it came`() {
+        show(
+            OrderState(
+                Load.Ready(
+                    sent(
+                        """"placed_at":"placed-raw","cash":{"method":"cash_pickup","state":"cash_due","amount_minor":5},"deadline":"until-raw",
+                        "appointment":{"state":"booked","starts_at":"pickup-raw","ready":false},
+                        "lines":[{"id":"l1","name":"Sample Bottle","options":{},"quantity":1}],
+                        "units":[{"id":"u1","line_id":"l1","shipment_id":"s1","disposition":"kept"}],
+                        "shipments":[{"id":"s1","status":"shipped","promised_on":"day-raw","tracking":null,"cash_delivery_attempts":0}],
+                        "workshop":[{"id":"w1","name":"Quick check","starts_at":"visit-raw","state":"booked"}],
+                        "aftercare":{"return_claims":[{"unit_id":"u1","status":"requested","requested_at":"Then-raw"}]}""",
+                    ),
+                ),
+                deliveries = deliveries.copy(serverTime = "now-raw", deliveries = deliveries.deliveries.map { it.copy(trip = it.trip.copy(steps = listOf(TripStep("left", "left-raw")))) }),
+            ),
+        )
+        listOf("placed-raw", "until-raw", "pickup-raw", "day-raw", "visit-raw", "Then-raw", "left-raw").forEach(::said)
+        // No arrival can be worked out from it.
+        rule.onNodeWithText("now-raw", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun `a kept visit with a time the app cannot read is still listed`() {
+        show(AccountState(Load.Ready(null)), visits = listOf(visitOf(booking.copy(startsAt = "visit-raw"))))
+        rule.onNodeWithText("visit-raw", substring = true).assertIsDisplayed()
     }
 
     @Test

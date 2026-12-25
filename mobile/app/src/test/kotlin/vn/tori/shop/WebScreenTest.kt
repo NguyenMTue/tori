@@ -10,6 +10,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import androidx.activity.compose.LocalActivity
 import androidx.compose.ui.platform.LocalView
@@ -17,6 +18,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.onNodeWithText
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -70,6 +72,40 @@ class WebScreenTest {
         restoration.emulateSavedInstanceStateRestore()
         val first = shadowOf(page()).lastLoadDataWithBaseURL.data
         assertTrue(first, "location.replace(\"/checkout?payment=o1\")" in first)
+    }
+
+    @Test
+    fun `a page outside the shop is named by its site, and the shop's own by its title`() {
+        open()
+        val client = shadowOf(page()).webViewClient
+        rule.onNodeWithText("Checkout").assertIsDisplayed()
+        rule.runOnIdle { client.doUpdateVisitedHistory(page(), "https://bank.example/3ds?token=t", false) }
+        rule.onNodeWithText("bank.example").assertIsDisplayed()
+        rule.onNodeWithText("Checkout").assertDoesNotExist()
+        rule.runOnIdle { client.doUpdateVisitedHistory(page(), "$origin/checkout?payment=o1", false) }
+        rule.onNodeWithText("Checkout").assertIsDisplayed()
+    }
+
+    @Test
+    fun `a map opened from an order goes to the phone's browser, and the bank's page does not`() {
+        open()
+        val view = page()
+        fun leaves(from: String, address: String) = rule.runOnIdle {
+            view.loadUrl(from)
+            val asked = object : WebResourceRequest {
+                override fun getUrl() = Uri.parse(address)
+                override fun isForMainFrame() = true
+                override fun isRedirect() = false
+                override fun hasGesture() = true
+                override fun getMethod() = "GET"
+                override fun getRequestHeaders() = emptyMap<String, String>()
+            }
+            shadowOf(view).webViewClient.shouldOverrideUrlLoading(view, asked)
+        }
+        assertEquals(false, leaves("$origin/checkout?payment=o1", "https://bank.example/3ds"))
+        assertNull(shadowOf(activity).nextStartedActivity)
+        assertEquals(true, leaves("$origin/orders/o1", "https://maps.example/dir"))
+        assertEquals("https://maps.example/dir", shadowOf(activity).nextStartedActivity.dataString)
     }
 
     @Test

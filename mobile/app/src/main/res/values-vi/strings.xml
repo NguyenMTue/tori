@@ -193,6 +193,7 @@
     <string name="refund_checking">Đang xác minh hoàn tiền</string>
     <string name="refund_review">Chưa xác nhận đã hoàn tiền, cửa hàng đang kiểm tra</string>
     <string name="refund_done">Đã hoàn tiền</string>
+    <string name="refund_with_fee">Bao gồm phí giao hàng</string>
     <string name="ride_title">Đặt lịch thử xe miễn phí</string>
     <string name="ride_note">Miễn phí, 30 phút, tại cửa hàng. Không cần tài khoản.</string>
     <string name="ride_none">Hiện chưa cửa hàng nào có mẫu xe này để thử.</string>
