@@ -145,6 +145,13 @@ def test_audit_filters_paging_and_atomic_append(
     assert first["entries"][0]["actor_id"] == str(actor)
     assert first["entries"][0]["actor_email"] == f"{unique}-admin@example.test"
     assert "Private" not in json.dumps(first)
+    # A change without amounts stores SQL NULL, not the JSON value null.
+    with Session(database_engine()) as db:
+        empty = select(AdminAuditEvent.details.is_(None))
+        assert list(db.scalars(empty.where(AdminAuditEvent.actor_id == actor))) == [
+            True,
+            True,
+        ]
     assert not client.get(audit, params={**params, "action": "discount.code"}).json()[
         "entries"
     ]
