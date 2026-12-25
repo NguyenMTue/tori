@@ -561,7 +561,7 @@ def cancelled_orders(db: Session, order_ids: list[UUID]) -> set[UUID]:
     """The orders of which every item and visit was cancelled, none handed over.
 
     Goods that could not be delivered are coming back, so their order is cancelled too.
-    A refused handover cancels the order, also when a visit had begun and stays.
+    A refused handover cancels the order, also when a visit was checked in and stays.
     """
     items = select(OrderUnit.id).join(OrderLine).where(OrderLine.order_id == Order.id)
     return set(

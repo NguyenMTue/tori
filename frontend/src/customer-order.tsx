@@ -73,7 +73,7 @@ function RefusedHandover({ refusal, order, money, time, locale }: { refusal: Non
   const refund = order.refunds.reduce((sum, row) => sum + row.amount_minor, 0);
   const visits = (...states: string[]) => order.workshop.filter((visit) => states.includes(visit.state)).map((visit) => `${visit.name} (${time(visit.starts_at)})`).join(", ");
   const ended = visits("cancelled_by_shop");
-  const staying = visits("booked", "checked_in", "completed");
+  const staying = visits("checked_in", "completed");
   return <div className="notice" data-tone="info">
     <p><strong>{vi ? "Cửa hàng đã hủy đơn hàng này khi bạn đến nhận xe." : "The store cancelled this order when you came to collect the bike."}</strong></p>
     <p>{why} {vi ? "Lý do" : "Reason"}: {refusal.reason}</p>
@@ -83,7 +83,7 @@ function RefusedHandover({ refusal, order, money, time, locale }: { refusal: Non
       ? vi ? "Bạn dùng lại được khoản thu cũ cho đơn khác khi báo giá còn hiệu lực." : "You can use the credit on another order while its quote is valid."
       : vi ? "Khoản thu cũ đã kết thúc." : "The trade-in credit has ended."}</p>
     {ended && <p>{vi ? "Lịch xưởng đã hủy và được hoàn tiền" : "Workshop visits cancelled and refunded"}: {ended}.</p>}
-    {staying && <p>{vi ? "Lịch xưởng đã bắt đầu hoặc đã xong, vẫn giữ và không hoàn tiền" : "Workshop visits that had begun or were done, kept and not refunded"}: {staying}.</p>}
+    {staying && <p>{vi ? "Lịch xưởng đã tiếp nhận hoặc đã xong, vẫn giữ và không hoàn tiền" : "Workshop visits already checked in or done, kept and not refunded"}: {staying}.</p>}
   </div>;
 }
 

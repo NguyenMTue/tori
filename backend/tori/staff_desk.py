@@ -53,7 +53,7 @@ from tori.rates import Day, database_time, local_time
 from tori.size_exchange import exchange_views
 from tori.staff_pickup_queue import router as pickup_queue_router
 from tori.trade_in_credit import trade_in_photos
-from tori.workshop import capacity_states, service_names, visit_cancellable
+from tori.workshop import capacity_states, service_names
 
 router = APIRouter(prefix="/admin")
 router.include_router(pickup_queue_router)
@@ -474,7 +474,7 @@ def order_detail(
                         + sum(
                             visit.net_minor
                             for visit in visits
-                            if visit_cancellable(visit, now)
+                            if visit.state == "booked"
                         )
                     )
                     if credit is not None and appointment[0].state == "booked"
@@ -484,7 +484,7 @@ def order_detail(
                             id=visit.id,
                             name=visit.name,
                             starts_at=visit.starts_at,
-                            ends=visit_cancellable(visit, now),
+                            ends=visit.state == "booked",
                         )
                         for visit in visits
                     ],

@@ -776,7 +776,7 @@ def test_no_handover_until_staff_check_the_old_bike(
     assert status == (201 if has_bike else 409)
 
 
-@pytest.mark.parametrize("visit", ["booked", "started", "checked_in", "completed"])
+@pytest.mark.parametrize("visit", ["booked", "start passed", "checked_in", "completed"])
 def test_a_workshop_visit_never_blocks_a_refused_handover(
     shop: Shop, visit: str
 ) -> None:
@@ -825,7 +825,7 @@ def test_a_workshop_visit_never_blocks_a_refused_handover(
             f"{booking}/{action}", headers=headers, json={"revision": revision}
         )
 
-    if visit == "started":
+    if visit == "start passed":
         with Session(database_engine()) as db, db.begin():
             row = db.get_one(Booking, UUID(work["id"]))
             row.starts_at = database_time(db) - timedelta(minutes=1)
@@ -834,7 +834,8 @@ def test_a_workshop_visit_never_blocks_a_refused_handover(
         "completed": ["check-in", "complete"],
     }.get(visit, []):
         assert act_on(action).status_code == 200
-    ends = visit == "booked"
+    # Also when its time has passed: only a visit that was checked in stays.
+    ends = visit in ("booked", "start passed")
     paid = 4_500_125 + (price if ends else 0)
     pickup = admin.get(f"/api/admin/orders/{order_id}").json()["pickup"]
     assert pickup["trade_in_refund_minor"] == paid
@@ -849,7 +850,7 @@ def test_a_workshop_visit_never_blocks_a_refused_handover(
     assert sorted(row["amount_minor"] for row in detail["refunds"]) == sorted(
         [price, 4_500_125] if ends else [4_500_125]
     )
-    state = {"booked": "cancelled_by_shop", "started": "booked"}.get(visit, visit)
+    state = "cancelled_by_shop" if ends else visit
     assert [row["state"] for row in detail["workshop"]] == [state]
     assert credit_order(credit) is None
     # Work that had begun can still be closed, though the bike is back in stock.

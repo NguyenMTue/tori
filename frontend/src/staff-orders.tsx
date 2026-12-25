@@ -298,7 +298,7 @@ function RefuseHandover({ locale, busy, refund, visits, currency, send }: { loca
   const staying = named(false);
   const work = [
     ending && (vi ? `Lịch xưởng bị hủy và hoàn tiền cùng đơn: ${ending}.` : `Workshop visits cancelled and refunded with the order: ${ending}.`),
-    staying && (vi ? `Lịch xưởng đã bắt đầu hoặc đã xong, vẫn giữ và không hoàn tiền: ${staying}.` : `Workshop visits that have begun or are done, kept and not refunded: ${staying}.`),
+    staying && (vi ? `Lịch xưởng đã tiếp nhận hoặc đã xong, vẫn giữ và không hoàn tiền: ${staying}.` : `Workshop visits already checked in or done, kept and not refunded: ${staying}.`),
   ].filter(Boolean).join(" ");
   return <fieldset className="checkout-fields" disabled={busy}>
     <legend>{vi ? "Xe cũ không có hoặc không đúng báo giá" : "The old bike is missing or not as quoted"}</legend>

@@ -59,7 +59,7 @@ from tori.size_exchange import (
     release_exchange,
     reserve_exchange,
 )
-from tori.workshop import has_dependent_work, visit_cancellable
+from tori.workshop import has_dependent_work
 
 router = APIRouter()
 
@@ -224,7 +224,7 @@ def cancel_visits(
     actor: UUID,
     now: datetime,
 ) -> int:
-    """Cancel the visits that have not begun and reserve their refund."""
+    """Cancel the visits never checked in, also late ones, and reserve their refund."""
     amount = 0
     for booking in db.scalars(
         select(Booking)
@@ -232,7 +232,7 @@ def cancel_visits(
         .order_by(Booking.id)
         .with_for_update()
     ).all():
-        if not visit_cancellable(booking, now):
+        if booking.state != "booked":
             continue
         booking.state = "cancelled_by_shop"
         booking.revision += 1
@@ -266,7 +266,7 @@ def cancel_goods(
 ) -> dict[str, object]:
     """Release the goods and reserve the refund. The caller holds the order lock.
 
-    A visit that needs the goods stops this, unless end_visits cancels those not begun.
+    A visit that needs the goods stops this, unless end_visits cancels those not checked in.
     """
     payment = db.get(Payment, order.id, with_for_update=True)
     unpaid_cash = payment is not None and payment.state == "cash_due"

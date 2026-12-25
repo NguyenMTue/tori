@@ -113,10 +113,6 @@ def goods_ready(unit: OrderUnit, store_id: int) -> bool:
     )
 
 
-def visit_cancellable(booking: Booking, now: datetime) -> bool:
-    return booking.state == "booked" and now < booking.starts_at
-
-
 def no_show_fee(net_minor: int) -> int:
     return (net_minor * 30 + 50) // 100
 

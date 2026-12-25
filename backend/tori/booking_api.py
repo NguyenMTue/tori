@@ -70,7 +70,6 @@ from tori.workshop import (
     no_show_fee,
     pinned_fit_valid,
     service_names,
-    visit_cancellable,
     within_day,
 )
 
@@ -792,7 +791,7 @@ def change_booking(
                     "reason": data.reason.strip() if data.reason else "",
                 }
         elif action == "cancel":
-            if not visit_cancellable(booking, now):
+            if booking.state != "booked" or now >= booking.starts_at:
                 raise conflict("booking_not_cancellable")
             booking.state = "cancelled_by_shop" if staff else "cancelled_by_customer"
             entitlement = booking.net_minor
