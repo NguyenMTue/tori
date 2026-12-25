@@ -74,7 +74,8 @@ fun shopPath(origin: String, address: String): String? = address.removePrefix(or
 private fun chosenFiles(result: ActivityResult): Array<Uri>? {
     val data = result.data?.takeIf { result.resultCode == Activity.RESULT_OK } ?: return null
     val several = data.clipData?.let { clip -> List(clip.itemCount) { clip.getItemAt(it).uri } }
-    return (several ?: listOfNotNull(data.data)).toTypedArray()
+    // Another app answers here. A "file:" address could be the app's own cookies, sent off as a photo.
+    return (several ?: listOfNotNull(data.data)).filter { it.scheme == "content" }.toTypedArray()
 }
 
 /** One page of the shop with the app's cart and sign-in, see WebCookies. The app never sees a card number. */
