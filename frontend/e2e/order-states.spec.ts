@@ -204,7 +204,7 @@ for (const locale of locales) test(`delivery dates are in the page's format in $
 test("the button that refreshes an order stands apart from the button of a form above it", async ({ page }) => {
   await open(page, "vi", `/orders/${id}`, { ...customerOrder, aftercare: { ...customerOrder.aftercare, cancel_pickup: true } });
   // Offsets leave out the animation that moves the form in.
-  expect(await page.locator("form", { has: page.getByRole("button", { name: "Hủy toàn bộ hàng nhận tại cửa hàng" }) }).evaluate((form: HTMLFormElement) =>
+  expect(await page.locator("div.checkout-fields", { has: page.getByRole("button", { name: "Hủy toàn bộ hàng nhận tại cửa hàng" }) }).evaluate((form: HTMLElement) =>
     (form.nextElementSibling as HTMLElement).offsetTop - form.offsetTop - form.offsetHeight)).toBeGreaterThanOrEqual(8);
 });
 
@@ -231,6 +231,8 @@ for (const locale of locales) test(`cancelling an unpaid cash order promises no 
   await page.getByRole("checkbox").check();
   await page.route(`**/api/orders/${id}/cancel`, (route) => route.fulfill({ json: {} }));
   await page.route(`**/api/orders/${id}`, (route) => route.fulfill({ json: { ...customerOrder, cancelled: true, cash: { ...cash, state: "void" } } }));
-  await page.getByRole("button", { name: locale === "vi" ? "Hủy toàn bộ hàng nhận tại cửa hàng" : "Cancel all goods for pickup" }).click();
+  const cancel = { name: locale === "vi" ? "Hủy toàn bộ hàng nhận tại cửa hàng" : "Cancel all goods for pickup" };
+  await page.getByRole("button", cancel).click();
+  await page.getByRole("alertdialog").getByRole("button", cancel).click();
   await expect(page.locator(".notice[data-tone=success]")).toHaveText(locale === "vi" ? "Đã ghi nhận hủy hàng. Bạn không phải trả tiền." : "Cancellation recorded. You have nothing to pay.");
 });
