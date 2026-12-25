@@ -146,6 +146,22 @@ def test_a_backup_restores_everything_but_the_rows_about_addresses(
         on_server(f"DROP DATABASE IF EXISTS {rehearsal}")
 
 
+def test_a_day_of_deployments_does_not_push_out_the_nightly_backups(
+    script: Callable[..., str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    backups = tmp_path / "state" / "backups"
+    backups.mkdir()
+    nights = [f"tori-202612{day}T020000Z-night0.tar" for day in range(10, 25)]
+    deployments = [f"tori-20261224T{hour}0000Z-deploy.tar" for hour in range(10, 22)]
+    for name in nights + deployments:
+        (backups / name).touch()
+    monkeypatch.setenv("STAMP", "20261225T020000Z")
+    newest = Path(script("backup.sh")).name
+    # The seven newest, and the last one of each of the seven newest days.
+    kept = {newest, *deployments[-6:], *nights[-6:-1]}
+    assert {file.name for file in backups.glob("*.tar")} == kept
+
+
 def test_the_replaced_database_keeps_no_rows_about_addresses(
     script: Callable[..., str], tmp_path: Path
 ) -> None:
