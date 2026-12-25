@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type
 import type { BikeDetail, BikeMedia, Locale } from "./api";
 import { ZoomIn } from "lucide-react";
 import { cutoutFile, cutouts, finishCutout, sameFinish, type Cutout } from "./cutouts";
-import { bikeFieldOfView, claimStage, loadModelScene, modelPath, models, savesData, sideInView, useNear } from "./live-model";
+import { askForModel, bikeFieldOfView, claimStage, loadModelScene, modelPath, models, savesData, sideInView, useNear } from "./live-model";
 import { Button } from "./components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "./components/ui/toggle-group";
 
@@ -156,6 +156,7 @@ export function Viewer({ media, name, locale, initialAngle = 0, transitionName, 
     setMode("loading");
     setRotation(0);
     setArFailed(false);
+    if (media?.glb_path) askForModel(media.glb_path);
     try {
       setViewer(await loadModelScene(!!media?.orbit && !unsized));
       setMode((current) => current === "loading" ? "model" : current);
@@ -211,7 +212,7 @@ export function Viewer({ media, name, locale, initialAngle = 0, transitionName, 
     </div>
     {media && <div className="toolbar media-controls">
       <div className="media-row">
-        {poster && !viewingModel && <EnlargePhoto src={poster} alt={alt} locale={locale} open={large} onOpenChange={setLarge} ready={photoDone} />}
+        {poster && !viewingModel && <EnlargePhoto src={poster} alt={alt} locale={locale} open={large} onOpenChange={setLarge} ready={photoDone && (!alive || loaded)} />}
         {views.length > 1 && <ToggleGroup ref={row} aria-label={vi ? "Góc nhìn" : "Photo views"}
           value={mode === "poster" ? [poster] : []}
           onValueChange={([value]) => { if (value !== undefined) still(value); }}>
