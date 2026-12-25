@@ -132,7 +132,8 @@ class AuditEntry(BaseModel):
     occurred_at: datetime
     actor_id: UUID
     actor_email: str | None = None
-    action: AuditAction
+    # Any name: after a rollback, a newer release has left actions this one does not know.
+    action: str
     subject_id: str | None
     store_id: int | None
 

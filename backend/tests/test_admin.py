@@ -23,6 +23,7 @@ from tori.db import database_engine
 from tori.demo import catalogue_path
 from tori.main import app
 from tori.models import (
+    AdminAuditEvent,
     Bike,
     Inventory,
     Product,
@@ -161,6 +162,26 @@ def test_audit_filters_paging_and_atomic_append(
             text("DELETE FROM admin_audit_events WHERE actor_id = :actor"),
             {"actor": actor},
         )
+
+
+def test_audit_lists_an_action_from_a_newer_release(
+    workspace: tuple[str, str, str],
+) -> None:
+    unique, _, _ = workspace
+    client = TestClient(app, base_url=origin, client=(unique, 5000))
+    sign_in(client, unique, "admin")
+    with Session(database_engine()) as db, db.begin():
+        actor = db.scalar(
+            select(User.id).where(User.email == f"{unique}-admin@example.test")
+        )
+        assert actor is not None
+        db.add(AdminAuditEvent(actor_id=actor, action="future.action"))
+    listed = client.get("/api/admin/audit", params={"actor_id": str(actor)})
+    assert listed.status_code == 200, listed.text
+    assert [entry["action"] for entry in listed.json()["entries"]] == ["future.action"]
+    # The filter still takes known actions only.
+    refused = client.get("/api/admin/audit", params={"action": "future.action"})
+    assert refused.status_code == 422
 
 
 def test_category_rename_retire_and_keep_references(
