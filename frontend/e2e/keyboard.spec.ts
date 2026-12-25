@@ -26,6 +26,22 @@ test("a filter that only changes the address keeps the focus", async ({ page }) 
   await expect(store).toBeFocused();
 });
 
+test("on a slow device the closed cart panel gives the focus back to its button, not to the new page", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await addSensor(page);
+  const bag = page.getByRole("button", { name: "Giỏ hàng (1)" });
+  await bag.press("Enter");
+  const link = page.getByRole("dialog").getByRole("link", { name: "Xem giỏ hàng" });
+  await expect(link).toBeVisible();
+  // The panel is then gone before the cart page is drawn.
+  const browser = await page.context().newCDPSession(page);
+  await browser.send("Emulation.setCPUThrottlingRate", { rate: 20 });
+  await link.press("Enter");
+  await expect(page.locator(".cart-page")).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(bag).toBeFocused();
+});
+
 test("removing the last item from the cart keeps the focus in the cart", async ({ page }) => {
   await addSensor(page);
   await page.goto("/cart");
