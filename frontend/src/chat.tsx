@@ -279,7 +279,8 @@ async function matching(filters: Filters, signal: AbortSignal): Promise<Assistan
   });
   if (!response.ok) return [];
   const bikes: { slug: string; name: string; poster_path: string | null; unit_vnd: number }[] = await response.json();
-  return bikes.slice(0, 8).map((bike) => ({
+  // The filter lists every colour, the cheapest first; a card stands for the bike.
+  return bikes.filter(({ slug }, at) => bikes.findIndex((bike) => bike.slug === slug) === at).slice(0, 8).map((bike) => ({
     slug: bike.slug, kind: "bike", category: filters.style, name: bike.name, poster_path: bike.poster_path, from_price_vnd: bike.unit_vnd, available: null,
   }));
 }
