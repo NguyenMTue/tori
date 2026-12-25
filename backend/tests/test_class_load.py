@@ -271,19 +271,34 @@ def test_slow_photo_uploads_leave_room_for_the_shop(
     assert asyncio.run(scenario()) == 200
 
 
+@contextmanager
+def statements() -> Iterator[list[str]]:
+    seen: list[str] = []
+
+    def note(*args: object) -> None:
+        seen.append(str(args[2]))
+
+    event.listen(database_engine(), "before_cursor_execute", note)
+    try:
+        yield seen
+    finally:
+        event.remove(database_engine(), "before_cursor_execute", note)
+
+
 def test_pickup_times_are_read_in_one_query(checkout_data: Goods) -> None:
     client, _, stores = checkout_data
     for _ in range(3):
         pickup_slot(stores[0])
-    statements: list[str] = []
-
-    def count(*args: object) -> None:
-        statements.append(str(args[2]))
-
-    event.listen(database_engine(), "before_cursor_execute", count)
-    try:
+    with statements() as seen:
         rows = client.get(f"/api/pickup-slots?store_id={stores[0]}").json()
-    finally:
-        event.remove(database_engine(), "before_cursor_execute", count)
     assert len(rows) >= 3
-    assert len(statements) == 1, statements
+    assert len(seen) == 1, seen
+
+
+def test_the_list_leaves_the_long_records_in_the_database(checkout_data: Goods) -> None:
+    client, _, _ = checkout_data
+    with statements() as seen:
+        assert client.get("/api/products").status_code == 200
+    assert len(seen) == 1, seen
+    assert "products.specs" not in seen[0]
+    assert "products.provenance," not in seen[0]
