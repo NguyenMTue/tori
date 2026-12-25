@@ -12,6 +12,7 @@ async function desk(page: Page, locale: string, answers: Record<string, unknown>
 
 async function look(page: Page, info: TestInfo, name: string) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
+  await page.waitForTimeout(300);
   await page.screenshot({ path: info.outputPath(`${name}.png`) });
 }
 
@@ -41,12 +42,14 @@ for (const locale of ["vi", "en"]) {
     await expect(page.getByText(vi ? "Không có phụ tùng còn hàng nào khớp." : "No part in stock matches.")).toBeVisible();
     await picker.fill("kmc");
     await expect(page.getByRole("option", { name: /KMC-X11.*L7.*TORI-CITY-M/ })).toBeVisible();
+    await expect(page.getByRole("option", { name: /KMC-X11/ })).toBeInViewport({ ratio: 1 });
     await look(page, info, "part-open");
     await picker.press("ArrowDown");
     await picker.press("Enter");
     const variant = page.getByLabel(vi ? "Mã biến thể chính xác" : "Exact variant ID");
     await expect(variant).toHaveValue("41");
     await expect(page.getByRole("status").filter({ hasText: "KMC-X11" })).toBeVisible();
+    await expect(picker).toHaveValue("");
     await look(page, info, "part-picked");
     expect(searches).toContain("/api/admin/repair-parts/1?kmc");
     await page.getByLabel(vi ? "Lý do cho phạm vi" : "Reason for scope").fill("Chain");
@@ -103,6 +106,7 @@ for (const locale of ["vi", "en"]) {
     await page.getByRole("button", { name: /Nguyễn Ánh/ }).press("Enter");
     const link = page.getByRole("main").getByRole("link", { name: new RegExp(orderId) });
     await expect(link).toHaveAttribute("href", `/admin/orders/${orderId}`);
+    await expect(page.getByRole("button", { name: vi ? "Tiếp nhận" : "Claim chat" })).toHaveCSS("height", /^(3|4)\d/);
     await look(page, info, "support");
     await page.getByRole("button", { name: /b12345/ }).click();
     await expect(link).toHaveCount(0);

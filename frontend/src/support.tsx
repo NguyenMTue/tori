@@ -170,8 +170,6 @@ export function Support({ locale }: { locale: Locale }) {
         <div className="support-room">
           {thread ? <div className="support-actions">
             <strong>{status(thread)}</strong>
-            {operator && thread.customer_name && <span>{thread.customer_name}</span>}
-            {operator && thread.order_id && <Link to={`/admin/orders/${thread.order_id}`} state={{ from: "/admin/support" }}>{vi ? "Đơn hàng" : "Order"} <span className="staff-id">{thread.order_id}</span></Link>}
             {inbox.role === "customer" && !thread.closed && !thread.assigned && <Link to="/assistant" state={{ threadId: thread.id }}>
               {vi ? "Hỏi trợ lý Tori" : "Ask the Tori assistant"}
             </Link>}
@@ -183,6 +181,7 @@ export function Support({ locale }: { locale: Locale }) {
             {inbox.order_id && <p>{vi ? "Đơn hàng " : "Order "}{inbox.order_id}</p>}
             {!operator && <p>{vi ? "Gửi câu hỏi để vào hàng chờ. Không gửi mật khẩu hay thông tin thẻ." : "Send a question to join the queue. Keep passwords and card details private."}</p>}
           </div>}
+          {operator && thread?.order_id && <p>{thread.customer_name && <>{thread.customer_name} · </>}<Link to={`/admin/orders/${thread.order_id}`} state={{ from: "/admin/support" }}>{vi ? "Đơn hàng" : "Order"} <span className="staff-id">{thread.order_id}</span></Link></p>}
           {thread && <div className="support-log" role="log" ref={log} tabIndex={0} onScroll={event => scrolled(event.currentTarget)}>
             {messages.map(m => <article key={m.seq} data-own={m.staff === operator}>
               <small>{m.staff ? (vi ? "Nhân viên" : "Team") : (vi ? "Khách hàng" : "Customer")} · {format.format(new Date(m.sent_at))}</small>

@@ -16,7 +16,7 @@ export function StaffReturns({ locale }: { locale: Locale }) {
   const [offset, setOffset] = useState(0);
   const { data, error } = useAdminData<OpenReturn[]>(`/admin/returns?offset=${offset}`);
   const day = new Intl.DateTimeFormat(vi ? "vi-VN" : "en-GB", { dateStyle: "medium", timeZone: "Asia/Ho_Chi_Minh" });
-  return <section>
+  return <section className="grid gap-4">
     <h1>{vi ? "Trả và đổi hàng" : "Returns and exchanges"}</h1>
     {!data && <LoadStatus locale={locale} error={error} />}
     {data?.length === 0 && <Nothing next={vi ? "Yêu cầu mới của khách sẽ hiện ở đây." : "New requests from customers appear here."}>{vi ? "Không có yêu cầu nào đang mở." : "No open requests."}</Nothing>}

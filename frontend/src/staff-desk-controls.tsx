@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Locale } from "./api";
 import { Button } from "./components/ui/button";
 import { Combobox, ComboboxContent, ComboboxEmpty, ComboboxInput, ComboboxItem, ComboboxList } from "./components/ui/combobox";
@@ -40,14 +40,17 @@ export function DeskPicker<Item>({ label, placeholder, empty, path, code, name, 
   const [asked, setAsked] = useState("");
   const [open, setOpen] = useState(false);
   const [picked, setPicked] = useState<Item>();
+  const root = useRef<HTMLDivElement>(null);
+  // At the bottom of a phone the list has no room.
+  useEffect(() => { if (open) root.current?.scrollIntoView({ block: "center" }); }, [open]);
   useEffect(() => {
     const timer = window.setTimeout(() => setAsked(term.trim()), 250);
     return () => clearTimeout(timer);
   }, [term]);
   const { data, error } = useAdminData<Item[]>(open ? `${path}q=${encodeURIComponent(asked)}` : null);
-  return <div className="grid gap-1">
-    <label>{label}<Combobox items={data ?? []} filter={null} open={open} onOpenChange={setOpen} itemToStringLabel={name} value={null as Item | null} inputValue={term} onInputValueChange={setTerm}
-      onValueChange={(item) => { if (item) { setPicked(item); setTerm(""); onPick(item); } }}>
+  return <div ref={root} className="desk-picker grid gap-1">
+    <label>{label}<Combobox items={data ?? []} filter={null} open={open} onOpenChange={setOpen} itemToStringLabel={name} value={null as Item | null} inputValue={term} onInputValueChange={(typed, { reason }) => setTerm(reason === "item-press" ? "" : typed)}
+      onValueChange={(item) => { if (item) { setPicked(item); onPick(item); } }}>
       <ComboboxInput placeholder={placeholder} />
       <ComboboxContent>
         <ComboboxEmpty>{error ? vi ? "Không thể tải dữ liệu. Hãy nhập mã bên dưới." : "Could not load data. Type the code below." : data ? empty : vi ? "Đang tìm…" : "Searching…"}</ComboboxEmpty>
