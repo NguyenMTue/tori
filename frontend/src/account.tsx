@@ -40,7 +40,7 @@ const labels = {
 
 const modes = ["login", "signup", "verify", "forgot", "reset", "order-access", "claim"] as const;
 type OrderReference = { order_id: string };
-type AccountOrder = OrderReference & { state: "pending" | "checking" | "kept" | "closed"; cancelled?: boolean; currency: "VND" | "USD"; total_minor: number };
+type AccountOrder = OrderReference & { state: "pending" | "checking" | "kept" | "closed"; cancelled?: boolean; has_bike?: boolean; currency: "VND" | "USD"; total_minor: number };
 
 async function api<T>(path: string, body?: Record<string, FormDataEntryValue | string>, method = body ? "POST" : "GET"): Promise<T> {
   const response = await fetch(`/api${path}`, {
@@ -190,7 +190,7 @@ function AccountHome({ locale }: { locale: Locale }) {
     {orders && <><h2>{copy.orders}</h2>{orders.length ? <ul className="account-orders">
       {orders.map((order) => <li key={order.order_id}>
         <Link to={`/orders/${order.order_id}`}>{order.order_id}</Link>
-        {order.state === "kept" && !order.cancelled && <span><Link to={`/orders/${order.order_id}/handover`}>{locale === "vi" ? "Phiếu bàn giao" : "Handover Card"}</Link></span>}
+        {order.state === "kept" && !order.cancelled && order.has_bike !== false && <span><Link to={`/orders/${order.order_id}/handover`}>{locale === "vi" ? "Phiếu bàn giao" : "Handover Card"}</Link></span>}
         <span>{copy[order.cancelled ? "cancelled" : order.state]} · {new Intl.NumberFormat(locale, { style: "currency", currency: order.currency }).format(order.total_minor / (order.currency === "USD" ? 100 : 1))}</span>
       </li>)}
     </ul> : <Nothing next={<Link to="/bikes">{locale === "vi" ? "Xem xe đạp" : "Shop bikes"}</Link>}>{copy.none}</Nothing>}<Link to="/account/claim">{copy.claim}</Link><RewardWallet locale={locale} /><TradeIns locale={locale} /></>}

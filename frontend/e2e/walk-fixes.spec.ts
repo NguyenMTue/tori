@@ -125,3 +125,12 @@ test("the pages of a Google or Facebook sign-up speak Vietnamese", async ({ page
     await expect(page.getByRole("alert")).toHaveText(message);
   }
 });
+
+test("only an order with a bike links to a handover card", async ({ page }) => {
+  const row = { state: "kept", cancelled: false, currency: "VND", total_minor: 295000 };
+  await page.route("**/api/me", (route) => route.fulfill({ json: { email: "buyer@example.test", role: "customer" } }));
+  await page.route("**/api/me/orders", (route) => route.fulfill({ json: [{ ...row, order_id: "bottle", has_bike: false }, { ...row, order_id: "bike", has_bike: true }] }));
+  await page.goto("/account");
+  await expect(page.getByRole("link", { name: "Phiếu bàn giao" })).toHaveCount(1);
+  await expect(page.getByRole("link", { name: "Phiếu bàn giao" })).toHaveAttribute("href", "/orders/bike/handover");
+});

@@ -26,6 +26,7 @@ from tori.models import (
     Booking,
     Inventory,
     Order,
+    OrderLine,
     OrderUnit,
     Payment,
     Refund,
@@ -369,3 +370,20 @@ def test_order_search_by_name_ignores_accents(
             for term in (f"{typed} {mark}", normalize("NFD", f"{typed} {mark}")):
                 answer = admin.get("/api/admin/orders", params={"q": term})
                 assert {UUID(row["id"]) for row in answer.json()} == orders, term
+
+
+def test_the_account_list_says_which_orders_have_a_bike(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    buyer, sku, stores = checkout_data
+    sign_in(buyer)
+    order_id = create_paid_split_delivery(buyer, sku, stores)
+    [row] = buyer.get("/api/me/orders").json()
+    assert row["has_bike"] is True
+    # Only the line of a bike records a frame size, see handover.cards.
+    with Session(database_engine()) as db, db.begin():
+        db.execute(
+            update(OrderLine).where(OrderLine.order_id == order_id).values(size=None)
+        )
+    [row] = buyer.get("/api/me/orders").json()
+    assert row["has_bike"] is False

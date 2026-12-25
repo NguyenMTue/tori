@@ -19,6 +19,7 @@ from tori.models import (
     Order,
     OrderAccessGrant,
     OrderClaim,
+    OrderLine,
     ReturnPhoto,
     User,
 )
@@ -42,6 +43,7 @@ class OrderReference(BaseModel):
 class AccountOrder(OrderReference):
     state: str
     cancelled: bool
+    has_bike: bool
     currency: str
     total_minor: int
     deadline: datetime
@@ -234,12 +236,21 @@ def account_orders(request: Request, db: Database) -> list[AccountOrder]:
         )
         .order_by(Order.deadline.desc(), Order.id)
     ).all()
-    cancelled = cancelled_orders(db, [order.id for order in orders])
+    ids = [order.id for order in orders]
+    cancelled = cancelled_orders(db, ids)
+    with_bike = set(
+        db.scalars(
+            select(OrderLine.order_id).where(
+                OrderLine.order_id.in_(ids), OrderLine.size.is_not(None)
+            )
+        )
+    )
     return [
         AccountOrder(
             order_id=order.id,
             state=order.state,
             cancelled=order.id in cancelled,
+            has_bike=order.id in with_bike,
             currency=order.currency,
             total_minor=order.total_minor,
             deadline=order.deadline,
