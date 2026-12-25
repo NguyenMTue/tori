@@ -1512,9 +1512,13 @@ class AssistantSetting(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
     enabled: Mapped[bool] = mapped_column(server_default=text("true"))
-    # NULL means no cap.
-    daily_nanodollars: Mapped[int | None] = mapped_column(BigInteger)
-    monthly_nanodollars: Mapped[int | None] = mapped_column(BigInteger)
+    # NULL means that an admin chose no cap.
+    daily_nanodollars: Mapped[int | None] = mapped_column(
+        BigInteger, server_default="2000000000"
+    )
+    monthly_nanodollars: Mapped[int | None] = mapped_column(
+        BigInteger, server_default="20000000000"
+    )
 
 
 class AssistantDailySpend(Base):
@@ -1525,13 +1529,25 @@ class AssistantDailySpend(Base):
     nanodollars: Mapped[int] = mapped_column(BigInteger, server_default="0")
 
 
+class AssistantAddressKey(Base):
+    """The secret of one day that hides the network addresses in that day's turns."""
+
+    __tablename__ = "assistant_address_keys"
+
+    day: Mapped[date] = mapped_column(primary_key=True)
+    key: Mapped[bytes]
+
+
 class AssistantDailyTurn(Base):
     __tablename__ = "assistant_daily_turns"
     __table_args__ = (CheckConstraint("turns > 0", name="positive"),)
 
     day: Mapped[date] = mapped_column(primary_key=True)
+    # An account, a guest session, or the keyed hash of a network address.
     principal: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
     turns: Mapped[int]
+    # Booked by a network address; stays 0 for an account or a guest session.
+    nanodollars: Mapped[int] = mapped_column(BigInteger, server_default="0")
 
 
 class AssistantTurn(Base):

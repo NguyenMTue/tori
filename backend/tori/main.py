@@ -22,6 +22,7 @@ from tori.after_sale import router as after_sale_router
 from tori.aftercare import router as aftercare_router
 from tori.assistant import router as assistant_router
 from tori.assistant_ai import router as assistant_ai_router
+from tori.assistant_budget import drop_past_days
 from tori.assistant_budget import router as assistant_budget_router
 from tori.assistant_questions import router as assistant_questions_router
 from tori.auth import router as auth_router
@@ -70,7 +71,12 @@ def expire_cash_orders(engine: Engine) -> None:
 async def sweep() -> None:
     while True:
         await asyncio.sleep(30)
-        for job in (expire_cash_orders, expire_exchanges, drop_left_photos):
+        for job in (
+            expire_cash_orders,
+            expire_exchanges,
+            drop_left_photos,
+            drop_past_days,
+        ):
             try:
                 await asyncio.to_thread(job, database_engine())
             except Exception as error:  # noqa: BLE001 - keep doing the other jobs

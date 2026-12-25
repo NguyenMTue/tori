@@ -35,7 +35,13 @@ from tori.assistant_tools import (
     details,
     run_tool,
 )
-from tori.auth import rate_limit, require_origin, session_cookie, token_hash
+from tori.auth import (
+    client_address,
+    rate_limit,
+    require_origin,
+    session_cookie,
+    token_hash,
+)
 from tori.catalogue import Language
 from tori.checkout import issue_guest, lock_guest, lock_login_user
 from tori.db import Database, database_engine
@@ -516,7 +522,9 @@ async def conversation(
     admission: Reservation | str = "no_model"
     if key and key.strip():
         try:
-            admission = await run_in_threadpool(reserve, turn.principal, MAX_TURN_COST)
+            admission = await run_in_threadpool(
+                reserve, turn.principal, client_address(turn.request), MAX_TURN_COST
+            )
         except SQLAlchemyError:
             admission = "unavailable"
     reason: str | None = None

@@ -219,8 +219,59 @@ test("a busy minute asks the visitor to wait", async ({ page }) => {
   await question.press("Enter");
   const panel = page.locator(".assistant-chat");
   await expect(panel.locator("p:not(.sr-only)", { hasText: "Hãy đợi một phút" })).toBeVisible();
+  await expect(panel.getByRole("link", { name: /Giant Escape Disc 2/ })).toBeVisible();
   await expect(panel.getByText("AI chưa thể trả lời")).toHaveCount(0);
 });
+
+for (const ending of ["Stop", "the deadline"] as const) {
+  test(`${ending} ends the wait for the bikes of a busy minute`, async ({ page }) => {
+    await page.clock.install();
+    await page.route("**/api/chat/stream", (route) => route.fulfill({ status: 429, json: { detail: "Too many questions" } }));
+    await page.route("**/api/recommendations", () => undefined); // Never answers.
+    await page.goto("/assistant");
+    const question = page.getByRole("textbox", { name: "Câu hỏi cho AI" });
+    await question.fill("Tìm xe đi phố");
+    const asked = page.waitForRequest("**/api/recommendations");
+    await question.press("Enter");
+    await asked;
+    const panel = page.locator(".assistant-chat");
+    const stop = panel.getByRole("button", { name: "Dừng trả lời" });
+    await expect(stop).toBeVisible();
+    if (ending === "Stop") await stop.click();
+    else await page.clock.runFor(31_000);
+    await expect(stop).toHaveCount(0);
+    await expect(panel.locator("p:not(.sr-only)", { hasText: "Hãy đợi một phút" })).toBeVisible();
+  });
+}
+
+for (const [code, vi, en] of [
+  ["turn_limit", "Hôm nay bạn đã dùng hết lượt hỏi AI", "You have used all your AI questions for today"],
+  ["address_limit", "Hôm nay mạng bạn đang dùng đã hết lượt hỏi AI", "The network you are on has used all its AI questions for today"],
+  ["budget", "AI đang tạm nghỉ", "The AI is taking a break"],
+] as const) {
+  for (const locale of ["vi", "en"] as const) {
+    test(`the ${code} notice says why and keeps the matching bikes in ${locale}`, async ({ page }) => {
+      await page.addInitScript((language) => localStorage.setItem("tori-locale", language), locale);
+      const events = [
+        ["notice", { code }],
+        ["cards", { items: [{ slug: "giant-escape-disc-2", name: "Giant Escape Disc 2", kind: "bike", category: "city", poster_path: null, from_price_vnd: 14790000, available: null }], comparison: false }],
+        ["done", { mode: "fallback", product_ids: [], turn_id: "t" }],
+      ] as const;
+      await page.route("**/api/chat/stream", (route) => route.fulfill({
+        contentType: "text/event-stream", body: events.map(([name, data]) => `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`).join(""),
+      }));
+      await page.goto("/assistant");
+      const question = page.getByRole("textbox", { name: locale === "vi" ? "Câu hỏi cho AI" : "Question for AI" });
+      await question.fill("Giant Escape");
+      await question.press("Enter");
+      const panel = page.locator(".assistant-chat");
+      const line = locale === "vi" ? vi : en;
+      await expect(panel.locator("p:not(.sr-only)", { hasText: line })).toBeVisible();
+      await expect(panel.locator("[aria-live=polite]")).toContainText(line);
+      await expect(panel.getByRole("link", { name: "Giant Escape Disc 2" })).toBeVisible();
+    });
+  }
+}
 
 test("the bike filter names size and colour as the shop does", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("tori-locale", "vi"));

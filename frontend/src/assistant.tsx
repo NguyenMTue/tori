@@ -36,6 +36,9 @@ const chatCopy = {
     stopped: "Đã dừng câu trả lời.", complete: "AI đã trả lời.", empty: "Chưa có sản phẩm phù hợp với bộ lọc.",
     fallback: "AI chưa thể trả lời. Bạn có thể dùng bộ lọc xe hoặc hỏi nhân viên.",
     tooMany: "Đang có nhiều người hỏi cùng lúc. Hãy đợi một phút rồi hỏi lại.",
+    turnLimit: "Hôm nay bạn đã dùng hết lượt hỏi AI. Mai bạn hỏi tiếp nhé, còn bây giờ hãy dùng bộ lọc xe hoặc hỏi nhân viên.",
+    addressLimit: "Hôm nay mạng bạn đang dùng đã hết lượt hỏi AI. Mai bạn hỏi tiếp nhé, còn bây giờ hãy dùng bộ lọc xe hoặc hỏi nhân viên.",
+    budget: "AI đang tạm nghỉ vì đã dùng hết hạn mức. Bạn vẫn có thể dùng bộ lọc xe hoặc hỏi nhân viên.",
     paused: "AI đã dừng trong cuộc trò chuyện này. Hãy quay lại trang hỗ trợ.",
     staff: "Trò chuyện với nhân viên", share: "Gửi kèm tóm tắt này cho nhân viên", asked: "Khách hỏi", replied: "AI đã trả lời",
     summary: "Yêu cầu nhân viên giúp qua trợ lý AI.", products: "Sản phẩm đã xem", comparison: "So sánh sản phẩm",
@@ -56,6 +59,9 @@ const chatCopy = {
     stopped: "Answer stopped.", complete: "AI replied.", empty: "No products match the current filter.",
     fallback: "AI could not answer. Try the bike filter or ask staff.",
     tooMany: "Many people are asking right now. Wait one minute and ask again.",
+    turnLimit: "You have used all your AI questions for today. Ask again tomorrow. For now, try the bike filter or ask staff.",
+    addressLimit: "The network you are on has used all its AI questions for today. Ask again tomorrow. For now, try the bike filter or ask staff.",
+    budget: "The AI is taking a break because it has reached its usage limit. You can still use the bike filter or ask staff.",
     paused: "AI is paused for this conversation. Return to support.",
     staff: "Talk to staff", share: "Attach this summary for staff", asked: "Customer asked", replied: "AI replied",
     summary: "Customer requested help from staff via the AI assistant.", products: "Products viewed", comparison: "Product comparison",
@@ -104,6 +110,16 @@ function AssistantChat({ locale, threadId, product, questions, getFilters, manua
 
   useEffect(() => () => controller.current?.abort(), []);
 
+  const reasons: Record<string, string> = {
+    bot_paused: copy.paused, too_many: copy.tooMany, turn_limit: copy.turnLimit, address_limit: copy.addressLimit, budget: copy.budget,
+  };
+  const why = (code: string) => reasons[code] ?? copy.fallback;
+
+  function addCards(items: AssistantCard[]) {
+    setCards((previous) => [...new Map([...previous, ...items].map((item) => [item.slug, item])).values()]);
+    setViewed((previous) => [...items, ...previous.filter(({ slug }) => !items.some((item) => item.slug === slug))].slice(0, 4));
+  }
+
   /** An offer or a card from an answer that failed must not stay on screen. */
   function clearResults() {
     setCards([]);
@@ -130,13 +146,15 @@ function AssistantChat({ locale, threadId, product, questions, getFilters, manua
     setPhase("");
     announce(copy.waiting);
     let answer = "";
+    let refused = "";
+    const filters = getFilters();
     const deadline = window.setTimeout(() => active.abort("timeout"), 30_000); // The server stops at 20 s.
     input.current?.focus();
     try {
       const response = await fetch("/api/chat/stream", {
         method: "POST", signal: active.signal,
         headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
-        body: JSON.stringify({ message: question, locale, thread_id: threadId, product_ids: recent.current, filters: getFilters() }),
+        body: JSON.stringify({ message: question, locale, thread_id: threadId, product_ids: recent.current, filters }),
       });
       await readAssistant(response, ({ name, data }) => {
         if (active.signal.aborted) return;
@@ -146,11 +164,11 @@ function AssistantChat({ locale, threadId, product, questions, getFilters, manua
           setHistory((current) => [...current.slice(0, -1), { question, answer: checkedAnswer }]);
         } else if (name === "cards") {
           if (data.comparison) setComparison(data.items);
-          setCards((previous) => [...new Map([...previous, ...data.items].map((item) => [item.slug, item])).values()]);
-          setViewed((previous) => [...data.items, ...previous.filter(({ slug }) => !data.items.some((item) => item.slug === slug))].slice(0, 4));
+          addCards(data.items);
         } else if (name === "proposal") {
           setProposal(data);
         } else if (name === "notice") {
+          refused = data.code;
           setNotice(data.code);
           if (data.reason && Object.hasOwn(copy.reasons, data.reason)) setStaffTopic(data.reason as keyof typeof copy.reasons);
           if (data.code !== "handover") clearResults();
@@ -158,7 +176,7 @@ function AssistantChat({ locale, threadId, product, questions, getFilters, manua
           recent.current = [...new Set([...data.product_ids, ...recent.current])].slice(0, 8);
           setPhase(data.mode);
           if (data.mode !== "fallback") setTurnId(data.turn_id);
-          announce(data.mode === "fallback" ? copy.fallback : [copy.complete, answer].filter(Boolean).join(" "));
+          announce(data.mode === "fallback" ? why(refused) : [copy.complete, answer].filter(Boolean).join(" "));
         }
       });
       if (active.signal.aborted) throw new Error("stopped");
@@ -172,7 +190,14 @@ function AssistantChat({ locale, threadId, product, questions, getFilters, manua
         clearResults();
         setNotice(code);
         setPhase("fallback");
-        announce(code === "bot_paused" ? copy.paused : code === "too_many" ? copy.tooMany : copy.fallback);
+        announce(why(code));
+        if (code === "too_many" && filters) {
+          // This refusal comes before the stream, so the matching bikes are asked for here.
+          const bikes = await send<Choice[]>(filters, "/api/recommendations", active.signal).catch(() => []);
+          if (!active.signal.aborted) addCards(bikes.slice(0, 8).map((bike) => ({
+            slug: bike.slug, kind: "bike", category: filters.style, name: bike.name, poster_path: bike.poster_path, from_price_vnd: bike.unit_vnd, available: null,
+          })));
+        }
       }
     } finally {
       window.clearTimeout(deadline);
@@ -251,7 +276,7 @@ function AssistantChat({ locale, threadId, product, questions, getFilters, manua
       {rateStatus && <small role="status">{rateStatus}</small>}
     </div>}
     {phase === "stopped" && <p>{copy.stopped}</p>}
-    {notice && notice !== "handover" && <p>{notice === "bot_paused" ? copy.paused : notice === "too_many" ? copy.tooMany : copy.fallback}</p>}
+    {notice && notice !== "handover" && <p>{why(notice)}</p>}
     {phase === "fallback" && !cards.length && notice !== "bot_paused" && notice !== "too_many" && <small>{copy.empty}</small>}
     {!!cards.length && <ul className="assistant-cards" aria-label={copy.products}>
       {cards.map((item) => <li key={item.slug}>
@@ -293,9 +318,9 @@ function AssistantChat({ locale, threadId, product, questions, getFilters, manua
   </section>;
 }
 
-async function send<T>(body: object, path = "/api/chat"): Promise<T> {
+async function send<T>(body: object, path = "/api/chat", signal?: AbortSignal): Promise<T> {
   const response = await fetch(path, {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    method: "POST", signal, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   });
   if (response.status === 409 && (await response.json()).detail === "bot_paused") throw "bot_paused";
   if (!response.ok) throw response.status;
