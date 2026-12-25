@@ -14,6 +14,7 @@ from tori.auth import count_attempt, require_origin, token_hash
 from tori.checkout import lock_login_user
 from tori.db import Database
 from tori.models import (
+    Order,
     OrderAccessGrant,
     OrderClaim,
     SupportHours,
@@ -23,6 +24,7 @@ from tori.models import (
 )
 from tori.order_access import grant_cookie
 from tori.rates import database_time, local_time
+from tori.staff_desk import order_scope
 
 router = APIRouter(prefix="/support")
 mutation = [Depends(require_origin)]
@@ -48,6 +50,9 @@ class Thread(BaseModel):
     created_at: datetime
     assigned: bool
     closed: bool
+    # Only for the desk, and only when its store may open the order.
+    customer_name: str | None = None
+    order_id: UUID | None = None
 
 
 class Inbox(BaseModel):
@@ -74,6 +79,7 @@ class History(BaseModel):
 class Actor:
     id: UUID
     role: str
+    store_id: int | None = None
 
     @property
     def operator(self) -> bool:
@@ -91,7 +97,7 @@ class Actor:
 def actor(request: Request, db: Database) -> Actor:
     user = lock_login_user(request, db)
     if user:
-        return Actor(user.id, user.role)
+        return Actor(user.id, user.role, user.store_id)
     token = request.cookies.get(grant_cookie)
     if token:
         grant = db.scalar(
@@ -152,6 +158,25 @@ def require_bot_allowed(db: Session, customer_id: UUID, thread_id: UUID) -> None
         raise HTTPException(409, "bot_paused")
 
 
+def desk_contacts(
+    db: Session, person: Actor, threads: list[SupportThread]
+) -> dict[UUID, tuple[str | None, UUID | None]]:
+    """Per thread the name and number of its order, else of the customer's newest one."""
+    if not person.operator:
+        return {}
+    query = (
+        select(SupportThread.id, Order.snapshot["contact"]["name"].astext, Order.id)
+        .outerjoin(OrderClaim, OrderClaim.user_id == SupportThread.customer_id)
+        .join(Order, Order.id.in_((SupportThread.order_id, OrderClaim.order_id)))
+        .where(SupportThread.id.in_([thread.id for thread in threads]))
+        .distinct(SupportThread.id)
+        .order_by(SupportThread.id, Order.deadline.desc(), Order.id)
+    )
+    if person.store_id is not None:
+        query = query.where(order_scope(person.store_id))
+    return {thread: (name, order) for thread, name, order in db.execute(query)}
+
+
 @router.get("/threads")
 def inbox(person: Principal, db: Database) -> Inbox:
     helping = and_(
@@ -193,6 +218,8 @@ def inbox(person: Principal, db: Database) -> Inbox:
         query = query.order_by(
             SupportThread.closed, SupportThread.created_at.desc()
         ).limit(inbox_size)
+    rows = db.execute(query).all()
+    contacts = desk_contacts(db, person, [row for row, *_ in rows])
     items = [
         Thread(
             id=row.id,
@@ -200,8 +227,10 @@ def inbox(person: Principal, db: Database) -> Inbox:
             assigned=helper is not None,
             closed=row.closed,
             position=position,
+            customer_name=contacts.get(row.id, (None, None))[0],
+            order_id=contacts.get(row.id, (None, None))[1],
         )
-        for row, position, helper in db.execute(query)
+        for row, position, helper in rows
     ]
     items.sort(key=lambda item: (item.created_at, item.id))
     opened, upcoming = availability(

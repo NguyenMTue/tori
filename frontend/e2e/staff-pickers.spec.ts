@@ -94,4 +94,17 @@ for (const locale of ["vi", "en"]) {
     await page.getByRole("main").locator('a[href="/admin/returns"]').first().click();
     await expect(first).toBeVisible();
   });
+
+  test(`a support thread names the customer and links the order in ${locale}`, async ({ page }, info) => {
+    const thread = { id: "a12345", assigned: false, closed: false, position: 1, created_at: "2026-12-17T00:00:00Z", customer_name: "Nguyễn Ánh", order_id: orderId };
+    await page.emulateMedia({ colorScheme: vi ? "light" : "dark" });
+    await desk(page, locale, { "/api/support/threads": { role: "admin", order_id: null, open: true, next_open: null, threads: [thread, { ...thread, id: "b12345", position: 2, customer_name: null, order_id: null }] }, "/api/support/hours": { revision: 0, week: Array(7).fill(null), holidays: {} } });
+    await page.goto("/admin/support");
+    await page.getByRole("button", { name: /Nguyễn Ánh/ }).press("Enter");
+    const link = page.getByRole("main").getByRole("link", { name: new RegExp(orderId) });
+    await expect(link).toHaveAttribute("href", `/admin/orders/${orderId}`);
+    await look(page, info, "support");
+    await page.getByRole("button", { name: /b12345/ }).click();
+    await expect(link).toHaveCount(0);
+  });
 }

@@ -9,7 +9,7 @@ import { Switch } from "./components/ui/switch";
 import { Loading, Nothing, useNavCount, WaitButton } from "./states";
 import "./support.css";
 
-type Thread = { id: string; created_at: string; assigned: boolean; closed: boolean; position: number | null };
+type Thread = { id: string; created_at: string; assigned: boolean; closed: boolean; position: number | null; customer_name?: string | null; order_id?: string | null };
 type Inbox = { role: string; order_id: string | null; threads: Thread[]; open: boolean; next_open: string | null };
 type Message = { seq: number; staff: boolean; body: string; sent_at: string };
 type Shift = { start: string; end: string } | null;
@@ -164,12 +164,14 @@ export function Support({ locale }: { locale: Locale }) {
           {!operator && <Button disabled={busy} variant={!selected ? "default" : "outline"} onClick={() => choose("")}>{vi ? "Cuộc trò chuyện mới" : "New conversation"}</Button>}
           {operator && !inbox.threads.length && <Nothing next={vi ? "Yêu cầu mới tự hiện ở đây." : "New requests appear here by themselves."}>{vi ? "Không có yêu cầu đang chờ." : "No requests waiting."}</Nothing>}
           {inbox.threads.map(t => <Button key={t.id} aria-pressed={t.id === selected} variant={t.id === selected ? "default" : "outline"} disabled={busy} onClick={() => choose(t.id)}>
-            {status(t)}<small>{format.format(new Date(t.created_at))} · {t.id.slice(0, 6)}</small>
+            {status(t)}{t.customer_name && <span>{t.customer_name}</span>}<small>{format.format(new Date(t.created_at))} · {t.id.slice(0, 6)}</small>
           </Button>)}
         </aside>
         <div className="support-room">
           {thread ? <div className="support-actions">
             <strong>{status(thread)}</strong>
+            {operator && thread.customer_name && <span>{thread.customer_name}</span>}
+            {operator && thread.order_id && <Link to={`/admin/orders/${thread.order_id}`} state={{ from: "/admin/support" }}>{vi ? "Đơn hàng" : "Order"} <span className="staff-id">{thread.order_id}</span></Link>}
             {inbox.role === "customer" && !thread.closed && !thread.assigned && <Link to="/assistant" state={{ threadId: thread.id }}>
               {vi ? "Hỏi trợ lý Tori" : "Ask the Tori assistant"}
             </Link>}

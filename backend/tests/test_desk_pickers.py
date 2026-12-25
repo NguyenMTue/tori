@@ -10,8 +10,9 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from test_abuse_limits import visitor
-from test_checkout import staff_login
+from test_checkout import headers, staff_login
 from test_returns import Shop, ask_with_photos, bought
+from test_rewards import buyer_id
 
 from tori.db import database_engine
 from tori.models import (
@@ -19,9 +20,11 @@ from tori.models import (
     BookingUnit,
     HardwareFitEvidence,
     Order,
+    OrderClaim,
     OrderUnit,
     ReturnClaim,
     Service,
+    SupportThread,
     WorkshopDay,
 )
 from tori.rates import database_time, local_time
@@ -152,3 +155,43 @@ def test_open_returns_are_listed_for_the_store_that_takes_them(shop: Shop) -> No
         with Session(database_engine()) as db, db.begin():
             db.get_one(ReturnClaim, claim.id).status = "withdrawn"
         assert listed(clerk) == []
+
+
+def test_support_threads_name_the_customer_to_the_store_of_the_order(
+    shop: Shop,
+) -> None:
+    buyer, admin, sku, stores = shop
+    order_id = bought(shop)
+    with Session(database_engine()) as db, db.begin():
+        name = db.get_one(Order, order_id).snapshot["contact"]["name"]
+        if db.get(OrderClaim, order_id) is None:
+            db.add(OrderClaim(order_id=order_id, user_id=buyer_id(sku)))
+        guest = SupportThread(order_id=order_id, first_id=uuid4())
+        db.add(guest)
+        db.flush()
+        guest_thread = str(guest.id)
+    root = "/api/support/threads"
+    sent = buyer.post(
+        root, headers=headers, json={"client_id": str(uuid4()), "body": "Hello"}
+    )
+    assert sent.status_code == 200, sent.text
+    threads = [guest_thread, sent.json()["id"]]
+
+    def named(client: TestClient) -> list[tuple[str | None, str | None]]:
+        rows = {row["id"]: row for row in client.get(root).json()["threads"]}
+        return [
+            (rows[item]["customer_name"], rows[item]["order_id"]) for item in threads
+        ]
+
+    try:
+        with visitor(uuid4().hex) as clerk, visitor(uuid4().hex) as stranger:
+            staff_login(clerk, stores[0])
+            staff_login(stranger, stores[1])
+            assert named(clerk) == named(admin) == [(name, str(order_id))] * 2
+            assert named(stranger) == [(None, None)] * 2
+        # The customer's own list stays as it was.
+        assert named(buyer) == [(None, None)] * 2
+    finally:
+        with Session(database_engine()) as db, db.begin():
+            for item in threads:
+                db.get_one(SupportThread, UUID(item)).closed = True
