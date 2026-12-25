@@ -88,7 +88,9 @@ if [[ $1 == --rollback ]]; then
     # ever and give spent points back. One from before account security would stop all
     # mail on an unsent account notice, and its audit page fails on a deletion. One from
     # before after-sale services would delete trade-in photos after a day and keep the
-    # credit tied to closed orders.
+    # credit tied to closed orders. One from before deposits would hand the goods over
+    # without the rest of the price, and could not book a deposit that is still unpaid:
+    # the customer would be charged without an order or a refund.
     guards=(
         f_return_exchange 'size exchanges' \
         "SELECT EXISTS (SELECT FROM return_claims WHERE exchange_lot IS NOT NULL OR status = 'exchanged')"
@@ -96,6 +98,8 @@ if [[ $1 == --rollback ]]; then
         "SELECT EXISTS (SELECT FROM outbox_jobs JOIN mail_proofs ON payload->>'proof_id' = mail_proofs.id::text WHERE kind = 'send_mail_proof' AND status IN ('pending', 'leased') AND purpose IN ('password_changed', 'deletion_requested') AND used_at IS NULL AND expires_at > clock_timestamp()) OR EXISTS (SELECT FROM admin_audit_events WHERE action = 'account.delete')"
         f_after_sale 'trade-ins' \
         "SELECT EXISTS (SELECT FROM trade_ins)"
+        f_deposit 'open deposit orders' \
+        "SELECT EXISTS (SELECT FROM payments JOIN orders ON orders.id = order_id WHERE payments.state = 'deposit_paid' OR (method = 'card' AND expected_minor <> total_minor AND orders.state IN ('pending', 'checking')))"
     )
     for (( i = 0; i < ${#guards[@]}; i += 3 )); do
         marker=backend/migrations/versions/${guards[i]}.py
