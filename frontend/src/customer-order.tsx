@@ -200,7 +200,7 @@ function OrderView({ locale, orderId, result }: { locale: Locale; orderId: strin
   const deposit = order?.deposit_minor ?? 0;
   const vi = locale === "vi";
   // Every item came back and is refunded or about to be; a visit that still stands keeps the order alive.
-  const returned = !!order && order.state === "kept" && order.refunds.length > 0 && order.units.length > 0 && order.units.every((unit) => unit.disposition !== "active")
+  const returned = !!order && !order.cancelled && order.state === "kept" && order.refunds.length > 0 && order.units.length > 0 && order.units.every((unit) => unit.disposition !== "active")
     && order.refunds.reduce((sum, refund) => sum + refund.amount_minor, 0) >= order.units.reduce((sum, unit) => sum + unit.net_minor, 0)
     && !order.workshop.some((visit) => ["booked", "checked_in"].includes(visit.state));
   const moneyBack = order && (order.cancelled || order.state === "closed" || returned) ? refundNote(order.refunds, money, locale) : undefined;

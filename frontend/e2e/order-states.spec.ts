@@ -182,6 +182,13 @@ for (const locale of locales) test(`the headline of a returned order says return
   shown = { units, refunds: [{ ...refund, status: "due" }], payment_status: "paid" };
   await page.reload();
   await expect(headline).toHaveText(vi ? "Đã trả hàng" : "Order returned");
+  // A card order cancelled before delivery, or refused at the door, keeps state "kept".
+  const halves = [{ ...refund, amount_minor: 425000 }, { ...refund, amount_minor: 425000, status: "due" }];
+  for (const [payment_status, refunds] of [["paid", [{ ...refund, status: "due" }]], ["partly_refunded", halves], ["refunded", [refund]]] as const) {
+    shown = { cancelled: true, units, refunds, payment_status };
+    await page.reload();
+    await expect(headline, payment_status).toHaveText(vi ? "Đã hủy" : "Cancelled");
+  }
   // One of two items came back: the order goes on.
   shown = { units: [...units, { ...units[0], id: "kept", disposition: "active" }], refunds: [refund], payment_status: "partly_refunded" };
   await page.reload();
