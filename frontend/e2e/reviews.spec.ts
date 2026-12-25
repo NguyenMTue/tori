@@ -7,7 +7,9 @@ for (const locale of ["vi", "en"]) {
       const vi = locale === "vi";
       const line = "059edcfe-2220-4bec-929a-ff6dccca2ea0";
       const body = "<b>Test</b> " + "x".repeat(80);
-      const review = { rating: 5, body };
+      const review = { rating: 5, body, display_name: "Lan" };
+      const shown = { ...review, id: "test", sample: false, created_at: "2026-12-20T03:00:00Z" };
+      const sample = { ...shown, id: "sample", rating: 3, body: "Mẫu", display_name: "Khách mẫu 07", sample: true };
       let saved = false;
       let hidden = false;
       await page.addInitScript(lang => localStorage.setItem("tori-locale", lang), locale);
@@ -20,19 +22,26 @@ for (const locale of ["vi", "en"]) {
         if (path === "/api/me/products/giant-escape-disc-2/review-lines") {
           return route.fulfill({ json: saved ? [] : [{ line_id: line, sku: "TORI-GIANT-ESCAPE-DISC-2-3" }] });
         }
+        if (path === "/api/me/products/giant-escape-disc-2/reviews") {
+          return route.fulfill({ json: saved ? [{ ...review, id: "test", hidden }] : [] });
+        }
         if (path === "/api/products/giant-escape-disc-2/reviews") {
           if (req.method() === "POST") {
             expect(req.postDataJSON()).toEqual({ line_id: line, ...review });
             saved = true;
-            return route.fulfill({ status: 201, json: review });
+            return route.fulfill({ status: 201, json: shown });
           }
-          return route.fulfill({ json: saved && !hidden ? [review] : [] });
+          const real = saved && !hidden;
+          return route.fulfill({ json: {
+            real: { count: real ? 1 : 0, average: real ? 5 : null }, samples: saved ? 1 : 0,
+            items: [...(real ? [shown] : []), ...(saved ? [sample] : [])],
+          } });
         }
         if (path === "/api/me") return route.fulfill({ json: { role: "admin", email: "test@example.test" } });
         if (path === "/api/admin/products/giant-escape-disc-2") return route.fulfill({ json: {
           slug: "giant-escape-disc-2", translations: {}, lifecycle: "active", stock: [], provenance: {}, category: "city", revision: 1,
         } });
-        if (path === "/api/admin/products/giant-escape-disc-2/reviews") return route.fulfill({ json: [{ ...review, id: "test", hidden }] });
+        if (path === "/api/admin/products/giant-escape-disc-2/reviews") return route.fulfill({ json: [{ ...shown, hidden, slug: "giant-escape-disc-2", product: "Giant Escape Disc 2" }] });
         if (path === "/api/admin/reviews/test") {
           expect(req.method()).toBe("PATCH");
           expect(req.postDataJSON()).toEqual({ reason: "Test", hidden: !hidden });
@@ -57,12 +66,20 @@ for (const locale of ["vi", "en"]) {
       await page.keyboard.press("ArrowDown");
       await expect(rating).toHaveValue("5");
       await page.keyboard.press("Tab");
-      await expect(section.getByRole("textbox")).toBeFocused();
+      const words = section.getByRole("textbox", { name: vi ? "Nhận xét của bạn" : "Your review" });
+      await expect(words).toBeFocused();
       await check("write");
-      await section.getByRole("textbox").fill(body);
+      await words.fill(body);
+      await page.keyboard.press("Tab");
+      await page.keyboard.type("Lan");
       await page.keyboard.press("Tab");
       await page.keyboard.press("Enter");
-      await expect(section.getByText(body)).toBeVisible();
+      const entries = section.locator("article");
+      await expect(entries.filter({ hasText: body })).toBeVisible();
+      await expect(entries.filter({ hasText: "Mẫu" }).getByText(vi ? "Đánh giá mẫu" : "Sample review", { exact: true })).toBeVisible();
+      await expect(entries.getByText(vi ? "Đã mua hàng" : "Verified buyer")).toHaveCount(1);
+      // Search engines get no rating at all, so no sample can reach them.
+      await expect(page.locator('script[type="application/ld+json"], [itemprop*="ating"], meta[content*="ating"]')).toHaveCount(0);
       await expect(section.locator("b")).toHaveCount(0);
       await expect(section.locator(".review-score")).toContainText("5 / 5");
       await expect(rating).toHaveCount(0);
@@ -77,9 +94,10 @@ for (const locale of ["vi", "en"]) {
         await expect(action).toHaveCount(0);
         await page.goto("/bikes/giant-escape-disc-2");
         if (hide) {
-          await expect(empty).toBeVisible();
+          await expect(section.getByText(vi ? "Chưa có đánh giá thật." : "No real reviews yet.")).toBeVisible();
           await expect(section.locator(".review-score")).toHaveCount(0);
-        } else await expect(section.getByText(body)).toBeVisible();
+          await check("samples");
+        } else await expect(entries.filter({ hasText: body })).toBeVisible();
       }
     });
   }
@@ -130,7 +148,7 @@ test("a buyer reviews a received accessory and a visitor sees it", async ({ page
   await section.getByRole("textbox", { name: "Nhận xét của bạn" }).fill(body);
   await section.getByRole("button", { name: "Đăng đánh giá" }).click();
   await expect(section.getByText("Đã đăng đánh giá.")).toBeVisible();
-  await expect(section.getByText(body)).toBeVisible();
+  await expect(section.locator("article").getByText(body)).toBeVisible();
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 
   const visitor = await browser.newContext({ baseURL });
@@ -143,4 +161,15 @@ test("a buyer reviews a received accessory and a visitor sees it", async ({ page
   } finally {
     await visitor.close();
   }
+
+  const own = section.locator(".review-own").filter({ hasText: body });
+  await own.getByRole("button", { name: "Sửa đánh giá" }).click();
+  await section.locator(".review-own").getByRole("textbox", { name: "Nhận xét của bạn" }).fill(body + " đã sửa");
+  await section.getByRole("button", { name: "Lưu đánh giá" }).click();
+  await expect(section.getByText("Đã lưu đánh giá.")).toBeVisible();
+  await expect(section.locator("article").getByText(body + " đã sửa")).toBeVisible();
+  await own.getByRole("button", { name: "Xóa đánh giá" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Xóa đánh giá" }).click();
+  await expect(section.getByText("Đã xóa đánh giá.")).toBeVisible();
+  await expect(section.locator("article").getByText(body)).toHaveCount(0);
 });

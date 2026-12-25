@@ -23,6 +23,11 @@
 }
 .reviews article strong, .review-score { color: var(--inverse); }
 .review-score { display: flex; font-size: 1.35rem; font-weight: 700; }
+.reviews h3 { font-size: 1rem; margin-bottom: .5rem; }
+.review-samples { color: var(--muted); }
+.review-own { margin-bottom: 1.5rem; }
+.review-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; margin-top: .75rem; }
+.review-all { grid-template-columns: minmax(0, 1fr); margin: 0; padding: 0; border: 0; }
 @media (max-width: 48rem) {
   .reviews { grid-template-columns: minmax(0, 1fr); }
 }

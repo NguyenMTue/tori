@@ -12,12 +12,12 @@ from test_checkout import (
     full_cap,
     headers,
     origin,
-    passwords,
     pay_request,
     pickup_slot,
     staff_login,
 )
 
+from tori.auth import passwords
 from tori.db import database_engine
 from tori.main import app
 from tori.models import (
