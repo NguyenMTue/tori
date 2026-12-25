@@ -10,7 +10,7 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Request, Response
 from pydantic import BaseModel, Field, PrivateAttr, field_validator, model_validator
-from sqlalchemy import ColumnElement, func, or_, select
+from sqlalchemy import ColumnElement, Select, and_, func, or_, select
 from sqlalchemy.orm import Session, aliased
 
 from tori.auth import (
@@ -84,8 +84,8 @@ router = APIRouter()
 guest_cookie = "__Host-tori-guest"
 max_line_quantity = 10
 max_cart_lines = 10
-max_cash_orders = 3
-max_cash_units = 2
+max_open_orders = 3
+max_open_units = 2
 unwritten_cart = UUID(int=0)
 CashMethod = Literal["cash_pickup", "cash_delivery"]
 PaymentMethod = Literal["card", "no_charge", "cash_pickup", "cash_delivery"]
@@ -346,49 +346,90 @@ def cash_phone(value: str) -> str | None:
     return found and found[1]
 
 
-def limit_cash_orders(
-    db: Database, account: UUID, cart: Cart, phone: str | None = None
+def limit_open_orders(
+    db: Database,
+    owner: UUID,
+    cart: Cart,
+    phone: str | None = None,
+    *,
+    deposit: bool = False,
+    guest: bool = False,
 ) -> None:
-    """Refuse a fourth open unpaid cash order, or a third unit of one item in them.
+    """Refuse a fourth open order that is not paid in full, or a third unit of one item.
 
-    The caller holds the account's lock.
+    Cash and deposit orders count together, a deposit order also before its deposit is
+    paid. A new visit makes a new guest, so the units of a guest count per phone too.
+    The caller holds the lock of the account or guest.
     """
-    open_orders = select(Order).join(Payment).where(Payment.state == "cash_due")
-    mine = open_orders.where(Order.principal == account).with_only_columns(func.count())
-    if db.scalars(mine).one() >= max_cash_orders:
-        raise conflict("cash_order_limit")
-    held = (
-        select(func.count(OrderUnit.id))
-        .join(OrderLine)
-        .join(Order)
-        .join(Payment, Payment.order_id == Order.id)
+    kind = "deposit" if deposit else "cash"
+    open_orders = (
+        select(Order)
+        .join(Payment)
         .where(
-            Payment.state == "cash_due",
-            Order.principal == account,
-            OrderLine.variant_id == CartLine.variant_id,
+            # Another order from this cart waits for the first: that has its own answer.
+            Order.checkout_id != cart.checkout_id,
+            or_(
+                Payment.state.in_(("cash_due", "deposit_paid")),
+                and_(
+                    Payment.method == "card",
+                    Payment.expected_minor != Order.total_minor,
+                    Order.state.in_(("pending", "checking")),
+                ),
+            ),
         )
-        .scalar_subquery()
     )
-    if db.scalars(
-        select(CartLine.variant_id)
-        .where(
-            CartLine.checkout_id == cart.checkout_id,
-            CartLine.quantity + held > max_cash_units,
+
+    def limit_units(orders: Select[UUID]) -> None:
+        held = (
+            select(func.count(OrderUnit.id))
+            .join(OrderLine)
+            .where(
+                OrderLine.order_id.in_(orders),
+                OrderLine.variant_id == CartLine.variant_id,
+            )
+            .scalar_subquery()
         )
-        .limit(1)
-    ).first():
-        raise conflict("cash_item_limit")
+        if db.scalars(
+            select(CartLine.variant_id)
+            .where(
+                CartLine.checkout_id == cart.checkout_id,
+                CartLine.quantity + held > max_open_units,
+            )
+            .limit(1)
+        ).first():
+            raise conflict(f"{kind}_item_limit")
+
+    mine = open_orders.where(Order.principal == owner)
+    if db.scalars(mine.with_only_columns(func.count())).one() >= max_open_orders:
+        raise conflict(f"{kind}_order_limit")
+    limit_units(mine.with_only_columns(Order.id))
     if phone is None:
         return
-    phone = cash_phone(phone)
-    # Held to the end: orders of other accounts with this number wait and then see ours.
-    db.execute(select(func.pg_advisory_xact_lock(15026, func.hashtext(phone))))
-    # shortcut: reads every open cash order, add a column when there are thousands.
-    phones = db.scalars(
-        open_orders.with_only_columns(Order.snapshot["contact"]["phone"].astext)
+    number = cash_phone(phone)
+    if number is None:
+        raise HTTPException(
+            422,
+            detail=[
+                {
+                    "type": "value_error",
+                    "loc": ["body", "phone"],
+                    "msg": "Enter one phone number",
+                }
+            ],
+        )
+    # Held to the end: orders of others with this number wait and then see ours.
+    db.execute(select(func.pg_advisory_xact_lock(15026, func.hashtext(number))))
+    # shortcut: reads every open order, add a column when there are thousands.
+    phones = db.execute(
+        open_orders.with_only_columns(
+            Order.id, Order.snapshot["contact"]["phone"].astext
+        )
     )
-    if sum(cash_phone(row or "") == phone for row in phones) >= max_cash_orders:
-        raise conflict("cash_phone_limit")
+    same_phone = [row for row, typed in phones if cash_phone(typed or "") == number]
+    if len(same_phone) >= max_open_orders:
+        raise conflict(f"{kind}_phone_limit")
+    if guest:
+        limit_units(select(Order.id).where(Order.id.in_(same_phone)))
 
 
 def lock_guest(
@@ -885,7 +926,7 @@ def project_checkout(
     now = snapshot.server_time
     rate = checkout_rate(db, data, now)
     if payer is not None:
-        limit_cash_orders(db, payer, cart)
+        limit_open_orders(db, payer, cart)
     services = service_offers(db, snapshot, data, rate)
     keys = {day_key(service.store_id, service.starts_at) for service in services}
     bind_fit(
@@ -926,6 +967,10 @@ def project_checkout(
         rule,
         trade_in_vnd=credit.credit_vnd if credit is not None else None,
     )
+    if offer.deposit_minor:
+        owner = checkout.user_id or checkout.guest_id
+        assert owner is not None
+        limit_open_orders(db, owner, cart, deposit=True)
     slot = None
     earliest = None
     if data.pickup_store_id is not None:

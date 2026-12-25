@@ -116,6 +116,38 @@ test("the English checkout charges the same bike in full, in US dollars, and say
   await look(page, "checkout-en");
 });
 
+for (const locale of ["vi", "en"] as const) test(`the checkout says why a deposit order is refused in ${locale}`, async ({ page }) => {
+  const vi = locale === "vi";
+  await page.addInitScript((value) => localStorage.setItem("tori-locale", value), locale);
+  // An English checkout pays in full, so ask for the deposit offer as the Vietnamese page does.
+  let code: string | undefined;
+  await page.route("**/api/quotes/preview", (route) => code ? route.fulfill({ status: 409, json: { detail: { code } } })
+    : route.continue({ postData: { ...route.request().postDataJSON(), locale: "vi" } }));
+  await page.goto("/");
+  const headers = { Origin: new URL(page.url()).origin };
+  const cart = await (await page.request.get("/api/cart")).json();
+  const line = await page.request.put(`/api/cart/lines/${bike}`, { headers, data: { checkout_id: cart.checkout_id, revision: cart.revision, quantity: 3 } });
+  expect(line.ok(), await line.text()).toBe(true);
+  await page.goto("/checkout");
+  await page.getByRole("textbox", { name: vi ? "Họ và tên" : "Full name" }).fill("Deposit Buyer");
+  await page.getByRole("textbox", { name: "Email" }).fill("deposit@example.test");
+  await page.getByRole("textbox", { name: vi ? "Điện thoại" : "Phone" }).fill("0900000000");
+  await page.getByRole("button", { name: vi ? "Tiếp tục" : "Continue", exact: true }).click();
+  await page.getByRole("combobox", { name: vi ? "Cửa hàng" : "Store", exact: true }).selectOption({ label: vi ? "Thành phố Hồ Chí Minh" : "Ho Chi Minh City" });
+  const review = page.getByRole("button", { name: vi ? "Kiểm tra đơn" : "Review order", exact: true });
+  // The first answer is the server's own, for three of one bike.
+  for (const [answer, sentence] of [
+    [undefined, vi ? "Khi đặt cọc, bạn được mua tối đa 2 cái cho mỗi sản phẩm, tính cả các đơn chưa trả đủ tiền. Muốn mua nhiều hơn, hãy liên hệ cửa hàng." : "With a deposit you can buy at most 2 of each item, counting your orders that are not fully paid. To buy more, contact the store."],
+    ["deposit_order_limit", vi ? "Bạn đang có 3 đơn chưa trả đủ tiền. Hãy nhận và trả đủ tiền một đơn, hoặc hủy một đơn, trước khi đặt cọc đơn mới." : "You already have 3 orders that are not fully paid. Receive and pay for one, or cancel one, before you pay a deposit on a new order."],
+    ["deposit_phone_limit", vi ? "Số điện thoại này đang có 3 đơn chưa trả đủ tiền. Hãy nhận và trả đủ tiền một đơn, hoặc hủy một đơn, trước khi đặt cọc đơn mới." : "This phone number already has 3 orders that are not fully paid. Receive and pay for one, or cancel one, before you pay a deposit on a new order."],
+  ] as const) {
+    code = answer;
+    await review.click();
+    await expect(page.getByRole("alert")).toHaveText(sentence);
+  }
+  await look(page, `checkout-refused-${locale}`);
+});
+
 const id = "e0af9251-d199-4575-b2ca-59a20ae39ab2";
 const [total, deposit] = [108_555_058, 10_856_000];
 const rest = total - deposit;

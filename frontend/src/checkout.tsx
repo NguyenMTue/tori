@@ -346,7 +346,7 @@ function CheckoutForm({ locale, cardReady, checkoutId }: { locale: Locale; cardR
       requestKey.current = undefined;
       goTo(1);
       setError(chargeErrors[code as keyof typeof chargeErrors], 1, undefined, caught.limit);
-    } else if (code.startsWith("cash_")) {
+    } else if (code.startsWith("cash_") || /^deposit_.+_limit$/.test(code)) {
       requestKey.current = undefined;
       setFailure({ code: "cash", step, cash: cashErrorKey(caught) });
       setCashAsked(cashAsked + 1);

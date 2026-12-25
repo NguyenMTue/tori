@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi import HTTPException
@@ -20,11 +20,14 @@ from sqlalchemy.orm import Session
 from test_after_sale import credit_order, credit_purchase, quoted_credit, refuse
 from test_cash import (
     cash_headers,
+    cash_offer,
     history,
     on_hand,
+    pickup_order,
     restock,
     sign_in,
     together,
+    twins,
 )
 from test_checkout import checkout_data as checkout_data  # noqa: PLC0414
 from test_checkout import (
@@ -86,15 +89,18 @@ def set_price(sku: str, amount: int) -> None:
         db.execute(update(Variant).where(Variant.sku == sku).values(price_vnd=amount))
 
 
+def bike_request(
+    client: TestClient, sku: str, store: int, quantity: int = 1
+) -> dict[str, object]:
+    slot = pickup_slot(store)
+    return {
+        **pay_request(client, sku, quantity, pickup_store_id=store, pickup_slot_id=slot)
+    }
+
+
 def order_bike(client: TestClient, sku: str, store: int, quantity: int = 1) -> UUID:
-    body = pay_request(
-        client,
-        sku,
-        quantity,
-        pickup_store_id=store,
-        pickup_slot_id=pickup_slot(store),
-    )
-    placed = client.post("/api/orders", headers=cash_headers("order"), json=body)
+    body = bike_request(client, sku, store, quantity)
+    placed = client.post("/api/orders", headers=cash_headers(uuid4().hex), json=body)
     assert placed.status_code == 201, placed.text
     return UUID(placed.json()["order_id"])
 
@@ -680,8 +686,20 @@ def test_partial_returns_never_give_back_more_than_each_payment(
     shop: tuple[TestClient, str, int], desk: TestClient
 ) -> None:
     client, sku, store = shop
-    restock(sku, 3)
-    order_id = order_bike(client, sku, store, 3)
+    restock(sku, 2)
+    [other] = twins(sku, store, 1)
+    cart = client.get("/api/cart").json()
+    added = client.put(
+        f"/api/cart/lines/{other}",
+        headers=headers,
+        json={
+            "checkout_id": cart["checkout_id"],
+            "revision": cart["revision"],
+            "quantity": 1,
+        },
+    )
+    assert added.status_code == 200, added.text
+    order_id = order_bike(client, sku, store, 2)
     total = 3 * price
     paid = deposit_for(total)
     capture(order_id, paid)
@@ -727,6 +745,204 @@ def test_partial_returns_never_give_back_more_than_each_payment(
     paid_back(order_id)
     assert sold(order_id) == total
     assert refunded() - before == {"bike": total}
+
+
+def deposit_offer(
+    buyer: TestClient, sku: str, store: int, quantity: int = 1
+) -> str | None:
+    """Why the preview and the quote refuse this many, or with 0 the cart as it is."""
+    cart = buyer.get("/api/cart").json()
+    if quantity:
+        cart = buyer.put(
+            f"/api/cart/lines/{sku}",
+            headers=headers,
+            json={
+                "checkout_id": cart["checkout_id"],
+                "revision": cart["revision"],
+                "quantity": quantity,
+            },
+        ).json()
+    codes = set()
+    for path in ("/api/quotes/preview", "/api/quotes"):
+        answer = buyer.post(
+            path,
+            headers=headers,
+            json={
+                "checkout_id": cart["checkout_id"],
+                "revision": cart["revision"],
+                "locale": "vi",
+                "pickup_store_id": store,
+                "pickup_slot_id": pickup_slot(store),
+            },
+        )
+        assert answer.status_code in (200, 201, 409), answer.text
+        codes.add(answer.json()["detail"]["code"] if answer.is_error else None)
+    [code] = codes
+    return code
+
+
+def test_an_account_has_at_most_three_open_cash_and_deposit_orders(
+    shop: tuple[TestClient, str, int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    buyer, sku, store = shop
+    monkeypatch.setenv("TORI_CASH_ENABLED", "1")
+    sign_in(buyer)
+    first, second, fourth, cheap = twins(sku, store, 4)
+    set_price(cheap, 1_000_000)
+    pickup_order(buyer, sku, store, "cash")
+    paid = [order_bike(buyer, first, store)]
+    assert capture(paid[0]) == "sale"
+    paid.append(order_bike(buyer, second, store))
+    assert capture(paid[1]) == "sale"
+    assert deposit_offer(buyer, fourth, store) == "deposit_order_limit"
+    cart = buyer.get("/api/cart").json()
+    emptied = buyer.delete(
+        f"/api/cart/lines/{fourth}",
+        headers=headers,
+        params={"checkout_id": cart["checkout_id"], "revision": cart["revision"]},
+    )
+    assert emptied.status_code == 200, emptied.text
+    assert cash_offer(buyer, cheap, 1, store) == "cash_order_limit"
+    # An order paid in full by card is not limited.
+    full = order_bike(buyer, cheap, store)
+    assert capture(full, 1_000_000) == "sale"
+    revision = buyer.get(f"/api/orders/{paid[0]}").json()["revision"]
+    cancelled = buyer.post(
+        f"/api/orders/{paid[0]}/cancel",
+        headers=cash_headers("cancel"),
+        json={"revision": revision, "shipment_ids": []},
+    )
+    assert cancelled.status_code == 200, cancelled.text
+    assert deposit_offer(buyer, fourth, store) is None
+
+
+def test_open_deposit_orders_share_the_two_units_of_an_item(
+    shop: tuple[TestClient, str, int],
+    desk: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    buyer, sku, store = shop
+    monkeypatch.setenv("TORI_CASH_ENABLED", "1")
+    sign_in(buyer)
+    restock(sku, 10)
+    assert deposit_offer(buyer, sku, store, 3) == "deposit_item_limit"
+    assert deposit_offer(buyer, sku, store, 2) is None
+    order_id = order_bike(buyer, sku, store, 2)
+    # The unpaid order of this very cart does not count: paying leads back to it.
+    assert deposit_offer(buyer, sku, store, 0) is None
+    paid = deposit_for(2 * price)
+    assert capture(order_id, paid) == "sale"
+    assert deposit_offer(buyer, sku, store) == "deposit_item_limit"
+    assert collect(desk, order_id, 2 * price - paid) == 200
+    pickup_order(buyer, sku, store, "cash")
+    assert deposit_offer(buyer, sku, store, 2) == "deposit_item_limit"
+    assert deposit_offer(buyer, sku, store) is None
+
+
+def test_racing_guests_share_the_three_deposit_orders_of_one_phone(
+    shop: tuple[TestClient, str, int],
+) -> None:
+    buyer, sku, store = shop
+    # One product each: another order's stock change would refuse the frozen quote.
+    skus = [sku, *twins(sku, store, 4)]
+    number = f"84{uuid4().int % 10**7:07d}"
+    phones = [f"0{number}", f"+84 {number}", f"0084-{number}", f"84 0{number}"]
+    guests = [
+        buyer,
+        *(TestClient(app, base_url=origin, client=(f"{n}-{sku}", 1)) for n in range(4)),
+    ]
+    bodies = [
+        {**bike_request(guest, item, store), "phone": phone}
+        for guest, item, phone in zip(
+            guests, skus, [*phones, f"09{uuid4().int % 10**8:08d}"], strict=True
+        )
+    ]
+    assert together(
+        *(
+            (guest, "/api/orders", "race", body)
+            for guest, body in zip(guests[:4], bodies[:4], strict=True)
+        )
+    ) == [201, 201, 201, 409]
+    # The three are still unpaid. The refused guest reads why, another phone may order.
+    answers = [
+        guest.post("/api/orders", headers=cash_headers("race"), json=body)
+        for guest, body in zip(guests, bodies, strict=True)
+    ]
+    assert sorted(answer.status_code for answer in answers) == [201, 201, 201, 201, 409]
+    assert [
+        answer.json()["detail"]["code"]
+        for answer in answers
+        if answer.status_code == 409
+    ] == ["deposit_phone_limit"]
+
+
+def test_racing_guests_of_one_phone_share_the_two_units_of_an_item(
+    shop: tuple[TestClient, str, int],
+) -> None:
+    buyer, sku, store = shop
+    restock(sku, 10)
+    phone = f"09{uuid4().int % 10**8:08d}"
+    with TestClient(app, base_url=origin, client=(f"second-{sku}", 1)) as other:
+        first = {**bike_request(buyer, sku, store, 2), "phone": phone}
+        second = {**bike_request(other, sku, store), "phone": f"+84{phone[1:]}"}
+        assert together(
+            (buyer, "/api/orders", "a", first), (other, "/api/orders", "b", second)
+        ) == [201, 409]
+        codes = [
+            answer.json()["detail"]["code"]
+            for answer in (
+                buyer.post("/api/orders", headers=cash_headers("a"), json=first),
+                other.post("/api/orders", headers=cash_headers("b"), json=second),
+            )
+            if answer.status_code == 409
+        ]
+    assert codes == ["deposit_item_limit"]
+
+
+def test_two_devices_of_one_account_cannot_pass_the_deposit_limit_together(
+    shop: tuple[TestClient, str, int],
+) -> None:
+    buyer, sku, store = shop
+    email = sign_in(buyer)
+    restock(sku, 10)
+    first = bike_request(buyer, sku, store)
+    with TestClient(app, base_url=origin, client=(f"second-{sku}", 5000)) as phone:
+        # A cart filled as a guest replaces the account's own cart after sign-in.
+        bike_request(phone, sku, store, 2)
+        login = phone.post(
+            "/api/auth/login",
+            headers=headers,
+            json={"email": email, "password": "local-test"},
+        )
+        assert login.status_code == 200, login.text
+        second = bike_request(phone, sku, store, 2)
+        assert first["checkout_id"] != second["checkout_id"]
+        assert together(
+            (buyer, "/api/orders", "a", first), (phone, "/api/orders", "b", second)
+        ) == [201, 404]
+    with Session(database_engine()) as db:
+        [order_id] = db.scalars(
+            select(Order.id)
+            .join(OrderLine)
+            .join(Variant, Variant.id == OrderLine.variant_id)
+            .where(Variant.sku == sku)
+        )
+    assert capture(order_id, deposit_for(2 * price)) == "sale"
+    assert deposit_offer(buyer, sku, store) == "deposit_item_limit"
+
+
+def test_a_deposit_order_needs_one_phone_number(
+    shop: tuple[TestClient, str, int],
+) -> None:
+    client, sku, store = shop
+    body = bike_request(client, sku, store)
+    refused = client.post(
+        "/api/orders",
+        headers=cash_headers("order"),
+        json={**body, "phone": "0901234567 #2"},
+    )
+    assert refused.status_code == 422, refused.text
+    assert [row["loc"] for row in refused.json()["detail"]] == [["body", "phone"]]
 
 
 @pytest.mark.parametrize(

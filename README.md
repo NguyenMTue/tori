@@ -307,7 +307,8 @@ charge, is paid with a deposit: 10% of the total after every reduction, rounded 
 to 1,000 VND, by card now, and the rest at the store. It needs pickup at a store
 that has all the items and no workshop service in the cart. The store holds the
 goods for 7 days from the payment of the deposit, so the pickup time must end
-within 7 days. Staff record the exact rest in the “Cash” section, with a payment
+within 7 days. Unpaid cash orders and open deposit orders count together: at most
+3 per account and per phone number, and 2 units of one item. Staff record the exact rest in the “Cash” section, with a payment
 reference if there is one, before handing over the items. If the customer cancels
 before pickup, staff refuse the order or nobody collects it in time, the order
 closes and the whole deposit goes back to the card. A return after pickup is

@@ -36,7 +36,7 @@ from tori.checkout import (
     delivery_routes,
     deposit_hold,
     fit_snapshot,
-    limit_cash_orders,
+    limit_open_orders,
     locked_cart,
     quote_view,
     require_cash_customer,
@@ -543,9 +543,16 @@ def start_order(
     terms = QuoteRequest.model_validate(quote.snapshot["request"])
     if terms.payment_method != data.payment_method:
         raise conflict("payment_method_changed", revision=cart.revision)
-    if data.payment_method is not None:
-        limit_cash_orders(db, principal, cart, data.phone)
     offered = QuoteView.model_validate(quote.snapshot["quote"])
+    if data.payment_method is not None or offered.deposit_minor:
+        limit_open_orders(
+            db,
+            principal,
+            cart,
+            data.phone,
+            deposit=offered.deposit_minor > 0,
+            guest=checkout.user_id is None,
+        )
     if any(item.variant_id is None for item in offered.allocations):
         raise conflict("quote_changed", revision=cart.revision)
     validate_targets(db, checkout, cart)
