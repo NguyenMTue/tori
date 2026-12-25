@@ -3,7 +3,7 @@ import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta, tzinfo
-from threading import Lock
+from threading import Event, Lock
 from typing import Self
 from uuid import uuid4
 
@@ -149,6 +149,40 @@ def test_two_password_checks_run_at_once_and_the_rest_wait(
         answers = list(pool.map(sign_in, [email, *unknown]))
     assert answers == [200] + [401] * 23
     assert (checks, most) == (24, 2)
+
+
+def test_a_request_without_a_database_turn_gets_an_answer_and_leaks_no_turn(
+    account: tuple[str, TestClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    email, _ = account
+    monkeypatch.setattr("tori.db.max_turns", 1)
+    monkeypatch.setattr("tori.db.longest_turn_wait", 0.2, raising=False)
+    checking, checked = Event(), Event()
+
+    def held(self: Argon2Hasher, password: str | bytes, hash: str | bytes) -> bool:
+        checking.set()
+        checked.wait(5)
+        return False
+
+    monkeypatch.setattr(Argon2Hasher, "verify", held)
+    # A client of its own: the limits belong to its event loop.
+    with (
+        TestClient(app, base_url=origin, client=(email, 5000)) as client,
+        ThreadPoolExecutor(1) as pool,
+    ):
+        client.cookies.set(session_cookie, "nobody")
+        holder = pool.submit(sign_in, client, email, "wrong")
+        try:
+            assert checking.wait(5)
+            for _ in range(3):
+                answer = client.get("/api/me")
+                assert answer.status_code == 503
+                assert answer.json() == {"detail": {"code": "busy"}}
+                assert answer.headers["retry-after"] == "5"
+        finally:
+            checked.set()
+        assert holder.result().status_code == 401
+        assert client.get("/api/me").status_code == 401
 
 
 @pytest.mark.parametrize("path", ["/api/logout", "/api/auth/login"])
