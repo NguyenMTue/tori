@@ -40,7 +40,7 @@ export function TripDesk({ locale, path, shipment, seen, late, name, cash, busy,
       <small id={`trip-reason-${shipment.id}`}>{vi ? "Khách sẽ thấy lý do này." : "The customer sees this reason."}</small></div>
       <WaitButton type="submit" busy={busy} error={error} variant="outline" disabled={wait}>{vi ? "Ghi nhận giao hụt" : "Record failed attempt"}</WaitButton>
     </form>}
-    {(shipment.status === "preparing" || trip?.state === "failed") && <form className="staff-actions" onSubmit={(event) => {
+    {(shipment.status === "preparing" || trip?.state === "failed" && trip.attempt < 2) && <form className="staff-actions" onSubmit={(event) => {
       event.preventDefault();
       void send({ action: "start", pace: new FormData(event.currentTarget).get("pace") });
     }}>
@@ -51,4 +51,38 @@ export function TripDesk({ locale, path, shipment, seen, late, name, cash, busy,
       <WaitButton type="submit" busy={busy} error={error} disabled={wait}>{trip ? (vi ? "Giao lại (mô phỏng)" : "Deliver again (simulated)") : (vi ? "Bắt đầu giao (mô phỏng)" : "Start simulated delivery")}</WaitButton>
     </form>}
   </>;
+}
+
+/** A parcel already paid by card that nobody took: the visits, then its way back. The refund starts only with "Parcel is back". */
+export function ParcelBack({ locale, shipment, seen, busy, error, act }: {
+  locale: Locale; shipment: { id: string; status: string; tracking: string | null; cash_delivery_attempts?: number }; seen?: Seen; busy: boolean; error: string; act: (action: string, body: object, key: string) => Promise<void>;
+}) {
+  const vi = locale === "vi";
+  // The same record keeps its key, so the server counts a repeated one once.
+  const last = useRef({ record: "", key: "" });
+  const attempts = shipment.cash_delivery_attempts ?? 0;
+  const trip = seen?.deliveries.find((delivery) => delivery.shipment_id === shipment.id)?.trip;
+  const back = shipment.status === "returning";
+  // A ride on the road ends with its own form; a counted miss waits for the next ride.
+  const missable = shipment.tracking ? !trip : trip?.state === "failed" && trip.attempt > attempts;
+  return <form key={`${shipment.status} ${attempts}`} className="staff-actions" onSubmit={(event) => {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const action = (event.nativeEvent.submitter as HTMLButtonElement | null)?.value;
+    const reason = String(form.get("reason")).trim();
+    const body = { action, reason, ...(action === "absent" && { failed_attempts: attempts }), ...(back && { condition: form.get("condition") }) };
+    const record = JSON.stringify(body);
+    if (last.current.record !== record) last.current = { record, key: crypto.randomUUID() };
+    void act(`/shipments/${shipment.id}/attempt`, body, last.current.key);
+  }}>
+    {back && <label>{vi ? "Tình trạng hàng" : "Condition of the items"}<NativeSelect name="condition" required defaultValue="">
+      <NativeSelectOption value="" disabled>{vi ? "Chọn một mục" : "Choose an option"}</NativeSelectOption>
+      <NativeSelectOption value="saleable">{vi ? "Còn tốt, bán được" : "Good, can be sold"}</NativeSelectOption>
+      <NativeSelectOption value="quarantine">{vi ? "Để riêng, không bán" : "Set aside, not for sale"}</NativeSelectOption>
+    </NativeSelect></label>}
+    <label>{back ? vi ? "Ghi chú khi nhận lại" : "Note on the returned items" : vi ? "Lý do không giao được" : "Reason it was not delivered"}<Input name="reason" required maxLength={500} pattern=".*\S.*" /></label>
+    {back ? <WaitButton type="submit" value="return" busy={busy} error={error}>{vi ? "Đã nhận lại, hoàn tiền hàng" : "Parcel is back, refund its items"}</WaitButton> : <>
+      {missable && <WaitButton type="submit" value="absent" variant="outline" busy={busy} error={error}>{vi ? "Không gặp khách" : "Customer missed"}</WaitButton>}
+      <WaitButton type="submit" value="refuse" variant="outline" busy={busy} error={error}>{vi ? "Khách từ chối" : "Customer refused"}</WaitButton></>}
+  </form>;
 }

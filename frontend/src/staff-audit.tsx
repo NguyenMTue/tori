@@ -55,7 +55,7 @@ const actions: Record<string, [string, string]> = {
   "fit.withdraw": ["Thu hồi quy tắc lắp ráp", "Withdraw fit rule"],
   "pickup.slot": ["Sửa khung giờ nhận hàng", "Edit pickup slot"],
   "shipment.dispatch": ["Gửi hàng", "Dispatch shipment"],
-  "shipment.miss": ["Giao hụt (mô phỏng)", "Failed delivery (simulated)"],
+  "shipment.miss": ["Không giao được kiện hàng", "Parcel not delivered"],
   "trip.start": ["Bắt đầu giao hàng (mô phỏng)", "Start delivery (simulated)"],
   "trip.pause": ["Tạm dừng giao hàng (mô phỏng)", "Pause delivery (simulated)"],
   "trip.resume": ["Tiếp tục giao hàng (mô phỏng)", "Resume delivery (simulated)"],

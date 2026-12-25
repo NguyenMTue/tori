@@ -13,7 +13,7 @@ import { Input } from "./components/ui/input";
 import { optionText } from "./variant-choices";
 import { Label } from "./components/ui/label";
 import { hasLeft, TripNotes, useTrips } from "./delivery-trip";
-import { TripDesk } from "./staff-trip";
+import { ParcelBack, TripDesk } from "./staff-trip";
 import { storeName, useStores, type Store } from "./use-stores";
 import { Loading, Nothing, WaitButton } from "./states";
 import { saved } from "./staff-saved";
@@ -71,6 +71,9 @@ export const reviewReasons: Record<string, { vi: string; en: string }> = {
 const problems: Record<string, { vi: string; en: string }> = {
   exchange_out_of_stock: { vi: "Món mới đã hết ở cửa hàng này. Có thể duyệt như trả hàng.", en: "The new item is out of stock at this store. You can approve it as a return." },
   exchange_price_differs: { vi: "Món mới nay đã khác giá. Có thể duyệt như trả hàng.", en: "The new item now has a different price. You can approve it as a return." },
+  delivery_attempt_recorded: { vi: "Lần giao này đã được ghi nhận rồi. Hãy tải lại đơn để xem số lần giao.", en: "This visit has already been recorded. Reload the order to see the number of visits." },
+  new_trip_required: { vi: "Lần giao này đã được ghi nhận rồi. Hãy bắt đầu giao lại trước.", en: "This visit has already been recorded. Start the delivery again first." },
+  parcel_return_unavailable: { vi: "Kiện hàng này không đang trên đường về cửa hàng. Có thể một đồng nghiệp đã nhận lại rồi.", en: "This parcel is not on its way back to the store. A colleague may have taken it back already." },
   parcel_has_tracking: { vi: "Kiện hàng này đã có mã vận đơn nên không giao mô phỏng được. Hãy tải lại đơn.", en: "This parcel already has a tracking number, so its delivery cannot be simulated. Reload the order." },
   exchange_unavailable: { vi: "Món mới không còn bán. Có thể duyệt như trả hàng.", en: "The new item is no longer sold. You can approve it as a return." },
 };
@@ -92,8 +95,13 @@ function unitState(unit: Order["units"][number], order: Order) {
   return handedOver === "delivered" || handedOver === "collected" ? handedOver : "active";
 }
 
-function missedDelivery({ status, cash_delivery_attempts }: Order["shipments"][number], locale: Locale) {
+function missedDelivery({ status, cash_delivery_attempts }: Order["shipments"][number], cash: boolean, locale: Locale) {
   const vi = locale === "vi";
+  if (!cash) {
+    if (status === "returned") return vi ? "Không giao được hàng và hàng đã về cửa hàng. Tiền hàng được hoàn cho khách, không gồm phí giao hàng." : "The parcel could not be delivered and is back at the store. Its items are refunded, without the delivery fee.";
+    if (status === "returning") return vi ? "Không giao được hàng nên sẽ không giao lại. Khi hàng về cửa hàng, hãy kiểm tra hàng rồi ghi nhận ở đây. Lúc đó tiền hàng mới được hoàn." : "The parcel could not be delivered and will not be sent again. When the items are back at the store, inspect them and record it here. Only then are they refunded.";
+    if (status === "shipped" && cash_delivery_attempts) return vi ? "Lần giao đầu không gặp khách. Còn giao thêm một lần nữa. Nếu vẫn không gặp, kiện hàng phải về cửa hàng." : "The customer was missed on the first visit. One more visit is left. If they are missed again, the parcel comes back to the store.";
+  }
   if (status === "returned") return vi ? "Không giao được hàng nên sẽ không giao lại. Khách không phải trả tiền." : "The parcel could not be delivered and will not be sent again. The customer has nothing to pay.";
   if (status === "returning") return vi ? "Không giao được hàng nên sẽ không giao lại. Khách không phải trả tiền. Khi hàng về cửa hàng, hãy kiểm tra hàng rồi ghi nhận ở mục “Tiền mặt”." : "The parcel could not be delivered and will not be sent again. The customer has nothing to pay. When the items are back at the store, inspect them and record it under “Cash”.";
   if (status === "shipped" && cash_delivery_attempts) return vi ? "Lần giao đầu không gặp khách. Còn giao thêm một lần nữa. Nếu vẫn không gặp, đơn hàng bị hủy và khách không phải trả tiền." : "The customer was missed on the first visit. One more visit is left. If they are missed again, the order is cancelled and they have nothing to pay.";
@@ -203,7 +211,7 @@ export function StaffOrder({ locale, role }: { locale: Locale; role: string }) {
         locale={locale} busy={busy} error={problem} save={body => act("/handover", body)} />)}
       {data.shipments.map((row) => <section key={row.id} className="admin-panel">
         <h2>{vi ? "Giao hàng" : "Shipment"} · {storeOf(row.store_id)}</h2><p>{statusLabel(row.status, locale)}{!["returning", "returned", "cancelled"].includes(row.status) && ` · ${day(row.promised_on, locale)}`}{row.tracking && ` · ${row.tracking}`}</p>
-        {missedDelivery(row, locale) && <p>{missedDelivery(row, locale)}</p>}
+        {missedDelivery(row, !!data.cash, locale) && <p>{missedDelivery(row, !!data.cash, locale)}</p>}
         {data.state === "kept" && row.status === "preparing" && <form className="staff-actions" onSubmit={(event) => {
           event.preventDefault();
           void act(`/shipments/${row.id}/dispatch`, { tracking: new FormData(event.currentTarget).get("tracking") });
@@ -211,6 +219,7 @@ export function StaffOrder({ locale, role }: { locale: Locale; role: string }) {
           <WaitButton type="submit" busy={busy} error={problem}>{vi ? "Xác nhận gửi" : "Dispatch"}</WaitButton></form>}
         {data.state === "kept" && row.status === "shipped" && data.cash?.state !== "cash_due" && <WaitButton busy={busy} error={problem} onClick={() => void act(`/shipments/${row.id}/deliver`)}>{vi ? "Xác nhận đã giao" : "Mark delivered"}</WaitButton>}
         {(data.state === "kept" || row.status === "returned") && <TripDesk locale={locale} path={path} shipment={row} {...trips} name={data.shipments.length > 1 ? `${vi ? "Giao hàng mô phỏng" : "Simulated delivery"}, ${storeOf(row.store_id)}` : undefined} cash={data.cash?.state === "cash_due" ? formatPrice(data.cash.amount_minor, locale, "VND") : undefined} busy={busy} error={problem} act={act} />}
+        {data.state === "kept" && !data.cash && ["shipped", "returning"].includes(row.status) && <ParcelBack locale={locale} shipment={row} seen={trips.seen} busy={busy} error={problem} act={act} />}
       </section>)}
       <TripNotes locale={locale} {...trips} />
       {data.transfers.map((row) => <section key={row.id} className="admin-panel">
