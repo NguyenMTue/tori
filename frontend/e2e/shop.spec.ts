@@ -20,8 +20,8 @@ test("the list and a bike's page load the first photo before everything else", a
   await expect(wheel).toHaveCount(7);
   if (isMobile) for (const photo of await wheel.all()) await expect.poll(() => photo.evaluate((image: HTMLImageElement) => image.currentSrc)).toContain("-280.webp");
   await page.waitForLoadState("networkidle");
-  // Once early for the list itself, once for the filters.
-  expect(times("/api/bikes")).toBe(2);
+  // Once, early: the filters take their sizes from the same answer.
+  expect(times("/api/bikes")).toBe(1);
   // The Vietnamese files hold every Vietnamese letter and ₫.
   expect(asked.filter((path) => path.includes("-latin-ext-"))).toEqual([]);
   expect(asked.some((path) => /be-vietnam-pro-vietnamese-400/.test(path))).toBe(true);

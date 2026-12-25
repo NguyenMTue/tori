@@ -315,15 +315,16 @@ export function Admin({ locale, dark, setDark }: { locale: Locale; dark: boolean
     <aside className="admin-sidebar">
       <BrandLink to="/admin" />
       <AdminNav locale={locale} role={profile?.role} counts={counts} />
-      {allowed && <AdminMenu locale={locale} role={profile.role} counts={counts} />}
+      {/* While it is not known who is signed in, the menu and the line below keep their places. */}
+      {(allowed || profile === undefined) && <AdminMenu locale={locale} role={profile?.role} counts={counts} />}
       <div className="admin-appearance">
         <button aria-pressed={dark} onClick={() => setDark(!dark)}>{vi ? "Giao diện tối" : "Dark theme"}</button>
         <BirdControls locale={locale} />
       </div>
     </aside>
     <main className="admin-main">
-      {profile && <div className="admin-account">
-        <span>{profile.email}</span>
+      {profile !== null && <div className="admin-account" style={{ visibility: profile ? undefined : "hidden" }}>
+        <span>{profile?.email ?? "…"}</span>
         <button disabled={busy} onClick={() => void signOut()}>{vi ? "Đăng xuất" : "Sign out"}</button>
       </div>}
       {profile === undefined ? <Loading locale={locale} />
