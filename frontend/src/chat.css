@@ -95,8 +95,8 @@
 /* The footer ends above the bird, so nothing sits under it at the end of a page. */
 #root > .site-footer { padding-bottom: 5.5rem; }
 
-/* What the Tab key reaches scrolls to a place above the bird. */
-:root:has(.chat-open) { scroll-padding-bottom: 5.5rem; }
+/* What the Tab key reaches scrolls to a place above the bird. Not for the whole page: a pinned button would move it with every press. */
+.site-footer a { scroll-margin-bottom: 5.5rem; }
 
 /* Above the button that stops the film of the home page. */
 @media (min-width: 721px) {
@@ -104,7 +104,7 @@
 }
 /* Above the pay bar of the cart, which is as wide as in shop.css. */
 @media (max-width: 860px) {
-  :root:has(.cart-page .cart-lines) { scroll-padding-bottom: 10rem; }
+  .cart-page .cart-lines :is(a, button) { scroll-margin-bottom: 10rem; }
   body:has(.cart-page .cart-lines) .chat-open { bottom: calc(5.5rem + env(safe-area-inset-bottom)); }
 }
 /* The lines and the pay button of the cart end beside the bird. */
