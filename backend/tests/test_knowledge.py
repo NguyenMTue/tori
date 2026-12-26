@@ -9,7 +9,9 @@ from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from pathlib import Path
+from threading import Barrier
 from types import SimpleNamespace
+from uuid import uuid4
 
 import numpy as np
 import numpy.typing as npt
@@ -36,6 +38,7 @@ from tori.knowledge import (
     drawn_from,
     fill_vectors,
     folder,
+    learn_meanings,
     read,
     refresh,
     search,
@@ -339,6 +342,36 @@ def test_vietnamese_without_accents_does_not_ask_the_model(
     assert search(db, "bao lâu thì tiền về lại thẻ", "vi")
     assert search(db, "when do I get my money back", "en")
     assert len(read_by_model) == 2
+
+
+def test_two_threads_share_the_texts_that_have_no_vector(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = f"answer:{uuid4()}"
+    both, begun = Barrier(2, timeout=15), []
+
+    def embed(text: str) -> Vector:
+        begun.append(text)
+        if len(begun) <= 2:  # Neither goes on before the other has texts of its own.
+            both.wait()
+        return about(text)
+
+    monkeypatch.setattr(knowledge, "encoder", lambda: embed)
+    mine = KnowledgeText.source == source
+    try:
+        with Session(database_engine()) as db, db.begin():
+            add(db, [(source, f"{source} {n}") for n in range(400)], question=True)
+        with ThreadPoolExecutor(2) as pool:
+            list(pool.map(learn_meanings, [database_engine()] * 2))
+        with Session(database_engine()) as db:
+            blank = select(KnowledgeText.id).where(
+                mine, KnowledgeText.embedding.is_(None)
+            )
+            assert db.scalars(blank).all() == []
+        assert sum(source in text for text in begun) == 400  # Each only once.
+    finally:
+        with Session(database_engine()) as db, db.begin():
+            db.execute(delete(KnowledgeText).where(mine))
 
 
 def test_a_failing_model_leaves_the_letters(
