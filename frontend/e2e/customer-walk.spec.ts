@@ -22,3 +22,24 @@ test("the review of an order names the size and colour of each bike", async ({ p
   await page.getByRole("button", { name: "Kiểm tra đơn", exact: true }).click();
   await expect(page.locator(".checkout-review .cart-lines li")).toHaveText(/^Trek Marlin 6 Gen 3 · 1 × .* · Cỡ S, Lava$/);
 });
+
+for (const colorScheme of ["light", "dark"] as const) {
+  test(`a switch that is off can be seen, ${colorScheme}`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme });
+    await page.goto("/compare?bike=trek-marlin-6-gen-3&bike=giant-talon-1");
+    const track = page.locator("main .astryx-switch").first();
+    await expect(track).toBeVisible();
+    // Edge of the track against the page, 3:1 as WCAG 1.4.11 asks.
+    const contrast = await track.evaluate((element) => {
+      const light = (color: string) => {
+        const [r, g, b] = color.match(/[\d.]+/g)!.slice(0, 3).map((part) => Number(part) / 255).map((part) => part <= .04045 ? part / 12.92 : ((part + .055) / 1.055) ** 2.4);
+        return .2126 * r + .7152 * g + .0722 * b + .05;
+      };
+      const edge = getComputedStyle(element).boxShadow.match(/rgba?\([^)]*\)/)?.[0];
+      if (!edge) return 0;
+      const pair = [light(edge), light(getComputedStyle(document.body).backgroundColor)].sort((a, b) => a - b);
+      return pair[1] / pair[0];
+    });
+    expect(contrast).toBeGreaterThanOrEqual(3);
+  });
+}
