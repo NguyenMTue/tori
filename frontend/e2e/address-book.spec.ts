@@ -164,6 +164,18 @@ test("checkout chooses a saved address, previews it, and lets the buyer review b
       created_at: "2026-12-25T08:05:00Z",
       updated_at: "2026-12-25T08:05:00Z",
     },
+    {
+      id: "00000000-0000-4000-8000-000000000013",
+      label: "Nhà cũ",
+      recipient_name: "Nguyễn Chi",
+      phone: "0933333444",
+      locality: "da-nang",
+      ward: "Phường Hải Châu",
+      street: "55 Bạch Đằng",
+      is_default: false,
+      created_at: "2026-12-25T08:10:00Z",
+      updated_at: "2026-12-25T08:10:00Z",
+    },
   ];
   let quoteAsked = 0;
 
@@ -172,7 +184,7 @@ test("checkout chooses a saved address, previews it, and lets the buyer review b
   await page.route("**/api/me/rewards", (route) => route.fulfill({ status: 404 }));
   await page.route("**/api/checkout/payment-methods", (route) => route.fulfill({ json: { card: true, cash_methods: [], cash_sign_in_required: false } }));
   await page.route("**/api/stores", (route) => route.fulfill({ json: stores }));
-  await page.route("**/api/zones", (route) => route.fulfill({ json: zones }));
+  await page.route("**/api/zones", (route) => route.fulfill({ json: zones.filter((zone) => zone.locality !== "da-nang") }));
   await page.route("**/api/cart", (route) => route.fulfill({
     json: {
       checkout_id: "11111111-1111-4111-8111-111111111111",
@@ -229,6 +241,14 @@ test("checkout chooses a saved address, previews it, and lets the buyer review b
   await expect(picker).toBeVisible();
   await expect(page.locator(".checkout-address-preview")).toContainText("12 Hàng Đào, Phường Hoàn Kiếm, Thành phố Hà Nội");
   await expect(page.getByRole("textbox", { name: "Họ và tên" })).toHaveValue("");
+
+  // Saved while the shop still delivered there: named in full, and never half filled in.
+  await picker.selectOption(saved[2].id);
+  await expect(page.locator(".checkout-address-preview")).toContainText("55 Bạch Đằng, Phường Hải Châu, Thành phố Đà Nẵng");
+  const use = page.getByRole("button", { name: "Dùng địa chỉ này" });
+  await expect(use).toBeDisabled();
+  await expect(use).toHaveAccessibleDescription("Chúng tôi không còn giao tới khu vực của địa chỉ này. Hãy chọn địa chỉ khác.");
+  await expect(page.getByText("Đã điền thông tin từ sổ địa chỉ")).toHaveCount(0);
 
   await picker.selectOption(saved[1].id);
   await expect(page.locator(".checkout-address-preview")).toContainText("88 Đồng Khởi, Phường Sài Gòn, Thành phố Hồ Chí Minh");
