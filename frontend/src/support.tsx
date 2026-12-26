@@ -70,8 +70,8 @@ export function Support({ locale }: { locale: Locale }) {
         const next = await request<Inbox>("threads", undefined, signal);
         if (signal.aborted) return;
         setInbox(next);
-        // On arrival a visitor goes on with their open chat, so that nobody queues twice.
-        const open = !arrived.current && !selected && (next.role === "customer" || next.role === "guest") && next.threads.find(t => !t.closed);
+        // On arrival a visitor goes on with their newest open chat, so that nobody queues twice.
+        const open = !arrived.current && !selected && (next.role === "customer" || next.role === "guest") && next.threads.findLast(t => !t.closed);
         arrived.current = true;
         if (open) return select(open.id);
         const current = next.threads.find(t => t.id === selected);

@@ -99,6 +99,10 @@ for (const locale of ["vi", "en"] as const) test(`a visitor comes back to the op
   threads = threads.slice(0, 1);
   await page.reload();
   await expect(question).toBeVisible();
+  // Of several open chats the newest one goes on; the server lists the oldest first.
+  threads = [chat, { ...chat, id: "new222", position: 4, created_at: "2026-12-18T00:00:00Z" }];
+  await page.reload();
+  await expect(page.getByRole("button", { name: "new222" })).toHaveAttribute("aria-pressed", "true");
 });
 
 for (const locale of ["vi", "en"] as const) test(`a guest reads what works without an account and keeps the summary through the sign-in (${locale})`, async ({ page }) => {
