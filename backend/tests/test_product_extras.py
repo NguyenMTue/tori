@@ -636,3 +636,9 @@ def test_product_video_crud_guards_audit_and_public_projection(
         )
     assert actions.count("video.save") == 2
     assert actions.count("video.delete") == 1
+    logged = admin.get("/api/admin/audit", params={"action": "video.save"}).json()
+    newest = next(
+        row for row in logged["entries"] if row["subject_id"] == str(w.bike_oos_id)
+    )
+    assert newest["target"]
+    assert newest["changes"]["source_url"][1] == "https://vimeo.com/123456789"
