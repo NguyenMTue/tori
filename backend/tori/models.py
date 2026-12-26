@@ -49,6 +49,13 @@ class AdminAuditEvent(Base):
     subject_id: Mapped[str | None] = mapped_column(Text)
     store_id: Mapped[int | None]
     details: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
+    order_id: Mapped[UUID | None] = mapped_column(Uuid)
+    # `changes` is NULL only in rows from before it was recorded.
+    target: Mapped[dict[str, str] | None] = mapped_column(JSONB(none_as_null=True))
+    changes: Mapped[dict[str, list[Any]] | None] = mapped_column(
+        JSONB(none_as_null=True)
+    )
+    reason_ref: Mapped[str | None] = mapped_column(Text)
 
 
 class Store(Base):
@@ -565,6 +572,43 @@ class SetupItem(Base):
     )
     position: Mapped[int] = mapped_column(primary_key=True)
     selection: Mapped[dict[str, JsonValue]] = mapped_column(JSONB)
+
+
+class CustomerAddress(Base):
+    __tablename__ = "customer_addresses"
+    __table_args__ = (
+        CheckConstraint(
+            "length(btrim(recipient_name)) > 0 "
+            "AND length(btrim(phone)) > 0 "
+            "AND length(btrim(locality)) > 0 "
+            "AND length(btrim(street)) > 0",
+            name="non_empty",
+        ),
+        Index(
+            "uq_customer_addresses_default",
+            "user_id",
+            unique=True,
+            postgresql_where=text("is_default"),
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    user_id: Mapped[UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    label: Mapped[str | None] = mapped_column(Text)
+    recipient_name: Mapped[str] = mapped_column(Text)
+    phone: Mapped[str] = mapped_column(Text)
+    locality: Mapped[str] = mapped_column(Text)
+    ward: Mapped[str | None] = mapped_column(Text)
+    street: Mapped[str] = mapped_column(Text)
+    is_default: Mapped[bool] = mapped_column(server_default=text("false"))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
 
 
 class CartLine(Base):
@@ -1284,12 +1328,14 @@ class ReturnPhoto(Base):
     __tablename__ = "return_photos"
     __table_args__ = (
         CheckConstraint(
-            "(claim_id IS NULL AND trade_in_id IS NULL) OR content IS NOT NULL",
+            "(claim_id IS NULL AND trade_in_id IS NULL AND warranty_id IS NULL) OR "
+            "content IS NOT NULL",
             name="sent",
         ),
         CheckConstraint(
             "(claim_id IS NULL OR order_id IS NOT NULL) AND "
-            "(order_id IS NULL OR trade_in_id IS NULL)",
+            "(order_id IS NULL OR trade_in_id IS NULL) AND "
+            "(warranty_id IS NULL OR (order_id IS NOT NULL AND claim_id IS NULL))",
             name="subject",
         ),
         Index("ix_return_photos_owner_id", "owner_id", "created_at"),
@@ -1303,6 +1349,9 @@ class ReturnPhoto(Base):
     )
     trade_in_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("trade_ins.id"), index=True
+    )
+    warranty_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("warranty_requests.id"), index=True
     )
     owner_id: Mapped[UUID] = mapped_column(Uuid)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

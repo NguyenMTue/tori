@@ -1451,3 +1451,98 @@ def test_fit_evidence_list_filter_withdraw_and_audit_actions(
         assert (
             client.get("/api/admin/audit", params={"action": action}).status_code == 200
         )
+
+
+def test_the_change_log_names_brand_tag_size_and_hotspot_changes(
+    cat_workspace: FixtureData,
+) -> None:
+    w = cat_workspace
+    client = TestClient(app, base_url=origin, client=(w.unique, 5000))
+    sign_in(client, w.unique, "admin")
+    brand, tag = f"br-{w.unique}-log", f"tg-{w.unique}-log"
+    bike = f"/api/admin/bikes/{w.bike_slug}"
+
+    def send(method: str, path: str, data: Any = None) -> Any:
+        answer = client.request(method, path, headers=headers, json=data)
+        assert answer.is_success, answer.text
+        return answer.json() if answer.content else None
+
+    def last(action: str, **facts: Any) -> Any:
+        params: dict[str, str | int] = {"action": action, "limit": 1}
+        entry = client.get("/api/admin/audit", params=params).json()["entries"][0]
+        assert entry["changes"] == facts
+        return entry["target"]
+
+    old, new = f"Old {w.unique}", f"New {w.unique}"
+    send("POST", "/api/admin/brands", {"code": brand, "name": old})
+    assert last("brand.create", name=[old]) == {"vi": old, "en": old}
+    send("PATCH", f"/api/admin/brands/{brand}", {"name": new, "revision": 1})
+    assert last("brand.update", name=[old, new])["vi"] == old
+    send("POST", "/api/admin/tags", {"code": tag, "name_vi": "Nhẹ", "name_en": "Light"})
+    assert last("tag.create", name_vi=["Nhẹ"], name_en=["Light"])["en"] == "Light"
+
+    shown = send("GET", f"/api/admin/products/{w.bike_slug}")
+    copy = {
+        language: {key: text[key] for key in ("name", "description")}
+        for language, text in shown["translations"].items()
+    }
+    edit = {"revision": shown["revision"], "vi": copy["vi"], "en": copy["en"]}
+    edit |= {"brand_code": brand, "tags": [tag]}
+    send("PATCH", f"/api/admin/products/{w.bike_slug}", edit)
+    names = {"vi": "Nhẹ", "en": "Light"}
+    last("product.edit", brand=[None, new], tags=[None, names])
+    edit |= {"revision": edit["revision"] + 1, "brand_code": None, "tags": []}
+    send("PATCH", f"/api/admin/products/{w.bike_slug}", edit)
+    last("product.edit", brand=[new, None], tags=[names, None])
+
+    for kind, code in (("brand", brand), ("tag", tag)):
+        send("POST", f"/api/admin/{kind}s/{code}/retire")
+        last(f"{kind}.retire", retired=[False, True])
+        send("POST", f"/api/admin/{kind}s/{code}/reactivate")
+        last(f"{kind}.reactivate", retired=[True, False])
+        send("DELETE", f"/api/admin/{kind}s/{code}")
+    assert last("brand.delete", name=[new])["vi"] == new
+    assert last("tag.delete", name_vi=["Nhẹ"], name_en=["Light"]) == names
+
+    size = send("GET", f"{bike}/size-rules")["variant_sizes"][0]
+    rule = {
+        "size": size,
+        "min_cm": 160,
+        "max_cm": 172.5,
+        "source_url": "https://example.test/chart",
+        "chart_version": "v1",
+        "region": "VN",
+        "model_year": 2026,
+        "verified_on": "2026-12-01",
+    }
+    send("PUT", f"{bike}/size-rules", {"rules": [rule]})
+    chart = "v1, VN 2026, 2026-12-01, https://example.test/chart"
+    sizes = [f"{size}: 160–172.5 cm"]
+    last("size_rule.save", sizes=[None, sizes], chart=[None, [chart]])
+
+    now = datetime.now(UTC)
+    with Session(database_engine()) as db, db.begin():
+        db.add(
+            ProductMedia(
+                product_id=w.bike_product_id,
+                finish_name="Black",
+                version="log-1",
+                poster_path=f"/cutouts/{w.bike_slug}.webp",
+                angle_paths=[],
+                glb_path=f"/models/{w.bike_slug}.glb",
+                rights_record="test",
+                photo_reviewed_at=now,
+                reviewed_at=now,
+            )
+        )
+    point = {"vi": "Van", "en": "Valve", "interface": "valve"}
+    made = send("POST", f"{bike}/hotspots", point | {"variant_id": w.bike_variant_id})
+    at = f"{bike}/hotspots/{made['id']}"
+    send("PATCH", at, point | {"dimension": "Presta", "reviewed": False})
+    target = last("hotspot.update", dimension=[None, "Presta"], reviewed=[True, False])
+    assert target["vi"].endswith("(Van)") and target["en"].endswith("(Valve)")
+    send("DELETE", at)
+    gone = client.get("/api/admin/audit", params={"action": "hotspot.delete"})
+    entry = gone.json()["entries"][0]
+    assert entry["target"] == target
+    assert entry["changes"]["variant"] == [w.bike_variant_sku]

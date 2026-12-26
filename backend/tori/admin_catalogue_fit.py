@@ -21,7 +21,9 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from tori.admin import Administrator
-from tori.admin_audit import audit_change
+from tori.admin_audit import AuditField, Names, audit_change, changed, named
+from tori.admin_audit import fields as audit_fields
+from tori.admin_audit import product_names as audit_names
 from tori.auth import require_origin
 from tori.db import Database
 from tori.handover import Point
@@ -151,7 +153,14 @@ def create_brand(data: BrandCreate, db: Database, user: Administrator) -> BrandV
         raise HTTPException(409, detail={"code": "brand_name_exists"}) from None
     if row is None:
         raise HTTPException(409, detail={"code": "brand_exists"})
-    audit_change(db, user.id, "brand.create", subject_id=row.code)
+    audit_change(
+        db,
+        user.id,
+        "brand.create",
+        subject_id=row.code,
+        target=row.name,
+        changes={"name": [row.name]},
+    )
     result = brand_view(db, row)
     db.commit()
     return result
@@ -173,6 +182,7 @@ def update_brand(
     )
     if clash is not None:
         raise HTTPException(409, detail={"code": "brand_name_exists"})
+    before = row.name
     row.name = data.name
     row.revision += 1
     try:
@@ -180,7 +190,14 @@ def update_brand(
     except IntegrityError:
         db.rollback()
         raise HTTPException(409, detail={"code": "brand_name_exists"}) from None
-    audit_change(db, user.id, "brand.update", subject_id=row.code)
+    audit_change(
+        db,
+        user.id,
+        "brand.update",
+        subject_id=row.code,
+        target=before,
+        changes=changed({"name": before}, {"name": row.name}),
+    )
     result = brand_view(db, row)
     db.commit()
     return result
@@ -189,9 +206,17 @@ def update_brand(
 @router.post("/admin/brands/{code}/retire", dependencies=mutation)
 def retire_brand(code: CodePath, db: Database, user: Administrator) -> BrandView:
     row = locked_brand(db, code)
+    was = row.retired
     row.retired = True
     row.revision += 1
-    audit_change(db, user.id, "brand.retire", subject_id=row.code)
+    audit_change(
+        db,
+        user.id,
+        "brand.retire",
+        subject_id=row.code,
+        target=row.name,
+        changes=changed({"retired": was}, {"retired": True}),
+    )
     result = brand_view(db, row)
     db.commit()
     return result
@@ -200,9 +225,17 @@ def retire_brand(code: CodePath, db: Database, user: Administrator) -> BrandView
 @router.post("/admin/brands/{code}/reactivate", dependencies=mutation)
 def reactivate_brand(code: CodePath, db: Database, user: Administrator) -> BrandView:
     row = locked_brand(db, code)
+    was = row.retired
     row.retired = False
     row.revision += 1
-    audit_change(db, user.id, "brand.reactivate", subject_id=row.code)
+    audit_change(
+        db,
+        user.id,
+        "brand.reactivate",
+        subject_id=row.code,
+        target=row.name,
+        changes=changed({"retired": was}, {"retired": False}),
+    )
     result = brand_view(db, row)
     db.commit()
     return result
@@ -224,7 +257,14 @@ def delete_brand(code: CodePath, db: Database, user: Administrator) -> Response:
         raise HTTPException(
             409, detail={"code": "brand_in_use", "product_count": 1}
         ) from None
-    audit_change(db, user.id, "brand.delete", subject_id=code)
+    audit_change(
+        db,
+        user.id,
+        "brand.delete",
+        subject_id=code,
+        target=row.name,
+        changes={"name": [row.name]},
+    )
     db.commit()
     return no_store_204()
 
@@ -322,7 +362,14 @@ def create_tag(data: TagCreate, db: Database, user: Administrator) -> TagView:
     )
     if row is None:
         raise HTTPException(409, detail={"code": "tag_exists"})
-    audit_change(db, user.id, "tag.create", subject_id=row.code)
+    audit_change(
+        db,
+        user.id,
+        "tag.create",
+        subject_id=row.code,
+        target=named(row),
+        changes=changed(None, audit_fields(row, "name_vi", "name_en")),
+    )
     result = tag_view(db, row)
     db.commit()
     return result
@@ -337,10 +384,18 @@ def update_tag(
         raise HTTPException(
             409, detail={"code": "tag_changed", "revision": row.revision}
         )
+    target, before = named(row), audit_fields(row, "name_vi", "name_en")
     row.name_vi = data.name_vi
     row.name_en = data.name_en
     row.revision += 1
-    audit_change(db, user.id, "tag.update", subject_id=row.code)
+    audit_change(
+        db,
+        user.id,
+        "tag.update",
+        subject_id=row.code,
+        target=target,
+        changes=changed(before, audit_fields(row, "name_vi", "name_en")),
+    )
     result = tag_view(db, row)
     db.commit()
     return result
@@ -349,9 +404,17 @@ def update_tag(
 @router.post("/admin/tags/{code}/retire", dependencies=mutation)
 def retire_tag(code: CodePath, db: Database, user: Administrator) -> TagView:
     row = locked_tag(db, code)
+    was = row.retired
     row.retired = True
     row.revision += 1
-    audit_change(db, user.id, "tag.retire", subject_id=row.code)
+    audit_change(
+        db,
+        user.id,
+        "tag.retire",
+        subject_id=row.code,
+        target=named(row),
+        changes=changed({"retired": was}, {"retired": True}),
+    )
     result = tag_view(db, row)
     db.commit()
     return result
@@ -360,9 +423,17 @@ def retire_tag(code: CodePath, db: Database, user: Administrator) -> TagView:
 @router.post("/admin/tags/{code}/reactivate", dependencies=mutation)
 def reactivate_tag(code: CodePath, db: Database, user: Administrator) -> TagView:
     row = locked_tag(db, code)
+    was = row.retired
     row.retired = False
     row.revision += 1
-    audit_change(db, user.id, "tag.reactivate", subject_id=row.code)
+    audit_change(
+        db,
+        user.id,
+        "tag.reactivate",
+        subject_id=row.code,
+        target=named(row),
+        changes=changed({"retired": was}, {"retired": False}),
+    )
     result = tag_view(db, row)
     db.commit()
     return result
@@ -382,7 +453,14 @@ def delete_tag(code: CodePath, db: Database, user: Administrator) -> Response:
         raise HTTPException(
             409, detail={"code": "tag_in_use", "product_count": 1}
         ) from None
-    audit_change(db, user.id, "tag.delete", subject_id=code)
+    audit_change(
+        db,
+        user.id,
+        "tag.delete",
+        subject_id=code,
+        target=named(row),
+        changes=changed(None, audit_fields(row, "name_vi", "name_en")),
+    )
     db.commit()
     return no_store_204()
 
@@ -582,6 +660,20 @@ def load_size_rules(db: Session, product_id: int) -> list[SizeRuleItem]:
     return sorted(items, key=lambda item: (item.min_cm, item.max_cm, item.size))
 
 
+def size_rule_facts(db: Session, product_id: int) -> dict[AuditField, Any]:
+    rules = load_size_rules(db, product_id)
+    charts = (
+        f"{rule.chart_version}, {rule.region} {rule.model_year}, "
+        f"{rule.verified_on}, {rule.source_url}"
+        for rule in rules
+    )
+    return {
+        "sizes": [f"{rule.size}: {rule.min_cm:g}–{rule.max_cm:g} cm" for rule in rules]
+        or None,
+        "chart": list(dict.fromkeys(charts)) or None,
+    }
+
+
 @router.get("/admin/size-rules")
 def list_bike_size_summaries(
     db: Database, user: Administrator
@@ -636,6 +728,7 @@ def replace_bike_size_rules(
     bike = find_bike_product(db, slug, lock=True)
     allowed_sizes = bike_variant_sizes(db, bike.id)
     ordered = validate_size_rules(data.rules, allowed_sizes)
+    before = size_rule_facts(db, bike.id)
     db.execute(delete(SizeRule).where(SizeRule.product_id == bike.id))
     db.flush()
     for rule in ordered:
@@ -652,7 +745,14 @@ def replace_bike_size_rules(
             )
         )
     db.flush()
-    audit_change(db, user.id, "size_rule.save", subject_id=bike.slug)
+    audit_change(
+        db,
+        user.id,
+        "size_rule.save",
+        subject_id=bike.slug,
+        target=audit_names(db, bike.id),
+        changes=changed(before, size_rule_facts(db, bike.id)),
+    )
     name_vi, name_en = product_names(db, bike.id, bike.slug)
     view = BikeSizeRulesView(
         slug=bike.slug,
@@ -1010,6 +1110,30 @@ def list_bike_hotspots(
     )
 
 
+def hotspot_facts(db: Session, row: PartHotspot) -> dict[AuditField, Any]:
+    details = row.details
+    return {
+        "name_vi": details["vi"],
+        "name_en": details["en"],
+        "variant": db.get_one(Variant, row.variant_id).sku,
+        "version": row.revision,
+        "model": db.get_one(ProductMedia, row.media_id).glb_path,
+        "interface": details["interface"],
+        "position": details.get("position"),
+        "dimension": details.get("dimension"),
+        "skus": details["skus"] or None,
+        "services": details["services"] or None,
+        "reviewed": row.reviewed_at is not None,
+    }
+
+
+def hotspot_target(db: Session, bike: Product, row: PartHotspot) -> Names:
+    return {
+        locale: f"{name} ({row.details[locale]})"
+        for locale, name in audit_names(db, bike.id).items()
+    }
+
+
 @router.post("/admin/bikes/{slug}/hotspots", status_code=201, dependencies=mutation)
 def create_bike_hotspot(
     slug: SlugPath, data: HotspotCreate, db: Database, user: Administrator
@@ -1028,7 +1152,14 @@ def create_bike_hotspot(
     )
     db.add(row)
     db.flush()
-    audit_change(db, user.id, "hotspot.create", subject_id=row.id)
+    audit_change(
+        db,
+        user.id,
+        "hotspot.create",
+        subject_id=row.id,
+        target=hotspot_target(db, bike, row),
+        changes=changed(None, hotspot_facts(db, row)),
+    )
     view = hotspot_view(row, variant, media)
     db.commit()
     return view
@@ -1065,6 +1196,7 @@ def update_bike_hotspot(
     )
     media = resolve_hotspot_media(db, bike, variant, media_id)
     details = validate_hotspot_details(db, data)
+    target, before = hotspot_target(db, bike, row), hotspot_facts(db, row)
     row.variant_id = variant.id
     row.media_id = media.id
     if data.sync_revision:
@@ -1075,7 +1207,14 @@ def update_bike_hotspot(
     elif not data.reviewed:
         row.reviewed_at = None
     db.flush()
-    audit_change(db, user.id, "hotspot.update", subject_id=row.id)
+    audit_change(
+        db,
+        user.id,
+        "hotspot.update",
+        subject_id=row.id,
+        target=target,
+        changes=changed(before, hotspot_facts(db, row)),
+    )
     view = hotspot_view(row, variant, media)
     db.commit()
     return view
@@ -1091,8 +1230,16 @@ def delete_bike_hotspot(
 ) -> Response:
     bike = find_bike_product(db, slug)
     row = locked_bike_hotspot(db, bike, hotspot_id)
+    target, facts = hotspot_target(db, bike, row), hotspot_facts(db, row)
     db.delete(row)
     db.flush()
-    audit_change(db, user.id, "hotspot.delete", subject_id=hotspot_id)
+    audit_change(
+        db,
+        user.id,
+        "hotspot.delete",
+        subject_id=hotspot_id,
+        target=target,
+        changes=changed(None, facts),
+    )
     db.commit()
     return no_store_204()
