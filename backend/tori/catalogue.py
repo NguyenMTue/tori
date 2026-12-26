@@ -626,8 +626,10 @@ def similar_products(
             func.min(Variant.price_vnd),
             func.sum(quantity),
             func.array_agg(size_option.distinct()).filter(size_option != ""),
+            public_brand_name(),
         )
         .outerjoin(Bike, Product.bike_id == Bike.id)
+        .outerjoin(Brand, Product.brand_code == Brand.code)
         .join(ProductCategory, Product.category == ProductCategory.code)
         .join(ProductTranslation, ProductTranslation.product_id == Product.id)
         .join(Variant, Variant.product_id == Product.id)
@@ -641,7 +643,14 @@ def similar_products(
             visible_variants,
             quantity > 0,
         )
-        .group_by(Product.id, Bike.demo, ProductTranslation.name, label)
+        .group_by(
+            Product.id,
+            Bike.demo,
+            ProductTranslation.name,
+            label,
+            Brand.name,
+            Brand.retired,
+        )
         .limit(limit)
     )
     if source_price is not None:
@@ -662,9 +671,7 @@ def similar_products(
             category=product.category,
             category_name=category_name,
             name=name,
-            brand=brand
-            if isinstance(brand := product.provenance.get("brand"), str)
-            else None,
+            brand=brand,
             demo=bool(demo),
             revision=product.revision,
             poster_path=photo_url(photo_id)
@@ -688,6 +695,7 @@ def similar_products(
             price,
             stock,
             sizes,
+            brand,
         ) in rows
     ]
 
