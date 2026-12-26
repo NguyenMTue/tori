@@ -86,11 +86,12 @@ are logged and waited out. Delivery is at-least-once: an accepted send with a lo
 response or interrupted acknowledgment can be retried.
 
 Order mails (confirmed, ready to collect, shipped, delivered, missed visit, not
-delivered, back at the store, withdrawn fit) go through the same outbox, in the
-language of the order. The worker checks the order again when it prepares each one
+delivered, back at the store, withdrawn fit, warranty answer) go through the same
+outbox, in the language of the order. The worker checks the order again when it prepares each one
 and closes it without sending if it is no longer true. All but the confirmation are
 also closed after waiting more than 24 hours.
-Account mails carry both languages.
+Account mails carry both languages. The mails that say the store answered a trade-in,
+a repair visit or a chat use the language of the newest order when there is one.
 
 ## Demo data and accounts
 
