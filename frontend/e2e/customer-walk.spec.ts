@@ -37,6 +37,20 @@ for (const [path, name] of [["/cart", "Wahoo RPM Cadence Sensor"], ["/bikes", "X
   });
 }
 
+test("the bikes of the wheel sizes stand below the size buttons on a small window", async ({ page }) => {
+  await page.setViewportSize(zoomed);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  const picks = page.getByRole("group", { name: "Cỡ bánh" }).getByRole("button");
+  await expect(picks.first()).toBeVisible();
+  for (const pick of await picks.all()) {
+    await pick.click();
+    const bike = (await page.locator('.scale-bike[data-on="true"]').boundingBox())!;
+    const buttons = (await pick.boundingBox())!;
+    expect.soft(bike.y, (await pick.textContent())!).toBeGreaterThanOrEqual(buttons.y + buttons.height);
+  }
+});
+
 test("the review of an order names the size and colour of each bike", async ({ page }) => {
   await page.goto("/");
   await addToCart(page, "TORI-TREK-MARLIN-6-GEN-3-4");
