@@ -4,7 +4,8 @@ import { formatPrice, type Locale } from "./api";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
 import { ConfirmButton } from "./confirm-button";
-import { rewardNumber, type Wallet } from "./rewards";
+import { rewardNumber } from "./reward-number";
+import type { Wallet } from "./rewards";
 import { request, RequestError, requestError, useAdminData } from "./staff-request";
 import type { TradeIn } from "./trade-in";
 
