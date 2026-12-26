@@ -4,7 +4,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "f_brands_tags"
-down_revision = "f_role_reasons"
+down_revision = "f_product_videos"
 branch_labels = None
 depends_on = None
 
