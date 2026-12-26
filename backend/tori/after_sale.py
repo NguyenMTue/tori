@@ -10,6 +10,7 @@ from sqlalchemy import Select, func, select
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
+from tori.account_mail import notify_account
 from tori.admin_audit import audit_change
 from tori.aftercare import action_digest, cancel_goods, replay
 from tori.availability import sellable_quantity, sellable_variant
@@ -730,7 +731,11 @@ def decide_trade_in(
             if row.proposed_vnd is not None or action == "reject"
             else f"trade:{row.revision}",
         )
-        return staff_view(db, actor, row, db.get_one(User, row.user_id).email)
+        customer = db.get_one(User, row.user_id)
+        # Not while a large quote waits for an administrator, nor when one refuses it.
+        if not {"submitted", "rejected"} & flags.keys():
+            notify_account(db, "trade_in_answer", customer)
+        return staff_view(db, actor, row, customer.email)
 
 
 class HandoverRefusal(BaseModel):

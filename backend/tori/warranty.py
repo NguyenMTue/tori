@@ -45,7 +45,7 @@ from tori.models import (
     WarrantyRequest,
     removed,
 )
-from tori.orders import IdempotencyKey
+from tori.orders import IdempotencyKey, queue
 from tori.rates import database_time, local_time
 from tori.staff_desk import order_scope, warranty_scope
 from tori.warranty_terms import Term, product_terms
@@ -428,6 +428,8 @@ def update_request(
             now,
             details={"note": data.note} if data.note else None,
         )
+        if data.status in ("accepted", "refused"):
+            queue(db, order, "notify_warranty", f":{row.id}:{data.status}")
         audit_change(
             db,
             actor.id,

@@ -9,6 +9,7 @@ from sqlalchemy import and_, func, select
 from sqlalchemy.orm import aliased
 
 from tori.accents import fold, folded
+from tori.account_mail import notify_account
 from tori.admin_audit import audit_change, changed
 from tori.booking_api import (
     BookingDetail,
@@ -32,6 +33,7 @@ from tori.models import (
     RepairStockMovement,
     Service,
     Store,
+    User,
     Variant,
 )
 from tori.orders import lock_inventory, lock_variants
@@ -508,6 +510,11 @@ def issue_quote(
             },
             reason_ref=f"quote:{quote.version}",
         )
+        # A guest is no user and gets no mail.
+        customer = db.get(User, db.get_one(Assessment, booking.id).principal)
+        if customer is not None:
+            path = f"/workshop/bookings/{booking.id}"
+            notify_account(db, "repair_quote", customer, path=path)
         return staff_quote_view(db, booking, [quote, *quotes])
 
 
