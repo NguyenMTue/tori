@@ -214,6 +214,24 @@ function account(email: string | null | undefined, id: string | undefined, local
 
 export const kindName = (action: string, locale: Locale) => kinds[action] ? pick(locale, kinds[action].name) : action;
 
+/** The sentence of `happened` in pieces: a text in the other language names it, and staff's own words stand alone. */
+export function pieces(entry: Change, locale: Locale): { text: string; lang?: Locale }[] {
+  const marked: { text: string; lang?: Locale }[] = Object.entries(entry.changes ?? {}).flatMap(([name, values]) => {
+    const lang = name.endsWith("_vi") ? "vi" : name.endsWith("_en") ? "en" : locale;
+    return lang === locale ? [] : values.filter((value) => typeof value === "string" && value).map((value) => ({ text: quoted(value as never, locale), lang }));
+  });
+  if (entry.reason && entry.reason !== "[deleted]") marked.push({ text: entry.reason });
+  const found: ReturnType<typeof pieces> = [];
+  let rest = happened(entry, locale);
+  for (const piece of marked) {
+    const at = piece.lang ? rest.indexOf(piece.text) : rest.lastIndexOf(piece.text);
+    if (at < 0) continue;
+    found.push({ text: rest.slice(0, at) }, piece);
+    rest = rest.slice(at + piece.text.length);
+  }
+  return [...found, { text: rest }].filter(({ text }) => text);
+}
+
 /** Who changed what, from which value to which value, and why. */
 export function happened(entry: Change, locale: Locale) {
   const actor = account(entry.actor_email, entry.actor_id, locale);

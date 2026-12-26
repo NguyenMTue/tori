@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { Link } from "react-router";
 import { formatPrice, orderCode, type Currency, type Locale } from "./api";
-import { happened, kindName, kinds, type Change } from "./change-log-words";
+import { kindName, kinds, pieces, type Change } from "./change-log-words";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
 import { NativeSelect } from "./components/ui/native-select";
@@ -78,7 +78,7 @@ export function StaffAudit({ locale }: { locale: Locale }) {
         {data.entries.map((entry) => { const store = stores?.find((item) => item.id === entry.store_id); return <li className="admin-panel" key={entry.id}>
           <strong>{kindName(entry.action, locale)}</strong>
           <p><time dateTime={entry.occurred_at}>{new Intl.DateTimeFormat(vi ? "vi-VN" : "en-US", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Ho_Chi_Minh" }).format(new Date(entry.occurred_at))}</time></p>
-          <p>{happened(entry, locale)}</p>
+          <p>{pieces(entry, locale).map(({ text, lang }, index) => <span key={index} lang={lang}>{text}</span>)}</p>
           {!entry.changes && !entry.details && <p><small>{vi ? "Mục này được ghi khi nhật ký chưa lưu tên và giá trị trước, sau." : "This entry was written without names and without the values before and after."}</small></p>}
           {!entry.changes && entry.subject_id && <p>{vi ? "Mã đối tượng" : "Subject ID"}: {entry.subject_id}</p>}
           {entry.order_id && <p>{vi ? "Đơn hàng" : "Order"}: <Link to={`/admin/orders/${entry.order_id}`}>{orderCode(entry.order_id)}</Link></p>}

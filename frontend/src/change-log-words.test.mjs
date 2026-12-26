@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 
-import { fields, happened, kinds } from "./change-log-words";
+import { fields, happened, kinds, pieces } from "./change-log-words";
 
 const server = (file) => readFileSync(new URL(`../../backend/tori/${file}`, import.meta.url), "utf8");
 const names = (type) => [...server("admin_audit.py").match(new RegExp(`^${type} = Literal\\[([^\\]]*)\\]`, "m"))[1].matchAll(/^ +"([\w.]+)",/gm)].map(([, name]) => name);
@@ -61,4 +61,14 @@ test("an older entry stays a sentence and claims no values", () => {
   expect(say({ action: "discount.policy", target: null, changes: null })).toBe("an@example.test đã đổi giới hạn giảm giá.");
   expect(say({ action: "product.edit", target: null, changes: null }, "en")).toBe("an@example.test edited a product.");
   expect(say({ action: "future.action", target: null, changes: { odd: [1, 2] } }, "en")).toBe("an@example.test: future.action.");
+});
+
+test("a text in the other language says so, and the sentence stays whole", () => {
+  const change = { ...entry, action: "launch.create", target: { vi: "Áo mưa", en: "Rain cape" }, changes: { name_en: ["Rain cape"], name_vi: ["Áo mưa"], intro_vi: ["Che cả người", "Che xe"] } };
+  for (const [locale, foreign] of [["en", ["“Áo mưa”", "“Che cả người”", "“Che xe”"]], ["vi", ["“Rain cape”"]]]) {
+    const parts = pieces(change, locale);
+    expect(parts.map(({ text }) => text).join("")).toBe(happened(change, locale));
+    expect(parts.filter(({ lang }) => lang).map(({ text }) => text)).toEqual(foreign);
+    expect(parts.at(-1)).toEqual({ text: "Đếm lại" });
+  }
 });
