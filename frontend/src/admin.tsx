@@ -1,5 +1,4 @@
 import { Support } from "./support";
-import { StaffAudit } from "./staff-audit";
 import { StaffDeletions } from "./staff-deletions";
 import { StaffRefunds } from "./staff-refunds";
 import { StaffReturns } from "./staff-returns";
@@ -45,6 +44,7 @@ import "./staff-desk.css";
 
 // Loaded when opened: every staff page carries the rest of this file.
 const AssessmentDesk = lazyPage(async () => (await import("./workshop")).AssessmentDesk);
+const StaffAudit = lazyPage(async () => (await import("./staff-audit")).StaffAudit);
 const AdminLaunch = lazyPage(async () => (await import("./admin-launch")).AdminLaunch);
 
 type Profile = { email: string; role: string };

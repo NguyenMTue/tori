@@ -1815,6 +1815,11 @@ def test_a_large_quote_waits_for_an_administrator(shop: Shop) -> None:
         )
         return answer.status_code, answer.json()
 
+    def why() -> str | None:
+        entries = admin.get("/api/admin/audit", params={"limit": 1}).json()["entries"]
+        reason: str | None = entries[0]["reason"]
+        return reason
+
     before = seen()
     with TestClient(app, base_url=origin, client=(f"big-{sku}", 5000)) as desk:
         staff_login(desk, stores[0])
@@ -1827,6 +1832,7 @@ def test_a_large_quote_waits_for_an_administrator(shop: Shop) -> None:
             None,
             20_000_000,
         )
+        assert why() == "Carbon frame"
         # The customer reads the same answer as before, with no trace of the amount.
         assert seen() == before
         assert decide(desk, "approve")[0] == 403
@@ -1838,6 +1844,7 @@ def test_a_large_quote_waits_for_an_administrator(shop: Shop) -> None:
         status, refused = decide(admin, "reject", note="Too high")
         assert status == 200, refused
         assert (refused["proposed_vnd"], refused["proposed_note"]) == (None, "Too high")
+        assert why() == "Too high"
         assert seen() == before
         # Nothing waits any more, so there is nothing to approve.
         assert decide(admin, "approve")[0] == 409
