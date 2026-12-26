@@ -14,6 +14,7 @@ from dataclasses import dataclass, replace
 from itertools import pairwise
 from pathlib import Path
 from textwrap import wrap
+from typing import Literal
 
 from pydantic import BaseModel, TypeAdapter
 from sqlalchemy import (
@@ -131,7 +132,10 @@ def learn_meanings(engine: Engine) -> None:
             more = fill_vectors(db)
 
 
-def _meaning(question: str) -> Vector | None:
+def meaning_of(question: str, locale: Language) -> Vector | None:
+    """Its vector for a search. Work it out before a connection is taken."""
+    if locale == "vi" and fold(question) == question.lower():
+        return None
     try:
         return embed(_spoken(question)) if (embed := encoder()) else None
     except Exception as error:  # noqa: BLE001 - letters alone still find an answer
@@ -166,12 +170,20 @@ def _closest(
     ).all()
 
 
-def search(db: Session, question: str, locale: Language, limit: int = 6) -> list[Found]:
+def search(
+    db: Session,
+    question: str,
+    locale: Language,
+    limit: int = 6,
+    *,
+    vector: Vector | None | Literal[False] = False,
+) -> list[Found]:
     """The answers and the parts of the journal that a question is closest to.
 
     It compares letters, which also finds what is misspelt. Half of the score leaves the
     accents out on both sides: many people type without them. Then it compares meaning,
     but not for Vietnamese without accents, which the model does not read well.
+    Pass None to use only letters when a precomputed vector is unavailable.
     """
     distances = [
         KnowledgeText.text.op("<->", return_type=Float)(question),
@@ -180,8 +192,7 @@ def search(db: Session, question: str, locale: Language, limit: int = 6) -> list
     letters: ColumnElement[float] = 1 - (distances[0] + distances[1]) / 2
     near = [select(KnowledgeText.id).order_by(one).limit(80) for one in distances]
     rows = None
-    no_accents = locale == "vi" and fold(question) == question.lower()
-    asked_for = None if no_accents else _meaning(question)
+    asked_for = meaning_of(question, locale) if vector is False else vector
     if asked_for is not None:
         meaning = closeness(KnowledgeText.embedding, asked_for)
         # Even texts that have nothing in common are about 0.8 alike to the model.

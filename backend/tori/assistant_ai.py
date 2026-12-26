@@ -80,7 +80,7 @@ from tori.checkout import issue_guest, lock_guest, lock_login_user
 from tori.db import Database, database_engine
 from tori.errors import unprocessable_json
 from tori.fit import charts, find_fit
-from tori.knowledge import Found, drawn_from, search, titles
+from tori.knowledge import Found, drawn_from, meaning_of, search, titles
 from tori.models import AssistantExchange, AssistantTurn, GuestSession, KnowledgeGap
 from tori.rates import database_time, local_time
 from tori.support import availability as staff_availability
@@ -494,13 +494,14 @@ def read_up(turn: Turn) -> tuple[str, dict[str, JsonValue]]:
     """The shop for the instructions, and what goes along with this question."""
     locale = turn.data.locale
     said = [turn.message, *(one.question for one in reversed(turn.history))]
+    vector = meaning_of(turn.message, locale)
     with Session(database_engine()) as db, db.begin():
         db.execute(text("SET LOCAL statement_timeout = '2s'"))
         shop = page(db, locale)
         every = shop.goods
         found = [
             one
-            for one in search(db, turn.message, locale)
+            for one in search(db, turn.message, locale, vector=vector)
             if one.score > FAR and not _small_talk.fullmatch(turn.message)
         ]
         listed = "\n".join(f"- {line}" for line in titles(db))
@@ -640,8 +641,9 @@ def read_up(turn: Turn) -> tuple[str, dict[str, JsonValue]]:
 def without_model(turn: Turn, answered: bool) -> tuple[Found | None, list[Card]]:
     """What code alone can tell: the shop's closest answer and the products asked for."""
     locale, filters = turn.data.locale, turn.data.filters
+    vector = meaning_of(turn.message, locale)
     with Session(database_engine()) as db:
-        found = search(db, turn.message, locale, limit=1)
+        found = search(db, turn.message, locale, limit=1, vector=vector)
         closest = found[0] if found and found[0].score >= CLOSE else None
         shown = [one.product_ids for one in reversed(turn.history)]
         meant = pointed_at(turn.message, shown, turn.data.viewing)

@@ -488,7 +488,7 @@ def test_the_model_reads_the_numbers_it_was_trained_with(
     assert given["attention_mask"].tolist() == [[1] * 5]
     assert "token_type_ids" not in given
     embed("7 " * 600)
-    assert given["input_ids"].shape == (1, 512)
+    assert given["input_ids"].shape == (1, 128)
 
 
 def test_a_download_is_kept_only_when_it_is_the_right_file(
@@ -511,6 +511,12 @@ def test_a_download_is_kept_only_when_it_is_the_right_file(
     with pytest.raises(SystemExit, match="does not match"):
         vectors.download()
     assert not (tmp_path / "new" / "pieces.model").exists()
+
+
+def test_a_long_text_is_cut_for_the_model() -> None:
+    assert vectors.numbered([5, 0, 7]) == [0, 6, 3, 8, 2]
+    long = vectors.numbered(list(range(1, 641)))
+    assert len(long) == 128 and long[-2:] == [127, 2]
 
 
 @pytest.mark.skipif(encoder() is None, reason="the search model is not downloaded")

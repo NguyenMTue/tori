@@ -64,6 +64,17 @@ def closeness(column: Any, vector: Vector) -> ColumnElement[float]:
     return 1 - distance
 
 
+def numbered(pieces: list[int]) -> list[int]:
+    """Pieces as the model wants them: one higher, with 0, 2 and 3 for start, end and
+    unknown. The tokenizers package gives the same but takes 270 MB more memory.
+
+    Rare characters turn one question into hundreds of pieces, and 512 take a quarter of a
+    second. shortcut: what comes after 126 pieces does not count, raise it when paragraphs
+    of the journal get longer (the longest has 136, the longest question of the trial 27).
+    """
+    return [0, *(piece + 1 if piece else 3 for piece in pieces[:126]), 2]
+
+
 one_at_a_time = Lock()
 
 
@@ -107,10 +118,7 @@ def _load() -> Embed:
     turn = Lock()
 
     def embed(text: str) -> Vector:
-        # The model numbers pieces one higher and uses 0, 2 and 3 for start, end and
-        # unknown. The tokenizers package gives the same but takes 270 MB more memory.
-        numbers = [0, *(piece + 1 if piece else 3 for piece in pieces.encode(text)), 2]
-        ids = np.array([numbers[:512]], dtype=np.int64)
+        ids = np.array([numbered(pieces.encode(text))], dtype=np.int64)
         inputs = {
             "input_ids": ids,
             "attention_mask": np.ones_like(ids),
