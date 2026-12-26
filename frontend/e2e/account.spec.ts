@@ -80,6 +80,33 @@ for (const [locale, field, words] of [
   });
 }
 
+for (const [locale, address, order_, words] of [
+  ["vi", "Địa chỉ email", "Mã đơn hàng đầy đủ", "Chưa thực hiện được yêu cầu. Hãy thử lại sau ít phút."],
+  ["en", "Email address", "Full order ID", "Could not complete this request. Try again in a few minutes."],
+] as const) for (const [mode, path] of [
+  ["forgot", "auth/email/forgot"], ["signup", "auth/email/signup"], ["order-access", "order-access"], ["claim", "order-claims/request"],
+] as const) {
+  test(`${mode} asks to wait when the server is busy (${locale})`, async ({ page }) => {
+    await page.addInitScript((value) => localStorage.setItem("tori-locale", value), locale);
+    let status = 429;
+    await page.route(`**/api/${path}`, (route) => route.fulfill({ status, json: {} }));
+    await page.goto(`/account/${mode}`);
+    const field = page.getByLabel(address, { exact: true });
+    await field.fill("test@example.test");
+    if (mode === "order-access" || mode === "claim") await page.getByLabel(order_, { exact: true }).fill(order);
+    const alert = page.getByRole("alert");
+    for (status of [429, 503]) {
+      const answer = page.waitForResponse(`**/api/${path}`);
+      await field.press("Enter");
+      await answer;
+      await expect(alert).toHaveText(words);
+    }
+    status = 422;
+    await field.press("Enter");
+    await expect(alert).not.toHaveText(words);
+  });
+}
+
 test("reset and guest recovery work without exposing tokens during navigation", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("tori-locale", "vi"));
   await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
@@ -113,6 +140,21 @@ test("reset and guest recovery work without exposing tokens during navigation", 
   await page.getByRole("button", { name: "Mở đơn hàng" }).click();
   await expect(page).toHaveURL(new RegExp(`/orders/${order}$`));
 });
+
+for (const [locale, ends, again] of [
+  ["vi", "Khi bạn đăng xuất hoặc khi phiên đăng nhập hết hạn sau 7 ngày", "Đơn hàng mở lại được bằng mã đơn hàng đầy đủ và email đã đặt. Về lịch hẹn, bạn hãy liên hệ cửa hàng."],
+  ["en", "When you sign out, or when your sign-in ends after 7 days", "You can reopen an order with its full order ID and your email. For a visit, ask the store."],
+] as const) {
+  test(`account says when guest visits close and how to reach them again (${locale})`, async ({ page }) => {
+    await page.addInitScript((value) => localStorage.setItem("tori-locale", value), locale);
+    await page.route("**/api/me", (route) => route.fulfill({ json: { email: "test@example.test", role: "customer" } }));
+    await page.route("**/api/me/orders", (route) => route.fulfill({ json: [] }));
+    await page.goto("/account");
+    const help = page.locator("p", { hasText: ends });
+    await expect(help).toBeVisible();
+    await expect(help).toContainText(again);
+  });
+}
 
 test("account lists owned orders and claiming uses separate confirmation", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("tori-locale", "en"));

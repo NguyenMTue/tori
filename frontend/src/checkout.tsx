@@ -366,6 +366,7 @@ function CheckoutForm({ locale, cardReady, checkoutId }: { locale: Locale; cardR
       requestKey.current = undefined;
       setFailure({ code: "cash", step, cash: cashErrorKey(caught) });
       setCashAsked(cashAsked + 1);
+      setCardOff(false);
     } else if (caught.sku) {
       // The server refused this one item, so nothing was placed: name it and read the cart again.
       clearOffer();

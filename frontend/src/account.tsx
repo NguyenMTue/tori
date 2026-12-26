@@ -46,7 +46,7 @@ const labels = {
     missing: "Open the link from your email to continue.", clear: "Remove guest access from this browser", cleared: "Guest access removed.",
     claimFirst: "Sign in first. Then enter the email address and the ID of the order. A link to confirm arrives at that address.",
     claimHelp: "Sign in to the account that requested this link before you confirm.", logout: "Sign out",
-    logoutHelp: "When you sign out, this browser forgets the orders, visits and cart made without an account, and a visit booked without an account cannot be opened online again.",
+    logoutHelp: "When you sign out, or when your sign-in ends after 7 days, this browser forgets the orders, visits and cart made without an account, and a visit booked without an account cannot be opened online again. You can reopen an order with its full order ID and your email. For a visit, ask the store.",
     orders: "Your orders", none: "You have no orders yet.", pending: "Payment pending", checking: "Checking payment", kept: "Confirmed", closed: "Closed", cancelled: "Cancelled",
     socialHeading: "Or continue with", continueGoogle: "Continue with Google", continueFacebook: "Continue with Facebook",
     socialCheckTitle: "Check your email to continue",
@@ -68,7 +68,7 @@ const labels = {
     missing: "Hãy mở liên kết trong email để tiếp tục.", clear: "Xóa quyền xem đơn hàng trên trình duyệt này", cleared: "Đã xóa quyền xem đơn hàng.",
     claimFirst: "Hãy đăng nhập trước. Sau đó nhập email và mã của đơn hàng. Liên kết xác nhận sẽ được gửi đến email đó.",
     claimHelp: "Hãy đăng nhập vào tài khoản đã yêu cầu liên kết này trước khi xác nhận.", logout: "Đăng xuất",
-    logoutHelp: "Khi bạn đăng xuất, trình duyệt này sẽ quên đơn hàng, lịch hẹn và giỏ hàng tạo khi chưa đăng nhập, và lịch hẹn đặt không cần tài khoản sẽ không mở lại được trên web.",
+    logoutHelp: "Khi bạn đăng xuất hoặc khi phiên đăng nhập hết hạn sau 7 ngày, trình duyệt này sẽ quên đơn hàng, lịch hẹn và giỏ hàng tạo khi chưa đăng nhập, và lịch hẹn đặt không cần tài khoản sẽ không mở lại được trên web. Đơn hàng mở lại được bằng mã đơn hàng đầy đủ và email đã đặt. Về lịch hẹn, bạn hãy liên hệ cửa hàng.",
     orders: "Đơn hàng của bạn", none: "Bạn chưa có đơn hàng nào.", pending: "Chờ thanh toán", checking: "Đang kiểm tra thanh toán", kept: "Đã xác nhận", closed: "Đã đóng", cancelled: "Đã hủy",
     socialHeading: "Hoặc tiếp tục bằng", continueGoogle: "Tiếp tục với Google", continueFacebook: "Tiếp tục với Facebook",
     socialCheckTitle: "Kiểm tra email để tiếp tục",
@@ -202,6 +202,8 @@ function AccountForm({ locale, mode }: { locale: Locale; mode: AccountMode }) {
     if (mode === "login") api<string[]>("/auth/providers").then(setProviders).catch(() => setProviders([]));
   }, [mode]);
 
+  const refused = (status: unknown) => status === 429 || status === 503 ? "tooMany" : "error";
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy || missing) return;
@@ -233,7 +235,7 @@ function AccountForm({ locale, mode }: { locale: Locale; mode: AccountMode }) {
       }
     } catch (error) {
       // The same words for an unknown address and a wrong password.
-      setFailed(passwordProof && error === 429 ? "tooMany" : mode !== "login" ? "error" : error === 401 ? "wrongLogin" : "failedLogin");
+      setFailed(mode !== "login" ? refused(error) : error === 401 ? "wrongLogin" : "failedLogin");
     } finally {
       setBusy(false);
     }
@@ -245,8 +247,8 @@ function AccountForm({ locale, mode }: { locale: Locale; mode: AccountMode }) {
     try {
       await api("/order-access", undefined, "DELETE");
       setNotice("cleared");
-    } catch {
-      setFailed("error");
+    } catch (error) {
+      setFailed(refused(error));
     } finally {
       setBusy(false);
     }

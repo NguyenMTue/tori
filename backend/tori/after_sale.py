@@ -129,7 +129,7 @@ def test_ride_bikes(
         query = query.where(Inventory.store_id == store_id)
     if product is not None:
         query = query.where(Product.slug == product)
-    rows = db.execute(query.limit(200)).all()
+    rows = db.execute(query).all()
     if not rows and not db.scalar(offered):
         raise HTTPException(404, detail={"code": "service_unavailable"})
     named = names(db, [row for _, row, _, _ in rows])

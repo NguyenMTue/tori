@@ -231,6 +231,15 @@ def test_a_test_ride_needs_the_bike_in_stock_at_that_store(
         assert quoted.status_code == 404
 
 
+def test_every_bike_on_the_floor_can_be_chosen_for_a_test_ride(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    client, sku, stores = checkout_data
+    added = [add_size(sku, f"S{number}", stores) for number in range(201)]
+    listed = {row["sku"] for row in client.get("/api/test-rides/bikes").json()}
+    assert {sku, *added} <= listed
+
+
 @contextmanager
 def switched_off(code: str) -> Iterator[None]:
     """What the administrator's "Turn off service" button leaves behind."""
@@ -1094,6 +1103,7 @@ def test_trade_in_credit_pays_once_and_comes_back_only_unused(shop: Shop) -> Non
     assert unit_amounts(order_id) == [(2_000_000, 4_500_125)]
     detail = buyer.get(f"/api/orders/{order_id}").json()
     assert (detail["trade_in_minor"], detail["discount_minor"]) == (2_000_000, 0)
+    assert detail["bring_old_bike"] is True
     # The order holds it: no second quote can take it.
     status, refused = quote(
         buyer,
@@ -1448,6 +1458,7 @@ def test_the_desk_does_not_ask_twice_for_an_old_bike_the_store_has(
     _, admin, _, _ = shop
     terms = {"payment_method": "cash_pickup"} if cash else {}
     credit, first, second = bought_again(shop, **terms)
+    assert shop[0].get(f"/api/orders/{second}").json()["bring_old_bike"] is False
     desk = f"/api/admin/orders/{second}"
     page = admin.get(desk).json()
     assert page["trade_in"]["received_order_id"] == str(first)
