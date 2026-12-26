@@ -248,6 +248,16 @@ def cash_taken(details: dict[str, str | int]) -> Changes:
     )
 
 
+def not_taken(
+    shipment: Shipment, data: ParcelAction | DeliveryAction
+) -> dict[str, int | None] | None:
+    """Which step of a parcel that nobody took, and the how-manyth visit."""
+    if isinstance(data, CashCollection):
+        return None
+    absent = data.action == "absent"
+    return {data.action: shipment.cash_delivery_attempts if absent else 1}
+
+
 def parcel_units(
     db: Database, order: Order, shipment: Shipment
 ) -> list[tuple[OrderUnit, int]]:
@@ -385,11 +395,7 @@ def parcel_attempt(
             "shipment.miss",
             subject_id=shipment.id,
             store_id=shipment.store_id,
-            details={
-                data.action: shipment.cash_delivery_attempts
-                if data.action == "absent"
-                else 1
-            },
+            details=not_taken(shipment, data),
             order_id=order.id,
             changes=changed({"state": before}, {"state": status}),
             reason_ref=f"order:{operation}",
@@ -469,6 +475,7 @@ def cash_delivery(
             "cash.delivery",
             subject_id=order.id,
             store_id=shipment.store_id,
+            details=not_taken(shipment, data),
             order_id=order.id,
             changes={
                 **changed({"state": before}, {"state": shipment_status}),

@@ -80,7 +80,8 @@ def test_long_texts_are_shortened_around_the_difference() -> None:
         {"minutes": 30, "active": True}, {"minutes": 45, "active": True}
     ) == {"minutes": [30, 45]}
     # A new row has no value before it.
-    assert changed(None, {"minutes": 45, "ends_at": None}) == {"minutes": [45]}
+    created: dict[AuditField, Any] = {"minutes": 45, "ends_at": None, "title_en": ""}
+    assert changed(None, created) == {"minutes": [45]}
 
 
 def admin(unique: str) -> TestClient:
@@ -457,11 +458,12 @@ def test_settings_keep_the_value_before_and_after(workspace: Workspace) -> None:
         "POST",
     )
     assert last(client, "reward.rule")["changes"] == {"max_percent": [20, 25]}
-    with Session(database_engine()) as db, db.begin():
-        # Other tests publish a first rule of their own.
-        db.execute(
-            text("DELETE FROM reward_rules WHERE version > :last"), {"last": revision}
-        )
+    # The rule from before counts again; without one, a rule that gives nothing.
+    put(
+        "/admin/reward-rules",
+        {**(rules[0] if rules else {}), "revision": revision + 2},
+        "POST",
+    )
 
     copy = {"title": "Bài", "description": "Tóm tắt", "body": "Nội dung"}
     english = {"title": "Post", "description": "Summary", "body": "Body"}

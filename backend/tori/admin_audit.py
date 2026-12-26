@@ -209,7 +209,7 @@ def changed(
         return {
             field: shortened([stored(value)])
             for field, value in after.items()
-            if value is not None
+            if value not in (None, "")
         }
     return {
         field: shortened([stored(before[field]), stored(value)])

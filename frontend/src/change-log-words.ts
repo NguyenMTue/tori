@@ -183,7 +183,7 @@ export const fields: Record<string, Field> = {
 };
 
 function written(field: Field, value: unknown, locale: Locale): string {
-  if (value === null || value === undefined) return pick(locale, field.none ?? ["không có", "none"]);
+  if (value === null || value === undefined || value === "") return pick(locale, field.none ?? ["không có", "none"]);
   if (typeof value === "object" && "vi" in value) return (value as Names)[locale];
   if (field.write) return field.write(value as never, locale);
   return Array.isArray(value) ? value.join(", ") : typeof value === "number" ? number(value, locale) : String(value);
