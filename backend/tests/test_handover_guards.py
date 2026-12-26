@@ -59,10 +59,11 @@ class Desk:
     ) -> str:
         """A workshop visit with this bike."""
         with Session(database_engine()) as db, db.begin():
-            now = database_time(db)
-            today = now.astimezone(local_time).date()
-            if db.get(WorkshopDay, (store, today)) is None:
-                db.add(WorkshopDay(store_id=store, day=today, intervals=[]))
+            # Yesterday: other tests plan the days from today on anew.
+            now = database_time(db) - timedelta(days=1)
+            day = now.astimezone(local_time).date()
+            if db.get(WorkshopDay, (store, day)) is None:
+                db.add(WorkshopDay(store_id=store, day=day, intervals=[]))
                 db.flush()
             row = Booking(
                 id=uuid4(),
@@ -71,7 +72,7 @@ class Desk:
                 service_revision=1,
                 name="Quick check",
                 store_id=store,
-                day=today,
+                day=day,
                 starts_at=now - timedelta(hours=2),
                 ends_at=now - timedelta(hours=1),
                 state="completed" if done else "booked",
