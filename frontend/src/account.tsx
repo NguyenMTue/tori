@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { useCart } from "./cart";
+import { useChat } from "./chat";
 import { clearDraft } from "./checkout-draft";
 import { AccountAddresses } from "./account-addresses";
 import { AccountSecurity } from "./account-security";
@@ -8,8 +9,20 @@ import type { Locale } from "./api";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
 import { RewardWallet } from "./rewards";
+import { TradeIns } from "./trade-in";
 import { Loading, Nothing, WaitButton } from "./states";
+import { day } from "./warranty";
 import "./account.css";
+
+/** The day, the first item and the number of items; the code alone where an old order has none of them. */
+function orderName(order: AccountOrder, locale: Locale) {
+  const count = order.item_count ?? 0;
+  return [
+    order.placed_at && day(order.placed_at, locale),
+    locale === "vi" ? order.name_vi : order.name_en,
+    count > 0 && (locale === "vi" ? `${count} sản phẩm` : `${count} ${count === 1 ? "item" : "items"}`),
+  ].filter(Boolean).join(" · ") || order.order_id;
+}
 
 export type AccountMode = "login" | "signup" | "verify" | "forgot" | "reset" | "order-access" | "claim";
 
@@ -20,10 +33,21 @@ const labels = {
     newPassword: "New password", order: "Order ID", send: "Send email", open: "Open order", confirm: "Claim this order", next: "Continue",
     requested: "If these details match, a link will arrive by email. Open it in your browser to continue.",
     changed: "Password saved. You can now sign in.", error: "Could not complete this request. Check your details or request a new link.",
+    wrongLogin: "The email address or password is not right. Try again, or choose “Forgot your password?” below.", failedLogin: "Could not sign you in. Try again in a few minutes.", tooMany: "Could not complete this request. Try again in a few minutes.",
     missing: "Open the link from your email to continue.", clear: "Remove guest access from this browser", cleared: "Guest access removed.",
+    claimFirst: "Sign in first. Then enter the email address and the ID of the order. A link to confirm arrives at that address.",
     claimHelp: "Sign in to the account that requested this link before you confirm.", logout: "Sign out",
     logoutHelp: "When you sign out, this browser forgets the orders, visits and cart made without an account, and a visit booked without an account cannot be opened online again.",
-    orders: "Your orders", none: "You have no orders yet.", pending: "Payment pending", checking: "Checking payment", kept: "Confirmed", closed: "Closed",
+    orders: "Your orders", none: "You have no orders yet.", pending: "Payment pending", checking: "Checking payment", kept: "Confirmed", closed: "Closed", cancelled: "Cancelled",
+    socialHeading: "Or continue with", continueGoogle: "Continue with Google", continueFacebook: "Continue with Facebook",
+    socialCheckTitle: "Check your email to continue",
+    socialCheckBody: "We sent a link to your inbox. Open it in this browser to finish creating your account, or use your usual sign-in if this email already has an account.",
+    socialConfirmTitle: "Confirm your email",
+    socialConfirmPrompt: "Confirm only if you started this sign-up.",
+    socialConfirmButton: "Confirm",
+    socialConfirmFailed: "Could not confirm this link.",
+    socialConfirmOtherBrowser: "Open this link in the browser where you started.",
+    backToLogin: "Go to sign-in",
   },
   vi: {
     account: "Tài khoản của bạn", login: "Đăng nhập", signup: "Tạo tài khoản", verify: "Xác minh email", forgot: "Quên mật khẩu?",
@@ -31,16 +55,50 @@ const labels = {
     newPassword: "Mật khẩu mới", order: "Mã đơn hàng", send: "Gửi email", open: "Mở đơn hàng", confirm: "Thêm đơn hàng này", next: "Tiếp tục",
     requested: "Nếu thông tin khớp, bạn sẽ nhận được liên kết qua email. Hãy mở liên kết trong trình duyệt để tiếp tục.",
     changed: "Đã lưu mật khẩu. Bạn có thể đăng nhập ngay.", error: "Không thể hoàn tất yêu cầu. Hãy kiểm tra thông tin hoặc yêu cầu liên kết mới.",
+    wrongLogin: "Email hoặc mật khẩu chưa đúng. Hãy thử lại, hoặc chọn “Quên mật khẩu?” bên dưới.", failedLogin: "Chưa đăng nhập được. Hãy thử lại sau ít phút.", tooMany: "Chưa thực hiện được yêu cầu. Hãy thử lại sau ít phút.",
     missing: "Hãy mở liên kết trong email để tiếp tục.", clear: "Xóa quyền xem đơn hàng trên trình duyệt này", cleared: "Đã xóa quyền xem đơn hàng.",
+    claimFirst: "Hãy đăng nhập trước. Sau đó nhập email và mã của đơn hàng. Liên kết xác nhận sẽ được gửi đến email đó.",
     claimHelp: "Hãy đăng nhập vào tài khoản đã yêu cầu liên kết này trước khi xác nhận.", logout: "Đăng xuất",
     logoutHelp: "Khi bạn đăng xuất, trình duyệt này sẽ quên đơn hàng, lịch hẹn và giỏ hàng tạo khi chưa đăng nhập, và lịch hẹn đặt không cần tài khoản sẽ không mở lại được trên web.",
-    orders: "Đơn hàng của bạn", none: "Bạn chưa có đơn hàng nào.", pending: "Chờ thanh toán", checking: "Đang kiểm tra thanh toán", kept: "Đã xác nhận", closed: "Đã đóng",
+    orders: "Đơn hàng của bạn", none: "Bạn chưa có đơn hàng nào.", pending: "Chờ thanh toán", checking: "Đang kiểm tra thanh toán", kept: "Đã xác nhận", closed: "Đã đóng", cancelled: "Đã hủy",
+    socialHeading: "Hoặc tiếp tục bằng", continueGoogle: "Tiếp tục với Google", continueFacebook: "Tiếp tục với Facebook",
+    socialCheckTitle: "Kiểm tra email để tiếp tục",
+    socialCheckBody: "Chúng tôi đã gửi liên kết tới hộp thư của bạn. Hãy mở liên kết trong trình duyệt này để hoàn tất tạo tài khoản, hoặc đăng nhập bằng cách thông thường nếu email đã có tài khoản.",
+    socialConfirmTitle: "Xác nhận email của bạn",
+    socialConfirmPrompt: "Chỉ xác nhận nếu chính bạn đã bắt đầu đăng ký tài khoản này.",
+    socialConfirmButton: "Xác nhận",
+    socialConfirmFailed: "Không thể xác nhận liên kết này.",
+    socialConfirmOtherBrowser: "Hãy mở liên kết này trên chính trình duyệt bạn đã dùng để bắt đầu đăng ký.",
+    backToLogin: "Quay lại đăng nhập",
+  },
+};
+
+const oauthErrors: Record<Locale, Record<string, string>> = {
+  en: {
+    declined: "You cancelled sign-in.",
+    provider_unavailable: "This sign-in method is not enabled right now.",
+    provider_error: "Google or Facebook returned an error. Please try again.",
+    invalid_token: "Google or Facebook returned an invalid sign-in response. Please try again.",
+    invalid_state: "Your sign-in session expired or did not match. Please try again.",
+    rate_limited: "Too many attempts. Please wait a moment and try again.",
+    email_missing: "This account did not share an email address, so sign-in could not continue.",
+    account_unavailable: "This account is unavailable or has been disabled.",
+  },
+  vi: {
+    declined: "Bạn đã hủy đăng nhập.",
+    provider_unavailable: "Cửa hàng chưa bật cách đăng nhập này.",
+    provider_error: "Google hoặc Facebook vừa trả lỗi. Vui lòng thử lại.",
+    invalid_token: "Google hoặc Facebook trả về thông tin đăng nhập không hợp lệ. Vui lòng thử lại.",
+    invalid_state: "Phiên đăng nhập đã hết hạn hoặc không khớp. Vui lòng thử lại.",
+    rate_limited: "Bạn đã thử quá nhiều lần. Vui lòng chờ một lúc rồi thử lại.",
+    email_missing: "Tài khoản này chưa cung cấp địa chỉ email nên không thể đăng nhập.",
+    account_unavailable: "Tài khoản này hiện đã bị khóa hoặc không khả dụng.",
   },
 };
 
 const modes = ["login", "signup", "verify", "forgot", "reset", "order-access", "claim"] as const;
 type OrderReference = { order_id: string };
-type AccountOrder = OrderReference & { state: "pending" | "checking" | "kept" | "closed"; currency: "VND" | "USD"; total_minor: number };
+type AccountOrder = OrderReference & { state: "pending" | "checking" | "kept" | "closed"; cancelled?: boolean; has_bike?: boolean; placed_at?: string | null; name_en?: string | null; name_vi?: string | null; item_count?: number; currency: "VND" | "USD"; total_minor: number };
 
 async function api<T>(path: string, body?: Record<string, FormDataEntryValue | string>, method = body ? "POST" : "GET"): Promise<T> {
   const response = await fetch(`/api${path}`, {
@@ -54,17 +112,23 @@ async function api<T>(path: string, body?: Record<string, FormDataEntryValue | s
 
 function AccountForm({ locale, mode }: { locale: Locale; mode: AccountMode }) {
   const { invalidate } = useCart();
+  const { forget } = useChat();
   const copy = labels[locale];
   const navigate = useNavigate();
   const location = useLocation();
   const [token, setToken] = useState(() => new URLSearchParams(location.hash.slice(1)).get("token"));
   const [notice, setNotice] = useState<"requested" | "changed" | "cleared" | null>(null);
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<"error" | "tooMany" | "wrongLogin" | "failedLogin" | null>(null);
+  const [providers, setProviders] = useState<string[]>([]);
   const passwordProof = mode === "verify" || mode === "reset";
   const email = mode === "login" || mode === "signup" || mode === "forgot" || (!token && (mode === "order-access" || mode === "claim"));
   const order = !token && (mode === "order-access" || mode === "claim");
   const missing = passwordProof && !token;
+  const oauthErrorCode = mode === "login" ? new URLSearchParams(location.search).get("oauth_error") : null;
+  const oauthErrorMessage = oauthErrorCode
+    ? (Object.hasOwn(oauthErrors[locale], oauthErrorCode) ? oauthErrors[locale][oauthErrorCode] : copy.error)
+    : null;
 
   useEffect(() => {
     function readMailLink() {
@@ -73,12 +137,17 @@ function AccountForm({ locale, mode }: { locale: Locale; mode: AccountMode }) {
       window.history.replaceState(window.history.state, "", location.pathname);
       setToken(nextToken);
       setNotice(null);
-      setFailed(false);
+      setFailed(null);
     }
     readMailLink();
     window.addEventListener("hashchange", readMailLink);
     return () => window.removeEventListener("hashchange", readMailLink);
   }, [location.pathname]);
+
+  useEffect(() => {
+    // Without an answer the page keeps the password form only: a button that cannot work helps nobody.
+    if (mode === "login") api<string[]>("/auth/providers").then(setProviders).catch(() => setProviders([]));
+  }, [mode]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -86,14 +155,19 @@ function AccountForm({ locale, mode }: { locale: Locale; mode: AccountMode }) {
     const body = Object.fromEntries(new FormData(event.currentTarget));
     if (token) body.token = token;
     setBusy(true);
-    setFailed(false);
+    setFailed(null);
     try {
       if (mode === "login") {
         await api("/auth/login", body);
+        forget(false); // The tab may still show the talk of somebody before them.
         invalidate();
-        navigate(location.state?.next === "/account/security" ? "/account/security" : "/account", { replace: true });
+        const { next, ...rest } = location.state ?? {};
+        // The way back to the staff chat keeps what the visitor wanted to send.
+        if (next === "/support") navigate(next, { replace: true, state: rest });
+        else navigate(next === "/account/security" || next === "/checkout" ? next : "/account", { replace: true });
       } else if (mode === "reset") {
         await api("/auth/email/reset", body);
+        forget(false);
         invalidate();
         navigate("/account", { replace: true });
       } else if ((mode === "claim" || mode === "order-access") && token) {
@@ -103,8 +177,9 @@ function AccountForm({ locale, mode }: { locale: Locale; mode: AccountMode }) {
         await api(mode === "claim" ? "/order-claims/request" : mode === "order-access" ? "/order-access" : `/auth/email/${mode}`, body);
         setNotice(passwordProof ? "changed" : "requested");
       }
-    } catch {
-      setFailed(true);
+    } catch (error) {
+      // The same words for an unknown address and a wrong password.
+      setFailed(passwordProof && error === 429 ? "tooMany" : mode !== "login" ? "error" : error === 401 ? "wrongLogin" : "failedLogin");
     } finally {
       setBusy(false);
     }
@@ -112,12 +187,12 @@ function AccountForm({ locale, mode }: { locale: Locale; mode: AccountMode }) {
 
   async function revoke() {
     setBusy(true);
-    setFailed(false);
+    setFailed(null);
     try {
       await api("/order-access", undefined, "DELETE");
       setNotice("cleared");
     } catch {
-      setFailed(true);
+      setFailed("error");
     } finally {
       setBusy(false);
     }
@@ -126,9 +201,9 @@ function AccountForm({ locale, mode }: { locale: Locale; mode: AccountMode }) {
   return <section className="account-panel" aria-labelledby="account-title">
     <h1 id="account-title">{copy[mode]}</h1>
     {mode === "login" && location.state?.reason === "recent_sign_in_required" && <p role="status">{locale === "vi" ? "Để tải dữ liệu hoặc xóa tài khoản, bạn cần đăng nhập lại bằng mật khẩu. Sau đó bạn sẽ quay về trang bảo mật. Nếu bạn đăng nhập bằng Google hoặc Facebook, hãy đặt mật khẩu ở trang bảo mật trước." : "To download your data or delete your account, sign in again with your password. You will then return to the security page. If you sign in with Google or Facebook, set a password on the security page first."}</p>}
-    {mode === "claim" && <p>{copy.claimHelp} <Link target="_blank" rel="noreferrer" to="/account/login">{copy.login}</Link></p>}
+    {mode === "claim" && <p>{token ? copy.claimHelp : copy.claimFirst} <Link target="_blank" rel="noreferrer" to="/account/login">{copy.login}</Link></p>}
     {notice && <p role="status" className="notice" data-tone={notice === "requested" ? "info" : "success"}>{copy[notice]}</p>}
-    {failed && <p role="alert">{copy.error}</p>}
+    {(failed || oauthErrorMessage) && <p role="alert">{failed ? copy[failed] : oauthErrorMessage}</p>}
     {missing && <p className="notice" data-tone="info">{copy.missing}</p>}
     {!missing && notice !== "changed" && notice !== "requested" && <form onSubmit={submit}>
       {email && <label>{copy.email}<Input type="email" name="email" autoComplete="email" maxLength={254} required /></label>}
@@ -138,6 +213,17 @@ function AccountForm({ locale, mode }: { locale: Locale; mode: AccountMode }) {
       </label>}
       <WaitButton type="submit" busy={busy}>{token && mode === "claim" ? copy.confirm : token && mode === "order-access" ? copy.open : mode === "login" ? copy.login : passwordProof ? copy.next : copy.send}</WaitButton>
     </form>}
+    {mode === "login" && providers.length > 0 && <div className="social-login">
+      <p className="social-login-heading">{copy.socialHeading}</p>
+      {providers.includes("google") && <a className="button social-button" href={`/api/auth/google/start${location.state?.next === "/checkout" ? "?next=checkout" : ""}`}>
+        <img className="social-logo social-logo-google" src="/google-g.svg" alt="" width={20} height={20} />
+        <span>{copy.continueGoogle}</span>
+      </a>}
+      {providers.includes("facebook") && <a className="button social-button" href={`/api/auth/facebook/start${location.state?.next === "/checkout" ? "?next=checkout" : ""}`}>
+        <img className="social-logo" src="/facebook-f.svg" alt="" width={20} height={20} />
+        <span>{copy.continueFacebook}</span>
+      </a>}
+    </div>}
     {mode === "order-access" && !token && <WaitButton type="button" variant="outline" busy={busy} onClick={() => void revoke()}>{copy.clear}</WaitButton>}
     <nav aria-label={copy.account}>
       {(["login", "signup", "forgot", "order-access"] as const).filter((item) => item !== mode).map((item) => <Link key={item} to={`/account/${item}`}>{copy[item]}</Link>)}
@@ -147,6 +233,7 @@ function AccountForm({ locale, mode }: { locale: Locale; mode: AccountMode }) {
 
 function AccountHome({ locale }: { locale: Locale }) {
   const { invalidate } = useCart();
+  const { forget } = useChat();
   const copy = labels[locale];
   const navigate = useNavigate();
   const [profile, setProfile] = useState<{ email: string; role: string }>();
@@ -164,7 +251,10 @@ function AccountHome({ locale }: { locale: Locale }) {
       }
     }).catch((error: unknown) => {
       if (!active) return;
-      if (error === 401) navigate("/account/login", { replace: true });
+      if (error === 401) {
+        forget(false);
+        navigate("/account/login", { replace: true });
+      }
       else setFailed(true);
     });
     return () => { active = false; };
@@ -175,6 +265,7 @@ function AccountHome({ locale }: { locale: Locale }) {
       await api("/logout", undefined, "POST");
       clearDraft();
       invalidate();
+      forget(false); // Answers can hold their orders. The server has deleted its part.
       navigate("/account/login", { replace: true });
     } catch {
       setFailed(true);
@@ -190,18 +281,30 @@ function AccountHome({ locale }: { locale: Locale }) {
     <Link to="/me/bikes">{locale === "vi" ? "Xe của tôi" : "My bikes"}</Link>
     {orders && <><h2>{copy.orders}</h2>{orders.length ? <ul className="account-orders">
       {orders.map((order) => <li key={order.order_id}>
-        <Link to={`/orders/${order.order_id}`}>{order.order_id}</Link>
-        {order.state === "kept" && <Link to={`/orders/${order.order_id}/handover`}>{locale === "vi" ? "Phiếu bàn giao" : "Handover Card"}</Link>}
-        <span>{copy[order.state]} · {new Intl.NumberFormat(locale, { style: "currency", currency: order.currency }).format(order.total_minor / (order.currency === "USD" ? 100 : 1))}</span>
+        <Link to={`/orders/${order.order_id}`}>{orderName(order, locale)}</Link>
+        {order.state === "kept" && !order.cancelled && order.has_bike !== false && <span><Link to={`/orders/${order.order_id}/handover`}>{locale === "vi" ? "Phiếu bàn giao" : "Handover Card"}</Link></span>}
+        <span>{copy[order.cancelled ? "cancelled" : order.state]} · {new Intl.NumberFormat(locale, { style: "currency", currency: order.currency }).format(order.total_minor / (order.currency === "USD" ? 100 : 1))}</span>
+        {orderName(order, locale) !== order.order_id && <span>{copy.order}: {order.order_id}</span>}
       </li>)}
-    </ul> : <Nothing next={<Link to="/bikes">{locale === "vi" ? "Xem xe đạp" : "Shop bikes"}</Link>}>{copy.none}</Nothing>}<Link to="/account/claim">{copy.claim}</Link><RewardWallet locale={locale} /></>}
+    </ul> : <Nothing next={<Link to="/bikes">{locale === "vi" ? "Xem xe đạp" : "Shop bikes"}</Link>}>{copy.none}</Nothing>}<Link to="/account/claim">{copy.claim}</Link><RewardWallet locale={locale} /><TradeIns locale={locale} /></>}
   </section>;
 }
 
-function SocialConfirmation() {
+function SocialCheck({ locale }: { locale: Locale }) {
+  const copy = labels[locale];
+  return <section className="account-panel" aria-labelledby="account-title">
+    <h1 id="account-title">{copy.socialCheckTitle}</h1>
+    <p>{copy.socialCheckBody}</p>
+    <nav aria-label={copy.account}><Link to="/account/login">{copy.backToLogin}</Link></nav>
+  </section>;
+}
+
+function SocialConfirmation({ locale }: { locale: Locale }) {
+  const copy = labels[locale];
   const location = useLocation();
   const navigate = useNavigate();
   const { invalidate } = useCart();
+  const { forget } = useChat();
   const [token] = useState(() => new URLSearchParams(location.hash.slice(1)).get("token"));
   const [status, setStatus] = useState<"ready" | "working" | "failed" | "other-browser">("ready");
 
@@ -215,6 +318,7 @@ function SocialConfirmation() {
     setStatus("working");
     try {
       await api("/auth/social/confirm", { token });
+      forget(false);
       invalidate();
       navigate("/account", { replace: true });
     } catch (error) {
@@ -223,23 +327,21 @@ function SocialConfirmation() {
   }
 
   return <section className="account-panel" aria-labelledby="account-title">
-    <h1 id="account-title">Confirm your email</h1>
-    {!token ? <p>Open the link in your email to continue.</p> :
+    <h1 id="account-title">{copy.socialConfirmTitle}</h1>
+    {!token ? <><p>{copy.missing}</p><nav aria-label={copy.account}><Link to="/account/login">{copy.backToLogin}</Link></nav></> :
       <form onSubmit={confirm}>
-        <p>Confirm only if you started this sign-up.</p>
-        {status === "failed" && <p role="alert">Could not confirm this link. <Link to="/account/login">Go to sign-in</Link></p>}
-        {status === "other-browser" && <p role="alert">Open this link in the browser where you started.</p>}
-        <WaitButton type="submit" busy={status === "working"}>Confirm</WaitButton>
+        <p>{copy.socialConfirmPrompt}</p>
+        {status === "failed" && <p role="alert">{copy.socialConfirmFailed} <Link to="/account/login">{copy.backToLogin}</Link></p>}
+        {status === "other-browser" && <p role="alert">{copy.socialConfirmOtherBrowser}</p>}
+        <WaitButton type="submit" busy={status === "working"}>{copy.socialConfirmButton}</WaitButton>
       </form>}
   </section>;
 }
 
 export function Account({ locale }: { locale: Locale }) {
   const location = useLocation();
-  if (location.pathname === "/account/social-check") {
-    return <section className="account-panel"><h1>Check your email to continue</h1></section>;
-  }
-  if (location.pathname === "/account/social-confirm") return <SocialConfirmation key={location.key} />;
+  if (location.pathname === "/account/social-check") return <SocialCheck locale={locale} />;
+  if (location.pathname === "/account/social-confirm") return <SocialConfirmation key={location.key} locale={locale} />;
   if (location.pathname === "/account/addresses") return <AccountAddresses locale={locale} />;
   if (location.pathname === "/account/security") return <AccountSecurity locale={locale} />;
   const mode = modes.find((entry) => location.pathname === `/account/${entry}`);

@@ -170,6 +170,7 @@ test("checkout chooses a saved address, previews it, and lets the buyer review b
   await page.route("**/api/me", (route) => route.fulfill({ json: { email: "buyer@example.test", role: "customer" } }));
   await page.route("**/api/me/addresses", (route) => route.fulfill({ json: saved }));
   await page.route("**/api/me/rewards", (route) => route.fulfill({ status: 404 }));
+  await page.route("**/api/checkout/payment-methods", (route) => route.fulfill({ json: { card: true, cash_methods: [], cash_sign_in_required: false } }));
   await page.route("**/api/stores", (route) => route.fulfill({ json: stores }));
   await page.route("**/api/zones", (route) => route.fulfill({ json: zones }));
   await page.route("**/api/cart", (route) => route.fulfill({

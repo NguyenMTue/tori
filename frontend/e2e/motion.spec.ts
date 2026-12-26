@@ -3,8 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 function errors(page: Page) {
   const found: string[] = [];
   page.on("console", (message) => {
-    // The checkout asks for the account, points and saved addresses of a signed-in buyer; a guest gets 401.
-    if (message.type() === "error" && !(message.text().includes("401") && /\/api\/me(\/(rewards|addresses))?$/.test(message.location().url))) found.push(message.text());
+    if (message.type() === "error") found.push(message.text());
   });
   page.on("pageerror", (error) => found.push(error.message));
   return found;
