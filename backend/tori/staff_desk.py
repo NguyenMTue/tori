@@ -448,7 +448,8 @@ def order_detail(
             currency=order.currency,
             refunds=store_refunds(db, order.id, store_id),
             delivery=delivery_contact(order)
-            if any(row.status != "cancelled" for row in parcels)
+            # Reserved: not paid yet, so there is nothing to send.
+            if any(row.status not in ("reserved", "cancelled") for row in parcels)
             else None,
             shipments=[ShipmentView.model_validate(row) for row in parcels],
             transfers=[

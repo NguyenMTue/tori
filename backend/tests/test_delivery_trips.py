@@ -337,7 +337,11 @@ def test_only_the_buyer_and_who_may_send_read_the_address_and_phone(
         elsewhere_seen = there.get(desk)
         assert elsewhere_seen.status_code == 200
         assert elsewhere_seen.json()["delivery"] is None
-        for parcel, told in (("cancelled", False), ("preparing", True)):
+        for parcel, told in (
+            ("reserved", False),
+            ("cancelled", False),
+            ("preparing", True),
+        ):
             with Session(database_engine()) as db, db.begin():
                 db.execute(
                     update(Shipment)
