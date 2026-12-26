@@ -442,14 +442,17 @@ Back up and restore the volume with PostgreSQL. Do not delete retired files:
 past orders may still reference them. A failed database commit can leave an
 unreferenced file; verify against the database before cleaning up any file.
 
-### Photos in return requests
+### Photos in return and warranty requests
 
-A customer can add up to three photos of one faulty item to a return request.
+A customer can add up to three photos of one faulty item to a return request or a
+warranty request.
 They pass through the same decoder and limits as product photos, but the result
 is kept in PostgreSQL (`return_photos`), never in the public photo folder. Only
 the customer who owns the order and staff who handle the item can open them. One
 person can upload 20 photos in 24 hours; the API removes photos that no request
-used after 24 hours. Photos in a request are kept with it.
+used after 24 hours. Photos in a request are kept with it until the account is
+deleted. `rollback.sh` refuses a release from before warranty photos while the
+database holds one: that release would delete it after 24 hours.
 
 ### Exchanges for another size or colour
 

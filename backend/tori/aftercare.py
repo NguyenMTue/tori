@@ -106,6 +106,8 @@ def action_digest(action: str, data: BaseModel) -> str:
             for field in ("issue", "revision", "photo_ids", "exchange_sku")
             if getattr(data, field) is None
         }
+    elif getattr(data, "photo_ids", ...) is None:
+        excluded.add("photo_ids")
     return hashlib.sha256(
         (action + data.model_dump_json(exclude=excluded)).encode()
     ).hexdigest()
@@ -523,6 +525,27 @@ def claim_photos(db: Session, order_id: UUID) -> dict[UUID | None, list[UUID]]:
     return photos
 
 
+def free_photos(db: Session, order: Order, ids: list[UUID]) -> list[ReturnPhoto]:
+    """Photos of this order that no request has used yet, locked against their removal."""
+    photos = list(
+        db.scalars(
+            select(ReturnPhoto)
+            .where(
+                ReturnPhoto.id.in_(ids),
+                ReturnPhoto.order_id == order.id,
+                ReturnPhoto.claim_id.is_(None),
+                ReturnPhoto.warranty_id.is_(None),
+                ReturnPhoto.content.is_not(None),
+            )
+            .order_by(ReturnPhoto.id)
+            .with_for_update()
+        )
+    )
+    if len(photos) != len(ids):
+        raise conflict("photos_unavailable")
+    return photos
+
+
 def aftercare_view(
     db: Session,
     order: Order,
@@ -633,21 +656,7 @@ def request_returns(
         if data.photo_ids:
             if data.issue != "faulty" or len(units) != 1:
                 raise HTTPException(422, detail={"code": "photos_need_one_faulty_unit"})
-            photos = list(
-                db.scalars(
-                    select(ReturnPhoto)
-                    .where(
-                        ReturnPhoto.id.in_(data.photo_ids),
-                        ReturnPhoto.order_id == order.id,
-                        ReturnPhoto.claim_id.is_(None),
-                        ReturnPhoto.content.is_not(None),
-                    )
-                    .order_by(ReturnPhoto.id)
-                    .with_for_update()
-                )
-            )
-            if len(photos) != len(data.photo_ids):
-                raise conflict("photos_unavailable")
+            photos = free_photos(db, order, data.photo_ids)
         if data.exchange_sku is not None and (
             data.issue != "change_of_mind" or len(units) != 1
         ):

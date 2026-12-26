@@ -1363,6 +1363,9 @@
             }
           ]
         },
+        "bring_old_bike": {
+          "type": "boolean"
+        },
         "can_book": {
           "type": "boolean"
         },
@@ -1520,6 +1523,7 @@
         "reward_minor",
         "trade_in_minor",
         "trade_in_refusal",
+        "bring_old_bike",
         "refunds",
         "shipments",
         "transfers",
@@ -1668,6 +1672,12 @@
               "type": "null"
             }
           ]
+        },
+        "photos": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "requested_at": {
           "type": "string"
@@ -1843,8 +1853,8 @@
         }
       },
       "required": [
-        "usd_rate",
         "services",
+        "usd_rate",
         "stores"
       ],
       "type": "object"
@@ -2583,6 +2593,19 @@
       "properties": {
         "fault": {
           "type": "string"
+        },
+        "photo_ids": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "unit_id": {
           "type": "string"
