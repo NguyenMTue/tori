@@ -45,11 +45,14 @@ for (const [locale, field, send, sent, wait, again, repeated, later, change, rul
   await page.getByLabel(field).fill("lan@exmaple.test");
   await page.getByRole("button", { name: send }).click();
   await expect(page.getByRole("status")).toContainText(sent);
+  // The button that was pressed is gone or locked, so the answer takes the focus.
+  await expect(page.getByRole("status")).toBeFocused();
   for (const count of [2, 3]) {
     await expect(page.getByRole("button", { name: wait })).toBeDisabled();
     await page.clock.fastForward(30_000);
     await page.getByRole("button", { name: again }).click();
     await expect(page.getByRole("status")).toContainText(repeated);
+    await expect(page.getByRole("status")).toBeFocused();
     await expect.poll(() => asked).toEqual(Array(count).fill({ email: "lan@exmaple.test" }));
   }
   // The server sends no fourth email in this half hour, so the page offers none.
@@ -57,7 +60,7 @@ for (const [locale, field, send, sent, wait, again, repeated, later, change, rul
   await expect(page.getByRole("button", { name: wait })).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.getByRole("button", { name: change }).click();
-  await expect(page.getByLabel(field)).toBeVisible();
+  await expect(page.getByLabel(field)).toBeFocused();
   await page.goto(`/account/verify#token=${token}`);
   await expect(page.getByText(rule)).toBeVisible();
   await expect(page.locator("input[name=password]")).toHaveAccessibleDescription(rule);

@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { useCart } from "./cart";
 import { useChat } from "./chat";
@@ -116,7 +116,10 @@ function SignupSent({ locale, email, change }: { locale: Locale; email: string; 
   const [early, setEarly] = useState(true);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
+  const status = useRef<HTMLParagraphElement>(null);
 
+  // The button that was pressed is gone or locked by now.
+  useEffect(() => { status.current?.focus(); }, []);
   useEffect(() => {
     if (!early) return;
     const timer = window.setTimeout(() => setEarly(false), 30_000);
@@ -134,11 +137,12 @@ function SignupSent({ locale, email, change }: { locale: Locale; email: string; 
     } finally {
       setEarly(true);
       setBusy(false);
+      status.current?.focus();
     }
   }
 
   return <>
-    <p role="status" className="notice [overflow-wrap:anywhere]" data-tone="info">{sent > 1 && (vi ? "Đã yêu cầu gửi lại. " : "Requested again. ")}{vi ? "Nếu địa chỉ này chưa có tài khoản, một liên kết sẽ được gửi đến " : "If this address has no account yet, a link will arrive at "}<strong>{email}</strong>{vi ? ". Hãy mở liên kết để đặt mật khẩu. Nếu đã có tài khoản, hãy đăng nhập hoặc đặt lại mật khẩu." : ". Open it to set your password. If it already has one, sign in or reset the password."}</p>
+    <p role="status" ref={status} tabIndex={-1} className="notice [overflow-wrap:anywhere]" data-tone="info">{sent > 1 && (vi ? "Đã yêu cầu gửi lại. " : "Requested again. ")}{vi ? "Nếu địa chỉ này chưa có tài khoản, một liên kết sẽ được gửi đến " : "If this address has no account yet, a link will arrive at "}<strong>{email}</strong>{vi ? ". Hãy mở liên kết để đặt mật khẩu. Nếu đã có tài khoản, hãy đăng nhập hoặc đặt lại mật khẩu." : ". Open it to set your password. If it already has one, sign in or reset the password."}</p>
     <p>{vi ? "Chưa thấy email? Hãy xem cả thư rác và kiểm tra địa chỉ ở trên." : "No email yet? Look in your spam folder too, and check the address above."}</p>
     {failed && <p role="alert">{labels[locale].tooMany}</p>}
     {/* The server sends one inbox three emails in half an hour. */}
@@ -156,7 +160,7 @@ function AccountForm({ locale, mode }: { locale: Locale; mode: AccountMode }) {
   const location = useLocation();
   const [token, setToken] = useState(() => new URLSearchParams(location.hash.slice(1)).get("token"));
   const [notice, setNotice] = useState<"requested" | "changed" | "cleared" | null>(null);
-  const [sentTo, setSentTo] = useState("");
+  const [sentTo, setSentTo] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<"error" | "tooMany" | "wrongLogin" | "failedLogin" | null>(null);
   const [providers, setProviders] = useState<string[]>([]);
@@ -247,7 +251,7 @@ function AccountForm({ locale, mode }: { locale: Locale; mode: AccountMode }) {
     {missing && <p className="notice" data-tone="info">{copy.missing}</p>}
     {sentTo && <SignupSent locale={locale} email={sentTo} change={() => setSentTo("")} />}
     {!missing && !sentTo && notice !== "changed" && notice !== "requested" && <form onSubmit={submit}>
-      {email && <label>{copy.email}<Input type="email" name="email" autoComplete="email" maxLength={254} required /></label>}
+      {email && <label>{copy.email}<Input type="email" name="email" autoFocus={sentTo === ""} autoComplete="email" maxLength={254} required /></label>}
       {order && <label>{copy.order}<Input name="order_id" maxLength={36} required /></label>}
       {passwordProof && <p id="password-rule">{locale === "vi" ? "Mật khẩu cần ít nhất 12 ký tự." : "The password needs at least 12 characters."}</p>}
       {(passwordProof || mode === "login") && <label>{copy[passwordProof ? "newPassword" : "password"]}
