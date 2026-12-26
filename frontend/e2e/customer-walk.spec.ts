@@ -1,3 +1,4 @@
+import { AxeBuilder } from "@axe-core/playwright";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
 // 1440 x 900 at 200 percent zoom.
@@ -86,3 +87,11 @@ for (const colorScheme of ["light", "dark"] as const) {
     expect(contrast).toBeGreaterThanOrEqual(3);
   });
 }
+
+test("the page keeps one banner while the chat is open", async ({ page }) => {
+  await page.goto("/bikes/trek-marlin-6-gen-3");
+  await page.locator(".chat-open").click();
+  await expect(page.locator(".chat-panel")).toBeVisible();
+  const { violations } = await new AxeBuilder({ page }).withRules(["landmark-no-duplicate-banner", "landmark-unique"]).analyze();
+  expect(violations.map(({ id }) => id)).toEqual([]);
+});

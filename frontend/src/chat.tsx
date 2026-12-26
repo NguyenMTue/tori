@@ -547,7 +547,8 @@ export function ChatDock({ locale }: { locale: Locale }) {
     <Dialog.Trigger className="chat-open" aria-label={copy.open}><BirdMark /></Dialog.Trigger>
     <Dialog.Portal>
       <Dialog.Popup className="chat-panel" onClick={follow} initialFocus={(type) => type === "touch" ? true : input.current}>
-        <header>
+        {/* The page has its banner already. */}
+        <header role="presentation">
           <BirdMark />
           <Dialog.Title>{copy.title}</Dialog.Title>
           <NewChat locale={locale} />
