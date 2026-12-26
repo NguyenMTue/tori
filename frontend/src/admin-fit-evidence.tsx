@@ -183,21 +183,59 @@ function EvidenceCard({
   );
 }
 
+const pageSize = 50;
+
+function EvidencePage({ locale, filters, offset, version, onWithdrawn, onMore }: {
+  locale: Locale;
+  filters: string;
+  offset: number;
+  version: number;
+  onWithdrawn: () => void;
+  onMore?: () => void;
+}) {
+  const vi = locale === "vi";
+  // One row over the page says whether there is more.
+  const state = useAdminData<FitEvidence[]>(`/admin/fit-rules?${filters}&limit=${pageSize + 1}&offset=${offset}&v=${version}`);
+
+  if (state.error) return <p role="alert">{vi ? "Không tải được bằng chứng tương thích." : "Could not load fit evidence."}</p>;
+  if (!state.data) return <Loading locale={locale} rows={6} />;
+  if (state.data.length === 0 && !offset) return <Nothing>{vi ? "Không có bằng chứng tương thích phù hợp." : "No matching fit evidence records."}</Nothing>;
+  return <>
+    {state.data.slice(0, pageSize).map((row) => (
+      <EvidenceCard key={row.id} row={row} locale={locale} onWithdrawn={onWithdrawn} />
+    ))}
+    {onMore && state.data.length > pageSize && (
+      <Button type="button" variant="outline" onClick={onMore}>{vi ? "Xem thêm" : "Show more"}</Button>
+    )}
+  </>;
+}
+
+function EvidenceList({ locale, filters }: { locale: Locale; filters: string }) {
+  const [pages, setPages] = useState(1);
+  // A withdrawal moves its row to the end, so every open page is asked for again.
+  const [version, setVersion] = useState(0);
+  return (
+    <div className="staff-panels">
+      {Array.from({ length: pages }, (_, page) => (
+        <EvidencePage key={page} locale={locale} filters={filters} offset={page * pageSize} version={version}
+          onWithdrawn={() => setVersion((v) => v + 1)} onMore={page === pages - 1 ? () => setPages(pages + 1) : undefined} />
+      ))}
+    </div>
+  );
+}
+
 export function AdminFitEvidence({ locale }: { locale: Locale }) {
   const vi = locale === "vi";
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState<"all" | "active" | "withdrawn">("all");
   const [iface, setIface] = useState("");
-  const [version, setVersion] = useState(0);
 
-  const query = new URLSearchParams({
+  const filters = new URLSearchParams({
     locale,
     status,
     ...(iface ? { interface: iface } : {}),
     ...(search.trim() ? { search: search.trim() } : {}),
-    v: String(version),
-  });
-  const state = useAdminData<FitEvidence[]>(`/admin/fit-rules?${query}`);
+  }).toString();
 
   return (
     <div className="staff-panels">
@@ -237,19 +275,7 @@ export function AdminFitEvidence({ locale }: { locale: Locale }) {
         </label>
       </div>
 
-      {state.error ? (
-        <p role="alert">{vi ? "Không tải được bằng chứng tương thích." : "Could not load fit evidence."}</p>
-      ) : !state.data ? (
-        <Loading locale={locale} rows={6} />
-      ) : state.data.length === 0 ? (
-        <Nothing>{vi ? "Không có bằng chứng tương thích phù hợp." : "No matching fit evidence records."}</Nothing>
-      ) : (
-        <div className="staff-panels">
-          {state.data.map((row) => (
-            <EvidenceCard key={row.id} row={row} locale={locale} onWithdrawn={() => setVersion((v) => v + 1)} />
-          ))}
-        </div>
-      )}
+      <EvidenceList key={filters} locale={locale} filters={filters} />
     </div>
   );
 }

@@ -292,6 +292,19 @@ test("admin validates bike size rules against overlaps and gaps before saving", 
   await row1.getByLabel("Đến (cm)").fill("182");
   await page.getByRole("button", { name: "Lưu bảng chọn cỡ" }).click();
   await expect.poll(() => rules[1].max_cm).toBe(182);
+
+  // A bike without rules starts without a source: it is typed in, never guessed
+  rules = [];
+  await page.reload();
+  const source = page.getByLabel("URL nguồn");
+  await expect(source).toHaveValue("");
+  await page.getByRole("button", { name: "Lấy từ cỡ phiên bản" }).click();
+  await expect(page.getByRole("alert")).toContainText("URL nguồn");
+  await expect(page.getByRole("button", { name: "Lưu bảng chọn cỡ" })).toBeDisabled();
+  await source.fill("https://www.trekbikes.com/size-chart");
+  await page.getByRole("button", { name: "Áp dụng nguồn này cho mọi dòng" }).click();
+  await page.getByRole("button", { name: "Lưu bảng chọn cỡ" }).click();
+  await expect.poll(() => rules.map((rule) => rule.source_url)).toEqual(Array(3).fill("https://www.trekbikes.com/size-chart"));
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   expect(errors).toEqual([]);
   expect(badResponses).toEqual([]);
@@ -599,24 +612,25 @@ test("brand names/logos match across cards and detail, and hotspots require exis
     return route.continue();
   });
 
+  // The recently viewed shelf keeps what was seen at the last visit, so only the catalogue's own cards count here.
   // Case 1: Active known brand shows logo on both card and detail
   await page.goto("/bikes");
-  await expect(page.locator(".shop-tile .brand-mark img")).toHaveAttribute("src", "/brands/giant.svg");
+  await expect(page.locator("li:not(.extras-card) .shop-tile .brand-mark img")).toHaveAttribute("src", "/brands/giant.svg");
   await page.goto(`/bikes/${bikeSlug}`);
   await expect(page.locator(".product-head .brand-mark img")).toHaveAttribute("src", "/brands/giant.svg");
 
   // Case 2: Case-only rename keeps logo
   publicBrand = "GIANT";
   await page.goto("/bikes");
-  await expect(page.locator(".shop-tile .brand-mark img")).toHaveAttribute("src", "/brands/giant.svg");
+  await expect(page.locator("li:not(.extras-card) .shop-tile .brand-mark img")).toHaveAttribute("src", "/brands/giant.svg");
   await page.goto(`/bikes/${bikeSlug}`);
   await expect(page.locator(".product-head .brand-mark img")).toHaveAttribute("src", "/brands/giant.svg");
 
   // Case 3: Actual rename shows new brand text on both card and detail (no stale logo)
   publicBrand = "Giant Vietnam";
   await page.goto("/bikes");
-  await expect(page.locator(".shop-tile .brand-mark")).toHaveText("Giant Vietnam");
-  await expect(page.locator(".shop-tile .brand-mark img")).toHaveCount(0);
+  await expect(page.locator("li:not(.extras-card) .shop-tile .brand-mark")).toHaveText("Giant Vietnam");
+  await expect(page.locator("li:not(.extras-card) .shop-tile .brand-mark img")).toHaveCount(0);
   await page.goto(`/bikes/${bikeSlug}`);
   await expect(page.locator(".product-head .brand-mark")).toHaveText("Giant Vietnam");
   await expect(page.locator(".product-head .brand-mark img")).toHaveCount(0);
@@ -624,7 +638,7 @@ test("brand names/logos match across cards and detail, and hotspots require exis
   // Case 4: Retired brand (null) stays hidden despite stale provenance.brand
   publicBrand = null;
   await page.goto("/bikes");
-  await expect(page.locator(".shop-tile .brand-mark")).toBeEmpty();
+  await expect(page.locator("li:not(.extras-card) .shop-tile .brand-mark")).toBeEmpty();
   await page.goto(`/bikes/${bikeSlug}`);
   await expect(page.locator(".product-head .brand-mark")).toBeEmpty();
 
@@ -635,4 +649,65 @@ test("brand names/logos match across cards and detail, and hotspots require exis
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   expect(errors).toEqual([]);
   expect(badResponses).toEqual([]);
+});
+
+test("admin reaches every fit evidence record past the first 50", async ({ page }) => {
+  let rows = Array.from({ length: 101 }, (_, index) => ({
+    id: 200 - index,
+    interface: "handlebar_clamp",
+    host_variant_id: 10,
+    host_sku: bikeSku,
+    host_product_slug: bikeSlug,
+    host_name: "Giant Escape Disc 2",
+    host_revision: 1,
+    host_current_revision: 1,
+    host_lot: "LOT-B1",
+    attachment_variant_id: 20,
+    attachment_sku: partSku,
+    attachment_product_slug: "jett-alloy-rear-rack",
+    attachment_name: "Baga sau Jett",
+    attachment_revision: 1,
+    attachment_current_revision: 1,
+    attachment_lot: "LOT-P1",
+    verdict: "fits",
+    verdict_reason: "measured",
+    evidence: {},
+    withdrawn_at: null as string | null,
+    withdrawal_reason: null as string | null,
+    affected_order_count: 0,
+  }));
+  await page.route("**/api/me", (route) => route.fulfill({ json: { email: "admin@example.test", role: "admin" } }));
+  await page.route("**/api/admin/fit-rules?*", (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    const offset = Number(params.get("offset") ?? 0);
+    const found = params.get("status") === "withdrawn" ? rows.filter((row) => row.withdrawn_at) : rows;
+    return route.fulfill({ json: found.slice(offset, offset + Number(params.get("limit") ?? 50)) });
+  });
+  await page.route("**/api/admin/fit-rules/150/withdraw", (route) => {
+    const row = rows.find(({ id }) => id === 150)!;
+    rows = [...rows.filter(({ id }) => id !== 150), { ...row, withdrawn_at: "2026-12-25T10:00:00Z", withdrawal_reason: "Sai lô" }];
+    return route.fulfill({ json: { withdrawn_at: "2026-12-25T10:00:00Z" } });
+  });
+
+  await page.goto("/admin/fit-evidence");
+  const cards = page.locator("[data-evidence-id]");
+  const more = page.getByRole("button", { name: "Xem thêm" });
+  await expect(cards).toHaveCount(50);
+  await more.click();
+  await expect(cards).toHaveCount(100);
+
+  // Withdrawn from the second page, the record moves to the end and no other one is lost.
+  const card = page.locator('[data-evidence-id="150"]');
+  await card.getByRole("button", { name: "Thu hồi bằng chứng" }).click();
+  await card.getByLabel("Lý do thu hồi").fill("Sai lô");
+  await card.getByRole("button", { name: "Xác nhận thu hồi" }).click();
+  await expect(card).toHaveCount(0);
+  await more.click();
+  await expect(cards).toHaveCount(101);
+  await expect(more).toHaveCount(0);
+  await expect(card.getByText("Đã thu hồi", { exact: true })).toBeVisible();
+
+  await page.getByLabel("Trạng thái").selectOption("withdrawn");
+  await expect(cards).toHaveCount(1);
+  await expect(more).toHaveCount(0);
 });

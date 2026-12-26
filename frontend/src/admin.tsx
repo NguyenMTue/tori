@@ -32,12 +32,9 @@ import { Toaster } from "./components/ui/toast";
 import { NativeSelect } from "./components/ui/native-select";
 import { StaffPickupQueue } from "./staff-pickup-queue";
 import { StaffCalendar, StaffStock, StaffUsers } from "./staff-operations";
-import { AdminBrandsTags, type Brand, type Tag } from "./admin-brands-tags";
+import type { Brand, Tag } from "./admin-brands-tags";
 import { AdminDiscounts } from "./admin-discounts";
-import { AdminFitEvidence } from "./admin-fit-evidence";
-import { AdminHotspots } from "./admin-hotspots";
 import { AdminServices } from "./admin-services";
-import { AdminSizeRules } from "./admin-size-rules";
 import { request, RequestError, useAdminData } from "./staff-request";
 import { day } from "./warranty";
 import { AssessmentDesk } from "./workshop";
@@ -50,6 +47,10 @@ import "./staff-desk.css";
 
 // Loaded when opened: every staff page carries the rest of this file.
 const AdminLaunch = lazyPage(async () => (await import("./admin-launch")).AdminLaunch);
+const AdminBrandsTags = lazyPage(async () => (await import("./admin-brands-tags")).AdminBrandsTags);
+const AdminSizeRules = lazyPage(async () => (await import("./admin-size-rules")).AdminSizeRules);
+const AdminHotspots = lazyPage(async () => (await import("./admin-hotspots")).AdminHotspots);
+const AdminFitEvidence = lazyPage(async () => (await import("./admin-fit-evidence")).AdminFitEvidence);
 
 type Profile = { email: string; role: string };
 type Card = { slug: string; name: string; kind: string; category: string; published: boolean };
@@ -419,10 +420,10 @@ export function Admin({ locale, dark, setDark }: { locale: Locale; dark: boolean
           <Route path="/admin/products/:slug" element={<ProductEditor locale={locale} role={profile.role} />} />
           <Route path="/admin/products/:slug/photos" element={profile.role === "admin" ? <StaffProductPhotos locale={locale} /> : <h1>{vi ? "Bạn không có quyền truy cập" : "Access denied"}</h1>} />
           <Route path="/admin/categories" element={profile.role === "admin" ? <StaffCategories locale={locale} /> : <h1>{vi ? "Bạn không có quyền truy cập" : "Access denied"}</h1>} />
-          <Route path="/admin/brands" element={profile.role === "admin" ? <AdminBrandsTags locale={locale} /> : <h1>{vi ? "Bạn không có quyền truy cập" : "Access denied"}</h1>} />
-          <Route path="/admin/size-rules" element={profile.role === "admin" ? <AdminSizeRules locale={locale} /> : <h1>{vi ? "Bạn không có quyền truy cập" : "Access denied"}</h1>} />
-          <Route path="/admin/hotspots" element={profile.role === "admin" ? <AdminHotspots locale={locale} /> : <h1>{vi ? "Bạn không có quyền truy cập" : "Access denied"}</h1>} />
-          <Route path="/admin/fit-evidence" element={profile.role === "admin" ? <AdminFitEvidence locale={locale} /> : <h1>{vi ? "Bạn không có quyền truy cập" : "Access denied"}</h1>} />
+          <Route path="/admin/brands" element={profile.role === "admin" ? <PageBoundary locale={locale} path="/admin/brands"><AdminBrandsTags locale={locale} /></PageBoundary> : <h1>{vi ? "Bạn không có quyền truy cập" : "Access denied"}</h1>} />
+          <Route path="/admin/size-rules" element={profile.role === "admin" ? <PageBoundary locale={locale} path="/admin/size-rules"><AdminSizeRules locale={locale} /></PageBoundary> : <h1>{vi ? "Bạn không có quyền truy cập" : "Access denied"}</h1>} />
+          <Route path="/admin/hotspots" element={profile.role === "admin" ? <PageBoundary locale={locale} path="/admin/hotspots"><AdminHotspots locale={locale} /></PageBoundary> : <h1>{vi ? "Bạn không có quyền truy cập" : "Access denied"}</h1>} />
+          <Route path="/admin/fit-evidence" element={profile.role === "admin" ? <PageBoundary locale={locale} path="/admin/fit-evidence"><AdminFitEvidence locale={locale} /></PageBoundary> : <h1>{vi ? "Bạn không có quyền truy cập" : "Access denied"}</h1>} />
           {profile.role === "admin" && <Route path="/admin/journal" element={<AdminJournalList locale={locale} />} />}
           {profile.role === "admin" && <Route path="/admin/journal/edit/:slug?" element={<AdminJournalEditor locale={locale} />} />}
           {profile.role === "admin" && <Route path="/admin/journal/preview/:slug" element={<AdminJournalPreview locale={locale} />} />}

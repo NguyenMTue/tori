@@ -35,7 +35,7 @@ const todayIso = () => new Date().toISOString().slice(0, 10);
 
 function defaultMeta() {
   return {
-    source_url: "https://www.giant-bicycles.com/us/",
+    source_url: "",
     chart_version: "v1",
     region: "VN",
     model_year: String(new Date().getFullYear()),
