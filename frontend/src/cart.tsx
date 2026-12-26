@@ -6,6 +6,7 @@ import { changeCartLine, formatPrice, getCart, getProducts, priceText, removeCar
 import type { Cart, CartLine, Currency, Locale, ProductCard } from "./api";
 import { cutouts, finishCutout } from "./cutouts";
 import { ProductPhoto } from "./media";
+import { SignInToBuy } from "./sign-in-to-buy";
 import { Tick, useReflow } from "./reflow";
 import { optionText } from "./variant-choices";
 import { WheelTop } from "./wheel-top";
@@ -139,8 +140,13 @@ export function PickupOnly({ locale, names }: { locale: Locale; names?: string[]
     {vi ? "Chưa có cân nặng chính thức để tính phí giao hàng." : "There is no official weight to work out a delivery fee."}</p>;
 }
 
-/** The server decides by the same sum and limit, in either language. */
-export const aboveCardLimit = (cart: Cart) => cart.lines.reduce((total, line) => total + (line.unit_vnd ?? 0) * line.quantity, 0) > cart.card_limit_vnd;
+/** The server picks the currency by this sum. A deposit and delivery follow the total after discounts and trade-in credit, which the cart does not know. */
+export const aboveCardLimit = (cart: Cart, extra = 0) => cart.lines.reduce((total, line) => total + (line.unit_vnd ?? 0) * line.quantity, extra) > cart.card_limit_vnd;
+
+/** Why goods above the limit cannot be ordered, and what to change. */
+export const depositInstead = (locale: Locale) => locale === "vi"
+  ? "Để đặt cọc 10% và trả phần còn lại tại cửa hàng, hãy chọn nhận tại cửa hàng đang có đủ hàng và bỏ dịch vụ sửa xe khỏi giỏ."
+  : "To pay a 10% deposit and the rest at the store, choose pickup at a store that has all the items and remove workshop services from the cart.";
 
 export function DepositRule({ locale, limit }: { locale: Locale; limit: number }) {
   const amount = formatPrice(limit, locale, "VND");
@@ -175,22 +181,23 @@ export function AddToCart({ sku, locale, loose = false, label }: { sku: string |
 
   return <div className="purchase">
     <WaitButton className="w-full" busy={busy} disabled={!skus.length} onClick={() => void add()}>{label ?? (loose ? text.addLoose : text.add)}</WaitButton>
-    {result === "added" && <p role="status" className="notice" data-tone="success">{text.added}</p>}
+    {result === "added" && <p role="status" className="notice" data-tone="success">{text.added} <Link to="/cart">{text.page}</Link></p>}
     {result === "failed" && notice && <p role="alert">{text[notice]}</p>}
     {typeof result === "number" && <p role="alert">{text.partial(result, skus.length)} {notice && text[notice]}</p>}
   </div>;
 }
 
 /** Photo path and price source of every product, for the lines of a cart; the cart itself does not carry them. */
-function useCards(locale: Locale) {
+function useCards(locale: Locale, wanted = true) {
   const [cards, setCards] = useState<Map<string, ProductCard>>();
   useEffect(() => {
+    if (!wanted) return;
     const controller = new AbortController();
     void getProducts(locale, controller.signal).then((products) => {
       if (!controller.signal.aborted) setCards(new Map(products.map((product) => [product.slug, product])));
     }, () => {});
     return () => controller.abort();
-  }, [locale]);
+  }, [locale, wanted]);
   return cards;
 }
 
@@ -271,8 +278,9 @@ function CartContents({ locale, currency, cards, onNavigate }: Display & { cards
 
 export function CartTray({ locale, currency }: Display) {
   const { cart, refresh } = useCart();
-  const cards = useCards(locale);
   const [open, setOpen] = useState(false);
+  // The whole catalogue, so only for a tray that is open or holds something: most pages never need it.
+  const cards = useCards(locale, open || !!cart?.lines.length);
   const text = messages[locale];
   const count = cart ? cart.lines.reduce((total, line) => total + line.quantity, cart.services.length) : undefined;
   // The bag hops when something is added, not when the basket is first read.
@@ -284,9 +292,10 @@ export function CartTray({ locale, currency }: Display) {
   }
   const label = `${text.title}${count === undefined ? "" : ` (${count})`}`;
   return <Sheet open={open} onOpenChange={(next) => { setOpen(next); if (next) void refresh(); }}>
-    <SheetTrigger render={<Button variant="outline" size="sm" className="cart-trigger" />} aria-label={label} data-added={added || undefined} onAnimationEnd={() => setAdded(false)}>
+    <SheetTrigger render={<Button variant="outline" size="sm" className="cart-trigger" />} data-added={added || undefined} onAnimationEnd={() => setAdded(false)}>
       <ShoppingBag aria-hidden="true" className="cart-trigger-icon" />
       <span className="cart-trigger-label">{label}</span>
+      {!!count && <span className="cart-trigger-count" aria-hidden="true">{count}</span>}
     </SheetTrigger>
     <SheetContent className="cart-tray">
       <SheetHeader>
@@ -308,6 +317,9 @@ export function CartPage({ locale, currency }: Display) {
   useEffect(() => { void refresh(); }, [refresh]);
   const lines = cart?.lines ?? [];
   const problems = cart ? cartProblems(cart, locale) : [];
+  const above = !!cart && aboveCardLimit(cart);
+  // shortcut: the cart knows no delivery fee or service price, 5 million covers both today; raise it when they do. In English such a cart is charged in dollars, far from the limit.
+  const limit = cart && (above || (vi && aboveCardLimit(cart, 5_000_000))) ? formatPrice(cart.card_limit_vnd, locale, "VND") : undefined;
   const known = lines.filter((line) => (currency === "VND" ? line.unit_vnd : line.unit_usd_minor) != null);
   const sum = (unit: "unit_vnd" | "unit_usd_minor") => known.reduce((total, line) => total + (line[unit] ?? 0) * line.quantity, 0);
   const subtotal = known.length ? priceText(sum("unit_vnd"), sum("unit_usd_minor"), known.some(({ product_slug }) => cards?.get(product_slug ?? "")?.price_converted), { locale, currency })
@@ -326,16 +338,19 @@ export function CartPage({ locale, currency }: Display) {
         <dl>
           {!!lines.length && <><dt className="cart-subtotal">{vi ? "Tạm tính" : "Subtotal"}</dt><dd className="cart-subtotal"><Tick>{subtotal}</Tick></dd></>}
           {!!lines.length && <><dt>{vi ? "Nhận tại cửa hàng" : "Store pickup"}</dt><dd>{vi ? "Không mất phí" : "Free"}</dd></>}
-          {!!lines.length && <><dt>{vi ? "Giao tận nơi" : "Delivery"}</dt><dd>{aboveCardLimit(cart) || pickupOnlyNames(cart, locale).length ? (vi ? "Không có cho giỏ hàng này" : "Not available for this cart")
+          {!!lines.length && <><dt>{vi ? "Giao tận nơi" : "Delivery"}</dt><dd>{pickupOnlyNames(cart, locale).length ? (vi ? "Không có cho giỏ hàng này" : "Not available for this cart")
+            : limit ? (vi ? `Không có cho giỏ hàng này nếu tổng sau giảm giá trên ${limit}, tính cả phí giao hàng và dịch vụ` : `Not available for this cart if the total after discounts is above ${limit}, with the delivery fee and services`)
             : vi ? "Chưa tính, tùy khu vực bạn chọn ở bước sau" : "Not included; depends on the area you choose next"}</dd></>}
           {!!cart.services.length && <><dt>{text.services}</dt><dd>{vi ? "Chưa tính, hiện ở bước sau" : "Not included; shown at the next step"}</dd></>}
         </dl>
-        {aboveCardLimit(cart) && <p><DepositRule locale={locale} limit={cart.card_limit_vnd} /></p>}
+        {/* The server takes no deposit for a cart with workshop services. */}
+        {above && !cart.services.length && <p><DepositRule locale={locale} limit={cart.card_limit_vnd} /> {vi ? "Tính theo tổng sau giảm giá và khoản thu cũ." : "This counts the total after discounts and trade-in credit."}</p>}
+        {limit && cart.services.length > 0 && <p>{vi ? `Tổng sau giảm giá, tính cả dịch vụ, nếu trên ${limit} thì vượt quá mức tối đa của một lần thanh toán bằng thẻ.` : `If the total after discounts, with the services, is above ${limit}, it is more than one card payment allows.`}{above && ` ${depositInstead(locale)}`}</p>}
         {unpriced > 0 && known.length > 0 && <p>{vi ? `Chưa gồm ${unpriced} món chưa có giá.` : `${unpriced} unpriced ${unpriced === 1 ? "item is" : "items are"} not included.`}</p>}
-        {problems.length ? <p role="status" className="notice">{problems.join(" ")} {vi ? "Hãy giảm số lượng hoặc xóa món đó để thanh toán." : "Reduce the quantity or remove the item to check out."}</p> : <div className="cart-checkout">
+        {problems.length ? <p role="status" className="notice">{problems.join(" ")} {vi ? "Hãy giảm số lượng hoặc xóa món đó để thanh toán." : "Reduce the quantity or remove the item to check out."}</p> : <>{!cart.services.length && <SignInToBuy locale={locale} />}<div className="cart-checkout">
           {!!lines.length && <strong aria-hidden="true"><Tick>{subtotal}</Tick></strong>}
           <Link className="button inverse" to="/checkout">{vi ? "Tiếp tục thanh toán" : "Continue to checkout"}</Link>
-        </div>}
+        </div></>}
         <small>{vi ? "Tổng cuối cùng hiện ra trước khi bạn trả tiền." : "You see the final total before you pay."}</small>
       </section>}
     </div>

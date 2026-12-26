@@ -165,9 +165,11 @@ for (const ending of ["error event", "lost connection", "failure notice", "silen
     await expect(proposed).toBeVisible();
     await expect(card).toBeVisible();
     if (ending === "silence") {
-      await page.clock.runFor(29_000);
+      // The fake clock also moves with real time: stop it, so that a slow machine cannot pass the 30 seconds early.
+      await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1_000));
+      await page.clock.runFor(25_000);
       await expect(proposed).toBeVisible();
-      await page.clock.runFor(2_000);
+      await page.clock.runFor(5_000);
     } else if (ending === "error event") await hear("error", { code: "broken" });
     else if (ending === "lost connection") await hear(null);
     else {
@@ -298,11 +300,13 @@ for (const locale of ["vi", "en"] as const) {
     } }));
     await page.goto("/admin/assistant");
     await expect(page.getByRole("row")).toHaveCount(3);
-    await expect(page.getByRole("row").nth(1)).toContainText("search_products, get_products");
-    await expect(page.getByRole("row").nth(2)).toContainText(vi ? "Dự phòng (unavailable)" : "Fallback (unavailable)");
+    await expect(page.getByRole("row").nth(1)).toContainText(vi ? "tìm sản phẩm, đọc sản phẩm" : "product search, product details");
+    await expect(page.getByRole("row").nth(1)).toContainText(vi ? "gọi công cụ, trả lời xong" : "used a tool, finished");
+    await expect(page.getByRole("table")).not.toContainText(/[a-z]_[a-z]/);
+    await expect(page.getByRole("row").nth(2)).toContainText(vi ? "Dự phòng (AI không trả lời)" : "Fallback (AI unavailable)");
     await expect(page.getByRole("row").nth(1)).toContainText(vi ? "ưu đãi, giá" : "offer, price");
     await expect(page.getByText(vi ? /Có câu bị thay 1/ : /Corrected answers 1/)).toBeVisible();
-    await expect(page.getByText("US$0.0340")).toBeVisible();
+    await expect(page.getByText(vi ? "US$0,0340" : "US$0.0340")).toBeVisible();
     const monthly = page.getByLabel(vi ? /mỗi tháng/ : /Monthly/);
     const save = page.getByRole("button", { name: vi ? "Lưu mức chi" : "Save caps" });
     await expect(monthly).toHaveValue("");
