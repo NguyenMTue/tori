@@ -386,7 +386,9 @@ def test_saved_addresses_export_and_delete_with_account(
         "/api/me/addresses",
         json=sample_payload(
             loc,
+            label="Nhà riêng",
             recipient_name=f"Name {mark}",
+            phone="0901234567",
             ward="Phường Bến Nghé",
             street=f"10 Street {mark}",
             is_default=True,
@@ -396,9 +398,11 @@ def test_saved_addresses_export_and_delete_with_account(
 
     exported = buyer.post("/api/me/export")
     assert exported.status_code == 200
-    assert {"locality": loc, "address": f"10 Street {mark}, Phường Bến Nghé"} in (
-        exported.json()["addresses"]
-    )
+    saved = {key: value for key, value in created.json().items() if key != "id"}
+    assert saved["label"] == "Nhà riêng"
+    assert saved["recipient_name"] == f"Name {mark}"
+    assert saved["phone"] == "0901234567"
+    assert exported.json()["address_book"] == [saved]
 
     requested(buyer)
     with Session(database_engine()) as db:

@@ -381,7 +381,7 @@ def support_records(db: Database, user: User) -> list[Record]:
 
 
 def address_records(db: Database, user: User) -> list[Record]:
-    """Addresses live in orders, in checkout quotes, and in the saved address book."""
+    """Addresses live in orders and in prices asked for at checkout."""
     typed = (
         select(Quote.snapshot)
         .join(Checkout)
@@ -398,11 +398,6 @@ def address_records(db: Database, user: User) -> list[Record]:
         for snapshot in db.scalars(query)
         if (request := snapshot.get("request", {})).get("delivery_address")
     }
-    for saved in db.scalars(
-        select(CustomerAddress).where(CustomerAddress.user_id == user.id)
-    ):
-        full = ", ".join(part for part in (saved.street, saved.ward) if part)
-        found.add((saved.locality, full))
     return [
         {"locality": locality, "address": address}
         for locality, address in sorted(
@@ -443,6 +438,22 @@ def account_data(db: Database, user: User, now: datetime) -> Record:
             "sign_in_with": [*(["password"] if user.password_hash else []), *providers],
         },
         "addresses": address_records(db, user),
+        "address_book": records(
+            db,
+            select(
+                CustomerAddress.label,
+                CustomerAddress.recipient_name,
+                CustomerAddress.phone,
+                CustomerAddress.locality,
+                CustomerAddress.ward,
+                CustomerAddress.street,
+                CustomerAddress.is_default,
+                CustomerAddress.created_at,
+                CustomerAddress.updated_at,
+            )
+            .where(CustomerAddress.user_id == user.id)
+            .order_by(CustomerAddress.created_at, CustomerAddress.id),
+        ),
         "orders": order_records(db, user),
         "bookings": booking_records(db, user),
         "reviews": records(
