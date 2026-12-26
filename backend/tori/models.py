@@ -49,6 +49,13 @@ class AdminAuditEvent(Base):
     subject_id: Mapped[str | None] = mapped_column(Text)
     store_id: Mapped[int | None]
     details: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
+    order_id: Mapped[UUID | None] = mapped_column(Uuid)
+    # `changes` is NULL only in rows from before it was recorded.
+    target: Mapped[dict[str, str] | None] = mapped_column(JSONB(none_as_null=True))
+    changes: Mapped[dict[str, list[Any]] | None] = mapped_column(
+        JSONB(none_as_null=True)
+    )
+    reason_ref: Mapped[str | None] = mapped_column(Text)
 
 
 class Store(Base):

@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from tori.admin_audit import AuditAction, audit_change
+from tori.admin_audit import AuditAction, audit_change, changed
 from tori.checkout import QuoteView, conflict
 from tori.db import Database
 from tori.fulfilment import (
@@ -59,7 +59,7 @@ from tori.size_exchange import (
     release_exchange,
     reserve_exchange,
 )
-from tori.workshop import has_dependent_work
+from tori.workshop import booking_names, has_dependent_work
 
 router = APIRouter()
 
@@ -300,7 +300,16 @@ def cancel_visits(
         amount += booking.net_minor
         operation = f"booking:{booking.id}:cancel:{booking.revision}"
         record(db, order, operation, actor, now)
-        audit_change(db, actor, "booking.action", subject_id=booking.id)
+        audit_change(
+            db,
+            actor,
+            "booking.action",
+            subject_id=booking.id,
+            store_id=booking.store_id,
+            order_id=order.id,
+            target=booking_names(db, booking),
+            changes={"state": ["booked", booking.state]},
+        )
     return amount
 
 
@@ -773,6 +782,7 @@ def update_claim(
         ):
             raise conflict("return_transition_unavailable")
         operation = f"return:{data.action}:{claim.id}"
+        before = claim.status
         amount = 0
         details: dict[str, str | int] | None = None
         now = database_time(db)
@@ -839,6 +849,11 @@ def update_claim(
             actor.id,
             cast(AuditAction, f"return.{next_status}"),
             subject_id=claim.id,
+            store_id=store,
+            order_id=order.id,
+            target=db.get_one(OrderLine, unit.line_id).name,
+            changes=changed({"state": before}, {"state": next_status}),
+            reason_ref="return" if data.action in ("reject", "receive") else None,
         )
         db.add(
             OrderAction(

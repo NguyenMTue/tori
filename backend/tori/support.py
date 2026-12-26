@@ -1,7 +1,7 @@
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
-from typing import Annotated
+from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import DateTime, and_, cast, func, or_, select
 from sqlalchemy.orm import Session
 
-from tori.admin_audit import audit_change
+from tori.admin_audit import AuditField, audit_change, changed
 from tori.auth import count_attempt, require_origin, token_hash
 from tori.checkout import lock_login_user
 from tori.db import Database
@@ -374,7 +374,13 @@ def send(thread_id: UUID, person: Principal, data: Send, db: Database) -> Thread
 def close(thread_id: UUID, person: Principal, db: Database) -> Thread:
     thread = participant(db, thread_id, person)
     if person.operator and not thread.closed:
-        audit_change(db, person.id, "support.close", subject_id=thread.id)
+        audit_change(
+            db,
+            person.id,
+            "support.close",
+            subject_id=thread.id,
+            changes={"closed": [False, True]},
+        )
     thread.closed = True
     result = view(db, thread)
     db.commit()
@@ -410,6 +416,17 @@ class Shift(BaseModel, extra="forbid"):
         return self
 
 
+weekdays: tuple[AuditField, ...] = (
+    "monday",
+    "tuesday",
+    "wednesday",
+    "thursday",
+    "friday",
+    "saturday",
+    "sunday",
+)
+
+
 class Hours(BaseModel, extra="forbid"):
     revision: int = Field(ge=0)
     week: list[Shift | None] = Field(min_length=7, max_length=7)
@@ -442,6 +459,21 @@ def availability(hours: Hours, now: datetime) -> tuple[bool, datetime | None]:
     return False, None
 
 
+def open_times(hours: Hours) -> dict[AuditField, Any]:
+    """Each weekday, and the days with hours of their own."""
+
+    def span(shift: Shift | None) -> str | None:
+        return f"{shift.start}–{shift.end}" if shift else None
+
+    return {
+        **{day: span(shift) for day, shift in zip(weekdays, hours.week, strict=True)},
+        "holidays": {
+            day.isoformat(): span(shift)
+            for day, shift in sorted(hours.holidays.items())
+        },
+    }
+
+
 @router.get("/hours")
 def read_hours(person: Principal, db: Database) -> Hours:
     if person.role != "admin":
@@ -454,7 +486,8 @@ def edit_hours(data: Hours, person: Principal, db: Database) -> Hours:
     if person.role != "admin":
         raise HTTPException(403, "admin_required")
     db.execute(select(func.pg_advisory_xact_lock(15022, 0)))
-    if schedule(db).revision != data.revision:
+    before = schedule(db)
+    if before.revision != data.revision:
         raise HTTPException(409, "hours_changed")
     data.revision += 1
     db.merge(
@@ -464,6 +497,11 @@ def edit_hours(data: Hours, person: Principal, db: Database) -> Hours:
             schedule=data.model_dump(mode="json", exclude={"revision"}),
         )
     )
-    audit_change(db, person.id, "support.hours")
+    audit_change(
+        db,
+        person.id,
+        "support.hours",
+        changes=changed(open_times(before), open_times(data)),
+    )
     db.commit()
     return data

@@ -57,6 +57,7 @@ from tori.trade_in_credit import (
     quote_validity,
     trade_in_photos,
 )
+from tori.workshop import booking_names
 
 router = APIRouter()
 
@@ -238,7 +239,16 @@ def end_first_visit(
                 "recorded_at": now.isoformat(),
             },
         ]
-        audit_change(db, actor, "booking.action", subject_id=booking.id)
+        audit_change(
+            db,
+            actor,
+            "booking.action",
+            subject_id=booking.id,
+            store_id=booking.store_id,
+            order_id=order.id,
+            target=booking_names(db, booking),
+            changes={"state": ["booked", booking.state]},
+        )
 
 
 def first_service(
@@ -715,6 +725,10 @@ def decide_trade_in(
             subject_id=row.id,
             store_id=row.store_id,
             details={"old_vnd": old, "new_vnd": new, **flags},
+            # The words to the customer, or those that only staff read.
+            reason_ref=f"trade-proposal:{row.revision}"
+            if row.proposed_vnd is not None or action == "reject"
+            else f"trade:{row.revision}",
         )
         return staff_view(db, actor, row, db.get_one(User, row.user_id).email)
 
@@ -791,5 +805,8 @@ def refuse_handover(
                 "new_vnd": old if data.customer_has_bike else None,
                 "handover": 1,
             },
+            order_id=order.id,
+            # `record` has raised the revision that names the operation.
+            reason_ref=f"order:cancel:{order.revision - 1}",
         )
         return HandoverRefusalView.model_validate(result)

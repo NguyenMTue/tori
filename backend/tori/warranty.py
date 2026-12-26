@@ -413,7 +413,17 @@ def update_request(
             now,
             details={"note": data.note} if data.note else None,
         )
-        audit_change(db, actor.id, "warranty.update", subject_id=row.id, store_id=store)
+        audit_change(
+            db,
+            actor.id,
+            "warranty.update",
+            subject_id=row.id,
+            store_id=store,
+            order_id=order.id,
+            target=db.get_one(OrderLine, unit.line_id).name,
+            changes={"state": [data.previous, data.status]},
+            reason_ref=f"order:warranty:{row.id}:{data.status}",
+        )
         return RequestView.model_validate(row)
 
 
@@ -520,19 +530,29 @@ def record_serial(
         if reason is not None and order.request_digest == removed:
             reason = removed
         db.flush()
-        db.add(
-            FrameSerial(
-                unit_id=unit.id,
-                brand=brand,
-                serial=data.serial,
-                reason=reason,
-                actor_id=actor.id,
-                store_id=store,
-            )
+        frame = FrameSerial(
+            unit_id=unit.id,
+            brand=brand,
+            serial=data.serial,
+            reason=reason,
+            actor_id=actor.id,
+            store_id=store,
         )
+        db.add(frame)
         try:
             db.flush()
         except IntegrityError:
             raise conflict("serial_taken") from None
-        audit_change(db, actor.id, "order.serial", subject_id=unit.id, store_id=store)
+        audit_change(
+            db,
+            actor.id,
+            "order.serial",
+            subject_id=unit.id,
+            store_id=store,
+            order_id=order.id,
+            target=line.name,
+            # The number itself names the bike of one customer: only the order shows it.
+            changes={"serial": ["corrected" if current else "recorded"]},
+            reason_ref=f"serial:{frame.id}",
+        )
         return SerialView(serial=data.serial)
