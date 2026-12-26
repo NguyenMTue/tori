@@ -44,16 +44,16 @@
   {
     "key": "cancel_appointment",
     "title_vi": "Hủy lịch hẹn xưởng",
-    "body_vi": "Mở trang đơn hàng, bấm Quản lý lịch hẹn rồi Hủy lịch hẹn; hủy trước giờ hẹn thì được hoàn toàn bộ tiền dịch vụ. Lịch Đánh giá sửa chữa miễn phí thì bấm Hủy lịch hẹn ở trang lịch hẹn mở ra lúc bạn đặt.",
+    "body_vi": "Mở trang đơn hàng, bấm Quản lý lịch hẹn rồi Hủy lịch hẹn; hủy trước giờ hẹn thì được hoàn toàn bộ tiền dịch vụ. Lịch Đánh giá sửa chữa hoặc thử xe miễn phí thì bấm Hủy lịch hẹn ở trang lịch hẹn mở ra lúc bạn đặt, được đến giờ hẹn.",
     "title_en": "Cancel a workshop appointment",
-    "body_en": "Open the order page, press \"Manage visit\" then \"Cancel booking\"; cancelling before the start refunds the whole service price. For a free Repair Assessment, press \"Cancel booking\" on the booking page that opened when you booked."
+    "body_en": "Open the order page, press \"Manage visit\" then \"Cancel booking\"; cancelling before the start refunds the whole service price. For a free Repair Assessment or test ride, press \"Cancel booking\" on the booking page that opened when you booked, any time before the start."
   },
   {
     "key": "reschedule",
     "title_vi": "Đổi lịch hẹn xưởng sang lúc khác",
-    "body_vi": "Bấm Đổi lịch ở trang lịch hẹn (mở từ đơn hàng bằng Quản lý lịch hẹn, hoặc trang mở ra khi bạn đặt buổi đánh giá miễn phí), được đến 24 giờ trước giờ hẹn. Gần giờ hơn thì web không tự đổi được, bạn nhắn nhân viên nhé.",
+    "body_vi": "Bấm Đổi lịch ở trang lịch hẹn (mở từ đơn hàng bằng Quản lý lịch hẹn, hoặc trang mở ra khi bạn đặt buổi đánh giá hay thử xe miễn phí), được đến 24 giờ trước giờ hẹn. Gần giờ hơn thì web không tự đổi được, bạn nhắn nhân viên nhé. Riêng lịch thử xe tự đổi được đến giờ hẹn, tối đa 3 lần; hết lượt thì bạn nhắn nhân viên.",
     "title_en": "Move a workshop appointment to another day or time",
-    "body_en": "Press \"Reschedule\" on the booking page (reached from your order with \"Manage visit\", or the page that opened when you booked a free assessment) up to 24 hours before the start. Closer than that you cannot move it online, so message our staff."
+    "body_en": "Press \"Reschedule\" on the booking page (reached from your order with \"Manage visit\", or the page that opened when you booked a free assessment or test ride) up to 24 hours before the start. Closer than that you cannot move it online, so message our staff. Only a test ride can be moved online until it starts, at most 3 times; after the third move, message our staff."
   },
   {
     "key": "no_show",

@@ -1075,9 +1075,9 @@ def change_booking(
             booking.reason = words or None
         booking.revision += 1
         if booking.service_code == "test-ride":
-            cancel_test_ride_reminders(db, booking.id)
+            unsent = cancel_test_ride_reminders(db, booking.id)
             if action == "reschedule":
-                queue_test_ride_reminder(db, booking, now)
+                queue_test_ride_reminder(db, booking, now, replaces_unsent=unsent > 0)
         if order is not None:
             record(
                 db,

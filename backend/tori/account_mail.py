@@ -583,7 +583,7 @@ def test_ride_recipient(db: Session, booking: Booking) -> str | None:
 
 
 def queue_test_ride_reminder(
-    db: Session, booking: Booking, now: datetime
+    db: Session, booking: Booking, now: datetime, *, replaces_unsent: bool = False
 ) -> datetime | None:
     if (
         booking.service_code != "test-ride"
@@ -591,7 +591,14 @@ def queue_test_ride_reminder(
         or booking.starts_at <= now
     ):
         return None
-    if test_ride_recipient(db, booking) is None:
+    email = test_ride_recipient(db, booking)
+    if email is None:
+        return None
+    # One that takes the place of an unsent reminder was counted with that one.
+    if not replaces_unsent and not recipient_allowed(db, email, "test_ride"):
+        logger.warning(
+            "Test ride reminder dropped by the inbox cap: booking=%s", booking.id
+        )
         return None
     run_at = max(now, booking.starts_at - test_ride_reminder_lead)
     key = test_ride_reminder_key(booking.id, booking.revision)
@@ -615,6 +622,7 @@ def queue_test_ride_reminder(
 
 
 def cancel_test_ride_reminders(db: Session, booking_ids: UUID | Iterable[UUID]) -> int:
+    """Returns how many were still unsent; a leased one may be on its way."""
     ids = (
         [str(booking_ids)]
         if isinstance(booking_ids, UUID)
@@ -634,10 +642,11 @@ def cancel_test_ride_reminders(db: Session, booking_ids: UUID | Iterable[UUID]) 
             .with_for_update()
         )
     )
+    unsent = sum(job.status == "pending" for job in jobs)
     for job in jobs:
         job.status = "cancelled"
         job.lease_until = None
-    return len(jobs)
+    return unsent
 
 
 def test_ride_reminder_message(

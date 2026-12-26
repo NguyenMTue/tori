@@ -21,7 +21,9 @@ from tori.account_mail import (
     MailThrottled,
     cancel_test_ride_reminders,
     deliver_mail,
+    mails_per_recipient,
     queue_test_ride_reminder,
+    recipient_allowed,
     record_send,
     reminder_mail_kind,
     valid_email_address,
@@ -29,6 +31,7 @@ from tori.account_mail import (
 from tori.account_mail import test_ride_recipient as reminder_recipient
 from tori.account_mail import test_ride_reminder_key as reminder_key
 from tori.account_mail import test_ride_reminder_message as reminder_message
+from tori.auth import half_hour
 from tori.db import database_engine
 from tori.main import app
 from tori.models import (
@@ -939,6 +942,88 @@ def test_a_customer_moves_one_test_ride_three_times_and_staff_move_it_after(
             f"/api/bookings/{booking['id']}/cancel",
             headers=headers,
             json={"revision": 6},
+        )
+        assert cancelled.status_code == 200, cancelled.text
+
+
+def test_reminders_to_one_inbox_are_counted_and_a_waiting_one_moves_along(
+    checkout_data: tuple[TestClient, str, list[int]],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    client, sku, stores = checkout_data
+    store = stores[0]
+    window = half_hour()
+    monkeypatch.setattr("tori.account_mail.half_hour", lambda: window)
+    slots = starts(client, store, open_day(store))
+    inbox = f"{sku}@example.test"
+
+    def use_up() -> None:
+        with Session(database_engine()) as db, db.begin():
+            while recipient_allowed(db, inbox, "test_ride"):
+                pass
+
+    # The first rides to the inbox are reminded, the next one is booked without.
+    for number in range(mails_per_recipient + 1):
+        with TestClient(
+            app, base_url=origin, client=(f"cap-{number}-{sku}", 5000)
+        ) as guest:
+            start_guest(guest)
+            code, ride = book_ride(
+                guest, sku, store, slots[0], "cap", f"{sku}+{number}@example.test"
+            )
+            assert code == 201, ride
+            assert (ride["reminder_at"] is not None) == (number < mails_per_recipient)
+            done = guest.post(
+                f"/api/bookings/{ride['id']}/cancel",
+                headers=headers,
+                json={"revision": 1},
+            )
+            assert done.status_code == 200, done.text
+    assert f"booking={ride['id']}" in caplog.text and sku not in caplog.text
+
+    start_guest(client)
+    code, booking = book_ride(client, sku, store, slots[0], "cap", inbox)
+    assert code == 201 and booking["reminder_at"] is None, booking
+    path = f"/bookings/{booking['id']}/reschedule"
+
+    def move(who: TestClient, area: str, revision: int, slot: str) -> OutboxJob | None:
+        moved = who.post(
+            f"{area}{path}",
+            headers=headers,
+            json={"revision": revision, "starts_at": slot},
+        )
+        assert moved.status_code == 200, moved.text
+        job = job_row(reminder_key(UUID(str(booking["id"])), revision + 1))
+        assert (moved.json()["reminder_at"] is None) == (job is None)
+        return job
+
+    with TestClient(app, base_url=origin, client=(f"cap-{sku}", 5000)) as desk:
+        staff_login(desk, store)
+        use_up()  # The login helper clears every count.
+        assert move(client, "/api", 1, slots[2]) is None
+        assert move(desk, "/api/admin", 2, slots[4]) is None
+        # Half an hour later there is room again.
+        window += timedelta(minutes=30)
+        assert move(client, "/api", 3, slots[0]) is not None
+        # A reminder that still waits follows the ride, whatever else was counted.
+        use_up()
+        waiting = move(client, "/api", 4, slots[2])
+        assert waiting is not None and waiting.status == "pending"
+        # After it was sent, or while it is being sent, the next one counts.
+        for revision, status, slot in ((5, "done", slots[4]), (6, "leased", slots[0])):
+            with Session(database_engine()) as db, db.begin():
+                queued = db.get(OutboxJob, reminder_key(UUID(str(booking["id"])), 5))
+                assert queued is not None
+                queued.status = status
+            assert move(desk, "/api/admin", revision, slot) is None
+        # Links to sign in or to an order are counted on their own.
+        with Session(database_engine()) as db:
+            assert recipient_allowed(db, inbox)
+        cancelled = client.post(
+            f"/api/bookings/{booking['id']}/cancel",
+            headers=headers,
+            json={"revision": 7},
         )
         assert cancelled.status_code == 200, cancelled.text
 

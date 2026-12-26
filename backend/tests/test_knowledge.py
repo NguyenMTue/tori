@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from tori.assistant_ai import CLOSE
 from tori.assistant_rules import Rules
+from tori.booking_api import max_test_ride_moves
 from tori.checkout import max_open_orders, max_open_units
 from tori.db import database_engine
 from tori.demo import seed_journal
@@ -142,6 +143,8 @@ def test_the_answers_name_the_limits_of_the_code() -> None:
     held = f" {hold_duration // timedelta(minutes=1)} "
     for words in (*told["hold"], *told["deposit"]):
         assert held in words
+    for words in told["reschedule"]:
+        assert f" {max_test_ride_moves} " in words
 
 
 def test_a_source_is_named_only_when_its_words_were_used() -> None:
