@@ -513,6 +513,15 @@ def test_a_download_is_kept_only_when_it_is_the_right_file(
     assert not (tmp_path / "new" / "pieces.model").exists()
 
 
+def test_the_image_holds_the_files_that_the_code_expects() -> None:
+    lines = (Path(__file__).parents[1] / "Dockerfile").read_text().splitlines()
+    for name, (path, digest) in vectors.files.items():
+        assert (
+            f"ADD --chmod=755 --checksum=sha256:{digest} "
+            f"{vectors.source}{path} /embeddings/{name}"
+        ) in lines
+
+
 def test_a_long_text_is_cut_for_the_model() -> None:
     assert vectors.numbered([5, 0, 7]) == [0, 6, 3, 8, 2]
     long = vectors.numbered(list(range(1, 641)))
