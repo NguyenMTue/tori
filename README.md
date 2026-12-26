@@ -257,8 +257,8 @@ alone:
 uv run --locked python -m tori.vectors
 ```
 
-The API works out the vectors of new texts in the background. The first time takes about
-15 seconds.
+The API works out the vectors of new texts in the background. The first time keeps one CPU
+core busy for one to two minutes; until then texts without a vector are found by their letters.
 
 The assistant uses the public catalogue, current stock, recorded fit rules, and
 a minimal view of the signed-in customer's own orders. It never receives account

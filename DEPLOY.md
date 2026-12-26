@@ -434,7 +434,9 @@ Làm lần lượt, bước nào ra khác thì dừng ở đó.
   use old
   ```
 
-  Muốn đưa bản mới lên lại thì làm lại từ bước 4.
+- `f_knowledge_vectors` đã chạy mà ảnh mới không khởi động được: `./rollback.sh` và `alembic` cần cơ sở dữ liệu đang chạy, nên làm ngược lại. Gõ lại hai lệnh `cd` và `use()` ở trên, chạy `use old` trước, rồi chạy ngay ba lệnh `./rollback.sh`, `release=…` và `TORI_RELEASE=…` ở trên. Ảnh cũ vẫn khởi động và bỏ được cột vector dù không có pgvector. Trong lúc cột còn đó, trợ lý tìm theo chữ và `./backup.sh` báo lỗi.
+
+Muốn đưa bản mới lên lại thì làm lại từ bước 4.
 
 Bản sao lưu tạo sau khi `f_knowledge_vectors` đã chạy chỉ khôi phục được trên ảnh có pgvector.
 
