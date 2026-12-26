@@ -547,14 +547,14 @@ export function ChatDock({ locale }: { locale: Locale }) {
     <Dialog.Trigger className="chat-open" aria-label={copy.open}><BirdMark /></Dialog.Trigger>
     <Dialog.Portal>
       <Dialog.Popup className="chat-panel" onClick={follow} initialFocus={(type) => type === "touch" ? true : input.current}>
-        {/* The page has its banner already. */}
-        <header role="presentation">
+        {/* Not a <header>: the page has its banner already. */}
+        <div>
           <BirdMark />
           <Dialog.Title>{copy.title}</Dialog.Title>
           <NewChat locale={locale} />
           <Link to="/support" aria-label={copy.staff} title={copy.staff}><Headset aria-hidden="true" /></Link>
           <Dialog.Close aria-label={copy.close} title={copy.close}><X aria-hidden="true" /></Dialog.Close>
-        </header>
+        </div>
         <Talk locale={locale} input={input} />
       </Dialog.Popup>
     </Dialog.Portal>

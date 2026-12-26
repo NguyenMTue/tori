@@ -267,10 +267,9 @@ function WheelSizes({ locale, currency, catalogue, roll }: Display & { catalogue
   const biggest = bikeCutout("trek-marlin-6-gen-3")!;
   const narrow = width <= 760;
   const y = height - (narrow ? 150 : 8);
-  // On a narrow page the size buttons lie above the bikes, not beside them, so the tallest one ends below the buttons.
-  const tallest = Math.max(...sizes.map(({ mm, share, slug }) => { const bike = bikeCutout(slug)!; return mm / 2 / share * bike.h / bike.w * bike.ground; }));
-  const full = narrow ? Math.max(0, Math.min(width * .98, (y - 60) / tallest * 734 / .392)) : Math.min(width * .535, height * 1.6);
-  const pixels = full * .196 * 2 / 734;
+  // On a narrow page the size buttons lie above the bikes, so the tallest one, with 16-inch wheels, has to end below them.
+  const full = narrow ? Math.min(width * .98, height * 1.04) : Math.min(width * .535, height * 1.6);
+  const pixels = full * .392 / 734;
   const x = (narrow ? (width - full) / 2 : width * .235) + full * biggest.rear;
   const size = sizes.find(({ label }) => label === picked) ?? sizes.at(-1);
   const card = size && catalogue?.products.get(size.slug);
