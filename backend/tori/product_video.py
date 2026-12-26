@@ -11,13 +11,20 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from tori.admin import Administrator
-from tori.admin_audit import audit_change
+from tori.admin_audit import AuditField, audit_change, changed, fields, product_names
 from tori.auth import require_origin
 from tori.db import Database
 from tori.models import Product, ProductVideo
 from tori.rates import database_time
 
 router = APIRouter()
+logged: tuple[AuditField, ...] = (
+    "source_url",
+    "title_vi",
+    "title_en",
+    "poster_path",
+    "rights_record",
+)
 mutation = [Depends(require_origin)]
 
 Provider = Literal["self", "youtube", "vimeo"]
@@ -216,6 +223,7 @@ def save_product_video(
         .where(ProductVideo.product_id == product.id)
         .with_for_update()
     )
+    before = fields(row, *logged) if row is not None else None
     if row is None:
         row = ProductVideo(
             product_id=product.id,
@@ -245,7 +253,14 @@ def save_product_video(
         row.revision += 1
         row.updated_at = now
     db.flush()
-    audit_change(db, user.id, "video.save", subject_id=product.id)
+    audit_change(
+        db,
+        user.id,
+        "video.save",
+        subject_id=product.id,
+        target=product_names(db, product.id),
+        changes=changed(before, fields(row, *logged)),
+    )
     result = _view(product.slug, row)
     db.commit()
     return result
@@ -263,6 +278,13 @@ def delete_product_video(slug: str, db: Database, user: Administrator) -> Respon
         raise HTTPException(404, detail={"code": "video_not_found"})
     db.delete(row)
     db.flush()
-    audit_change(db, user.id, "video.delete", subject_id=product.id)
+    audit_change(
+        db,
+        user.id,
+        "video.delete",
+        subject_id=product.id,
+        target=product_names(db, product.id),
+        changes={"source_url": [row.source_url]},
+    )
     db.commit()
     return Response(status_code=204, headers={"Cache-Control": "no-store"})
