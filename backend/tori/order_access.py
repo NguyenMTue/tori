@@ -17,7 +17,7 @@ from tori.auth import (
     rate_limit,
     require_origin,
     session_cookie,
-    session_open,
+    session_end,
     token_hash,
 )
 from tori.checkout import lock_login_user
@@ -150,7 +150,8 @@ def redeem(
     # would take the new access too. On its own: the order is locked after the guest.
     session = request.cookies.get(session_cookie)
     with db.begin():
-        ended = session is not None and not session_open(db, session)
+        until = session_end(db, session) if session is not None else None
+        ended = session is not None and until is None
         if ended:
             end_guest_conversation(db, request)
             end_guest_access(db, request)
@@ -179,17 +180,21 @@ def redeem(
             delete(OrderAccessGrant).where(OrderAccessGrant.order_id == order.id)
         )
         token = secrets.token_urlsafe(32)
+        # A browser forgets an expired session's cookie, so the access ends with it.
+        expires_at = now + grant_lifetime
+        if until is not None:
+            expires_at = min(expires_at, until)
         db.add(
             OrderAccessGrant(
                 token_hash=token_hash(token),
                 order_id=order.id,
-                expires_at=now + grant_lifetime,
+                expires_at=expires_at,
             )
         )
         response.set_cookie(
             grant_cookie,
             token,
-            max_age=int(grant_lifetime.total_seconds()),
+            max_age=int((expires_at - now).total_seconds()),
             secure=True,
             httponly=True,
             samesite="lax",

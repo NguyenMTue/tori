@@ -294,16 +294,17 @@ def next_session_id(token: str) -> UUID:
     return UUID(bytes=token_hash(f"next:{token}")[:16])
 
 
-def session_open(db: Session, token: str) -> bool:
-    """Also when a sign-in replaced it and the browser never got the new cookie."""
-    found = select(LoginSession.id).where(
+def session_end(db: Session, token: str) -> datetime | None:
+    """When an open session ends, or None once it has ended. It is open too when a
+    sign-in replaced it and the browser never got the new cookie."""
+    found = select(LoginSession.expires_at).where(
         or_(
             LoginSession.token_hash == token_hash(token),
             LoginSession.id == next_session_id(token),
         ),
         LoginSession.expires_at > func.now(),
     )
-    return db.scalar(found) is not None
+    return db.scalar(found)
 
 
 def device_words(agent: str) -> tuple[str | None, str | None]:
@@ -340,7 +341,9 @@ def issue_session(
         .where(LoginSession.token_hash == token_hash(old_token))
         .returning(LoginSession.expires_at > func.now())
     )
-    ended = old_token is not None and not replaced and not session_open(db, old_token)
+    ended = (
+        old_token is not None and not replaced and session_end(db, old_token) is None
+    )
     expires_at = datetime.now(UTC) + session_lifetime
     db.execute(
         delete(LoginSession).where(

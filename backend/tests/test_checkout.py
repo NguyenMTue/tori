@@ -3734,6 +3734,42 @@ def test_a_link_opened_after_the_session_ended_outlives_the_next_sign_in(
     assert buyer.get(order_path).status_code == 404
 
 
+@pytest.mark.parametrize("replaced", [False, True])
+def test_a_link_opened_near_the_end_of_a_sign_in_ends_with_it(
+    checkout_data: tuple[TestClient, str, list[int]], full_cap: None, replaced: bool
+) -> None:
+    buyer, sku, stores = checkout_data
+    order_path, open_link = guest_order_by_mail(buyer, sku, stores[0])
+    order_id = UUID(order_path.rpartition("/")[2])
+    grant = select(OrderAccessGrant).where(OrderAccessGrant.order_id == order_id)
+    member = member_login()
+    login = "/api/auth/login"
+    assert buyer.post(login, headers=headers, json=member).is_success
+    if replaced:
+        # A sign-in was sent again, and this browser never got the answer.
+        held = "; ".join(f"{name}={value}" for name, value in buyer.cookies.items())
+        with TestClient(app, base_url=origin, client=(uuid4().hex, 5000)) as lost:
+            sent = lost.post(login, headers={**headers, "Cookie": held}, json=member)
+            assert sent.is_success
+    user = select(User.id).where(User.email == member["email"]).scalar_subquery()
+    with Session(database_engine()) as db, db.begin():
+        ends = database_time(db) + timedelta(minutes=10)
+        db.execute(
+            update(LoginSession)
+            .where(LoginSession.user_id == user)
+            .values(expires_at=ends)
+        )
+    open_link()
+    with Session(database_engine()) as db:
+        assert db.scalars(grant).one().expires_at == ends
+    # An earlier session leaves the usual time to a link opened after it.
+    assert buyer.post("/api/logout", headers=headers).status_code == 204
+    open_link()
+    with Session(database_engine()) as db:
+        assert db.scalars(grant).one().expires_at > ends + timedelta(minutes=60)
+    assert buyer.get(order_path).status_code == 200
+
+
 @pytest.mark.parametrize("newer", ["live", "ended"])
 def test_a_repeated_sign_in_keeps_the_guest_order(
     checkout_data: tuple[TestClient, str, list[int]], full_cap: None, newer: str
