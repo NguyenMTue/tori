@@ -693,7 +693,11 @@ def queue_proof(
             operation_key=f"{mail_kind}:{proof_id}",
             kind=mail_kind,
             order_id=order_id,
-            payload={"proof_id": str(proof_id), "locale": locale, "path": path},
+            payload={
+                "proof_id": str(proof_id),
+                **({"locale": locale} if locale else {}),
+                **({"path": path} if path else {}),
+            },
         )
     )
     return proof_id
