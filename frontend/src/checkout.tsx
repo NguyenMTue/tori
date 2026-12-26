@@ -11,7 +11,8 @@ import { clearDraft, readDraft, savedDraft, writeDraft } from "./checkout-draft"
 import { Button } from "./components/ui/button";
 import { FieldError } from "./components/ui/field";
 import { Input } from "./components/ui/input";
-import { RewardRules, rewardNumber, WaitingPoints, type Wallet } from "./rewards";
+import { rewardNumber } from "./reward-number";
+import { RewardRules, WaitingPoints, type Wallet } from "./rewards";
 import { handoverNote, type TradeIn } from "./trade-in";
 import { NativeSelect, NativeSelectOption } from "./components/ui/native-select";
 import { PaymentConfirmation, testMode } from "./payment-confirmation";

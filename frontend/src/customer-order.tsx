@@ -9,7 +9,7 @@ import type { Aftercare } from "./customer-aftercare";
 import { optionText } from "./variant-choices";
 import { Button } from "./components/ui/button";
 import { thumbnail } from "./media";
-import { rewardNumber } from "./rewards";
+import { rewardNumber } from "./reward-number";
 import { day, OrderWarranty } from "./warranty";
 import { bookingStates, FirstService } from "./workshop";
 import { NativeSelect, NativeSelectOption } from "./components/ui/native-select";
