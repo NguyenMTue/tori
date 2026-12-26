@@ -1,4 +1,7 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
+
+// 1440 x 900 at 200 percent zoom.
+const zoomed = { width: 720, height: 450 };
 
 async function addToCart(page: Page, sku: string) {
   const { checkout_id, revision } = await (await page.request.get("/api/cart")).json();
@@ -6,6 +9,32 @@ async function addToCart(page: Page, sku: string) {
     headers: { Origin: new URL(page.url()).origin }, data: { checkout_id, revision, quantity: 1 },
   });
   expect(line.ok(), await line.text()).toBe(true);
+}
+
+/** What lies over the middle or the ends of a control. */
+const covers = (control: Locator) => control.evaluate((element) => {
+  const { left, top, width, height } = element.getBoundingClientRect();
+  return [.02, .5, .98].flatMap((part) => {
+    const over = document.elementFromPoint(left + width * part, top + height / 2);
+    return over && (element.contains(over) || over.contains(element)) ? [] : [over?.outerHTML.slice(0, 80) ?? "outside the window"];
+  });
+});
+
+for (const [path, name] of [["/cart", "Wahoo RPM Cadence Sensor"], ["/bikes", "Xe của tôi"]] as const) {
+  test(`a link reached with Tab on ${path} at 200 percent zoom lies under no fixed button`, async ({ page }) => {
+    await page.setViewportSize(zoomed);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/");
+    if (path === "/cart") await addToCart(page, "TORI-WAHOO-RPM-CADENCE-SENSOR-1");
+    await page.goto(path);
+    await expect(page.locator(path === "/cart" ? ".cart-line" : ".shop-tile").first()).toBeVisible();
+    // Filters that arrive late move the page under a link that has the focus already.
+    await page.waitForLoadState("networkidle");
+    const link = page.locator("#root").getByRole("link", { name, exact: true }).last();
+    for (let press = 0; press < 120 && !await link.evaluate((element) => element === document.activeElement); press += 1) await page.keyboard.press("Tab");
+    await expect(link).toBeFocused();
+    await expect.poll(() => covers(link)).toEqual([]);
+  });
 }
 
 test("the review of an order names the size and colour of each bike", async ({ page }) => {
