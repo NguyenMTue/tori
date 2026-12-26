@@ -448,6 +448,26 @@ def test_every_end_before_pickup_returns_the_whole_deposit_once(
     assert capture(order_id, intent=f"pi_late_{order_id}") == "reversal"
 
 
+@pytest.mark.parametrize("ending", ["cancel", "refuse", "expire"])
+def test_the_account_list_says_that_a_deposit_waits_for_its_refund(
+    shop: tuple[TestClient, str, int], desk: TestClient, ending: str
+) -> None:
+    client, sku, store = shop
+    sign_in(client)
+    order_id = order_bike(client, sku, store)
+    capture(order_id)
+
+    def shown() -> str:
+        (row,) = client.get("/api/me/orders").json()
+        return str(row["payment_status"])
+
+    assert shown() == "deposit_paid"
+    end(client, desk, order_id, ending)
+    assert shown() == "refund_due"
+    paid_back(order_id)
+    assert shown() == "refunded"
+
+
 def test_late_capture_after_an_unpaid_close_is_reversed(
     shop: tuple[TestClient, str, int],
 ) -> None:

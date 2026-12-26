@@ -30,7 +30,7 @@ const paidStates: Record<string, Record<Locale, string>> = {
   partly_refunded: { en: "Partly refunded", vi: "Đã hoàn một phần" }, refunded: { en: "Refunded", vi: "Đã hoàn tiền" },
 };
 const paidState = (order: AccountOrder, locale: Locale) => order.payment_status === "unpaid" && (order.state !== "kept" || order.cancelled) ? undefined
-  : order.cancelled && (order.payment_status === "paid" || order.payment_status === "deposit_paid") ? refundStatus("due", locale)
+  : order.payment_status === "refund_due" || order.cancelled && (order.payment_status === "paid" || order.payment_status === "deposit_paid") ? refundStatus("due", locale)
   : paidStates[order.payment_status ?? ""]?.[locale];
 
 export type AccountMode = "login" | "signup" | "verify" | "forgot" | "reset" | "order-access" | "claim";

@@ -59,7 +59,7 @@ for (const locale of locales) test(`an order has a short code people can say, an
   const vi = locale === "vi";
   const row = { order_id: id, state: "kept", cancelled: false, currency: "VND", total_minor: 120160000, placed_at: "2026-12-26T03:00:00Z", name_en: "Escape 3", name_vi: "Escape 3", item_count: 1 };
   await page.route("**/api/me", (route) => route.fulfill({ json: { email: "buyer@example.test", role: "customer" } }));
-  await page.route("**/api/me/orders", (route) => route.fulfill({ json: [{ ...row, payment_status: "deposit_paid" }, { ...row, payment_status: "paid" }, { ...row, payment_status: "unpaid" }, { ...row, state: "closed", cancelled: true, payment_status: "unpaid" }, { ...row, cancelled: true, payment_status: "paid" }] }));
+  await page.route("**/api/me/orders", (route) => route.fulfill({ json: [{ ...row, payment_status: "deposit_paid" }, { ...row, payment_status: "paid" }, { ...row, payment_status: "unpaid" }, { ...row, state: "closed", cancelled: true, payment_status: "unpaid" }, { ...row, cancelled: true, payment_status: "paid" }, { ...row, state: "closed", payment_status: "refund_due" }] }));
   await open(page, locale, "/account", {});
   const list = page.locator(".account-orders > li");
   for (const [index, words] of (vi ? ["Đã đặt cọc", "Đã trả", "Chưa trả"] : ["Deposit paid", "Paid", "Not paid"]).entries())
@@ -67,6 +67,7 @@ for (const locale of locales) test(`an order has a short code people can say, an
   await expect(list.nth(3)).not.toContainText(vi ? "Chưa trả" : "Not paid");
   await expect(list.nth(4)).toContainText(vi ? "Đã hủy · " : "Cancelled · ");
   await expect(list.nth(4)).toContainText(vi ? "· Chờ hoàn tiền — chưa hoàn" : "· Refund due — not yet refunded");
+  await expect(list.nth(5)).toContainText(vi ? "· Chờ hoàn tiền — chưa hoàn" : "· Refund due — not yet refunded");
   for (const path of [`/orders/${id}`, `/orders/${id}/result`]) {
     await page.route(`**/api/orders/${id}`, (route) => route.fulfill({ json: customerOrder }));
     await page.goto(path);

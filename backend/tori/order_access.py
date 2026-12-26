@@ -300,7 +300,11 @@ def account_orders(request: Request, db: Database) -> list[AccountOrder]:
             order_id=order.id,
             state=order.state,
             cancelled=order.id in cancelled,
-            payment_status=customer_payment_status(
+            # Money of an order that ended is on its way back, a deposit too.
+            payment_status="refund_due"
+            if (order.state == "closed" or order.id in cancelled)
+            and any(refund.status != "succeeded" for refund in refunds[order.id])
+            else customer_payment_status(
                 order.state,
                 order.total_minor,
                 payments.get(order.id),
