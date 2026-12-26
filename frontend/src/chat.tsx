@@ -2,7 +2,7 @@ import { createContext, memo, useContext, useEffect, useRef, useState, useSyncEx
 import { Dialog } from "@base-ui/react/dialog";
 import { ArrowUp, Headset, Square, SquarePen, ThumbsDown, ThumbsUp, X } from "lucide-react";
 import { Link, useMatch } from "react-router";
-import { formatPrice, type Locale } from "./api";
+import { formatPrice, shopTime, type Locale } from "./api";
 import { readAssistant, type AssistantCard, type AssistantProposal } from "./assistant-stream";
 import { mainFacts } from "./bike-facts";
 import { BirdMark } from "./bird-mark";
@@ -149,6 +149,7 @@ function useChatState() {
   const viewing = (bike ?? gear)?.params.slug;
   const [talk, setTalk] = useState(saved);
   const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState("");
   const [status, setStatus] = useState("");
   const [announcement, announce] = useState("");
   const [flow, setFlow] = useState<Flow>();
@@ -269,12 +270,13 @@ function useChatState() {
     controller.current?.abort();
     controller.current = null;
     setTalk({ turns: [], recent: [] });
+    setDraft("");
     announce("");
     if (everywhere) void fetch("/api/chat/history", { method: "DELETE" }).catch(() => undefined);
   }
 
   return {
-    turns, busy, confirming, status, announcement, flow, viewing, open, setOpen, ask, confirm, rate, forget,
+    turns, busy, confirming, status, announcement, flow, viewing, open, setOpen, draft, setDraft, ask, confirm, rate, forget,
     stop: () => controller.current?.abort(),
     dismiss: (at: number) => change(at, { proposal: undefined }),
   };
@@ -405,9 +407,8 @@ export function Talk({ locale, threadId, getFilters, chosen = [], input }: {
 }) {
   const copy = words[locale];
   const chat = useChat();
-  const { turns, busy, flow, viewing } = chat;
+  const { turns, busy, flow, viewing, draft, setDraft } = chat;
   const questions = useQuestions(locale, turns.length ? undefined : viewing);
-  const [draft, setDraft] = useState("");
   const log = useRef<HTMLDivElement>(null);
   const newest = turns.at(-1);
   const paused = newest?.notice === "bot_paused";
@@ -469,7 +470,7 @@ export function Talk({ locale, threadId, getFilters, chosen = [], input }: {
                 <p>{[proposal.name, optionText(proposal.options, locale)].filter(Boolean).join(", ")}</p>
                 <p>{proposal.quantity} × {formatPrice(proposal.unit_vnd, locale, "VND")}</p>
                 <p>{copy.total}: {proposal.previous_quantity + proposal.quantity}</p>
-                <small>{copy.expires} {new Date(proposal.expires_at).toLocaleTimeString(locale)}</small>
+                <small>{copy.expires} {shopTime(proposal.expires_at, locale)}</small>
                 <div className="chat-choices">
                   <Button disabled={chat.confirming || busy} onClick={() => void chat.confirm(index, proposal.id)}>{copy.confirm}</Button>
                   <Button variant="outline" disabled={chat.confirming} onClick={() => chat.dismiss(index)}>{copy.dismiss}</Button>
