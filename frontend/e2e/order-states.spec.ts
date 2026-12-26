@@ -295,6 +295,9 @@ for (const locale of locales) test(`the headline says what became of a delivery 
     await open(page, locale, `/orders/${id}`, { ...customerOrder, ...paid, cancelled: true, shipments: [{ ...parcel, status: "returning" }] });
     await expect(headline).toHaveText(ended);
   }
+  // Back at the store: the list says where it is, the headline still says why.
+  await open(page, locale, `/orders/${id}`, { ...customerOrder, payment_status: "paid", cancelled: true, shipments: [{ ...parcel, status: "returned" }] });
+  await expect(headline).toHaveText(ended);
   // Of two parcels only the list says which one it was.
   await open(page, locale, `/orders/${id}`, { ...customerOrder, payment_status: "paid", shipments: [{ ...parcel, status: "returning" }, { ...parcel, id: "other", status: "delivered" }] });
   await expect(headline).not.toContainText(vi ? "Không giao được" : "could not be delivered");
