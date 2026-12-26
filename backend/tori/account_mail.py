@@ -695,6 +695,15 @@ def test_ride_reminder_message(
         f"{when_str} (Vietnam time). Open the link below to view, reschedule, or cancel "
         "your booking."
     )
+    if db.get(User, db.get_one(Assessment, booking.id).principal) is None:
+        body += (
+            "\n\nBạn đặt lịch không cần tài khoản, nên liên kết chỉ mở được trên trình "
+            "duyệt đã đặt lịch. Nếu dùng máy khác, hãy nhắn cửa hàng tại "
+            f"{origin}/support để đổi giờ hoặc hủy.\n\n"
+            "You booked without an account, so the link only opens in the browser you "
+            "booked with. On another device, message the store at "
+            f"{origin}/support to reschedule or cancel."
+        )
     link = f"{origin}/workshop/bookings/{booking.id}"
     return MailMessage(email, reminder_mail_kind, link, subject, body)
 

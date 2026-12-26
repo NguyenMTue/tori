@@ -899,3 +899,69 @@ def test_reminder_helper_edge_cases(
         record_send(db, ghost_key, 1, MailThrottled(timedelta(minutes=5)))
         assert db.get_one(OutboxJob, ghost_key).status == "failed"
         db.execute(delete(OutboxJob).where(OutboxJob.operation_key == ghost_key))
+
+
+def test_a_customer_moves_one_test_ride_three_times_and_staff_move_it_after(
+    checkout_data: tuple[TestClient, str, list[int]],
+) -> None:
+    client, sku, stores = checkout_data
+    store = stores[0]
+    slots = starts(client, store, open_day(store))
+    start_guest(client)
+    status, booking = book_ride(client, sku, store, slots[0], "limit-1")
+    assert status == 201, booking
+    path = f"/bookings/{booking['id']}/reschedule"
+
+    def move(who: TestClient, area: str, revision: int, slot: str) -> tuple[int, str]:
+        done = who.post(
+            f"{area}{path}",
+            headers=headers,
+            json={"revision": revision, "starts_at": slot},
+        )
+        return done.status_code, done.json().get("detail", {}).get("code", "")
+
+    with TestClient(app, base_url=origin, client=(f"move-{sku}", 5000)) as desk:
+        staff_login(desk, store)
+        # A move by staff does not use up one of the customer's.
+        assert move(desk, "/api/admin", 1, slots[2]) == (200, "")
+        for revision, slot in ((2, slots[4]), (3, slots[0]), (4, slots[2])):
+            assert move(client, "/api", revision, slot) == (200, "")
+        assert move(client, "/api", 5, slots[4]) == (409, "test_ride_move_limit")
+        kept = client.get(f"/api/bookings/{booking['id']}").json()
+        assert kept["revision"] == 5
+        assert datetime.fromisoformat(kept["starts_at"]) == datetime.fromisoformat(
+            slots[2]
+        )
+        key = reminder_key(UUID(str(booking["id"])), 5)
+        assert job_row(key).status == "pending"  # type: ignore[union-attr]
+        assert move(desk, "/api/admin", 5, slots[4]) == (200, "")
+        cancelled = client.post(
+            f"/api/bookings/{booking['id']}/cancel",
+            headers=headers,
+            json={"revision": 6},
+        )
+        assert cancelled.status_code == 200, cancelled.text
+
+
+def test_only_a_guest_is_told_where_the_link_opens(shop: Shop) -> None:
+    buyer, _, sku, stores = shop
+    store = stores[0]
+    slots = starts(buyer, store, open_day(store))
+
+    def body(client: TestClient, slot: str) -> str:
+        status, booking = book_ride(client, sku, store, slot, "where-1")
+        assert status == 201, booking
+        job = job_row(reminder_key(UUID(str(booking["id"])), 1))
+        assert job is not None
+        with Session(database_engine()) as db:
+            message = reminder_message(db, job, origin)
+        assert message is not None
+        return message.body
+
+    with TestClient(app, base_url=origin, client=(f"where-{sku}", 5000)) as guest:
+        start_guest(guest)
+        told = body(guest, slots[0])
+    assert "liên kết chỉ mở được trên trình duyệt đã đặt lịch" in told
+    assert "the link only opens in the browser you booked with" in told
+    assert told.count(f"{origin}/support") == 2
+    assert "/support" not in body(buyer, slots[2])

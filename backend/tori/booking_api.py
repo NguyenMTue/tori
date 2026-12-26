@@ -503,6 +503,7 @@ def booking_detail(
 
 
 max_open_assessments = 2
+max_test_ride_moves = 3
 
 
 class AssessmentRequest(BaseModel):
@@ -983,6 +984,14 @@ def change_booking(
                 and now > booking.starts_at - timedelta(hours=move_hours)
             ):
                 raise conflict("staff_reschedule_required")
+            if not staff and booking.service_code == "test-ride":
+                events = db.get_one(Assessment, booking.id).events
+                moves = sum(
+                    event["action"] == "reschedule" and not event.get("staff")
+                    for event in events
+                )
+                if moves >= max_test_ride_moves:
+                    raise conflict("test_ride_move_limit")
             if data.starts_at is None:
                 raise HTTPException(422, detail={"code": "booking_start_required"})
             duration = booking.ends_at - booking.starts_at
@@ -1084,6 +1093,7 @@ def change_booking(
                 *assessment.events,
                 {
                     "action": action,
+                    "staff": staff,
                     "revision": booking.revision,
                     "actor_id": str(
                         actor.id if actor else assessment_principals(db, request)[0]
