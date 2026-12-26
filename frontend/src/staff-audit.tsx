@@ -82,7 +82,7 @@ export function StaffAudit({ locale }: { locale: Locale }) {
           {!entry.changes && !entry.details && <p><small>{vi ? "Mục này được ghi khi nhật ký chưa lưu tên và giá trị trước, sau." : "This entry was written without names and without the values before and after."}</small></p>}
           {!entry.changes && entry.subject_id && <p>{vi ? "Mã đối tượng" : "Subject ID"}: {entry.subject_id}</p>}
           {entry.order_id && <p>{vi ? "Đơn hàng" : "Order"}: <Link to={`/admin/orders/${entry.order_id}`}>{orderCode(entry.order_id)}</Link></p>}
-          {entry.refund && <p>{vi ? "Hoàn tiền" : "Refund"}: {[formatPrice(entry.refund.amount_minor, locale, entry.refund.currency), entry.refund.reason].filter(Boolean).join(" · ")}</p>}
+          {entry.refund && <p>{vi ? "Hoàn tiền" : "Refund"}: {[formatPrice(entry.refund.amount_minor, locale, entry.refund.currency), entry.refund.reason === "[deleted]" ? vi ? "lý do đã được xóa cùng tài khoản" : "reason removed with the account" : entry.refund.reason].filter(Boolean).join(" · ")}</p>}
           {entry.store_id !== null && <p>{vi ? "Cửa hàng" : "Store"}: {store ? storeName(store, locale) : entry.store_id}</p>}
           {parcelStep(entry.details, vi) && <p>{parcelStep(entry.details, vi)}</p>}
           {entry.details?.new_vnd !== undefined && <p>{vi ? "Khoản thu cũ" : "Trade-in credit"}: {amount(entry.details.old_vnd)} → {amount(entry.details.new_vnd)}{steps.map(([key, names]) => entry.details?.[key] && ` · ${names[vi ? 0 : 1]}`)}</p>}
