@@ -5,7 +5,7 @@ import { BrowserRouter, Link, Navigate, NavLink, Route, Routes, useLocation, use
 
 import { getBike, getBikeCategories, getBikes, priceText } from "./api";
 import type { BikeCard, BikeDetail, Currency, Locale } from "./api";
-import { bikeParts, specValue } from "./bike-facts";
+import { bikeParts, namedSpecs } from "./bike-facts";
 import { RateCredit } from "./rate-credit";
 import { finishPhotos } from "./media";
 import { pathTitle, tabTitle, usePageTitle } from "./page-title";
@@ -18,20 +18,19 @@ import { Ownership } from "./ownership";
 import { ProductWarranty } from "./warranty";
 import { Loading, Nothing, ProductShape } from "./states";
 import { WheelTop } from "./wheel-top";
-import { FitFinder } from "./fit";
-import { Assistant } from "./assistant";
 import { ChatDock, ChatProvider, ProductQuestions } from "./chat";
+import "./assistant.css";
 import { ProductReviews } from "./reviews";
 import { Bikes, PartViewer } from "./handover";
 import { BrandLink } from "./bird-mark";
 import { SiteFooter } from "./site-footer";
-import { lazyPage, PageBoundary } from "./lazy-page";
+import { lazyPage, PageBoundary, PageFailed, ReloadOrHome } from "./lazy-page";
 import { PhoneMenu, ShopMenu, gearEntries } from "./shop-menu";
 import { GearCatalogue, GearPage } from "./gear";
 import { CartPage, CartProvider, CartTray } from "./cart";
-import { Stores } from "./stores";
 import { Look } from "./look";
 import { useTheme } from "./use-theme";
+import { useKeptFocus } from "./kept-focus";
 import { Home } from "./home";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
@@ -55,12 +54,16 @@ const Privacy = lazyPage(async () => (await import("./privacy")).Privacy);
 const Terms = lazyPage(async () => (await import("./policies")).Terms);
 const Shipping = lazyPage(async () => (await import("./policies")).Shipping);
 const Returns = lazyPage(async () => (await import("./policies")).Returns);
+const Faq = lazyPage(async () => (await import("./faq")).Faq);
+const Assistant = lazyPage(async () => (await import("./assistant")).Assistant);
 const Support = lazyPage(async () => (await import("./support")).Support);
 const Workshop = lazyPage(async () => (await import("./workshop")).Workshop);
 const WorkshopBooking = lazyPage(async () => (await import("./workshop")).WorkshopBooking);
 const TestRide = lazyPage(async () => (await import("./workshop")).TestRide);
 const CheckoutPage = lazyPage(async () => (await import("./checkout")).CheckoutPage);
 const CustomerOrder = lazyPage(async () => (await import("./customer-order")).CustomerOrder);
+const FitFinder = lazyPage(async () => (await import("./fit")).FitFinder);
+const Stores = lazyPage(async () => (await import("./stores")).Stores);
 const JournalList = lazyPage(async () => (await import("./journal-list")).JournalList);
 const JournalArticle = lazyPage(async () => (await import("./journal-article")).JournalArticle);
 const Launch = lazyPage(async () => (await import("./launch")).Launch);
@@ -164,7 +167,7 @@ function BikePage({ locale, currency }: Display) {
   });
   if (result.status === "loading") return <ProductShape locale={locale} />;
   if (result.status === "error" && result.missing) return <Missing locale={locale}>{copy.missing}</Missing>;
-  if (result.status === "error") return <p role="alert">{copy.error}</p>;
+  if (result.status === "error") return <PageFailed locale={locale} />;
   const bike = result.data;
   const variant = bike.variants.find((item) => item.sku === sku) ?? firstVariant(bike);
   const { media, shown } = finishPhotos(bike, variant?.finish, variant?.media);
@@ -211,7 +214,8 @@ function Comparison({ locale, currency }: Display) {
   const [differences, setDifferences] = useState(false);
   const [everything, setEverything] = useState(false);
   const columns = details.status === "ready" ? details.data : [];
-  const facts = everything ? [...new Set(columns.flatMap(({ bike }) => Object.keys(bike?.specs ?? {})))].sort() : [];
+  const named = new Map(everything ? columns.flatMap(({ bike }) => bike ? [[bike, namedSpecs(bike.specs, locale)] as const] : []) : []);
+  const facts = [...new Set([...named.values()].flatMap((lines) => [...lines.keys()]))].sort((a, b) => a.localeCompare(b, locale));
   const rows = [
     { label: vi ? "Giá từ" : "Price from", value: ({ variants, provenance }: BikeDetail) => {
       const cheapest = variants.reduce<BikeDetail["variants"][number] | undefined>(
@@ -228,7 +232,7 @@ function Comparison({ locale, currency }: Display) {
     { label: vi ? "Tồn kho" : "Stock", value: ({ variants }: BikeDetail) => variants.length
       ? copy.stock(variants.reduce((total, variant) => total + variant.available, 0)) : undefined },
     ...bikeParts.map(({ label, value }) => ({ label: label[locale], value: (bike: BikeDetail) => value(bike.specs, locale) })),
-    ...facts.map((label) => ({ label, value: (bike: BikeDetail) => specValue(bike.specs[label], locale) })),
+    ...facts.map((label) => ({ label, value: (bike: BikeDetail) => named.get(bike)?.get(label) })),
   ].map(({ label, value }) => ({ label, cells: columns.map(({ slug, bike }) => ({ slug, text: bike && value(bike) })) }))
     // A part that no chosen bike states, or that is the same on all of them, tells nothing about the difference.
     .filter(({ cells }) => cells.some(({ text }) => text) && !(differences && new Set(cells.map(({ text }) => text)).size < 2));
@@ -253,7 +257,7 @@ function Comparison({ locale, currency }: Display) {
             <NativeSelectOption key={slug} value={slug} disabled={slug !== slugs[index] && slugs.includes(slug)}>{name}</NativeSelectOption>)}
         </NativeSelect>
       </label>)}
-    </div> : catalogue.status === "error" ? <p role="alert">{copy.error}</p>
+    </div> : catalogue.status === "error" ? <><p role="alert">{copy.error}</p><ReloadOrHome locale={locale} /></>
       : <Loading locale={locale}><div className="compare-selectors">{[1, 2, 3].map((item) => <Skeleton key={item} className="loading-row" />)}</div></Loading>}
     {!slugs.length && catalogue.status === "ready" && <Nothing next={vi ? "Chọn xe trong các ô ở trên để bắt đầu." : "Pick a bike in the fields above to begin."}>{vi ? "Chưa có xe nào để so sánh." : "No bikes to compare yet."}</Nothing>}
     {slugs.length > 0 && catalogue.status === "ready" && details.status === "loading" && <Loading locale={locale} rows={8} />}
@@ -291,11 +295,20 @@ function App() {
   const { pathname } = useLocation();
   const navigation = useNavigationType();
 
+  useKeptFocus();
+
   // A link opens the next page at its top; Back and Forward keep the browser's own position.
   const page = useRef("");
   useLayoutEffect(() => {
     // A colour or filter only replaces the address of the same page.
-    if (navigation !== "POP" && !(navigation === "REPLACE" && page.current === pathname)) window.scrollTo({ top: 0, behavior: "instant" });
+    if (navigation !== "POP" && !(navigation === "REPLACE" && page.current === pathname)) {
+      window.scrollTo({ top: 0, behavior: "instant" });
+      // The next Tab starts at the new page too. The chat stays open beside it and keeps the focus; so does a field of the page that asked for it.
+      const main = document.getElementById("main");
+      // On a slow device a panel whose link was followed is gone before this page is drawn; its button, which opened it, keeps the focus then too.
+      // At the staff desk the menu keeps it, or takes it back when it closes on a phone.
+      if (!admin && page.current !== pathname && !document.activeElement?.closest("#main, [role=dialog], [aria-haspopup=dialog]")) main?.focus({ preventScroll: true });
+    }
     page.current = pathname;
   }, [pathname, navigation]);
 
@@ -318,8 +331,8 @@ function App() {
           <label className="language">
             <span aria-hidden="true">{locale.toUpperCase()}</span>
             <NativeSelect aria-label={copy.language} value={locale} onChange={(event) => setLocale(event.target.value === "en" ? "en" : "vi")}>
-              <NativeSelectOption value="vi">Tiếng Việt · VND</NativeSelectOption>
-              <NativeSelectOption value="en">English · USD</NativeSelectOption>
+              <NativeSelectOption lang="vi" value="vi">Tiếng Việt · VND</NativeSelectOption>
+              <NativeSelectOption lang="en" value="en">English · USD</NativeSelectOption>
             </NativeSelect>
           </label>
           <label className="theme">
@@ -344,6 +357,7 @@ function App() {
           <Route path="/shipping" element={<Shipping locale={locale} />} />
           <Route path="/returns" element={<Returns locale={locale} />} />
           <Route path="/privacy" element={<Privacy locale={locale} />} />
+          <Route path="/faq" element={<Faq locale={locale} />} />
           <Route path="/assistant" element={<Assistant key={locale} locale={locale} />} />
           <Route path="/support" element={<Support locale={locale} />} />
           <Route path="/trade-in" element={<Navigate to="/account/trade-in" replace />} />

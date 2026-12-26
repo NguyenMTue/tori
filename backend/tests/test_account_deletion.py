@@ -41,6 +41,8 @@ from tori.account import Mailbox
 from tori.account_deletion import blockers, erase, lock_history, page_size
 from tori.account_export import guest_visits, linked_orders
 from tori.account_mail import queue_proof
+from tori.assistant_ai import guest_owner
+from tori.assistant_memory import Owner, remember
 from tori.auth import login_provider, passwords
 from tori.db import Base, database_engine
 from tori.held_refunds import refund_provider
@@ -50,12 +52,14 @@ from tori.models import (
     AccountDeletion,
     AdminAuditEvent,
     Assessment,
+    AssistantExchange,
     Booking,
     CartLine,
     DeliveryTrip,
     DeskRoleChange,
     FitNotice,
     FrameSerial,
+    GuestSession,
     HandoverEvent,
     HardwareFitEvidence,
     Identity,
@@ -127,15 +131,14 @@ def confirm(admin: TestClient, person: Person) -> tuple[int, object]:
     return result.status_code, result.json()["detail"] if result.content else None
 
 
-def wait_until_blocking(db: Session) -> None:
+def wait_until_blocking(db: Session, waiting: int = 1) -> None:
     holder = db.scalar(select(func.pg_backend_pid()))
     blocked = text(
-        "SELECT EXISTS (SELECT 1 FROM pg_stat_activity "
-        "WHERE :pid = ANY(pg_blocking_pids(pid)))"
+        "SELECT count(*) FROM pg_stat_activity WHERE :pid = ANY(pg_blocking_pids(pid))"
     )
     with database_engine().connect() as watcher:
         for _ in range(200):
-            if watcher.scalar(blocked, {"pid": holder}):
+            if watcher.scalars(blocked, {"pid": holder}).one() >= waiting:
                 return
             watcher.rollback()
             time.sleep(0.05)
@@ -447,6 +450,135 @@ def test_migration_clears_the_words_of_accounts_deleted_before_it(shop: Shop) ->
     assert migrate() == 0
     assert desk_rows(person) == cleared
     assert desk_rows(other) == theirs
+
+
+def test_the_reasons_of_role_changes_go_and_the_steps_stay(shop: Shop) -> None:
+    mark = f"pii-{uuid4().hex[:24]}"
+    people = [visitor(uuid4().hex) for _ in range(2)]
+    emails = [sign_in(client) for client in people]
+    with Session(database_engine()) as db, db.begin():
+        ids = [
+            db.scalars(select(User.id).where(User.email == email)).one()
+            for email in emails
+        ]
+        db.add_all(
+            DeskRoleChange(
+                user_id=user_id,
+                actor_id=shop.admin_id,
+                previous_role=before,
+                previous_store_id=before_store,
+                role=after,
+                store_id=after_store,
+                reason=f"{user_id} is {mark}",
+            )
+            for user_id in ids
+            for before, before_store, after, after_store in (
+                ("customer", None, "staff", shop.stores[0]),
+                ("staff", shop.stores[0], "customer", None),
+            )
+        )
+    requested(people[0])
+    [row] = [row for row in desk_pages(shop.admin) if row["email"] == emails[0]]
+    done = shop.admin.post(f"{desk_url}/{row['id']}/confirm")
+    assert done.status_code == 204, done.text
+
+    def steps(user_id: UUID) -> list[tuple[str, str, str]]:
+        with Session(database_engine()) as db:
+            return [
+                (step.previous_role, step.role, step.reason)
+                for step in db.scalars(
+                    select(DeskRoleChange)
+                    .where(DeskRoleChange.user_id == user_id)
+                    .order_by(DeskRoleChange.id)
+                )
+            ]
+
+    gone, words = "[deleted]", f"{ids[1]} is {mark}"
+    assert steps(ids[0]) == [("customer", "staff", gone), ("staff", "customer", gone)]
+    assert steps(ids[1]) == [("customer", "staff", words), ("staff", "customer", words)]
+
+
+def test_migration_clears_the_role_reasons_of_accounts_deleted_before_it(
+    shop: Shop,
+) -> None:
+    people = [visitor(uuid4().hex) for _ in range(3)]
+    emails = [sign_in(client) for client in people]
+    # One account is deleted, one only asked for it, one never did.
+    requested(people[0])
+    requested(people[1])
+    [row] = [row for row in desk_pages(shop.admin) if row["email"] == emails[0]]
+    with Session(database_engine()) as db:
+        ids = [
+            db.scalars(select(User.id).where(User.email == email)).one()
+            for email in emails
+        ]
+    done = shop.admin.post(f"{desk_url}/{row['id']}/confirm")
+    assert done.status_code == 204, done.text
+    revision = ScriptDirectory.from_config(Config("alembic.ini")).get_revision(
+        "f_role_reasons"
+    )
+    assert revision is not None
+
+    def reasons(db: Session) -> list[str]:
+        """Run it down and up; return the reason kept for each person."""
+        with Operations.context(MigrationContext.configure(db.connection())):
+            revision.module.downgrade()
+            revision.module.upgrade()
+        return [
+            db.scalars(
+                select(DeskRoleChange.reason).where(DeskRoleChange.user_id == user_id)
+            ).one()
+            for user_id in ids
+        ]
+
+    written = text(
+        "SELECT count(*) FROM desk_role_changes"
+        " WHERE reason = '[deleted]' AND xmin = pg_current_xact_id()::xid"
+    )
+    with Session(database_engine()) as db, db.begin():
+        db.add_all(
+            DeskRoleChange(
+                user_id=user_id,
+                actor_id=shop.admin_id,
+                previous_role="staff",
+                previous_store_id=shop.stores[0],
+                role="customer",
+                reason=f"About {user_id}",
+            )
+            for user_id in ids
+        )
+    cleared = ["[deleted]", *(f"About {user_id}" for user_id in ids[1:])]
+    with Session(database_engine()) as db, db.begin():
+        assert reasons(db) == cleared
+    with Session(database_engine()) as db, db.begin():
+        assert reasons(db) == cleared
+        assert db.scalars(written).one() == 0
+
+
+def test_a_deleted_account_takes_no_new_role(shop: Shop) -> None:
+    client = visitor(uuid4().hex)
+    email, mark = sign_in(client), f"pii-{uuid4().hex[:24]}"
+    with Session(database_engine()) as db:
+        user_id = db.scalars(select(User.id).where(User.email == email)).one()
+    requested(client)
+    [row] = [row for row in desk_pages(shop.admin) if row["email"] == email]
+    done = shop.admin.post(f"{desk_url}/{row['id']}/confirm")
+    assert done.status_code == 204, done.text
+    late = shop.admin.put(
+        f"/api/admin/users/{user_id}/role",
+        json={
+            "role": "staff",
+            "store_id": shop.stores[0],
+            "previous_role": "customer",
+            "previous_store_id": None,
+            "reason": f"Hired {mark}",
+        },
+    )
+    assert late.status_code == 409, late.text
+    assert late.json()["detail"] == {"code": "account_deleted"}
+    assert traces(mark) == set()
+    with Session(database_engine()) as db:
+        assert db.get_one(User, user_id).role == "customer"
 
 
 @accessory
@@ -874,8 +1006,8 @@ def test_a_simulated_delivery_is_exported_and_then_loses_its_words(
 
 @accessory
 def test_a_claimed_guest_order_goes_with_the_account(shop: Shop) -> None:
-    """The guest's own cart, prices, letters and mailed links carry data as well."""
-    mark = f"pii-{uuid4().hex[:24]}"
+    """The guest's own cart, prices, letters, chat and mailed links carry data as well."""
+    mark, kept = (f"pii-{uuid4().hex[:24]}" for _ in range(2))
     guest, client = visitor(uuid4().hex), visitor(uuid4().hex)
     order_id = test_account_data.place(guest, shop, mark, None)
     email = sign_in(client)
@@ -884,6 +1016,22 @@ def test_a_claimed_guest_order_goes_with_the_account(shop: Shop) -> None:
         user_id = db.scalars(select(User.id).where(User.email == email)).one()
         db.add(OrderClaim(order_id=order_id, user_id=user_id))
         queue_proof(db, "access", f"{mark}@example.test", order_id=order_id)
+        # What the guest and somebody else's browser told the assistant.
+        somebody = GuestSession(
+            token_hash=uuid4().bytes, expires_at=database_time(db) + timedelta(days=1)
+        )
+        db.add(somebody)
+        db.flush()
+        principal = db.get_one(Order, order_id).principal
+        for guest_id, words in ((principal, mark), (somebody.id, kept)):
+            db.add(
+                AssistantExchange(
+                    guest_id=guest_id,
+                    question=f"I am {words}",
+                    answer=f"Hello {words}",
+                    product_ids=[],
+                )
+            )
         thread = SupportThread(order_id=order_id, first_id=uuid4())
         db.add(thread)
         db.flush()
@@ -897,12 +1045,96 @@ def test_a_claimed_guest_order_goes_with_the_account(shop: Shop) -> None:
                 body=f"I am {mark}",
             )
         )
-    assert {"mail_proofs", "support_messages", "quotes"} <= traces(mark)
+    tables = {"assistant_exchanges", "mail_proofs", "support_messages", "quotes"}
+    assert tables <= traces(mark)
     requested(client)
     [row] = [row for row in shop.admin.get(desk_url).json() if row["email"] == email]
     done = shop.admin.post(f"{desk_url}/{row['id']}/confirm")
     assert done.status_code == 204, done.text
     assert traces(mark) == traces(email) == set()
+    assert traces(kept) == {"assistant_exchanges"}
+
+
+@accessory
+def test_an_answer_finished_after_the_deletion_is_not_stored(shop: Shop) -> None:
+    mark, kept = (f"pii-{uuid4().hex[:24]}" for _ in range(2))
+    client, buyer, rider = (visitor(uuid4().hex) for _ in range(3))
+    email = sign_in(client, email=f"{mark}@example.test")
+    order_id = test_account_data.place(buyer, shop, mark, None)
+    [day] = test_abuse_limits.open_days(shop.stores[0], 1)
+    booked = test_abuse_limits.book(
+        rider, shop.stores[0], test_abuse_limits.at(day, 0), email
+    )
+    assert booked.status_code == 201, booked.text
+    visit = UUID(booked.json()["id"])
+    with Session(database_engine()) as db, db.begin():
+        close_without_capture(db, order_id)
+        db.get_one(Booking, visit).state = "completed"
+        somebody = GuestSession(
+            token_hash=uuid4().bytes, expires_at=database_time(db) + timedelta(days=1)
+        )
+        db.add(somebody)
+        db.flush()
+        session = db.scalars(
+            select(LoginSession.token_hash)
+            .join(User, User.id == LoginSession.user_id)
+            .where(User.email == email)
+        ).one()
+        guests = [
+            db.get_one(GuestSession, guest_id)
+            for guest_id in (
+                db.get_one(Order, order_id).principal,
+                db.get_one(Assessment, visit).principal,
+            )
+        ]
+        # The questions are asked before the deletion; the answers come after it.
+        asked = [Owner(session_hash=session), *map(guest_owner, guests)]
+        other = guest_owner(somebody)
+    requested(client)
+    [row] = [row for row in desk_pages(shop.admin) if row["email"] == email]
+    done = shop.admin.post(f"{desk_url}/{row['id']}/confirm")
+    assert done.status_code == 204, done.text
+    for owner in asked:
+        remember(owner, f"I am {mark}", f"Hello {mark}", [])
+    remember(other, f"I am {kept}", f"Hello {kept}", [])
+    assert traces(mark) == set()
+    assert traces(kept) == {"assistant_exchanges"}
+
+
+@accessory
+@pytest.mark.parametrize("first", ["session", "guest"])
+def test_confirming_takes_its_locks_in_the_order_of_a_guest_request(
+    shop: Shop, first: str
+) -> None:
+    """While it waits for a session or a guest, it holds nothing they ask for next."""
+    mark = f"pii-{uuid4().hex[:24]}"
+    client = visitor(uuid4().hex)
+    email = sign_in(client, email=f"{mark}@example.test")
+    order_id = test_account_data.place(visitor(uuid4().hex), shop, mark, None)
+    with Session(database_engine()) as db, db.begin():
+        close_without_capture(db, order_id)
+        principal = db.get_one(Order, order_id).principal
+    requested(client)
+    [row] = [row for row in desk_pages(shop.admin) if row["email"] == email]
+    session = (
+        select(LoginSession.token_hash)
+        .join(User, User.id == LoginSession.user_id)
+        .where(User.email == email)
+        .with_for_update(of=LoginSession)
+    )
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with Session(database_engine()) as db, db.begin():
+            if first == "session":
+                assert db.scalar(session)
+            else:
+                db.get_one(GuestSession, principal, with_for_update=True)
+            done = pool.submit(shop.admin.post, f"{desk_url}/{row['id']}/confirm")
+            wait_until_blocking(db)
+            if first == "session":
+                db.get_one(GuestSession, principal, with_for_update={"nowait": True})
+            db.get_one(Order, order_id, with_for_update={"nowait": True})
+        response = done.result(timeout=20)
+    assert response.status_code == 204, response.text
 
 
 @accessory
@@ -940,14 +1172,27 @@ def test_a_guest_visit_under_the_proven_address_goes_with_the_account(
     # A quote still waiting for the guest's answer keeps the bike in the shop.
     [row] = [row for row in desk_pages(shop.admin) if row["email"] == email]
     assert row["blockers"] == ["workshop"]
+    marks = [f"pii-{uuid4().hex[:24]}" for _ in visits]
     with Session(database_engine()) as db, db.begin():
         db.get_one(RepairQuote, (visits[0], 1)).decision = "refused"
+        # What each guest told the assistant before booking.
+        db.add_all(
+            AssistantExchange(
+                guest_id=db.get_one(Assessment, visit).principal,
+                question=f"I am {mark}",
+                answer=f"Hello {mark}",
+                product_ids=[],
+            )
+            for visit, mark in zip(visits, marks, strict=True)
+        )
     done = shop.admin.post(f"{desk_url}/{row['id']}/confirm")
     assert done.status_code == 204, done.text
     with Session(database_engine()) as db:
         mine, theirs, _ = (db.get_one(Assessment, visit) for visit in visits)
         assert mine.request_data["contact"] is None
         assert theirs.request_data["contact"] == other
+    chats = [traces(mark) for mark in marks]
+    assert chats == [set(), {"assistant_exchanges"}, {"assistant_exchanges"}]
 
     # Only a proven address links a guest visit to a person.
     requested(stranger)

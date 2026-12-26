@@ -28,6 +28,7 @@ from tori.models import (
     Variant,
 )
 from tori.models import Session as LoginSession
+from tori.order_access import account_deleted
 from tori.revenue import is_demo_sale
 
 router = APIRouter(prefix="/admin")
@@ -44,6 +45,10 @@ class DeskStore(BaseModel):
     id: int
     name_vi: str
     name_en: str
+
+
+# Below what the column holds: goods sold before can always come back.
+most_on_hand = 2_000_000_000
 
 
 @router.get("/desk-stores")
@@ -242,7 +247,7 @@ def change_stock(
         if data.revision == 0 and data.action != "receive":
             raise conflict("stock_changed")
         next_count = row.on_hand + data.delta
-        if not row.held <= next_count <= 2_147_483_647:
+        if not row.held <= next_count <= most_on_hand:
             raise conflict("stock_outside_bounds")
         row.on_hand = next_count
         row.revision += 1
@@ -325,6 +330,8 @@ def change_role(
         row = db.get(User, user_id, with_for_update=True)
         if row is None:
             raise HTTPException(404, detail={"code": "user_not_found"})
+        if account_deleted(db, row.id):
+            raise conflict("account_deleted")
         if (row.role, row.store_id) != (data.previous_role, data.previous_store_id):
             raise conflict("role_changed")
         if row.role == data.role and row.store_id == data.store_id:

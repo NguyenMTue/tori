@@ -35,7 +35,7 @@ test("staff cannot see or access admin services screen", async ({ page, baseURL 
   });
 
   await page.goto("/admin");
-  await expect(page.getByRole("link", { name: "Dịch vụ sửa xe" })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Dịch vụ xưởng" })).toHaveCount(0);
   await page.goto("/admin/services");
   await expect(
     page.getByRole("heading", { name: "Bạn không có quyền truy cập" }),
@@ -165,6 +165,10 @@ test("invalid minutes not divisible by 15 is rejected without sending PUT", asyn
   await createForm.getByRole("button", { name: "Tạo dịch vụ" }).click();
 
   await expect(createForm.getByRole("alert")).toContainText("bội số của 15 phút");
+  const minutes = createForm.getByLabel("Thời lượng (phút)");
+  await expect(minutes).toBeFocused();
+  await expect(minutes).toHaveAttribute("aria-invalid", "true");
+  await expect(minutes).toHaveAccessibleDescription(/bội số của 15 phút/);
   expect(putCalls).toBe(0);
 });
 
@@ -202,7 +206,7 @@ test("audit log renders service.edit entries without crashing", async ({
   await page.goto("/admin/audit");
   await expect(page.getByRole("heading", { name: "Nhật ký thay đổi" })).toBeVisible();
   await expect(
-    page.getByRole("listitem").getByText("Sửa dịch vụ sửa xe", { exact: true }),
+    page.getByRole("listitem").getByText("Sửa dịch vụ xưởng", { exact: true }),
   ).toBeVisible();
   await expect(page.getByText("Mã đối tượng: quick-check")).toBeVisible();
 });
