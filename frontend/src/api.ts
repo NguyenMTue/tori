@@ -6,6 +6,8 @@ export type Display = { locale: Locale; currency: Currency };
 export interface UsdRate {
   source: string;
   effective_on: string;
+  /** The exact decimal the server converts with; missing from a server older than this page. */
+  vnd_per_usd?: string;
 }
 
 export interface BikeCard {
@@ -53,6 +55,8 @@ export interface BikeDetail {
   media: BikeMedia | null;
   demo: boolean;
   usd_rate: UsdRate | null;
+  /** The most one card payment takes; an order above it needs a deposit. */
+  card_limit_vnd: number;
   variants: {
     sku: string;
     options: Record<string, string>;
@@ -136,12 +140,13 @@ export interface Cart {
   checkout_id: string;
   revision: number;
   usd_rate: UsdRate | null;
+  card_limit_vnd: number;
   lines: CartLine[];
   services: { id: string; service: string; store_id: number; starts_at: string }[];
 }
 
 export class ShopApiError extends Error {
-  constructor(readonly status: number, readonly code?: string, readonly order?: { id: string; state: string }, readonly sku?: string, readonly fields: string[] = []) {
+  constructor(readonly status: number, readonly code?: string, readonly order?: { id: string; state: string }, readonly sku?: string, readonly fields: string[] = [], readonly limit?: { value: number; currency?: Currency }, readonly reason?: string) {
     super(code ?? `HTTP ${status}`);
   }
 }
@@ -159,7 +164,9 @@ export async function shopRequest<T>(path: string, method = "GET", body?: unknow
     throw new ShopApiError(response.status, typeof detail?.code === "string" ? detail.code : undefined,
       typeof detail?.order_id === "string" && typeof detail?.state === "string" ? { id: detail.order_id, state: detail.state } : undefined,
       typeof detail?.sku === "string" ? detail.sku : undefined,
-      Array.isArray(detail) ? detail.map((item) => String(item?.loc?.[1])) : []);
+      Array.isArray(detail) ? detail.map((item) => String(item?.loc?.[1])) : [],
+      typeof detail?.limit === "number" ? { value: detail.limit, currency: detail.currency } : undefined,
+      typeof detail?.reason === "string" ? detail.reason : undefined);
   }
   return response.json() as Promise<T>;
 }
@@ -183,6 +190,13 @@ export function formatPrice(minorUnits: number, locale: Locale, currency: Curren
     currency,
   }).format(units);
 }
+
+/** The demo history has no tracking numbers and says so in their place, in Vietnamese. */
+export const trackingText = (tracking: string, locale: Locale) => locale === "en" && tracking === "Dữ liệu demo" ? "Demo data" : tracking;
+
+/** The time of day in Vietnam, where the shop is, whatever clock the browser has. */
+export const shopTime = (moment: string, locale: Locale) =>
+  new Intl.DateTimeFormat(locale === "vi" ? "vi-VN" : "en-US", { timeStyle: "short", timeZone: "Asia/Ho_Chi_Minh" }).format(new Date(moment));
 
 /** A catalogue price in the buyer's currency, with ≈ when it is converted, or the reason why there is none. */
 export function priceText(vnd: number | null, usdMinor: number | null, converted: boolean | undefined, { locale, currency }: Display) {

@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { painted } from "./painted";
 
 for (const dark of [false, true]) {
   test(`free assessment and exact-version repair consent (${dark ? "dark" : "light"})`, async ({ page, baseURL }, testInfo) => {
@@ -34,6 +35,7 @@ for (const dark of [false, true]) {
     await page.goto("/workshop");
     await expect(page.getByRole("heading", { name: "Workshop", exact: true })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(await page.evaluate(() => innerWidth));
+    await painted(page);
     await page.screenshot({ path: testInfo.outputPath("workshop.png") });
     const choose = page.getByRole("button", { name: "Choose Repair Assessment" });
     await choose.focus();
@@ -43,6 +45,7 @@ for (const dark of [false, true]) {
     await page.getByLabel(/^Phone number or email/).fill("0901234567");
     await page.getByRole("button", { name: "Confirm time" }).click();
     await expect(page).toHaveURL(/\/workshop\/bookings\/assessment$/);
+    await expect(page.getByText(/^Jun 1, 2099, 8:00\s?[–-]\s?8:30\sAM · Vietnam time$/)).toBeVisible();
     await expect(page.getByText("Pay at the store")).toBeVisible();
     await expect(page.getByText(/Price change:.*0/)).toBeVisible();
     await expect(page.getByText("Supplier substitution")).toBeVisible();
@@ -63,7 +66,7 @@ test("store staff creates a new repair quote version", async ({ page, baseURL })
   await page.route("**/api/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === "/api/me") return route.fulfill({ json: { role: "staff", email: "staff@example.test" } });
-    if (path === "/api/admin/workshop/assessments") return route.fulfill({ json: [{ id: "assessment", starts_at: "2099-06-01T08:00:00+07:00", state: "completed" }] });
+    if (path === "/api/admin/workshop/assessments") return route.fulfill({ json: [{ id: "assessment", service_code: "repair-assessment", starts_at: "2099-06-01T08:00:00+07:00", state: "completed" }] });
     if (path.endsWith("/quote")) return route.fulfill({ status: 404, json: { detail: { code: "repair_quote_not_found" } } });
     if (path.endsWith("/quotes")) {
       expect(route.request().postDataJSON()).toEqual({ previous_version: 0, reason: "Inspection complete", starts_at: "2099-06-01T09:00:00+07:00", lines: [line] });
@@ -79,6 +82,7 @@ test("store staff creates a new repair quote version", async ({ page, baseURL })
   await page.getByLabel("Reason for scope or changes").fill("Inspection complete");
   await page.getByLabel("Proposed repair start (Vietnam)").fill("2099-06-01T09:00");
   await page.getByRole("button", { name: "Add labour" }).click();
+  await expect(page.getByLabel("Description")).toHaveAccessibleDescription("Do not write the customer's name or phone number.");
   await page.getByLabel("Description").fill(line.description);
   await page.getByLabel("Line total (VND)").fill("150000");
   await page.getByRole("button", { name: "Send new version" }).click();
@@ -98,7 +102,7 @@ test("resumed repair reports elapsed work without resubmitting consumed parts", 
   await page.route("**/api/**", (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === "/api/me") return route.fulfill({ json: { role: "staff", email: "staff@example.test" } });
-    if (path === "/api/admin/workshop/assessments") return route.fulfill({ json: [{ id: "assessment", starts_at: quote.starts_at, state: "completed" }] });
+    if (path === "/api/admin/workshop/assessments") return route.fulfill({ json: [{ id: "assessment", service_code: "repair-assessment", starts_at: quote.starts_at, state: "completed" }] });
     if (path.endsWith("/quote")) return route.fulfill({ json: quote });
     if (path.endsWith("/repair-work")) {
       expect(route.request().postDataJSON()).toEqual({ version: 5, minutes_worked: 15, finished: false, used_parts: [] });

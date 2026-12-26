@@ -98,8 +98,14 @@ def remember(owner: Owner, question: str, answer: str, product_ids: list[str]) -
         now = func.clock_timestamp()
         db.execute(
             delete(AssistantExchange).where(
+                owner.rows() & AssistantExchange.id.not_in(newest)
+            )
+        )
+        # Never wait for an ended chat: a sign-in that deletes it may wait for this owner.
+        ended = (
+            select(AssistantExchange.id)
+            .where(
                 or_(
-                    owner.rows() & AssistantExchange.id.not_in(newest),
                     AssistantExchange.session_hash.in_(
                         select(LoginSession.token_hash).where(
                             LoginSession.expires_at <= now
@@ -110,4 +116,6 @@ def remember(owner: Owner, question: str, answer: str, product_ids: list[str]) -
                     ),
                 )
             )
+            .with_for_update(skip_locked=True)
         )
+        db.execute(delete(AssistantExchange).where(AssistantExchange.id.in_(ended)))

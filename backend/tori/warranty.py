@@ -42,6 +42,7 @@ from tori.models import (
     Shipment,
     Variant,
     WarrantyRequest,
+    removed,
 )
 from tori.orders import IdempotencyKey
 from tori.rates import database_time, local_time
@@ -169,9 +170,12 @@ def product_warranty(slug: str, db: Database) -> list[Term]:
 
 
 def purchased(db: Session, order: Order, unit: OrderUnit) -> datetime | None:
-    """When the order was paid: cash at the hand-over, a card when it was placed."""
+    """When the order was paid in full: at the hand-over, or by card when it was placed."""
     payment = db.get(Payment, order.id)
-    if payment is not None and payment.method.startswith("cash_"):
+    if payment is not None and (
+        payment.method.startswith("cash_")
+        or payment.state in ("deposit_paid", "cash_received", "void")
+    ):
         return received(db, order, unit)
     # shortcut: no capture time is stored, so a card counts from the order (charged
     # within the 30-minute hold); store the capture time if a day's gap ever matters.
@@ -511,13 +515,17 @@ def record_serial(
             raise conflict("serial_taken")
         if current:
             current.holds = False
+        # A deletion has already cleared this order: nothing would remove the words later.
+        reason = data.reason
+        if reason is not None and order.request_digest == removed:
+            reason = removed
         db.flush()
         db.add(
             FrameSerial(
                 unit_id=unit.id,
                 brand=brand,
                 serial=data.serial,
-                reason=data.reason,
+                reason=reason,
                 actor_id=actor.id,
                 store_id=store,
             )

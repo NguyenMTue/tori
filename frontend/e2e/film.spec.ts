@@ -146,6 +146,71 @@ test("a bike turns from photo to 3D by itself and back by a button", async ({ pa
   await expect(page.locator(".model")).toHaveCount(0);
 });
 
+test("a bike does not start its 3D while the next page loads, and does after the way back", async ({ page }) => {
+  test.slow();
+  let send = () => {};
+  const sent = new Promise<void>((resolve) => { send = resolve; });
+  let asked = () => {};
+  const leaving = new Promise<void>((resolve) => { asked = resolve; });
+  await page.route(/\/assets\/fit-[^/]*\.js$/, async (route) => { asked(); await sent; await route.continue(); });
+  // The model arrives after the click, while the code of the next page is still on its way.
+  await page.route("**/*.glb", async (route) => { await leaving; await route.continue(); });
+  const wanted = page.waitForRequest(/\.glb/);
+  const model = page.waitForResponse(/\.glb/);
+  await page.goto("/bikes/giant-defy-advanced-2?sku=TORI-GIANT-DEFY-ADVANCED-2-2");
+  await wanted;
+  await page.getByRole("link", { name: "Tìm cỡ", exact: true }).click();
+  await (await model).finished();
+  await expect(page.locator(".model-canvas")).toBeAttached();
+  const drawing = page.locator(".model-canvas canvas").waitFor({ state: "attached", timeout: 3000 });
+  await expect(drawing).rejects.toThrow("Timeout");
+  await page.goBack();
+  await expect(page).toHaveURL(/\/bikes\/giant-defy-advanced-2/);
+  await expect(page.locator(".model.loaded")).toBeVisible({ timeout: 30_000 });
+  send();
+  await page.getByRole("link", { name: "Tìm cỡ", exact: true }).click();
+  await expect(page.getByLabel("Mẫu tham khảo")).toHaveValue("road");
+});
+
+test("a bike does not start its 3D while the cart is changing", async ({ page }) => {
+  test.slow();
+  let answer = () => {};
+  const answered = new Promise<void>((resolve) => { answer = resolve; });
+  let asked = () => {};
+  const changing = new Promise<void>((resolve) => { asked = resolve; });
+  await page.route("**/api/cart/lines/*", async (route) => { asked(); await answered; await route.continue(); });
+  // The model arrives after the click, while the cart still waits for its answer.
+  await page.route("**/*.glb", async (route) => { await changing; await route.continue(); });
+  await page.goto("/bikes/brompton-t-line-explore-12-speed");
+  const model = page.waitForResponse(/\.glb/);
+  await page.getByRole("button", { name: "Thêm vào giỏ", exact: true }).click();
+  await (await model).finished();
+  await page.waitForTimeout(1500);
+  await expect(page.locator(".model-canvas")).toBeAttached();
+  await expect(page.locator(".model-canvas canvas")).toHaveCount(0);
+  answer();
+  await expect(page.getByText("Đã thêm vào giỏ hàng.")).toBeVisible();
+  await expect(page.locator(".model.loaded")).toBeVisible({ timeout: 30_000 });
+});
+
+test("3D that the visitor opens does not wait for the cart, and no 3D waits for ever", async ({ page }) => {
+  test.slow();
+  let asked = () => {};
+  const changing = new Promise<void>((resolve) => { asked = resolve; });
+  await page.route("**/api/cart/lines/*", () => { asked(); }); // It never answers.
+  await page.route("**/*.glb", async (route) => { await changing; await route.continue(); });
+  await page.goto("/bikes/specialized-sirrus-x-2-0");
+  const model = page.waitForResponse(/\.glb/);
+  await page.getByRole("button", { name: "Thêm vào giỏ", exact: true }).click();
+  await (await model).finished();
+  const canvas = page.locator(".model-canvas canvas");
+  await expect(canvas).toBeAttached({ timeout: 20_000 });
+  await page.getByRole("button", { name: "Quay lại ảnh xe" }).click();
+  await expect(canvas).toHaveCount(0);
+  await page.getByRole("button", { name: "Mở mô hình 3D" }).click();
+  await expect(canvas).toBeAttached({ timeout: 6_000 });
+});
+
 test("the button of a part stands on that part of the drawn bike, also after the view is turned", async ({ page }) => {
   test.slow();
   // Without motion the view jumps to where the visitor turns it.
@@ -190,6 +255,9 @@ test("arrow keys and a drag turn the bike, and the side in view is told", async 
   await expect(told).toBeEmpty();
   await stage.focus();
   for (let press = 0; press < 8; press++) await page.keyboard.press("ArrowRight");
+  // The focus frame goes around the place of the photo, not around the wider canvas.
+  await expect(page.locator(".model-fit")).toHaveCSS("outline-style", "solid");
+  await expect(stage).toHaveCSS("outline-style", "none");
   await expect.poll(tyre).toBeLessThan(.4);
   await expect(told).toHaveText("Nhìn từ bên trái");
   // The height of the stage is a whole turn: half of it brings the first side back.
@@ -276,6 +344,28 @@ test("a browser with AR gets its button, and keeps the 3D model when AR does not
   await page.evaluate(() => answer(true));
   await expect.poll(() => page.evaluate(() => ended)).toBe(2);
 });
+
+for (const [locale, back, ar] of [["vi", "Quay lại ảnh xe", "Xem bằng AR (chưa thử trên máy thật)"], ["en", "Back to photo", "View in AR (not tested on a real device)"]]) {
+  test(`the buttons of a 3D bike stay off the bike and on a phone's screen in ${locale}`, async ({ page, isMobile }) => {
+    test.skip(!isMobile, "A wide page has them in a column beside the bike.");
+    test.slow();
+    await page.addInitScript((language) => localStorage.setItem("tori-locale", language), locale);
+    await page.addInitScript(() => Object.defineProperty(navigator, "xr", { value: Object.assign(new EventTarget(), { isSessionSupported: async () => true }) }));
+    await page.goto("/bikes/specialized-sirrus-x-2-0");
+    await expect(page.locator(".model.loaded")).toBeVisible({ timeout: 30_000 });
+    const box = async (name: string) => (await page.getByRole("button", { name, exact: true }).boundingBox())!;
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      await expect.poll(async () => (await page.locator(".product-stage").boundingBox())!.width).toBe(width);
+      const [stage, toPhoto, toAr, turn] = [(await page.locator(".product-stage").boundingBox())!, await box(back), await box(ar), await box(locale === "vi" ? "Xoay 45°" : "Rotate 45°")];
+      expect(toPhoto.y + toPhoto.height, `${back} ends above the bike at ${width}`).toBeLessThanOrEqual(stage.y);
+      expect(toAr.x + toAr.width, `the AR label ends on the screen at ${width}`).toBeLessThanOrEqual(width);
+      expect(turn.x + turn.width, `the turn button ends before ${back} at ${width}`).toBeLessThan(toPhoto.x);
+      expect(toAr.y + toAr.height, `the AR button ends above the others at ${width}`).toBeLessThanOrEqual(Math.min(toPhoto.y, turn.y));
+      for (const { height } of [toPhoto, toAr, turn]) expect(height).toBeGreaterThanOrEqual(44);
+    }
+  });
+}
 
 test("a bike page keeps its photo when the browser has no WebGL", async ({ page }) => {
   await page.addInitScript(() => { HTMLCanvasElement.prototype.getContext = () => null; });

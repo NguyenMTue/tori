@@ -21,6 +21,10 @@ AuditAction = Literal[
     "journal.publish",
     "journal.unpublish",
     "journal.archive",
+    "launch.create",
+    "launch.photo",
+    "launch.open",
+    "launch.close",
     "assistant.setting",
     "booking.action",
     "cash.delivery",
@@ -42,16 +46,34 @@ AuditAction = Literal[
     "pickup.slot",
     "repair.quote",
     "repair.work",
+    "refund.paid_by_hand",
+    "refund.retry",
+    "return.approved",
+    "return.completed",
+    "return.exchanged",
+    "return.received",
+    "return.rejected",
+    # Older entries, without the outcome.
     "return.update",
     "reward.rule",
     "review.moderate",
+    "service.edit",
     "shipment.deliver",
     "shipment.dispatch",
+    "shipment.miss",
     "support.claim",
     "support.close",
     "support.hours",
     "support.reply",
+    "trade_in.decline",
+    "trade_in.quote",
     "transfer.update",
+    # The simulated ride of a parcel, one name for each button.
+    "trip.next",
+    "trip.pause",
+    "trip.resume",
+    "trip.speed",
+    "trip.start",
     "warranty.update",
     "workshop.day",
 ]
@@ -64,6 +86,7 @@ def audit_change(
     *,
     subject_id: UUID | int | str | None = None,
     store_id: int | None = None,
+    details: dict[str, int | None] | None = None,
 ) -> None:
     db.add(
         AdminAuditEvent(
@@ -71,5 +94,6 @@ def audit_change(
             action=action,
             subject_id=str(subject_id) if subject_id is not None else None,
             store_id=store_id,
+            details=details,
         )
     )
