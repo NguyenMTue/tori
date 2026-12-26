@@ -11,7 +11,7 @@ from typing import Literal, Protocol
 from uuid import UUID, uuid4
 
 import httpx
-from sqlalchemy import Engine, exists, func, or_, select
+from sqlalchemy import DateTime, Engine, cast, exists, func, or_, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -64,6 +64,7 @@ order_mail_kinds = (
     "notify_fit_withdrawal",
     "notify_missed",
     "notify_not_delivered",
+    "notify_warranty",
 )
 # Accounts made by `python -m tori.demo --activity`: their mail closes unsent.
 demo_activity_domain = "demo-activity.test"
@@ -176,7 +177,74 @@ account_mail_text: dict[str, tuple[str, str]] = {
         ),
     ),
 }
+# The store answered an account. Only that: its words can be private or withdrawn later.
+event_mail_text: dict[str, dict[Locale, tuple[str, str]]] = {
+    "trade_in_answer": {
+        "vi": (
+            "Cửa hàng đã trả lời yêu cầu thu cũ đổi mới của bạn",
+            (
+                "Cửa hàng đã trả lời yêu cầu thu cũ đổi mới của bạn. "
+                "Mở liên kết bên dưới để xem câu trả lời."
+            ),
+        ),
+        "en": (
+            "The store answered your trade-in request",
+            (
+                "The store answered your trade-in request. "
+                "Open the link below to read the answer."
+            ),
+        ),
+    },
+    "repair_quote": {
+        "vi": (
+            "Bạn có báo giá sửa chữa từ Tori",
+            (
+                "Xưởng đã gửi báo giá sửa chữa cho lịch hẹn của bạn. "
+                "Mở liên kết bên dưới để xem báo giá."
+            ),
+        ),
+        "en": (
+            "You have a repair quote from Tori",
+            (
+                "The workshop sent a repair quote for your visit. "
+                "Open the link below to read it."
+            ),
+        ),
+    },
+    "support_reply": {
+        "vi": (
+            "Cửa hàng đã trả lời tin nhắn của bạn",
+            (
+                "Nhân viên cửa hàng đã trả lời bạn. "
+                "Mở liên kết bên dưới rồi xem ở trang Hỗ trợ."
+            ),
+        ),
+        "en": (
+            "The store replied to your message",
+            (
+                "Our staff replied to you. "
+                "Open the link below and read it on the Support page."
+            ),
+        ),
+    },
+}
 order_mail_text = {
+    "notify_warranty": {
+        "vi": (
+            "Cửa hàng đã trả lời yêu cầu bảo hành của bạn",
+            (
+                "Cửa hàng đã trả lời yêu cầu bảo hành trong đơn hàng của bạn. "
+                "Mở đơn hàng để xem câu trả lời."
+            ),
+        ),
+        "en": (
+            "The store answered your warranty request",
+            (
+                "The store answered the warranty request in your order. "
+                "Open your order to read the answer."
+            ),
+        ),
+    },
     "invite_pickup": {
         "vi": (
             "Hàng trong đơn Tori của bạn đã có tại cửa hàng nhận",
@@ -399,13 +467,16 @@ paths = {
     "claim": "/account/claim",
     "social_signup": "/account/social-confirm",
 }
-# What happened to an account, for an owner who did not do it.
-account_notices = ("password_changed", "deletion_requested")
+# What happened to an account, for an owner who did not do it, and the store's answers.
+account_notices = ("password_changed", "deletion_requested", *event_mail_text)
 # These mails carry a plain link and no token.
 notices = {
     "social_existing": "/account/login",
     "password_changed": "/account/forgot",
     "deletion_requested": "/account/security",
+    "trade_in_answer": "/account/trade-in",
+    "repair_quote": "/workshop",
+    "support_reply": "/support",
 }
 
 
@@ -602,6 +673,8 @@ def queue_proof(
     *,
     user_id: UUID | None = None,
     order_id: UUID | None = None,
+    locale: Locale | None = None,
+    path: str | None = None,
 ) -> UUID:
     proof_id = uuid4()
     db.add(
@@ -620,10 +693,30 @@ def queue_proof(
             operation_key=f"{mail_kind}:{proof_id}",
             kind=mail_kind,
             order_id=order_id,
-            payload={"proof_id": str(proof_id)},
+            payload={"proof_id": str(proof_id), "locale": locale, "path": path},
         )
     )
     return proof_id
+
+
+def notify_account(
+    db: Session, purpose: str, user: User, *, path: str | None = None
+) -> None:
+    """Tell an account that the store answered, in the language of its newest order."""
+    # Imported late: account_export reaches this module through order_access.
+    from tori.account_export import owned_orders
+
+    placed_at = cast(Order.snapshot["reserved_at"].astext, DateTime(timezone=True))
+    newest = db.scalar(
+        select(Order)
+        .where(Order.id.in_(owned_orders(user)))
+        .order_by(placed_at.desc().nulls_last(), Order.id)
+        .limit(1)
+    )
+    # No user_id: its foreign key would wait for the customer, who may be waiting for
+    # the row that the store holds. A deletion finds the proof by its address.
+    locale = order_locale(newest) if newest else None
+    queue_proof(db, purpose, user.email, locale=locale, path=path)
 
 
 def deliver_mail(engine: Engine, adapter: MailAdapter) -> bool:
@@ -807,9 +900,17 @@ def prepare_message(db: Session, job: OutboxJob) -> MailMessage | None:
         is not None
     ):
         purpose = "social_existing"
-    subject, body = account_mail_text[purpose]
+    if purpose in event_mail_text:
+        texts = event_mail_text[purpose]
+        known = job.payload.get("locale")
+        # Both languages while the shop knows none.
+        chosen = [texts[known]] if known else [texts["vi"], texts["en"]]
+        subject = " / ".join(subject for subject, _ in chosen)
+        body = "\n\n".join(body for _, body in chosen)
+    else:
+        subject, body = account_mail_text[purpose]
     if purpose in notices:
-        link = f"{origin}{notices[purpose]}"
+        link = f"{origin}{job.payload.get('path') or notices[purpose]}"
         return MailMessage(proof.email, purpose, link, subject, body)
     token = secrets.token_urlsafe(32)
     db.add(MailProofToken(token_hash=token_hash(token), proof_id=proof.id))
@@ -915,7 +1016,7 @@ def order_mail(db: Session, job: OutboxJob, order: Order) -> tuple[str, str] | N
             or (appointment is not None and not pickup_open(db, order, now))
         ):
             return None
-    else:
+    elif job.kind != "notify_warranty":
         shipment = db.get(Shipment, UUID(job.payload["shipment_id"]))
         if shipment is None or shipment.status != shipment_mail_status[job.kind]:
             return None

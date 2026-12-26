@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import DateTime, and_, cast, func, or_, select
 from sqlalchemy.orm import Session
 
+from tori.account_mail import notify_account, order_locale, queue_proof
 from tori.admin_audit import audit_change
 from tori.auth import count_attempt, require_origin, token_hash
 from tori.checkout import lock_login_user
@@ -274,6 +275,25 @@ def inbox(person: Principal, db: Database) -> Inbox:
     )
 
 
+def mail_reply(db: Session, thread: SupportThread) -> None:
+    claim = db.get(OrderClaim, thread.order_id) if thread.order_id else None
+    owner = claim.user_id if claim else thread.customer_id
+    if owner is not None:
+        return notify_account(db, "support_reply", db.get_one(User, owner))
+    order = db.get_one(Order, thread.order_id)
+    contact = order.snapshot.get("contact")
+    email = contact.get("email") if isinstance(contact, dict) else None
+    if isinstance(email, str) and email:
+        # A guest opens the chat through the order. No order_id: see notify_account.
+        queue_proof(
+            db,
+            "support_reply",
+            email,
+            locale=order_locale(order),
+            path=f"/orders/{order.id}",
+        )
+
+
 def append(db: Session, thread: SupportThread, person: Actor, data: Send) -> Thread:
     prior = db.scalar(
         select(SupportMessage).where(
@@ -294,14 +314,15 @@ def append(db: Session, thread: SupportThread, person: Actor, data: Send) -> Thr
             if count_attempt(db, f"support:{person.id}", window) > max_messages:
                 raise HTTPException(429, "too_many_messages", {"Retry-After": "600"})
         last = db.scalar(
-            select(func.max(SupportMessage.seq)).where(
-                SupportMessage.thread_id == thread.id
-            )
+            select(SupportMessage)
+            .where(SupportMessage.thread_id == thread.id)
+            .order_by(SupportMessage.seq.desc())
+            .limit(1)
         )
         db.add(
             SupportMessage(
                 thread_id=thread.id,
-                seq=(last or 0) + 1,
+                seq=(last.seq if last else 0) + 1,
                 sender_id=person.id,
                 staff=person.operator,
                 client_id=data.client_id,
@@ -310,6 +331,9 @@ def append(db: Session, thread: SupportThread, person: Actor, data: Send) -> Thr
         )
         if person.operator:
             audit_change(db, person.id, "support.reply", subject_id=thread.id)
+            # One mail per answer: the next waits until the customer has written again.
+            if last is not None and not last.staff:
+                mail_reply(db, thread)
     result = view(db, thread)
     db.commit()
     return result
