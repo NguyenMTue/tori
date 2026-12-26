@@ -1,5 +1,4 @@
 import { Support } from "./support";
-import { StaffAudit } from "./staff-audit";
 import { StaffDeletions } from "./staff-deletions";
 import { StaffRefunds } from "./staff-refunds";
 import { StaffReturns } from "./staff-returns";
@@ -32,11 +31,12 @@ import { Toaster } from "./components/ui/toast";
 import { NativeSelect } from "./components/ui/native-select";
 import { StaffPickupQueue } from "./staff-pickup-queue";
 import { StaffCalendar, StaffStock, StaffUsers } from "./staff-operations";
+import type { Brand, Tag } from "./admin-brands-tags";
 import { AdminDiscounts } from "./admin-discounts";
 import { AdminServices } from "./admin-services";
 import { request, RequestError, useAdminData } from "./staff-request";
 import { day } from "./warranty";
-import { AssessmentDesk } from "./workshop";
+import { workRefused } from "./staff-repair";
 import { TradeInDesk } from "./trade-in";
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "./components/ui/table";
 import { Loading, NavCount, Nothing, Rows, WaitButton } from "./states";
@@ -45,7 +45,13 @@ import { StaffRevenue } from "./staff-revenue";
 import "./staff-desk.css";
 
 // Loaded when opened: every staff page carries the rest of this file.
+const AssessmentDesk = lazyPage(async () => (await import("./workshop")).AssessmentDesk);
+const StaffAudit = lazyPage(async () => (await import("./staff-audit")).StaffAudit);
 const AdminLaunch = lazyPage(async () => (await import("./admin-launch")).AdminLaunch);
+const AdminBrandsTags = lazyPage(async () => (await import("./admin-brands-tags")).AdminBrandsTags);
+const AdminSizeRules = lazyPage(async () => (await import("./admin-size-rules")).AdminSizeRules);
+const AdminHotspots = lazyPage(async () => (await import("./admin-hotspots")).AdminHotspots);
+const AdminFitEvidence = lazyPage(async () => (await import("./admin-fit-evidence")).AdminFitEvidence);
 
 type Profile = { email: string; role: string };
 type Card = { slug: string; name: string; kind: string; category: string; published: boolean };
@@ -53,6 +59,8 @@ type Translation = { name: string; description: string };
 type Product = Omit<Card, "name"> & {
   revision: number;
   lifecycle: string;
+  brand_code?: string | null;
+  tags?: string[];
   provenance: { id?: string; price?: { vnd: number; source: { accessed_on: string } } | null; official_logo?: object | null };
   translations: Partial<Record<Locale, Translation>>;
   stock: { sku: string; store: string; available: number }[];
@@ -104,8 +112,10 @@ function ProductEditor({ locale, role }: { locale: Locale; role: string }) {
   const path = `/admin/products/${encodeURIComponent(slug)}?locale=${locale}`;
   const { data, setData, error } = useAdminData<Product>(path);
   const categoryList = useAdminData<Category[]>("/admin/categories");
-  const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved" | "conflict" | "error">("idle");
   const readonly = role !== "admin";
+  const brandList = useAdminData<Brand[]>(readonly ? null : "/admin/brands");
+  const tagList = useAdminData<Tag[]>(readonly ? null : "/admin/tags");
+  const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved" | "conflict" | "error">("idle");
   const messages = {
     saved: vi ? "Đã lưu." : "Saved.",
     conflict: vi ? "Sản phẩm đã thay đổi. Tải lại trang trước khi lưu." : "The product changed. Reload before saving.",
@@ -120,11 +130,21 @@ function ProductEditor({ locale, role }: { locale: Locale; role: string }) {
     function translation(language: Locale) {
       return { name: form.get(`${language}-name`), description: form.get(`${language}-description`) };
     }
+    const rawBrand = String(form.get("brand_code") ?? "").trim();
+    const extra: Record<string, unknown> = {};
+    if (brandList.data) extra.brand_code = rawBrand || null;
+    if (tagList.data) extra.tags = form.getAll("tags").map(String);
     try {
       const updated = await request<Product>(path, {
         method: "PATCH",
-        body: JSON.stringify({ revision: data.revision, vi: translation("vi"), en: translation("en"),
-          category: form.get("category"), lifecycle: form.get("lifecycle") }),
+        body: JSON.stringify({
+          revision: data.revision,
+          vi: translation("vi"),
+          en: translation("en"),
+          category: form.get("category"),
+          lifecycle: form.get("lifecycle"),
+          ...extra,
+        }),
       });
       setData(updated);
       setSaveStatus("saved");
@@ -138,7 +158,13 @@ function ProductEditor({ locale, role }: { locale: Locale; role: string }) {
     {error ? <p role="alert">{vi ? "Không tải được sản phẩm." : "Could not load product."}</p>
       : data ? <>
         <h1>{data.translations[locale]?.name ?? data.slug}</h1>
-        {!readonly && <Link className="back-link" to={`/admin/products/${encodeURIComponent(slug)}/photos`}>{vi ? "Ảnh sản phẩm" : "Product photos"} ↗</Link>}
+        {!readonly && <div className="catalog-badges">
+          <Link className="back-link" to={`/admin/products/${encodeURIComponent(slug)}/photos`}>{vi ? "Ảnh sản phẩm" : "Product photos"} ↗</Link>
+          {data.kind === "bike" && <>
+            <Link className="back-link" to={`/admin/size-rules?bike=${encodeURIComponent(slug)}`}>{vi ? "Quy tắc chọn cỡ" : "Size rules"} ↗</Link>
+            <Link className="back-link" to={`/admin/hotspots?bike=${encodeURIComponent(slug)}`}>{vi ? "Điểm bấm 3D" : "3D hotspots"} ↗</Link>
+          </>}
+        </div>}
         <div className="admin-editor">
           <form className="admin-panel" key={`${slug}:${data.revision}`} onSubmit={(event) => void save(event)}>
             <h2>{vi ? "Nội dung" : "Product details"}</h2>
@@ -146,6 +172,26 @@ function ProductEditor({ locale, role }: { locale: Locale; role: string }) {
               <option value={data.category}>{categoryList.data?.find((row) => row.code === data.category)?.[vi ? "name_vi" : "name_en"] ?? data.category}</option>
               {categoryList.data?.filter((row) => !row.retired && row.code !== data.category).map((row) => <option key={row.code} value={row.code}>{row[vi ? "name_vi" : "name_en"]}</option>)}
             </NativeSelect></label>
+            {!readonly && brandList.data && <label>{vi ? "Thương hiệu" : "Brand"}<NativeSelect name="brand_code" defaultValue={data.brand_code ?? ""} disabled={saveStatus === "saving"}>
+              <option value="">{vi ? "Chưa gán" : "Unassigned"}</option>
+              {data.brand_code && !brandList.data.some((row) => !row.retired && row.code === data.brand_code) && (
+                <option value={data.brand_code}>
+                  {brandList.data.find((row) => row.code === data.brand_code)?.name ?? data.brand_code}
+                </option>
+              )}
+              {brandList.data.filter((row) => !row.retired).map((row) => <option key={row.code} value={row.code}>{row.name}</option>)}
+            </NativeSelect></label>}
+            {!readonly && tagList.data && tagList.data.length > 0 && <fieldset disabled={saveStatus === "saving"}>
+              <legend>{vi ? "Nhãn sản phẩm" : "Product tags"}</legend>
+              <div className="catalog-badges">
+                {tagList.data.filter((row) => !row.retired || data.tags?.includes(row.code)).map((row) => (
+                  <label className="catalog-check" key={row.code}>
+                    <input type="checkbox" name="tags" value={row.code} defaultChecked={data.tags?.includes(row.code) ?? false} />
+                    <span>{row[vi ? "name_vi" : "name_en"]}{row.retired ? (vi ? " (ngừng dùng)" : " (retired)") : ""}</span>
+                  </label>
+                ))}
+              </div>
+            </fieldset>}
             <label>{vi ? "Trạng thái" : "Status"}<select name="lifecycle" defaultValue={data.lifecycle} disabled={readonly || saveStatus === "saving"}>
               <option value="draft">{vi ? "Bản nháp" : "Draft"}</option>
               <option value="active">{vi ? "Đã đăng" : "Published"}</option>
@@ -212,12 +258,17 @@ function AssistantSettings({ locale }: { locale: Locale }) {
     ? { model: "AI trả lời", handover: "Chuyển nhân viên", fallback: "Dự phòng", stopped: "Khách dừng" }
     : { model: "AI answer", handover: "Sent to staff", fallback: "Fallback", stopped: "Visitor stopped" };
 
+  const capText = (name: string, value?: number | null) => `${name}: ${value == null ? vi ? "không giới hạn" : "no cap" : `US$${decimal(value / 1e9, 2)}`}`;
+  const [saved, setSaved] = useState<Partial<AssistantSetting>>();
+
   async function save(change: Partial<AssistantSetting>) {
     if (saving) return;
     setSaving(true);
     setFailed(false);
+    setSaved(undefined);
     try {
       setData(await request("/admin/assistant", { method: "PATCH", body: JSON.stringify(change) }));
+      setSaved(change);
     } catch {
       setFailed(true);
     } finally {
@@ -244,6 +295,7 @@ function AssistantSettings({ locale }: { locale: Locale }) {
           <Input name="monthly" type="number" min="0" max="100" step="0.01" defaultValue={data.monthly_nanodollars === null ? "" : data.monthly_nanodollars / 1e9} /></label>
         <small className="mb-2 block">{vi ? "Để trống là không giới hạn." : "Leave empty for no cap."}</small>
         <WaitButton type="submit" busy={saving}>{vi ? "Lưu mức chi" : "Save caps"}</WaitButton>
+        {saved && "monthly_nanodollars" in saved && <p role="status">{vi ? "Đã lưu mức chi." : "Caps saved."} {capText(vi ? "Mỗi ngày" : "Per day", saved.daily_nanodollars)}, {capText(vi ? "mỗi tháng" : "per month", saved.monthly_nanodollars)}.</p>}
       </form>
     </>}
     {!data && !error && <Loading locale={locale} />}
@@ -375,13 +427,17 @@ export function Admin({ locale, dark, setDark }: { locale: Locale; dark: boolean
           <Route path="/admin/products/:slug" element={<ProductEditor locale={locale} role={profile.role} />} />
           <Route path="/admin/products/:slug/photos" element={profile.role === "admin" ? <StaffProductPhotos locale={locale} /> : <h1>{vi ? "Bạn không có quyền truy cập" : "Access denied"}</h1>} />
           <Route path="/admin/categories" element={profile.role === "admin" ? <StaffCategories locale={locale} /> : <h1>{vi ? "Bạn không có quyền truy cập" : "Access denied"}</h1>} />
+          <Route path="/admin/brands" element={profile.role === "admin" ? <PageBoundary locale={locale} path="/admin/brands"><AdminBrandsTags locale={locale} /></PageBoundary> : <h1>{vi ? "Bạn không có quyền truy cập" : "Access denied"}</h1>} />
+          <Route path="/admin/size-rules" element={profile.role === "admin" ? <PageBoundary locale={locale} path="/admin/size-rules"><AdminSizeRules locale={locale} /></PageBoundary> : <h1>{vi ? "Bạn không có quyền truy cập" : "Access denied"}</h1>} />
+          <Route path="/admin/hotspots" element={profile.role === "admin" ? <PageBoundary locale={locale} path="/admin/hotspots"><AdminHotspots locale={locale} /></PageBoundary> : <h1>{vi ? "Bạn không có quyền truy cập" : "Access denied"}</h1>} />
+          <Route path="/admin/fit-evidence" element={profile.role === "admin" ? <PageBoundary locale={locale} path="/admin/fit-evidence"><AdminFitEvidence locale={locale} /></PageBoundary> : <h1>{vi ? "Bạn không có quyền truy cập" : "Access denied"}</h1>} />
           {profile.role === "admin" && <Route path="/admin/journal" element={<AdminJournalList locale={locale} />} />}
           {profile.role === "admin" && <Route path="/admin/journal/edit/:slug?" element={<AdminJournalEditor locale={locale} />} />}
           {profile.role === "admin" && <Route path="/admin/journal/preview/:slug" element={<AdminJournalPreview locale={locale} />} />}
           <Route path="/admin/launch" element={profile.role === "admin" ? <PageBoundary locale={locale} path="/admin/launch"><AdminLaunch locale={locale} /></PageBoundary> : <h1>{vi ? "Bạn không có quyền truy cập" : "Access denied"}</h1>} />
           <Route path="/admin/rewards" element={profile.role === "admin" ? <AdminRewards locale={locale} /> : <h1>{vi ? "Bạn không có quyền truy cập" : "Access denied"}</h1>} />
           <Route path="/admin/csv" element={<AdminCsv locale={locale} canImport={profile.role === "admin"} />} />
-          <Route path="/admin/workshop/assessments" element={<AssessmentDesk locale={locale} />} />
+          <Route path="/admin/workshop/assessments" element={<PageBoundary locale={locale} path="/admin/workshop/assessments"><AssessmentDesk locale={locale} refused={workRefused} /></PageBoundary>} />
           <Route path="/admin/trade-ins" element={<TradeInDesk locale={locale} admin={profile.role === "admin"} />} />
           <Route path="/admin/support" element={<Support locale={locale} />} />
           <Route path="*" element={<Navigate to="/admin/products" replace />} />

@@ -34,6 +34,7 @@ from tori.models import (
     CartProposal,
     CartService,
     Checkout,
+    CustomerAddress,
     DeliveryTrip,
     DeskRoleChange,
     FitNotice,
@@ -644,7 +645,25 @@ def erase(db: Database, user: User, owned: list[UUID], visits: list[UUID]) -> No
         if notice.staff_attestation is not None:
             notice.staff_attestation = {**notice.staff_attestation, "reason": ""}
 
-    # Unsent mail finds its proof or its contact gone and is dropped.
+    # Letters to the shop hold names, numbers and addresses in free text.
+    threads = list(
+        db.scalars(
+            select(SupportThread.id)
+            .where(
+                or_(
+                    SupportThread.customer_id == user.id,
+                    SupportThread.order_id.in_(owned),
+                )
+            )
+            .order_by(SupportThread.id)
+            .with_for_update()
+        )
+    )
+    db.execute(delete(SupportMessage).where(SupportMessage.thread_id.in_(threads)))
+    db.execute(delete(SupportThread).where(SupportThread.id.in_(threads)))
+
+    # Unsent mail finds its proof or its contact gone and is dropped. After the chats,
+    # whose locks wait for a staff reply that is just queueing its mail.
     linked = (
         select(SocialSignupProof.proof_id)
         .join(
@@ -676,26 +695,10 @@ def erase(db: Database, user: User, owned: list[UUID], visits: list[UUID]) -> No
         )
     )
 
-    # Letters to the shop hold names, numbers and addresses in free text.
-    threads = list(
-        db.scalars(
-            select(SupportThread.id)
-            .where(
-                or_(
-                    SupportThread.customer_id == user.id,
-                    SupportThread.order_id.in_(owned),
-                )
-            )
-            .order_by(SupportThread.id)
-            .with_for_update()
-        )
-    )
-    db.execute(delete(SupportMessage).where(SupportMessage.thread_id.in_(threads)))
-    db.execute(delete(SupportThread).where(SupportThread.id.in_(threads)))
-
     db.execute(delete(CartProposal).where(CartProposal.checkout_id.in_(checkouts)))
     db.execute(delete(CartService).where(CartService.checkout_id.in_(checkouts)))
     db.execute(delete(CartLine).where(CartLine.checkout_id.in_(checkouts)))
+    db.execute(delete(CustomerAddress).where(CustomerAddress.user_id == user.id))
     db.execute(delete(Setup).where(Setup.user_id == user.id))
     db.execute(
         delete(AssistantDailyTurn).where(AssistantDailyTurn.principal == user.id)
