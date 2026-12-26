@@ -315,7 +315,7 @@ order_mail_text = {
 # Nobody took the parcel: after a first missed visit, and when it comes back.
 missed_mail_text: dict[Locale, tuple[str, str]] = {
     "vi": (
-        "Chúng tôi chưa giao được đơn Tori của bạn",
+        "Chúng tôi chưa giao được một kiện hàng trong đơn Tori của bạn",
         (
             "{ride}Lần giao đầu chúng tôi không gặp bạn. Chúng tôi sẽ giao thêm một lần "
             "nữa. {after}\n"
@@ -324,7 +324,7 @@ missed_mail_text: dict[Locale, tuple[str, str]] = {
         ),
     ),
     "en": (
-        "We could not deliver your Tori order yet",
+        "We could not deliver a shipment of your Tori order yet",
         (
             "{ride}We missed you on the first visit. We will try once more. {after}\n"
             "Open your order to check the address and phone number. If something is wrong "
@@ -333,27 +333,30 @@ missed_mail_text: dict[Locale, tuple[str, str]] = {
         ),
     ),
 }
+# What follows: a cash order, goods paid by card, or goods that cost nothing.
 missed_again = {
-    ("vi", True): "Nếu vẫn không gặp, đơn hàng bị hủy và bạn không phải trả tiền.",
-    ("vi", False): (
+    ("vi", "cash"): "Nếu vẫn không gặp, đơn hàng bị hủy và bạn không phải trả tiền.",
+    ("vi", "free"): "Nếu vẫn không gặp, kiện hàng về cửa hàng.",
+    ("vi", "card"): (
         "Nếu vẫn không gặp, kiện hàng về cửa hàng và tiền hàng được hoàn lại, trừ phí "
         "giao hàng."
     ),
-    ("en", True): (
+    ("en", "cash"): (
         "If we miss you again, the order is cancelled and you have nothing to pay."
     ),
-    ("en", False): (
+    ("en", "free"): "If we miss you again, the parcel goes back to the store.",
+    ("en", "card"): (
         "If we miss you again, the parcel goes back to the store and its items are "
         "refunded, without the delivery fee."
     ),
 }
 not_delivered_text: dict[Locale, tuple[str, str]] = {
     "vi": (
-        "Đơn Tori của bạn không giao được",
+        "Một kiện hàng trong đơn Tori của bạn không giao được",
         "{ride}{why} Chúng tôi sẽ không giao lại. {after} Mở đơn hàng để xem chi tiết.",
     ),
     "en": (
-        "Your Tori order could not be delivered",
+        "A shipment of your Tori order could not be delivered",
         "{ride}{why} We will not send it again. {after} Open your order for details.",
     ),
 }
@@ -364,14 +367,16 @@ not_delivered_why = {
     ("en", "absent"): "We came to deliver and did not meet you.",
 }
 not_delivered_money = {
-    ("vi", True): "Đơn hàng đã bị hủy và bạn không phải trả tiền.",
-    ("vi", False): (
+    ("vi", "cash"): "Đơn hàng đã bị hủy và bạn không phải trả tiền.",
+    ("vi", "free"): "Kiện hàng đang về cửa hàng.",
+    ("vi", "card"): (
         "Khi kiện hàng về đến cửa hàng, chúng tôi hoàn lại vào thẻ số tiền bạn đã trả "
         "cho các món trong kiện. Phí giao hàng (nếu có) không được hoàn vì hàng đã được "
         "đi giao."
     ),
-    ("en", True): "The order is cancelled and you have nothing to pay.",
-    ("en", False): (
+    ("en", "cash"): "The order is cancelled and you have nothing to pay.",
+    ("en", "free"): "The parcel goes back to the store.",
+    ("en", "card"): (
         "Once the parcel is back at the store, we refund what you paid for its items to "
         "your card. Any delivery fee is not refunded, because the delivery was made."
     ),
@@ -828,19 +833,25 @@ def not_accepted_mail(
     cash = payment.method == "cash_delivery"
     # A cash order has no later mail of the parcel being back, so this one stays true.
     ended = ("returning", "returned") if cash else ("returning",)
+    paid = db.scalar(
+        select(func.sum(OrderUnit.net_minor)).where(
+            OrderUnit.shipment_id == shipment.id
+        )
+    )
+    pays = "cash" if cash else "card" if paid else "free"
     ride = db.scalar(select(exists().where(DeliveryTrip.shipment_id == shipment.id)))
     words = {"ride": simulated_ride[locale] if ride else ""}
     if job.kind == "notify_missed":
         if shipment.status != "shipped":
             return None
         subject, body = missed_mail_text[locale]
-        words["after"] = missed_again[locale, cash]
+        words["after"] = missed_again[locale, pays]
     else:
         if shipment.status not in ended:
             return None
         subject, body = not_delivered_text[locale]
         words["why"] = not_delivered_why[locale, job.payload["action"]]
-        words["after"] = not_delivered_money[locale, cash]
+        words["after"] = not_delivered_money[locale, pays]
     return subject, body.format(**words)
 
 

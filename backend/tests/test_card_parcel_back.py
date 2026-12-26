@@ -122,6 +122,13 @@ def parcel_paths(buyer: TestClient, order_id: UUID) -> list[str]:
     ]
 
 
+def speak(order_id: UUID, locale: str) -> None:
+    with Session(database_engine()) as db, db.begin():
+        order = db.get_one(Order, order_id)
+        words = {**order.snapshot["request"], "locale": locale}
+        order.snapshot = {**order.snapshot, "request": words}
+
+
 def refunds(order_id: UUID) -> list[tuple[int, bool, str]]:
     with Session(database_engine()) as db:
         return [
@@ -271,10 +278,7 @@ def test_the_buyer_is_told_once_of_a_missed_visit_and_of_the_end(
             order_id, path, store, _ = hanoi_order(buyer, sku, stores)
             staff_login(staff, store)
             dispatch(staff, path)
-        with Session(database_engine()) as db, db.begin():
-            order = db.get_one(Order, order_id)
-            words = {**order.snapshot["request"], "locale": locale}
-            order.snapshot = {**order.snapshot, "request": words}
+        speak(order_id, locale)
         order_mails(order_id)
         door = f"{path}/{'cash' if cash else 'attempt'}"
         for key, body, purpose, told in (
@@ -303,6 +307,67 @@ def test_the_buyer_is_told_once_of_a_missed_visit_and_of_the_end(
         assert [mail.purpose for mail in order_mails(order_id)] == [
             "notify_not_delivered" if cash else "notify_returned"
         ]
+
+
+@pytest.mark.parametrize(
+    ("locale", "missed", "ended"),
+    [
+        ("vi", "một kiện hàng trong đơn", "Một kiện hàng trong đơn"),
+        ("en", "a shipment of your Tori order", "A shipment of your Tori order"),
+    ],
+)
+def test_the_mail_about_one_of_two_parcels_does_not_speak_of_the_whole_order(
+    checkout_data: tuple[TestClient, str, list[int]],
+    locale: str,
+    missed: str,
+    ended: str,
+) -> None:
+    buyer, sku, stores = checkout_data
+    order_id = create_paid_split_delivery(buyer, sku, stores)
+    lost, _ = parcel_paths(buyer, order_id)
+    speak(order_id, locale)
+    with client("admin") as admin:
+        staff_login(admin, None)
+        dispatch(admin, lost)
+        order_mails(order_id)
+        for key, body, subject in (("a", absent, missed), ("b", refuse, ended)):
+            send(admin, lost, key, body)
+            [mail] = order_mails(order_id)
+            assert subject in mail.subject
+
+
+@pytest.mark.parametrize("checkout_data", ["accessory"], indirect=True)
+@pytest.mark.parametrize(
+    ("locale", "back_there", "money"),
+    [
+        ("vi", "về cửa hàng", ("hoàn", "thẻ")),
+        ("en", "to the store", ("refund", "card")),
+    ],
+)
+def test_the_mails_promise_no_refund_where_nothing_was_paid(
+    checkout_data: tuple[TestClient, str, list[int]],
+    locale: str,
+    back_there: str,
+    money: tuple[str, str],
+) -> None:
+    buyer, sku, stores = checkout_data
+    order_id, path, store, _ = hanoi_order(buyer, sku, stores)
+    speak(order_id, locale)
+    with Session(database_engine()) as db, db.begin():
+        db.execute(
+            update(OrderUnit)
+            .where(OrderUnit.shipment_id == UUID(path[-36:]))
+            .values(discount_minor=OrderUnit.gross_minor, net_minor=0)
+        )
+    with client("staff") as staff:
+        staff_login(staff, store)
+        dispatch(staff, path)
+        order_mails(order_id)
+        for key, body in (("a", absent), ("b", refuse)):
+            send(staff, path, key, body)
+            [mail] = order_mails(order_id)
+            assert back_there in mail.body
+            assert not any(word in mail.body for word in money), mail.body
 
 
 @pytest.mark.parametrize("checkout_data", ["accessory"], indirect=True)
