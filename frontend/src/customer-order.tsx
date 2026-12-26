@@ -44,6 +44,7 @@ interface Order {
   can_book: boolean;
   lines: { id: string; name: string; options: Record<string, string>; quantity: number; photos?: { url: string; alt_vi: string; alt_en: string }[] }[];
   units: { id: string; line_id: string; shipment_id: string | null; net_minor: number; disposition: string }[];
+  delivery?: { address: string; phone: string } | null;
   shipments: { id: string; store_id: number; status: string; promised_on: string; tracking: string | null; cash_delivery_attempts?: number }[];
   transfers: { id: string; status: string }[];
   refunds: { amount_minor: number; status: string; includes_delivery_fee: boolean }[];
@@ -190,6 +191,9 @@ function OrderView({ locale, orderId, result }: { locale: Locale; orderId: strin
     if (status === "returning" || status === "returned") return locale === "vi" ? "Không giao được hàng nên chúng tôi sẽ không giao lại. Bạn không phải trả tiền." : "The parcel could not be delivered and we will not send it again. You have nothing to pay.";
     if (status === "shipped" && cash_delivery_attempts) return locale === "vi" ? "Lần giao đầu không gặp bạn. Chúng tôi sẽ giao thêm một lần nữa. Nếu vẫn không gặp, đơn hàng bị hủy và bạn không phải trả tiền." : "We missed you on the first visit. We will try once more. If we miss you again, the order is cancelled and you have nothing to pay.";
   };
+  // The first sentence says what happened. With several parcels each one says it in the list.
+  const only = order?.shipments.length === 1 && order.shipments[0];
+  const undelivered = only && deliveryNote({ ...only, status: only.status === "returned" ? "returning" : only.status })?.split(". ")[0];
   // Goods returned or exchanged keep their parcel; a cancelled parcel lists what it held.
   const goodsIn = (shipment: Order["shipments"][number]) => order?.lines.map((line) => {
     const count = order.units.filter((unit) => unit.line_id === line.id && unit.shipment_id === shipment.id && (unit.disposition === "active" || shipment.status === "cancelled")).length;
@@ -211,11 +215,12 @@ function OrderView({ locale, orderId, result }: { locale: Locale; orderId: strin
     <h1 ref={heading} tabIndex={-1}>{result && order ? headline : text.title}</h1>
     {!order && (failed ? <><p role="alert">{text.unavailable}</p><p><Link to="/account/order-access">{text.find}</Link></p></> : <Loading locale={locale} rows={6} />)}
     {order && <>
-      {!result && <p role="status">{headline}</p>}
+      {!result && <p role="status"><span>{headline}</span>{undelivered && `. ${undelivered}.`}</p>}
       {moneyBack ? <p><strong>{moneyBack.amount}</strong> — {moneyBack.how}</p> : !result && (order.state === "checking" && order.payment_status === "checking" ? <p>{paymentStatusNote}</p>
         : <p><strong>{text.paymentStatus[order.payment_status][0]}</strong>{paymentStatusNote && ` — ${paymentStatusNote}`}</p>)}
       <p>{text.reference}: <strong>{orderCode(order.id)}</strong><br /><small>{vi ? "Mã đầy đủ, để tìm lại đơn" : "Full ID, to find the order again"}: {order.id}</small></p>
       {order.placed_at && <p>{locale === "vi" ? "Ngày đặt" : "Ordered on"}: <strong>{day(order.placed_at, locale)}</strong></p>}
+      {!result && order.delivery && <p>{vi ? "Giao đến" : "Deliver to"}: <strong>{order.delivery.address} · {order.delivery.phone}</strong></p>}
       {order.trade_in_refusal && <RefusedHandover refusal={order.trade_in_refusal} order={order} money={money} time={time} locale={locale} />}
       {pickupStore && <p>{text.pickup}: <strong>{storeName(pickupStore, locale)}</strong></p>}
       {result && order.state === "pending" && <p>{text.pendingPayment}</p>}

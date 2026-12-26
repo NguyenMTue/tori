@@ -58,7 +58,13 @@ shipment_mail_status = {
     "notify_delivered": "delivered",
     "notify_returned": "returned",
 }
-order_mail_kinds = (*shipment_mail_status, "invite_pickup", "notify_fit_withdrawal")
+order_mail_kinds = (
+    *shipment_mail_status,
+    "invite_pickup",
+    "notify_fit_withdrawal",
+    "notify_missed",
+    "notify_not_delivered",
+)
 # Accounts made by `python -m tori.demo --activity`: their mail closes unsent.
 demo_activity_domain = "demo-activity.test"
 confirm_order_text: dict[Locale, tuple[str, str]] = {
@@ -213,7 +219,7 @@ order_mail_text = {
             "One shipment of your order was delivered. Open your order for details.",
         ),
     },
-    # A paid parcel that nobody took. A cash order has nothing to refund and no mail.
+    # A paid parcel that nobody took. A cash order has nothing to refund, so no such mail.
     "notify_returned": {
         "vi": (
             "Kiện hàng trong đơn Tori của bạn đã về cửa hàng",
@@ -305,6 +311,75 @@ order_mail_text = {
             ),
         ),
     },
+}
+# Nobody took the parcel: after a first missed visit, and when it comes back.
+missed_mail_text: dict[Locale, tuple[str, str]] = {
+    "vi": (
+        "Chúng tôi chưa giao được một kiện hàng trong đơn Tori của bạn",
+        (
+            "{ride}Lần giao đầu chúng tôi không gặp bạn. Chúng tôi sẽ giao thêm một lần "
+            "nữa. {after}\n"
+            "Mở đơn hàng để kiểm tra địa chỉ và số điện thoại. Nếu có gì sai hoặc bạn "
+            "cần dặn thêm cho lần giao tới, hãy nhắn cửa hàng ở trang Hỗ trợ."
+        ),
+    ),
+    "en": (
+        "We could not deliver a shipment of your Tori order yet",
+        (
+            "{ride}We missed you on the first visit. We will try once more. {after}\n"
+            "Open your order to check the address and phone number. If something is wrong "
+            "or you want to add something for the next visit, message the shop on the "
+            "Support page."
+        ),
+    ),
+}
+# What follows: a cash order, goods paid by card, or goods that cost nothing.
+missed_again = {
+    ("vi", "cash"): "Nếu vẫn không gặp, đơn hàng bị hủy và bạn không phải trả tiền.",
+    ("vi", "free"): "Nếu vẫn không gặp, kiện hàng về cửa hàng.",
+    ("vi", "card"): (
+        "Nếu vẫn không gặp, kiện hàng về cửa hàng và tiền hàng được hoàn lại, trừ phí "
+        "giao hàng."
+    ),
+    ("en", "cash"): (
+        "If we miss you again, the order is cancelled and you have nothing to pay."
+    ),
+    ("en", "free"): "If we miss you again, the parcel goes back to the store.",
+    ("en", "card"): (
+        "If we miss you again, the parcel goes back to the store and its items are "
+        "refunded, without the delivery fee."
+    ),
+}
+not_delivered_text: dict[Locale, tuple[str, str]] = {
+    "vi": (
+        "Một kiện hàng trong đơn Tori của bạn không giao được",
+        "{ride}{why} Chúng tôi sẽ không giao lại. {after} Mở đơn hàng để xem chi tiết.",
+    ),
+    "en": (
+        "A shipment of your Tori order could not be delivered",
+        "{ride}{why} We will not send it again. {after} Open your order for details.",
+    ),
+}
+not_delivered_why = {
+    ("vi", "refuse"): "Kiện hàng đã bị từ chối nhận.",
+    ("vi", "absent"): "Chúng tôi đã đến giao mà không gặp bạn.",
+    ("en", "refuse"): "The parcel was refused at the door.",
+    ("en", "absent"): "We came to deliver and did not meet you.",
+}
+not_delivered_money = {
+    ("vi", "cash"): "Đơn hàng đã bị hủy và bạn không phải trả tiền.",
+    ("vi", "free"): "Kiện hàng đang về cửa hàng.",
+    ("vi", "card"): (
+        "Khi kiện hàng về đến cửa hàng, chúng tôi hoàn lại vào thẻ số tiền bạn đã trả "
+        "cho các món trong kiện. Phí giao hàng (nếu có) không được hoàn vì hàng đã được "
+        "đi giao."
+    ),
+    ("en", "cash"): "The order is cancelled and you have nothing to pay.",
+    ("en", "free"): "The parcel goes back to the store.",
+    ("en", "card"): (
+        "Once the parcel is back at the store, we refund what you paid for its items to "
+        "your card. Any delivery fee is not refunded, because the delivery was made."
+    ),
 }
 simulated_ride = {"vi": "Giao hàng mô phỏng: ", "en": "Simulated delivery: "}
 goods_refund = {
@@ -404,6 +479,29 @@ def deposit_text(order: Order, payment: Payment, locale: Locale) -> str:
         f"Tổng đơn hàng: {total}. Đã đặt cọc: {paid}. Còn trả tại cửa hàng: {rest}. "
         f"Cửa hàng giữ hàng đến {until}. Nếu bạn hủy trước khi nhận hoặc không đến kịp, "
         "bạn được hoàn lại toàn bộ tiền đặt cọc."
+    )
+
+
+def cash_door_text(db: Session, order: Order, payment: Payment, locale: Locale) -> str:
+    goods = "\n".join(
+        f"- {quantity} × {name}"
+        for quantity, name in db.execute(
+            select(OrderLine.quantity, OrderLine.name)
+            .where(OrderLine.order_id == order.id)
+            .order_by(OrderLine.name, OrderLine.sku)
+        )
+    )
+    amount = f"{payment.expected_minor:,}".replace(",", "." if locale == "vi" else ",")
+    if locale == "en":
+        return (
+            f"Order ID: {order.id}\nItems:\n{goods}\n"
+            f"Total with delivery: {amount} ₫. Not paid yet: pay cash to the courier on "
+            "delivery."
+        )
+    return (
+        f"Mã đơn hàng: {order.id}\nSản phẩm:\n{goods}\n"
+        f"Tổng cộng, gồm phí giao hàng: {amount} ₫. Bạn chưa thanh toán: hãy trả tiền mặt "
+        "cho người giao khi nhận hàng."
     )
 
 
@@ -680,6 +778,12 @@ def prepare_message(db: Session, job: OutboxJob) -> MailMessage | None:
             payment = db.get(Payment, order.id)
             if payment is not None and payment.state == "deposit_paid":
                 body = deposit_text(order, payment, locale) + "\n\n" + body
+            elif (
+                payment is not None
+                and payment.method == "cash_delivery"
+                and payment.state == "cash_due"
+            ):
+                body = f"{body}\n\n{cash_door_text(db, order, payment, locale)}"
             return MailMessage(email, "confirm_order", link, subject, body)
         text = order_mail(db, job, order)
         return None if text is None else MailMessage(email, job.kind, link, *text)
@@ -718,6 +822,39 @@ def prepare_message(db: Session, job: OutboxJob) -> MailMessage | None:
     )
 
 
+def not_accepted_mail(
+    db: Session, job: OutboxJob, order: Order, locale: Locale
+) -> tuple[str, str] | None:
+    """The mail about a parcel nobody took, or None once it is no longer true."""
+    shipment = db.get(Shipment, UUID(job.payload["shipment_id"]))
+    payment = db.get(Payment, order.id)
+    if shipment is None or payment is None:
+        return None
+    cash = payment.method == "cash_delivery"
+    # A cash order has no later mail of the parcel being back, so this one stays true.
+    ended = ("returning", "returned") if cash else ("returning",)
+    paid = db.scalar(
+        select(func.sum(OrderUnit.net_minor)).where(
+            OrderUnit.shipment_id == shipment.id
+        )
+    )
+    pays = "cash" if cash else "card" if paid else "free"
+    ride = db.scalar(select(exists().where(DeliveryTrip.shipment_id == shipment.id)))
+    words = {"ride": simulated_ride[locale] if ride else ""}
+    if job.kind == "notify_missed":
+        if shipment.status != "shipped":
+            return None
+        subject, body = missed_mail_text[locale]
+        words["after"] = missed_again[locale, pays]
+    else:
+        if shipment.status not in ended:
+            return None
+        subject, body = not_delivered_text[locale]
+        words["why"] = not_delivered_why[locale, job.payload["action"]]
+        words["after"] = not_delivered_money[locale, pays]
+    return subject, body.format(**words)
+
+
 def order_mail(db: Session, job: OutboxJob, order: Order) -> tuple[str, str] | None:
     """Subject and text in the order's language, or None if no longer true."""
     # Imported late: fulfilment reaches this module through order_access.
@@ -729,6 +866,8 @@ def order_mail(db: Session, job: OutboxJob, order: Order) -> tuple[str, str] | N
         return None
     text = job.kind
     locale = order_locale(order)
+    if job.kind in ("notify_missed", "notify_not_delivered"):
+        return not_accepted_mail(db, job, order, locale)
     ride = money = ""
     names: list[str] = []
     if job.kind == "notify_fit_withdrawal":

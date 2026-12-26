@@ -274,7 +274,16 @@ def not_accepted(
             trip.paused = True
     # The prefix "cash:" lets account deletion remove the reason, also on a card order.
     operation = f"cash:{data.action}:{shipment.id}:{shipment.cash_delivery_attempts}"
-    if data.action == "absent" and shipment.cash_delivery_attempts < 2:
+    missed = data.action == "absent" and shipment.cash_delivery_attempts < 2
+    queue(
+        db,
+        order,
+        "notify_missed" if missed else "notify_not_delivered",
+        f":{shipment.id}",
+        shipment_id=str(shipment.id),
+        action=data.action,
+    )
+    if missed:
         return operation, "shipped"
     for unit, _ in parcel_units(db, order, shipment):
         unit.disposition = "awaiting_receipt"

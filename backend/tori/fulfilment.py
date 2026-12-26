@@ -85,6 +85,21 @@ class ShipmentView(BaseModel):
     cash_delivery_attempts: int
 
 
+class DeliveryContact(BaseModel):
+    address: str
+    phone: str
+
+
+def delivery_contact(order: Order) -> DeliveryContact | None:
+    """Only for the buyer's order page and who may send the parcel."""
+    contact = order.snapshot.get("contact")
+    address = (order.snapshot.get("request") or {}).get("delivery_address")
+    # An erased order keeps a placeholder as its address, but no contact.
+    if not contact or not address:
+        return None
+    return DeliveryContact(address=address, phone=contact["phone"])
+
+
 class TransferView(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: UUID
@@ -287,6 +302,7 @@ class OrderDetail(BaseModel):
     trade_in_minor: int
     trade_in_refusal: TradeInRefusal | None
     refunds: list["RefundView"]
+    delivery: DeliveryContact | None
     shipments: list[ShipmentView]
     transfers: list[TransferView]
     lines: list[LineView]
@@ -806,6 +822,7 @@ def get_order(
             trade_in_refusal=trade_in_refusal(db, order)
             if quote.trade_in_minor
             else None,
+            delivery=delivery_contact(order),
             shipments=[ShipmentView.model_validate(shipment) for shipment in shipments],
             transfers=[TransferView.model_validate(transfer) for transfer in transfers],
             appointment=PickupView(
