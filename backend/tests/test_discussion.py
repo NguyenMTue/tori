@@ -401,3 +401,42 @@ def test_posts_are_in_the_data_file_and_go_with_the_account(
     assert queued(staff, other) is None
     with Session(database_engine()) as db:
         assert db.get(DiscussionPost, UUID(key)) is None
+
+
+def test_the_queue_shows_a_build_and_a_comment_under_it(
+    checkout_data: Data, staff: TestClient
+) -> None:
+    author, _ = customer()
+    reader, _ = customer()
+    build = send_build(author, setup(author, checkout_data[1])).json()["id"]
+    review_build(staff, build, approved=True)
+    comment = write(author, f"build/{build}", "Cảm ơn mọi người").json()["id"]
+    for kind, key in (("build", build), ("post", comment)):
+        assert report(reader, kind, key).status_code == 204
+        row = queued(staff, key)
+        assert (row["kind"], row["open"], row["decision"]) == (kind, True, None)
+        assert row["link"] == "/launch?section=builds"
+    assert decide(staff, "build", build, True, False).status_code == 204
+    assert queued(staff, build)["decision"] == "Quảng cáo"
+
+
+def test_staff_cannot_decide_on_what_is_gone_or_already_decided(
+    checkout_data: Data, staff: TestClient, article: str
+) -> None:
+    author, _ = customer()
+    gone = str(uuid4())
+    for kind in ("post", "review", "build"):
+        assert report(author, kind, gone).status_code == 404
+    assert decide(staff, "post", gone, True, False).status_code == 404
+    assert reply(staff, gone, "x").status_code == 404
+    comment = write(author, f"journal/{article}", "Bài hay").json()["id"]
+    assert reply(staff, comment, "x").status_code == 404  # Only questions have answers.
+    nothing_open = decide(staff, "post", comment, False, False)
+    assert nothing_open.json()["detail"]["code"] == "content_changed"
+    question = write(author, f"product/{checkout_data[1]}", "Có baga?").json()["id"]
+    assert reply(staff, question, "Có.").status_code == 204
+    late = reply(staff, question, "Không.")
+    assert late.json()["detail"]["code"] == "answer_changed"
+    assert reply(staff, question, "Có chứ.", before="Có.").status_code == 204
+    author.cookies.clear()
+    assert listed(author, f"product/{checkout_data[1]}")["viewer"] == "guest"
