@@ -231,9 +231,3 @@ main > small { display: block; padding-block: var(--s-3); }
 @media (max-width: 760px) {
   .extras-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-.heart { display: grid; justify-items: start; }
-.heart button[aria-pressed="true"] svg { fill: currentColor; }
-/* The heart comes late, so its room is there before it: nothing may move under a finger. */
-:is(.shop-list, .product-brand) .heart { position: absolute; top: 0; right: 0; z-index: 1; justify-items: end; }
-.product-brand { position: relative; display: grid; align-items: center; justify-items: start; width: 100%; min-height: 2.75rem; margin-top: -.6rem; }
-:is(.shop-list, .product-brand) .heart small { max-width: 12rem; padding: .2rem .4rem; background: var(--panel); }

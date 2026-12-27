@@ -5,6 +5,7 @@ import type { Locale } from "./api";
 import { Button } from "./components/ui/button";
 import { favouriteStore } from "./favourite-toggle";
 import { request, RequestError } from "./staff-request";
+import "./favourites.css";
 
 export const favouritePath = (slug: string) => `/me/favourites/${encodeURIComponent(slug)}`;
 
