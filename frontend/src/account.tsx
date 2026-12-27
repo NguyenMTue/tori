@@ -5,6 +5,7 @@ import { useChat } from "./chat";
 import { clearDraft } from "./checkout-draft";
 import { StockAlertConfirm, StockAlertList } from "./stock-alert";
 import { AccountAddresses } from "./account-addresses";
+import { AssistantMemory } from "./assistant-memory";
 import { clearRecentlyViewed } from "./recently-viewed";
 import { AccountSecurity } from "./account-security";
 import { orderCode, type Locale } from "./api";
@@ -439,7 +440,7 @@ function AccountHome({ locale }: { locale: Locale }) {
     {profile && profile.role === "customer" && <Link to="/account/addresses">{locale === "vi" ? "Sổ địa chỉ" : "Address book"}</Link>}
     {profile && <Link to="/account/security">{locale === "vi" ? "Bảo mật và dữ liệu" : "Security and data"}</Link>}
     <Link to="/me/bikes">{locale === "vi" ? "Xe của tôi" : "My bikes"}</Link>
-    {orders && <><PersonalSwitches offers={offers} locale={locale} /><h2>{copy.orders}</h2>{orders.length ? <ul className="account-orders">
+    {orders && <><PersonalSwitches offers={offers} locale={locale} /><AssistantMemory locale={locale} /><h2>{copy.orders}</h2>{orders.length ? <ul className="account-orders">
       {orders.map((order) => <li key={order.order_id}>
         <Link to={`/orders/${order.order_id}`}>{orderName(order, locale)}</Link>
         {order.state === "kept" && !order.cancelled && order.has_bike !== false && <span><Link to={`/orders/${order.order_id}/handover`}>{locale === "vi" ? "Phiếu bàn giao" : "Handover Card"}</Link></span>}

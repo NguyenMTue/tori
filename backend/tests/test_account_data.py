@@ -19,6 +19,7 @@ from test_rewards import past_order
 from tori.db import database_engine
 from tori.main import app
 from tori.models import (
+    AssistantPreference,
     AssistantTurn,
     Brand,
     Checkout,
@@ -233,6 +234,7 @@ def customer_life(shop: Shop) -> Person:
             [
                 Identity(provider="google", subject=f"google-{mark}", user_id=user_id),
                 RewardAccount(user_id=user_id),
+                AssistantPreference(user_id=user_id, height_cm=172),
                 setup := Setup(
                     user_id=user_id, request_key=uuid4(), request_digest="test"
                 ),
@@ -379,10 +381,12 @@ def test_export_holds_the_customers_own_data_and_nothing_else(shop: Shop) -> Non
         "votes",
         "builds",
         "assistant_questions",
+        "assistant_memory",
     }
     assert data["profile"]["email"] == person.email
     assert data["profile"]["sign_in_with"] == ["password", "google"]
     assert data["profile"]["personal_home"] is False
+    assert data["assistant_memory"] == {"height_cm": 172, "budget_vnd": None}
     address = f"12 Hidden Street {person.mark}"
     assert data["addresses"] == [{"locality": shop.sku, "address": address}]
 

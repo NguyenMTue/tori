@@ -93,6 +93,22 @@ class User(Base):
     personal_home: Mapped[bool] = mapped_column(server_default=text("false"))
 
 
+class AssistantPreference(Base):
+    """What a customer lets the assistant remember. The row is the switch: off has none."""
+
+    __tablename__ = "assistant_preferences"
+    __table_args__ = (
+        CheckConstraint("height_cm BETWEEN 100 AND 250", name="height"),
+        CheckConstraint("budget_vnd BETWEEN 100000 AND 1000000000", name="budget"),
+    )
+
+    user_id: Mapped[UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    height_cm: Mapped[int | None]
+    budget_vnd: Mapped[int | None]
+
+
 class AccountDeletion(Base):
     __tablename__ = "account_deletions"
     __table_args__ = (
