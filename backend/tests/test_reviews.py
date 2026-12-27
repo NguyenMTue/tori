@@ -159,7 +159,7 @@ def test_only_the_author_edits_and_deletes(shop: Shop) -> None:
 
     changed = shop.buyer.patch(path, headers=headers, json=edit)
     assert changed.status_code == 200, changed.text
-    assert [{**edit, "id": review_id, "hidden": False}] == shop.own()
+    assert [{**edit, "id": review_id, "hidden": False, "photo_ids": []}] == shop.own()
     assert shop.buyer.get(shop.path).json()["real"] == {"count": 1, "average": 2.0}
 
     assert shop.buyer.delete(path, headers=headers).status_code == 204

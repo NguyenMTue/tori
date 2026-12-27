@@ -1,7 +1,7 @@
 import re
 from pathlib import Path
 
-from tori import after_sale, product_photos, return_photos
+from tori import after_sale, product_photos, return_photos, reviews, support
 
 
 def test_every_photo_upload_passes_the_larger_limit_of_the_proxy() -> None:
@@ -12,11 +12,11 @@ def test_every_photo_upload_passes_the_larger_limit_of_the_proxy() -> None:
     assert pattern is not None
     uploads = [
         "/api" + re.sub(r"\{\w+\}", "one", route.path)
-        for module in (after_sale, product_photos, return_photos)
+        for module in (after_sale, product_photos, return_photos, reviews, support)
         for route in module.router.routes
         if "read_body" in route.endpoint.__code__.co_names
     ]
-    assert len(uploads) == 3
+    assert len(uploads) == 5
     assert [path for path in uploads if not re.search(pattern[1], path)] == []
     # Everything else keeps the small limit.
     assert not re.search(pattern[1], "/api/trade-ins")

@@ -642,6 +642,16 @@ used after 24 hours. Photos in a request are kept with it until the account is
 deleted. `rollback.sh` refuses a release from before warranty photos while the
 database holds one: that release would delete it after 24 hours.
 
+### Photos in reviews and support chats
+
+A review and a chat message each take up to three photos. They go through the same
+decoder, limits (the 20 in 24 hours are one count for every kind), clean-up and table
+(`return_photos`) as the photos above. A review photo is public while the review is
+shown; hiding or deleting the review stops it at once, as nothing caches it, and only
+its author and an administrator still see the photos of a hidden one. A chat photo opens
+for the customer of the thread and for the staff member who holds it. Deleting an account
+removes both. `rollback.sh` refuses an older release while the database holds one.
+
 ### Exchanges for another size or colour
 
 An exchange is a return request that names another variant of the same product.
