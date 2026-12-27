@@ -40,7 +40,6 @@ import "./workshop.css";
 import "./tokens.css";
 import "virtual:theme.css";
 import "./motion.css";
-import "./bench.css";
 
 const Admin = lazyPage(async () => (await import("./admin")).Admin);
 const Account = lazyPage(async () => (await import("./account")).Account);

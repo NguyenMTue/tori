@@ -1,8 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Locale } from "./api";
-
-/** Not in the DOM types: only Chromium browsers send it. */
-type InstallOffer = Event & { prompt: () => Promise<unknown> };
+import type { InstallOffer } from "./install-app";
 
 /** Makes the desk pages an app of their own that opens the counter, and offers it when the browser can install it. */
 export function DeskApp({ locale }: { locale: Locale }) {
@@ -13,7 +11,7 @@ export function DeskApp({ locale }: { locale: Locale }) {
     window.addEventListener("beforeinstallprompt", keep);
     window.addEventListener("appinstalled", installed);
     void navigator.serviceWorker?.register("/counter-sw.js", { scope: "/admin" }).catch(() => { /* only the offline page is missing */ });
-    // The shop itself is not an app: its own manifest comes back with its pages.
+    // The shop is an app of its own: its manifest comes back with its pages.
     const link = document.querySelector<HTMLLinkElement>("link[rel=manifest]");
     const shop = link?.getAttribute("href");
     link?.setAttribute("href", "/counter.webmanifest");
