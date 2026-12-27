@@ -2108,11 +2108,25 @@ class KnowledgeText(Base):
             postgresql_using="gist",
             postgresql_ops={"text": "gist_trgm_ops"},
         ),
+        Index(
+            None,
+            "plain",
+            postgresql_using="gist",
+            postgresql_ops={"plain": "gist_trgm_ops"},
+        ),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     source: Mapped[str] = mapped_column(Text)  # "answer:delivery", "journal:chon-co-xe"
     text: Mapped[str] = mapped_column(Text)
+    # Without capitals and accents, for people who type without them.
+    plain: Mapped[str] = mapped_column(
+        Text,
+        Computed(
+            f"translate(lower(normalize(text)), '{_accents}', '{_unaccented}')",
+            persisted=True,
+        ),
+    )
     # Written by a person. The sentences are cut from their source again when it changes.
     question: Mapped[bool]
 

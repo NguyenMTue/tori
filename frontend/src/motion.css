@@ -37,3 +37,22 @@
   .account-orders > li { animation: order-in .45s var(--roll) backwards; animation-delay: calc(min(sibling-index(), 8) * 45ms); }
   @keyframes order-in { from { translate: 2.5rem 0; } }
 }
+
+/* Product cards, and the change from one page to the next. */
+.product-still { width: 100%; grid-area: 1 / 1; }
+.bike-card-media, .product-still { overflow: hidden; border-radius: var(--radius); }
+@media (prefers-reduced-motion: no-preference) {
+  .bike-card { transition: transform .2s ease; }
+  .bike-card:is(:hover, :focus-within) { transform: translateY(-2px); }
+  .bike-card-media .poster { transition: transform .55s cubic-bezier(.2, .7, .2, 1); }
+  .bike-card:is(:hover, :focus-within) .poster { transform: scale(1.055); }
+  .catalogue .bike-card { animation: shelf-in .62s cubic-bezier(.2, .7, .2, 1) both; }
+  .catalogue .bike-card:nth-child(2n) { animation-delay: 65ms; }
+  .catalogue .bike-card:nth-child(3n) { animation-delay: 120ms; }
+  @keyframes shelf-in { from { opacity: .55; transform: translateY(1.1rem) scale(.985); } }
+  ::view-transition-old(root), ::view-transition-new(root) { animation: none; }
+  ::view-transition-group(*) { animation-duration: 510ms; animation-timing-function: cubic-bezier(.2, .7, .2, 1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation-duration: 0s; }
+}

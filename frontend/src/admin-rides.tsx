@@ -2,7 +2,7 @@ import { useState, type FormEvent } from "react";
 import type { Locale } from "./api";
 import { Input } from "./components/ui/input";
 import { Textarea } from "./components/ui/textarea";
-import { levels, RideFacts, type Ride } from "./rides";
+import { levels, RideFacts, type Ride } from "./group-rides";
 import { request, RequestError, useAdminData } from "./staff-request";
 import { saved } from "./staff-saved";
 import { Loading, Nothing, WaitButton } from "./states";

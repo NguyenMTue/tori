@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 
 const pages = [
   "/", "/bikes", "/bikes/giant-defy-advanced-2", "/riding-gear", "/gear/fizik-kudo-mips", "/compare", "/compare?bike=giant-defy-advanced-2&bike=canyon-grizl-6", "/fit", "/bench", "/search?q=giant", "/search?q=zzzz",
-  "/cart", "/checkout", "/account/login", "/account/staff-invite#token=none", "/stores", "/workshop", "/test-ride", "/journal", "/launch", "/assistant", "/support",
+  "/cart", "/checkout", "/account/login", "/account/staff-invite#token=none", "/stores", "/workshop", "/test-ride", "/routes", "/journal", "/launch", "/assistant", "/support",
   "/terms", "/shipping", "/returns", "/privacy",
 ];
 

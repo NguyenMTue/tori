@@ -68,6 +68,7 @@ function StoreCard({ store, locale }: { store: Store; locale: Locale }) {
     <ul className="store-links">
       <li><Link to={`/test-ride?store=${store.code}`}>{vi ? "Đặt lịch thử xe" : "Book a test ride"}</Link></li>
       <li><Link to="/rides">{vi ? "Đăng ký chuyến đạp chung" : "Join a group ride"}</Link></li>
+      {store.code === "hcmc" && <li><Link to="/routes">{vi ? "Cung đường đạp thử" : "Sample rides"}</Link></li>}
       <li><Link to={store.workshop_path}>{vi ? "Đặt lịch xưởng" : "Workshop appointments"}</Link></li>
       <li><Link to={store.pickup_path}>{vi ? "Nhận đơn hàng: chọn khi thanh toán" : "Collect an order: choose it at checkout"}</Link></li>
       <li><Link to="/account">{vi ? "Thu cũ đổi mới: gửi từ tài khoản" : "Trade in your bike: ask from your account"}</Link></li>
