@@ -104,6 +104,7 @@ def test_only_words_that_find_nothing_count(
         "don hang TR-1001",
         "tên tôi là Nguyễn Văn An",
         "3f2b8c1d-1111-2222-3333-444455556666",
+        "nguyen van a 12 le loi quan 1 sai gon",
     ],
 )
 def test_private_searches_are_dropped_whole(

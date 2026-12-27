@@ -198,10 +198,12 @@ A list page that comes back empty sends the searched words to `POST /api/search-
 The API keeps them only if the words alone, without filters, find no product.
 `search_misses` holds the words, the day and a count. Case, accents and signs do not make
 another phrase. A search that holds a phone number, an email, an order code or an address
-(`assistant_privacy.py`) is dropped whole; a bare name is not recognised. An address counts
-once per phrase and day, as for page views, and a day takes at most 1,000 new phrases. Rows
+(`assistant_privacy.py`) is dropped whole, and so is one of more than eight words. A bare
+name, or a short address without accents, is not recognised. An address counts once per
+phrase and day, as for page views, and a day takes at most 1,000 new phrases. Rows
 older than 90 days are deleted. Administrators see, under the sales forecast, the phrases of
-the last 30 or 90 days that were counted twice or more and still find nothing.
+the last 30 or 90 days that were counted twice or more, which can be one person on two
+days, and still find nothing.
 
 ## Shopping assistant
 

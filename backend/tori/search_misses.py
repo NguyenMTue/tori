@@ -30,6 +30,9 @@ kept_days = 90
 # shortcut: a flood of made-up words can use up a day's room and hide that day's new real
 # ones; limit each address too if that is ever seen.
 new_each_day = 1000
+# Longer text is hardly a product: more often a name with an address, which the pattern
+# filter misses when it is typed without accents.
+most_words = 8
 list_length = 50
 
 
@@ -59,7 +62,7 @@ def count_miss(searched: Searched, request: Request, db: Database) -> None:
     spelling = " ".join(re.findall(r"[^\W_]+", typed))
     words = fold(spelling)
     # The words alone: filters that hide every product make no miss.
-    if not words or finds(db, words):
+    if not words or len(words.split()) > most_words or finds(db, words):
         return
     today = datetime.now(local_time).date()
     of_today = (
@@ -111,7 +114,8 @@ def missed(
         )
         .where(SearchMiss.day >= first)
         .group_by(SearchMiss.words)
-        # One person who reloads counts once, so one search alone is never shown.
+        # A reload does not count, so one search alone is never shown. One person who
+        # searches on two days is: nothing is kept that could tell.
         .having(times >= 2)
         .order_by(times.desc(), last.desc(), SearchMiss.words)
     )
