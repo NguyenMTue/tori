@@ -205,9 +205,11 @@ export function ProductStage({ product, variant, choose, gear = false, worn = fa
   return <div className="product-top" ref={stage}>
     <div className="product-head">
       {back}
-      <BrandLogo brand={product.brand !== undefined ? product.brand : product.provenance.brand} name={product.name} />
+      <div className="product-brand">
+        <BrandLogo brand={product.brand !== undefined ? product.brand : product.provenance.brand} name={product.name} />
+        <HeartButton slug={product.slug} name={product.name} locale={locale} />
+      </div>
       <h1>{product.name}</h1>
-      <HeartButton slug={product.slug} name={product.name} locale={locale} />
       {others.map(({ key, values }) => <fieldset className="finishes" key={key} data-many={values.length > 6 || undefined}>
         <legend>{choiceName(key, values, locale)}: <b>{variant?.options[key]}</b></legend>
         {values.length > 1 && values.map((value) => {
