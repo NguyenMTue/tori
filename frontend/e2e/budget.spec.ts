@@ -28,9 +28,11 @@ async function ordered(page: Page) {
 const budgets: [path: string, script: number, prepare?: (page: Page) => Promise<void>][] = [
   ["/", 340],
   ["/bikes", 295],
-  ["/bikes/specialized-sirrus-x-2-0", 482],
+  // The heart and the notification bell: 2 KB over 482.
+  ["/bikes/specialized-sirrus-x-2-0", 484],
   ["/checkout", 361],
-  [`/orders/${order}`, 339, ordered],
+  // The notification bell of the header: 1 KB over 339.
+  [`/orders/${order}`, 340, ordered],
   ["/admin/orders", 420, signedIn],
 ];
 const styles = 56;

@@ -17,6 +17,7 @@ import { storeName, type Store } from "./use-stores";
 import { choiceName, chooseVariant, isRealSize, pairedVariant, sizeName, variantChoices } from "./variant-choices";
 import "./product.css";
 
+const HeartButton = extraPart(async () => (await import("./favourites")).HeartButton);
 const StockAlert = extraPart(async () => (await import("./stock-alert")).StockAlert);
 const ProductDelivery = extraPart(async () => (await import("./delivery-estimate")).ProductDelivery);
 
@@ -206,6 +207,7 @@ export function ProductStage({ product, variant, choose, gear = false, worn = fa
       {back}
       <BrandLogo brand={product.brand !== undefined ? product.brand : product.provenance.brand} name={product.name} />
       <h1>{product.name}</h1>
+      <HeartButton slug={product.slug} name={product.name} locale={locale} />
       {others.map(({ key, values }) => <fieldset className="finishes" key={key} data-many={values.length > 6 || undefined}>
         <legend>{choiceName(key, values, locale)}: <b>{variant?.options[key]}</b></legend>
         {values.length > 1 && values.map((value) => {

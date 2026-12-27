@@ -2373,3 +2373,33 @@ class PartHotspot(Base):
     media_id: Mapped[int] = mapped_column(ForeignKey("product_media.id"))
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     details: Mapped[dict[str, Any]] = mapped_column(JSONB)
+
+
+class Favourite(Base):
+    __tablename__ = "favourites"
+
+    user_id: Mapped[UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    product_id: Mapped[int] = mapped_column(
+        ForeignKey("products.id", ondelete="CASCADE"), primary_key=True, index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class Notice(Base):
+    """One line behind the bell; the page makes its words from kind and reference."""
+
+    __tablename__ = "notices"
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    # No foreign key, see `notices.note`; a deletion of the account deletes the rows.
+    user_id: Mapped[UUID] = mapped_column(Uuid, index=True)
+    kind: Mapped[str] = mapped_column(Text)
+    reference: Mapped[UUID | None] = mapped_column(Uuid)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.clock_timestamp()
+    )
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

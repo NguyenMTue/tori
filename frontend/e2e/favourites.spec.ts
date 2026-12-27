@@ -1,0 +1,74 @@
+import { AxeBuilder } from "@axe-core/playwright";
+import { expect, test, type Page } from "@playwright/test";
+
+const slug = "specialized-sirrus-x-2-0";
+const name = /^Yêu thích: /;
+
+/** A signed-in customer whose favourites the test holds. */
+async function customer(page: Page, saved: string[]) {
+  const sent: string[] = [];
+  await page.route("**/api/me/favourites/slugs", (route) => route.fulfill({ json: { customer: true, slugs: saved } }));
+  await page.route(`**/api/me/favourites/*`, async (route) => {
+    if (route.request().method() === "GET") return route.fallback();
+    sent.push(route.request().method());
+    await new Promise((done) => setTimeout(done, 200));
+    return route.fulfill({ status: 204 });
+  });
+  return sent;
+}
+
+async function clean(page: Page) {
+  const { violations } = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+  expect(violations.map(({ id, nodes }) => [id, nodes.map(({ html }) => html)])).toEqual([]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+}
+
+test.beforeEach(({ page }) => page.emulateMedia({ reducedMotion: "reduce" }));
+
+test("a guest who presses the heart is led to sign-in", async ({ page }) => {
+  const refused: string[] = [];
+  page.on("response", (response) => { if (response.status() === 401) refused.push(response.url()); });
+  await page.goto("/bikes");
+  const heart = page.getByRole("list").getByRole("button", { name }).first();
+  await expect(heart).toHaveAttribute("aria-pressed", "false");
+  await expect(page.getByRole("button", { name: /^Thông báo/ })).toHaveCount(0);
+  await heart.click();
+  await expect(page).toHaveURL(/\/account\/login$/);
+  expect(refused).toEqual([]);
+});
+
+test("the heart is a toggle, and two quick presses end as it shows", async ({ page }, info) => {
+  const sent = await customer(page, []);
+  await page.goto("/bikes");
+  const heart = page.getByRole("list").getByRole("button", { name }).first();
+  await heart.click();
+  await heart.click();
+  await expect(heart).toHaveAttribute("aria-pressed", "false");
+  await expect.poll(() => sent).toEqual(["PUT", "DELETE"]);
+  await heart.click();
+  await expect(heart).toHaveAttribute("aria-pressed", "true");
+  await clean(page);
+  await page.screenshot({ path: info.outputPath("list.png") });
+  await page.goto(`/bikes/${slug}`);
+  const own = page.getByRole("button", { name });
+  await expect(own).toHaveAttribute("aria-pressed", "false");
+  await own.press("Enter");
+  await expect(own).toHaveAttribute("aria-pressed", "true");
+  await page.screenshot({ path: info.outputPath("product.png") });
+});
+
+test("the saved products have a page, and can be removed there", async ({ page, request }, info) => {
+  const [first] = await (await request.get("/api/bikes?limit=1")).json();
+  const list = { cards: [{ ...first, kind: "bike" }], gone: [{ slug: "old-frame", name: "Khung cũ" }] };
+  await page.route("**/api/me/favourites?*", (route) => route.fulfill({ json: list }));
+  await page.route("**/api/me/favourites/*", (route) => route.fulfill({ status: 204 }));
+  await page.goto("/favourites");
+  await expect(page.getByRole("heading", { level: 1, name: "Sản phẩm yêu thích" })).toBeVisible();
+  await expect(page.getByRole("link", { name: new RegExp(first.name) })).toBeVisible();
+  await clean(page);
+  await page.screenshot({ path: info.outputPath("favourites.png"), fullPage: true });
+  await page.getByRole("button", { name: "Bỏ lưu: Khung cũ" }).click();
+  await expect(page.getByText("Khung cũ")).toHaveCount(0);
+  await page.getByRole("button", { name: `Bỏ lưu: ${first.name}` }).click();
+  await expect(page.getByText("Bạn chưa lưu sản phẩm nào.")).toBeVisible();
+});

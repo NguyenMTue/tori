@@ -406,7 +406,7 @@ def search_matches(words: list[str]) -> Subquery:
 
 
 def all_categories() -> None:
-    """Keeps `categories` out of the query string: only code of the shop narrows by it."""
+    """Keeps a parameter out of the query string: only code of the shop narrows by it."""
 
 
 def list_catalogue(
@@ -426,6 +426,7 @@ def list_catalogue(
     brand: Annotated[str | None, Query(max_length=180)] = None,
     colour: Colour | None = None,
     categories: Annotated[Sequence[str] | None, Depends(all_categories)] = None,
+    slugs: Annotated[Sequence[str] | None, Depends(all_categories)] = None,
 ) -> list[BikeCard]:
     if (
         min_price_vnd is not None
@@ -528,6 +529,8 @@ def list_catalogue(
         query = query.where(Product.category == category)
     if categories is not None:
         query = query.where(Product.category.in_(categories))
+    if slugs is not None:
+        query = query.where(Product.slug.in_(slugs))
     if size is not None:
         query = query.where(size_option == size)
     if brand is not None:

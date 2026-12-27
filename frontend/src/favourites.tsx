@@ -1,0 +1,66 @@
+import { Heart } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Link, useLocation, useNavigate } from "react-router";
+import type { Locale } from "./api";
+import { Button } from "./components/ui/button";
+import { favouriteStore } from "./favourite-toggle";
+import { request, RequestError } from "./staff-request";
+
+export const favouritePath = (slug: string) => `/me/favourites/${encodeURIComponent(slug)}`;
+
+// Null for a guest; no customer for staff, who get no hearts.
+type Saved = { customer: boolean; slugs: string[] } | null;
+
+const listeners = new Set<() => void>();
+let version = 0;
+const changed = () => { version += 1; listeners.forEach((listener) => listener()); };
+const store = favouriteStore((slug, on) => request(favouritePath(slug), { method: on ? "PUT" : "DELETE" }), changed);
+let saved: Saved | undefined;
+let loadedFor = "";
+
+// Once for all hearts of a page, and again on the next page: somebody may have signed in or out.
+function load(page: string) {
+  if (page === loadedFor) return;
+  loadedFor = page;
+  const slugs = store.loading();
+  request<Saved>("/me/favourites/slugs").then((answer) => {
+    saved = answer;
+    slugs(answer?.slugs ?? []);
+    changed();
+  }, () => { loadedFor = ""; });
+}
+
+const subscribe = (listener: () => void) => {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+};
+
+export function HeartButton({ slug, name, locale }: { slug: string; name: string; locale: Locale }) {
+  const vi = locale === "vi";
+  const { pathname, search } = useLocation();
+  const navigate = useNavigate();
+  useSyncExternalStore(subscribe, () => version);
+  useEffect(() => load(pathname), [pathname]);
+  const [error, setError] = useState("");
+  const toSignIn = useCallback(() => void navigate("/account/login", { state: { next: pathname + search } }), [navigate, pathname, search]);
+  const button = useRef<HTMLButtonElement>(null);
+  if (saved === undefined || saved?.customer === false) return null;
+
+  function press() {
+    setError("");
+    if (!saved) return toSignIn();
+    store.press(slug).catch((failure: unknown) => {
+      if (failure instanceof RequestError && failure.status === 401) return toSignIn();
+      setError(failure instanceof RequestError && failure.code === "favourite_limit"
+        ? vi ? "Bạn đã lưu đủ 100 sản phẩm. Hãy bỏ bớt trước." : "You already saved 100 products. Remove some first."
+        : vi ? "Chưa lưu được. Hãy thử lại." : "Could not save. Try again.");
+    });
+  }
+
+  return <span className="heart">
+    <Button ref={button} variant="outline" size="icon" aria-pressed={!!saved && store.isOn(slug)} aria-label={vi ? `Yêu thích: ${name}` : `Favourite: ${name}`} onClick={press}>
+      <Heart aria-hidden="true" />
+    </Button>
+    {error && <small role="alert">{error}</small>}
+  </span>;
+}

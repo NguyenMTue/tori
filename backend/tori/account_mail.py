@@ -54,6 +54,7 @@ from tori.models import (
     User,
     Variant,
 )
+from tori.notices import Kind, note
 from tori.rates import local_time
 
 proof_lifetime = timedelta(minutes=30)
@@ -983,9 +984,10 @@ def test_ride_reminder_message(
 
 def notify_account(
     db: Session,
-    purpose: str,
+    purpose: Kind,
     user: User,
     *,
+    reference: UUID | None = None,
     path: str | None = None,
     trade_in_id: UUID | None = None,
 ) -> None:
@@ -1006,6 +1008,7 @@ def notify_account(
     queue_proof(
         db, purpose, user.email, locale=locale, path=path, trade_in_id=trade_in_id
     )
+    note(db, user.id, purpose, reference or trade_in_id)
 
 
 def queue_stock_mail(engine: Engine) -> bool:

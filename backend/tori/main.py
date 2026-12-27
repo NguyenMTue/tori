@@ -42,6 +42,7 @@ from tori.delivery_trips import router as delivery_trips_router
 from tori.demand_forecast import router as demand_forecast_router
 from tori.errors import unprocessable
 from tori.exchange import ExchangeRateApi
+from tori.favourites import router as favourites_router
 from tori.fit import router as fit_router
 from tori.fit_withdrawal import router as fit_withdrawal_router
 from tori.fulfilment import router as fulfilment_router
@@ -51,6 +52,7 @@ from tori.held_refunds import router as held_refunds_router
 from tori.journal import router as journal_router
 from tori.launch import router as launch_router
 from tori.maintenance import router as maintenance_router
+from tori.notifications import router as notices_router
 from tori.order_access import router as order_access_router
 from tori.orders import expire_due
 from tori.orders import router as orders_router
@@ -181,6 +183,8 @@ app.include_router(handover_router, prefix="/api")
 app.include_router(journal_router, prefix="/api")
 app.include_router(launch_router, prefix="/api")
 app.include_router(builds_router, prefix="/api")
+app.include_router(favourites_router, prefix="/api")
+app.include_router(notices_router, prefix="/api")
 app.include_router(rewards_router, prefix="/api")
 app.include_router(point_offers_router, prefix="/api")
 app.include_router(warranty_router, prefix="/api")
