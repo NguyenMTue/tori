@@ -226,7 +226,7 @@ def test_the_answer_is_in_the_language_of_the_question(
     use_server(monkeypatch, server)
     if before:
         ask(client, before)
-    print(ask(client, message))
+    ask(client, message)
     sent = json.loads(server.requests[-1]["messages"][-1]["content"])
     assert f"in {language}" in sent["answer"]
 
@@ -2446,6 +2446,39 @@ def test_a_height_or_budget_named_in_the_chat_wins(
         assert "saved_by_the_visitor" not in newest
         told = newest.get("sizes_for_height")
         assert (told and [one["height_cm"] for one in told]) == height
+
+
+@pytest.mark.parametrize(
+    ("message", "height", "budget"),
+    [
+        ("cảm ơn shop nhé", False, False),
+        ("Mua rồi đổi trả thế nào?", True, False),
+        ("doi tra the nao", True, False),
+        ("Tư vấn giúp mình với", True, True),
+        ("có xe nào đi làm không", True, True),
+        ("what height is size 54?", True, None),
+        ("xe này cao 2 bậc", True, None),
+        ("giá cao 150 triệu à", True, None),
+        ("xe cao cấp 105 còn không", True, None),
+        ("mình cao cỡ 1m7", False, None),
+        ("bé cao tầm 95", False, None),
+    ],
+)
+def test_saved_numbers_go_only_with_questions_they_help(
+    shop: Data,
+    monkeypatch: pytest.MonkeyPatch,
+    message: str,
+    height: bool,
+    budget: bool | None,
+) -> None:
+    client, _, _ = shop
+    login(client)
+    remember_numbers(client, 172, 15_000_000)
+    newest = sent_now(asked(monkeypatch, client, message))
+    saved = newest.get("saved_by_the_visitor", {})
+    assert ("height_cm" in saved) == height
+    if budget is not None:
+        assert ("budget_vnd" in saved, "for_this_budget" in newest) == (budget, budget)
 
 
 @pytest.mark.parametrize(

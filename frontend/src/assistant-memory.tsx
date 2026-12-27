@@ -52,12 +52,12 @@ export function AssistantMemory({ locale }: { locale: Locale }) {
     if (!bad.height && !bad.budget) void put("numbers", { on: true, height_cm: cm, budget_vnd: amount });
   }
 
-  const field = (name: "height" | "budget", value: string, label: string, problem: string) => <label>{label}
+  const field = (name: "height" | "budget", value: string, label: string, problem: string) => <div><label>{label}
     <Input inputMode={name === "height" ? "decimal" : "text"} autoComplete="off" maxLength={20} value={value}
       aria-invalid={wrong[name] || undefined} aria-describedby={wrong[name] ? `memory-${name}` : undefined}
-      onChange={(event) => { setTyped({ ...typed, [name]: event.target.value }); setDone(false); }} />
+      onChange={(event) => { setTyped({ ...typed, [name]: event.target.value }); setDone(false); }} /></label>
     {wrong[name] && <span id={`memory-${name}`} role="alert">{problem}</span>}
-  </label>;
+  </div>;
 
   return <section aria-labelledby="memory-title">
     <h2 id="memory-title">{vi ? "Trợ lý" : "Assistant"}</h2>

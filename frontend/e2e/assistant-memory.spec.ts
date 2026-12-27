@@ -23,6 +23,8 @@ for (const locale of ["vi", "en"] as const) test(`the customer turns the assista
   await budget.fill("abc");
   await save.click();
   await expect(memory.getByRole("alert")).toHaveCount(2);
+  // The error is not part of the name of the field.
+  await expect(memory.getByRole("textbox", { name: vi ? "Chiều cao (cm), có thể để trống" : "Height (cm), optional", exact: true })).toHaveCount(1);
   await memory.screenshot({ path: info.outputPath(`memory-wrong-${locale}.png`) });
   await height.fill("1m72");
   await budget.fill("15tr");

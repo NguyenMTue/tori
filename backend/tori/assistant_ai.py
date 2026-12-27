@@ -155,9 +155,19 @@ _option = re.compile(
 )
 _height = re.compile(r"\b(1[3-9]\d|2[0-4]\d)\s*cm\b", re.IGNORECASE)
 # A height that they name, also a child's or in feet: what they saved gives way to it.
+# Not "cao 2 bậc", "giá cao 150 triệu" or "what height is size 54".
 _own_height = re.compile(
-    r"\b[12]\d\d\s*cm\b|\b(?:cao(?! (?:cấp|su|nhất|hơn))|tall|height)\b[^.?!\d]{0,12}\d"
+    r"\b[12]\d\d\s*cm\b"
+    r"|\b(?:cao(?! (?:cấp|su|nhất|hơn))|tall|height)\b(?:(?!\bsize\b)[^.?!\d]){0,12}"
+    r"(?:[12]\s*(?:m|mét|met)(?!\w*[a-zà-ỹ])|[12][.,]\d|(?:[5-9]\d|[12]\d\d)"
+    r"(?![.,]?\d|\s*(?:tr|triệu|trieu|k|nghìn|ngàn|đồng|đ|vnd|%|₫)(?!\w)))"
     r"|\b[3-7]\s*(?:ft|feet|foot|')\s*\d",
+    re.IGNORECASE,
+)
+# They want help to choose, whether or not they name what.
+_choosing = re.compile(
+    r"\b(?:tư vấn|tu van|gợi ý|goi y|chọn|hợp|(?:nên|muốn|cần|nen|muon|can) mua|tìm"
+    r"|recommend|suggest|looking for|should i (?:buy|get))\b",
     re.IGNORECASE,
 )
 # "Bạn muốn mình thêm vào giỏ không?" - "ừ".
@@ -549,13 +559,16 @@ def read_up(turn: Turn) -> tuple[str, dict[str, JsonValue]]:
         ((max(sums), one) for one in said if (sums := amounts_in(one))), (0, "")
     )
     tall = heights(turn)
-    # What they saved fills only what the talk has not told.
+    # What they saved fills only what the talk has not told, and a thank-you needs neither.
     remembered: dict[str, int] = {}
-    if height and not (tall or any(map(_own_height.search, said))):
+    chatting = bool(_small_talk.fullmatch(turn.message))
+    if height and not (chatting or tall or any(map(_own_height.search, said))):
         tall = [height]
         remembered["height_cm"] = height
         turn.facts.hear(f"Chiều cao {height} cm")
-    if budget and not amount:
+    # A question about returns or delivery is not one of money.
+    choosing = asked or of_a_kind(turn.message, every) or _choosing.search(turn.message)
+    if budget and choosing and not amount:
         amount = remembered["budget_vnd"] = budget
         turn.facts.hear(f"Ngân sách {amount:,} VND".replace(",", "."))
     if amount and (chosen := for_money(purpose, every, group)):
