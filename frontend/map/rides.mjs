@@ -2,13 +2,9 @@
 //   node map/rides.mjs      (from frontend/; writes src/rides.json and prints the streets of each ride)
 // The tiles keep no one-way or cycling rules, so a ride is a suggestion and says so on the page.
 import { openSync, readSync, readFileSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
+import { VectorTile } from "@mapbox/vector-tile";
+import { PbfReader } from "pbf";
 import { PMTiles } from "pmtiles";
-
-// The readers of the tiles come with maplibre-gl.
-const require = createRequire(new URL("../node_modules/.pnpm/node_modules/x.js", import.meta.url));
-const { VectorTile } = await import(require.resolve("@mapbox/vector-tile"));
-const { PbfReader } = await import(require.resolve("pbf"));
 
 const here = (path) => new URL(path, import.meta.url);
 const fd = openSync(here("../public/map/hcmc-20261222.pmtiles"), "r");

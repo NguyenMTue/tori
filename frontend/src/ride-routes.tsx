@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useId, useState, useSyncExternalStore } from "react";
+import { lazy, Suspense, useCallback, useId, useMemo, useState, useSyncExternalStore } from "react";
 import { Link } from "react-router";
 import type { Locale } from "./api";
 import { Button } from "./components/ui/button";
@@ -17,6 +17,8 @@ function RideCard({ ride, locale }: { ride: Ride; locale: Locale }) {
   const theme = useSyncExternalStore(onTheme, () => document.documentElement.dataset.theme);
   const fail = useCallback(() => { setMap(false); setBroken(true); }, []);
   const name = ride.name[locale];
+  // One object for as long as the map is open: a new one would move the view back to its start.
+  const road = useMemo(() => rideRoad(ride), [ride]);
   const length = new Intl.NumberFormat(vi ? "vi-VN" : "en-GB", { maximumFractionDigits: 1, minimumFractionDigits: 1 }).format(kilometres(ride));
   return <article className="store-card" aria-labelledby={title}>
     <h2 id={title}>{name}</h2>
@@ -28,7 +30,7 @@ function RideCard({ ride, locale }: { ride: Ride; locale: Locale }) {
       [vi ? "Xe phù hợp" : "Suits", ride.bike[locale]],
     ].map(([term, fact]) => <div key={term}><dt><strong>{term}</strong></dt><dd>{fact}</dd></div>)}</dl>
     {map && <div className="trip"><div className="trip-view" data-map><MapBoundary onFail={fail}><Suspense fallback={<p role="status">{vi ? "Đang mở bản đồ…" : "Opening the map…"}</p>}>
-      <TripMap key={`${locale}:${theme}`} locale={locale} road={rideRoad(ride)} share={noShare} stand={0} tilted={false} store={vi ? "Cửa hàng Tori" : "Tori store"} title={vi ? `Bản đồ cung đường ${name}` : `Map of the ride ${name}`} onFail={fail} />
+      <TripMap key={`${locale}:${theme}`} locale={locale} road={road} share={noShare} stand={0} tilted={false} store={vi ? "Cửa hàng Tori" : "Tori store"} title={vi ? `Bản đồ cung đường ${name}` : `Map of the ride ${name}`} onFail={fail} />
     </Suspense></MapBoundary></div></div>}
     {broken && <p role="alert">{vi ? "Không mở được bản đồ. Bạn vẫn tải được tệp GPX." : "The map could not open. You can still download the GPX file."}</p>}
     <div className="toolbar">
