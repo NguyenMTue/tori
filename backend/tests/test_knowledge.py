@@ -1,6 +1,7 @@
 """The words of the shop, and the search that leads a question to them."""
 
 import hashlib
+import io
 import random
 import re
 import time
@@ -8,8 +9,10 @@ from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
+import numpy.typing as npt
 import pytest
 import test_checkout
 from sqlalchemy import delete, func, select, text, update
@@ -451,6 +454,63 @@ def test_the_model_is_loaded_once_for_all_threads(
         assert found == [about] * 4 and len(loads) == 1
     finally:
         vectors._loaded.cache_clear()
+
+
+def test_the_model_reads_the_numbers_it_was_trained_with(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    given: dict[str, npt.NDArray[np.int64]] = {}
+
+    class Session:
+        def __init__(self, *_: object, **__: object) -> None: ...
+
+        def get_inputs(self) -> list[SimpleNamespace]:
+            return [SimpleNamespace(name=n) for n in ("input_ids", "attention_mask")]
+
+        def run(
+            self, _: None, inputs: dict[str, npt.NDArray[np.int64]]
+        ) -> list[npt.NDArray[np.float32]]:
+            given.update(inputs)
+            return [np.array([[[3, 0], [3, 8]]], dtype=np.float32)]
+
+    class Pieces:
+        def __init__(self, **_: object) -> None: ...
+
+        def encode(self, text: str) -> list[int]:
+            return [int(piece) for piece in text.split()]
+
+    monkeypatch.setattr("onnxruntime.InferenceSession", Session)
+    monkeypatch.setattr("sentencepiece.SentencePieceProcessor", Pieces)
+    embed = vectors._load()
+    # The mean of (3, 0) and (3, 8) is (3, 4), of length 5.
+    assert embed("7 0 9").tolist() == pytest.approx([0.6, 0.8])
+    assert given["input_ids"].tolist() == [[0, 8, 3, 10, 2]]
+    assert given["attention_mask"].tolist() == [[1] * 5]
+    assert "token_type_ids" not in given
+    embed("7 " * 600)
+    assert given["input_ids"].shape == (1, 512)
+
+
+def test_a_download_is_kept_only_when_it_is_the_right_file(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    asked_for: list[str] = []
+
+    def answer(url: str, timeout: int) -> io.BytesIO:
+        asked_for.append(url)
+        return io.BytesIO(b"whole")
+
+    digest = hashlib.sha256(b"whole").hexdigest()
+    monkeypatch.setattr(vectors, "urlopen", answer)
+    monkeypatch.setattr(vectors, "folder", tmp_path / "new")
+    monkeypatch.setattr(vectors, "files", {"model.onnx": ("onnx/a", digest)})
+    vectors.download()
+    assert (tmp_path / "new" / "model.onnx").read_bytes() == b"whole"
+    assert asked_for == [f"{vectors.source}onnx/a"]
+    monkeypatch.setattr(vectors, "files", {"pieces.model": ("b", "0" * 64)})
+    with pytest.raises(SystemExit, match="does not match"):
+        vectors.download()
+    assert not (tmp_path / "new" / "pieces.model").exists()
 
 
 @pytest.mark.skipif(encoder() is None, reason="the search model is not downloaded")
