@@ -21,6 +21,7 @@ from test_checkout import (
 )
 
 from tori.account_mail import FakeMailtrap, MailMessage, deliver_mail
+from  import LoginSession
 from tori.db import database_engine
 from tori.demo import seed_rides
 from tori.main import app
