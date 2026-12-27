@@ -3,6 +3,7 @@ import { Mic } from "lucide-react";
 import { useLocation } from "react-router";
 import type { Locale } from "./api";
 import { Button } from "./components/ui/button";
+import "./voice-input.css";
 
 // TypeScript has no types for this part of the browser.
 type Recognition = {

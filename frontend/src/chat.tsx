@@ -12,8 +12,11 @@ import { Checkbox } from "./components/ui/checkbox";
 import { Textarea } from "./components/ui/textarea";
 import { ProductPhoto } from "./media";
 import { optionText } from "./variant-choices";
-import { VoiceInput } from "./voice-input";
 import "./chat.css";
+import { extraPart } from "./lazy-page";
+
+// After the chat itself: only some browsers can use it.
+const VoiceInput = extraPart(async () => (await import("./voice-input")).VoiceInput);
 
 const words = {
   vi: {
