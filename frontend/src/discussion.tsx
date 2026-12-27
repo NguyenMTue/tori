@@ -74,7 +74,7 @@ export function ReportButton({ kind, id, of, label, locale }: { kind: Kind; id: 
       <label>{vi ? "Ghi chú (không bắt buộc)" : "Note (optional)"}<Input name="note" maxLength={500} autoComplete="off" /></label>
       <WaitButton type="submit" variant="outline" busy={busy}>{vi ? "Gửi báo cáo" : "Send report"}</WaitButton>
       {failed !== undefined && <p role="alert">{failed === 401 ? <Ended vi={vi} />
-        : failed === 429 ? vi ? "Bạn đã gửi nhiều báo cáo. Hãy đợi một giờ." : "You sent many reports. Wait an hour."
+        : failed === 429 ? vi ? "Bạn đã gửi nhiều báo cáo. Hãy thử lại sau 30 phút." : "You sent many reports. Try again in 30 minutes."
         : failed === 404 ? vi ? "Nội dung này không còn hiện. Hãy tải lại trang." : "This is no longer shown. Reload the page."
         : vi ? "Chưa gửi được. Hãy thử lại." : "Could not send. Try again."}</p>}
     </form>}
@@ -125,10 +125,11 @@ export function Discussion({ topic, id, locale }: { topic: Topic; id: string; lo
   }
 
   const problem = !failed ? "" : failed.status === 401 ? <Ended vi={vi} />
-    : failed.code === "post_limit" ? vi ? "Bạn đã gửi 10 lần trong một giờ. Hãy đợi rồi gửi lại." : "You sent 10 times in an hour. Wait, then send again."
+    : failed.code === "post_limit" ? vi ? "Bạn đã gửi 10 lần trong nửa giờ. Hãy đợi một lúc rồi gửi lại." : "You sent 10 times in half an hour. Wait a while, then send again."
     : failed.code === "email_unverified" ? vi ? "Bạn cần xác minh email trước." : "Verify your email first."
     : failed.status === 404 ? vi ? "Nội dung này không còn hiện. Hãy tải lại trang." : "This is no longer shown. Reload the page."
-    : failed.at === "send" ? vi ? "Chưa gửi được. Tên hiển thị không được là email hay số điện thoại." : "Could not send. The name to show cannot be an email address or phone number."
+    : failed.status === 422 ? vi ? "Chưa gửi được. Tên hiển thị không được là email hay số điện thoại." : "Could not send. The name to show cannot be an email address or phone number."
+    : failed.at === "send" ? vi ? "Chưa gửi được. Hãy thử lại." : "Could not send. Try again."
     : vi ? "Chưa xóa được. Hãy thử lại." : "Could not delete it. Try again.";
 
   const title = asks ? vi ? "Hỏi đáp" : "Questions and answers" : vi ? "Bình luận" : "Comments";

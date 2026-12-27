@@ -6,7 +6,7 @@ from uuid import UUID, uuid4
 import pytest
 import test_checkout
 from fastapi.testclient import TestClient
-from sqlalchemy import delete, select, text, update
+from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from test_checkout import (
@@ -24,6 +24,8 @@ from tori.auth import passwords
 from tori.db import database_engine
 from tori.main import app
 from tori.models import (
+    AccountDeletion,
+    ContentReport,
     Inventory,
     LoginLimit,
     OrderLine,
@@ -31,6 +33,7 @@ from tori.models import (
     ReviewChange,
     User,
     Variant,
+    removed,
 )
 
 __all__ = ["checkout_data", "full_cap"]
@@ -374,3 +377,25 @@ def test_a_reason_from_before_authors_could_read_it_stays_with_the_staff(
         )
     (own,) = shop.own()
     assert (own["hidden"], own["reason"]) == (True, None)
+
+
+def test_a_report_on_a_review_of_a_deleted_account_keeps_no_words_of_staff(
+    shop: Shop,
+) -> None:
+    review_id = str(shop.write(shop.buy())[1]["id"])
+    with Session(database_engine()) as db, db.begin():
+        gone = {"user_id": shop.author, "confirmed_by": shop.author}
+        db.add(AccountDeletion(**gone, confirmed_at=func.now()))
+    reported = shop.admin.post(
+        f"/api/reports/review/{review_id}", headers=headers, json={"reason": "spam"}
+    )
+    assert reported.status_code == 204, reported.text
+    kept = shop.admin.patch(
+        f"/api/staff/content/review/{review_id}",
+        headers=headers,
+        json={"hidden": False, "was_hidden": False, "reason": "Người viết đã xin lỗi"},
+    )
+    assert kept.status_code == 204, kept.text
+    with Session(database_engine()) as db:
+        report = select(ContentReport).where(ContentReport.review_id == UUID(review_id))
+        assert db.scalars(report).one().decision_reason == removed

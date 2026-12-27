@@ -113,3 +113,15 @@ test("a customer's bike takes comments and reports from its card", async ({ page
   await fits(page);
   await card.screenshot({ path: info.outputPath("build.png") });
 });
+
+test("a failure of the server is not blamed on the name, and the text stays", async ({ page }) => {
+  await page.route("**/api/discussions/**", (route) => route.request().method() === "POST"
+    ? route.fulfill({ status: 500, json: { detail: "x" } })
+    : route.fulfill({ json: { viewer: "customer", more: false, items: [] } }));
+  await page.goto("/bikes/specialized-sirrus-x-2-0");
+  const talk = page.getByRole("region", { name: "Hỏi đáp" });
+  await talk.getByLabel("Câu hỏi của bạn").fill("Xe có baga không?");
+  await talk.getByRole("button", { name: "Gửi câu hỏi" }).click();
+  await expect(talk.getByRole("alert")).toHaveText("Chưa gửi được. Hãy thử lại.");
+  await expect(talk.getByLabel("Câu hỏi của bạn")).toHaveValue("Xe có baga không?");
+});

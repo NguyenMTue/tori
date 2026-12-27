@@ -245,15 +245,19 @@ def own_reviews(slug: str, request: Request, db: Database) -> list[OwnReview]:
     return [own_view(db, row) for row in rows]
 
 
+def last_change(db: Session, review_id: UUID) -> ReviewChange | None:
+    return db.scalars(
+        select(ReviewChange)
+        .where(ReviewChange.review_id == review_id)
+        .order_by(ReviewChange.id.desc())
+        .limit(1)
+    ).first()
+
+
 def own_view(db: Session, review: Review) -> OwnReview:
     view = OwnReview.model_validate(review, from_attributes=True)
     if review.hidden:
-        last = db.scalars(
-            select(ReviewChange)
-            .where(ReviewChange.review_id == review.id)
-            .order_by(ReviewChange.id.desc())
-            .limit(1)
-        ).first()
+        last = last_change(db, review.id)
         view.reason = last.reason if last and last.for_author else None
     return view
 

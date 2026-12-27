@@ -1,5 +1,6 @@
 import os
 from collections.abc import Iterator
+from datetime import UTC, datetime, tzinfo
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -20,7 +21,7 @@ from test_checkout import (
     staff_login,
 )
 
-from tori import discussion
+from tori import auth, discussion
 from tori.db import database_engine
 from tori.main import app
 from tori.models import (
@@ -188,7 +189,7 @@ def test_writing_needs_a_verified_customer_and_stops_after_the_limit(
     assert write(asker, path, "x", author="0901 234 567").status_code == 422
     assert write(asker, "product/none", "x").status_code == 404
     assert write(asker, "build/none", "x").status_code == 404
-    monkeypatch.setattr(discussion, "posts_per_hour", 2)
+    monkeypatch.setattr(discussion, "posts_per_half_hour", 2)
     with Session(database_engine()) as db, db.begin():
         db.execute(delete(LoginLimit))
     for _ in range(2):
@@ -258,6 +259,8 @@ def test_a_reported_comment_is_hidden_with_a_reason_and_can_come_back(
     [back] = listed(reader, path)["items"]
     assert (back["hidden"], back["reason"]) == (False, None)
     assert audit_actions(mark) == {"post.moderate"}
+    # Nothing was open any more: the reason is the one of the post itself.
+    assert queued(staff, key)["decision"] == "Nhầm"
 
 
 def test_keeping_closes_the_report_and_records_why(
@@ -280,6 +283,43 @@ def test_keeping_closes_the_report_and_records_why(
     assert "Bài hay" not in str(log)
 
 
+def test_a_later_decision_leaves_the_earlier_one_in_the_log(
+    checkout_data: Data, staff: TestClient, article: str
+) -> None:
+    author, _ = customer()
+    key = write(author, f"journal/{article}", "Bài hay").json()["id"]
+    for reason in ("Không vi phạm", "Vẫn không vi phạm"):
+        reader, _ = customer()
+        assert report(reader, "post", key).status_code == 204
+        kept = decide(staff, "post", key, False, False, reason=reason)
+        assert kept.status_code == 204
+    assert queued(staff, key)["decision"] == "Vẫn không vi phạm"
+    admin = browser()
+    staff_login(admin, None)
+    log = admin.get("/api/admin/audit", params={"action": "report.close"}).json()
+    reasons = [entry["reason"] for entry in log["entries"][:2]]
+    assert reasons == ["Vẫn không vi phạm", "Không vi phạm"]
+
+
+def test_a_sign_in_of_somebody_else_does_not_reset_the_limit(
+    article: str, checkout_data: Data, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Late in the window: signing in clears the counts that are over 30 minutes old.
+    late = datetime.now(UTC).replace(minute=59, second=0, microsecond=0)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz: tzinfo | None = None) -> "Clock":
+            return cls.fromtimestamp(late.timestamp(), tz)
+
+    author, _ = customer()
+    monkeypatch.setattr(auth, "datetime", Clock)
+    monkeypatch.setattr(discussion, "posts_per_half_hour", 1)
+    assert write(author, f"journal/{article}", "x").status_code == 201
+    customer()
+    assert write(author, f"journal/{article}", "x").status_code == 429
+
+
 def test_a_reported_build_goes_through_the_build_review(
     checkout_data: Data, staff: TestClient
 ) -> None:
@@ -297,7 +337,11 @@ def test_a_reported_build_goes_through_the_build_review(
     [mine] = author.get("/api/me/launch-builds").json()["builds"]
     assert (mine["state"], mine["reason"]) == ("rejected", "Quảng cáo")
     assert browser().get(f"/api/discussions/build/{build}").status_code == 404
-    assert decide(staff, "build", build, False, True).status_code == 204
+    # A build keeps no reason when it comes back, so with no report left to hold one
+    # that is done on the page of the builds.
+    refused = decide(staff, "build", build, False, True)
+    assert refused.json()["detail"]["code"] == "no_open_report"
+    review_build(staff, build, approved=True, state="rejected")
     assert len(listed(browser(), f"build/{build}")["items"]) == 1
 
 
@@ -321,7 +365,7 @@ def test_reporting_stops_after_the_limit(
     author, _ = customer()
     reader, _ = customer()
     keys = [write(author, f"journal/{article}", "x").json()["id"] for _ in range(2)]
-    monkeypatch.setattr(discussion, "reports_per_hour", 1)
+    monkeypatch.setattr(discussion, "reports_per_half_hour", 1)
     with Session(database_engine()) as db, db.begin():
         db.execute(delete(LoginLimit))
     assert report(reader, "post", keys[0]).status_code == 204

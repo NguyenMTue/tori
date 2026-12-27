@@ -76,7 +76,8 @@ function ReportCard({ row, ...shared }: Shared & { row: Reported }) {
     {row.decision && <p>{vi ? "Lý do quyết định gần nhất: " : "Reason of the last decision: "}{row.decision}</p>}
     {!row.allowed ? <p>{vi ? "Chỉ quản trị viên quyết định về đánh giá." : "Only an administrator decides on reviews."}</p> : <>
       {!row.hidden && <Decide {...shared} {...target} to={true} label={vi ? "Ẩn nội dung" : "Hide it"} />}
-      {row.hidden && <Decide {...shared} {...target} to={false} label={vi ? "Hiện lại" : "Restore it"} />}
+      {row.hidden && (row.kind !== "build" || row.open ? <Decide {...shared} {...target} to={false} label={vi ? "Hiện lại" : "Restore it"} />
+        : <Link to="/admin/builds">{vi ? "Duyệt lại ở trang Xe của khách" : "Approve it again under Customer builds"}</Link>)}
       {row.open && <Decide {...shared} {...target} to={row.hidden} label={row.hidden ? vi ? "Vẫn ẩn" : "Keep it hidden" : vi ? "Giữ lại" : "Keep it"} />}
     </>}
   </li>;

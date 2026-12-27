@@ -1,6 +1,6 @@
 """Questions about products, comments under articles and builds, and reports."""
 
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID, uuid4
 
@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from tori import builds, reviews
 from tori.admin_audit import Names, audit_change, product_names
-from tori.auth import count_attempt, require_origin
+from tori.auth import count_attempt, half_hour, require_origin
 from tori.builds import Visible, words
 from tori.checkout import conflict, lock_login_user
 from tori.db import Database
@@ -27,14 +27,15 @@ from tori.models import (
     Review,
     User,
     Variant,
+    removed,
 )
-from tori.order_access import customer
+from tori.order_access import account_deleted, customer
 from tori.rates import database_time
 
 router = APIRouter()
 write = [Depends(require_origin)]
-posts_per_hour = 10
-reports_per_hour = 20
+posts_per_half_hour = 10
+reports_per_half_hour = 20
 Topic = Literal["product", "journal", "build"]
 Kind = Literal["post", "review", "build"]
 Reason = Literal["spam", "abuse", "personal", "misleading", "other"]
@@ -140,10 +141,10 @@ def posts(
     )
 
 
-def count_hour(db: Session, key: str, most: int, code: str) -> None:
-    hour = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
-    if count_attempt(db, key, hour) > most:
-        raise HTTPException(429, {"code": code}, {"Retry-After": "3600"})
+def count_half_hour(db: Session, key: str, most: int, code: str) -> None:
+    # No longer window: a sign-in clears the counts that are over 30 minutes old.
+    if count_attempt(db, key, half_hour()) > most:
+        raise HTTPException(429, {"code": code}, {"Retry-After": "1800"})
 
 
 @router.post("/discussions/{topic}/{key}", status_code=201, dependencies=write)
@@ -154,7 +155,7 @@ def publish(
         user = customer(request, db)
         if user.email_verified_at is None:
             raise HTTPException(403, detail={"code": "email_unverified"})
-        count_hour(db, f"post:{user.id}", posts_per_hour, "post_limit")
+        count_half_hour(db, f"post:{user.id}", posts_per_half_hour, "post_limit")
         row = DiscussionPost(
             id=uuid4(),
             author_id=user.id,
@@ -205,7 +206,7 @@ def report(
         user = lock_login_user(request, db)
         if user is None:
             raise HTTPException(401, detail={"code": "session_required"})
-        count_hour(db, f"report:{user.id}", reports_per_hour, "report_limit")
+        count_half_hour(db, f"report:{user.id}", reports_per_half_hour, "report_limit")
         if not public(db, kind, key):
             raise HTTPException(404, detail={"code": "content_not_found"})
         values = {"reporter_id": user.id, f"{kind}_id": key, **data.model_dump()}
@@ -273,6 +274,25 @@ def place_names(db: Session, row: DiscussionPost) -> tuple[Names, str]:
     return {"vi": bike.name_vi, "en": bike.name_en}, "/launch?section=builds"
 
 
+Decided = tuple[datetime, str]
+
+
+def own_decision(db: Session, kind: Kind, key: UUID) -> Decided | None:
+    """The last reason that stands on the thing itself: not every one had a report."""
+    if kind == "post":
+        post = db.get_one(DiscussionPost, key)
+        at, reason = post.moderated_at, post.moderation_reason
+    elif kind == "build":
+        build = db.get_one(LaunchBuild, key)
+        at, reason = build.reviewed_at, build.reason
+    else:
+        change = reviews.last_change(db, key)
+        if change is None or not change.for_author:  # Written for administrators.
+            return None
+        at, reason = change.recorded_at, change.reason
+    return (at, reason) if at and reason else None
+
+
 def shown_target(db: Session, kind: Kind, key: UUID) -> dict[str, Any]:
     """What a report is about, as staff read it."""
     if kind == "post":
@@ -308,7 +328,7 @@ def shown_target(db: Session, kind: Kind, key: UUID) -> dict[str, Any]:
     }
 
 
-Group = tuple[tuple[Kind, UUID], list[ContentReport], tuple[datetime, str] | None]
+Group = tuple[tuple[Kind, UUID], list[ContentReport], Decided | None]
 
 
 def reported(db: Session, admin: bool) -> list[Reported]:
@@ -321,7 +341,7 @@ def reported(db: Session, admin: bool) -> list[Reported]:
         assert key is not None
         groups.setdefault((kind, key), []).append(row)
 
-    def decided(rows: list[ContentReport]) -> tuple[datetime, str] | None:
+    def decided(rows: list[ContentReport]) -> Decided | None:
         made = [
             (row.decided_at, row.decision_reason)
             for row in rows
@@ -340,7 +360,9 @@ def reported(db: Session, admin: bool) -> list[Reported]:
             kind=kind,
             id=key,
             open=any(row.decided_at is None for row in rows),
-            decision=last[1] if last else None,
+            decision=max(
+                filter(None, (last, own_decision(db, kind, key))), default=(None, None)
+            )[1],
             reports=[Said.model_validate(row, from_attributes=True) for row in rows],
             allowed=admin or kind != "review",
             **shown_target(db, kind, key),
@@ -421,7 +443,9 @@ class Decision(BaseModel):
     reason: Staffed
 
 
-def apply(db: Session, actor: User, kind: Kind, key: UUID, data: Decision) -> None:
+def apply(
+    db: Session, actor: User, kind: Kind, key: UUID, data: Decision, report: str | None
+) -> None:
     """Hide or restore, through the same code and log as the page of that kind."""
     if kind == "review":
         reviews.set_visibility(
@@ -456,7 +480,8 @@ def apply(db: Session, actor: User, kind: Kind, key: UUID, data: Decision) -> No
             subject_id=key,
             target=where,
             changes={"state": states},
-            reason_ref=f"post:{now.isoformat()}",
+            # A report keeps its reason for good; the post only its last one.
+            reason_ref=report or f"post:{now.isoformat()}",
         )
 
 
@@ -472,18 +497,26 @@ def moderate(
         current = shown_target(db, kind, key)
         if current["hidden"] != data.was_hidden:
             raise conflict("content_changed")
-        if current["hidden"] != data.hidden:
-            apply(db, actor, kind, key, data)
+        reason = data.reason
+        if kind == "review" and account_deleted(db, db.get_one(Review, key).author_id):
+            reason = removed
         now = database_time(db)
         column = getattr(ContentReport, f"{kind}_id")
+        # Only the open ones: the log still points to the reasons of the others.
         closed = db.scalars(
             update(ContentReport)
-            .where(column == key)
-            .values(decided_by=actor.id, decided_at=now, decision_reason=data.reason)
+            .where(column == key, ContentReport.decided_at.is_(None))
+            .values(decided_by=actor.id, decided_at=now, decision_reason=reason)
             .returning(ContentReport.id)
         ).all()
-        if current["hidden"] == data.hidden:  # Nothing changed: record why.
-            if not closed:
+        ref = f"report:{closed[0]}:{now.isoformat()}" if closed else None
+        if current["hidden"] != data.hidden:
+            # A build keeps a reason only while refused: this one would be lost.
+            if ref is None and kind == "build" and not data.hidden:
+                raise conflict("no_open_report")
+            apply(db, actor, kind, key, data, ref)
+        else:  # Nothing changed: record why.
+            if ref is None:
                 raise conflict("content_changed")
             audit_change(
                 db,
@@ -492,6 +525,6 @@ def moderate(
                 subject_id=key,
                 target=current["where"],
                 changes={"state": ["hidden" if data.hidden else "shown"]},
-                reason_ref=f"report:{closed[0]}:{now.isoformat()}",
+                reason_ref=ref,
             )
     return Response(status_code=204)
