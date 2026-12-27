@@ -1,8 +1,11 @@
 {
   "name": "Tori",
   "short_name": "Tori",
+  "id": "/",
+  "lang": "vi",
   "start_url": "/",
-  "display": "browser",
+  "scope": "/",
+  "display": "standalone",
   "background_color": "#f6f8f9",
   "theme_color": "#f6f8f9",
   "icons": [
