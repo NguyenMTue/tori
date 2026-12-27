@@ -6,10 +6,10 @@ import { distance, type Point, type Road } from "./trip-road";
 // Easy riding in the city, stops not counted.
 const paces = { city: 15, road: 20 };
 
-// The map tiles keep no one-way streets, so the lines may go against one.
+// The lines follow the one-way streets of the map data, which can be out of date.
 export const warning = {
-  vi: "Đây chỉ là gợi ý và chưa tính đường một chiều: luôn theo biển báo, luật giao thông và tình hình trên đường.",
-  en: "These are only suggestions and ignore one-way streets: signs, road rules and the traffic come first.",
+  vi: "Đây chỉ là gợi ý. Đường một chiều lấy theo bản đồ tháng 12/2026 và có thể đã đổi: luôn theo biển báo, luật giao thông và tình hình trên đường.",
+  en: "These are only suggestions. One-way streets follow the map of December 2026 and may have changed: signs, road rules and the traffic come first.",
 };
 
 /** Sample rides that start and end at the Ho Chi Minh City store. */
@@ -24,14 +24,14 @@ export const rides = [
   {
     id: "thu-thiem", pace: paces.city,
     name: { vi: "Qua cầu Ba Son sang Thủ Thiêm", en: "Over Ba Son Bridge to Thủ Thiêm" },
-    via: { vi: "Cầu Ba Son, Nguyễn Thiện Thành, Mai Chí Thọ, cầu Thủ Thiêm, Nguyễn Du", en: "Ba Son Bridge, Nguyễn Thiện Thành, Mai Chí Thọ, Thủ Thiêm Bridge, Nguyễn Du" },
+    via: { vi: "Cầu Ba Son, Nguyễn Thiện Thành, Mai Chí Thọ, cầu Thủ Thiêm, Lê Duẩn, Nguyễn Du", en: "Ba Son Bridge, Nguyễn Thiện Thành, Mai Chí Thọ, Thủ Thiêm Bridge, Lê Duẩn, Nguyễn Du" },
     surface: { vi: "Đại lộ rộng và đường ven sông, có hai cầu dốc", en: "Wide avenues and riverside roads, with two climbs over bridges" },
     bike: { vi: "Xe đạp đường phố hoặc xe touring", en: "City or touring bike" },
   },
   {
     id: "phu-my-hung", pace: paces.road,
     name: { vi: "Xuống Phú Mỹ Hưng", en: "Down to Phú Mỹ Hưng" },
-    via: { vi: "Cầu Khánh Hội, Nguyễn Tất Thành, Nguyễn Văn Linh, Nguyễn Hữu Thọ, cầu Kênh Tẻ", en: "Khánh Hội Bridge, Nguyễn Tất Thành, Nguyễn Văn Linh, Nguyễn Hữu Thọ, Kênh Tẻ Bridge" },
+    via: { vi: "Cầu Khánh Hội, Huỳnh Tấn Phát, Nguyễn Lương Bằng, Nguyễn Thị Thập, Nguyễn Hữu Thọ, cầu Kênh Tẻ", en: "Khánh Hội Bridge, Huỳnh Tấn Phát, Nguyễn Lương Bằng, Nguyễn Thị Thập, Nguyễn Hữu Thọ, Kênh Tẻ Bridge" },
     surface: { vi: "Đường lớn đông xe tải và xe máy, xen các phố yên trong khu dân cư; nên đi sớm", en: "Busy main roads with trucks and motorbikes, and quieter residential streets; go early" },
     bike: { vi: "Xe đạp đua hoặc xe touring", en: "Road or touring bike" },
   },

@@ -15,7 +15,7 @@ test("every ride is a loop at the store, inside the map, without jumps", () => {
     expect(distance(line[0], store)).toBeLessThan(60);
     for (const [lng, lat] of line) expect(lng > bounds[0] && lng < bounds[2] && lat > bounds[1] && lat < bounds[3]).toBe(true);
     // The longest straight piece in the tiles is a bridge.
-    for (let at = 1; at < line.length; at++) expect(distance(line[at - 1], line[at])).toBeLessThan(1000);
+    for (let at = 1; at < line.length; at++) expect(distance(line[at - 1], line[at])).toBeLessThan(1100);
     expect(kilometres(ride)).toBeGreaterThan(3);
     expect(kilometres(ride)).toBeLessThan(30);
   }

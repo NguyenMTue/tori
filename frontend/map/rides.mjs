@@ -1,6 +1,8 @@
 // Draws the sample test rides along the streets of the city tiles in public/map, without a network.
 //   node map/rides.mjs      (from frontend/; writes src/rides.json and prints the streets of each ride)
-// The tiles keep no one-way or cycling rules, so a ride is a suggestion and says so on the page.
+// The tiles keep no directions. Those come from one-way-hcmc.json: the ways of OpenStreetMap that carry a direction or
+// forbid bicycles, on 2026-12-27, for the box below (Overpass: way[highway][oneway], and roundabouts). Each line is
+// a first point and then steps, in 0.00001 degrees of longitude and latitude.
 import { openSync, readSync, readFileSync, writeFileSync } from "node:fs";
 import { VectorTile } from "@mapbox/vector-tile";
 import { PbfReader } from "pbf";
@@ -53,6 +55,36 @@ for (let x = Math.floor(west / extent); x <= east / extent; x++) for (let y = Ma
   }
 }
 
+// Which way a street may be ridden: "one" along its line, "both", or "no" bicycles.
+const steps = new Map(), wide = 64;
+for (const [rule, lines] of Object.entries(JSON.parse(readFileSync(here("one-way-hcmc.json"), "utf-8")))) for (const line of lines) {
+  let at = [line[0], line[1]], before = toWorld(at.map((value) => value / 1e5));
+  for (let index = 2; index < line.length; index += 2) {
+    at = [at[0] + line[index], at[1] + line[index + 1]];
+    const after = toWorld(at.map((value) => value / 1e5)), step = { rule, a: before, b: after };
+    for (let x = Math.floor(Math.min(before[0], after[0]) / wide) - 1; x <= Math.floor(Math.max(before[0], after[0]) / wide) + 1; x++)
+      for (let y = Math.floor(Math.min(before[1], after[1]) / wide) - 1; y <= Math.floor(Math.max(before[1], after[1]) / wide) + 1; y++)
+        steps.set(`${x}:${y}`, [...steps.get(`${x}:${y}`) ?? [], step]);
+    before = after;
+  }
+}
+/** [there, back]: may a bicycle ride from a to b, and from b to a? The nearest parallel line within five metres says so. */
+function allowed(a, b) {
+  const middle = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], long = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  const metre = 1 / metres([0, middle[1]], [1, middle[1]]);
+  let near = 5 * metre, found;
+  for (const { rule, a: c, b: d } of steps.get(middle.map((value) => Math.floor(value / wide)).join(":")) ?? []) {
+    const [dx, dy] = [d[0] - c[0], d[1] - c[1]], size = dx * dx + dy * dy;
+    if (!size || !long) continue;
+    const share = Math.max(0, Math.min(1, ((middle[0] - c[0]) * dx + (middle[1] - c[1]) * dy) / size));
+    const along = ((b[0] - a[0]) * dx + (b[1] - a[1]) * dy) / long / Math.sqrt(size);
+    // A turn away counts as distance: a flyover is not the roundabout under it.
+    const gap = Math.hypot(c[0] + share * dx - middle[0], c[1] + share * dy - middle[1]) + 20 * metre * (1 - Math.abs(along));
+    if (gap < near && Math.abs(along) > .8) [near, found] = [gap, rule === "no" ? [false, false] : rule === "both" ? [true, true] : [along > 0, along < 0]];
+  }
+  return found ?? [true, true];
+}
+
 // Points closer than about two metres are one junction.
 const near = 4, points = [], grid = new Map();
 function node(point) {
@@ -74,7 +106,7 @@ for (const id of loose) {
   const key = points[id].map(cellOf).join(":");
   buckets.set(key, [...buckets.get(key) ?? [], id]);
 }
-const links = points.map(() => []);
+const links = points.map(() => []), arrivals = points.map(() => []);
 for (const { from, to, name, cost } of legs) {
   const [a, b] = [points[from], points[to]], [dx, dy] = [b[0] - a[0], b[1] - a[1]], size = dx * dx + dy * dy;
   const on = [[0, from], [1, to]];
@@ -89,24 +121,36 @@ for (const { from, to, name, cost } of legs) {
     const [one, two] = [on[at - 1][1], on[at][1]];
     if (one === two) continue;
     const length = metres(points[one], points[two]);
-    links[one].push({ to: two, name, length, cost: length * cost });
-    links[two].push({ to: one, name, length, cost: length * cost });
+    const [there, back] = allowed(points[one], points[two]);
+    for (const [from, to, open] of [[one, two, there], [two, one, back]]) if (open) {
+      links[from].push({ to, name, length, cost: length * cost });
+      arrivals[to].push(from);
+    }
   }
 }
 
-// Everything reachable from the store's door.
+// Everything a rider reaches from the store's door and gets back from.
 const door = JSON.parse(readFileSync(here("../../backend/data/delivery-routes.json"), "utf-8")).hcmc.store;
 const nearest = (place, among) => among.reduce((best, id) => metres(points[id], toWorld(place)) < metres(points[best], toWorld(place)) ? id : best);
 const start = nearest(door, points.map((_, id) => id).filter((id) => links[id].length));
-const reached = new Set([start]);
-for (const id of reached) for (const { to } of links[id]) reached.add(to);
+const there = new Set([start]), home = new Set([start]);
+for (const id of there) for (const { to } of links[id]) there.add(to);
+for (const id of home) for (const from of arrivals[id]) home.add(from);
+const reached = [...there].filter((id) => home.has(id));
 
-/** Shortest way, dearer over streets already ridden so that a ride comes back another way. */
-function way(from, to, ridden) {
+// Either side of a wide street will do, or the ride would cross it and come back to touch the exact point.
+const around = (place) => {
+  const all = reached.filter((id) => metres(points[id], toWorld(place)) < 60);
+  return new Set(all.length ? all : [nearest(place, reached)]);
+};
+
+/** Shortest way to any of the ends, dearer over streets already ridden so that a ride comes back another way. */
+function way(from, ends, ridden) {
+  let to;
   const best = new Map([[from, 0]]), back = new Map(), heap = [[0, from]];
   while (heap.length) {
     const [cost, id] = heap.shift();
-    if (id === to) break;
+    if (ends.has(id)) { to = id; break; }
     if (cost > best.get(id)) continue;
     for (const link of links[id]) {
       const next = cost + link.cost * (ridden.has(`${Math.min(id, link.to)}:${Math.max(id, link.to)}`) ? 3 : 1);
@@ -142,15 +186,16 @@ function thin(line) {
 
 // The places each ride passes, in order; the streets between them come from the tiles.
 const rides = {
-  "landmarks": [[106.7032, 10.7766], [106.7066, 10.7757], [106.7050, 10.7868], [106.6959, 10.7827], [106.6994, 10.7797], [106.6968, 10.7770]],
-  "thu-thiem": [[106.7066, 10.7760], [106.7113, 10.7786], [106.7235, 10.7710], [106.7180, 10.7855], [106.7060, 10.7868]],
+  "landmarks": [[106.7032, 10.7766], [106.7066, 10.7757], [106.7050, 10.7868], [106.6964, 10.7832], [106.6950, 10.7825], [106.6994, 10.7797], [106.6968, 10.7770]],
+  "thu-thiem": [[106.7066, 10.7760], [106.7113, 10.7786], [106.7235, 10.7710], [106.7176, 10.7875], [106.7060, 10.7868]],
   "phu-my-hung": [[106.7060, 10.7685], [106.7130, 10.7620], [106.7300, 10.7520], [106.7190, 10.7290], [106.7010, 10.7420], [106.7000, 10.7620]],
 };
 const out = {};
 for (const [id, places] of Object.entries(rides)) {
-  const stops = [start, ...places.map((place) => nearest(place, [...reached])), start];
   const ridden = new Set(), path = [];
-  for (let at = 1; at < stops.length; at++) for (const [from, link] of way(stops[at - 1], stops[at], ridden)) {
+  let here = start;
+  for (const ends of [...places.map(around), new Set([start])]) for (const [from, link] of way(here, ends, ridden)) {
+    here = link.to;
     const last = path.at(-1);
     // A step straight back is a spur to a stop: ride past it instead.
     if (last && last[1].to === from && last[0] === link.to) path.pop();
