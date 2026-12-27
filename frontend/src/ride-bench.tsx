@@ -10,6 +10,7 @@ import { cutouts } from "./cutouts";
 import { ProductPhoto } from "./media";
 import { RateCredit, usdCents } from "./rate-credit";
 import { NativeSelect, NativeSelectOption } from "./components/ui/native-select";
+import "./bench.css";
 
 // The bike the bench opens with: its specs state rack and kickstand mounts. The drawing stands for it; any other bike shows its photo.
 const firstBike = "trek-fx-2-gen-4";

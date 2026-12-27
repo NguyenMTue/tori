@@ -235,7 +235,7 @@ An answer is made in four steps, so that the model only has to write:
 `data/assistant/answers.json` holds the written answers and `questions.txt` the ways in which
 people ask for them. `python -m tori.demo` loads both (`--answers-only` on a shop that has
 orders) and never overwrites an answer that staff have edited. The search compares letters
-(`pg_trgm`), which also finds what is misspelt or has no accents.
+(`pg_trgm`), with and without accents, which also finds what is misspelt.
 
 The assistant uses the public catalogue, current stock, recorded fit rules, and
 a minimal view of the signed-in customer's own orders. It never receives account
