@@ -131,10 +131,10 @@ export function ProductReviews({ slug, locale }: Props) {
         setStatus("idle");
         return;
       }
-      const code = reason instanceof RequestError ? reason.status : 0;
-      // 409 can mean the photos went stale: upload them again on the next press.
-      if (code === 409) uploadAgain(chosen);
-      setStatus(code === 429 ? "limit" : [401, 404].includes(code) ? "stale" : code === 409 ? "conflict" : "error");
+      const { status: code, code: why } = reason instanceof RequestError ? reason : { status: 0, code: undefined };
+      const lost = why === "photos_unavailable"; // Uploaded again on the next press.
+      if (lost) uploadAgain(chosen);
+      setStatus(code === 429 ? "limit" : lost ? "conflict" : [401, 404, 409].includes(code) ? "stale" : "error");
     } finally {
       busy.current = false;
       setUploading(false);

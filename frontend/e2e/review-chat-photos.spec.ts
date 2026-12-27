@@ -55,6 +55,31 @@ test("a buyer adds photos to a review, keeps them when sending fails, and enlarg
   await expect(chosen).toHaveCount(0);
 });
 
+for (const [code, says] of [["photos_unavailable", "Hãy bấm gửi lại"], ["already_reviewed", "Hãy tải lại trang"]]) test(`a review refused with ${code} says what helps`, async ({ page }) => {
+  const sent: unknown[] = [];
+  let uploads = 0;
+  await page.addInitScript(() => localStorage.setItem("tori-locale", "vi"));
+  await page.route("**/api/me/products/*/review-lines", (route) => route.fulfill({ json: [{ line_id: "059edcfe-2220-4bec-929a-ff6dccca2ea0", sku: "SKU" }] }));
+  await page.route("**/api/me/products/*/reviews", (route) => route.fulfill({ json: [] }));
+  await page.route("**/api/products/*/reviews**", (route) => {
+    if (route.request().method() !== "POST") return route.fulfill({ json: { real: { count: 0, average: null }, samples: 0, items: [] } });
+    sent.push(route.request().postDataJSON().photo_ids);
+    return route.fulfill({ status: 409, json: { detail: { code } } });
+  });
+  await page.route("**/api/review-photos", (route) => route.fulfill({ status: 201, json: { id: `p${uploads += 1}` } }));
+  await page.goto("/bikes/giant-escape-disc-2");
+  const section = page.locator(".reviews");
+  await section.getByRole("combobox", { name: "Số sao" }).selectOption("5");
+  await section.getByRole("textbox", { name: "Nhận xét của bạn" }).fill("Xe đẹp");
+  await section.getByLabel("Tệp ảnh cho đánh giá").setInputFiles(file("a.png"));
+  const publish = section.getByRole("button", { name: "Đăng đánh giá" });
+  await publish.click();
+  await expect(section.getByRole("alert")).toContainText(says);
+  if (code === "already_reviewed") return expect(publish).toBeDisabled();
+  await publish.click();
+  await expect.poll(() => sent).toEqual([["p1"], ["p2"]]);
+});
+
 test("a chat message can be photos alone, and a failed send keeps text and photos", async ({ page }, info) => {
   const thread = { id: "a12345", assigned: false, closed: false, position: 1, created_at: "2026-12-17T00:00:00Z" };
   const sent: { body: string; photo_ids: string[]; client_id: string }[] = [];
