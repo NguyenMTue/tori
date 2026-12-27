@@ -132,7 +132,7 @@
 		root * /srv
 		@static {
 			file
-			not path / /index.html /shop-sw.js /counter-sw.js
+			not path / /index.html /shop-sw.js /counter-sw.js *.webmanifest
 		}
 		header @static Cache-Control "public, max-age=86400"
 		header /*.webmanifest Content-Type application/manifest+json

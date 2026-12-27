@@ -97,3 +97,16 @@ test.describe("on an iPhone", () => {
     await expect(hint).toHaveCount(0);
   });
 });
+
+test("an iPad, which calls itself a Mac, gets the same line; a Mac does not", async ({ browser }) => {
+  const userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
+  for (const [touches, lines] of [[5, 1], [0, 0]]) {
+    const context = await browser.newContext({ userAgent });
+    const page = await context.newPage();
+    await page.addInitScript((count) => Object.defineProperty(navigator, "maxTouchPoints", { get: () => count }), touches);
+    await page.goto("/cart");
+    await expect(page.getByRole("contentinfo")).toBeVisible();
+    await expect(page.getByText("Cài trên iPhone, iPad")).toHaveCount(lines);
+    await context.close();
+  }
+});
