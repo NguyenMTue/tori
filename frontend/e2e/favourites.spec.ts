@@ -72,3 +72,46 @@ test("the saved products have a page, and can be removed there", async ({ page, 
   await page.getByRole("button", { name: `Bỏ lưu: ${first.name}` }).click();
   await expect(page.getByText("Bạn chưa lưu sản phẩm nào.")).toBeVisible();
 });
+
+test("after signing in, the heart that was pressed works at once", async ({ page }) => {
+  let signedIn = false;
+  const sent: string[] = [];
+  await page.route("**/api/me/favourites/slugs", (route) => route.fulfill({ json: signedIn ? { customer: true, slugs: [] } : null }));
+  await page.route("**/api/me/favourites/*", (route) => {
+    if (route.request().method() === "GET") return route.fallback();
+    sent.push(route.request().method());
+    return route.fulfill({ status: 204 });
+  });
+  await page.route("**/api/auth/login", (route) => { signedIn = true; return route.fulfill({ json: {} }); });
+  await page.goto("/bikes");
+  const heart = page.getByRole("list").getByRole("button", { name }).first();
+  await heart.click();
+  await expect(page).toHaveURL(/\/account\/login$/);
+  await page.locator("input[name=email]").fill("customer@example.test");
+  await page.locator("input[name=password]").fill("not-a-real-one");
+  await page.locator("form").getByRole("button", { name: "Đăng nhập", exact: true }).click();
+  await expect(page).toHaveURL(/\/bikes$/);
+  await page.waitForLoadState("networkidle");
+  await heart.click();
+  await expect(heart).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(() => sent).toEqual(["PUT"]);
+  await expect(page).toHaveURL(/\/bikes$/);
+});
+
+test("two products removed one after the other both stay away", async ({ page }) => {
+  const gone = [{ slug: "a", name: "Khung A" }, { slug: "b", name: "Khung B" }, { slug: "c", name: "Khung C" }];
+  await page.route("**/api/me/favourites?*", (route) => route.fulfill({ json: { cards: [], gone } }));
+  const answers: (() => void)[] = [];
+  await page.route("**/api/me/favourites/*", async (route) => {
+    await new Promise<void>((answer) => answers.push(answer));
+    await route.fulfill({ status: 204 });
+  });
+  await page.goto("/favourites");
+  await page.getByRole("button", { name: "Bỏ lưu: Khung A" }).click();
+  await page.getByRole("button", { name: "Bỏ lưu: Khung B" }).click();
+  await expect.poll(() => answers.length).toBe(2);
+  for (const answer of answers) answer();
+  await expect(page.getByText("Khung B")).toHaveCount(0);
+  await expect(page.getByText("Khung A")).toHaveCount(0);
+  await expect(page.getByText("Khung C")).toBeVisible();
+});

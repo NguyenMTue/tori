@@ -18,10 +18,11 @@ const store = favouriteStore((slug, on) => request(favouritePath(slug), { method
 let saved: Saved | undefined;
 let loadedFor = "";
 
-// Once for all hearts of a page, and again on the next page: somebody may have signed in or out.
-function load(page: string) {
-  if (page === loadedFor) return;
-  loadedFor = page;
+// Once for all hearts of a page, and again after each navigation, also back to the same page:
+// somebody may have signed in or out in between.
+function load(visit: string) {
+  if (visit === loadedFor) return;
+  loadedFor = visit;
   const slugs = store.loading();
   request<Saved>("/me/favourites/slugs").then((answer) => {
     saved = answer;
@@ -37,10 +38,10 @@ const subscribe = (listener: () => void) => {
 
 export function HeartButton({ slug, name, locale }: { slug: string; name: string; locale: Locale }) {
   const vi = locale === "vi";
-  const { pathname, search } = useLocation();
+  const { key, pathname, search } = useLocation();
   const navigate = useNavigate();
   useSyncExternalStore(subscribe, () => version);
-  useEffect(() => load(pathname), [pathname]);
+  useEffect(() => load(key), [key]);
   const [error, setError] = useState("");
   const toSignIn = useCallback(() => void navigate("/account/login", { state: { next: pathname + search } }), [navigate, pathname, search]);
   const button = useRef<HTMLButtonElement>(null);

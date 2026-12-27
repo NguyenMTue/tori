@@ -17,15 +17,18 @@ export function FavouritesPage({ locale, currency }: Display) {
   const title = vi ? "Sản phẩm yêu thích" : "Favourites";
   usePageTitle(title);
   const [version, setVersion] = useState(0);
-  const { data, setData, error } = useAdminData<Favourites | null>(`/me/favourites?locale=${locale}&v=${version}`);
+  const { data: loaded, error } = useAdminData<Favourites | null>(`/me/favourites?locale=${locale}&v=${version}`);
+  // By slug, not a new list: two removals can be on their way at once.
+  const [removed, setRemoved] = useState<ReadonlySet<string>>(new Set());
   const [failed, setFailed] = useState("");
+  const data = loaded && { cards: loaded.cards.filter(({ slug }) => !removed.has(slug)), gone: loaded.gone.filter(({ slug }) => !removed.has(slug)) };
   const heading = useRef<HTMLHeadingElement>(null);
 
   async function remove(slug: string) {
     setFailed("");
     try {
       await request(favouritePath(slug), { method: "DELETE" });
-      if (data) setData({ cards: data.cards.filter((card) => card.slug !== slug), gone: data.gone.filter((one) => one.slug !== slug) });
+      setRemoved((slugs) => new Set(slugs).add(slug));
       heading.current?.focus();
     } catch (failure) {
       // The session ended: ask again, which shows the way to sign in.
