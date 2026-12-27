@@ -55,6 +55,8 @@ for (const [language, reload, home] of [["vi", "Tải lại trang", "Về trang 
       await expect(main.getByRole("link", { name: home }), path).toHaveAttribute("href", "/");
     }
     await page.goto("/bikes/giant-defy-advanced-2");
+    // The page can still wait for its answer after it has loaded.
+    await expect(page.getByRole("button", { name: reload })).toBeVisible();
     away = false;
     await page.getByRole("button", { name: reload }).click();
     await expect(page.getByRole("heading", { name: "Defy Advanced 2", level: 1 })).toBeVisible();
@@ -155,7 +157,7 @@ test("staff see only the pages of their role", async ({ page, isMobile }) => {
   await expect(menu.getByRole("link", { name: "Dữ liệu CSV" })).toBeVisible();
   await expect(menu.getByRole("link", { name: "Bán tại quầy" })).toBeVisible();
   await expect(menu.getByRole("link", { name: "Trả và đổi hàng" })).toBeVisible();
-  await expect(menu.getByRole("link")).toHaveCount(15);
+  await expect(menu.getByRole("link")).toHaveCount(16);
   await expect(menu.getByRole("link", { name: "Doanh thu" })).toHaveCount(0);
 });
 

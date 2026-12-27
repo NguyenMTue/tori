@@ -50,6 +50,7 @@ const StaffAudit = lazyPage(async () => (await import("./staff-audit")).StaffAud
 const StaffKnowledge = lazyPage(async () => (await import("./staff-knowledge")).StaffKnowledge);
 const AdminProductNew = lazyPage(async () => (await import("./admin-products")).AdminProductNew);
 const ProductSale = lazyPage(async () => (await import("./admin-products")).ProductSale);
+const AdminBuilds = lazyPage(async () => (await import("./admin-builds")).AdminBuilds);
 const AdminLaunch = lazyPage(async () => (await import("./admin-launch")).AdminLaunch);
 const AdminPointOffers = lazyPage(async () => (await import("./admin-point-offers")).AdminPointOffers);
 const AdminPrices = lazyPage(async () => (await import("./admin-prices")).AdminPrices);
@@ -121,7 +122,8 @@ function ProductEditor({ locale, role }: { locale: Locale; role: string }) {
   const path = `/admin/products/${encodeURIComponent(slug)}?locale=${locale}`;
   const { data, setData, error } = useAdminData<Product>(path);
   const categoryList = useAdminData<Category[]>("/admin/categories");
-  const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved" | "conflict" | "error" | "no_photo" | "not_ready">("idle");
+  const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved" | "conflict" | "error" | "no_photo" | "not_ready" | "brand_retired">("idle");
+  const [retiredBrand, setRetiredBrand] = useState("");
   const details = useRef<HTMLFormElement>(null);
   // Publishing without a photo is asked about first; this keeps which button was pressed.
   const [asking, setAsking] = useState<{ publish: boolean }>();
@@ -134,6 +136,7 @@ function ProductEditor({ locale, role }: { locale: Locale; role: string }) {
     error: vi ? "Không lưu được thay đổi." : "Could not save changes.",
     no_photo: vi ? "Chưa đăng bán: sản phẩm chưa có ảnh." : "Not published: there is no photo yet.",
     not_ready: vi ? "Chưa đăng bán được. Xem mục còn thiếu ở đầu trang." : "It cannot be published yet. See what is missing at the top of the page.",
+    brand_retired: vi ? `Thương hiệu ${retiredBrand} vừa ngừng dùng. Hãy chọn thương hiệu khác.` : `The brand ${retiredBrand} was just retired. Choose another one.`,
   };
 
   async function save(publish: boolean, withoutPhoto = false) {
@@ -165,7 +168,8 @@ function ProductEditor({ locale, role }: { locale: Locale; role: string }) {
     } catch (e) {
       const code = e instanceof RequestError ? e.code : undefined;
       if (code === "no_photo") setAsking({ publish });
-      setSaveStatus(code === "no_photo" || code === "not_ready" ? code : e instanceof RequestError && e.status === 409 ? "conflict" : "error");
+      if (code === "brand_retired") setRetiredBrand(brandList.data?.find((row) => row.code === rawBrand)?.name ?? rawBrand);
+      setSaveStatus(code === "no_photo" || code === "not_ready" || code === "brand_retired" ? code : e instanceof RequestError && e.status === 409 ? "conflict" : "error");
     }
   }
 
@@ -470,6 +474,7 @@ export function Admin({ locale, dark, setDark }: { locale: Locale; dark: boolean
           {profile.role === "admin" && <Route path="/admin/journal" element={<AdminJournalList locale={locale} />} />}
           {profile.role === "admin" && <Route path="/admin/journal/edit/:slug?" element={<AdminJournalEditor locale={locale} />} />}
           {profile.role === "admin" && <Route path="/admin/journal/preview/:slug" element={<AdminJournalPreview locale={locale} />} />}
+          <Route path="/admin/builds" element={<PageBoundary locale={locale} path="/admin/builds"><AdminBuilds locale={locale} /></PageBoundary>} />
           <Route path="/admin/launch" element={profile.role === "admin" ? <PageBoundary locale={locale} path="/admin/launch"><AdminLaunch locale={locale} /></PageBoundary> : <h1>{vi ? "Bạn không có quyền truy cập" : "Access denied"}</h1>} />
           <Route path="/admin/rewards" element={profile.role === "admin" ? <><AdminRewards locale={locale} /><PageBoundary locale={locale} path="/admin/rewards"><AdminPointOffers locale={locale} /></PageBoundary></> : <h1>{vi ? "Bạn không có quyền truy cập" : "Access denied"}</h1>} />
           <Route path="/admin/csv" element={<AdminCsv locale={locale} canImport={profile.role === "admin"} />} />

@@ -19,12 +19,14 @@ from sqlalchemy import (
     UniqueConstraint,
     Uuid,
     func,
+    literal_column,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import Mapped, mapped_column, synonym
 
+from tori.accents import _accents, _unaccented
 from tori.db import Base
 from tori.vectors import Embedding, Vector
 
@@ -832,6 +834,16 @@ class PickupSlot(Base):
     closed: Mapped[bool] = mapped_column(server_default=text("false"))
 
 
+order_search_columns = {
+    "number": "id::text",
+    "email": "snapshot['contact'] ->> 'email'",
+    "phone": "snapshot['contact'] ->> 'phone'",
+    "name": "translate(lower(normalize(snapshot['contact'] ->> 'name')), "
+    f"'{_accents}', '{_unaccented}')",
+    "digits": "regexp_replace(snapshot['contact'] ->> 'phone', '[^0-9]', '', 'g')",
+}
+
+
 class TillShift(Base):
     """The cash of one store from one count to the next."""
 
@@ -894,6 +906,22 @@ class Order(Base):
             "deadline",
             "id",
             postgresql_where=text("state = 'pending'"),
+        ),
+        # The staff list, newest first.
+        Index(
+            "ix_orders_placed_at",
+            text("order_placed_at(snapshot) DESC NULLS LAST"),
+            "id",
+        ),
+        # What staff_desk.order_match searches, written as SQLAlchemy sends it.
+        Index(
+            "ix_orders_search",
+            *(
+                literal_column(part).label(name)
+                for name, part in order_search_columns.items()
+            ),
+            postgresql_using="gin",
+            postgresql_ops=dict.fromkeys(order_search_columns, "gin_trgm_ops"),
         ),
     )
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
@@ -2081,11 +2109,25 @@ class KnowledgeText(Base):
             postgresql_using="gist",
             postgresql_ops={"text": "gist_trgm_ops"},
         ),
+        Index(
+            None,
+            "plain",
+            postgresql_using="gist",
+            postgresql_ops={"plain": "gist_trgm_ops"},
+        ),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     source: Mapped[str] = mapped_column(Text)  # "answer:delivery", "journal:chon-co-xe"
     text: Mapped[str] = mapped_column(Text)
+    # Without capitals and accents, for people who type without them.
+    plain: Mapped[str] = mapped_column(
+        Text,
+        Computed(
+            f"translate(lower(normalize(text)), '{_accents}', '{_unaccented}')",
+            persisted=True,
+        ),
+    )
     # Written by a person. The sentences are cut from their source again when it changes.
     question: Mapped[bool]
     # shortcut: compared one by one, 3 ms for 6,000 texts. Add an HNSW index past 100,000.
@@ -2286,6 +2328,40 @@ class LaunchVote(Base):
         ForeignKey("launch_items.id"), primary_key=True
     )
     user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class LaunchBuild(Base):
+    """A saved setup that its owner wants to show. Not approved yet while NULL."""
+
+    __tablename__ = "launch_builds"
+    __table_args__ = (
+        CheckConstraint(
+            "(reason IS NOT NULL) = (approved IS NOT DISTINCT FROM false)",
+            name="reason",
+        ),
+        CheckConstraint(
+            "(approved IS NULL) = (reviewed_by IS NULL)"
+            " AND (approved IS NULL) = (reviewed_at IS NULL)",
+            name="reviewed",
+        ),
+    )
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    setup_id: Mapped[UUID] = mapped_column(
+        ForeignKey("setups.id", ondelete="CASCADE"), unique=True
+    )
+    author_id: Mapped[UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    name: Mapped[str] = mapped_column(Text)
+    body: Mapped[str] = mapped_column(Text)
+    author: Mapped[str | None] = mapped_column(Text)
+    approved: Mapped[bool | None]
+    reason: Mapped[str | None] = mapped_column(Text)
+    reviewed_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )

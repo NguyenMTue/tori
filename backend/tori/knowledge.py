@@ -32,12 +32,13 @@ from sqlalchemy.dialects.postgresql import distinct_on, insert
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
+from tori.accents import fold
 from tori.catalogue import Language
 from tori.models import JournalPost, KnowledgeAnswer, KnowledgeText
 from tori.vectors import Vector, closeness, encoder
 
 folder = Path(__file__).resolve().parents[1] / "data" / "assistant"
-MEANING = 0.4  # How much it counts in a search, next to the letters.
+MEANING = 0.6  # How much it counts in a search, next to the letters.
 
 
 @dataclass(frozen=True)
@@ -168,13 +169,20 @@ def _closest(
 def search(db: Session, question: str, locale: Language, limit: int = 6) -> list[Found]:
     """The answers and the parts of the journal that a question is closest to.
 
-    It compares letters, which also finds what is misspelt or has no accents.
+    It compares letters, which also finds what is misspelt. Half of the score leaves the
+    accents out on both sides: many people type without them. Then it compares meaning,
+    but not for Vietnamese without accents, which the model does not read well.
     """
-    distance = KnowledgeText.text.op("<->", return_type=Float)(question)
-    letters: ColumnElement[float] = 1 - distance
-    near = select(KnowledgeText.id).order_by(distance).limit(80)
+    distances = [
+        KnowledgeText.text.op("<->", return_type=Float)(question),
+        KnowledgeText.plain.op("<->", return_type=Float)(fold(question)),
+    ]
+    letters: ColumnElement[float] = 1 - (distances[0] + distances[1]) / 2
+    near = [select(KnowledgeText.id).order_by(one).limit(80) for one in distances]
     rows = None
-    if (asked_for := _meaning(question)) is not None:
+    no_accents = locale == "vi" and fold(question) == question.lower()
+    asked_for = None if no_accents else _meaning(question)
+    if asked_for is not None:
         meaning = closeness(KnowledgeText.embedding, asked_for)
         # Even texts that have nothing in common are about 0.8 alike to the model.
         both = (1 - MEANING) * letters + MEANING * (meaning - 0.8) / 0.2
@@ -187,13 +195,13 @@ def search(db: Session, question: str, locale: Language, limit: int = 6) -> list
         try:
             with db.begin_nested():
                 score = func.coalesce(both, letters)
-                rows = _closest(db, score, [near, alike], limit)
+                rows = _closest(db, score, [*near, alike], limit)
         except DBAPIError as error:  # The database has lost its pgvector.
             logging.getLogger(__name__).error(
                 "Search by meaning failed: %s", type(error).__name__
             )
     if rows is None:
-        rows = _closest(db, letters, [near], limit)
+        rows = _closest(db, letters, near, limit)
     answers = {one.source: one for one in read(db, [row[0] for row in rows], locale)}
     found = []
     for source, text, points in rows:

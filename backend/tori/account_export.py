@@ -33,12 +33,14 @@ from tori.models import (
     AssistantTurn,
     BankTransfer,
     Booking,
+    Brand,
     Checkout,
     CustomerAddress,
     DeliveryTrip,
     FrameSerial,
     Identity,
     KnowledgeGap,
+    LaunchBuild,
     LaunchItem,
     LaunchVote,
     MailProof,
@@ -292,11 +294,13 @@ def order_records(db: Database, user: User) -> list[Record]:
         select(
             OrderLine.order_id,
             OrderLine.name.label("item"),
-            FrameSerial.brand,
+            # A product that staff added has its serial under the code of its brand.
+            func.coalesce(Brand.name, FrameSerial.brand).label("brand"),
             FrameSerial.serial,
         )
         .join(OrderUnit, OrderUnit.id == FrameSerial.unit_id)
         .join(OrderLine, OrderLine.id == OrderUnit.line_id)
+        .outerjoin(Brand, Brand.code == FrameSerial.brand)
         .where(OrderLine.order_id.in_(owned), FrameSerial.holds)
         .order_by(FrameSerial.id),
     )
@@ -593,6 +597,19 @@ def account_data(db: Database, user: User, now: datetime) -> Record:
             .join(LaunchVote)
             .where(LaunchVote.user_id == user.id)
             .order_by(LaunchVote.created_at, LaunchItem.id),
+        ),
+        "builds": records(
+            db,
+            select(
+                LaunchBuild.name,
+                LaunchBuild.body,
+                LaunchBuild.author,
+                LaunchBuild.approved,
+                LaunchBuild.reason,
+                LaunchBuild.created_at,
+            )
+            .where(LaunchBuild.author_id == user.id)
+            .order_by(LaunchBuild.created_at, LaunchBuild.id),
         ),
         # What the assistant could not answer well, as the shop sees it.
         "assistant_questions": records(

@@ -17,12 +17,14 @@ from sqlalchemy.orm import Session
 
 from tori import knowledge, vectors
 from tori.account_mail import test_ride_reminder_lead
-from tori.assistant_ai import CLOSE
+from tori.assistant_ai import CLOSE, FAR
 from tori.assistant_rules import Rules
-from tori.booking_api import max_test_ride_moves
+from tori.booking_api import max_test_ride_moves, visit_only
+from tori.catalogue import Language
 from tori.checkout import max_open_orders, max_open_units
 from tori.db import database_engine
 from tori.demo import seed_journal
+from tori.discounts import deposit_for
 from tori.knowledge import (
     Found,
     Seed,
@@ -40,6 +42,7 @@ from tori.knowledge import (
 )
 from tori.models import JournalPost, KnowledgeAnswer, KnowledgeText
 from tori.orders import hold_duration
+from tori.public_stock import Level, SizeStock
 from tori.trade_in_credit import quote_validity
 from tori.vectors import Embed, Vector, encoder
 
@@ -143,6 +146,58 @@ def test_the_answers_say_what_the_shop_really_offers(
         for title, body in ((one.title_vi, one.body_vi), (one.title_en, one.body_en))
     ]
     assert Rules(documents=every).broken(sentence) == broken
+
+
+def rule_questions() -> list[tuple[Language, list[str], list[str], str]]:
+    """The language, the right answers, the wordings of the fact and the question."""
+    file = Path(__file__).with_name("assistant_rule_questions.txt")
+    rows: list[tuple[Language, list[str], list[str], str]] = []
+    locale: Language = "vi"
+    for line in file.read_text(encoding="utf-8").splitlines():
+        if line in ("[vi]", "[en]"):
+            locale = "vi" if line == "[vi]" else "en"
+        elif line and not line.startswith("#"):
+            keys, fact, question = line.removeprefix("~ ").split(" | ")
+            rows.append((locale, keys.split(), fact.split("|"), question))
+    return rows
+
+
+def test_the_answers_tell_what_customers_ask_about_the_rules() -> None:
+    told = {one.key: {"vi": one.body_vi, "en": one.body_en} for one in answers()}
+    rows = rule_questions()
+    assert len({question for *_, question in rows}) == len(rows) == 120
+    for locale, keys, wordings, question in rows:
+        for key in keys:
+            assert any(fact in told[key][locale] for fact in wordings), (key, question)
+
+
+def test_new_questions_about_the_rules_reach_the_assistant(db: Session) -> None:
+    known = {
+        question
+        for _, question in asked((folder / "questions.txt").read_text(encoding="utf-8"))
+    }
+    reached = 0
+    for locale, keys, _, question in rule_questions():
+        assert question not in known
+        close = {one.source for one in search(db, question, locale) if one.score > FAR}
+        reached += any(f"answer:{key}" in close for key in keys)
+    # 108 when this was written. The assistant can still open the rest by its key.
+    assert reached >= 104
+
+
+def test_the_answers_know_where_the_deposit_and_the_free_visits_differ() -> None:
+    told = {one.key: (one.body_vi, one.body_en) for one in answers()}
+    share = f"{deposit_for(100_000_000) * 100 // 100_000_000}%"
+    for words in (*told["deposit"], *told["instalments"]):
+        assert share in words
+    # Booked from its own page: list_services leaves it out of the workshop's list.
+    assert "test-ride" in visit_only
+    assert "ở trang Đặt lịch thử xe" in told["book"][0]
+    assert 'on its own page, "Book a test ride"' in told["book"][1]
+    # The Stores page shows a level for each size, never a number.
+    assert SizeStock.model_fields["stores"].annotation == dict[str, Level]
+    assert "không ghi số lượng" in told["store_stock"][0]
+    assert "does not show quantities" in told["store_stock"][1]
 
 
 def test_the_answers_name_the_limits_of_the_code() -> None:
@@ -254,16 +309,33 @@ def test_meaning_finds_what_shares_no_word(
     db.execute(delete(KnowledgeText).where(KnowledgeText.source == "answer:gift"))
     refresh(db)
     question = "can you etch my initials"
-    letters = [one.source for one in search(db, question, "vi", 20)]
+    letters = [one.source for one in search(db, question, "en", 20)]
     monkeypatch.setattr(knowledge, "encoder", lambda: about)
     while fill_vectors(db):
         pass
     assert db.scalar(select(func.count()).where(KnowledgeText.embedding.is_(None))) == 0
-    (closest, *_) = search(db, question, "vi")
+    (closest, *_) = search(db, question, "en")
     assert closest.source == "answer:gift" and closest.source not in letters[:3]
     # A text that has no vector yet is still found by its letters.
     db.execute(update(KnowledgeText).values(embedding=None))
-    assert [one.source for one in search(db, question, "vi", 20)] == letters
+    assert [one.source for one in search(db, question, "en", 20)] == letters
+
+
+def test_vietnamese_without_accents_does_not_ask_the_model(
+    db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    read_by_model: list[str] = []
+
+    def embed(text: str) -> Vector:
+        read_by_model.append(text)
+        return about(text)
+
+    monkeypatch.setattr(knowledge, "encoder", lambda: embed)
+    assert search(db, "bao lau thi tien ve lai the", "vi")
+    assert read_by_model == []
+    assert search(db, "bao lâu thì tiền về lại thẻ", "vi")
+    assert search(db, "when do I get my money back", "en")
+    assert len(read_by_model) == 2
 
 
 def test_a_failing_model_leaves_the_letters(
@@ -295,7 +367,7 @@ def test_an_edited_answer_gets_a_new_vector_and_a_hidden_one_is_not_found(
     while fill_vectors(db):
         pass
     question = "can you etch my initials"
-    assert search(db, question, "vi")[0].source == "answer:gift"
+    assert search(db, question, "en")[0].source == "answer:gift"
 
     row.body_vi = "Tori gói quà miễn phí."
     refresh(db)
@@ -311,7 +383,7 @@ def test_an_edited_answer_gets_a_new_vector_and_a_hidden_one_is_not_found(
 
     row.published = False
     db.flush()
-    assert "answer:gift" not in {one.source for one in search(db, question, "vi", 80)}
+    assert "answer:gift" not in {one.source for one in search(db, question, "en", 80)}
     post = db.scalar(select(JournalPost).where(JournalPost.state == "published"))
     assert post is not None
     post.state, post.published_at = "draft", None
