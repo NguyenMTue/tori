@@ -320,6 +320,19 @@ class ProductView(Base):
     views: Mapped[int]
 
 
+class SearchMiss(Base):
+    """Words that found nothing on one day. Nothing here points to who searched."""
+
+    __tablename__ = "search_misses"
+    __table_args__ = (CheckConstraint("times > 0", name="times"),)
+
+    day: Mapped[date] = mapped_column(primary_key=True)
+    # Folded: without case, accents and signs, so spellings count together.
+    words: Mapped[str] = mapped_column(Text, primary_key=True)
+    spelling: Mapped[str] = mapped_column(Text)
+    times: Mapped[int]
+
+
 class SizeRule(Base):
     __tablename__ = "size_rules"
 

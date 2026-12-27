@@ -70,6 +70,8 @@ from tori.return_photos import router as return_photos_router
 from tori.revenue import router as revenue_router
 from tori.reviews import router as reviews_router
 from tori.rewards import router as rewards_router
+from tori.search_misses import drop_old_misses
+from tori.search_misses import router as search_misses_router
 from tori.sepay import fetch_missed
 from tori.sepay import router as sepay_router
 from tori.setups import router as setups_router
@@ -100,6 +102,7 @@ async def sweep() -> None:
             drop_past_days,
             drop_past_alerts,
             forget_old_turns,
+            drop_old_misses,
         ):
             try:
                 await asyncio.to_thread(job, database_engine())
@@ -144,6 +147,7 @@ app.include_router(admin_csv_router, prefix="/api")
 app.include_router(admin_products_router, prefix="/api")
 app.include_router(catalogue_router, prefix="/api")
 app.include_router(popularity_router, prefix="/api")
+app.include_router(search_misses_router, prefix="/api")
 app.include_router(public_stock_router, prefix="/api")
 app.include_router(fit_router, prefix="/api")
 app.include_router(hardware_fit_router, prefix="/api")
