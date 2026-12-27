@@ -38,6 +38,7 @@ from tori.models import (
     CustomerAddress,
     DeliveryTrip,
     FrameSerial,
+    GroupRide,
     Identity,
     KnowledgeGap,
     LaunchBuild,
@@ -59,6 +60,7 @@ from tori.models import (
     Review,
     RewardAccount,
     RewardEntry,
+    RideSignup,
     Setup,
     SetupItem,
     Shipment,
@@ -597,6 +599,17 @@ def account_data(db: Database, user: User, now: datetime) -> Record:
             .join(LaunchVote)
             .where(LaunchVote.user_id == user.id)
             .order_by(LaunchVote.created_at, LaunchItem.id),
+        ),
+        "rides": records(
+            db,
+            select(
+                GroupRide.name_vi.label("name"),
+                GroupRide.starts_at,
+                RideSignup.created_at.label("signed_up_at"),
+            )
+            .join(RideSignup)
+            .where(RideSignup.user_id == user.id)
+            .order_by(GroupRide.starts_at, GroupRide.id),
         ),
         "builds": records(
             db,

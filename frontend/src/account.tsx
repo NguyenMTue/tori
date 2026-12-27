@@ -439,6 +439,7 @@ function AccountHome({ locale }: { locale: Locale }) {
     {profile && profile.role === "customer" && <Link to="/account/addresses">{locale === "vi" ? "Sổ địa chỉ" : "Address book"}</Link>}
     {profile && <Link to="/account/security">{locale === "vi" ? "Bảo mật và dữ liệu" : "Security and data"}</Link>}
     <Link to="/me/bikes">{locale === "vi" ? "Xe của tôi" : "My bikes"}</Link>
+    {orders && <Link to="/rides">{locale === "vi" ? "Chuyến đạp chung" : "Group rides"}</Link>}
     {orders && <><PersonalSwitches offers={offers} locale={locale} /><h2>{copy.orders}</h2>{orders.length ? <ul className="account-orders">
       {orders.map((order) => <li key={order.order_id}>
         <Link to={`/orders/${order.order_id}`}>{orderName(order, locale)}</Link>

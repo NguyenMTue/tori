@@ -2350,6 +2350,43 @@ class LaunchBuild(Base):
     )
 
 
+class GroupRide(Base):
+    """Cancelled once it has a reason; a ride is never deleted."""
+
+    __tablename__ = "group_rides"
+    __table_args__ = (
+        CheckConstraint("level IN ('easy', 'medium', 'hard')", name="level"),
+        CheckConstraint("minutes > 0 AND km > 0 AND places > 0", name="positive"),
+    )
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    store_id: Mapped[int] = mapped_column(ForeignKey("stores.id"))
+    name_vi: Mapped[str] = mapped_column(Text)
+    name_en: Mapped[str] = mapped_column(Text)
+    about_vi: Mapped[str] = mapped_column(Text)
+    about_en: Mapped[str] = mapped_column(Text)
+    starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    minutes: Mapped[int]
+    km: Mapped[int]
+    level: Mapped[str] = mapped_column(Text)
+    places: Mapped[int]
+    revision: Mapped[int] = mapped_column(server_default="1")
+    cancel_reason: Mapped[str | None] = mapped_column(Text)
+
+
+class RideSignup(Base):
+    __tablename__ = "ride_signups"
+
+    ride_id: Mapped[UUID] = mapped_column(
+        ForeignKey("group_rides.id", ondelete="CASCADE"), primary_key=True
+    )
+    user_id: Mapped[UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
 class HandoverEvent(Base):
     __tablename__ = "handover_events"
 

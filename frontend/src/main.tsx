@@ -66,6 +66,7 @@ const Stores = lazyPage(async () => (await import("./stores")).Stores);
 const JournalList = lazyPage(async () => (await import("./journal-list")).JournalList);
 const JournalArticle = lazyPage(async () => (await import("./journal-article")).JournalArticle);
 const Launch = lazyPage(async () => (await import("./launch")).Launch);
+const Rides = lazyPage(async () => (await import("./rides")).Rides);
 const RideBench = lazyPage(async () => (await import("./ride-bench")).RideBench);
 
 const messages = {
@@ -264,6 +265,7 @@ function App() {
           <Route path="/journal" element={<JournalList locale={locale} />} />
           <Route path="/journal/:slug" element={<JournalArticle locale={locale} />} />
           <Route path="/launch" element={<Launch locale={locale} />} />
+          <Route path="/rides" element={<Rides locale={locale} />} />
           <Route path="/me/bikes" element={<Bikes locale={locale} />} />
           <Route path="/orders/:orderId/handover" element={<Bikes locale={locale} />} />
           <Route path="*" element={<Missing locale={locale}>{copy.unknown}</Missing>} />

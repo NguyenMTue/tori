@@ -13,6 +13,7 @@ from tori.models import (
     DeskRoleChange,
     DeskStockMovement,
     FrameSerial,
+    GroupRide,
     LaunchBuild,
     OrderHistory,
     Product,
@@ -107,6 +108,9 @@ AuditAction = Literal[
     "reward.offer",
     "reward.rule",
     "review.moderate",
+    "ride.cancel",
+    "ride.change",
+    "ride.create",
     "service.edit",
     "shipment.deliver",
     "shipment.dispatch",
@@ -188,8 +192,10 @@ AuditField = Literal[
     "intro_en",
     "intro_vi",
     "item",
+    "km",
     "lead_days",
     "left_out",
+    "level",
     "lifecycle",
     "lot",
     "lowest_vnd",
@@ -399,6 +405,8 @@ def reason_query(row: AdminAuditEvent) -> Select[Any] | None:
             LaunchBuild.id == UUID(subject),
             LaunchBuild.reviewed_at == datetime.fromisoformat(key),
         )
+    elif kind == "ride":
+        reason, where = GroupRide.cancel_reason, (GroupRide.id == UUID(subject),)
     # These two keep one reason only: a later step replaces it, and it is not shown here.
     elif kind == "booking":
         reason = Booking.reason

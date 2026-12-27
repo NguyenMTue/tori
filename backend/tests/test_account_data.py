@@ -378,6 +378,7 @@ def test_export_holds_the_customers_own_data_and_nothing_else(shop: Shop) -> Non
         "trade_ins",
         "votes",
         "builds",
+        "rides",
         "assistant_questions",
     }
     assert data["profile"]["email"] == person.email

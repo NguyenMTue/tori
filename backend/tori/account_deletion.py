@@ -66,6 +66,7 @@ from tori.models import (
     Review,
     ReviewChange,
     RewardAccount,
+    RideSignup,
     Setup,
     Shipment,
     SocialSignupProof,
@@ -759,6 +760,8 @@ def erase(db: Database, user: User, owned: list[UUID], visits: list[UUID]) -> No
     db.execute(delete(CartLine).where(CartLine.checkout_id.in_(checkouts)))
     db.execute(delete(CustomerAddress).where(CustomerAddress.user_id == user.id))
     db.execute(delete(Setup).where(Setup.user_id == user.id))
+    # The place goes back to the ride.
+    db.execute(delete(RideSignup).where(RideSignup.user_id == user.id))
     db.execute(
         delete(AssistantDailyTurn).where(AssistantDailyTurn.principal == user.id)
     )

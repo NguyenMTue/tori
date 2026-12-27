@@ -70,6 +70,7 @@ from tori.return_photos import router as return_photos_router
 from tori.revenue import router as revenue_router
 from tori.reviews import router as reviews_router
 from tori.rewards import router as rewards_router
+from tori.rides import router as rides_router
 from tori.sepay import fetch_missed
 from tori.sepay import router as sepay_router
 from tori.setups import router as setups_router
@@ -181,6 +182,7 @@ app.include_router(handover_router, prefix="/api")
 app.include_router(journal_router, prefix="/api")
 app.include_router(launch_router, prefix="/api")
 app.include_router(builds_router, prefix="/api")
+app.include_router(rides_router, prefix="/api")
 app.include_router(rewards_router, prefix="/api")
 app.include_router(point_offers_router, prefix="/api")
 app.include_router(warranty_router, prefix="/api")
