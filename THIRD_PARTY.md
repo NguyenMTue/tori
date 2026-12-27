@@ -215,6 +215,7 @@ The map runs without any outside service. `frontend/map/build.sh` makes its file
 | pmtiles | 4.5.0 | https://github.com/protomaps/PMTiles | BSD-3-Clause |
 | Map tiles, `frontend/public/map` | Protomaps basemap build 2026-12-22 | https://build.protomaps.com | ODbL 1.0, © OpenStreetMap contributors |
 | Ward centres and streets | Geofabrik extract of Vietnam, 2026-12 | https://download.geofabrik.de/asia/vietnam.html | ODbL 1.0, © OpenStreetMap contributors |
+| Sample rides, `frontend/src/rides.json` | drawn from the map tiles by `frontend/map/rides.mjs` | https://build.protomaps.com | ODbL 1.0, © OpenStreetMap contributors |
 | Routes, `backend/data/delivery-routes.json` | made once with Valhalla 3.9.3 | https://github.com/valhalla/valhalla | tool MIT, data ODbL 1.0 |
 
 Tools used only to make the files: go-pmtiles 1.31.2 (BSD-3-Clause), tippecanoe 2.79.0

@@ -62,6 +62,7 @@ const GearCatalogue = lazyPage(async () => (await import("./gear")).GearCatalogu
 const GearPage = lazyPage(async () => (await import("./gear")).GearPage);
 const Comparison = lazyPage(async () => (await import("./compare")).Comparison);
 const SearchPage = lazyPage(async () => (await import("./search")).SearchPage);
+const RideRoutes = lazyPage(async () => (await import("./ride-routes")).RideRoutes);
 const Stores = lazyPage(async () => (await import("./stores")).Stores);
 const JournalList = lazyPage(async () => (await import("./journal-list")).JournalList);
 const JournalArticle = lazyPage(async () => (await import("./journal-article")).JournalArticle);
@@ -261,6 +262,7 @@ function App() {
           <Route path="/orders/:orderId/result" element={<CustomerOrder locale={locale} result />} />
           <Route path="/orders/:orderId" element={<CustomerOrder locale={locale} />} />
           <Route path="/stores" element={<Stores locale={locale} />} />
+          <Route path="/routes" element={<RideRoutes locale={locale} />} />
           <Route path="/journal" element={<JournalList locale={locale} />} />
           <Route path="/journal/:slug" element={<JournalArticle locale={locale} />} />
           <Route path="/launch" element={<Launch locale={locale} />} />
