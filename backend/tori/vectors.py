@@ -27,6 +27,8 @@ folder = Path(
     os.environ.get("TORI_EMBEDDINGS", Path(__file__).parents[1] / "embeddings")
 )
 # Keep the revision and the checksums equal to those in the Dockerfile.
+# Another model, or other words in front of a text (knowledge._spoken), needs a migration with
+# UPDATE knowledge_texts SET embedding = NULL: only texts without a vector get a new one.
 source = (
     "https://huggingface.co/intfloat/multilingual-e5-small/resolve/"
     "614241f622f53c4eeff9890bdc4f31cfecc418b3/"
