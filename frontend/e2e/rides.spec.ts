@@ -56,8 +56,16 @@ test("staff plan a ride, a customer signs up and leaves, and a cancelled one sho
   await expect(managed).toContainText(`voter-${info.project.name}@example.test`);
   await managed.locator("summary", { hasText: "Sửa chuyến" }).click();
   await managed.getByLabel("Quãng đường (km)").fill("25");
+  // The list on the page is out of date until its answer comes: a second change waits for it.
+  let answer = () => {};
+  const late = new Promise<void>((resolve) => { answer = resolve; });
+  await page.route("**/api/staff/rides?v=*", async (route) => { await late; await route.continue(); });
   await managed.getByRole("button", { name: "Lưu thay đổi" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Đã lưu chuyến." })).toHaveCount(1);
+  await expect(managed.getByRole("button", { name: "Lưu thay đổi" })).toBeDisabled();
+  answer();
   await expect(managed).toContainText("25 km");
+  await page.unroute("**/api/staff/rides?v=*");
   await managed.locator("summary", { hasText: "Hủy chuyến" }).click();
   await managed.getByLabel("Lý do (người đã đăng ký đọc được)").fill("Dự báo có bão.");
   await narrow(page);

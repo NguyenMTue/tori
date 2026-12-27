@@ -41,7 +41,7 @@ function RideFields({ ride, stores, locale }: { ride?: StaffRide; stores: Store[
 export function AdminRides({ locale }: { locale: Locale }) {
   const vi = locale === "vi";
   const [asked, setAsked] = useState(0);
-  const { data, error } = useAdminData<StaffRide[]>(`/staff/rides?v=${asked}`);
+  const { data, error, refreshing } = useAdminData<StaffRide[]>(`/staff/rides?v=${asked}`);
   const { data: stores, error: noStores } = useAdminData<Store[]>("/admin/desk-stores");
   const [busy, setBusy] = useState("");
   const [problem, setProblem] = useState<{ key: string; text: string }>();
@@ -104,13 +104,13 @@ export function AdminRides({ locale }: { locale: Locale }) {
             {open && <details><summary>{vi ? "Sửa chuyến" : "Change ride"}<span className="sr-only">: {name}</span></summary>
               <form key={ride.revision} className="admin-panel" onSubmit={(event) => { event.preventDefault(); void send(ride.id, `/staff/rides/${ride.id}`, "PATCH", { ...sent(event.currentTarget), revision: ride.revision }, vi ? "Đã lưu chuyến." : "Ride saved."); }}>
                 <RideFields ride={ride} stores={stores} locale={locale} />
-                <WaitButton type="submit" busy={busy === ride.id} disabled={!!busy} error={failed(ride.id)}>{vi ? "Lưu thay đổi" : "Save changes"}</WaitButton>
+                <WaitButton type="submit" busy={busy === ride.id} disabled={!!busy || refreshing} error={failed(ride.id)}>{vi ? "Lưu thay đổi" : "Save changes"}</WaitButton>
               </form></details>}
             {open && <details><summary>{vi ? "Hủy chuyến" : "Cancel ride"}<span className="sr-only">: {name}</span></summary>
               <form className="admin-panel" onSubmit={(event) => { event.preventDefault(); void send(`cancel-${ride.id}`, `/staff/rides/${ride.id}/cancel`, "POST", { revision: ride.revision, reason: String(new FormData(event.currentTarget).get("reason")).trim() }, vi ? "Đã hủy chuyến." : "Ride cancelled."); }}>
                 <label>{vi ? "Lý do (người đã đăng ký đọc được)" : "Reason (those signed up read it)"}<Input name="reason" required maxLength={500} /></label>
                 <p>{vi ? "Chuyến đã hủy không mở lại được." : "A cancelled ride cannot be opened again."}</p>
-                <WaitButton type="submit" variant="outline" busy={busy === `cancel-${ride.id}`} disabled={!!busy} error={failed(`cancel-${ride.id}`)}>{vi ? "Hủy chuyến này" : "Cancel this ride"}</WaitButton>
+                <WaitButton type="submit" variant="outline" busy={busy === `cancel-${ride.id}`} disabled={!!busy || refreshing} error={failed(`cancel-${ride.id}`)}>{vi ? "Hủy chuyến này" : "Cancel this ride"}</WaitButton>
               </form></details>}
           </li>;
         })}</ul>}
