@@ -592,6 +592,13 @@ There are no offline sales. A small service worker (`frontend/public/counter-sw.
 `/admin` only, stores nothing, and shows a page that says so when the server cannot be
 reached; the page opens again by itself.
 
+### The shop as an app
+
+The shop installs on a phone or a computer: Chrome and Edge show "Install app" in the footer, and on an
+iPhone the footer says to use Share, then Add to Home Screen. A second worker
+(`frontend/public/shop-sw.js`) stores nothing either: a page that cannot be loaded is answered
+with a page that says there is no connection.
+
 ## Browser tests
 
 With Docker, Python 3.12 and uv available, run this from `frontend/` after

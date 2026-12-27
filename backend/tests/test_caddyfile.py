@@ -20,3 +20,16 @@ def test_every_photo_upload_passes_the_larger_limit_of_the_proxy() -> None:
     assert [path for path in uploads if not re.search(pattern[1], path)] == []
     # Everything else keeps the small limit.
     assert not re.search(pattern[1], "/api/trade-ins")
+
+
+def test_a_service_worker_is_not_cached_for_a_day() -> None:
+    frontend = Path(__file__).parents[2] / "frontend"
+    block = re.search(
+        r"@static \{(.*?)\}", (frontend / "Caddyfile").read_text(), re.DOTALL
+    )
+    assert block is not None
+    workers = [
+        f"/{path.name}" for path in sorted((frontend / "public").glob("*-sw.js"))
+    ]
+    assert len(workers) == 2
+    assert [path for path in workers if path not in block[1]] == []

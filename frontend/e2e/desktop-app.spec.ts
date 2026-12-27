@@ -8,6 +8,8 @@ test.use({ serviceWorkers: "allow" });
 const sku = "TORI-WAHOO-RPM-CADENCE-SENSOR-1";
 const headers = (page: Page) => ({ Origin: new URL(page.url()).origin });
 
+const worker = (page: Page) => page.evaluate(async () => (await navigator.serviceWorker.getRegistration())?.active?.scriptURL.split("/").pop());
+
 async function signIn(page: Page, locale: string) {
   await page.goto("/");
   await page.evaluate((language) => localStorage.setItem("tori-locale", language), locale);
@@ -15,13 +17,13 @@ async function signIn(page: Page, locale: string) {
   expect(login.ok(), await login.text()).toBe(true);
 }
 
-test("the desk pages can be installed as an app that opens the counter; the shop cannot", async ({ page }) => {
+test("the desk pages can be installed as an app that opens the counter, apart from the shop", async ({ page }) => {
   await signIn(page, "vi");
   const link = page.locator("link[rel=manifest]");
   await expect(link).toHaveAttribute("href", "/manifest.webmanifest");
   await page.goto("/admin");
   await expect(link).toHaveAttribute("href", "/counter.webmanifest");
-  await page.evaluate(() => navigator.serviceWorker.ready);
+  await expect.poll(() => worker(page)).toBe("counter-sw.js");
 
   const browser = await page.context().newCDPSession(page);
   const { errors, data } = await browser.send("Page.getAppManifest");
@@ -35,10 +37,12 @@ test("the desk pages can be installed as an app that opens the counter; the shop
   expect(manifest.shortcuts.length).toBeGreaterThan(0);
   for (const { src } of manifest.icons) expect((await page.request.get(src)).headers()["content-type"]).toBe("image/png");
 
-  // Back in the shop the desk app is gone, and its worker never answers for a shop page.
+  // Back in the shop the desk app is gone, and its worker does not answer for a shop page.
   await page.goto("/bikes");
   await expect(link).toHaveAttribute("href", "/manifest.webmanifest");
-  expect(await page.evaluate(() => navigator.serviceWorker.controller)).toBeNull();
+  await expect.poll(() => worker(page)).toBe("shop-sw.js");
+  await page.goto("/admin/counter");
+  expect(await page.evaluate(() => navigator.serviceWorker.controller?.scriptURL)).toMatch(/\/counter-sw\.js$/);
 });
 
 for (const [locale, install] of [["vi", "Cài ứng dụng"], ["en", "Install app"]]) test(`the install button shows only when the browser offers it, in ${locale}`, async ({ page }) => {
@@ -67,7 +71,7 @@ for (const [locale, title, again, desk] of [
   await page.evaluate((value) => localStorage.setItem("tori-admin-theme", value), theme);
   await page.goto("/admin/counter");
   await expect(page.getByRole("heading", { level: 1, name: desk })).toBeVisible();
-  await page.evaluate(() => navigator.serviceWorker.ready);
+  await expect.poll(() => worker(page)).toBe("counter-sw.js");
   await context.setOffline(true);
   await page.reload();
   await expect(page.getByRole("heading", { level: 1, name: title })).toBeVisible();
