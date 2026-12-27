@@ -8,7 +8,6 @@ const links = [
   ["bench", { vi: "Ráp thử", en: "Ride Bench" }],
   ["fit", { vi: "Tìm cỡ xe", en: "Find my fit" }],
   ["compare", { vi: "So sánh xe", en: "Compare bikes" }],
-  ["routes", { vi: "Cung đường", en: "Rides" }],
   ["launch", { vi: "Bình chọn", en: "Vote" }],
   ["me/bikes", { vi: "Xe của tôi", en: "My bikes" }],
   ["journal", { vi: "Nhật ký", en: "Journal" }],
