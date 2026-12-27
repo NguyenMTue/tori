@@ -3,6 +3,7 @@
 .store-card h2 { margin: 0 0 var(--s-1); }
 .store-card h3 { margin: var(--s-3) 0 var(--s-1); font-size: var(--h-3); }
 .store-card p { margin: 0 0 var(--s-1); }
+.store-card dl + .toolbar, .store-card .trip + .toolbar { margin-top: var(--s-2); }
 .store-hours { margin: 0; }
 .store-hours > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 var(--s-2); padding-block: .2rem; }
 .store-hours dd { margin: 0; font-variant-numeric: tabular-nums; }
