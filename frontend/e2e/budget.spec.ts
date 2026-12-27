@@ -28,7 +28,7 @@ async function ordered(page: Page) {
 const budgets: [path: string, script: number, prepare?: (page: Page) => Promise<void>][] = [
   ["/", 340],
   ["/bikes", 295],
-  ["/bikes/specialized-sirrus-x-2-0", 482],
+  ["/bikes/specialized-sirrus-x-2-0", 484],  // With the questions and report controls.
   ["/checkout", 361],
   [`/orders/${order}`, 339, ordered],
   ["/admin/orders", 420, signedIn],

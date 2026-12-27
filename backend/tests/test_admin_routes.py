@@ -8,6 +8,8 @@ from fastapi.routing import APIRoute
 from tori.main import app
 
 staff_writes_outside_admin = {
+    "/api/staff/content/{kind}/{key}",
+    "/api/staff/questions/{post_id}/answer",
     "/api/support/hours",
     "/api/support/threads/{thread_id}/claim",
     "/api/support/threads/{thread_id}/close",

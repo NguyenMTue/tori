@@ -19,7 +19,7 @@ import { ProductReviews } from "./reviews";
 import { PartViewer } from "./handover";
 import { BrandLink } from "./bird-mark";
 import { SiteFooter } from "./site-footer";
-import { lazyPage, PageBoundary, PageFailed } from "./lazy-page";
+import { extraPart, lazyPage, PageBoundary, PageFailed } from "./lazy-page";
 import { PhoneMenu, SearchBar, ShopMenu, gearEntries } from "./shop-menu";
 import { CartPage, CartProvider, CartTray } from "./cart";
 import { Look } from "./look";
@@ -42,6 +42,7 @@ import "virtual:theme.css";
 import "./motion.css";
 import "./bench.css";
 
+const Discussion = extraPart(async () => (await import("./discussion")).Discussion);
 const Admin = lazyPage(async () => (await import("./admin")).Admin);
 const Account = lazyPage(async () => (await import("./account")).Account);
 const Privacy = lazyPage(async () => (await import("./privacy")).Privacy);
@@ -167,6 +168,7 @@ function BikePage({ locale, currency }: Display) {
         </>} />
     </article>
     <ProductQuestions locale={locale} slug={bike.slug} />
+    <Discussion key={`talk-${slug}`} topic="product" id={slug} locale={locale} />
     <ProductReviews key={slug} slug={slug} locale={locale} />
   </>;
 }

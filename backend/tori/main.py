@@ -40,6 +40,7 @@ from tori.counter import router as counter_router
 from tori.db import database_engine
 from tori.delivery_trips import router as delivery_trips_router
 from tori.demand_forecast import router as demand_forecast_router
+from tori.discussion import router as discussion_router
 from tori.errors import unprocessable
 from tori.exchange import ExchangeRateApi
 from tori.fit import router as fit_router
@@ -181,6 +182,7 @@ app.include_router(handover_router, prefix="/api")
 app.include_router(journal_router, prefix="/api")
 app.include_router(launch_router, prefix="/api")
 app.include_router(builds_router, prefix="/api")
+app.include_router(discussion_router, prefix="/api")
 app.include_router(rewards_router, prefix="/api")
 app.include_router(point_offers_router, prefix="/api")
 app.include_router(warranty_router, prefix="/api")

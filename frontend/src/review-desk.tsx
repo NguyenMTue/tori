@@ -37,6 +37,7 @@ function ReviewList({ data, setData, error, locale, link }: ListProps) {
     }
   }
   return <div>
+      {!!data?.length && <p><small>{vi ? "Người viết sẽ đọc được lý do bạn ghi khi ẩn đánh giá của họ." : "The author will read the reason you write when you hide their review."}</small></p>}
       {error && <p role="alert">{vi ? "Không thể tải đánh giá." : "Could not load reviews."}</p>}
       {!data && !error && <Loading locale={locale} rows={2} />}
       {data?.length === 0 && <Nothing next={vi ? "Đánh giá hiện ở đây khi khách đã nhận hàng viết đánh giá." : "Reviews appear here once customers who received the product write them."}>{vi ? "Chưa có đánh giá." : "No reviews yet."}</Nothing>}

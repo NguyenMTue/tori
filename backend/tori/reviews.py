@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 from sqlalchemy import ColumnElement, Select, exists, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.orm import Session
 
 from tori.admin_audit import audit_change, product_names
 from tori.auth import count_attempt, half_hour, require_origin
@@ -65,6 +66,7 @@ class OwnReview(ReviewText):
     id: UUID
     display_name: str | None
     hidden: bool
+    reason: str | None = None
 
 
 class PublicReview(ReviewText):
@@ -240,7 +242,20 @@ def own_reviews(slug: str, request: Request, db: Database) -> list[OwnReview]:
         .where(Product.slug == slug, *written_by(user.id))
         .order_by(Review.created_at.desc(), Review.id)
     )
-    return [OwnReview.model_validate(row, from_attributes=True) for row in rows]
+    return [own_view(db, row) for row in rows]
+
+
+def own_view(db: Session, review: Review) -> OwnReview:
+    view = OwnReview.model_validate(review, from_attributes=True)
+    if review.hidden:
+        last = db.scalars(
+            select(ReviewChange)
+            .where(ReviewChange.review_id == review.id)
+            .order_by(ReviewChange.id.desc())
+            .limit(1)
+        ).first()
+        view.reason = last.reason if last and last.for_author else None
+    return view
 
 
 def own_review(db: Database, author: UUID, review_id: UUID) -> Review:
@@ -366,35 +381,38 @@ def moderate(
     review_id: UUID, data: Visibility, request: Request, db: Database
 ) -> Response:
     with db.begin():
-        actor = staff_user(request, db, admin_only=True)
-        review = db.get(Review, review_id, with_for_update=True)
-        if review is None or review.deleted_at is not None:
-            raise HTTPException(404, "Review not found")
-        if review.shown == data.hidden:
-            if review.sample:
-                review.sample_shown = not data.hidden
-            else:
-                review.hidden = data.hidden
-            change = ReviewChange(
-                review_id=review_id,
-                actor_id=actor.id,
-                hidden=data.hidden,
-                reason=removed
-                if account_deleted(db, review.author_id)
-                else data.reason,
-            )
-            db.add(change)
-            db.flush()
-            line = db.get_one(OrderLine, review.line_id)
-            audit_change(
-                db,
-                actor.id,
-                "review.moderate",
-                subject_id=review_id,
-                target=product_names(
-                    db, db.get_one(Variant, line.variant_id).product_id
-                ),
-                changes={"hidden": [not data.hidden, data.hidden]},
-                reason_ref=f"review:{change.id}",
-            )
+        set_visibility(db, staff_user(request, db, admin_only=True).id, review_id, data)
     return Response(status_code=204)
+
+
+def set_visibility(
+    db: Session, actor_id: UUID, review_id: UUID, data: Visibility
+) -> None:
+    """Also used by the queue of reports. The caller holds the transaction."""
+    review = db.get(Review, review_id, with_for_update=True)
+    if review is None or review.deleted_at is not None:
+        raise HTTPException(404, "Review not found")
+    if review.shown == data.hidden:
+        if review.sample:
+            review.sample_shown = not data.hidden
+        else:
+            review.hidden = data.hidden
+        change = ReviewChange(
+            review_id=review_id,
+            actor_id=actor_id,
+            hidden=data.hidden,
+            for_author=True,
+            reason=removed if account_deleted(db, review.author_id) else data.reason,
+        )
+        db.add(change)
+        db.flush()
+        line = db.get_one(OrderLine, review.line_id)
+        audit_change(
+            db,
+            actor_id,
+            "review.moderate",
+            subject_id=review_id,
+            target=product_names(db, db.get_one(Variant, line.variant_id).product_id),
+            changes={"hidden": [not data.hidden, data.hidden]},
+            reason_ref=f"review:{change.id}",
+        )
