@@ -173,8 +173,8 @@ def test_new_questions_about_the_rules_reach_the_assistant(db: Session) -> None:
         assert question not in known
         close = {one.source for one in search(db, question, locale) if one.score > FAR}
         reached += any(f"answer:{key}" in close for key in keys)
-    # 84 when they were written. The assistant can still open the rest by its key.
-    assert reached >= 80
+    # 108 when this was written. The assistant can still open the rest by its key.
+    assert reached >= 104
 
 
 def test_the_answers_know_where_the_deposit_and_the_free_visits_differ() -> None:
