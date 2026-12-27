@@ -88,6 +88,11 @@ test("each failure says what to do", async ({ page }, info) => {
   await expect(page.getByRole("alert")).toHaveText(/Chưa nghe được/);
   await field(page).fill("gõ vậy");
   await expect(page.getByRole("alert")).toHaveCount(0);
+  // It lies over the talk, so it goes away without being asked to.
+  await listen(page);
+  await page.evaluate(() => (window as unknown as With).mics.at(-1)!.onend?.());
+  await expect(page.getByRole("alert")).toHaveText(/Chưa nghe được/);
+  await expect(page.getByRole("alert")).toHaveCount(0, { timeout: 10_000 });
 });
 
 test("listening stops with typing, sending, another language and leaving", async ({ page }) => {
@@ -103,6 +108,8 @@ test("listening stops with typing, sending, another language and leaving", async
   await listen(page);
   await field(page).press("Enter");
   await expect.poll(aborted).toBe(true);
+  await page.waitForTimeout(300);
+  expect(await heard(page).textContent()).not.toContain("Đã dừng nghe"); // It would talk over the chat.
   await say(page, "muộn"); // Its handlers are gone.
   await expect(field(page)).toHaveValue("");
   await hear("done", { mode: "model", product_ids: [], sources: [] });

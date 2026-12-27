@@ -71,7 +71,7 @@ export function VoiceInput({ locale, draft, setDraft, limit, question, announce 
       mic.onresult = mic.onerror = mic.onend = null;
       mic.abort();
     }
-    say(mic ? "stopped" : undefined);
+    say(undefined); // Without a word: the chat may just have said that it reads.
   }
 
   useEffect(() => cancel, [locale, pathname, question]);
@@ -85,6 +85,10 @@ export function VoiceInput({ locale, draft, setDraft, limit, question, announce 
   const problem = said && !["about", "listening", "stopped"].includes(said);
   useEffect(() => {
     if (said && !problem) announce(copy[said]);
+    // It lies over the talk: long enough to read, then out of the way.
+    if (!problem) return;
+    const timer = setTimeout(() => say(undefined), 8000);
+    return () => clearTimeout(timer);
   }, [said]);
 
   function press() {
