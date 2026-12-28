@@ -1,5 +1,5 @@
 import { interfaceLabels } from "./admin-catalogue-fit-helpers";
-import { formatPrice, orderCode, type Locale } from "./api";
+import { formatPrice, orderCode, type Locale, type MakerNote } from "./api";
 import { statusLabel } from "./staff-status";
 
 type Pair = [vi: string, en: string];
@@ -170,6 +170,8 @@ export const fields: Record<string, Field> = {
   name_vi: { words: ["tên tiếng Việt", "Vietnamese name"], write: quoted }, name_en: { words: ["tên tiếng Anh", "English name"], write: quoted },
   title_vi: { words: ["tiêu đề tiếng Việt", "Vietnamese title"], write: quoted }, title_en: { words: ["tiêu đề tiếng Anh", "English title"], write: quoted },
   description_vi: { words: ["mô tả tiếng Việt", "Vietnamese description"], write: quoted }, description_en: { words: ["mô tả tiếng Anh", "English description"], write: quoted },
+  box_contents: { words: ["đồ trong hộp", "box contents"] },
+  assembly: { words: ["ghi chú lắp ráp", "assembly notes"] },
   intro_vi: { words: ["giới thiệu tiếng Việt", "Vietnamese introduction"], write: quoted }, intro_en: { words: ["giới thiệu tiếng Anh", "English introduction"], write: quoted },
   body_vi: { words: ["nội dung tiếng Việt", "Vietnamese text"], write: quoted }, body_en: { words: ["nội dung tiếng Anh", "English text"], write: quoted },
   alt_vi: { words: ["mô tả ảnh tiếng Việt", "Vietnamese photo text"], write: quoted }, alt_en: { words: ["mô tả ảnh tiếng Anh", "English photo text"], write: quoted },
@@ -276,10 +278,32 @@ function written(field: Field, value: unknown, locale: Locale): string {
 const between = (label: string, before: string, after: string, locale: Locale) =>
   locale === "vi" ? `${label} từ ${before} thành ${after}` : `${label} from ${before} to ${after}`;
 
+const makerFields: Record<keyof MakerNote, Field> = {
+  vi: { words: ["nội dung tiếng Việt", "Vietnamese text"], write: quoted },
+  en: { words: ["nội dung tiếng Anh", "English text"], write: quoted },
+  source_url: { words: ["liên kết của hãng", "maker’s link"], write: quoted },
+  accessed_on: { words: ["ngày tra cứu", "date checked"], write: day },
+};
+
+function makerEdits(values: unknown[]) {
+  const [before, after] = (values.length > 1 ? values : [null, values[0]]) as (MakerNote | null)[];
+  return (Object.keys(makerFields) as (keyof MakerNote)[]).flatMap((key) => {
+    const oldValue = before?.[key] || null;
+    const newValue = after?.[key] || null;
+    return oldValue === newValue ? [] : [{ key, oldValue, newValue }];
+  });
+}
+
 function phrases(name: string, values: unknown[], locale: Locale): string[] {
   const field = fields[name];
   if (!field) return [];
   const label = pick(locale, field.words);
+  if (name === "box_contents" || name === "assembly") {
+    return makerEdits(values).map(({ key, oldValue, newValue }) => {
+      const part = makerFields[key];
+      return between(`${label} — ${pick(locale, part.words)}`, written(part, oldValue, locale), written(part, newValue, locale), locale);
+    });
+  }
   if (name === "holidays") {
     const [before, after] = (values.length > 1 ? values : [{}, values[0]]) as Record<string, string | null>[];
     const hours = (days: typeof before, date: string) => date in days ? days[date] ?? pick(locale, shut) : pick(locale, ["như thường lệ", "as usual"]);
@@ -301,6 +325,12 @@ export const kindName = (action: string, locale: Locale) => kinds[action] ? pick
 /** The sentence of `happened` in pieces: a text in the other language names it, and staff's own words stand alone. */
 export function pieces(entry: Change, locale: Locale): { text: string; lang?: Locale }[] {
   const marked: { text: string; lang?: Locale }[] = Object.entries(entry.changes ?? {}).flatMap(([name, values]) => {
+    if (name === "box_contents" || name === "assembly") {
+      return makerEdits(values).flatMap(({ key, oldValue, newValue }) =>
+        (key === "vi" || key === "en") && key !== locale
+          ? [oldValue, newValue].flatMap((value) => value ? [{ text: quoted(value as never, locale), lang: key }] : [])
+          : []);
+    }
     const lang = name.endsWith("_vi") ? "vi" : name.endsWith("_en") ? "en" : locale;
     return lang === locale ? [] : values.filter((value) => typeof value === "string" && value).map((value) => ({ text: quoted(value as never, locale), lang }));
   });
