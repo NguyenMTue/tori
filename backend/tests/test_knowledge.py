@@ -17,6 +17,7 @@ import pytest
 import test_checkout
 from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.orm import Session
+
 from tori import knowledge, vectors
 from tori.account_mail import test_ride_reminder_lead
 from tori.assistant_ai import CLOSE, FAR

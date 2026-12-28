@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from test_cash import sign_in
 from test_checkout import headers, origin, staff_login, start_guest
 from test_rewards import buyer_id
+
 from tori.account_mail import (
     FakeMailtrap,
     MailThrottled,

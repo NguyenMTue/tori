@@ -51,6 +51,7 @@ from test_rewards import (
     ledger,
     split_delivery,
 )
+
 from tori import point_offers, suggestions
 from tori.db import database_engine
 from tori.models import (

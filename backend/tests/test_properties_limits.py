@@ -6,6 +6,7 @@ import pytest
 from fastapi import HTTPException
 from hypothesis import given, settings
 from hypothesis import strategies as st
+
 from tori import account_security, auth
 from tori.models import User
 

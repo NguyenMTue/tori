@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import event, func, select, text
 from sqlalchemy.orm import Session
 from test_checkout import checkout_data, headers, pay_request, pickup_slot
+
 from tori import public_stock
 from tori.auth import token_hash
 from tori.checkout import guest_cookie
