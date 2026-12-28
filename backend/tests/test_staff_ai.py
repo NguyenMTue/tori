@@ -16,6 +16,7 @@ from fake_claude import Server
 from fastapi.testclient import TestClient
 from pydantic import JsonValue
 from sqlalchemy import delete, event, func, select, update
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from test_checkout import headers, staff_login
 from test_reviews import Shop
@@ -477,3 +478,80 @@ def test_a_draft_writes_only_what_it_cost(
     with tables_written() as written:
         shop.admin.post(f"{path}/description-draft", headers=headers)
     assert "products" in written
+
+
+def broken(*_: object, **__: object) -> None:
+    raise SQLAlchemyError
+
+
+def test_a_draft_that_cannot_finish_says_why(monkeypatch: pytest.MonkeyPatch) -> None:
+    _, helper, thread = chat("Alo")
+    server = model(monkeypatch, "Dạ, mình chào bạn.")
+    for name, value in (("reserve", broken), ("PROMPT_BYTES", 1)):
+        with monkeypatch.context() as patch:
+            patch.setattr(staff_ai, name, value)
+            assert code(draft(helper, thread)) == (409, "unavailable")
+    assert not server.requests
+    server.delay = 1
+    with monkeypatch.context() as patch:
+        patch.setattr(staff_ai, "DEADLINE", 0.05)
+        assert code(draft(helper, thread)) == (409, "timeout")
+    server.delay = 0
+    # A reply that did not come to its end is no draft.
+    server.script = [[("look_up", {})]]
+    assert code(draft(helper, thread)) == (409, "unavailable")
+    # Writing down the cost fails: the draft is still handed over.
+    server.script = [["Dạ, mình chào bạn."]]
+    monkeypatch.setattr(staff_ai, "settle", broken)
+    assert draft(helper, thread)[0] == 200
+
+
+def test_a_reply_answers_the_customer_behind_what_staff_said(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    server = model(monkeypatch, "Dạ, mình xem giúp bạn nhé.")
+    _, helper, thread = chat("Mình muốn tư vấn xe")
+
+    def say(text: str) -> None:
+        url = f"/api/support/threads/{thread}/messages"
+        assert helper.post(url, json=message(text)).status_code == 200
+
+    say("Bạn chờ mình chút")
+    assert draft(helper, thread)[0] == 200
+    asked = json.loads(server.requests[0]["messages"][-1]["content"])
+    assert asked["question"] == "Mình muốn tư vấn xe"
+    assert asked["staff_have_said_since"] == "Bạn chờ mình chút"
+    for _ in range(19):  # The twenty messages that are read are now all from staff.
+        say("Alo")
+    assert code(draft(helper, thread)) == (409, "unfounded")
+
+
+def test_the_limits_of_descriptions_and_summaries(
+    shop: Shop, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = f"/api/admin/products/{shop.sku}"
+    missing = shop.admin.post(
+        "/api/admin/products/no-such/description-draft", headers=headers
+    )
+    assert missing.status_code == 404
+    specified(shop.sku, {"Frame": "Aluminium alloy"})
+    with Session(database_engine()) as db, db.begin():
+        product = db.scalars(select(Product).where(Product.slug == shop.sku)).one()
+        product.provenance = {"weight": "12 kg"}
+    # One language only is no description.
+    server = model(monkeypatch, "Khung nhôm.")
+    one = shop.admin.post(f"{path}/description-draft", headers=headers)
+    assert (one.status_code, one.json()["detail"]["code"]) == (409, "unfounded")
+    assert "12 kg" in sent_to(server)
+    # A phone number that the model writes does not reach the page.
+    model(monkeypatch, "Khung nhôm. Gọi 0912 345 678.\n===\nAluminium frame.")
+    both = shop.admin.post(f"{path}/description-draft", headers=headers)
+    assert (both.json()["vi"], both.json()["left_out"]) == ("Khung nhôm.", 1)
+    # Reviews beyond the size limit are not read, and the page is told how many were.
+    add_reviews(shop.buy(), ["Yên cứng"] * 5)
+    model(monkeypatch, "Có người chê yên cứng.")
+    monkeypatch.setattr(staff_ai, "REVIEW_BYTES", 25)
+    reply = shop.admin.post(
+        f"{path}/review-summary", headers=headers, json={"locale": "vi"}
+    )
+    assert (reply.json()["real"], reply.json()["used"]) == (5, 2), reply.text

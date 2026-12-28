@@ -7,6 +7,7 @@ from fake_claude import Server
 from fastapi.testclient import TestClient
 from httpx2 import Response
 from sqlalchemy import delete, select, update
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from test_checkout import headers
 
@@ -164,3 +165,21 @@ def test_the_chat_limit_the_origin_and_the_length_are_checked(
     statuses = [ask(client).status_code for _ in range(3)]
     assert statuses[0] == 200 and 429 in statuses
     assert len(server.requests) == statuses.count(200)
+
+
+def test_a_database_that_fails_around_the_model_is_not_an_error_page(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(*_: object) -> None:
+        raise SQLAlchemyError
+
+    server = use(monkeypatch, Server([["fit-basics"]]))
+    with monkeypatch.context() as patch:
+        patch.setattr(workshop_advice, "reserve", broken)
+        assert ask(client).json() == {"service": None, "answered": False}
+    assert server.requests == []
+    assert last_turn() == ("fallback", "unavailable", 0)
+    # The cost cannot be settled: the whole reservation stays charged.
+    monkeypatch.setattr(workshop_advice, "settle", broken)
+    assert ask(client).json() == {"service": "fit-basics", "answered": True}
+    assert spent() == assistant_ai.MAX_ROUND_COST
