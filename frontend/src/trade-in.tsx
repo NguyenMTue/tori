@@ -161,7 +161,7 @@ export function TradeInDesk({ locale, admin }: { locale: Locale; admin: boolean 
           {text("Listed for resale as", "Đã đăng bán lại với mã")} <strong>{row.resale_code}</strong> ·{" "}
           <Link className="link" to={`/bikes/${encodeURIComponent(row.resale_slug)}`}>{text("View listing", "Xem trang bán")}</Link> ·{" "}
           <Link className="link" to={`/admin/products/${encodeURIComponent(row.resale_slug)}`}>{text("Photos & product", "Ảnh & sản phẩm")}</Link>
-        </p> : <p><Button type="button" variant="outline" onClick={() => { setResaleDraft({ trade_in_id: row.id, store_id: row.received_store_id ?? row.store_id, bike: row.bike, condition: row.condition }); setView("resale"); }}>{text("List for resale", "Đăng bán lại xe cũ")}</Button></p>)}
+        </p> : <p><Button type="button" variant="outline" onClick={() => { setResaleDraft({ trade_in_id: row.id, store_id: row.received_store_id ?? row.store_id }); setView("resale"); }}>{text("List for resale", "Đăng bán lại xe cũ")}</Button></p>)}
         {row.proposed_vnd != null ? <>
           <p className="notice" data-tone="info">{text("Waiting for an administrator", "Chờ quản trị viên duyệt")}: {formatPrice(row.proposed_vnd, locale, "VND")}{row.proposed_note && ` · ${row.proposed_note}`}</p>
           {admin && !row.order_id && <form onSubmit={(event) => {

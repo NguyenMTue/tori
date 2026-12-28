@@ -88,6 +88,20 @@ def publish_listing(admin: TestClient, row: dict[str, Any]) -> dict[str, Any]:
     return dict(published.json())
 
 
+@pytest.mark.parametrize("tyres", [None, "", "unsafe"])
+def test_pre_owned_draft_requires_a_valid_outcome_for_each_check(
+    shop: Shop, tyres: str | None
+) -> None:
+    _, admin, _, stores = shop
+    body = sample_payload(stores[0], price_vnd=None)
+    if tyres is None:
+        del body["inspection_checks"]["tyres"]
+    else:
+        body["inspection_checks"]["tyres"] = tyres
+    response = admin.post("/api/admin/pre-owned", headers=headers, json=body)
+    assert response.status_code == 422, response.text
+
+
 def test_staff_inspect_but_cannot_price_or_publish(shop: Shop) -> None:
     _, admin, sku, stores = shop
     path = "/api/admin/pre-owned"
@@ -311,6 +325,8 @@ def test_trade_in_to_pre_owned_resale_end_to_end(shop: Shop) -> None:
     assert resale["available"] == 1
     assert resale["sold"] is False
     assert resale["unit_code"].startswith("TI-")
+    for field in ("name_vi", "name_en", "condition_vi", "condition_en"):
+        assert resale[field] == sample_payload(stores[0])[field]
 
     # The received trade-in list now points to the resale listing.
     updated_rows = admin.get("/api/admin/trade-ins?view=received").json()

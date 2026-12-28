@@ -16,8 +16,6 @@ import { Loading, Nothing, WaitButton } from "./states";
 export type ResaleDraft = {
   trade_in_id: string;
   store_id: number;
-  bike: string;
-  condition: string;
 };
 
 type Checks = Record<"frame" | "brakes" | "drivetrain" | "wheels" | "tyres", InspectionStatus>;
@@ -72,7 +70,8 @@ function InspectionSelects({ locale, defaults }: { locale: Locale; defaults?: Ch
   return <div className="grid gap-2 sm:grid-cols-5">
     {inspectionParts.map(({ key, vi, en }) => <label key={key}>
       {locale === "vi" ? vi : en}
-      <NativeSelect name={`check_${key}`} defaultValue={defaults?.[key] ?? "good"}>
+      <NativeSelect name={`check_${key}`} required defaultValue={defaults?.[key] ?? ""}>
+        <NativeSelectOption value="" disabled>{locale === "vi" ? "Chọn kết quả" : "Choose an outcome"}</NativeSelectOption>
         {ratingOrder.map((rating) => <NativeSelectOption key={rating} value={rating}>{inspectionRatings[rating][locale]}</NativeSelectOption>)}
       </NativeSelect>
     </label>)}
@@ -219,10 +218,10 @@ export function PreOwnedDesk({ locale, admin, draft, clearDraft }: {
     <section className="admin-panel" aria-labelledby="new-resale-title">
       <h2 id="new-resale-title">{vi ? "Đăng bán xe cũ đã kiểm tra" : "List an inspected pre-owned bike"}</h2>
       <p>{vi
-        ? "Mỗi chiếc xe cũ chỉ bán đúng 1 chiếc với mã riêng. Ảnh khách gửi khi thu cũ luôn được giữ kín; ảnh đăng bán công khai tải lên ở trang sản phẩm sau khi tạo."
-        : "Each pre-owned bike is listed as a single unique unit with its own code. Customer trade-in photos stay private; upload public shop photos on the product page after creating."}</p>
+        ? "Mỗi chiếc xe cũ chỉ bán đúng 1 chiếc với mã riêng. Thông tin và ảnh khách gửi khi thu cũ được giữ kín. Hãy tự viết tên và tình trạng xe bằng cả hai ngôn ngữ, rồi tải ảnh của cửa hàng lên trang sản phẩm sau khi tạo."
+        : "Each pre-owned bike has its own code. Customer trade-in details and photos stay private. Write the public name and condition in both languages, then upload shop photos on the product page after creating the draft."}</p>
       {draft && <p className="notice" data-tone="info">
-        {vi ? `Đang tạo từ yêu cầu thu cũ ${draft.trade_in_id.slice(0, 8).toUpperCase()}: ${draft.bike}` : `Listing from trade-in ${draft.trade_in_id.slice(0, 8).toUpperCase()}: ${draft.bike}`}{" "}
+        {vi ? `Đang tạo từ yêu cầu thu cũ ${draft.trade_in_id.slice(0, 8).toUpperCase()}` : `Listing from trade-in ${draft.trade_in_id.slice(0, 8).toUpperCase()}`}{" "}
         {clearDraft && <Button type="button" variant="outline" onClick={clearDraft}>{vi ? "Tạo xe lẻ không gắn thu cũ" : "Switch to standalone entry"}</Button>}
       </p>}
       <form key={draft?.trade_in_id ?? "standalone"} className="checkout-fields" onSubmit={(event) => void create(event)}>
@@ -249,8 +248,8 @@ export function PreOwnedDesk({ locale, admin, draft, clearDraft }: {
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2">
-            <label>{vi ? "Tên tiếng Việt" : "Vietnamese name"}<Input name="name_vi" lang="vi" required maxLength={180} defaultValue={draft?.bike ?? ""} /></label>
-            <label>{vi ? "Tên tiếng Anh" : "English name"}<Input name="name_en" lang="en" required maxLength={180} defaultValue={draft?.bike ?? ""} /></label>
+            <label>{vi ? "Tên tiếng Việt" : "Vietnamese name"}<Input name="name_vi" lang="vi" required maxLength={180} /></label>
+            <label>{vi ? "Tên tiếng Anh" : "English name"}<Input name="name_en" lang="en" required maxLength={180} /></label>
             <label>{vi ? "Mô tả tiếng Việt (không bắt buộc)" : "Vietnamese description (optional)"}<Textarea name="description_vi" lang="vi" maxLength={5000} /></label>
             <label>{vi ? "Mô tả tiếng Anh (không bắt buộc)" : "English description (optional)"}<Textarea name="description_en" lang="en" maxLength={5000} /></label>
           </div>
@@ -273,8 +272,8 @@ export function PreOwnedDesk({ locale, admin, draft, clearDraft }: {
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2">
-            <label>{vi ? "Ghi rõ tình trạng (tiếng Việt)" : "Condition details (Vietnamese)"}<Textarea name="condition_vi" lang="vi" required maxLength={1000} defaultValue={draft?.condition ?? ""} /></label>
-            <label>{vi ? "Ghi rõ tình trạng (tiếng Anh)" : "Condition details (English)"}<Textarea name="condition_en" lang="en" required maxLength={1000} defaultValue={draft?.condition ?? ""} /></label>
+            <label>{vi ? "Ghi rõ tình trạng (tiếng Việt)" : "Condition details (Vietnamese)"}<Textarea name="condition_vi" lang="vi" required maxLength={1000} /></label>
+            <label>{vi ? "Ghi rõ tình trạng (tiếng Anh)" : "Condition details (English)"}<Textarea name="condition_en" lang="en" required maxLength={1000} /></label>
           </div>
 
           <fieldset>
