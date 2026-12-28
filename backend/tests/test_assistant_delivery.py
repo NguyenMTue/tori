@@ -2,6 +2,7 @@
 
 import pytest
 from pydantic import JsonValue
+
 from tori.assistant_delivery import Place, destinations, sent, wanted_at
 
 CAN_THO = Place(

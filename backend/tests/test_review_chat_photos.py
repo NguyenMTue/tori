@@ -18,6 +18,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 from test_admin import png
 from test_returns import needs_decoder
+
 from tori.db import Base, database_engine
 from tori.models import ReturnPhoto
 from tori.return_photos import drop_left_photos

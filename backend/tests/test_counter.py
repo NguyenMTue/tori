@@ -21,6 +21,7 @@ from test_admin_products import add, draft, edit, only, publish
 from test_cash import sign_in
 from test_checkout import add_code, headers, order_mails, origin, staff_login
 from test_size_exchange import add_size
+
 from tori.db import database_engine
 from tori.main import app
 from tori.models import (

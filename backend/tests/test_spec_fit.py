@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 
 import pytest
+
 from tori.models import Product
 from tori.spec_fit import lines, mounting, placement, specification_fit
 

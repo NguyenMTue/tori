@@ -24,6 +24,7 @@ from test_checkout import (
     staff_login,
 )
 from test_size_exchange import act, add_size, asked, bought, done
+
 from tori.account_deletion import erase, lock_history
 from tori.admin_audit import reasons
 from tori.auth import passwords

@@ -3,6 +3,7 @@
 import pytest
 from pydantic import JsonValue
 from test_assistant_grounding import ESCAPE, FX, RULES, product
+
 from tori.assistant_ai import _needs_person
 from tori.assistant_grounding import Grounding, kinds_in
 from tori.assistant_shop import named_in

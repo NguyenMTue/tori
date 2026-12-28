@@ -17,6 +17,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 from test_account_deletion import wait_until_blocking
 from test_rewards import past_order
+
 from tori.auth import session_cookie, token_hash
 from tori.db import database_engine
 from tori.main import app
