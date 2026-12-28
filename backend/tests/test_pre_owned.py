@@ -1,3 +1,5 @@
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -8,6 +10,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
+from test_admin_csv import encode, post_file
 from test_cash import cash_headers, sign_in
 from test_checkout import (
     audit_actions,
@@ -19,11 +22,12 @@ from test_checkout import (
     staff_login,
 )
 from test_counter import close_till, open_till, sold
-from test_rewards import buyer_id, capture, card_order, collect
+from test_rewards import buyer_id, capture, card_order, collect, return_unit
 
+from tori.admin_csv import fingerprint
 from tori.db import database_engine
 from tori.main import app
-from tori.models import AdminAuditEvent, Brand, TradeIn
+from tori.models import AdminAuditEvent, Brand, Store, TradeIn
 from tori.rates import database_time
 
 pytestmark = test_checkout.pytestmark
@@ -362,6 +366,125 @@ def test_public_catalogue_search_detail_and_single_unit_purchase(shop: Shop) -> 
     )
     assert republish.status_code == 409
     assert republish.json()["detail"]["code"] == "pre_owned_sold"
+
+
+@pytest.mark.parametrize("after_sale", [False, True])
+def test_stock_changes_cannot_duplicate_or_restock_a_sold_bike(
+    shop: Shop, after_sale: bool
+) -> None:
+    buyer, admin, _, stores = shop
+    store = stores[0]
+    created = admin.post(
+        "/api/admin/pre-owned", headers=headers, json=sample_payload(store)
+    )
+    assert created.status_code == 201, created.text
+    sku = created.json()["unit_code"]
+    path = f"/api/admin/stock/{store}"
+    with Session(database_engine()) as db:
+        store_code = db.get_one(Store, store).code
+
+    def stock() -> dict[str, Any]:
+        (lot,) = admin.get(path, params={"sku": sku}).json()
+        return dict(lot)
+
+    def csv_refused(count: int, code: str) -> None:
+        lot = stock()
+        raw = encode(
+            [
+                {
+                    "store": store_code,
+                    "sku": sku,
+                    "lot": lot["lot"],
+                    "on_hand": str(count),
+                    "revision": str(lot["revision"]),
+                }
+            ]
+        )
+        preview = post_file(admin, "stock/preview", raw).json()
+        applied = post_file(admin, "stock/apply", raw, fingerprint(raw, "stock")).json()
+        assert preview["errors"] == applied["errors"] == [{"row": 2, "code": code}]
+
+    if not after_sale:
+        csv_refused(5, "pre_owned_single_unit")
+        assert stock()["on_hand"] == 1
+        return
+    order_id = card_order(buyer, sku, store)
+    capture(order_id)
+    collect(admin, order_id)
+    lot = stock()
+    refused = admin.post(
+        path,
+        headers=headers,
+        json={
+            "sku": sku,
+            "lot": lot["lot"],
+            "action": "adjust",
+            "delta": 1,
+            "revision": lot["revision"],
+            "reason": "Count check",
+        },
+    )
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"]["code"] == "pre_owned_return_required"
+    csv_refused(1, "pre_owned_return_required")
+    assert stock()["on_hand"] == 0
+
+    assert return_unit(buyer, admin, order_id, 0) == 7_500_000
+    assert stock()["on_hand"] == 1
+    second_order = card_order(buyer, sku, store)
+    assert second_order != order_id
+    capture(second_order)
+    assert stock()["on_hand"] == 0
+
+
+def test_distinct_lots_cannot_both_receive_the_same_bike(shop: Shop) -> None:
+    _, admin, _, stores = shop
+    store = stores[0]
+    created = admin.post(
+        "/api/admin/pre-owned", headers=headers, json=sample_payload(store)
+    )
+    assert created.status_code == 201, created.text
+    sku = created.json()["unit_code"]
+    path = f"/api/admin/stock/{store}"
+    removed = admin.post(
+        path,
+        headers=headers,
+        json={
+            "sku": sku,
+            "lot": "resale",
+            "action": "adjust",
+            "delta": -1,
+            "revision": 1,
+            "reason": "Count check",
+        },
+    )
+    assert removed.status_code == 200, removed.text
+    both = Barrier(2)
+
+    def receive(lot: str) -> int:
+        with TestClient(app, base_url=origin, client=(lot + sku, 5000)) as operator:
+            staff_login(operator, store)
+            both.wait(timeout=10)
+            result = operator.post(
+                path,
+                headers=headers,
+                json={
+                    "sku": sku,
+                    "lot": lot,
+                    "action": "receive",
+                    "delta": 1,
+                    "revision": 0,
+                    "reason": "Count check",
+                },
+            )
+            if result.status_code == 409:
+                assert result.json()["detail"]["code"] == "pre_owned_single_unit"
+            return result.status_code
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert sorted(pool.map(receive, ("lot-a", "lot-b"))) == [200, 409]
+    lots = admin.get(path, params={"sku": sku}).json()
+    assert sum(lot["on_hand"] for lot in lots) == 1
 
 
 @pytest.mark.parametrize("at_counter", [False, True])
