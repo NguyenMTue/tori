@@ -124,12 +124,13 @@ function ProductEditor({ locale, role }: { locale: Locale; role: string }) {
   const path = `/admin/products/${encodeURIComponent(slug)}?locale=${locale}`;
   const { data, setData, error } = useAdminData<Product>(path);
   const categoryList = useAdminData<Category[]>("/admin/categories");
-  const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved" | "conflict" | "error" | "no_photo" | "not_ready" | "brand_retired" | "maker_source">("idle");
+  const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved" | "conflict" | "error" | "no_photo" | "not_ready" | "brand_retired" | "maker_source" | "maker_source_future">("idle");
   const [retiredBrand, setRetiredBrand] = useState("");
   const details = useRef<HTMLFormElement>(null);
   // Publishing without a photo is asked about first; this keeps which button was pressed.
   const [asking, setAsking] = useState<{ publish: boolean }>();
   const readonly = role !== "admin";
+  const shopToday = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Ho_Chi_Minh" });
   const brandList = useAdminData<Brand[]>(readonly ? null : "/admin/brands");
   const tagList = useAdminData<Tag[]>(readonly ? null : "/admin/tags");
   const messages = {
@@ -137,6 +138,7 @@ function ProductEditor({ locale, role }: { locale: Locale; role: string }) {
     conflict: vi ? "Sản phẩm đã thay đổi. Tải lại trang trước khi lưu." : "The product changed. Reload before saving.",
     error: vi ? "Không lưu được thay đổi." : "Could not save changes.",
     maker_source: vi ? "Với mỗi ghi chú, hãy nhập nội dung, liên kết của hãng và ngày tra cứu." : "For each note, enter text, the maker’s link, and the date you checked it.",
+    maker_source_future: vi ? "Ngày tra cứu không được sau ngày hôm nay." : "The date checked cannot be after today.",
     no_photo: vi ? "Chưa đăng bán: sản phẩm chưa có ảnh." : "Not published: there is no photo yet.",
     not_ready: vi ? "Chưa đăng bán được. Xem mục còn thiếu ở đầu trang." : "It cannot be published yet. See what is missing at the top of the page.",
     brand_retired: vi ? `Thương hiệu ${retiredBrand} vừa ngừng dùng. Hãy chọn thương hiệu khác.` : `The brand ${retiredBrand} was just retired. Choose another one.`,
@@ -184,7 +186,7 @@ function ProductEditor({ locale, role }: { locale: Locale; role: string }) {
       const code = e instanceof RequestError ? e.code : undefined;
       if (code === "no_photo") setAsking({ publish });
       if (code === "brand_retired") setRetiredBrand(brandList.data?.find((row) => row.code === rawBrand)?.name ?? rawBrand);
-      setSaveStatus(code === "no_photo" || code === "not_ready" || code === "brand_retired" ? code : e instanceof RequestError && e.status === 409 ? "conflict" : "error");
+      setSaveStatus(code === "no_photo" || code === "not_ready" || code === "brand_retired" || code === "maker_source_future" ? code : e instanceof RequestError && e.status === 409 ? "conflict" : "error");
     }
   }
 
@@ -266,7 +268,7 @@ function ProductEditor({ locale, role }: { locale: Locale; role: string }) {
                 <label>{vi ? "Nội dung tiếng Việt" : "Vietnamese text"}<textarea name={`${key}-vi`} lang="vi" defaultValue={data[key]?.vi} maxLength={5000} /></label>
                 <label>{vi ? "Nội dung tiếng Anh" : "English text"}<textarea name={`${key}-en`} lang="en" defaultValue={data[key]?.en} maxLength={5000} /></label>
                 <label>{vi ? "Liên kết của hãng" : "Maker’s link"}<input name={`${key}-source_url`} type="url" defaultValue={data[key]?.source_url} maxLength={2083} /></label>
-                <label>{vi ? "Ngày tra cứu" : "Date checked"}<input name={`${key}-accessed_on`} type="date" defaultValue={data[key]?.accessed_on} /></label>
+                <label>{vi ? "Ngày tra cứu" : "Date checked"}<input name={`${key}-accessed_on`} type="date" max={shopToday} defaultValue={data[key]?.accessed_on} /></label>
               </fieldset>)}
             </>}
             {!readonly && <WaitButton type="submit" busy={saveStatus === "saving"} disabled={saveStatus === "conflict"}>{vi ? "Lưu thay đổi" : "Save changes"}</WaitButton>}

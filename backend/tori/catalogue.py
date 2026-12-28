@@ -16,6 +16,7 @@ from pydantic import (
     HttpUrl,
     JsonValue,
     StringConstraints,
+    field_validator,
     model_validator,
 )
 from sqlalchemy import (
@@ -136,6 +137,16 @@ class MakerNote(BaseModel):
     en: Annotated[str, StringConstraints(strip_whitespace=True, max_length=5000)] = ""
     source_url: HttpUrl
     accessed_on: date
+
+    @field_validator("accessed_on", mode="before")
+    @classmethod
+    def calendar_date(cls, value: object) -> object:
+        if (
+            not isinstance(value, str)
+            or re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value) is None
+        ):
+            raise ValueError("Use a calendar date in YYYY-MM-DD format")
+        return value
 
     @model_validator(mode="after")
     def has_text(self) -> "MakerNote":

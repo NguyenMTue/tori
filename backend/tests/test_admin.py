@@ -2,6 +2,7 @@ import json
 import os
 import shutil
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from pathlib import Path
 from struct import pack, unpack
 from typing import Any
@@ -20,7 +21,7 @@ from sqlalchemy import delete, select, text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
 
-from tori import product_photos
+from tori import admin, product_photos
 from tori.admin_audit import audit_change
 from tori.auth import passwords
 from tori.db import database_engine
@@ -606,7 +607,11 @@ def test_flat_backend_container_can_use_external_photo_storage(
 
 def test_bike_maker_notes_are_sourced_localized_and_optional(
     workspace: tuple[str, str, str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr(
+        admin, "database_time", lambda db: datetime(2026, 12, 27, 18, tzinfo=UTC)
+    )
     unique, path, slug = workspace
     client = TestClient(app, base_url=origin, client=(unique, 5000))
     visitor = TestClient(app, base_url=origin)
@@ -640,6 +645,8 @@ def test_bike_maker_notes_are_sourced_localized_and_optional(
         {"en": box["en"]},
         {**box, "source_url": "javascript:alert(1)"},
         {**box, "accessed_on": "not a date"},
+        {**box, "accessed_on": 0},
+        {**box, "accessed_on": "0"},
         {**box, "vi": " ", "en": " "},
     ):
         assert (
@@ -647,6 +654,16 @@ def test_bike_maker_notes_are_sourced_localized_and_optional(
                 path, json={**body, "box_contents": invalid}, headers=headers
             ).status_code
             == 422
+        )
+    for field in ("box_contents", "assembly"):
+        future = client.patch(
+            path,
+            json={**body, field: {**box, "accessed_on": "2026-12-29"}},
+            headers=headers,
+        )
+        assert (
+            future.status_code == 422
+            and future.json()["detail"]["code"] == "maker_source_future"
         )
     saved = client.patch(
         path, json={**body, "box_contents": box, "assembly": assembly}, headers=headers

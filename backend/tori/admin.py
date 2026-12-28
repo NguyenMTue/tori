@@ -44,6 +44,7 @@ from tori.models import (
     Variant,
 )
 from tori.models import Product as CatalogueProduct
+from tori.rates import database_time, local_time
 
 router = APIRouter(prefix="/admin")
 Locale = Literal["vi", "en"]
@@ -642,6 +643,11 @@ def edit_product(
         data.box_contents is not None or data.assembly is not None
     ):
         raise HTTPException(422, "Maker notes are for bikes only")
+    notes = [note for note in (data.box_contents, data.assembly) if note is not None]
+    if notes:
+        today = database_time(db).astimezone(local_time).date()
+        if any(note.accessed_on > today for note in notes):
+            raise HTTPException(422, detail={"code": "maker_source_future"})
     if "box_contents" in data.model_fields_set:
         bike.box_contents = (
             data.box_contents.model_dump(mode="json")
