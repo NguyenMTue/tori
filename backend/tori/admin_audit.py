@@ -15,6 +15,7 @@ from tori.models import (
     DeskStockMovement,
     DiscussionPost,
     FrameSerial,
+    GroupRide,
     LaunchBuild,
     OrderHistory,
     Product,
@@ -112,6 +113,9 @@ AuditAction = Literal[
     "reward.offer",
     "reward.rule",
     "review.moderate",
+    "ride.cancel",
+    "ride.change",
+    "ride.create",
     "service.edit",
     "shipment.deliver",
     "shipment.dispatch",
@@ -193,8 +197,10 @@ AuditField = Literal[
     "intro_en",
     "intro_vi",
     "item",
+    "km",
     "lead_days",
     "left_out",
+    "level",
     "lifecycle",
     "lot",
     "lowest_vnd",
@@ -404,6 +410,8 @@ def reason_query(row: AdminAuditEvent) -> Select[Any] | None:
             LaunchBuild.id == UUID(subject),
             LaunchBuild.reviewed_at == datetime.fromisoformat(key),
         )
+    elif kind == "ride":
+        reason, where = GroupRide.cancel_reason, (GroupRide.id == UUID(subject),)
     elif kind == "post":
         reason = DiscussionPost.moderation_reason
         where = (
