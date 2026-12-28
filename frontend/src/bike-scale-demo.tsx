@@ -1,6 +1,7 @@
 import type { BikeMedia, Locale } from "./api";
 import { Viewer } from "./media";
 import { usePageTitle } from "./page-title";
+import "./bike-scale-demo.css";
 
 const media: BikeMedia = {
   glb_path: "/pilot/road.glb",
@@ -8,6 +9,7 @@ const media: BikeMedia = {
   angle_paths: ["/pilot/road-side.webp"],
   reference_size: null,
 };
+const quickLookMedia: BikeMedia = { ...media, poster_path: media.angle_paths[0], angle_paths: [] };
 
 export function BikeScaleDemo({ locale }: { locale: Locale }) {
   const vi = locale === "vi";
@@ -17,12 +19,13 @@ export function BikeScaleDemo({ locale }: { locale: Locale }) {
   return <>
     <h1>{name}</h1>
     <p>{vi ? "Đây là xe mẫu không thương hiệu, không phải mẫu xe đang bán." : "This is an unbranded demonstration bike, not a model for sale."}</p>
-    {quickLook && <figure>
-      <a href="/pilot/road.usdz#allowsContentScaling=0" rel="ar">
-        <img src="/pilot/road-poster-640.webp" width={160} height={100} alt={vi ? "Xem xe mẫu bằng AR trên iPhone" : "View the demo bike in AR on iPhone"} />
+    {quickLook && <figure className="bike-quick-look">
+      <a href="/pilot/road.usdz#allowsContentScaling=0" rel="ar" aria-labelledby="bike-quick-look-label">
+        <img src="/pilot/road-poster-640.webp" srcSet="/pilot/road-poster-640.webp 640w, /pilot/road-poster.webp 1440w"
+          sizes="100vw" width={640} height={400} alt={name} />
       </a>
-      <figcaption>{vi ? "Chạm vào ảnh để xem xe mẫu ở kích thước thật bằng AR." : "Tap the image to see the demo bike at full scale in AR."}</figcaption>
+      <figcaption className="button inverse" id="bike-quick-look-label">{vi ? "Đặt xe vào phòng bạn (AR)" : "Place the bike in your room (AR)"}</figcaption>
     </figure>}
-    <Viewer media={media} name={name} locale={locale} />
+    <Viewer media={quickLook ? quickLookMedia : media} name={name} locale={locale} />
   </>;
 }
