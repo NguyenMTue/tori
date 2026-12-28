@@ -333,7 +333,7 @@ def test_a_reported_build_goes_through_the_build_review(
     assert report(reader, "build", build).status_code == 204
     mark = audit_mark()
     assert decide(staff, "build", build, True, False).status_code == 204
-    assert audit_actions(mark) == {"build.review"}
+    assert audit_actions(mark) == {"build.review", "report.close"}
     [mine] = author.get("/api/me/launch-builds").json()["builds"]
     assert (mine["state"], mine["reason"]) == ("rejected", "Quảng cáo")
     assert browser().get(f"/api/discussions/build/{build}").status_code == 404
