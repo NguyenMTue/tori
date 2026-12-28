@@ -21,7 +21,6 @@ from sqlalchemy.orm import Session
 from test_checkout import headers, staff_login
 from test_reviews import Shop
 from test_support import actor, message, origin
-
 from tori import assistant_ai, staff_ai
 from tori.db import database_engine
 from tori.models import (

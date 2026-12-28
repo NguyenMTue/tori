@@ -16,7 +16,6 @@ from test_checkout import (
     origin,
     staff_login,
 )
-
 from tori import builds
 from tori.auth import half_hour
 from tori.db import database_engine

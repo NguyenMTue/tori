@@ -22,7 +22,6 @@ from test_payment_recovery import (
     refund_for,
     refund_state,
 )
-
 from tori.db import database_engine
 from tori.held_refunds import refund_provider
 from tori.main import app

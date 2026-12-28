@@ -20,7 +20,6 @@ from test_checkout import (
     pickup_slot,
     staff_login,
 )
-
 from tori.booking_api import ServiceUpdate, after_deadline, free_room
 from tori.db import database_engine
 from tori.main import app

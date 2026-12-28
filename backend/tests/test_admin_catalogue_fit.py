@@ -10,7 +10,6 @@ from fastapi.testclient import TestClient
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
-
 from tori.admin_catalogue_fit import hotspot_facts, size_rule_facts
 from tori.auth import passwords
 from tori.db import database_engine

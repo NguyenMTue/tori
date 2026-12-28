@@ -27,7 +27,6 @@ from test_checkout import (
     quote_mixed_workshop,
     staff_login,
 )
-
 from tori.db import database_engine
 from tori.main import app
 from tori.models import Inventory, Order, Product, Refund, User, Variant

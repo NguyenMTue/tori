@@ -2,7 +2,6 @@ import re
 from pathlib import Path
 
 from fastapi.routing import APIRoute
-
 from tori import after_sale, launch, product_photos, return_photos
 
 

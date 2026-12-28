@@ -5,7 +5,6 @@ from fractions import Fraction
 from fastapi import HTTPException
 from hypothesis import given, settings
 from hypothesis import strategies as st
-
 from tori.discounts import DiscountTerms, allocate_discount, discount_total
 from tori.models import DiscountCode, DiscountPolicy, ExchangeRate, RewardRule
 from tori.rates import charge_minor
