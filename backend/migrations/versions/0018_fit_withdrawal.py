@@ -4,7 +4,6 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm import Session
-
 from tori.fit_withdrawal import reconcile_withdrawal
 from tori.models import HardwareFitEvidence
 

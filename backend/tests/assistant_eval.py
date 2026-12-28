@@ -36,7 +36,6 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, select, text, update
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
-
 from tori import assistant_ai
 from tori.assistant_rules import Kind
 from tori.assistant_tools import ToolResult

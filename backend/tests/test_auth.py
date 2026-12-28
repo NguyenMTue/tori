@@ -14,7 +14,6 @@ from pwdlib.hashers.argon2 import Argon2Hasher
 from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
-
 from tori.account_mail import mail_kind, mails_per_recipient
 from tori.auth import (
     account_failures,

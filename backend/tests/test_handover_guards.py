@@ -16,7 +16,6 @@ from test_abuse_limits import code, visitor
 from test_checkout import headers, measured_fit, pay_request, pickup_slot, staff_login
 from test_returns import Shop, bought
 from test_rewards import capture, card_order, collect, collected_at
-
 from tori.db import database_engine
 from tori.fulfilment import record
 from tori.models import (

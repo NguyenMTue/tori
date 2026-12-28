@@ -2,7 +2,6 @@ import json
 import unicodedata
 
 import pytest
-
 from tori.assistant_privacy import model_text
 from tori.demo import catalogue_path
 

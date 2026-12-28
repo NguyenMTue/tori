@@ -19,7 +19,6 @@ from fastapi.testclient import TestClient
 from sqlalchemy import delete, select, text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
-
 from tori import product_photos
 from tori.admin_audit import audit_change
 from tori.auth import passwords

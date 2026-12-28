@@ -19,7 +19,6 @@ from hypothesis import strategies as st
 from hypothesis.strategies import SearchStrategy
 from sqlalchemy import text
 from sqlalchemy.exc import DataError
-
 from tori import admin, journal
 from tori.checkout import unwritten_cart
 from tori.db import database_engine

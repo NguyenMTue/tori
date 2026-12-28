@@ -44,7 +44,6 @@ from test_checkout import (
 from test_counter import close_all, close_till, open_till, sell
 from test_rewards import card_order, grant, ledger, points
 from test_rewards import shop as shop_with_points
-
 from tori.account_mail import prepare_message
 from tori.aftercare import capture_for_refund, reserve_refund
 from tori.assistant_tools import own_orders

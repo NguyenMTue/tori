@@ -23,7 +23,6 @@ from test_checkout import (
     set_price,
     staff_login,
 )
-
 from tori import staff_pickup_queue
 from tori.account_mail import mails_per_recipient, recipient_allowed
 from tori.aftercare import reserve_refund

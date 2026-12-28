@@ -7,7 +7,6 @@ from demo_helpers import activity_counts, customer_rows, run
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
-
 from tori.account_mail import is_demo_activity
 from tori.db import database_engine
 from tori.demo_activity import (

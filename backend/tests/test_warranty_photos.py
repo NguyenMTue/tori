@@ -35,7 +35,6 @@ from test_returns import (
     uploaded,
 )
 from test_warranty import customer, order_units, staff, warranty
-
 from tori import return_photos
 from tori.auth import token_hash
 from tori.db import Base, database_engine
