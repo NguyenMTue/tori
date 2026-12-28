@@ -13,6 +13,7 @@ from sqlalchemy import (
     SQLColumnExpression,
     Text,
     and_,
+    case,
     cast,
     false,
     func,
@@ -35,15 +36,20 @@ from tori.models import (
     Booking,
     Brand,
     Checkout,
+    ContentReport,
     CustomerAddress,
     DeliveryTrip,
+    DiscussionPost,
+    Favourite,
     FrameSerial,
+    GroupRide,
     Identity,
     KnowledgeGap,
     LaunchBuild,
     LaunchItem,
     LaunchVote,
     MailProof,
+    Notice,
     Order,
     OrderClaim,
     OrderLine,
@@ -51,6 +57,7 @@ from tori.models import (
     Payment,
     PickupSlot,
     PointClaim,
+    Product,
     ProductTranslation,
     Quote,
     Refund,
@@ -59,6 +66,7 @@ from tori.models import (
     Review,
     RewardAccount,
     RewardEntry,
+    RideSignup,
     Setup,
     SetupItem,
     Shipment,
@@ -620,6 +628,17 @@ def account_data(db: Database, user: User, now: datetime) -> Record:
             .where(LaunchVote.user_id == user.id)
             .order_by(LaunchVote.created_at, LaunchItem.id),
         ),
+        "rides": records(
+            db,
+            select(
+                GroupRide.name_vi.label("name"),
+                GroupRide.starts_at,
+                RideSignup.created_at.label("signed_up_at"),
+            )
+            .join(RideSignup)
+            .where(RideSignup.user_id == user.id)
+            .order_by(GroupRide.starts_at, GroupRide.id),
+        ),
         "builds": records(
             db,
             select(
@@ -632,6 +651,45 @@ def account_data(db: Database, user: User, now: datetime) -> Record:
             )
             .where(LaunchBuild.author_id == user.id)
             .order_by(LaunchBuild.created_at, LaunchBuild.id),
+        ),
+        "favourites": records(
+            db,
+            select(Product.slug.label("product"), Favourite.created_at)
+            .join(Favourite)
+            .where(Favourite.user_id == user.id)
+            .order_by(Favourite.created_at, Product.slug),
+        ),
+        "notices": records(
+            db,
+            select(Notice.kind, Notice.reference, Notice.created_at, Notice.read_at)
+            .where(Notice.user_id == user.id)
+            .order_by(Notice.created_at, Notice.id),
+        ),
+        "questions_and_comments": records(
+            db,
+            select(
+                DiscussionPost.body,
+                DiscussionPost.author,
+                DiscussionPost.answer,
+                DiscussionPost.hidden,
+                case((DiscussionPost.hidden, DiscussionPost.moderation_reason)).label(
+                    "reason"
+                ),
+                Product.slug.label("product"),
+                DiscussionPost.journal_slug.label("article"),
+                LaunchBuild.name.label("build"),
+                DiscussionPost.created_at,
+            )
+            .outerjoin(Product, Product.id == DiscussionPost.product_id)
+            .outerjoin(LaunchBuild, LaunchBuild.id == DiscussionPost.build_id)
+            .where(DiscussionPost.author_id == user.id)
+            .order_by(DiscussionPost.created_at, DiscussionPost.id),
+        ),
+        "reports": records(
+            db,
+            select(ContentReport.reason, ContentReport.note, ContentReport.created_at)
+            .where(ContentReport.reporter_id == user.id)
+            .order_by(ContentReport.created_at, ContentReport.id),
         ),
         # What the assistant could not answer well, as the shop sees it.
         "assistant_questions": records(

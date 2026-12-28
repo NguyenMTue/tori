@@ -88,6 +88,9 @@ def test_review_photos_are_shown_until_hidden_or_deleted(
 
     review_id = saved["id"]
     assert shop.moderate(review_id, True) == 204
+    [own] = shop.own()
+    assert own["photo_ids"] == [first, second]
+    assert own["reason"] == "Off topic"
     assert shop.admin.get(f"/api/review-photos/{first}").status_code == 404
     assert shop.admin.get(f"/api/admin/review-photos/{first}").status_code == 200
     assert shop.buyer.get(f"/api/me/review-photos/{first}").status_code == 200

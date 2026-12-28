@@ -4,6 +4,7 @@ import { BadgeCheck, Star } from "lucide-react";
 import type { Locale } from "./api";
 import { ConfirmButton } from "./confirm-button";
 import { FaultPhotos } from "./fault-photos";
+import { extraPart } from "./lazy-page";
 import type { PhotoPicker } from "./photo-picker";
 import { maxPhotos, PhotoFailed, photoReason, uploadAgain, uploadPhotos, usePhotos } from "./photo-upload";
 import { Badge } from "./components/ui/badge";
@@ -18,9 +19,10 @@ import "./reviews.css";
 type Props = { slug: string; locale: Locale };
 export type Review = { id: string; rating: number; body: string; display_name: string | null; sample: boolean; created_at: string; photo_ids?: string[] };
 type Page = { real: { count: number; average: number | null }; samples: number; items: Review[] };
-type Own = { id: string; rating: number; body: string; display_name: string | null; hidden: boolean; photo_ids?: string[] };
+type Own = { id: string; rating: number; body: string; display_name: string | null; hidden: boolean; photo_ids?: string[]; reason?: string | null };
 type Purchase = { line_id: string; sku: string };
 const pageSize = 10;
+const ReportButton = extraPart(async () => (await import("./discussion")).ReportButton);
 
 function Photos({ review, vi, from = "/api/review-photos/" }: { review: { display_name: string | null; photo_ids?: string[] }; vi: boolean; from?: string }) {
   if (!review.photo_ids?.length) return null;
@@ -203,6 +205,7 @@ export function ProductReviews({ slug, locale }: Props) {
           <p dir="auto">{review.rating}/5 · {review.body}</p>
           {!review.hidden && <Photos review={review} vi={vi} from="/api/me/review-photos/" />}
           {review.hidden && <p>{vi ? "Cửa hàng đã ẩn đánh giá này. Bạn vẫn có thể xóa." : "The shop has hidden this review. You can still delete it."}</p>}
+          {review.hidden && review.reason && <p>{vi ? "Lý do: " : "Reason: "}{review.reason}</p>}
           <div className="review-actions">
             {!review.hidden && <Button type="button" variant="outline" disabled={sending} autoFocus={edited === review.id} onClick={() => edit(review)}>{vi ? "Sửa đánh giá" : "Edit review"}</Button>}
             <ConfirmButton locale={locale} disabled={sending} label={vi ? "Xóa đánh giá" : "Delete review"} title={vi ? "Xóa đánh giá của bạn?" : "Delete your review?"}
@@ -233,7 +236,10 @@ export function ProductReviews({ slug, locale }: Props) {
       {error || Array.isArray(answer) ? <p role="alert">{vi ? "Không tải được đánh giá." : "Could not load reviews."}</p>
         : !page ? <Loading locale={locale} rows={2} />
         : !page.items.length ? <p>{vi ? "Chưa có đánh giá nào cho sản phẩm này." : "No reviews for this product yet."}</p>
-        : page.items.map(review => <Entry key={review.id} review={review} vi={vi} />)}
+        : page.items.map(review => <div key={review.id}>
+          <Entry review={review} vi={vi} />
+          <ReportButton kind="review" id={review.id} of={review.display_name ?? (vi ? "Người mua" : "Buyer")} locale={locale} />
+        </div>)}
       {total > pageSize && <nav className="review-actions" aria-label={vi ? "Trang đánh giá" : "Review pages"}>
         <Button variant="outline" disabled={!offset} onClick={() => turn(offset - pageSize)}>{vi ? "Trang trước" : "Previous"}</Button>
         <span>{offset / pageSize + 1} / {Math.ceil(total / pageSize)}</span>

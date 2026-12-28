@@ -4,7 +4,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "f_review_chat_photos"
-down_revision = "f_knowledge_plain"
+down_revision = "f_favourites"
 branch_labels = None
 depends_on = None
 
