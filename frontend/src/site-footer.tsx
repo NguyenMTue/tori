@@ -2,6 +2,7 @@ import { Link } from "react-router";
 import type { Locale } from "./api";
 import { PointerControl } from "./bird-controls";
 import { BrandLink } from "./bird-mark";
+import { InstallApp } from "./install-app";
 import { policyLinks } from "./policy-links";
 
 const links = [
@@ -26,6 +27,7 @@ export function SiteFooter({ admin = false, locale = "vi" }: { admin?: boolean; 
       {links.map(([path, name]) => <Link key={path} to={`/${path}`}>{name[locale]}</Link>)}
       <PointerControl locale={locale} />
     </div>
+    <InstallApp locale={locale} />
     {notice}
     <p>{locale === "vi"
       ? "Giá có dấu ≈ được quy đổi từ giá hãng công bố ở nước ngoài, chưa gồm thuế và vận chuyển. Ảnh sản phẩm của các hãng."

@@ -235,7 +235,7 @@ An answer is made in four steps, so that the model only has to write:
 `data/assistant/answers.json` holds the written answers and `questions.txt` the ways in which
 people ask for them. `python -m tori.demo` loads both (`--answers-only` on a shop that has
 orders) and never overwrites an answer that staff have edited. The search compares letters
-(`pg_trgm`), which also finds what is misspelt or has no accents.
+(`pg_trgm`), with and without accents, which also finds what is misspelt.
 
 The assistant uses the public catalogue, current stock, recorded fit rules, and
 a minimal view of the signed-in customer's own orders. It never receives account
@@ -591,6 +591,13 @@ with the browser policy `SilentPrintingEnabled` (Chrome and Edge 144 or later).
 There are no offline sales. A small service worker (`frontend/public/counter-sw.js`) covers
 `/admin` only, stores nothing, and shows a page that says so when the server cannot be
 reached; the page opens again by itself.
+
+### The shop as an app
+
+The shop installs on a phone or a computer: Chrome and Edge show "Install app" in the footer, and on an
+iPhone the footer says to use Share, then Add to Home Screen. A second worker
+(`frontend/public/shop-sw.js`) stores nothing either: a page that cannot be loaded is answered
+with a page that says there is no connection.
 
 ## Browser tests
 

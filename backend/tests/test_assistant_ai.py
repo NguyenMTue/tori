@@ -2426,6 +2426,7 @@ def test_saved_numbers_reach_the_model_only_for_their_owner_while_on(
     ("said", "height"),
     [
         ("mình cao 1m60", [160]),
+        ("chiều cao của mình là 168", [168]),
         ("con mình cao 120cm", None),
         ("bé nhà mình cao 95", None),
         ("I'm 5 ft 4", None),

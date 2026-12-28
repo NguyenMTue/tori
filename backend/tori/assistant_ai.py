@@ -97,9 +97,9 @@ PROMPT_BYTES = 80_000
 MAX_ROUND_COST = 12_000_000
 # Less than four of the dearest calls: a call is made only when its most still fits.
 MAX_TURN_COST = 3 * MAX_ROUND_COST
-# How well a search has to hit. Four in five questions about something else stay under the
-# first line, and only 1 of 183 right answers is lost under the second.
-CLOSE, FAR = 0.5, 0.3
+# How well a search has to hit. Of 40 questions about something else 39 stay under the
+# first line; under the second only 1 of the 169 right answers that a search finds is lost.
+CLOSE, FAR = 0.5, 0.22
 PROMPT = """You are Tori, the chat assistant of Tori, a bicycle shop in Vietnam. Answer the visitor's newest question.
 
 WHAT YOU KNOW
@@ -158,7 +158,7 @@ _height = re.compile(r"\b(1[3-9]\d|2[0-4]\d)\s*cm\b", re.IGNORECASE)
 # Not "cao 2 bậc", "giá cao 150 triệu" or "what height is size 54".
 _own_height = re.compile(
     r"\b[12]\d\d\s*cm\b"
-    r"|\b(?:cao(?! (?:cấp|su|nhất|hơn))|tall|height)\b(?:(?!\bsize\b)[^.?!\d]){0,12}"
+    r"|\b(?:cao(?! (?:cấp|su|nhất|hơn))|tall|height)\b(?:(?!\bsize\b)[^.?!\d]){0,20}"
     r"(?:[12]\s*(?:m|mét|met)(?!\w*[a-zà-ỹ])|[12][.,]\d|(?:[5-9]\d|[12]\d\d)"
     r"(?![.,]?\d|\s*(?:tr|triệu|trieu|k|nghìn|ngàn|đồng|đ|vnd|%|₫)(?!\w)))"
     r"|\b[3-7]\s*(?:ft|feet|foot|')\s*\d",
