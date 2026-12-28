@@ -577,8 +577,9 @@ def test_the_model_knows_other_words_for_the_same_thing() -> None:
 
 
 def test_the_journal_answers_by_paragraph(db: Session) -> None:
-    post = db.scalar(select(JournalPost).where(JournalPost.state == "published"))
-    assert post is not None
+    # Other tests leave published posts of one line.
+    published = select(JournalPost).where(JournalPost.state == "published")
+    post = next(one for one in db.scalars(published) if one.body_vi.count("\n\n") > 2)
     paragraph = sentences(post.body_vi.split("\n\n")[2])[0]
     (closest, *_) = search(db, paragraph, "vi")
     assert closest.source == f"journal:{post.slug}"
