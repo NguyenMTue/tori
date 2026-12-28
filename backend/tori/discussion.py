@@ -522,7 +522,12 @@ def moderate(
                     "report.close",
                     subject_id=key,
                     target=current["where"],
-                    changes={"state": ["hidden" if data.was_hidden else "shown", "hidden" if data.hidden else "shown"]},
+                    changes={
+                        "state": [
+                            "hidden" if data.was_hidden else "shown",
+                            "hidden" if data.hidden else "shown",
+                        ]
+                    },
                     reason_ref=ref,
                 )
         else:  # Nothing changed: record why.
