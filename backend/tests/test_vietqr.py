@@ -1,4 +1,5 @@
 import pytest
+
 from tori.vietqr import crc, transfer_qr
 
 

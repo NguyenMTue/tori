@@ -8,6 +8,7 @@ import pytest
 import test_checkout
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
+
 from tori.assistant_shop import (
     Goods,
     at_a_glance,

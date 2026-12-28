@@ -10,6 +10,7 @@ import pytest
 from sqlalchemy import create_engine, make_url, select, text
 from sqlalchemy.orm import Session
 from test_checkout import origin
+
 from tori.db import Base, database_engine
 from tori.demo import accounts
 from tori.models import (

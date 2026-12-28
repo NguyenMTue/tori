@@ -4,6 +4,7 @@ from collections.abc import Iterator
 from typing import Any
 
 from fastapi.routing import APIRoute
+
 from tori.main import app
 
 staff_writes_outside_admin = {
