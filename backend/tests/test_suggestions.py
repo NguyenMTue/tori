@@ -16,6 +16,7 @@ from suggestions_eval import Score, scores
 from test_abuse_limits import at, open_days
 from test_after_sale import switched_off
 from test_checkout import origin
+
 from tori import suggestions
 from tori.account_mail import demo_activity_domain
 from tori.auth import session_cookie, token_hash

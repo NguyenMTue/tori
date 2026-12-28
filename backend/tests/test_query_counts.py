@@ -11,6 +11,7 @@ from pytest import MonkeyPatch
 from sqlalchemy import Select, event, func, select, text
 from test_abuse_limits import at, book, open_days, visitor
 from test_checkout import origin, staff_login
+
 from tori import after_sale
 from tori.db import database_engine
 from tori.main import app

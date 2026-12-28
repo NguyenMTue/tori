@@ -9,6 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+
 from tori.colours import names, no_colour, order, plain_colours
 from tori.db import database_engine, db_session
 from tori.demo import catalogue_path, seed_demo

@@ -16,6 +16,7 @@ from pydantic import ValidationError
 from sqlalchemy import Engine, delete, func, select, update
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
+
 from tori.account import Mailbox
 from tori.account_mail import (
     Locale,

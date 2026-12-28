@@ -19,6 +19,7 @@ from test_checkout import (
     purposes,
     staff_login,
 )
+
 from tori.account_mail import mails_per_recipient, recipient_allowed
 from tori.auth import half_hour
 from tori.db import database_engine

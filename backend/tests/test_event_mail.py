@@ -19,6 +19,7 @@ from test_checkout import create_paid_split_delivery, origin, staff_login
 from test_rewards import past_order
 from test_support import message, order_link
 from test_warranty import deliver, order_units
+
 from tori import account_mail
 from tori.account_mail import (
     FakeMailtrap,
