@@ -108,10 +108,10 @@ function DeskApp() {
       </header>
       {problem === "connection" ? <section className="admin-panel counter-screen">
         <p role="alert">{vi ? "Không kết nối được với cửa hàng. Kiểm tra mạng; không thu tiền khi chưa xác nhận giao dịch." : "Could not reach the shop. Check your connection; do not take payment until the sale is confirmed."}</p>
-        <Button variant="outline" onClick={() => { setProblem(undefined); setAttempt((value) => value + 1); }}>{vi ? "Thử kết nối lại" : "Retry connection"}</Button>
+        <Button variant="outline" onClick={() => { if (profile === null) setProfile(undefined); setProblem(undefined); setAttempt((value) => value + 1); }}>{vi ? "Thử kết nối lại" : "Retry connection"}</Button>
       </section> : problem && <p className="counter-screen" role="alert">{problem === "login" ? (vi ? "Không thể đăng nhập." : "Could not sign in.") : (vi ? "Không thể hoàn tất yêu cầu." : "Could not complete the request.")}</p>}
       {profile === undefined ? <LoadStatus locale={locale} error={false} /> : profile === null ?
-        <section className="admin-panel">
+        problem !== "connection" && <section className="admin-panel counter-desktop-signin">
           <h1>{vi ? "Đăng nhập quầy bán hàng" : "Sign in to the counter"}</h1>
           <form className="staff-panels" method="post" onSubmit={signIn}>
             <Label>Email<Input name="email" type="email" autoComplete="username" maxLength={254} required /></Label>

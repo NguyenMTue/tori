@@ -4,7 +4,7 @@ mod shop;
 
 use shop::{Shop, ShopReply};
 use tauri::{
-    menu::{Menu, MenuItem}, tray::TrayIconBuilder, webview::NewWindowResponse, Manager,
+    menu::{Menu, MenuItem}, tray::TrayIconBuilder, webview::NewWindowResponse, AppHandle, Manager,
     State, WebviewUrl, WebviewWindowBuilder,
 };
 
@@ -19,10 +19,19 @@ async fn counter_request(
     shop.request(&path, &method, body.as_deref(), sale_key.as_deref()).await
 }
 
+fn show_counter(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("counter") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
 fn main() {
     let origin = option_env!("TORI_COUNTER_ORIGIN").unwrap_or("https://tori.invalid");
     let shop = Shop::new(origin).expect("invalid counter shop configuration");
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| show_counter(app)))
         .manage(shop)
         .invoke_handler(tauri::generate_handler![counter_request])
         .setup(|app| {
@@ -37,6 +46,15 @@ fn main() {
                 })
                 .on_new_window(|_, _| NewWindowResponse::Deny)
                 .build()?;
+            #[cfg(target_os = "linux")]
+            {
+                let handle = app.handle().clone();
+                window.on_window_event(move |event| {
+                    if let tauri::WindowEvent::CloseRequested { .. } = event {
+                        handle.exit(0);
+                    }
+                });
+            }
             let show = MenuItem::with_id(app, "show", "Mở quầy / Open counter", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Thoát / Quit", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show, &quit])?;
@@ -44,13 +62,7 @@ fn main() {
                 .tooltip("Tori Counter")
                 .menu(&menu)
                 .on_menu_event(|app, event| match event.id().as_ref() {
-                    "show" => {
-                        if let Some(window) = app.get_webview_window("counter") {
-                            let _ = window.show();
-                            let _ = window.unminimize();
-                            let _ = window.set_focus();
-                        }
-                    }
+                    "show" => show_counter(app),
                     "quit" => app.exit(0),
                     _ => (),
                 });
@@ -59,19 +71,28 @@ fn main() {
             }
             match tray.build(app) {
                 Ok(_) => {
-                    let counter = window.clone();
-                    window.on_window_event(move |event| {
-                        if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                            if counter.hide().is_ok() {
-                                api.prevent_close();
+                    #[cfg(not(target_os = "linux"))]
+                    {
+                        let counter = window.clone();
+                        window.on_window_event(move |event| {
+                            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                                if counter.hide().is_ok() {
+                                    api.prevent_close();
+                                }
                             }
-                        }
-                    });
+                        });
+                    }
                 }
                 Err(error) => eprintln!("Counter tray unavailable: {error}"),
             }
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("could not run the counter app");
+        .build(tauri::generate_context!())
+        .expect("could not build the counter app")
+        .run(|_app, _event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = _event {
+                show_counter(_app);
+            }
+        });
 }

@@ -27,7 +27,11 @@ in `frontend/src/staff-request.ts`. Keep unrelated admin and storefront routes o
 the desktop shell. An interrupted connection shows a bilingual retry action. Retry
 checks the session and refreshes read-only data; it never resends an uncertain sale.
 Use Ctrl/Cmd+K to focus item search and Ctrl/Cmd+P to print an open receipt. The tray
-reopens or quits the app; closing hides the window only if the tray is available.
+reopens or quits the app. Closing quits on Linux, even if a tray is configured;
+on Windows and macOS it hides the window when the tray was created. Relaunching
+raises the existing window through Tauri's [Single Instance plugin](https://v2.tauri.app/plugin/single-instance/),
+and clicking the macOS Dock icon reopens the window. The plugin needs no new
+WebView permissions. On Linux, single-instance detection requires session D-Bus.
 
 The app exposes only a counter [command](https://v2.tauri.app/develop/calling-rust/) to the
 local counter window using a [capability](https://v2.tauri.app/security/capabilities/)
@@ -50,7 +54,8 @@ variable `TORI_COUNTER_ORIGIN` to the exact canonical HTTPS value of `APP_ORIGIN
 for a shop build (no trailing slash). Without it the artifact targets the reserved
 `https://tori.invalid` domain. The variable is used at compile time, not read from
 the webview or machine at runtime. CI needs to generate and return `Cargo.lock`
-before the branch can pin native dependencies and require locked checks from step one.
+before the branch can pin native dependencies, including the Single Instance
+plugin, and require locked checks from step one.
 
 Before calling the desktop proof complete, run the actual bundle against one local
 HTTPS origin and disposable data. Prove login, till access, sale and logout. The
