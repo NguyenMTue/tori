@@ -5,7 +5,7 @@ Chạy đủ trên **2 thiết bị**: máy tính (Windows / trình duyệt desk
 
 ## Thông tin phiên kiểm tra
 - Địa chỉ kiểm tra: `https://18-142-200-120.sslip.io` (hoặc tên miền hiện tại)
-- Lưu ý bản đầu (`74eeb15`): chưa bật trả thẻ (Stripe), trả tiền mặt (COD), gửi mail, đăng nhập Google/Facebook và trợ lý AI. Các bước phụ thuộc tính năng chưa bật được ghi chú là **Chưa áp dụng (N/A)** cho tới khi bật.
+- The initial deployment (`74eeb15`) had card, cash, email, Google/Facebook sign-in, and AI disabled. That is historical only: the owner has since enabled Stripe test cards. Before testing, use the deployment notes or ask the deploy owner to confirm which payment methods should be enabled for the deployed commit. Record each method as enabled or disabled in the report. Mark N/A only for an intentionally disabled method; an expected method that is missing or unavailable is a failure.
 
 ---
 
@@ -27,8 +27,9 @@ Chạy đủ trên **2 thiết bị**: máy tính (Windows / trình duyệt desk
 - [ ] Nhấn **Thêm vào giỏ** → số lượng giỏ hàng tăng, mở giỏ thấy đúng xe, cỡ và đơn giá.
 - [ ] Tăng/giảm số lượng hoặc xóa sản phẩm trong giỏ → tổng tiền tính lại chính xác.
 - [ ] Đi tới bước **Thanh toán**:
-  - *Khi chưa bật thanh toán:* trang phải báo rõ lý do chưa thể thanh toán (không treo loading, không báo lỗi khó hiểu hoặc trắng trang).
-  - *Khi đã bật thanh toán (chế độ thử):* điền thông tin nhận hàng và đặt **1 đơn thử**, xác nhận tạo đơn thành công và hiện mã đơn.
+  - If no methods are expected, verify that checkout clearly explains why payment is unavailable, without an endless spinner, unclear error, or blank page.
+  - If card is expected, place a test order for full payment by card using only the [Stripe test card in the demo guide](kich-ban-demo.md#người-3-khách-mua-hàng-400600-cửa-sổ-b). Never use a real card. Cash, a deposit, or an order reference alone does not pass the card check: verify both **order confirmed** and **payment paid** on the result page. If the result is pending or checking, report it separately as pending, not passed, and do not pay again for that order.
+  - If cash is expected, place a separate test order and verify the order is confirmed and the balance is due at pickup.
 
 ### 4. Các công cụ hỗ trợ mua xe
 - [ ] **Tìm cỡ (Size finder):** nhập chiều cao/thông số → trả về cỡ gợi ý hợp lý, có thể chuyển tiếp sang xem xe.
@@ -50,7 +51,7 @@ Chạy đủ trên **2 thiết bị**: máy tính (Windows / trình duyệt desk
 ---
 
 ## Phần C — Ghi nhận lỗi, độ chậm và trải nghiệm
-Trong quá trình kiểm tra, ghi lại mọi điểm bất thường kèm **ảnh chụp màn hình** và **thiết bị/trình duyệt**:
+Use only synthetic customer and contact details for test orders. For each issue, record the device, browser, and reproduction steps. Before posting a screenshot to a public issue, crop out or redact personal data (including names, addresses, phone numbers, and email addresses), private links or order identifiers, and payment details. If the screenshot cannot be shared safely, post a text-only reproduction and omit the same sensitive details.
 - **Lỗi chức năng:** bấm không phản hồi, lỗi 4xx/5xx, trắng trang, sai số liệu.
 - **Độ chậm:** màn hình hoặc mô hình 3D tải lâu bất thường, giật/lag trên điện thoại.
 - **Khó hiểu / giao diện:** chữ bị cắt, nút khó bấm trên màn hình nhỏ, thông báo lỗi chưa rõ ý, dịch sót VI/EN.
@@ -62,6 +63,7 @@ Trong quá trình kiểm tra, ghi lại mọi điểm bất thường kèm **ả
 ```markdown
 ### Kết quả kiểm tra sau deploy — commit `<mã-commit>` (`YYYY-MM-DD HH:mm`)
 - **Địa chỉ:** `https://...`
+- **Expected payment methods for this commit:** card (enabled / disabled), cash (enabled / disabled), other methods (list and status).
 - **Thiết bị đã thử:**
   - Desktop: Windows (trình duyệt ...)
   - Mobile: iOS / Android (trình duyệt ...)
@@ -71,11 +73,12 @@ Trong quá trình kiểm tra, ghi lại mọi điểm bất thường kèm **ả
 | 1. Trang chủ, HTTPS, VI/EN, Sáng/Tối | Đạt / Lỗi | Đạt / Lỗi | |
 | 2. Danh sách xe, lọc, chi tiết, chọn cỡ | Đạt / Lỗi | Đạt / Lỗi | |
 | 3. Giỏ hàng & bước thanh toán | Đạt / Lỗi | Đạt / Lỗi | |
+| 3a. Full test-card payment | Pass / Fail / Pending / N/A | Pass / Fail / Pending / N/A | Order and payment status only; no order ID |
 | 4. Tìm cỡ, so sánh 2 xe, ráp thử | Đạt / Lỗi | Đạt / Lỗi | |
 | 5. Đăng nhập & tài khoản | Đạt / N/A | Đạt / N/A | |
 | 6. Khu vực quản trị (`/admin`) | Đạt / N/A | Đạt / N/A | |
 
-#### Chỗ lỗi, chậm hoặc khó hiểu (kèm ảnh chụp)
+#### Chỗ lỗi, chậm hoặc khó hiểu
 1. **[Thiết bị - Mục số]** Mô tả ngắn vấn đề + cách lặp lại.
-   *(dán ảnh chụp tại đây)*
+   *(Optional: attach a cropped or redacted screenshot only if safe to share.)*
 ```
