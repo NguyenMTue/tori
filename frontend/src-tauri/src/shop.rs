@@ -21,7 +21,8 @@ struct Route {
 }
 
 fn store(value: &str) -> bool {
-    value.parse::<u32>().is_ok_and(|number| number > 0)
+    value.bytes().all(|byte| byte.is_ascii_digit())
+        && value.parse::<u32>().is_ok_and(|number| number > 0)
 }
 
 fn id(value: &str) -> bool {
@@ -76,7 +77,7 @@ impl Shop {
     pub async fn request(
         &self, path: &str, method: &str, body: Option<&str>, sale_key: Option<&str>,
     ) -> Result<ShopReply, &'static str> {
-        if path.len() > 4096 || path.contains(['#', '\\']) || path.bytes().any(|byte| byte.is_ascii_control()) {
+        if path.len() > 8192 || path.contains(['#', '\\']) || path.bytes().any(|byte| byte.is_ascii_control()) {
             return Err("request");
         }
         let method = Method::from_bytes(method.as_bytes()).map_err(|_| "request")?;
@@ -119,7 +120,9 @@ impl Shop {
                 if bytes.len() + chunk.len() > 1_048_576 { return Err("response"); }
                 bytes.extend_from_slice(&chunk);
             }
-            let decoded: Value = serde_json::from_slice(&bytes).map_err(|_| "response")?;
+            let decoded: Value = serde_json::from_slice(&bytes).map_err(|_| {
+                if status.is_server_error() { "connection" } else { "response" }
+            })?;
             if status.is_success() {
                 decoded
             } else if let Some(code) = decoded.pointer("/detail/code").and_then(Value::as_str) {
@@ -135,6 +138,7 @@ impl Shop {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{io::{BufRead, BufReader, Write}, net::TcpListener, thread};
 
     #[test]
     fn origin_must_be_one_canonical_https_origin() {
@@ -152,5 +156,38 @@ mod tests {
             assert!(route(&Method::GET, path).is_none(), "{path}");
         }
         assert!(route(&Method::DELETE, "/admin/counter/1/sales").is_none());
+    }
+
+    #[test]
+    fn redirect_does_not_forward_the_request_or_expose_headers() {
+        for foreign in [false, true] {
+            let server = TcpListener::bind("127.0.0.1:0").unwrap();
+            let destination = TcpListener::bind("127.0.0.1:0").unwrap();
+            let origin = format!("http://{}", server.local_addr().unwrap());
+            let location = if foreign {
+                format!("http://{}/api/me", destination.local_addr().unwrap())
+            } else {
+                "/api/me".into()
+            };
+            let expected_origin = origin.clone();
+            let reply = thread::spawn(move || {
+                let (mut stream, _) = server.accept().unwrap();
+                stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                let mut lines = BufReader::new(&mut stream).lines();
+                assert_eq!(lines.next().unwrap().unwrap(), "GET /api/me HTTP/1.1");
+                assert!(lines.map(Result::unwrap).take_while(|line| !line.is_empty())
+                    .any(|line| line == format!("origin: {expected_origin}")));
+                write!(stream, "HTTP/1.1 307 Temporary Redirect\r\nLocation: {location}\r\nSet-Cookie: ignored=example; Path=/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+                server.set_nonblocking(true).unwrap();
+                server
+            });
+            let shop = Shop::client(&origin).unwrap();
+            let result = tauri::async_runtime::block_on(shop.request("/me", "GET", None, None));
+            assert!(matches!(result, Err("redirect")));
+            for listener in [reply.join().unwrap(), destination] {
+                listener.set_nonblocking(true).unwrap();
+                assert!(matches!(listener.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock));
+            }
+        }
     }
 }

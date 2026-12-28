@@ -13,6 +13,7 @@ import "./staff-desk.css";
 import "./tokens.css";
 import "virtual:theme.css";
 import "./motion.css";
+import "./counter-desktop.css";
 
 type Profile = { email: string; role: string };
 
@@ -21,19 +22,50 @@ function DeskApp() {
   const [profile, setProfile] = useState<Profile | null>();
   const [problem, setProblem] = useState<"connection" | "login" | "request">();
   const [busy, setBusy] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const { dark, setDark } = useTheme(true);
   const vi = locale === "vi";
   const allowed = profile?.role === "admin" || profile?.role === "staff";
 
   useEffect(() => { document.documentElement.lang = locale; }, [locale]);
   useEffect(() => {
+    const offline = () => setProblem("connection");
+    window.addEventListener("counter-offline", offline);
+    return () => window.removeEventListener("counter-offline", offline);
+  }, []);
+  useEffect(() => {
     const controller = new AbortController();
-    void request<Profile>("/me", { signal: controller.signal }).then(setProfile, (failure: unknown) => {
+    void request<Profile>("/me", { signal: controller.signal }).then((current) => {
       if (controller.signal.aborted) return;
-      setProfile(null);
-      if (!(failure instanceof RequestError && failure.status === 401)) setProblem("connection");
+      setProfile(current);
+      if (attempt) window.dispatchEvent(new Event("counter-retry"));
+    }, (failure: unknown) => {
+      if (controller.signal.aborted) return;
+      if (failure instanceof RequestError && failure.status === 401) setProfile(null);
+      else {
+        setProblem("connection");
+        setProfile((current) => current ?? null);
+      }
     });
     return () => controller.abort();
+  }, [attempt]);
+
+  useEffect(() => {
+    function shortcut(event: KeyboardEvent) {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
+      const modal = document.querySelector('[aria-modal="true"]');
+      if (modal) return;
+      if (event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        document.querySelector<HTMLInputElement>('input[type="search"]:not(:disabled)')?.focus();
+      }
+      if (event.key.toLowerCase() === "p") {
+        event.preventDefault();
+        if (document.querySelector(".counter-receipt")) window.print();
+      }
+    }
+    window.addEventListener("keydown", shortcut);
+    return () => window.removeEventListener("keydown", shortcut);
   }, []);
 
   async function signIn(event: FormEvent<HTMLFormElement>) {
@@ -66,19 +98,22 @@ function DeskApp() {
     }
   }
 
-  return <div className="admin-shell staff-panels" data-admin-theme={dark ? "dark" : "light"}>
-    <main id="main" className="staff-panels">
+  return <div className="admin-shell counter-desktop" data-admin-theme={dark ? "dark" : "light"}>
+    <main id="main" className="admin-main staff-panels">
       <header className="staff-actions counter-screen">
         <strong>Tori · {vi ? "Quầy bán hàng" : "Counter"}</strong>
         <Button variant="outline" lang={vi ? "en" : "vi"} onClick={() => setLocale(vi ? "en" : "vi")}>{vi ? "English" : "Tiếng Việt"}</Button>
         <Button variant="outline" onClick={() => setDark(!dark)}>{dark ? (vi ? "Giao diện sáng" : "Light theme") : (vi ? "Giao diện tối" : "Dark theme")}</Button>
         {profile && <Button variant="outline" disabled={busy} onClick={() => void signOut()}>{vi ? "Đăng xuất" : "Sign out"}</Button>}
       </header>
-      {problem && <p role="alert">{problem === "connection" ? (vi ? "Không kết nối được với cửa hàng." : "Could not connect to the shop.") : problem === "login" ? (vi ? "Không thể đăng nhập." : "Could not sign in.") : (vi ? "Không thể hoàn tất yêu cầu." : "Could not complete the request.")}</p>}
+      {problem === "connection" ? <section className="admin-panel counter-screen">
+        <p role="alert">{vi ? "Không kết nối được với cửa hàng. Kiểm tra mạng; không thu tiền khi chưa xác nhận giao dịch." : "Could not reach the shop. Check your connection; do not take payment until the sale is confirmed."}</p>
+        <Button variant="outline" onClick={() => { setProblem(undefined); setAttempt((value) => value + 1); }}>{vi ? "Thử kết nối lại" : "Retry connection"}</Button>
+      </section> : problem && <p className="counter-screen" role="alert">{problem === "login" ? (vi ? "Không thể đăng nhập." : "Could not sign in.") : (vi ? "Không thể hoàn tất yêu cầu." : "Could not complete the request.")}</p>}
       {profile === undefined ? <LoadStatus locale={locale} error={false} /> : profile === null ?
         <section className="admin-panel">
           <h1>{vi ? "Đăng nhập quầy bán hàng" : "Sign in to the counter"}</h1>
-          <form className="staff-panels" onSubmit={signIn}>
+          <form className="staff-panels" method="post" onSubmit={signIn}>
             <Label>Email<Input name="email" type="email" autoComplete="username" maxLength={254} required /></Label>
             <Label>{vi ? "Mật khẩu" : "Password"}<Input name="password" type="password" autoComplete="off" maxLength={256} required /></Label>
             <Button type="submit" disabled={busy}>{vi ? "Đăng nhập" : "Sign in"}</Button>

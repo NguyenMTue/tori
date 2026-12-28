@@ -17,5 +17,8 @@ export function counterTransport(path: string, options: RequestInit | undefined)
   }).then(({ status, body }) => {
     options?.signal?.throwIfAborted();
     return new Response(status === 204 ? null : JSON.stringify(body), { status });
+  }, (failure: unknown) => {
+    if (failure === "connection" && !options?.signal?.aborted) window.dispatchEvent(new Event("counter-offline"));
+    throw failure;
   });
 }

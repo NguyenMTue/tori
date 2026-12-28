@@ -3,7 +3,10 @@
 mod shop;
 
 use shop::{Shop, ShopReply};
-use tauri::{webview::NewWindowResponse, State, WebviewUrl, WebviewWindowBuilder};
+use tauri::{
+    menu::{Menu, MenuItem}, tray::TrayIconBuilder, webview::NewWindowResponse, Manager,
+    State, WebviewUrl, WebviewWindowBuilder,
+};
 
 #[tauri::command]
 async fn counter_request(
@@ -23,7 +26,7 @@ fn main() {
         .manage(shop)
         .invoke_handler(tauri::generate_handler![counter_request])
         .setup(|app| {
-            WebviewWindowBuilder::new(app, "counter", WebviewUrl::App("index.html".into()))
+            let window = WebviewWindowBuilder::new(app, "counter", WebviewUrl::App("index.html".into()))
                 .title("Tori Counter")
                 .inner_size(1050.0, 760.0)
                 .use_https_scheme(true)
@@ -34,6 +37,39 @@ fn main() {
                 })
                 .on_new_window(|_, _| NewWindowResponse::Deny)
                 .build()?;
+            let show = MenuItem::with_id(app, "show", "Mở quầy / Open counter", true, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", "Thoát / Quit", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&show, &quit])?;
+            let mut tray = TrayIconBuilder::with_id("counter")
+                .tooltip("Tori Counter")
+                .menu(&menu)
+                .on_menu_event(|app, event| match event.id().as_ref() {
+                    "show" => {
+                        if let Some(window) = app.get_webview_window("counter") {
+                            let _ = window.show();
+                            let _ = window.unminimize();
+                            let _ = window.set_focus();
+                        }
+                    }
+                    "quit" => app.exit(0),
+                    _ => (),
+                });
+            if let Some(icon) = app.default_window_icon() {
+                tray = tray.icon(icon.clone());
+            }
+            match tray.build(app) {
+                Ok(_) => {
+                    let counter = window.clone();
+                    window.on_window_event(move |event| {
+                        if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                            if counter.hide().is_ok() {
+                                api.prevent_close();
+                            }
+                        }
+                    });
+                }
+                Err(error) => eprintln!("Counter tray unavailable: {error}"),
+            }
             Ok(())
         })
         .run(tauri::generate_context!())

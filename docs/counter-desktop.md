@@ -17,17 +17,19 @@ and no request was sent to the live shop.
   `TORI_TEST_DATABASE_URL` set. These are in-process HTTPS-origin tests, not a test
   of a Rust cookie jar, TLS, WebView, or IPC.
 
-## Next slice
+## Desktop implementation and CI
 
-Use a host with Rust already provisioned. Package an asset-only build via Tauri
+The desktop build uses Tauri
 [`frontendDist`](https://v2.tauri.app/reference/config/#frontenddist) and start the
 router at `/admin/counter` from the bundled entry point, without loading the remote
-site or registering its service worker. Reuse the counter UI and its request adapter
+site or registering its service worker. It reuses the counter UI and request adapter
 in `frontend/src/staff-request.ts`. Keep unrelated admin and storefront routes out of
-the desktop shell. Show a bilingual connection error and retry action rather than
-queueing an offline sale or treating a timeout as a failed sale.
+the desktop shell. An interrupted connection shows a bilingual retry action. Retry
+checks the session and refreshes read-only data; it never resends an uncertain sale.
+Use Ctrl/Cmd+K to focus item search and Ctrl/Cmd+P to print an open receipt. The tray
+reopens or quits the app; closing hides the window only if the tray is available.
 
-Expose only a counter [command](https://v2.tauri.app/develop/calling-rust/) to the
+The app exposes only a counter [command](https://v2.tauri.app/develop/calling-rust/) to the
 local counter window using a [capability](https://v2.tauri.app/security/capabilities/)
 and explicitly register the command for that permission. Give no permissions to
 remote content, block external navigation and new windows, and keep the WebView CSP
@@ -38,15 +40,26 @@ single build-time HTTPS origin, not IPC or user input. Set the exact configured
 `APP_ORIGIN` as `Origin`, disable all redirects, and keep the session cookie in a
 Rust-only in-memory jar. Do not pass arbitrary request headers across IPC; allow
 the counter sale's idempotency key explicitly. Return only server status and the
-expected JSON body, never `Set-Cookie`, `Cookie`, or raw HTTP diagnostics.
+expected JSON body, never `Set-Cookie`, `Cookie`, or raw HTTP diagnostics. The sign-in
+form necessarily handles the typed password to send it to Rust; it does not store
+it or receive session credentials back from Rust.
+
+The `Counter desktop` workflow builds a bundled frontend, checks and tests Rust,
+and uploads unsigned installers for Windows, macOS and Linux. Set the repository
+variable `TORI_COUNTER_ORIGIN` to the exact canonical HTTPS value of `APP_ORIGIN`
+for a shop build (no trailing slash). Without it the artifact targets the reserved
+`https://tori.invalid` domain. The variable is used at compile time, not read from
+the webview or machine at runtime. CI needs to generate and return `Cargo.lock`
+before the branch can pin native dependencies and require locked checks from step one.
 
 Before calling the desktop proof complete, run the actual bundle against one local
-HTTPS origin and disposable data. Prove login, till access, sale and logout; a second
-local listener must receive nothing after same-origin or cross-origin redirect
-attempts. Also check that unsupported paths and methods fail before networking, no
+HTTPS origin and disposable data. Prove login, till access, sale and logout. The
+Rust regression tests validate the origin and route grammar and use local listeners
+to check that redirect targets receive nothing; they have not run on this host.
+Also check that unsupported paths and methods fail before networking, no
 cookie appears in IPC, and the offline page is reachable. If that proof uncovers a
 required server authentication change, stop and document the mismatch first.
 
-After that gate: polish the start screen, add tray controls and keyboard shortcuts,
-test native receipt printing, then build unsigned Windows, macOS and Linux packages
-in CI. None of those native or installer checks ran in this slice.
+After that gate, test the tray, keyboard shortcuts and receipt dialog natively and
+smoke-test installation on each target OS. None of those native or installer
+checks ran on this workstation.

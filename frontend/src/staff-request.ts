@@ -34,6 +34,13 @@ export async function request<T>(path: string, options?: RequestInit): Promise<T
 
 export function useAdminData<T>(path: string | null) {
   const [result, setResult] = useState<{ path: string; asked: string; data?: T; error?: number }>();
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    if (import.meta.env.MODE !== "counter" || path === null) return;
+    const refresh = () => setRetry((version) => version + 1);
+    window.addEventListener("counter-retry", refresh);
+    return () => window.removeEventListener("counter-retry", refresh);
+  }, [path]);
   // `v` only asks for the same data again, so what is on the page stays until the answer comes.
   const same = path?.replace(/[?&]v=\d+$/, "") ?? null;
   useEffect(() => {
@@ -45,7 +52,7 @@ export function useAdminData<T>(path: string | null) {
       if (!controller.signal.aborted) setResult({ path: same!, asked: path, error: failure instanceof RequestError ? failure.status : 0 });
     });
     return () => controller.abort();
-  }, [path]);
+  }, [path, retry]);
   return {
     data: result?.path === same ? result.data : undefined,
     error: result?.path === same && result.error !== undefined,
