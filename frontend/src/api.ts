@@ -59,12 +59,18 @@ export interface OfficialVideo {
   rights_record: string;
 }
 
+type MakerSource = { source_url: string; accessed_on: string };
+export type MakerNote = MakerSource & Record<Locale, string>;
+type PublicMakerNote = MakerSource & { text: string };
+
 export interface BikeDetail {
   provenance: { photos?: { url: string; source_url: string; color?: string }[]; price?: { converted?: boolean } | null; brand?: string; geometry?: unknown; sources?: unknown };
   slug: string;
   name: string;
   brand?: string | null;
   description: string;
+  box_contents?: PublicMakerNote | null;
+  assembly?: PublicMakerNote | null;
   category: string;
   category_name?: string;
   photos?: { url: string; alt: string }[];

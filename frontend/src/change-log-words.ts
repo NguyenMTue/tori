@@ -163,6 +163,8 @@ export const fields: Record<string, Field> = {
   name_vi: { words: ["tên tiếng Việt", "Vietnamese name"], write: quoted }, name_en: { words: ["tên tiếng Anh", "English name"], write: quoted },
   title_vi: { words: ["tiêu đề tiếng Việt", "Vietnamese title"], write: quoted }, title_en: { words: ["tiêu đề tiếng Anh", "English title"], write: quoted },
   description_vi: { words: ["mô tả tiếng Việt", "Vietnamese description"], write: quoted }, description_en: { words: ["mô tả tiếng Anh", "English description"], write: quoted },
+  box_contents: { words: ["đồ trong hộp", "box contents"] },
+  assembly: { words: ["ghi chú lắp ráp", "assembly notes"] },
   intro_vi: { words: ["giới thiệu tiếng Việt", "Vietnamese introduction"], write: quoted }, intro_en: { words: ["giới thiệu tiếng Anh", "English introduction"], write: quoted },
   body_vi: { words: ["nội dung tiếng Việt", "Vietnamese text"], write: quoted }, body_en: { words: ["nội dung tiếng Anh", "English text"], write: quoted },
   alt_vi: { words: ["mô tả ảnh tiếng Việt", "Vietnamese photo text"], write: quoted }, alt_en: { words: ["mô tả ảnh tiếng Anh", "English photo text"], write: quoted },

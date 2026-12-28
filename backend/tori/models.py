@@ -257,6 +257,12 @@ class Product(Base):
     provenance: Mapped[dict[str, JsonValue]] = mapped_column(
         JSONB, server_default=text("'{}'")
     )
+    box_contents: Mapped[dict[str, JsonValue] | None] = mapped_column(
+        JSONB(none_as_null=True)
+    )
+    assembly: Mapped[dict[str, JsonValue] | None] = mapped_column(
+        JSONB(none_as_null=True)
+    )
     lifecycle: Mapped[str] = mapped_column(Text, server_default="draft")
     revision: Mapped[int] = mapped_column(server_default="1")
 

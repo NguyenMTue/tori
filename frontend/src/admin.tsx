@@ -12,7 +12,7 @@ import { BrandLink } from "./bird-mark";
 import { SiteFooter } from "./site-footer";
 import { DeliveryAreas } from "./delivery-areas";
 import { DeliveryFees } from "./delivery-fees";
-import type { Locale } from "./api";
+import type { Locale, MakerNote } from "./api";
 import { AdminMenu, AdminNav } from "./admin-nav";
 import { AdminCsv } from "./admin-csv";
 import { lazyPage, PageBoundary, PartBoundary } from "./lazy-page";
@@ -72,6 +72,8 @@ type Product = Omit<Card, "name"> & {
   tags?: string[];
   provenance: { id?: string; price?: { vnd: number; source: { accessed_on: string } } | null; official_logo?: object | null };
   translations: Partial<Record<Locale, Translation>>;
+  box_contents?: MakerNote | null;
+  assembly?: MakerNote | null;
   stock: { sku: string; store: string; available: number }[];
 };
 
@@ -122,7 +124,7 @@ function ProductEditor({ locale, role }: { locale: Locale; role: string }) {
   const path = `/admin/products/${encodeURIComponent(slug)}?locale=${locale}`;
   const { data, setData, error } = useAdminData<Product>(path);
   const categoryList = useAdminData<Category[]>("/admin/categories");
-  const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved" | "conflict" | "error" | "no_photo" | "not_ready" | "brand_retired">("idle");
+  const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved" | "conflict" | "error" | "no_photo" | "not_ready" | "brand_retired" | "maker_source">("idle");
   const [retiredBrand, setRetiredBrand] = useState("");
   const details = useRef<HTMLFormElement>(null);
   // Publishing without a photo is asked about first; this keeps which button was pressed.
@@ -134,6 +136,7 @@ function ProductEditor({ locale, role }: { locale: Locale; role: string }) {
     saved: vi ? "Đã lưu." : "Saved.",
     conflict: vi ? "Sản phẩm đã thay đổi. Tải lại trang trước khi lưu." : "The product changed. Reload before saving.",
     error: vi ? "Không lưu được thay đổi." : "Could not save changes.",
+    maker_source: vi ? "Với mỗi ghi chú, hãy nhập nội dung, liên kết của hãng và ngày tra cứu." : "For each note, enter text, the maker’s link, and the date you checked it.",
     no_photo: vi ? "Chưa đăng bán: sản phẩm chưa có ảnh." : "Not published: there is no photo yet.",
     not_ready: vi ? "Chưa đăng bán được. Xem mục còn thiếu ở đầu trang." : "It cannot be published yet. See what is missing at the top of the page.",
     brand_retired: vi ? `Thương hiệu ${retiredBrand} vừa ngừng dùng. Hãy chọn thương hiệu khác.` : `The brand ${retiredBrand} was just retired. Choose another one.`,
@@ -148,6 +151,18 @@ function ProductEditor({ locale, role }: { locale: Locale; role: string }) {
     }
     const rawBrand = String(form.get("brand_code") ?? "").trim();
     const extra: Record<string, unknown> = {};
+    if (data.kind === "bike") {
+      for (const key of ["box_contents", "assembly"] as const) {
+        const read = (field: keyof MakerNote) => String(form.get(`${key}-${field}`) ?? "").trim();
+        const note = { vi: read("vi"), en: read("en"), source_url: read("source_url"), accessed_on: read("accessed_on") };
+        if (!Object.values(note).some(Boolean)) { extra[key] = null; continue; }
+        if (!(note.vi || note.en) || !/^https?:\/\//i.test(note.source_url) || !note.accessed_on) {
+          setSaveStatus("maker_source");
+          return;
+        }
+        extra[key] = note;
+      }
+    }
     if (brandList.data) extra.brand_code = rawBrand || null;
     if (tagList.data) extra.tags = form.getAll("tags").map(String);
     try {
@@ -244,6 +259,16 @@ function ProductEditor({ locale, role }: { locale: Locale; role: string }) {
                 <label><span lang={locale}>{vi ? "Mô tả" : "Description"}</span><textarea name={`${language}-description`} defaultValue={value.description} maxLength={5000} readOnly={readonly} /></label>
               </fieldset>;
             })}
+            {!readonly && data.kind === "bike" && <>
+              <p>{vi ? "Chỉ dùng trang hoặc tài liệu của hãng cho đúng mẫu xe. Chưa rõ thì để trống." : "Use only the maker’s page or manual for this model. Leave unknown details blank."}</p>
+              {(["box_contents", "assembly"] as const).map((key) => <fieldset key={key}>
+                <legend>{key === "box_contents" ? (vi ? "Trong hộp có gì" : "Box contents") : (vi ? "Lắp ráp" : "Assembly")}</legend>
+                <label>{vi ? "Nội dung tiếng Việt" : "Vietnamese text"}<textarea name={`${key}-vi`} lang="vi" defaultValue={data[key]?.vi} maxLength={5000} /></label>
+                <label>{vi ? "Nội dung tiếng Anh" : "English text"}<textarea name={`${key}-en`} lang="en" defaultValue={data[key]?.en} maxLength={5000} /></label>
+                <label>{vi ? "Liên kết của hãng" : "Maker’s link"}<input name={`${key}-source_url`} type="url" defaultValue={data[key]?.source_url} maxLength={2083} /></label>
+                <label>{vi ? "Ngày tra cứu" : "Date checked"}<input name={`${key}-accessed_on`} type="date" defaultValue={data[key]?.accessed_on} /></label>
+              </fieldset>)}
+            </>}
             {!readonly && <WaitButton type="submit" busy={saveStatus === "saving"} disabled={saveStatus === "conflict"}>{vi ? "Lưu thay đổi" : "Save changes"}</WaitButton>}
             {saveStatus !== "idle" && saveStatus !== "saving" && <p role={saveStatus === "saved" ? "status" : "alert"} className="notice" data-tone={saveStatus === "saved" ? "success" : undefined}>{messages[saveStatus]}</p>}
           </form>
