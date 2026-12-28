@@ -58,8 +58,8 @@ class Guard extends Component<{ onError: () => void; children: ReactNode }> {
 const point = new Vector3();
 
 /** Moves the camera towards its goal, and the hotspots with it. */
-function Rig({ goal, now, framing, fov, decay, hotspots, onRest }: {
-  goal: { current: Orbit }; now: { current: Orbit }; framing: Framing; fov: number; decay: number; hotspots: { current: HTMLElement | null };
+function Rig({ goal, now, framing, fov, fill, decay, hotspots, onRest }: {
+  goal: { current: Orbit }; now: { current: Orbit }; framing: Framing; fov: number; fill?: number; decay: number; hotspots: { current: HTMLElement | null };
   onRest: () => void;
 }) {
   const speed = useRef({ theta: 0, phi: 0 });
@@ -80,7 +80,9 @@ function Rig({ goal, now, framing, fov, decay, hotspots, onRest }: {
     lens.position.setFromSphericalCoords(distance, now.current.phi, now.current.theta).add(framing.centre);
     lens.lookAt(framing.centre);
     // A stage narrower than the model needs a wider look.
-    lens.fov = 2 * Math.atan(Math.tan(fov * Math.PI / 360) * Math.max(1, framing.aspect * size.height / size.width)) * 180 / Math.PI;
+    const halfHeight = fill ? Math.max(framing.profile.width * size.height / (size.width * fill), framing.profile.height / .92)
+      : Math.tan(fov * Math.PI / 360) * Math.max(1, framing.aspect * size.height / size.width);
+    lens.fov = 2 * Math.atan(halfHeight) * 180 / Math.PI;
     lens.near = distance / 100;
     lens.far = distance * 10;
     lens.updateProjectionMatrix();
@@ -101,8 +103,8 @@ function Rig({ goal, now, framing, fov, decay, hotspots, onRest }: {
  * After a turn `nameSide` tells a screen reader what is in view.
  * Children with data-position="x y z", in metres, stay at that point of the model.
  */
-export function ModelScene({ src, label, nameSide, orbit, fov = 30, decay, shadow, className, ar, asked, onLoad, onError, ref, children }: {
-  src: string; label?: string; nameSide?: (theta: number, phi: number) => string; orbit: string; fov?: number; /** Milliseconds; 0 jumps. */ decay: number; shadow?: boolean; className: string;
+export function ModelScene({ src, label, nameSide, orbit, fov = 30, fill, decay, shadow, className, ar, asked, onLoad, onError, ref, children }: {
+  src: string; label?: string; nameSide?: (theta: number, phi: number) => string; orbit: string; fov?: number; fill?: number; /** Milliseconds; 0 jumps. */ decay: number; shadow?: boolean; className: string;
   /** The part that shows the model on the visitor's floor, and the words of its way out. */
   ar?: { Ar: ComponentType<{ foot: Vector3; leave: string; children: ReactNode }>; leave: string };
   /** The visitor asked for 3D, so it does not wait for a cart change. */
@@ -238,7 +240,7 @@ export function ModelScene({ src, label, nameSide, orbit, fov = 30, decay, shado
       {space && started && <Guard onError={onError}>
         <Canvas frameloop={drawing ? "demand" : "never"} dpr={[1, 2]} shadows={shadow && "variance"} resize={{ scroll: false }} gl={{ toneMapping: NeutralToneMapping }} onCreated={onCreated}>
           {ar ? <ar.Ar foot={framing.foot} leave={ar.leave}>{space}</ar.Ar> : space}
-          <Rig goal={goal} now={now} framing={framing} fov={fov} decay={decay} hotspots={hotspots} onRest={rest} />
+          <Rig goal={goal} now={now} framing={framing} fov={fov} fill={fill} decay={decay} hotspots={hotspots} onRest={rest} />
         </Canvas>
       </Guard>}
     </div>

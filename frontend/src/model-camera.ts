@@ -13,7 +13,7 @@ export function parseOrbit(orbit: string): Orbit {
 export const nearestTurn = (theta: number, goal: number) => theta + 2 * Math.PI * Math.round((goal - theta) / (2 * Math.PI));
 
 /** `aspect` is the narrowest stage, width by height, that shows the whole model from every side. */
-export type Framing = { centre: Vector3; foot: Vector3; reach: number; distance: number; aspect: number };
+export type Framing = { centre: Vector3; foot: Vector3; reach: number; distance: number; aspect: number; profile: { width: number; height: number } };
 
 /** Measures a model for a camera that looks at its middle with this vertical angle in degrees. */
 export function frame(model: Object3D, fov: number): Framing {
@@ -34,8 +34,13 @@ export function frame(model: Object3D, fov: number): Framing {
   const half = fov * Math.PI / 360;
   const distance = 1.05 * reach / Math.sin(half);
   let wide = 0;
-  each(() => { wide = Math.max(wide, Math.hypot(vertex.x, vertex.z) / (distance - Math.abs(vertex.y))); });
-  return { centre, foot: new Vector3(centre.x, box.min.y, centre.z), reach, distance, aspect: wide / Math.tan(half) };
+  const profile = { width: 0, height: 0 };
+  each(() => {
+    wide = Math.max(wide, Math.hypot(vertex.x, vertex.z) / (distance - Math.abs(vertex.y)));
+    profile.width = Math.max(profile.width, Math.abs(vertex.x) / (distance - vertex.z));
+    profile.height = Math.max(profile.height, Math.abs(vertex.y) / (distance - Math.hypot(vertex.x, vertex.z)));
+  });
+  return { centre, foot: new Vector3(centre.x, box.min.y, centre.z), reach, distance, aspect: wide / Math.tan(half), profile };
 }
 
 /** One step of a critically damped move from `value` to `goal`: the new value and speed. `decay` is in milliseconds; 0 jumps. */
