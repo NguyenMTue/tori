@@ -32,6 +32,7 @@ from tori.models import (
     Setup,
     SetupItem,
 )
+from tori.notices import Kind, note
 from tori.order_access import customer
 from tori.rates import database_time
 
@@ -305,3 +306,5 @@ def decide(db: Session, actor_id: UUID, build_id: UUID, data: Review) -> None:
         changes={"state": [before, state_of(row)]},
         reason_ref=f"build:{now.isoformat()}" if data.reason else None,
     )
+    kind: Kind = "build_approved" if data.approved else "build_refused"
+    note(db, row.author_id, kind, build_id)

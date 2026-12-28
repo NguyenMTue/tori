@@ -334,6 +334,11 @@ def test_a_reported_build_goes_through_the_build_review(
     mark = audit_mark()
     assert decide(staff, "build", build, True, False).status_code == 204
     assert audit_actions(mark) == {"build.review", "report.close"}
+    notices = author.get("/api/me/notices").json()["items"]
+    assert {(notice["kind"], notice["reference"]) for notice in notices} == {
+        ("build_approved", build),
+        ("build_refused", build),
+    }
     [mine] = author.get("/api/me/launch-builds").json()["builds"]
     assert (mine["state"], mine["reason"]) == ("rejected", "Quảng cáo")
     assert browser().get(f"/api/discussions/build/{build}").status_code == 404

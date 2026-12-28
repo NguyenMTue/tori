@@ -11,6 +11,7 @@ import type { BikeCutout, Cutout } from "./cutouts";
 import { useBox, useReducedMotion } from "./home";
 import type { Zone } from "./delivery-estimate";
 import { extraPart } from "./lazy-page";
+import { ProductHeart } from "./product-heart";
 import { RateCredit } from "./rate-credit";
 import { Tyre, type TyreHandle } from "./tyre";
 import { storeName, type Store } from "./use-stores";
@@ -201,7 +202,10 @@ export function ProductStage({ product, variant, choose, gear = false, worn = fa
   return <div className="product-top" ref={stage}>
     <div className="product-head">
       {back}
-      <BrandLogo brand={product.brand !== undefined ? product.brand : product.provenance.brand} name={product.name} />
+      <div className="product-brand">
+        <BrandLogo brand={product.brand !== undefined ? product.brand : product.provenance.brand} name={product.name} />
+        <ProductHeart slug={product.slug} name={product.name} locale={locale} />
+      </div>
       <h1>{product.name}</h1>
       {others.map(({ key, values }) => <fieldset className="finishes" key={key} data-many={values.length > 6 || undefined}>
         <legend>{choiceName(key, values, locale)}: <b>{variant?.options[key]}</b></legend>

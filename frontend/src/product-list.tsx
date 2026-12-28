@@ -14,12 +14,14 @@ import { RecentlyViewed } from "./product-extras";
 import { dongBound, RateCredit, usdCents } from "./rate-credit";
 import { readPrice } from "./typed-numbers";
 import { pathTitle } from "./page-title";
-import { ReloadOrHome } from "./lazy-page";
+import { extraPart, ReloadOrHome } from "./lazy-page";
 import { useReflow } from "./reflow";
 import { CardShapes, Nothing } from "./states";
 import { storeName, useStores } from "./use-stores";
 import { filterSizes, sizeRange } from "./variant-choices";
 import { WheelTop } from "./wheel-top";
+
+const HeartButton = extraPart(async () => (await import("./favourites")).HeartButton);
 
 export type ProductGroup = { key: string; name: string; cutout: string };
 
@@ -59,6 +61,21 @@ const tilesAtOnce = 100;
 
 // The last question this page prepared itself. Kept for the next list, as the unsent question is.
 let written = "";
+
+/** One product of a list: photo, name, price and stock, all one link. */
+export function ProductTile({ card, path, tag, stock, transition, eager = false, locale, currency }: Display & { card: ProductCard; path: string; tag: string; stock: string; transition?: string; eager?: boolean }) {
+  return <Link className="shop-tile" to={path} viewTransition={!!transition}>
+    <span className="shop-photo" data-bike={!!bikeCutout(card.slug) || undefined} data-plain={!cutouts[card.slug] || undefined} style={{ viewTransitionName: transition }}>
+      <ProductPhoto slug={cardPhoto(card)} path={card.poster_path} name="" locale={locale} upload loading={eager ? "eager" : "lazy"} fetchPriority={eager ? "high" : "auto"} sizes="(max-width: 760px) 38vw, 23vw" />
+    </span>
+    <small>{tag}</small>
+    <BrandLogo brand={card.brand} name={card.name} />
+    <h2>{card.name}</h2>
+    <strong>{priceText(card.from_price_vnd, card.from_price_usd_minor, card.price_converted, { locale, currency })}</strong>
+    {!!card.sizes.length && <small>{sizeRange(card.sizes, locale)}</small>}
+    <small data-in={card.available > 0}>{stock}</small>
+  </Link>;
+}
 
 /** A list of products with its filters in the address, so a reload, a link and the back button keep them. */
 export function ProductList<Card extends ProductCard>({ title, groupBy, groups, load, stockLabel, count, stock, show, path, tag, actions, transitionName, sizesPerGroup, filterRows = 2, locale, currency, children }: Display & {
@@ -357,17 +374,9 @@ export function ProductList<Card extends ProductCard>({ title, groupBy, groups, 
     </section>}
     {!!listed?.length && <ul className="shop-list" aria-label={title} aria-busy={items === undefined || undefined} ref={list}>
       {tiles!.map((card, index) => <li key={card.slug}>
-        <Link className="shop-tile" to={path(card)} viewTransition={!!transitionName}>
-          <span className="shop-photo" data-bike={!!bikeCutout(card.slug) || undefined} data-plain={!cutouts[card.slug] || undefined} style={{ viewTransitionName: transitionName?.(card.slug) }}>
-            <ProductPhoto slug={cardPhoto(card)} path={card.poster_path} name="" locale={locale} upload loading={index < 2 ? "eager" : "lazy"} fetchPriority={index < 2 ? "high" : "auto"} sizes="(max-width: 760px) 38vw, 23vw" />
-          </span>
-          <small>{tag(card)}</small>
-          <BrandLogo brand={card.brand} name={card.name} />
-          <h2>{card.name}</h2>
-          <strong>{priceText(card.from_price_vnd, card.from_price_usd_minor, card.price_converted, { locale, currency })}</strong>
-          {!!card.sizes.length && <small>{sizeRange(card.sizes, locale)}</small>}
-          <small data-in={card.available > 0}>{card.available > 0 ? stock(card.available) : copy.soldOut}{place && ` ${copy.where} ${storeName(place, locale)}`}</small>
-        </Link>
+        <ProductTile card={card} path={path(card)} tag={tag(card)} stock={`${card.available > 0 ? stock(card.available) : copy.soldOut}${place ? ` ${copy.where} ${storeName(place, locale)}` : ""}`}
+          transition={transitionName?.(card.slug)} eager={index < 2} locale={locale} currency={currency} />
+        <HeartButton slug={card.slug} name={card.name} locale={locale} />
         {actions?.(card)}
       </li>)}
     </ul>}

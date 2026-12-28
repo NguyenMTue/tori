@@ -225,7 +225,8 @@ function AccountForm({ locale, mode }: { locale: Locale; mode: AccountMode }) {
         const { next, ...rest } = location.state ?? {};
         // The way back to the staff chat keeps what the visitor wanted to send.
         if (next === "/support") navigate(next, { replace: true, state: rest });
-        else if (next === "/account/security" || next === "/checkout") navigate(next, { replace: true });
+        // And back to the product or list where a heart was pressed.
+        else if (next === "/account/security" || next === "/checkout" || /^\/(bikes|gear|riding-gear|parts-tools|search|favourites)([/?]|$)/.test(next)) navigate(next, { replace: true });
         else {
           // Signed in already: the account page reports it if this request fails.
           const role = await api<{ role: string }>("/me").then((user) => user.role, () => "customer");
@@ -445,6 +446,7 @@ function AccountHome({ locale }: { locale: Locale }) {
     {profile && profile.role === "customer" && <Link to="/account/addresses">{locale === "vi" ? "Sổ địa chỉ" : "Address book"}</Link>}
     {profile && <Link to="/account/security">{locale === "vi" ? "Bảo mật và dữ liệu" : "Security and data"}</Link>}
     <Link to="/me/bikes">{locale === "vi" ? "Xe của tôi" : "My bikes"}</Link>
+    {profile && profile.role === "customer" && <Link to="/favourites">{locale === "vi" ? "Sản phẩm yêu thích" : "Favourites"}</Link>}
     {orders && <Link to="/rides">{locale === "vi" ? "Chuyến đạp chung" : "Group rides"}</Link>}
     {orders && <><PersonalSwitches offers={offers} locale={locale} /><h2>{copy.orders}</h2>{orders.length ? <ul className="account-orders">
       {orders.map((order) => <li key={order.order_id}>
