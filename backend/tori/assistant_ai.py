@@ -159,7 +159,7 @@ _height = re.compile(r"\b(1[3-9]\d|2[0-4]\d)\s*cm\b", re.IGNORECASE)
 _own_height = re.compile(
     r"\b[12]\d\d\s*cm\b"
     r"|\b(?:cao(?! (?:cấp|su|nhất|hơn))|tall|height)\b(?:(?!\bsize\b)[^.?!\d]){0,20}"
-    r"(?:[12]\s*(?:m|mét|met)(?!\w*[a-zà-ỹ])|[12][.,]\d|(?:[5-9]\d|[12]\d\d)"
+    r"(?:[12]\s*(?:m|mét|met)(?!\w*[a-zà-ỹ])|[12][.,]\d|(?P<cm>[5-9]\d|[12]\d\d)"
     r"(?![.,]?\d|\s*(?:tr|triệu|trieu|k|nghìn|ngàn|đồng|đ|vnd|%|₫)(?!\w)))"
     r"|\b[3-7]\s*(?:ft|feet|foot|')\s*\d",
     re.IGNORECASE,
@@ -168,6 +168,13 @@ _own_height = re.compile(
 _choosing = re.compile(
     r"\b(?:tư vấn|tu van|gợi ý|goi y|chọn|hợp|(?:nên|muốn|cần|nen|muon|can) mua|tìm"
     r"|recommend|suggest|looking for|should i (?:buy|get))\b",
+    re.IGNORECASE,
+)
+_other_rider = re.compile(
+    r"\b(?:cho (?:con|bé|be|vợ|vo|chồng|chong|bạn gái|ban gai|bạn trai|ban trai)"
+    r"|(?:con|bé|be|vợ|vo|chồng|chong|bạn gái|ban gai|bạn trai|ban trai)"
+    r" (?:mình|minh|tôi|toi|em|nhà mình|nha minh)"
+    r"|my (?:son|daughter|kid|child|wife|husband|partner|girlfriend|boyfriend))\b",
     re.IGNORECASE,
 )
 # "Bạn muốn mình thêm vào giỏ không?" - "ừ".
@@ -444,6 +451,12 @@ def heights(turn: Turn) -> list[int]:
     for said in (turn.message, *(one.question for one in reversed(turn.history))):
         if told := [int(found[1]) for found in _height.finditer(said)]:
             return told
+        if told := [
+            int(found["cm"])
+            for found in _own_height.finditer(said)
+            if found["cm"] and 130 <= int(found["cm"]) < 250
+        ]:
+            return told
     return []
 
 
@@ -562,13 +575,16 @@ def read_up(turn: Turn) -> tuple[str, dict[str, JsonValue]]:
     # What they saved fills only what the talk has not told, and a thank-you needs neither.
     remembered: dict[str, int] = {}
     chatting = bool(_small_talk.fullmatch(turn.message))
-    if height and not (chatting or tall or any(map(_own_height.search, said))):
+    other_rider = (height or budget) and any(map(_other_rider.search, said))
+    if height and not (
+        other_rider or chatting or tall or any(map(_own_height.search, said))
+    ):
         tall = [height]
         remembered["height_cm"] = height
         turn.facts.hear(f"Chiều cao {height} cm")
     # A question about returns or delivery is not one of money.
     choosing = asked or of_a_kind(turn.message, every) or _choosing.search(turn.message)
-    if budget and choosing and not amount:
+    if budget and choosing and not (other_rider or amount):
         amount = remembered["budget_vnd"] = budget
         turn.facts.hear(f"Ngân sách {amount:,} VND".replace(",", "."))
     if amount and (chosen := for_money(purpose, every, group)):

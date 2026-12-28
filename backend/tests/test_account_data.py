@@ -9,7 +9,7 @@ import pytest
 import test_abuse_limits
 import test_checkout
 from fastapi.testclient import TestClient
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 from test_account_security import FixedClock, mails
 from test_cash import cash_headers, delivery_zone, sign_in
@@ -23,6 +23,7 @@ from tori.models import (
     AssistantTurn,
     Brand,
     Checkout,
+    Favourite,
     FrameSerial,
     Identity,
     Inventory,
@@ -112,8 +113,10 @@ def shop(
             sku,
             stores,
         )
-    # Other files expect to find an empty mail queue.
+    # Other files expect to find an empty mail queue, and roll the schema back.
     mails("")
+    with Session(database_engine()) as db, db.begin():
+        db.execute(delete(Favourite))
 
 
 def signed_in_ago(email: str, minutes: int) -> None:
@@ -187,6 +190,8 @@ def customer_life(shop: Shop) -> Person:
         json={"action": "reject", "reason": f"{internal}: {mark}"},
     )
     assert rejected.status_code == 200, rejected.text
+
+    assert buyer.put(f"/api/me/favourites/{shop.sku}").status_code == 204
 
     review = f"Rides well {uuid4().hex}"
     reviewed = buyer.post(
@@ -269,6 +274,19 @@ def customer_life(shop: Shop) -> Person:
                         content=b"photo",
                     )
                     for claim_id in (UUID(claim), None)
+                ),
+                ReturnPhoto(
+                    review_id=UUID(reviewed.json()["id"]),
+                    owner_id=user_id,
+                    created_at=now,
+                    content=b"review",
+                ),
+                ReturnPhoto(
+                    thread_id=UUID(thread),
+                    message_seq=1,
+                    owner_id=user_id,
+                    created_at=now,
+                    content=b"chat",
                 ),
                 SetupItem(
                     setup_id=setup.id,
@@ -380,8 +398,13 @@ def test_export_holds_the_customers_own_data_and_nothing_else(shop: Shop) -> Non
         "trade_ins",
         "votes",
         "builds",
+        "favourites",
+        "notices",
+        "rides",
         "assistant_questions",
         "assistant_memory",
+        "questions_and_comments",
+        "reports",
     }
     assert data["profile"]["email"] == person.email
     assert data["profile"]["sign_in_with"] == ["password", "google"]
@@ -440,6 +463,12 @@ def test_export_holds_the_customers_own_data_and_nothing_else(shop: Shop) -> Non
     assert [row["points"] for row in data["points"]["entries"]] == [700]
     [setup] = data["setups"]
     assert setup["items"] == [{"sku": shop.sku, "mode": "bike", "quantity": 1}]
+    [favourite] = data["favourites"]
+    assert favourite["product"] == shop.sku
+    # The dispatched parcel, and every notice is theirs.
+    assert {"order_shipped", "support_reply"} <= {
+        row["kind"] for row in data["notices"]
+    }
     [asked] = data["assistant_questions"]
     assert asked.pop("asked_at")
     assert asked == {

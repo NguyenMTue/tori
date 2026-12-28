@@ -4,7 +4,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "f_assistant_preferences"
-down_revision = "f_knowledge_plain"
+down_revision = "f_search_misses"
 branch_labels = None
 depends_on = None
 

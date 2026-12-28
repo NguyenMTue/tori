@@ -61,8 +61,8 @@ export function AssistantMemory({ locale }: { locale: Locale }) {
 
   return <section aria-labelledby="memory-title">
     <h2 id="memory-title">{vi ? "Trợ lý" : "Assistant"}</h2>
-    <p>{vi ? "Tắt cho đến khi bạn bật. Khi bật, trợ lý nhận hai con số bạn ghi ở đây cùng mỗi câu hỏi, nên bạn không phải nhắc lại. Điều bạn nói trong cuộc trò chuyện vẫn được ưu tiên. Tắt đi là hai con số bị xóa ngay."
-      : "This is off until you turn it on. Then the assistant gets the two numbers you write here with each question, so you need not repeat them. What you say in the chat still comes first. Turning it off deletes both numbers at once."}</p>
+    <p>{vi ? "Mặc định phần này tắt. Khi bật, trợ lý dùng chiều cao và ngân sách bạn lưu nếu phù hợp với câu hỏi. Điều bạn nói trong chat vẫn được ưu tiên. Tắt phần này sẽ xóa hai con số đã lưu trong tài khoản; câu trả lời cũ vẫn có thể nhắc đến chúng. Bấm “Chat mới” để xóa lịch sử phiên hiện tại."
+      : "This is off by default. When enabled, the assistant uses your saved height and budget when relevant. What you say in chat still comes first. Turning it off deletes the numbers saved in your account; past replies may still quote them. Use “New chat” to clear the current session’s history."}</p>
     {/* Until the answer is there the switch is hidden, not shown as off. */}
     <label className="account-switch"><span className={data ? "contents" : "invisible"}><Switch checked={!!data?.on} loading={busy === "switch"} disabled={busy === "numbers"} onCheckedChange={(on) => void put("switch", { on })} /></span> {vi ? "Trợ lý nhớ chiều cao và ngân sách của bạn" : "The assistant remembers your height and budget"}</label>
     {data?.on && <form noValidate onSubmit={save}>

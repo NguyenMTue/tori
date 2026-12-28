@@ -1,6 +1,7 @@
 import asyncio
 import hmac
 import json
+import os
 import re
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -20,7 +21,7 @@ from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from fake_claude import Block, Server, events_of
 from fastapi.testclient import TestClient
-from sqlalchemy import delete, func, select, text, update
+from sqlalchemy import create_engine, delete, func, select, text, update
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 from starlette.types import Message
@@ -80,6 +81,19 @@ from tori.rates import database_time, local_time
 pytestmark = test_checkout.pytestmark
 checkout_data = test_checkout.checkout_data
 Data = tuple[TestClient, str, list[int]]
+
+
+@pytest.fixture(autouse=True, scope="module")
+def nothing_of_an_earlier_run() -> None:
+    """Goods and places that an earlier run left would be found beside those of a test."""
+    if url := os.environ.get("TORI_TEST_DATABASE_URL"):
+        with create_engine(url).begin() as connection:
+            connection.execute(update(Product).values(lifecycle="archived"))
+            connection.execute(
+                update(DeliveryLocality)
+                .where(DeliveryLocality.name_vi == "Thành phố Cần Thơ")
+                .values(name_vi="Nơi cũ")
+            )
 
 
 @pytest.fixture(autouse=True)
@@ -2416,7 +2430,6 @@ def test_saved_numbers_reach_the_model_only_for_their_owner_while_on(
             login(other)
 
     client.put(preferences, headers=headers, json={"on": False})
-    client.delete("/api/chat/history", headers=headers)
     newest = sent_now(asked(monkeypatch, client, question))
     assert "saved_by_the_visitor" not in newest and "sizes_for_height" not in newest
     assert "for_this_budget" not in newest
@@ -2447,6 +2460,33 @@ def test_a_height_or_budget_named_in_the_chat_wins(
         assert "saved_by_the_visitor" not in newest
         told = newest.get("sizes_for_height")
         assert (told and [one["height_cm"] for one in told]) == height
+
+
+@pytest.mark.parametrize(
+    ("question", "reply"),
+    [
+        ("mua xe cho con 8 tuổi, tư vấn giúp", "Bạn cần tìm gì?"),
+        ("chọn xe cho vợ mình", "Bạn cần tìm gì?"),
+        ("can you recommend a bike for my daughter?", "What are you looking for?"),
+    ],
+)
+def test_account_preferences_do_not_apply_to_another_rider(
+    shop: Data, monkeypatch: pytest.MonkeyPatch, question: str, reply: str
+) -> None:
+    client, _, _ = shop
+    login(client)
+    remember_numbers(client, 172, 15_000_000)
+    for message, answer in (
+        (question, reply),
+        ("tư vấn xe nào hợp?", "Bạn cần tìm gì?"),
+    ):
+        server = Server([[answer]])
+        use_server(monkeypatch, server)
+        assert of(ask(client, message), "done")[0]["mode"] == "model"
+        newest = sent_now(server)
+        assert "saved_by_the_visitor" not in newest
+        assert "sizes_for_height" not in newest
+        assert "for_this_budget" not in newest
 
 
 @pytest.mark.parametrize(
