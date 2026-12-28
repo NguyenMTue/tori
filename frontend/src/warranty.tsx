@@ -3,6 +3,7 @@ import { shopRequest } from "./api";
 import type { Locale } from "./api";
 import { FaultPhotos } from "./fault-photos";
 import { PartBoundary } from "./lazy-page";
+import { warrantyLabel } from "./pre-owned-words";
 import { useAdminData } from "./staff-request";
 import { optionText } from "./variant-choices";
 import "./warranty.css";
@@ -12,7 +13,7 @@ const RequestForm = lazy(async () => ({ default: (await import("./warranty-reque
 
 export type Term = {
   part: Record<Locale, string>; term: number | "lifetime"; condition: Record<Locale, string>;
-  source_url: string; read_on: string; ends_on?: string | null;
+  source_url: string | null; read_on: string | null; ends_on?: string | null;
 };
 export type WarrantyRequest = { id: string; status: keyof typeof warrantyStates; fault: string; note: string | null; requested_at: string; photos?: string[] };
 export type Unit = {
@@ -42,14 +43,17 @@ export function termText(term: Term["term"], locale: Locale) {
 export function TermList({ terms, locale }: { terms: Term[]; locale: Locale }) {
   const vi = locale === "vi";
   if (!terms.length) return <p>{vi ? "Chưa ghi nhận bảo hành, hãy hỏi cửa hàng." : "No recorded warranty, ask the store."}</p>;
-  const sources = [...new Map(terms.map((term) => [term.source_url, term.read_on]))];
+  const sources = [...new Map(terms.flatMap(({ source_url, read_on }) =>
+    source_url && read_on ? [[source_url, read_on] as const] : [],
+  ))];
   return <div className="warranty-terms">
     <dl>{terms.map((term) => <div key={term.part.en}>
       <dt>{term.part[locale]}</dt>
-      <dd><strong>{termText(term.term, locale)}</strong><p>{term.condition[locale]}</p></dd>
+      <dd>{term.term === 0 ? <strong>{warrantyLabel(0, locale)}</strong>
+        : <><strong>{termText(term.term, locale)}</strong><p>{term.condition[locale]}</p></>}</dd>
     </div>)}</dl>
-    <p>{vi ? "Cửa hàng tóm tắt từ trang của hãng: " : "Summarised by the shop from the maker's page: "}
-      {sources.map(([url, read], index) => <span key={url}>{index > 0 && ", "}<a href={url} target="_blank" rel="noreferrer">{new URL(url).hostname.replace("www.", "")}</a> ({vi ? "đọc ngày" : "read on"} {day(read, locale)})</span>)}.</p>
+    {sources.length > 0 && <p>{vi ? "Cửa hàng tóm tắt từ trang của hãng: " : "Summarised by the shop from the maker's page: "}
+      {sources.map(([url, read], index) => <span key={url}>{index > 0 && ", "}<a href={url} target="_blank" rel="noreferrer">{new URL(url).hostname.replace("www.", "")}</a> ({vi ? "đọc ngày" : "read on"} {day(read, locale)})</span>)}.</p>}
   </div>;
 }
 
@@ -68,10 +72,10 @@ export function WarrantyDates({ unit, locale }: { unit: Unit; locale: Locale }) 
   const vi = locale === "vi";
   return <>
     <p>{unit.received_at ? `${vi ? "Nhận hàng ngày" : "Received on"} ${day(unit.received_at, locale)}` : vi ? "Chưa ghi nhận ngày bàn giao" : "No handover date recorded"}</p>
-    {unit.received_at && unit.terms.length > 0 && <ul>{unit.terms.map((term) => <li key={term.part.en}>{term.part[locale]}: {term.ends_on
+    {unit.received_at && unit.terms.length > 0 && <ul>{unit.terms.map((term) => <li key={term.part.en}>{term.term === 0 ? warrantyLabel(0, locale) : <>{term.part[locale]}: {term.ends_on
       ? `${vi ? "đến" : "until"} ${day(term.ends_on, locale)}`
       : term.term === "lifetime" ? vi ? "không có ngày kết thúc" : "no end date"
-      : vi ? "chưa xác định ngày hết hạn, hãy hỏi cửa hàng" : "end date unknown, ask the store"}</li>)}</ul>}
+      : vi ? "chưa xác định ngày hết hạn, hãy hỏi cửa hàng" : "end date unknown, ask the store"}</>}</li>)}</ul>}
   </>;
 }
 

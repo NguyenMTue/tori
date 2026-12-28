@@ -1,10 +1,12 @@
 from typing import Any
 from uuid import UUID, uuid4
 
+import pytest
 import test_checkout
 import test_rewards
 from fastapi.testclient import TestClient
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 from test_cash import cash_headers, sign_in
 from test_checkout import (
@@ -16,11 +18,12 @@ from test_checkout import (
     pickup_slot,
     staff_login,
 )
+from test_counter import close_till, open_till, sold
 from test_rewards import buyer_id, capture, card_order, collect
 
 from tori.db import database_engine
 from tori.main import app
-from tori.models import AdminAuditEvent, TradeIn
+from tori.models import AdminAuditEvent, Brand, TradeIn
 from tori.rates import database_time
 
 pytestmark = test_checkout.pytestmark
@@ -359,6 +362,65 @@ def test_public_catalogue_search_detail_and_single_unit_purchase(shop: Shop) -> 
     )
     assert republish.status_code == 409
     assert republish.json()["detail"]["code"] == "pre_owned_sold"
+
+
+@pytest.mark.parametrize("at_counter", [False, True])
+def test_pre_owned_sale_keeps_its_shop_warranty(shop: Shop, at_counter: bool) -> None:
+    buyer, admin, _, stores = shop
+    months = 0 if at_counter else 6
+    if not at_counter:
+        with Session(database_engine()) as db, db.begin():
+            db.execute(
+                insert(Brand)
+                .values(code="giant", name="Giant")
+                .on_conflict_do_nothing()
+            )
+    created = admin.post(
+        "/api/admin/pre-owned",
+        headers=headers,
+        json=sample_payload(
+            stores[0],
+            brand_code=None if at_counter else "giant",
+            warranty_months=months,
+        ),
+    )
+    assert created.status_code == 201, created.text
+    listing = created.json()
+    if at_counter:
+        shift = open_till(admin, stores[0])
+        order_id = sold(
+            admin,
+            stores[0],
+            {
+                "locale": "en",
+                "lines": [{"sku": listing["unit_code"], "quantity": 1}],
+                "total_minor": 7_500_000,
+                "received_minor": 7_500_000,
+            },
+        )
+        close_till(admin, stores[0], shift, 8_000_000)
+        path = f"/api/admin/orders/{order_id}/warranty"
+    else:
+        web_order = card_order(buyer, listing["unit_code"], stores[0])
+        capture(web_order)
+        collect(admin, web_order)
+        path = f"/api/orders/{web_order}/warranty"
+
+    edited = admin.patch(
+        f"/api/admin/pre-owned/{listing['id']}",
+        headers=headers,
+        json={"revision": listing["revision"], "warranty_months": 12},
+    )
+    assert edited.status_code == 200, edited.text
+    response = (admin if at_counter else buyer).get(path)
+    assert response.status_code == 200, response.text
+    (unit,) = response.json()
+    assert unit["saved_with_order"] is True
+    (term,) = unit["terms"]
+    assert term["part"]["en"] == "Shop warranty"
+    assert term["term"] == months
+    assert term["source_url"] is None
+    assert (term["ends_on"] is None) == at_counter
 
 
 def test_pre_owned_edit_optimistic_lock_and_audit(shop: Shop) -> None:

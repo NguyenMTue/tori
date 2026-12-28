@@ -16,7 +16,7 @@ from pydantic import (
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from tori.models import Product, Variant
+from tori.models import PreOwnedBike, Product, Variant
 from tori.real_catalogue import brand_slug
 
 Words = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
@@ -32,18 +32,21 @@ class Term(BaseModel):
     model_config = ConfigDict(extra="ignore")
     part: Both
     # Months, without any extension the owner has to register for.
-    term: Annotated[int, Field(gt=0)] | Literal["lifetime"]
+    term: Annotated[int, Field(ge=0)] | Literal["lifetime"]
     # Whether the brand's page counts from the purchase or from the hand-over.
     starts: Literal["handover", "purchase"] = "handover"
     condition: Both
     # False when the page limits itself to another region or defers to a page we could not read.
     vietnam: bool
-    source_url: str
-    read_on: date
+    source_url: str | None
+    read_on: date | None
 
 
 class Record(Term):
     model_config = ConfigDict(extra="forbid")
+    term: Annotated[int, Field(gt=0)] | Literal["lifetime"]
+    source_url: str
+    read_on: date
     brand: Words
     # A product kind, "kind/category", or a slug.
     covers: Annotated[list[Words], Field(min_length=1)]
@@ -77,16 +80,46 @@ def maker(product: Product) -> str:
     return next((row.brand for row in records() if brand_slug(row.brand) == code), code)
 
 
-def product_terms(product: Product) -> list[Term]:
+def resolved_terms(product: Product, shop_months: int | None) -> list[Term]:
+    if shop_months is not None:
+        return [
+            Term(
+                part=Both(vi="Bảo hành cửa hàng", en="Shop warranty"),
+                term=shop_months,
+                condition=Both(
+                    vi="Thời hạn tính từ ngày nhận xe."
+                    if shop_months
+                    else "Xe không kèm bảo hành cửa hàng.",
+                    en="The warranty starts when you receive the bike."
+                    if shop_months
+                    else "This bike is sold without a shop warranty.",
+                ),
+                vietnam=True,
+                source_url=None,
+                read_on=None,
+            )
+        ]
     return find_terms(maker(product), product.kind, product.category, product.slug)
+
+
+def product_terms(db: Session, product: Product) -> list[Term]:
+    return resolved_terms(
+        product,
+        db.scalar(
+            select(PreOwnedBike.warranty_months).where(
+                PreOwnedBike.product_id == product.id
+            )
+        ),
+    )
 
 
 def variant_terms(db: Session, variant_ids: set[int]) -> dict[str, list[Term]]:
     return {
-        sku: product_terms(product)
-        for sku, product in db.execute(
-            select(Variant.sku, Product)
+        sku: resolved_terms(product, shop_months)
+        for sku, product, shop_months in db.execute(
+            select(Variant.sku, Product, PreOwnedBike.warranty_months)
             .join(Product, Product.id == Variant.product_id)
+            .outerjoin(PreOwnedBike, PreOwnedBike.variant_id == Variant.id)
             .where(Variant.id.in_(variant_ids))
         )
     }
