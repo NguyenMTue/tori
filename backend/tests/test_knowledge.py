@@ -286,8 +286,9 @@ def test_a_changed_answer_is_found_by_its_new_sentences(db: Session) -> None:
 
 
 def test_the_journal_answers_by_paragraph(db: Session) -> None:
-    post = db.scalar(select(JournalPost).where(JournalPost.state == "published"))
-    assert post is not None
+    # Other tests leave published posts of one line.
+    published = select(JournalPost).where(JournalPost.state == "published")
+    post = next(one for one in db.scalars(published) if one.body_vi.count("\n\n") > 2)
     paragraph = sentences(post.body_vi.split("\n\n")[2])[0]
     (closest, *_) = search(db, paragraph, "vi")
     assert closest.source == f"journal:{post.slug}"
