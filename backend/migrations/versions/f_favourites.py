@@ -4,7 +4,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "f_favourites"
-down_revision = "f_builds"
+down_revision = "f_group_rides"
 branch_labels = None
 depends_on = None
 

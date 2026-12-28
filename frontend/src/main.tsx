@@ -40,10 +40,10 @@ import "./workshop.css";
 import "./tokens.css";
 import "virtual:theme.css";
 import "./motion.css";
-import "./bench.css";
 
 // The bell is nothing to a guest and to the desk: its code and styles load beside the shop.
 const NoticeBell = extraPart(async () => (await import("./notices")).NoticeBell);
+const Discussion = extraPart(async () => (await import("./discussion")).Discussion);
 const Admin = lazyPage(async () => (await import("./admin")).Admin);
 const Account = lazyPage(async () => (await import("./account")).Account);
 const Privacy = lazyPage(async () => (await import("./privacy")).Privacy);
@@ -53,7 +53,7 @@ const Returns = lazyPage(async () => (await import("./policies")).Returns);
 const Faq = lazyPage(async () => (await import("./faq")).Faq);
 const Assistant = lazyPage(async () => (await import("./assistant")).Assistant);
 const Support = lazyPage(async () => (await import("./support")).Support);
-const Workshop = lazyPage(async () => (await import("./workshop")).Workshop);
+const Workshop = lazyPage(async () => (await import("./workshop-page")).Workshop);
 const WorkshopBooking = lazyPage(async () => (await import("./workshop")).WorkshopBooking);
 const TestRide = lazyPage(async () => (await import("./workshop")).TestRide);
 const CheckoutPage = lazyPage(async () => (await import("./checkout")).CheckoutPage);
@@ -64,11 +64,13 @@ const GearCatalogue = lazyPage(async () => (await import("./gear")).GearCatalogu
 const GearPage = lazyPage(async () => (await import("./gear")).GearPage);
 const Comparison = lazyPage(async () => (await import("./compare")).Comparison);
 const SearchPage = lazyPage(async () => (await import("./search")).SearchPage);
+const RideRoutes = lazyPage(async () => (await import("./ride-routes")).RideRoutes);
 const Stores = lazyPage(async () => (await import("./stores")).Stores);
 const JournalList = lazyPage(async () => (await import("./journal-list")).JournalList);
 const JournalArticle = lazyPage(async () => (await import("./journal-article")).JournalArticle);
 const Launch = lazyPage(async () => (await import("./launch")).Launch);
 const FavouritesPage = lazyPage(async () => (await import("./favourites-page")).FavouritesPage);
+const Rides = lazyPage(async () => (await import("./group-rides")).Rides);
 const RideBench = lazyPage(async () => (await import("./ride-bench")).RideBench);
 
 const messages = {
@@ -170,6 +172,7 @@ function BikePage({ locale, currency }: Display) {
         </>} />
     </article>
     <ProductQuestions locale={locale} slug={bike.slug} />
+    <Discussion key={`talk-${slug}`} topic="product" id={slug} locale={locale} />
     <ProductReviews key={slug} slug={slug} locale={locale} />
   </>;
 }
@@ -266,9 +269,11 @@ function App() {
           <Route path="/orders/:orderId/result" element={<CustomerOrder locale={locale} result />} />
           <Route path="/orders/:orderId" element={<CustomerOrder locale={locale} />} />
           <Route path="/stores" element={<Stores locale={locale} />} />
+          <Route path="/routes" element={<RideRoutes locale={locale} />} />
           <Route path="/journal" element={<JournalList locale={locale} />} />
           <Route path="/journal/:slug" element={<JournalArticle locale={locale} />} />
           <Route path="/launch" element={<Launch locale={locale} />} />
+          <Route path="/rides" element={<Rides locale={locale} />} />
           <Route path="/me/bikes" element={<Bikes locale={locale} />} />
           <Route path="/orders/:orderId/handover" element={<Bikes locale={locale} />} />
           <Route path="*" element={<Missing locale={locale}>{copy.unknown}</Missing>} />

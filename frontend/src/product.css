@@ -9,6 +9,8 @@ main:has(> .product) > :not(.product, .reviews, .chat-about), .product .bike-par
 main:has(> .product) > :is(.reviews, .chat-about) { width: calc(100% - 2 * var(--edge)); max-width: calc(var(--page) - 2 * var(--edge)); margin-inline: auto; }
 .product { min-width: 0; overflow-wrap: break-word; }
 .product-top { position: relative; overflow: clip; background: var(--sky); }
+/* overflow: clip does not let a grid item shrink below its contents; without this the page scrolls sideways with large text. */
+.product .bike-parts { grid-template-columns: minmax(0, 1fr); }
 .product-head { position: absolute; left: max(var(--edge), 50vw - var(--page) / 2 + var(--edge)); top: .5rem; z-index: 3; display: grid; justify-items: start; gap: .6rem; width: clamp(13rem, 21vw, 20rem); }
 .product-head h1 { margin: 0; font-size: clamp(1.9rem, 2.9vw, 2.9rem); line-height: 1.1; letter-spacing: -.045em; }
 /* The heart comes late, so its room is there before it: nothing may move under a finger. */
@@ -129,6 +131,8 @@ main:has(> .product) > :is(.reviews, .chat-about) { width: calc(100% - 2 * var(-
 .product-deal small { color: var(--on-wheel-soft); }
 /* The buy button keeps to the bottom of the screen until its place on the wheel is in view. */
 .product-buy.on-wheel { position: sticky; bottom: 0; z-index: 4; display: grid; justify-items: center; padding: .9rem var(--edge); background: none; text-align: center; pointer-events: none; }
+/* At 400% zoom the bar would cover most of the window. */
+@media (max-height: 20em) { .product-buy.on-wheel { position: static; } }
 .product-buy .purchase { width: min(22rem, 100%); pointer-events: auto; }
 .product-buy .purchase p { margin: .5rem auto 0; }
 .promises { display: flex; flex-wrap: wrap; justify-content: center; gap: .5rem 2.2rem; max-width: 64rem; margin: 0; padding: 0; list-style: none; color: var(--on-wheel-soft); font-size: var(--small); }
@@ -170,7 +174,7 @@ main:has(> .product) > :is(.reviews, .chat-about) { width: calc(100% - 2 * var(-
 .product-facts { display: grid; grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr); gap: var(--s-3) clamp(2rem, 7vw, 7rem); padding-block: clamp(3rem, 7vw, 6rem) 0; }
 .product-facts h2 { font-size: clamp(2.2rem, 4.6vw, 4rem); line-height: 1.08; letter-spacing: -.05em; }
 .product-facts dl { margin: 0; border-bottom: 1px solid var(--line); }
-.product-facts dl > div { display: grid; grid-template-columns: minmax(6.5rem, 9rem) minmax(0, 1fr); gap: 1rem; padding: .9rem 0; border-top: 1px solid var(--line); }
+.product-facts dl > div { display: grid; grid-template-columns: minmax(min(6.5rem, 30%), min(9rem, 40%)) minmax(0, 1fr); gap: 1rem; padding: .9rem 0; border-top: 1px solid var(--line); }
 .product-facts dt { color: var(--muted); }
 .product-facts dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
 .product-facts details { margin-top: 1rem; }

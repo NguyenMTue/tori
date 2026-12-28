@@ -40,9 +40,11 @@ from tori.models import (
     CartProposal,
     CartService,
     Checkout,
+    ContentReport,
     CustomerAddress,
     DeliveryTrip,
     DeskRoleChange,
+    DiscussionPost,
     Favourite,
     FitNotice,
     FrameSerial,
@@ -68,6 +70,7 @@ from tori.models import (
     Review,
     ReviewChange,
     RewardAccount,
+    RideSignup,
     Setup,
     Shipment,
     SocialSignupProof,
@@ -636,6 +639,17 @@ def erase(db: Database, user: User, owned: list[UUID], visits: list[UUID]) -> No
         .where(ReviewChange.review_id.in_(reviews))
         .values(reason=removed)
     )
+    # Reports on those reviews stay decided; their words and staff's go.
+    db.execute(
+        update(ContentReport)
+        .where(ContentReport.review_id.in_(reviews))
+        .values(
+            note=None,
+            decision_reason=case(
+                (ContentReport.decision_reason.is_not(None), removed), else_=None
+            ),
+        )
+    )
     # Missed and refused visits, and returns, keep their steps; staff's words go.
     # The payment `reference` beside them stays, so that the money can be traced.
     db.execute(
@@ -763,6 +777,10 @@ def erase(db: Database, user: User, owned: list[UUID], visits: list[UUID]) -> No
     db.execute(delete(Setup).where(Setup.user_id == user.id))
     db.execute(delete(Favourite).where(Favourite.user_id == user.id))
     db.execute(delete(Notice).where(Notice.user_id == user.id))
+    # The place goes back to the ride.
+    db.execute(delete(RideSignup).where(RideSignup.user_id == user.id))
+    db.execute(delete(DiscussionPost).where(DiscussionPost.author_id == user.id))
+    db.execute(delete(ContentReport).where(ContentReport.reporter_id == user.id))
     db.execute(
         delete(AssistantDailyTurn).where(AssistantDailyTurn.principal == user.id)
     )
