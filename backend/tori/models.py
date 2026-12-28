@@ -1589,16 +1589,26 @@ class ReturnPhoto(Base):
     __tablename__ = "return_photos"
     __table_args__ = (
         CheckConstraint(
-            "(claim_id IS NULL AND trade_in_id IS NULL AND warranty_id IS NULL) OR "
-            "content IS NOT NULL",
+            "(claim_id IS NULL AND trade_in_id IS NULL AND warranty_id IS NULL "
+            "AND review_id IS NULL AND thread_id IS NULL) OR content IS NOT NULL",
             name="sent",
         ),
         CheckConstraint(
             "(claim_id IS NULL OR order_id IS NOT NULL) AND "
             "(order_id IS NULL OR trade_in_id IS NULL) AND "
-            "(warranty_id IS NULL OR (order_id IS NOT NULL AND claim_id IS NULL))",
+            "(warranty_id IS NULL OR (order_id IS NOT NULL AND claim_id IS NULL)) AND "
+            "(review_id IS NULL OR "
+            "(order_id IS NULL AND trade_in_id IS NULL AND thread_id IS NULL)) AND "
+            "(thread_id IS NULL OR (order_id IS NULL AND trade_in_id IS NULL)) AND "
+            "(thread_id IS NULL) = (message_seq IS NULL)",
             name="subject",
         ),
+        ForeignKeyConstraint(
+            ["thread_id", "message_seq"],
+            ["support_messages.thread_id", "support_messages.seq"],
+            ondelete="CASCADE",
+        ),
+        Index("ix_return_photos_thread_id", "thread_id", "message_seq"),
         Index("ix_return_photos_owner_id", "owner_id", "created_at"),
     )
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
@@ -1614,6 +1624,12 @@ class ReturnPhoto(Base):
     warranty_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("warranty_requests.id"), index=True
     )
+    # A photo of a review or of a chat message; the table holds every private photo.
+    review_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("reviews.id", ondelete="CASCADE"), index=True
+    )
+    thread_id: Mapped[UUID | None]
+    message_seq: Mapped[int | None]
     owner_id: Mapped[UUID] = mapped_column(Uuid)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     # In the database, not in the folder of public product photos.

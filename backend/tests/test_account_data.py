@@ -273,6 +273,19 @@ def customer_life(shop: Shop) -> Person:
                     )
                     for claim_id in (UUID(claim), None)
                 ),
+                ReturnPhoto(
+                    review_id=UUID(reviewed.json()["id"]),
+                    owner_id=user_id,
+                    created_at=now,
+                    content=b"review",
+                ),
+                ReturnPhoto(
+                    thread_id=UUID(thread),
+                    message_seq=1,
+                    owner_id=user_id,
+                    created_at=now,
+                    content=b"chat",
+                ),
                 SetupItem(
                     setup_id=setup.id,
                     position=0,
