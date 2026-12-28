@@ -120,9 +120,11 @@ impl Shop {
                 if bytes.len() + chunk.len() > 1_048_576 { return Err("response"); }
                 bytes.extend_from_slice(&chunk);
             }
-            let decoded: Value = serde_json::from_slice(&bytes).map_err(|_| {
-                if status.is_server_error() { "connection" } else { "response" }
-            })?;
+            let decoded: Value = match serde_json::from_slice(&bytes) {
+                Ok(decoded) => decoded,
+                Err(_) if status.is_server_error() => Value::Null,
+                Err(_) => return Err("response"),
+            };
             if status.is_success() {
                 decoded
             } else if let Some(code) = decoded.pointer("/detail/code").and_then(Value::as_str) {

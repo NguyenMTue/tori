@@ -16,6 +16,7 @@ export function counterTransport(path: string, options: RequestInit | undefined)
     saleKey: new Headers(options?.headers).get("Idempotency-Key"),
   }).then(({ status, body }) => {
     options?.signal?.throwIfAborted();
+    if (status >= 500 && status < 600) window.dispatchEvent(new Event("counter-offline"));
     return new Response(status === 204 ? null : JSON.stringify(body), { status });
   }, (failure: unknown) => {
     if (failure === "connection" && !options?.signal?.aborted) window.dispatchEvent(new Event("counter-offline"));

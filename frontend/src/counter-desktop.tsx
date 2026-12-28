@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { MemoryRouter, Navigate, Route, Routes } from "react-router";
 import { CounterSales } from "./counter";
@@ -16,13 +16,15 @@ import "./motion.css";
 import "./counter-desktop.css";
 
 type Profile = { email: string; role: string };
+const sessionKey = (profile: Profile) => JSON.stringify([profile.email, profile.role]);
 
 function DeskApp() {
   const [locale, setLocale] = useState<"vi" | "en">("vi");
   const [profile, setProfile] = useState<Profile | null>();
   const [problem, setProblem] = useState<"connection" | "login" | "request">();
   const [busy, setBusy] = useState(false);
-  const [attempt, setAttempt] = useState(0);
+  const operation = useRef(false);
+  const profileRead = useRef<AbortController>(null);
   const { dark, setDark } = useTheme(true);
   const vi = locale === "vi";
   const allowed = profile?.role === "admin" || profile?.role === "staff";
@@ -33,22 +35,33 @@ function DeskApp() {
     window.addEventListener("counter-offline", offline);
     return () => window.removeEventListener("counter-offline", offline);
   }, []);
-  useEffect(() => {
+  const readProfile = useCallback(async (previous?: Profile | null) => {
+    profileRead.current?.abort();
     const controller = new AbortController();
-    void request<Profile>("/me", { signal: controller.signal }).then((current) => {
+    profileRead.current = controller;
+    try {
+      const current = await request<Profile>("/me", { signal: controller.signal });
       if (controller.signal.aborted) return;
       setProfile(current);
-      if (attempt) window.dispatchEvent(new Event("counter-retry"));
-    }, (failure: unknown) => {
+      setProblem(undefined);
+      if (previous && sessionKey(previous) === sessionKey(current)) window.dispatchEvent(new Event("counter-retry"));
+    } catch (failure) {
       if (controller.signal.aborted) return;
-      if (failure instanceof RequestError && failure.status === 401) setProfile(null);
-      else {
+      if (failure instanceof RequestError && failure.status === 401) {
+        setProfile(null);
+        setProblem(undefined);
+      } else {
         setProblem("connection");
         setProfile((current) => current ?? null);
       }
-    });
-    return () => controller.abort();
-  }, [attempt]);
+    } finally {
+      if (profileRead.current === controller) profileRead.current = null;
+    }
+  }, []);
+  useEffect(() => {
+    void readProfile();
+    return () => profileRead.current?.abort();
+  }, [readProfile]);
 
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
@@ -68,34 +81,47 @@ function DeskApp() {
     return () => window.removeEventListener("keydown", shortcut);
   }, []);
 
-  async function signIn(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = event.currentTarget;
-    const fields = new FormData(form);
-    const body = JSON.stringify({ email: fields.get("email"), password: fields.get("password") });
-    form.reset();
+  async function run(action: () => Promise<void>) {
+    if (operation.current) return;
+    operation.current = true;
+    profileRead.current?.abort();
     setBusy(true);
-    setProblem(undefined);
     try {
-      setProfile(await request<Profile>("/auth/login", { method: "POST", body }));
-    } catch (failure) {
-      setProblem(failure instanceof RequestError ? "login" : "connection");
+      await action();
     } finally {
+      operation.current = false;
       setBusy(false);
     }
   }
 
-  async function signOut() {
-    setBusy(true);
-    setProblem(undefined);
-    try {
-      await request("/logout", { method: "POST" });
-      setProfile(null);
-    } catch (failure) {
-      setProblem(failure instanceof RequestError ? "request" : "connection");
-    } finally {
-      setBusy(false);
-    }
+  function signIn(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    void run(async () => {
+      const fields = new FormData(form);
+      const body = JSON.stringify({ email: fields.get("email"), password: fields.get("password") });
+      form.reset();
+      setProblem(undefined);
+      try {
+        setProfile(await request<Profile>("/auth/login", { method: "POST", body }));
+        setProblem(undefined);
+      } catch (failure) {
+        setProblem(failure instanceof RequestError && failure.status < 500 ? "login" : "connection");
+      }
+    });
+  }
+
+  function signOut() {
+    void run(async () => {
+      setProblem(undefined);
+      try {
+        await request("/logout", { method: "POST" });
+        setProfile(null);
+        setProblem(undefined);
+      } catch (failure) {
+        setProblem(failure instanceof RequestError && failure.status < 500 ? "request" : "connection");
+      }
+    });
   }
 
   return <div className="admin-shell counter-desktop" data-admin-theme={dark ? "dark" : "light"}>
@@ -104,11 +130,11 @@ function DeskApp() {
         <strong>Tori · {vi ? "Quầy bán hàng" : "Counter"}</strong>
         <Button variant="outline" lang={vi ? "en" : "vi"} onClick={() => setLocale(vi ? "en" : "vi")}>{vi ? "English" : "Tiếng Việt"}</Button>
         <Button variant="outline" onClick={() => setDark(!dark)}>{dark ? (vi ? "Giao diện sáng" : "Light theme") : (vi ? "Giao diện tối" : "Dark theme")}</Button>
-        {profile && <Button variant="outline" disabled={busy} onClick={() => void signOut()}>{vi ? "Đăng xuất" : "Sign out"}</Button>}
+        {profile && <Button variant="outline" disabled={busy} onClick={signOut}>{vi ? "Đăng xuất" : "Sign out"}</Button>}
       </header>
       {problem === "connection" ? <section className="admin-panel counter-screen">
         <p role="alert">{vi ? "Không kết nối được với cửa hàng. Kiểm tra mạng; không thu tiền khi chưa xác nhận giao dịch." : "Could not reach the shop. Check your connection; do not take payment until the sale is confirmed."}</p>
-        <Button variant="outline" onClick={() => { if (profile === null) setProfile(undefined); setProblem(undefined); setAttempt((value) => value + 1); }}>{vi ? "Thử kết nối lại" : "Retry connection"}</Button>
+        <Button variant="outline" disabled={busy} onClick={() => void run(() => readProfile(profile))}>{vi ? "Thử kết nối lại" : "Retry connection"}</Button>
       </section> : problem && <p className="counter-screen" role="alert">{problem === "login" ? (vi ? "Không thể đăng nhập." : "Could not sign in.") : (vi ? "Không thể hoàn tất yêu cầu." : "Could not complete the request.")}</p>}
       {profile === undefined ? <LoadStatus locale={locale} error={false} /> : profile === null ?
         problem !== "connection" && <section className="admin-panel counter-desktop-signin">
@@ -118,13 +144,15 @@ function DeskApp() {
             <Label>{vi ? "Mật khẩu" : "Password"}<Input name="password" type="password" autoComplete="off" maxLength={256} required /></Label>
             <Button type="submit" disabled={busy}>{vi ? "Đăng nhập" : "Sign in"}</Button>
           </form>
-        </section> : allowed ? <Routes>
-          <Route path="/admin/counter" element={<CounterSales locale={locale} email={profile.email} admin={profile.role === "admin"} desktop />} />
-          <Route path="/admin/orders/:orderId/receipt" element={<CounterReceipt locale={locale} desktop />} />
-          <Route path="*" element={<Navigate to="/admin/counter" replace />} />
-        </Routes> : <p role="alert">{vi ? "Chỉ nhân viên được dùng quầy bán hàng." : "The counter is for staff only."}</p>}
+        </section> : allowed ? <MemoryRouter key={sessionKey(profile)} initialEntries={["/admin/counter"]}>
+          <Routes>
+            <Route path="/admin/counter" element={<CounterSales locale={locale} email={profile.email} admin={profile.role === "admin"} desktop />} />
+            <Route path="/admin/orders/:orderId/receipt" element={<CounterReceipt locale={locale} desktop />} />
+            <Route path="*" element={<Navigate to="/admin/counter" replace />} />
+          </Routes>
+        </MemoryRouter> : <p role="alert">{vi ? "Chỉ nhân viên được dùng quầy bán hàng." : "The counter is for staff only."}</p>}
     </main>
   </div>;
 }
 
-createRoot(document.getElementById("root")!).render(<MemoryRouter initialEntries={["/admin/counter"]}><DeskApp /></MemoryRouter>);
+createRoot(document.getElementById("root")!).render(<DeskApp />);
