@@ -2,7 +2,7 @@ import os
 import re
 from base64 import b64encode
 from collections.abc import Sequence
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from html import escape
 from textwrap import shorten
@@ -35,6 +35,7 @@ from tori.models import (
     Brand,
     ExchangeRate,
     Inventory,
+    PreOwnedBike,
     Product,
     ProductCategory,
     ProductFinish,
@@ -70,6 +71,20 @@ class RateView(BaseModel):
 Kind = Literal["bike", "accessory", "helmet", "part", "tool", "wear", "electronics"]
 
 
+class PreOwnedCard(BaseModel):
+    unit_code: str
+    condition_grade: str
+    store_id: int
+    warranty_months: int
+
+
+class PreOwnedDetail(PreOwnedCard):
+    condition: str
+    inspection_checks: dict[str, str]
+    frame_serial: str | None
+    inspected_at: datetime
+
+
 class BikeCard(BaseModel):
     kind: Kind
     slug: str
@@ -92,6 +107,7 @@ class BikeCard(BaseModel):
     available: int
     # How well a search found it, 0 is best; None without a search.
     search_rank: int | None
+    pre_owned: PreOwnedCard | None = None
 
 
 class VariantView(BaseModel):
@@ -140,6 +156,18 @@ class BikeDetail(BaseModel):
     media: MediaView | None
     photos: list["PublicPhoto"]
     video: "OfficialVideo | None" = None
+    pre_owned: PreOwnedDetail | None = None
+
+
+def pre_owned_card(row: PreOwnedBike | None) -> PreOwnedCard | None:
+    if row is None:
+        return None
+    return PreOwnedCard(
+        unit_code=row.unit_code,
+        condition_grade=row.condition_grade,
+        store_id=row.store_id,
+        warranty_months=row.warranty_months,
+    )
 
 
 class OfficialVideo(BaseModel):
@@ -425,6 +453,7 @@ def list_catalogue(
     q: Annotated[str | None, Query(max_length=80)] = None,
     brand: Annotated[str | None, Query(max_length=180)] = None,
     colour: Colour | None = None,
+    pre_owned: bool | None = None,
     categories: Annotated[Sequence[str] | None, Depends(all_categories)] = None,
 ) -> list[BikeCard]:
     if (
@@ -481,10 +510,12 @@ def list_catalogue(
             func.array_agg(finish_name.distinct()).filter(finish_name != ""),
             brand_name,
             rank,
+            PreOwnedBike,
         )
         .options(defer(Product.provenance), defer(Product.specs))
         .outerjoin(Bike, Product.bike_id == Bike.id)
         .outerjoin(Brand, Product.brand_code == Brand.code)
+        .outerjoin(PreOwnedBike, PreOwnedBike.product_id == Product.id)
         .join(ProductCategory, Product.category == ProductCategory.code)
         .join(ProductTranslation, ProductTranslation.product_id == Product.id)
         .join(Variant, Variant.product_id == Product.id)
@@ -501,6 +532,7 @@ def list_catalogue(
             label,
             Brand.name,
             Brand.retired,
+            PreOwnedBike.id,
         )
         .limit(limit)
         .offset(offset)
@@ -534,6 +566,10 @@ def list_catalogue(
         query = query.where(brand_name == brand)
     if colour is not None:
         query = query.where(in_colour(finish_option, colour))
+    if pre_owned is True:
+        query = query.where(PreOwnedBike.id.is_not(None))
+    elif pre_owned is False:
+        query = query.where(PreOwnedBike.id.is_(None))
     if min_price_vnd is not None:
         query = query.where(Variant.price_vnd >= min_price_vnd)
     if max_price_vnd is not None:
@@ -566,6 +602,7 @@ def list_catalogue(
             finishes=list(finishes or []) if colour is not None else [],
             usd_rate=rate_view,
             available=stock,
+            pre_owned=pre_owned_card(resale),
         )
         for (
             product,
@@ -580,6 +617,7 @@ def list_catalogue(
             finishes,
             resolved_brand,
             match_rank,
+            resale,
         ) in db.execute(query)
     ]
 
@@ -607,6 +645,7 @@ def list_bikes(
     q: Annotated[str | None, Query(max_length=80)] = None,
     brand: Annotated[str | None, Query(max_length=180)] = None,
     colour: Colour | None = None,
+    pre_owned: bool | None = None,
 ) -> list[BikeCard]:
     return list_catalogue(
         db,
@@ -624,6 +663,7 @@ def list_bikes(
         q=q,
         brand=brand,
         colour=colour,
+        pre_owned=pre_owned,
     )
 
 
@@ -641,9 +681,11 @@ def product_detail(
             ProductTranslation,
             category_label(locale),
             brand_name,
+            PreOwnedBike,
         )
         .outerjoin(Bike, Product.bike_id == Bike.id)
         .outerjoin(Brand, Product.brand_code == Brand.code)
+        .outerjoin(PreOwnedBike, PreOwnedBike.product_id == Product.id)
         .join(ProductCategory, Product.category == ProductCategory.code)
         .join(ProductTranslation, ProductTranslation.product_id == Product.id)
         .where(
@@ -657,7 +699,7 @@ def product_detail(
     result = db.execute(query).one_or_none()
     if result is None:
         raise HTTPException(404, "Product not found")
-    product, demo, translation, category_name, resolved_brand = result
+    product, demo, translation, category_name, resolved_brand, resale = result
     photo_rows = db.scalars(photo_query(product.id))
     rate = catalogue_rate(db, locale)
     # Only this product's stock, not a sum over the whole shop.
@@ -738,6 +780,22 @@ def product_detail(
             for row in photo_rows
         ],
         video=video,
+        pre_owned=(
+            PreOwnedDetail(
+                unit_code=resale.unit_code,
+                condition_grade=resale.condition_grade,
+                store_id=resale.store_id,
+                warranty_months=resale.warranty_months,
+                condition=resale.condition_vi
+                if locale == "vi"
+                else resale.condition_en,
+                inspection_checks=resale.inspection_checks,
+                frame_serial=resale.frame_serial,
+                inspected_at=resale.inspected_at,
+            )
+            if resale is not None
+            else None
+        ),
         variants=variants,
     )
 
@@ -780,9 +838,11 @@ def similar_products(
             func.array_agg(size_option.distinct()).filter(size_option != ""),
             func.array_agg(finish_option.distinct()).filter(finish_option != ""),
             public_brand_name(),
+            PreOwnedBike,
         )
         .outerjoin(Bike, Product.bike_id == Bike.id)
         .outerjoin(Brand, Product.brand_code == Brand.code)
+        .outerjoin(PreOwnedBike, PreOwnedBike.product_id == Product.id)
         .join(ProductCategory, Product.category == ProductCategory.code)
         .join(ProductTranslation, ProductTranslation.product_id == Product.id)
         .join(Variant, Variant.product_id == Product.id)
@@ -803,6 +863,7 @@ def similar_products(
             label,
             Brand.name,
             Brand.retired,
+            PreOwnedBike.id,
         )
         .limit(limit)
     )
@@ -841,6 +902,7 @@ def similar_products(
             usd_rate=rate_view,
             available=stock,
             search_rank=None,
+            pre_owned=pre_owned_card(resale),
         )
         for (
             product,
@@ -853,6 +915,7 @@ def similar_products(
             sizes,
             finishes,
             brand,
+            resale,
         ) in rows
     ]
 

@@ -1,0 +1,420 @@
+from typing import Any
+from uuid import UUID, uuid4
+
+import test_checkout
+import test_rewards
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+from test_cash import cash_headers, sign_in
+from test_checkout import (
+    audit_actions,
+    audit_mark,
+    headers,
+    origin,
+    pay_request,
+    pickup_slot,
+    staff_login,
+)
+from test_rewards import buyer_id, capture, card_order, collect
+
+from tori.db import database_engine
+from tori.main import app
+from tori.models import AdminAuditEvent, TradeIn
+from tori.rates import database_time
+
+pytestmark = test_checkout.pytestmark
+checkout_data = test_checkout.checkout_data
+shop = test_rewards.shop
+Shop = tuple[TestClient, TestClient, str, list[int]]
+
+
+def sample_payload(store_id: int, **overrides: Any) -> dict[str, Any]:
+    return {
+        "store_id": store_id,
+        "category": "city",
+        "name_vi": "Giant Escape 2 cũ",
+        "name_en": "Pre-owned Giant Escape 2",
+        "description_vi": "Xe đã được xưởng kiểm tra kỹ.",
+        "description_en": "Workshop-inspected pre-owned bike.",
+        "size": "M",
+        "colour": "Matte Black",
+        "price_vnd": 7_500_000,
+        "weight_grams": 11_500,
+        "condition_grade": "good",
+        "condition_vi": "Khung còn đẹp, phanh vừa thay má mới.",
+        "condition_en": "Clean frame, brake pads replaced during check.",
+        "inspection_checks": {
+            "frame": "excellent",
+            "brakes": "replaced",
+            "drivetrain": "good",
+            "wheels": "good",
+            "tyres": "fair",
+        },
+        "frame_serial": "SN-TORI-40",
+        "warranty_months": 6,
+        "publish": True,
+        **overrides,
+    }
+
+
+def quoted_trade_in(sku: str, store: int, credit_vnd: int = 2_000_000) -> UUID:
+    with Session(database_engine()) as db, db.begin():
+        now = database_time(db)
+        row = TradeIn(
+            user_id=buyer_id(sku),
+            store_id=store,
+            request_key=uuid4().hex,
+            bike="Trek FX 2 (2023)",
+            condition="Light scuffs on chainstay",
+            status="quoted",
+            credit_vnd=credit_vnd,
+            requested_at=now,
+            updated_at=now,
+        )
+        db.add(row)
+        db.flush()
+        return row.id
+
+
+def test_trade_in_to_pre_owned_resale_end_to_end(shop: Shop) -> None:
+    buyer, admin, sku, stores = shop
+    credit = quoted_trade_in(sku, stores[0])
+
+    # Before the store collects the old bike, it cannot be listed for resale.
+    unreceived = admin.post(
+        "/api/admin/pre-owned",
+        headers=headers,
+        json=sample_payload(stores[0], trade_in_id=str(credit)),
+    )
+    assert unreceived.status_code == 409
+    assert unreceived.json()["detail"]["code"] == "trade_in_not_received"
+    assert all(
+        row["id"] != str(credit)
+        for row in admin.get("/api/admin/trade-ins?view=received").json()
+    )
+
+    body = pay_request(
+        buyer,
+        sku,
+        1,
+        pickup_store_id=stores[0],
+        pickup_slot_id=pickup_slot(stores[0]),
+        trade_in_id=str(credit),
+    )
+    placed = buyer.post("/api/orders", headers=cash_headers(uuid4().hex), json=body)
+    assert placed.status_code == 201, placed.text
+    order_id = UUID(placed.json()["order_id"])
+    capture(order_id)
+    collected = admin.post(
+        f"/api/admin/orders/{order_id}/collect",
+        headers=headers,
+        json={"trade_in_confirmed": True},
+    )
+    assert collected.status_code == 200, collected.text
+
+    received_rows = admin.get("/api/admin/trade-ins?view=received").json()
+    match = next(row for row in received_rows if row["id"] == str(credit))
+    assert match["received_order_id"] == str(order_id)
+    assert match["received_store_id"] == stores[0]
+    assert match["resale_code"] is None
+
+    # Listing at the wrong store is refused.
+    wrong_store = admin.post(
+        "/api/admin/pre-owned",
+        headers=headers,
+        json=sample_payload(stores[1], trade_in_id=str(credit)),
+    )
+    assert wrong_store.status_code == 409
+    assert wrong_store.json()["detail"]["code"] == "trade_in_wrong_store"
+
+    created = admin.post(
+        "/api/admin/pre-owned",
+        headers=headers,
+        json=sample_payload(stores[0], trade_in_id=str(credit)),
+    )
+    assert created.status_code == 201, created.text
+    resale = created.json()
+    assert resale["trade_in_id"] == str(credit)
+    assert resale["available"] == 1
+    assert resale["sold"] is False
+    assert resale["unit_code"].startswith("TI-")
+
+    # The received trade-in list now points to the resale listing.
+    updated_rows = admin.get("/api/admin/trade-ins?view=received").json()
+    updated_match = next(row for row in updated_rows if row["id"] == str(credit))
+    assert updated_match["resale_code"] == resale["unit_code"]
+    assert updated_match["resale_slug"] == resale["slug"]
+
+    # The same trade-in bike cannot be listed twice.
+    duplicate = admin.post(
+        "/api/admin/pre-owned",
+        headers=headers,
+        json=sample_payload(stores[0], trade_in_id=str(credit)),
+    )
+    assert duplicate.status_code == 409
+    assert duplicate.json()["detail"]["code"] == "trade_in_already_listed"
+
+
+def test_standalone_pre_owned_codes_permissions_and_guardrails(shop: Shop) -> None:
+    buyer, admin, sku, stores = shop
+
+    with TestClient(app, base_url=origin, client=(f"guest-{sku}", 5000)) as guest:
+        assert guest.get("/api/admin/pre-owned").status_code == 403
+    assert buyer.get("/api/admin/pre-owned").status_code == 403
+    assert (
+        buyer.post(
+            "/api/admin/pre-owned",
+            headers=headers,
+            json=sample_payload(stores[0]),
+        ).status_code
+        == 403
+    )
+
+    # Auto-generated code without trade_in_id.
+    auto_res = admin.post(
+        "/api/admin/pre-owned",
+        headers=headers,
+        json=sample_payload(stores[0]),
+    )
+    assert auto_res.status_code == 201, auto_res.text
+    assert auto_res.json()["trade_in_id"] is None
+    assert auto_res.json()["unit_code"].startswith("TI-")
+
+    # Custom unique code, case-insensitively unique.
+    custom_res = admin.post(
+        "/api/admin/pre-owned",
+        headers=headers,
+        json=sample_payload(stores[0], unit_code="USED-26-001"),
+    )
+    assert custom_res.status_code == 201, custom_res.text
+    custom = custom_res.json()
+    assert custom["unit_code"] == "USED-26-001"
+
+    clash = admin.post(
+        "/api/admin/pre-owned",
+        headers=headers,
+        json=sample_payload(stores[0], unit_code="used-26-001"),
+    )
+    assert clash.status_code == 409
+    assert clash.json()["detail"]["code"] == "sku_taken"
+
+    # Store scoping: staff of store B cannot view, create, or edit store A listings.
+    with (
+        TestClient(app, base_url=origin, client=(f"staff-b-{sku}", 5000)) as staff_b,
+        TestClient(app, base_url=origin, client=(f"staff-a-{sku}", 5000)) as staff_a,
+    ):
+        staff_login(staff_b, stores[1])
+        staff_login(staff_a, stores[0])
+
+        assert all(
+            row["store_id"] == stores[1]
+            for row in staff_b.get("/api/admin/pre-owned").json()
+        )
+        assert (
+            staff_b.post(
+                "/api/admin/pre-owned",
+                headers=headers,
+                json=sample_payload(stores[0]),
+            ).status_code
+            == 404
+        )
+        assert (
+            staff_b.patch(
+                f"/api/admin/pre-owned/{custom['id']}",
+                headers=headers,
+                json={"revision": custom["revision"], "price_vnd": 7_000_000},
+            ).status_code
+            == 404
+        )
+        assert any(
+            row["id"] == custom["id"]
+            for row in staff_a.get("/api/admin/pre-owned").json()
+        )
+
+    # 1-of-1 guardrails: cannot add a second SKU or raise/transfer stock beyond 1.
+    prod = admin.get(f"/api/admin/products/{custom['slug']}").json()
+    second_sku = admin.post(
+        f"/api/admin/products/{custom['slug']}/skus",
+        headers=headers,
+        json={
+            "revision": prod["revision"],
+            "sku": "USED-26-001-B",
+            "size": "L",
+            "colour": "Blue",
+            "price_vnd": 7_500_000,
+        },
+    )
+    assert second_sku.status_code == 409
+    assert second_sku.json()["detail"]["code"] == "pre_owned_single_unit"
+
+    lots = admin.get(f"/api/admin/stock/{stores[0]}?sku=USED-26-001").json()
+    assert len(lots) == 1
+    more_stock = admin.post(
+        f"/api/admin/stock/{stores[0]}",
+        headers=headers,
+        json={
+            "sku": "USED-26-001",
+            "lot": lots[0]["lot"],
+            "action": "adjust",
+            "delta": 1,
+            "revision": lots[0]["revision"],
+            "reason": "Count check",
+        },
+    )
+    assert more_stock.status_code == 409
+    assert more_stock.json()["detail"]["code"] == "pre_owned_single_unit"
+
+    other_store_stock = admin.post(
+        f"/api/admin/stock/{stores[1]}",
+        headers=headers,
+        json={
+            "sku": "USED-26-001",
+            "lot": "resale",
+            "action": "receive",
+            "delta": 1,
+            "revision": 0,
+            "reason": "Duplicate transfer",
+        },
+    )
+    assert other_store_stock.status_code == 409
+    assert other_store_stock.json()["detail"]["code"] == "pre_owned_single_unit"
+
+
+def test_public_catalogue_search_detail_and_single_unit_purchase(shop: Shop) -> None:
+    buyer, admin, sku, stores = shop
+    created = admin.post(
+        "/api/admin/pre-owned",
+        headers=headers,
+        json=sample_payload(
+            stores[0],
+            unit_code="TORI-USED-42",
+            condition_grade="like_new",
+            warranty_months=9,
+        ),
+    )
+    assert created.status_code == 201, created.text
+    resale = created.json()
+    slug = resale["slug"]
+
+    only_used = buyer.get("/api/bikes?pre_owned=true").json()
+    assert any(card["slug"] == slug for card in only_used)
+    assert all(card["pre_owned"] is not None for card in only_used)
+
+    only_new = buyer.get("/api/bikes?pre_owned=false").json()
+    assert all(card["slug"] != slug and card["pre_owned"] is None for card in only_new)
+
+    by_code = buyer.get("/api/bikes?q=TORI-USED-42").json()
+    assert [card["slug"] for card in by_code] == [slug]
+    assert by_code[0]["pre_owned"]["unit_code"] == "TORI-USED-42"
+
+    detail_vi = buyer.get(f"/api/bikes/{slug}?locale=vi").json()
+    assert (
+        detail_vi["pre_owned"]["condition"] == sample_payload(stores[0])["condition_vi"]
+    )
+    assert detail_vi["pre_owned"]["condition_grade"] == "like_new"
+    assert detail_vi["pre_owned"]["warranty_months"] == 9
+    assert detail_vi["pre_owned"]["frame_serial"] == "SN-TORI-40"
+    assert detail_vi["pre_owned"]["inspection_checks"]["brakes"] == "replaced"
+
+    detail_en = buyer.get(f"/api/bikes/{slug}?locale=en").json()
+    assert (
+        detail_en["pre_owned"]["condition"] == sample_payload(stores[0])["condition_en"]
+    )
+
+    # Buy the single unit.
+    order_id = card_order(buyer, "TORI-USED-42", stores[0])
+    capture(order_id)
+    collect(admin, order_id)
+
+    # Pre-owned bikes do not receive the new-bike first-year free service.
+    assert buyer.get(f"/api/orders/{order_id}/first-service").json() == []
+
+    # Second buyer cannot buy the sold unit.
+    with TestClient(app, base_url=origin, client=(f"buyer2-{sku}", 5000)) as buyer2:
+        sign_in(buyer2, email=f"buyer2-{sku}@example.test")
+        cart = buyer2.get("/api/cart").json()
+        blocked = buyer2.put(
+            "/api/cart/lines/TORI-USED-42",
+            headers=headers,
+            json={
+                "checkout_id": cart["checkout_id"],
+                "revision": cart["revision"],
+                "quantity": 1,
+            },
+        )
+        assert blocked.status_code == 409
+        assert blocked.json()["detail"]["code"] == "stock_unavailable"
+
+    sold_rows = admin.get("/api/admin/pre-owned?status=sold").json()
+    sold = next(row for row in sold_rows if row["id"] == resale["id"])
+    assert sold["sold"] is True
+    assert sold["on_hand"] == 0
+    assert sold["available"] == 0
+
+    republish = admin.patch(
+        f"/api/admin/pre-owned/{resale['id']}",
+        headers=headers,
+        json={"revision": sold["revision"], "lifecycle": "active"},
+    )
+    assert republish.status_code == 409
+    assert republish.json()["detail"]["code"] == "pre_owned_sold"
+
+
+def test_pre_owned_edit_optimistic_lock_and_audit(shop: Shop) -> None:
+    _, admin, _, stores = shop
+    mark = audit_mark()
+    created = admin.post(
+        "/api/admin/pre-owned",
+        headers=headers,
+        json=sample_payload(stores[0], unit_code="AUDIT-USED-1"),
+    )
+    assert created.status_code == 201, created.text
+    row = created.json()
+
+    updated = admin.patch(
+        f"/api/admin/pre-owned/{row['id']}",
+        headers=headers,
+        json={
+            "revision": row["revision"],
+            "price_vnd": 6_900_000,
+            "condition_grade": "fair",
+            "condition_vi": "Sơn xước nhẹ, xe vận hành ổn định.",
+            "condition_en": "Minor paint scuffs, runs smoothly.",
+            "frame_serial": None,
+            "warranty_months": 3,
+        },
+    )
+    assert updated.status_code == 200, updated.text
+    saved = updated.json()
+    assert saved["revision"] == 2
+    assert saved["price_vnd"] == 6_900_000
+    assert saved["condition_grade"] == "fair"
+    assert saved["frame_serial"] is None
+    assert saved["warranty_months"] == 3
+
+    stale = admin.patch(
+        f"/api/admin/pre-owned/{row['id']}",
+        headers=headers,
+        json={"revision": 1, "price_vnd": 5_000_000},
+    )
+    assert stale.status_code == 409
+    assert stale.json()["detail"] == {"code": "pre_owned_changed", "revision": 2}
+
+    assert audit_actions(mark) >= {"pre_owned.create", "pre_owned.update"}
+    with Session(database_engine()) as db:
+        events = list(
+            db.scalars(
+                select(AdminAuditEvent)
+                .where(
+                    AdminAuditEvent.id > mark,
+                    AdminAuditEvent.action.in_(
+                        ("pre_owned.create", "pre_owned.update")
+                    ),
+                )
+                .order_by(AdminAuditEvent.id)
+            )
+        )
+    assert len(events) == 2
+    assert events[0].changes and "unit_code" in events[0].changes
+    assert events[1].changes and "price_vnd" in events[1].changes

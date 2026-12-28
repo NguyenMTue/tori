@@ -13,6 +13,9 @@ from tori.models import (
     Order,
     OrderLine,
     OrderUnit,
+    PickupSlot,
+    PreOwnedBike,
+    Product,
     ReturnClaim,
     ReturnPhoto,
     TradeIn,
@@ -78,16 +81,19 @@ def usable_trade_in(
     return row
 
 
-def old_bike_orders(db: Session, ids: list[UUID]) -> dict[UUID, UUID]:
-    """The first collected order with each credit: the store took the old bike with it."""
+def old_bike_receipts(db: Session, ids: list[UUID]) -> dict[UUID, tuple[UUID, int]]:
+    """The first collected order and store for each credit: the store took the old bike with it."""
+    if not ids:
+        return {}
     placed_at = cast(Order.snapshot["reserved_at"].astext, DateTime(timezone=True))
     return {
-        trade_in: order
-        for trade_in, order in db.execute(
-            select(TradeIn.id, Order.id)
+        trade_in: (order, store_id)
+        for trade_in, order, store_id in db.execute(
+            select(TradeIn.id, Order.id, PickupSlot.store_id)
             .join(Checkout, Checkout.user_id == TradeIn.user_id)
             .join(Order, Order.checkout_id == Checkout.id)
             .join(Appointment, Appointment.order_id == Order.id)
+            .join(PickupSlot, PickupSlot.id == Appointment.slot_id)
             .where(
                 TradeIn.id.in_(ids),
                 Order.snapshot["quote"]["trade_in_id"].astext == cast(TradeIn.id, Text),
@@ -96,6 +102,28 @@ def old_bike_orders(db: Session, ids: list[UUID]) -> dict[UUID, UUID]:
             .distinct(TradeIn.id)
             .order_by(TradeIn.id, placed_at)
         )
+    }
+
+
+def old_bike_orders(db: Session, ids: list[UUID]) -> dict[UUID, UUID]:
+    """The first collected order with each credit: the store took the old bike with it."""
+    return {
+        trade_in: order for trade_in, (order, _) in old_bike_receipts(db, ids).items()
+    }
+
+
+def resales_by_trade_in(db: Session, ids: list[UUID]) -> dict[UUID, tuple[str, str]]:
+    """Listed pre-owned product slug and unique code per trade-in."""
+    if not ids:
+        return {}
+    return {
+        trade_in_id: (slug, unit_code)
+        for trade_in_id, slug, unit_code in db.execute(
+            select(PreOwnedBike.trade_in_id, Product.slug, PreOwnedBike.unit_code)
+            .join(Product, Product.id == PreOwnedBike.product_id)
+            .where(PreOwnedBike.trade_in_id.in_(ids))
+        )
+        if trade_in_id is not None
     }
 
 

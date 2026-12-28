@@ -33,6 +33,7 @@ from tori.models import (
     Bike,
     Inventory,
     OrderLine,
+    PreOwnedBike,
     PriceDecision,
     ProductFinish,
     ProductTranslation,
@@ -314,6 +315,11 @@ def create_sku(slug: str, data: SkuCreate, db: Database, user: Administrator) ->
     # Adding takes nothing from the other administrator, so it leaves the revision.
     if product.revision != data.revision:
         raise conflict("product_changed", revision=product.revision)
+    if (
+        db.scalar(select(PreOwnedBike.id).where(PreOwnedBike.product_id == product.id))
+        is not None
+    ):
+        raise conflict("pre_owned_single_unit")
     check_code(db, data.sku)
     row = Variant(
         product_id=product.id,

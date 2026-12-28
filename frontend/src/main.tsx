@@ -19,7 +19,7 @@ import { ProductReviews } from "./reviews";
 import { PartViewer } from "./handover";
 import { BrandLink } from "./bird-mark";
 import { SiteFooter } from "./site-footer";
-import { lazyPage, PageBoundary, PageFailed } from "./lazy-page";
+import { extraPart, lazyPage, PageBoundary, PageFailed } from "./lazy-page";
 import { PhoneMenu, SearchBar, ShopMenu, gearEntries } from "./shop-menu";
 import { CartPage, CartProvider, CartTray } from "./cart";
 import { Look } from "./look";
@@ -67,6 +67,8 @@ const JournalList = lazyPage(async () => (await import("./journal-list")).Journa
 const JournalArticle = lazyPage(async () => (await import("./journal-article")).JournalArticle);
 const Launch = lazyPage(async () => (await import("./launch")).Launch);
 const RideBench = lazyPage(async () => (await import("./ride-bench")).RideBench);
+const PreOwnedPage = lazyPage(async () => (await import("./pre-owned")).PreOwnedPage);
+const PreOwnedPanel = extraPart(async () => (await import("./pre-owned-panel")).PreOwnedPanel);
 
 const messages = {
   vi: {
@@ -111,9 +113,10 @@ function Catalogue({ locale, currency }: Display) {
   return <ProductList title={vi ? "Khám phá xe đạp." : "Shop bikes."} groupBy="category" filterRows={3} load={load} locale={locale} currency={currency}
     groups={groups}
     stockLabel={vi ? "Còn hàng" : "In stock"} count={(items) => vi ? `${items} xe` : `${items} ${items === 1 ? "bike" : "bikes"}`} stock={messages[locale].stock} show={vi ? "Xem xe" : "Show bikes"}
-    path={({ slug }) => `/bikes/${encodeURIComponent(slug)}`} tag={({ category, category_name }) => category_name ?? category} transitionName={transitionName}
+    path={({ slug }) => `/bikes/${encodeURIComponent(slug)}`} tag={({ category, category_name, pre_owned }) => pre_owned ? `${vi ? "Xe cũ đã kiểm tra" : "Inspected pre-owned"} · ${pre_owned.unit_code}` : category_name ?? category} transitionName={transitionName}
     actions={({ slug }) => <Link className="shop-compare" to={`/compare?bike=${encodeURIComponent(slug)}`}>{vi ? "So sánh" : "Compare"}</Link>}>
     <FitPrompt locale={locale}>{vi ? "Bạn cần giúp chọn cỡ xe?" : "Need help choosing which size to filter for?"}</FitPrompt>
+    <Link to="/pre-owned" className="fit-prompt"><strong>Tori</strong><span>{vi ? "Xem riêng xe cũ đã kiểm tra" : "Browse inspected pre-owned bikes"}</span><span aria-hidden="true">↗</span><span className="sr-only">{vi ? "Xe cũ đã kiểm tra" : "Inspected pre-owned bikes"}</span></Link>
   </ProductList>;
 }
 
@@ -160,8 +163,9 @@ function BikePage({ locale, currency }: Display) {
             back={<Link className="back-link" to={`/bikes?category=${encodeURIComponent(bike.category)}`}>← {bike.category_name ?? bike.category}{bike.demo && ` · ${copy.demo}`}</Link>}
             extra={<div className="product-links"><Link className="link" to={`/compare?bike=${encodeURIComponent(bike.slug)}`}>{vi ? "So với xe khác" : "Compare"}</Link><Link className="link" to={`/test-ride?product=${encodeURIComponent(bike.slug)}${variant ? `&sku=${encodeURIComponent(variant.sku)}` : ""}`}>{vi ? "Đặt lịch thử xe" : "Test ride"}</Link></div>} />
           <SimilarProducts slug={bike.slug} outOfStock={outOfStock} allOutOfStock={allOutOfStock} locale={locale} currency={currency} />
+          {bike.pre_owned && <PreOwnedPanel preOwned={bike.pre_owned} locale={locale} />}
           <ProductFacts product={bike} size={variant?.size} locale={locale} />
-          <ProductWarranty slug={bike.slug} locale={locale} />
+          {!bike.pre_owned && <ProductWarranty slug={bike.slug} locale={locale} />}
           <Ownership locale={locale} />
           <RecentlyViewed locale={locale} excludeSlug={bike.slug} />
         </>} />
@@ -238,6 +242,7 @@ function App() {
           <Route index element={<Home locale={locale} currency={currency} />} />
           <Route path="/bench" element={<RideBench locale={locale} currency={currency} />} />
           <Route path="/bikes" element={<Catalogue locale={locale} currency={currency} />} />
+          <Route path="/pre-owned" element={<PreOwnedPage locale={locale} currency={currency} />} />
           <Route path="/bikes/:slug" element={<BikePage locale={locale} currency={currency} />} />
           <Route path="/compare" element={<Comparison locale={locale} currency={currency} />} />
           <Route path="/fit" element={<FitFinder locale={locale} />} />

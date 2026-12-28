@@ -126,6 +126,8 @@ export const kinds: Record<string, { name: Pair; says: Pair }> = {
   "support.reply": { name: ["Trả lời khách", "Reply to customer"], says: ["đã trả lời một khách", "replied to a customer"] },
   "trade_in.quote": { name: ["Báo giá thu cũ", "Quote trade-in"], says: ["đã báo giá thu một xe cũ", "quoted a trade-in"] },
   "trade_in.decline": { name: ["Từ chối thu cũ", "Decline trade-in"], says: ["đã từ chối thu một xe cũ", "declined a trade-in"] },
+  "pre_owned.create": { name: ["Đăng bán xe cũ", "List pre-owned bike"], says: ["đã đăng bán xe cũ {một chiếc xe}", "listed the pre-owned bike {a bike}"] },
+  "pre_owned.update": { name: ["Sửa xe cũ bán lại", "Edit pre-owned bike"], says: ["đã sửa thông tin xe cũ {một chiếc xe}", "edited the pre-owned bike {a bike}"] },
 };
 
 type Write = (value: never, locale: Locale) => string;
@@ -163,6 +165,11 @@ export const fields: Record<string, Field> = {
   name_vi: { words: ["tên tiếng Việt", "Vietnamese name"], write: quoted }, name_en: { words: ["tên tiếng Anh", "English name"], write: quoted },
   title_vi: { words: ["tiêu đề tiếng Việt", "Vietnamese title"], write: quoted }, title_en: { words: ["tiêu đề tiếng Anh", "English title"], write: quoted },
   description_vi: { words: ["mô tả tiếng Việt", "Vietnamese description"], write: quoted }, description_en: { words: ["mô tả tiếng Anh", "English description"], write: quoted },
+  condition_vi: { words: ["tình trạng tiếng Việt", "Vietnamese condition"], write: quoted }, condition_en: { words: ["tình trạng tiếng Anh", "English condition"], write: quoted },
+  condition_grade: { words: ["phân loại tình trạng", "condition grade"], write: words({ like_new: ["như mới", "like new"], good: ["tốt", "good"], fair: ["khá", "fair"] }) },
+  unit_code: { words: ["mã xe cũ", "pre-owned code"] },
+  frame_serial: { words: ["số khung", "frame serial"], none: ["không có", "none"] },
+  warranty_months: { words: ["bảo hành", "warranty"], write: units("tháng", "months") },
   intro_vi: { words: ["giới thiệu tiếng Việt", "Vietnamese introduction"], write: quoted }, intro_en: { words: ["giới thiệu tiếng Anh", "English introduction"], write: quoted },
   body_vi: { words: ["nội dung tiếng Việt", "Vietnamese text"], write: quoted }, body_en: { words: ["nội dung tiếng Anh", "English text"], write: quoted },
   alt_vi: { words: ["mô tả ảnh tiếng Việt", "Vietnamese photo text"], write: quoted }, alt_en: { words: ["mô tả ảnh tiếng Anh", "English photo text"], write: quoted },
