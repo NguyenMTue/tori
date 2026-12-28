@@ -81,5 +81,13 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.execute("LOCK TABLE pre_owned_bikes IN ACCESS EXCLUSIVE MODE")
+    op.execute("""
+        DO $$ BEGIN
+            IF EXISTS (SELECT 1 FROM pre_owned_bikes) THEN
+                RAISE EXCEPTION 'Cannot downgrade with pre-owned bikes: stock and order history depend on their inspection records';
+            END IF;
+        END $$;
+    """)
     op.drop_index("uq_pre_owned_bikes_trade_in_id", table_name="pre_owned_bikes")
     op.drop_table("pre_owned_bikes")

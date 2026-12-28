@@ -6,9 +6,14 @@ from uuid import UUID, uuid4
 import pytest
 import test_checkout
 import test_rewards
+from alembic.config import Config
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
+from alembic.script import ScriptDirectory
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 from test_admin_csv import encode, post_file
 from test_cash import cash_headers, sign_in
@@ -467,6 +472,52 @@ def test_standalone_pre_owned_codes_permissions_and_guardrails(shop: Shop) -> No
     )
     assert other_store_stock.status_code == 409
     assert other_store_stock.json()["detail"]["code"] == "pre_owned_single_unit"
+
+
+@pytest.mark.parametrize("sold_unit", [False, True])
+def test_downgrade_refuses_to_strip_pre_owned_metadata(
+    shop: Shop, sold_unit: bool
+) -> None:
+    buyer, admin, _, stores = shop
+    created = admin.post(
+        "/api/admin/pre-owned",
+        headers=headers,
+        json=sample_payload(stores[0]),
+    )
+    assert created.status_code == 201, created.text
+    row = publish_listing(admin, created.json())
+    if sold_unit:
+        order_id = card_order(buyer, row["unit_code"], stores[0])
+        capture(order_id)
+        collect(admin, order_id)
+        order = buyer.get(f"/api/orders/{order_id}")
+        assert order.status_code == 200, order.text
+
+    path = "/api/admin/pre-owned?status=" + ("sold" if sold_unit else "available")
+    before = next(item for item in admin.get(path).json() if item["id"] == row["id"])
+    assert before["on_hand"] == (0 if sold_unit else 1)
+    revision = ScriptDirectory.from_config(Config("alembic.ini")).get_revision(
+        "f_pre_owned_bikes"
+    )
+    assert revision is not None
+    with (
+        database_engine().begin() as connection,
+        Operations.context(MigrationContext.configure(connection)),
+        pytest.raises(DBAPIError, match="Cannot downgrade with pre-owned bikes"),
+        connection.begin_nested(),
+    ):
+        revision.module.downgrade()
+
+    after = next(item for item in admin.get(path).json() if item["id"] == row["id"])
+    assert after == before
+    if sold_unit:
+        after_order = buyer.get(f"/api/orders/{order_id}")
+        assert after_order.status_code == 200, after_order.text
+        assert {
+            key: value
+            for key, value in after_order.json().items()
+            if key != "server_time"
+        } == {key: value for key, value in order.json().items() if key != "server_time"}
 
 
 def test_public_catalogue_search_detail_and_single_unit_purchase(shop: Shop) -> None:
