@@ -69,7 +69,7 @@ main:has(> .wheel-top) > :not(.wheel-top), .cart-page > :not(.wheel-top) {
 .cart-tray .cart-photo .photo-disc { width: 4rem; height: 4rem; }
 .cart-tray .cart-deal { grid-column: 2; justify-content: space-between; }
 .cart-tray .cart-deal > strong { text-align: left; }
-@media (max-width: 860px) {
+@media (max-width: 53.75em) {
   .cart-body { grid-template: none / minmax(0, 1fr); }
   .cart-body > .cart-summary { grid-area: auto; }
   .cart-line { grid-template-columns: 5rem minmax(0, 1fr); }
@@ -83,7 +83,16 @@ main:has(> .wheel-top) > :not(.wheel-top), .cart-page > :not(.wheel-top) {
   #root:has(.cart-page .cart-lines) .site-footer { padding-bottom: 10rem; }
 }
 .cart-checkout > strong { font-variant-numeric: tabular-nums; }
-@media (min-width: 861px) { .cart-checkout > strong { display: none; } }
+/* Large text on a narrow screen: one column, and the buttons of a line wrap. */
+@media (max-width: 18em) {
+  .cart-line, .cart-tray .cart-line, .cart-summary dl { grid-template-columns: minmax(0, 1fr); }
+  .cart-summary dd { text-align: left; }
+  .cart-deal, .cart-tray .cart-deal { display: flex; flex-wrap: wrap; grid-column: 1; }
+  .cart-deal > strong { flex-basis: 100%; }
+}
+/* At 400% zoom the bar would cover much of the window. */
+@media (max-height: 20em) { .cart-checkout { position: static; } }
+@media (min-width: 53.8125em) { .cart-checkout > strong { display: none; } }
 
 /* Add-ons beside the cart, and the customer's own gear on the home page. */
 .cart-addons h2 { margin-bottom: .4rem; font-size: var(--h-3); }
