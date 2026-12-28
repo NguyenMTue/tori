@@ -32,7 +32,6 @@ from test_checkout import (
     pickup_slot,
     staff_login,
 )
-
 from tori import sepay
 from tori.bank_transfer import transfer_text
 from tori.db import database_engine

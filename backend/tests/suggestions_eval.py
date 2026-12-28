@@ -21,7 +21,6 @@ from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-
 from tori.db import database_engine
 from tori.models import Order, Product
 from tori.spec_fit import placement

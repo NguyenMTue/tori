@@ -6,7 +6,6 @@ from typing import Any
 
 import anthropic
 import httpx2
-
 from tori import assistant_ai
 
 Block = str | tuple[str, dict[str, Any]]

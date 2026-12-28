@@ -19,7 +19,6 @@ from test_checkout import (
     pickup_slot,
     staff_login,
 )
-
 from tori.auth import passwords
 from tori.db import database_engine
 from tori.main import app

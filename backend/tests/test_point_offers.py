@@ -52,7 +52,6 @@ from test_rewards import (
     settle_again,
     waiting,
 )
-
 from tori.db import database_engine
 from tori.main import app
 from tori.models import (

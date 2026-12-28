@@ -1,5 +1,4 @@
 from alembic import context
-
 from tori import models  # noqa: F401
 from tori.db import Base, database_engine
 

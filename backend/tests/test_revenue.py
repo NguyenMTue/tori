@@ -14,7 +14,6 @@ from test_cash import cash_headers, delivery_zone
 from test_checkout import origin, pay_request, staff_login
 from test_rewards import capture, decide_return, deliver
 from test_size_exchange import act, add_size, asked, done, passed
-
 from tori.account_mail import demo_activity_domain
 from tori.db import database_engine
 from tori.main import app
