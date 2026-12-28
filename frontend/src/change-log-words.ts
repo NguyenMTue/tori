@@ -46,6 +46,9 @@ export const kinds: Record<string, { name: Pair; says: Pair }> = {
   "ride.create": { name: ["Tạo chuyến đạp chung", "Create group ride"], says: ["đã tạo chuyến đạp chung {}", "created the group ride {}"] },
   "ride.change": { name: ["Sửa chuyến đạp chung", "Change group ride"], says: ["đã sửa chuyến đạp chung {}", "changed the group ride {}"] },
   "ride.cancel": { name: ["Hủy chuyến đạp chung", "Cancel group ride"], says: ["đã hủy chuyến đạp chung {}", "cancelled the group ride {}"] },
+  "question.answer": { name: ["Trả lời câu hỏi về sản phẩm", "Answer a product question"], says: ["đã trả lời một câu hỏi về {sản phẩm}", "answered a question about {a product}"] },
+  "post.moderate": { name: ["Ẩn, hiện câu hỏi và bình luận", "Hide or show a question or comment"], says: ["đã ẩn hoặc hiện lại một câu hỏi, bình luận ở {một trang}", "hid or restored a question or comment on {a page}"] },
+  "report.close": { name: ["Đóng báo cáo nội dung", "Close a content report"], says: ["đã đóng báo cáo về một nội dung ở {một trang}, giữ nguyên nội dung", "closed the reports about something on {a page} and left it as it was"] },
   "launch.create": { name: ["Thêm mục bình chọn", "Add a voting item"], says: ["đã thêm mục bình chọn {}", "added the voting item {}"] },
   "launch.photo": { name: ["Đổi ảnh mục bình chọn", "Change the photo of a voting item"], says: ["đã đổi ảnh của mục bình chọn {}", "changed the photo of the voting item {}"] },
   "launch.open": { name: ["Mở bình chọn", "Open voting"], says: ["đã mở bình chọn cho {một mẫu xe}", "opened voting for {an item}"] },
@@ -159,6 +162,7 @@ const states: Record<string, Pair> = {
   cancelled_by_shop: ["cửa hàng đã hủy", "cancelled by the shop"], cancelled_by_customer: ["khách đã hủy", "cancelled by the customer"],
   accepted: ["đã tiếp nhận", "accepted"], refused: ["bị từ chối", "refused"], sent_to_brand: ["đã gửi cho hãng", "sent to the brand"], repaired: ["đã sửa xong", "repaired"],
   due: ["chờ gửi", "due"], blocked: ["bị chặn", "blocked"], needs_review: ["cần xem lại", "needs a review"], pending: ["chờ duyệt", "waiting for approval"], approved: ["đã duyệt", "approved"], rejected: ["không được duyệt", "not approved"], succeeded: ["đã trả", "paid"],
+  waiting: ["chờ trả lời", "waiting for an answer"], answered: ["đã trả lời", "answered"], shown: ["đang hiện", "shown"], hidden: ["đang ẩn", "hidden"],
   unmatched: ["chưa rõ", "unknown"], returned_to_payer: ["đã trả lại người gửi", "sent back to the payer"], not_an_order: ["không phải tiền của đơn nào", "not for an order"],
 };
 
