@@ -31,6 +31,7 @@ from tori.fulfilment import counter_sale, trade_in_refusal
 from tori.models import (
     Appointment,
     Assessment,
+    AssistantPreference,
     AssistantTurn,
     BankTransfer,
     Booking,
@@ -517,6 +518,17 @@ def account_data(db: Database, user: User, now: datetime) -> Record:
             "sign_in_with": [*(["password"] if user.password_hash else []), *providers],
             "personal_home": user.personal_home,
         },
+        "assistant_memory": next(
+            iter(
+                records(
+                    db,
+                    select(
+                        AssistantPreference.height_cm, AssistantPreference.budget_vnd
+                    ).where(AssistantPreference.user_id == user.id),
+                )
+            ),
+            None,
+        ),
         "staff_invitations": records(
             db,
             select(
