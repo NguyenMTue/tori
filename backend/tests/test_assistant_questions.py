@@ -5,6 +5,7 @@ from assistant_eval import Scratch
 from pydantic import JsonValue
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+
 from tori.assistant_questions import answerable, suggested_questions
 from tori.db import database_engine
 from tori.models import Product

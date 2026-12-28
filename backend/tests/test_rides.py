@@ -19,6 +19,7 @@ from test_checkout import (
     origin,
     staff_login,
 )
+
 from tori.account_mail import FakeMailtrap, MailMessage, deliver_mail
 from tori.db import database_engine
 from tori.demo import seed_rides

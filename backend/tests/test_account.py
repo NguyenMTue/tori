@@ -13,6 +13,7 @@ from alembic.script import ScriptDirectory
 from fastapi.testclient import TestClient
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
+
 from tori.account_mail import (
     FakeMailtrap,
     deliver_mail,

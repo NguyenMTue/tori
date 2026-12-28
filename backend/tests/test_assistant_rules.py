@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 
 import pytest
+
 from tori.assistant_delivery import Place
 from tori.assistant_grounding import Grounding
 from tori.assistant_rules import Rules, pledged

@@ -26,6 +26,7 @@ from test_rewards import (
     refunds,
     waiting,
 )
+
 from tori import product_photos, return_photos
 from tori.db import database_engine
 from tori.main import app

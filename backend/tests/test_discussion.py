@@ -20,6 +20,7 @@ from test_checkout import (
     origin,
     staff_login,
 )
+
 from tori import auth, discussion
 from tori.db import database_engine
 from tori.main import app

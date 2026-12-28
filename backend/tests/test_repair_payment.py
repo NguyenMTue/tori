@@ -18,6 +18,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from test_counter import close_all, close_till, code, open_till, other
 from test_repair_guards import Bench, fitted, labour
+
 from tori.db import database_engine
 from tori.models import (
     AccountDeletion,

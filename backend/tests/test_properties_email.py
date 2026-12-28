@@ -4,6 +4,7 @@ from unittest.mock import Mock
 import pytest
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
+
 from tori import account_mail
 from tori.account import Mailbox
 from tori.address import ascii_domain

@@ -26,6 +26,7 @@ from test_launch import add as launch_item
 from test_launch import sorry
 from test_returns import Shop, bought
 from test_rewards import capture, card_order
+
 from tori.account_mail import FakeMailtrap, deliver_mail, queue_proof
 from tori.db import database_engine
 from tori.models import (

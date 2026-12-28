@@ -4,6 +4,7 @@ from itertools import product
 from time import process_time
 
 import pytest
+
 from tori.assistant_privacy import model_text, shows_contact
 from tori.demo import catalogue_path
 
