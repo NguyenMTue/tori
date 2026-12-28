@@ -2,6 +2,10 @@
 .env.prod
 .tori-deploy/
 .venv/
+/frontend/dist-counter/
+/frontend/src-tauri/gen/
+/frontend/src-tauri/icons/
+/frontend/src-tauri/target/
 __pycache__/
 .pytest_cache/
 .mypy_cache/

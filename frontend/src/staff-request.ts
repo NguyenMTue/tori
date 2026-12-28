@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { ask } from "./early";
+import { counterTransport } from "./counter-transport";
 
 export class RequestError extends Error {
   constructor(
@@ -24,7 +25,9 @@ export async function request<T>(path: string, options?: RequestInit): Promise<T
   const headers = new Headers(options?.headers);
   headers.set("Accept", "application/json");
   if (options?.body) headers.set("Content-Type", "application/json");
-  const response = await ask(`/api${path}`, { ...options, headers });
+  const response = import.meta.env.MODE === "counter"
+    ? await counterTransport(path, options)
+    : await ask(`/api${path}`, { ...options, headers });
   if (!response.ok) throw await requestError(response);
   return response.status === 204 ? undefined as T : response.json() as Promise<T>;
 }
