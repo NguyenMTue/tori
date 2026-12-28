@@ -19,6 +19,7 @@ frontend/blob-report/
 frontend/e2e-logs/
 backend/.schemathesis/
 backend/assistant-eval/
+backend/embeddings/
 .testmondata*
 coverage.xml
 .coverage
