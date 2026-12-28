@@ -109,6 +109,9 @@ def _load() -> Embed:
 
     options = onnxruntime.SessionOptions()
     options.intra_op_num_threads = 1  # Leaves the other core to the site.
+    # A processor without VNNI, as on the server, overflows with this model and says nothing:
+    # a third of the test questions got another closest text. This takes 2 ms more.
+    options.add_session_config_entry("session.x64quantprecision", "1")
     session = onnxruntime.InferenceSession(
         str(folder / "model.onnx"), options, providers=["CPUExecutionProvider"]
     )
