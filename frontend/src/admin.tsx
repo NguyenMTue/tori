@@ -34,6 +34,7 @@ import { StaffCalendar, StaffStock, StaffUsers } from "./staff-operations";
 import type { Brand, Tag } from "./admin-brands-tags";
 import { AdminDiscounts } from "./admin-discounts";
 import { AdminServices } from "./admin-services";
+import { DraftButton } from "./staff-draft";
 import { request, RequestError, useAdminData } from "./staff-request";
 import { day } from "./warranty";
 import { workRefused } from "./staff-repair";
@@ -50,7 +51,9 @@ const StaffAudit = lazyPage(async () => (await import("./staff-audit")).StaffAud
 const StaffKnowledge = lazyPage(async () => (await import("./staff-knowledge")).StaffKnowledge);
 const AdminProductNew = lazyPage(async () => (await import("./admin-products")).AdminProductNew);
 const ProductSale = lazyPage(async () => (await import("./admin-products")).ProductSale);
+const AdminCommunity = lazyPage(async () => (await import("./admin-community")).AdminCommunity);
 const AdminBuilds = lazyPage(async () => (await import("./admin-builds")).AdminBuilds);
+const AdminRides = lazyPage(async () => (await import("./admin-rides")).AdminRides);
 const AdminLaunch = lazyPage(async () => (await import("./admin-launch")).AdminLaunch);
 const AdminPointOffers = lazyPage(async () => (await import("./admin-point-offers")).AdminPointOffers);
 const AdminPrices = lazyPage(async () => (await import("./admin-prices")).AdminPrices);
@@ -261,6 +264,16 @@ function ProductEditor({ locale, role }: { locale: Locale; role: string }) {
                 <label><span lang={locale}>{vi ? "Mô tả" : "Description"}</span><textarea name={`${language}-description`} defaultValue={value.description} maxLength={5000} readOnly={readonly} /></label>
               </fieldset>;
             })}
+            {!readonly && <DraftButton<{ vi: string; en: string; left_out: number }> locale={locale} disabled={saveStatus === "saving"} path={`/admin/products/${encodeURIComponent(slug)}/description-draft`}
+              label={vi ? "Soạn nháp mô tả" : "Draft the descriptions"} use={(draft) => {
+                const undo = (["vi", "en"] as const).map((language) => {
+                  const box = details.current?.elements.namedItem(`${language}-description`) as HTMLTextAreaElement;
+                  const before = box.value;
+                  box.value = draft[language];
+                  return () => { box.value = before; };
+                });
+                return () => undo.forEach((back) => back());
+              }} />}
             {!readonly && data.kind === "bike" && <>
               <p>{vi ? "Chỉ dùng trang hoặc tài liệu của hãng cho đúng mẫu xe. Chưa rõ thì để trống." : "Use only the maker’s page or manual for this model. Leave unknown details blank."}</p>
               {(["box_contents", "assembly"] as const).map((key) => <fieldset key={key}>
@@ -299,6 +312,8 @@ const logWords: Record<string, [string, string]> = {
   unavailable: ["AI không trả lời", "AI unavailable"], session_required: ["phiên đã hết hạn", "session ended"],
   search_products: ["tìm sản phẩm", "product search"], get_products: ["đọc sản phẩm", "product details"], read_answers: ["đọc câu trả lời có sẵn", "shop answers"],
   check_part_fit: ["kiểm tra độ vừa", "fit check"], get_my_orders: ["xem đơn của khách", "customer's orders"], propose_cart_item: ["đề xuất vào giỏ", "cart proposal"], handover_to_staff: ["chuyển nhân viên", "hand over to staff"],
+  suggest_service: ["gợi ý dịch vụ xưởng", "workshop suggestion"],
+  draft_reply: ["soạn nháp trả lời", "reply draft"], draft_description: ["soạn nháp mô tả", "description draft"], summarise_reviews: ["tóm tắt đánh giá", "review summary"], unfounded: ["không khớp dữ liệu", "not backed by data"], promised: ["chỉ có lời hứa thay cửa hàng", "only promises"],
   tool_use: ["gọi công cụ", "used a tool"], end_turn: ["trả lời xong", "finished"], max_tokens: ["quá dài", "too long"], refusal: ["từ chối", "refused"], none: ["không rõ", "unknown"],
 };
 const logWord = (code: string, locale: Locale) => logWords[code]?.[locale === "vi" ? 0 : 1] ?? code.replaceAll("_", " ");
@@ -501,7 +516,9 @@ export function Admin({ locale, dark, setDark }: { locale: Locale; dark: boolean
           {profile.role === "admin" && <Route path="/admin/journal" element={<AdminJournalList locale={locale} />} />}
           {profile.role === "admin" && <Route path="/admin/journal/edit/:slug?" element={<AdminJournalEditor locale={locale} />} />}
           {profile.role === "admin" && <Route path="/admin/journal/preview/:slug" element={<AdminJournalPreview locale={locale} />} />}
+          <Route path="/admin/community" element={<PageBoundary locale={locale} path="/admin/community"><AdminCommunity locale={locale} /></PageBoundary>} />
           <Route path="/admin/builds" element={<PageBoundary locale={locale} path="/admin/builds"><AdminBuilds locale={locale} /></PageBoundary>} />
+          <Route path="/admin/rides" element={<PageBoundary locale={locale} path="/admin/rides"><AdminRides locale={locale} /></PageBoundary>} />
           <Route path="/admin/launch" element={profile.role === "admin" ? <PageBoundary locale={locale} path="/admin/launch"><AdminLaunch locale={locale} /></PageBoundary> : <h1>{vi ? "Bạn không có quyền truy cập" : "Access denied"}</h1>} />
           <Route path="/admin/rewards" element={profile.role === "admin" ? <><AdminRewards locale={locale} /><PageBoundary locale={locale} path="/admin/rewards"><AdminPointOffers locale={locale} /></PageBoundary></> : <h1>{vi ? "Bạn không có quyền truy cập" : "Access denied"}</h1>} />
           <Route path="/admin/csv" element={<AdminCsv locale={locale} canImport={profile.role === "admin"} />} />

@@ -5,7 +5,7 @@ from sqlalchemy import Column
 from sqlalchemy.dialects.postgresql import JSONB
 
 revision = "f_box_assembly"
-down_revision = "f_knowledge_plain"
+down_revision = "f_assistant_preferences"
 branch_labels = None
 depends_on = None
 

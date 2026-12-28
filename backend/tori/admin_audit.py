@@ -10,9 +10,12 @@ from sqlalchemy.orm import Session
 from tori.models import (
     AdminAuditEvent,
     Booking,
+    ContentReport,
     DeskRoleChange,
     DeskStockMovement,
+    DiscussionPost,
     FrameSerial,
+    GroupRide,
     LaunchBuild,
     OrderHistory,
     Product,
@@ -55,6 +58,9 @@ AuditAction = Literal[
     "bank_transfer.close",
     "booking.action",
     "build.review",
+    "question.answer",
+    "post.moderate",
+    "report.close",
     "cash.delivery",
     "cash.pickup",
     "cash.refund",
@@ -107,6 +113,9 @@ AuditAction = Literal[
     "reward.offer",
     "reward.rule",
     "review.moderate",
+    "ride.cancel",
+    "ride.change",
+    "ride.create",
     "service.edit",
     "shipment.deliver",
     "shipment.dispatch",
@@ -190,8 +199,10 @@ AuditField = Literal[
     "intro_en",
     "intro_vi",
     "item",
+    "km",
     "lead_days",
     "left_out",
+    "level",
     "lifecycle",
     "lot",
     "lowest_vnd",
@@ -400,6 +411,21 @@ def reason_query(row: AdminAuditEvent) -> Select[Any] | None:
         where = (
             LaunchBuild.id == UUID(subject),
             LaunchBuild.reviewed_at == datetime.fromisoformat(key),
+        )
+    elif kind == "ride":
+        reason, where = GroupRide.cancel_reason, (GroupRide.id == UUID(subject),)
+    elif kind == "post":
+        reason = DiscussionPost.moderation_reason
+        where = (
+            DiscussionPost.id == UUID(subject),
+            DiscussionPost.moderated_at == datetime.fromisoformat(key),
+        )
+    elif kind == "report":
+        report, _, moment = key.partition(":")
+        reason = ContentReport.decision_reason
+        where = (
+            ContentReport.id == UUID(report),
+            ContentReport.decided_at == datetime.fromisoformat(moment),
         )
     # These two keep one reason only: a later step replaces it, and it is not shown here.
     elif kind == "booking":
