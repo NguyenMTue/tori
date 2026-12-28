@@ -62,6 +62,7 @@ from test_rewards import (
     terms,
 )
 from test_size_exchange import act, add_size, asked, done, passed
+
 from tori.checkout import Allocation, positive_lines
 from tori.db import database_engine
 from tori.discounts import check_charge

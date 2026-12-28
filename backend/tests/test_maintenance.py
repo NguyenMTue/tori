@@ -14,6 +14,7 @@ from test_cash import sign_in
 from test_checkout import headers, origin
 from test_rewards import buyer_id, capture, card_order, collect, past_order
 from test_size_exchange import act, add_size, asked, done, passed
+
 from tori import maintenance
 from tori.db import database_engine
 from tori.main import app

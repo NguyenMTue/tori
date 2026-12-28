@@ -3,6 +3,7 @@ from uuid import UUID
 
 import pytest
 from fastapi.testclient import TestClient
+
 from tori.main import app
 
 too_big = 2**63  # past bigint; Postgres refused it with a 500 before the bound

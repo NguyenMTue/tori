@@ -37,6 +37,7 @@ from test_checkout import (
     set_price,
     staff_login,
 )
+
 from tori.db import database_engine
 from tori.main import app
 from tori.models import (
