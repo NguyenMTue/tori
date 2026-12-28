@@ -12,7 +12,6 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, delete, func, select, update
 from sqlalchemy.orm import Session
-
 from tori.account_mail import FakeMailtrap, MailMessage, deliver_mail, mail_kind
 from tori.auth import (
     address_attempts,

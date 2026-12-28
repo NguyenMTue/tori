@@ -12,7 +12,6 @@ import jwt
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
-
 from tori.auth import login_provider
 from tori.login_providers import (
     FacebookLogin,

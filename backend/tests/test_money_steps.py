@@ -40,7 +40,6 @@ from test_checkout import (
     staff_login,
 )
 from test_rewards import grant, publish, rewriting
-
 from tori.db import database_engine
 from tori.main import app
 from tori.models import (

@@ -16,7 +16,6 @@ from test_after_sale import Shop, cancel
 from test_cash import cash_headers, pickup_order, sign_in
 from test_checkout import headers, origin, staff_login
 from test_rewards import capture, card_order, collect, return_unit
-
 from tori import popularity
 from tori.account_mail import demo_activity_domain
 from tori.catalogue import BikeCard, BikeDetail

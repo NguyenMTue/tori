@@ -9,7 +9,6 @@ from pathlib import Path
 
 from sqlalchemy.orm import Session
 from test_knowledge import db, filled, pytestmark
-
 from tori.assistant_ai import CLOSE, FAR
 from tori.knowledge import asked, folder, search
 

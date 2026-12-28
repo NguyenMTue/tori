@@ -30,7 +30,6 @@ from sqlalchemy import ColumnElement, delete, func, select, text, update
 from sqlalchemy import event as sqlalchemy_event
 from sqlalchemy.exc import DBAPIError, IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
-
 from tori.account_mail import FakeMailtrap, MailMessage, deliver_mail
 from tori.assistant_tools import Search, search
 from tori.auth import passwords, session_cookie, token_hash

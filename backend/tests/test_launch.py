@@ -13,7 +13,6 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 from test_cash import sign_in
 from test_checkout import audit_actions, audit_mark, headers, origin, staff_login
-
 from tori import launch
 from tori.db import database_engine
 from tori.main import app

@@ -26,7 +26,6 @@ from test_checkout import (
     staff_login,
 )
 from test_rewards import past_order
-
 from tori.account_deletion import without_person
 from tori.account_export import order_records
 from tori.account_mail import MailMessage

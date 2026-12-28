@@ -6,7 +6,6 @@ import pytest
 import test_checkout
 from sqlalchemy import literal, select
 from sqlalchemy.orm import Session
-
 from tori.accents import _accents, fold, folded
 from tori.db import database_engine
 

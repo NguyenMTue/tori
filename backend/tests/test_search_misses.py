@@ -10,7 +10,6 @@ from fastapi.testclient import TestClient
 from sqlalchemy import delete, inspect, select
 from sqlalchemy.orm import Session
 from test_checkout import headers, origin, staff_login
-
 from tori import popularity, search_misses
 from tori.db import database_engine
 from tori.main import app

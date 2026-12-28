@@ -10,7 +10,6 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from test_checkout import origin, staff_login
-
 from tori.account_mail import demo_activity_domain
 from tori.db import database_engine
 from tori.demand_forecast import check_past, predict

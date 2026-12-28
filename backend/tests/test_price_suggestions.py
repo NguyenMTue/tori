@@ -16,7 +16,6 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 from test_admin_products import edit
 from test_checkout import audit_mark, headers, origin, set_price, staff_login
-
 from tori.account_mail import demo_activity_domain
 from tori.db import database_engine
 from tori.main import app

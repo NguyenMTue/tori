@@ -13,7 +13,6 @@ from sqlalchemy.orm import Session
 from test_account_deletion import traces
 from test_cash import sign_in
 from test_checkout import headers, origin, staff_login
-
 from tori import stock_alerts
 from tori.account_mail import (
     FakeMailtrap,

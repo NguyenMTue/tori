@@ -7,7 +7,6 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-
 from tori.catalogue import catalogue_poster
 from tori.db import database_engine
 from tori.demo import catalogue_path
