@@ -10,7 +10,6 @@ from sqlalchemy.orm import Session
 from test_builds import browser, review, send, setup
 from test_cash import sign_in
 from test_checkout import checkout_data, headers, staff_login
-
 from tori import favourites, notices
 from tori.db import database_engine
 from tori.models import (

@@ -13,7 +13,6 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from test_abuse_limits import at, book, code, open_days, visitor
 from test_checkout import measured_fit, staff_login
-
 from tori.db import database_engine
 from tori.models import (
     Booking,

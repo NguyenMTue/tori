@@ -4,7 +4,6 @@ from uuid import uuid4
 
 import pytest
 from fastapi import HTTPException
-
 from tori.checkout import CartItem, CartView, QuoteRequest, StoreStock, quote_view
 from tori.discounts import DiscountTerms, discount_total
 from tori.models import (

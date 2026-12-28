@@ -8,7 +8,6 @@ from io import BytesIO
 
 import pytest
 from sqlalchemy import Engine, create_engine
-
 from tori import exchange
 from tori.exchange import ExchangeRateApi
 from tori.models import ExchangeRate

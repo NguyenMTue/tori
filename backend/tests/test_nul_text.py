@@ -8,7 +8,6 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from test_cash import cash_headers, sign_in
 from test_checkout import pay_request, pickup_slot, start_guest
-
 from tori.db import database_engine
 from tori.demo import seed_demo
 from tori.main import app

@@ -34,7 +34,6 @@ from test_checkout import (
     staff_login,
     start_guest,
 )
-
 from tori import (
     assistant_ai,
     assistant_budget,

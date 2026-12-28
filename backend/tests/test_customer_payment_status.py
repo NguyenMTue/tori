@@ -3,7 +3,6 @@ from typing import cast
 from uuid import uuid4
 
 import pytest
-
 from tori.fulfilment import customer_payment_status
 from tori.models import Payment, Refund
 

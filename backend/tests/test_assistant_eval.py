@@ -8,7 +8,6 @@ from pathlib import Path
 import pytest
 from assistant_eval import origin, questions, run
 from fake_claude import Server
-
 from tori import assistant_ai
 
 backend = Path(__file__).parents[1]

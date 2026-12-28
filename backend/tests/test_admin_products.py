@@ -16,7 +16,6 @@ from test_abuse_limits import code
 from test_cash import cash_headers, pickup_order, sign_in
 from test_checkout import headers, pay_request, pickup_slot, staff_login
 from test_rewards import capture, card_order
-
 from tori.db import database_engine
 from tori.main import app
 from tori.models import AdminAuditEvent, Inventory, Order, Product, Store, Variant

@@ -14,7 +14,6 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from test_checkout import headers
-
 from tori import assistant_ai, workshop_advice
 from tori.db import database_engine
 from tori.models import (

@@ -13,7 +13,6 @@ from test_abuse_limits import visitor
 from test_checkout import headers, staff_login
 from test_returns import Shop, ask_with_photos, bought
 from test_rewards import buyer_id, capture, card_order
-
 from tori.db import database_engine
 from tori.models import (
     Booking,
