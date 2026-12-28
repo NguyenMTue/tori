@@ -40,7 +40,10 @@ for (const [path, script, prepare] of budgets) test(`${path} loads at most ${scr
   const loaded = new Map<string, Promise<number>>();
   page.on("response", (response) => {
     const { pathname } = new URL(response.url());
-    if (/\.(js|css)$/.test(pathname)) loaded.set(pathname, response.body().then((body) => brotliCompressSync(body).length));
+    if (!/\.(js|css)$/.test(pathname)) return;
+    const size = response.body().then((body) => brotliCompressSync(body).length);
+    size.catch(() => {}); // A file that arrives after the count may still be unread when the test ends.
+    loaded.set(pathname, size);
   });
   await page.goto(path);
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
