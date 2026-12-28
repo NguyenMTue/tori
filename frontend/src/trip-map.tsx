@@ -57,8 +57,8 @@ const copy = {
 };
 
 /** The ride of a parcel or, without a `target`, one store at an approximate point. */
-export default function TripMap({ locale, road, share, stand, tilted, store, target, onFail }: {
-  locale: Locale; road: Road; share: () => number; /** Where the marker stands; none while it moves. */ stand?: number; tilted: boolean; store: string; target?: string; onFail: () => void;
+export default function TripMap({ locale, road, share, stand, tilted, store, target, title, onFail }: {
+  locale: Locale; road: Road; share: () => number; /** Where the marker stands; none while it moves. */ stand?: number; tilted: boolean; store: string; target?: string; /** Name of a map that shows a whole ride from the store and back. */ title?: string; onFail: () => void;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const courier = useRef<HTMLDivElement>(null);
@@ -77,7 +77,7 @@ export default function TripMap({ locale, road, share, stand, tilted, store, tar
       const [west, south, east, north] = road.bounds;
       try {
         map = new StreetMap({
-          container: box.current, style: style(box.current, road), locale: { ...copy[locale], ...(target ? {} : { "Map.Title": locale === "vi" ? `Bản đồ khu vực ${store}` : `Map of the area of ${store}` }) }, minZoom: 10, maxZoom: 17, maxBounds: [[west, south], [east, north]],
+          container: box.current, style: style(box.current, road), locale: { ...copy[locale], ...(target ? {} : { "Map.Title": title ?? (locale === "vi" ? `Bản đồ khu vực ${store}` : `Map of the area of ${store}`) }) }, minZoom: 10, maxZoom: 17, maxBounds: [[west, south], [east, north]],
           center: road.line[0], zoom: 12, cooperativeGestures: true, dragRotate: false, pitchWithRotate: false, touchPitch: false, attributionControl: { compact: false }, fadeDuration: 0,
         });
       } catch {
@@ -94,7 +94,9 @@ export default function TripMap({ locale, road, share, stand, tilted, store, tar
       // and sits above the bird (3.75rem across) when it waits at either end.
       for (const [label, end, other] of [[labels[0], first, last], [labels[1], last, first]] as const) {
         if (label === labels[1] && !target) continue;
-        new Marker({ element: label.current!, anchor: end[0] < other[0] ? "bottom-left" : "bottom-right", offset: [end[0] < other[0] ? -12 : 12, -36] }).setLngLat(end).addTo(shown);
+        // The one name of a ride that comes back stands over its middle: the streets go both ways from there.
+        const side = title ? "bottom" : end[0] < other[0] ? "bottom-left" : "bottom-right";
+        new Marker({ element: label.current!, anchor: side, offset: [side === "bottom" ? 0 : side === "bottom-left" ? -12 : 12, -36] }).setLngLat(end).addTo(shown);
       }
       const rider = new Marker({ element: courier.current! }).setLngLat(road.line[0]).addTo(shown);
       shown.once("load", () => { window.clearTimeout(patience); setReady({ map: shown, rider }); });
@@ -113,7 +115,7 @@ export default function TripMap({ locale, road, share, stand, tilted, store, tar
     if (tilted) return;
     const lng = road.line.map(([value]) => value), lat = road.line.map(([, value]) => value);
     map.jumpTo({ pitch: 0, bearing: 0 });
-    map.fitBounds([[Math.min(...lng), Math.min(...lat)], [Math.max(...lng), Math.max(...lat)]], { padding: { top: 84, bottom: 56, left: 56, right: 56 }, maxZoom: target ? 15 : 13, animate: false });
+    map.fitBounds([[Math.min(...lng), Math.min(...lat)], [Math.max(...lng), Math.max(...lat)]], { padding: { top: 84, bottom: 56, left: 56, right: 56 }, maxZoom: target || title ? 15 : 13, animate: false });
   }, [ready, tilted, road]);
 
   useEffect(() => {
