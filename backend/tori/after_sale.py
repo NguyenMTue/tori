@@ -7,7 +7,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
-from sqlalchemy import Select, Text, cast, func, select
+from sqlalchemy import Select, func, select
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
@@ -38,12 +38,10 @@ from tori.models import (
     Appointment,
     Assessment,
     Booking,
-    Checkout,
     Inventory,
     Order,
     OrderLine,
     OrderUnit,
-    PickupSlot,
     PreOwnedBike,
     Product,
     ProductTranslation,
@@ -62,6 +60,7 @@ from tori.rates import database_time
 from tori.return_photos import finish_upload, new_upload, photo_response
 from tori.staff_desk import order_scope, trade_in_scope
 from tori.trade_in_credit import (
+    first_old_bike_receipts,
     old_bike_order,
     old_bike_receipts,
     photos_by_trade_in,
@@ -480,12 +479,18 @@ class StaffTradeIn(TradeInView):
     proposed_note: str | None
 
 
-def trade_in_views(db: Session, rows: Sequence[TradeIn]) -> list[TradeInView]:
+def trade_in_views(
+    db: Session,
+    rows: Sequence[TradeIn],
+    *,
+    receipts: dict[UUID, tuple[UUID, int]] | None = None,
+) -> list[TradeInView]:
     if not rows:
         return []
     ids = [row.id for row in rows]
     photos = photos_by_trade_in(db, ids)
-    receipts = old_bike_receipts(db, ids)
+    if receipts is None:
+        receipts = old_bike_receipts(db, ids)
     resales = resales_by_trade_in(db, ids)
     now = database_time(db)
     views = []
@@ -513,7 +518,11 @@ def trade_in_view(db: Session, row: TradeIn) -> TradeInView:
 
 
 def staff_views(
-    db: Session, actor: User, rows: Sequence[tuple[TradeIn, str]]
+    db: Session,
+    actor: User,
+    rows: Sequence[tuple[TradeIn, str]],
+    *,
+    receipts: dict[UUID, tuple[UUID, int]] | None = None,
 ) -> list[StaffTradeIn]:
     order_ids = [row.order_id for row, _ in rows if row.order_id is not None]
     open_orders: set[UUID] = set()
@@ -531,7 +540,9 @@ def staff_views(
             proposed_note=row.proposed_note,
         )
         for view, (row, email) in zip(
-            trade_in_views(db, [row for row, _ in rows]), rows, strict=True
+            trade_in_views(db, [row for row, _ in rows], receipts=receipts),
+            rows,
+            strict=True,
         )
     ]
 
@@ -655,29 +666,9 @@ def staff_trade_ins(
     response.headers["Cache-Control"] = "no-store"
     with db.begin():
         actor = staff_user(request, db)
-        received_order = (
-            select(Order.id)
-            .join(Checkout, Checkout.id == Order.checkout_id)
-            .join(Appointment, Appointment.order_id == Order.id)
-            .join(PickupSlot, PickupSlot.id == Appointment.slot_id)
-            .where(
-                Checkout.user_id == TradeIn.user_id,
-                Order.snapshot["quote"]["trade_in_id"].astext == cast(TradeIn.id, Text),
-                Appointment.state == "collected",
-            )
-        )
-        condition = (
-            # Nobody can decide while an order holds the credit.
-            TradeIn.proposed_vnd.is_not(None) & TradeIn.order_id.is_(None)
-            if view == "waiting"
-            else received_order.exists()
-            if view == "received"
-            else TradeIn.status == view
-        )
         query = (
             select(TradeIn, User.email)
             .join(User, User.id == TradeIn.user_id)
-            .where(condition)
             # Oldest request first: it has waited longest for an answer.
             .order_by(
                 TradeIn.requested_at
@@ -688,13 +679,32 @@ def staff_trade_ins(
             .offset(offset)
             .limit(50)
         )
+        if view == "received":
+            receipt = first_old_bike_receipts().subquery()
+            query = query.join(receipt, receipt.c.trade_in_id == TradeIn.id)
+            if actor.role != "admin":
+                query = query.where(receipt.c.store_id == actor.store_id)
+            received = list(
+                db.execute(query.add_columns(receipt.c.order_id, receipt.c.store_id))
+            )
+            return staff_views(
+                db,
+                actor,
+                [(row, mail) for row, mail, _, _ in received],
+                receipts={
+                    row.id: (order_id, store_id)
+                    for row, _, order_id, store_id in received
+                },
+            )
+        if view == "waiting":
+            # Nobody can decide while an order holds the credit.
+            query = query.where(
+                TradeIn.proposed_vnd.is_not(None), TradeIn.order_id.is_(None)
+            )
+        else:
+            query = query.where(TradeIn.status == view)
         if actor.role != "admin":
-            if view == "received":
-                query = query.where(
-                    received_order.where(PickupSlot.store_id == actor.store_id).exists()
-                )
-            else:
-                query = query.where(TradeIn.store_id == actor.store_id)
+            query = query.where(TradeIn.store_id == actor.store_id)
         return staff_views(db, actor, [(row, mail) for row, mail in db.execute(query)])
 
 

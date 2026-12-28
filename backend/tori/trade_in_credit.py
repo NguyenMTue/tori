@@ -4,7 +4,8 @@ from datetime import datetime, timedelta
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import DateTime, Text, cast, or_, select
+from sqlalchemy import DateTime, Select, Text, cast, or_, select
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session
 
 from tori.models import (
@@ -81,26 +82,35 @@ def usable_trade_in(
     return row
 
 
+def first_old_bike_receipts() -> Select[UUID, UUID, int]:
+    """The first collected purchase and its intake store for each credit."""
+    placed_at = cast(Order.snapshot["reserved_at"].astext, DateTime(timezone=True))
+    return (
+        select(
+            TradeIn.id.label("trade_in_id"),
+            Order.id.label("order_id"),
+            PickupSlot.store_id,
+        )
+        .join(Checkout, Checkout.user_id == TradeIn.user_id)
+        .join(Order, Order.checkout_id == Checkout.id)
+        .join(Appointment, Appointment.order_id == Order.id)
+        .join(PickupSlot, PickupSlot.id == Appointment.slot_id)
+        .where(
+            Order.snapshot["quote"]["trade_in_id"].astext == cast(TradeIn.id, Text),
+            Appointment.state == "collected",
+        )
+        .ext(distinct_on(TradeIn.id))
+        .order_by(TradeIn.id, placed_at, Order.id)
+    )
+
+
 def old_bike_receipts(db: Session, ids: list[UUID]) -> dict[UUID, tuple[UUID, int]]:
-    """The first collected order and store for each credit: the store took the old bike with it."""
     if not ids:
         return {}
-    placed_at = cast(Order.snapshot["reserved_at"].astext, DateTime(timezone=True))
     return {
         trade_in: (order, store_id)
         for trade_in, order, store_id in db.execute(
-            select(TradeIn.id, Order.id, PickupSlot.store_id)
-            .join(Checkout, Checkout.user_id == TradeIn.user_id)
-            .join(Order, Order.checkout_id == Checkout.id)
-            .join(Appointment, Appointment.order_id == Order.id)
-            .join(PickupSlot, PickupSlot.id == Appointment.slot_id)
-            .where(
-                TradeIn.id.in_(ids),
-                Order.snapshot["quote"]["trade_in_id"].astext == cast(TradeIn.id, Text),
-                Appointment.state == "collected",
-            )
-            .distinct(TradeIn.id)
-            .order_by(TradeIn.id, placed_at)
+            first_old_bike_receipts().where(TradeIn.id.in_(ids))
         )
     }
 

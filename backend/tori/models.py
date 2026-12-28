@@ -1717,6 +1717,7 @@ class TradeIn(Base):
 class PreOwnedBike(Base):
     __tablename__ = "pre_owned_bikes"
     __table_args__ = (
+        UniqueConstraint("inspected_by", "request_key"),
         CheckConstraint(
             "condition_grade IN ('like_new', 'good', 'fair')", name="grade"
         ),
@@ -1749,6 +1750,8 @@ class PreOwnedBike(Base):
     warranty_months: Mapped[int] = mapped_column(server_default="6")
     inspected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     inspected_by: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
+    request_key: Mapped[str | None] = mapped_column(Text)
+    request_digest: Mapped[str | None] = mapped_column(Text)
     revision: Mapped[int] = mapped_column(server_default="1")
 
 

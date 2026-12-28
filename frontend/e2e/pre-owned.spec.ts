@@ -81,3 +81,47 @@ test("a held pre-owned bike is unavailable, not sold", async ({ page }) => {
   await expect(card).toContainText("Currently unavailable");
   await expect(card).not.toContainText("Sold");
 });
+
+test("standalone resale retries keep the key until creation succeeds", async ({ page }) => {
+  const keys: (string | undefined)[] = [];
+  await page.addInitScript(() => localStorage.setItem("tori-locale", "en"));
+  await page.route("**/api/me", (route) => route.fulfill({ json: { email: "admin@example.test", role: "admin" } }));
+  await page.route("**/api/admin/**", (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path.endsWith("/desk-stores")) return route.fulfill({ json: [{ id: 1, name_en: "Shop", name_vi: "Cửa hàng" }] });
+    if (path.endsWith("/categories")) return route.fulfill({ json: [{ code: "city", name_en: "City", name_vi: "Thành phố" }] });
+    if (path.endsWith("/pre-owned") && request.method() === "POST") {
+      keys.push(request.headers()["idempotency-key"]);
+      expect(request.postDataJSON().unit_code).toBeNull();
+      return keys.length === 1 ? route.abort() : route.fulfill({ status: 201, json: { unit_code: `USED-${keys.length}` } });
+    }
+    return route.fulfill({ json: [] });
+  });
+  await page.goto("/admin/trade-ins");
+  await page.getByText("Pre-owned resale", { exact: true }).click();
+  const save = page.getByRole("button", { name: "Create unique code & save" });
+  const form = page.locator("form").filter({ has: save });
+  const fill = async () => {
+    for (const field of ["name_vi", "name_en", "condition_vi", "condition_en", "size", "colour"]) {
+      await form.locator(`[name=${field}]`).fill("Test bike");
+    }
+    await form.locator("[name=category]").selectOption("city");
+    for (const part of ["frame", "brakes", "drivetrain", "wheels", "tyres"]) {
+      await form.locator(`[name=check_${part}]`).selectOption("good");
+    }
+  };
+  await fill();
+  await save.click();
+  await expect(form.getByRole("alert")).toBeVisible();
+  await expect(form.locator("[name=name_en]")).toHaveValue("Test bike");
+  await save.click();
+  await expect(page.getByText("Created pre-owned listing USED-2.").first()).toBeVisible();
+  await fill();
+  await save.click();
+  await expect(page.getByText("Created pre-owned listing USED-3.").first()).toBeVisible();
+  expect(keys[0]).toBeTruthy();
+  expect(keys[1]).toBe(keys[0]);
+  expect(keys[2]).toBeTruthy();
+  expect(keys[2]).not.toBe(keys[0]);
+});

@@ -1,18 +1,24 @@
 """Inspected pre-owned bikes for resale: each bike gets a unique code and status."""
 
+import hashlib
 import re
 import secrets
 from datetime import datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, aliased
 
-from tori.admin import ListCode, locked_category, require_sale_ready
+from tori.admin import (
+    ListCode,
+    has_unrestored_sale,
+    locked_category,
+    require_sale_ready,
+)
 from tori.admin_audit import AuditField, audit_change, changed
 from tori.admin_products import (
     Code,
@@ -24,13 +30,11 @@ from tori.admin_products import (
 from tori.auth import require_origin
 from tori.checkout import conflict
 from tori.db import Database
-from tori.fulfilment import pickup_store, require_store, staff_user
+from tori.fulfilment import require_store, staff_user
 from tori.models import (
     Bike,
     Brand,
     Inventory,
-    Order,
-    OrderLine,
     PreOwnedBike,
     Product,
     ProductFinish,
@@ -41,7 +45,7 @@ from tori.models import (
     Variant,
 )
 from tori.rates import database_time
-from tori.trade_in_credit import old_bike_order
+from tori.trade_in_credit import old_bike_receipts
 from tori.warranty import Serial
 
 router = APIRouter(prefix="/admin/pre-owned")
@@ -223,11 +227,11 @@ def to_admin_view(
     tr_en: ProductTranslation,
     on_hand: int,
     held: int,
-    has_order: bool,
+    unrestored_sale: bool,
     photo_count: int,
 ) -> PreOwnedAdminView:
     available = max(0, on_hand - held)
-    sold = on_hand == 0 and has_order
+    sold = on_hand == 0 and unrestored_sale
     grade: ConditionGrade = (
         "like_new"
         if row.condition_grade == "like_new"
@@ -276,6 +280,7 @@ def fetch_pre_owned(
     status: PreOwnedStatus,
     store_id: int | None,
     offset: int,
+    listing_id: UUID | None = None,
 ) -> list[PreOwnedAdminView]:
     tr_vi = aliased(ProductTranslation)
     tr_en = aliased(ProductTranslation)
@@ -299,7 +304,7 @@ def fetch_pre_owned(
     )
     on_hand = func.coalesce(stock_totals.c.on_hand, 0)
     held = func.coalesce(stock_totals.c.held, 0)
-    has_order = select(OrderLine.id).where(OrderLine.variant_id == Variant.id).exists()
+    unrestored_sale = has_unrestored_sale(Variant.id)
     photo_count = func.coalesce(photo_counts.c.photo_count, 0)
     query = (
         select(
@@ -310,7 +315,7 @@ def fetch_pre_owned(
             tr_en,
             on_hand,
             held,
-            has_order,
+            unrestored_sale,
             photo_count,
         )
         .join(Product, Product.id == PreOwnedBike.product_id)
@@ -322,10 +327,12 @@ def fetch_pre_owned(
     )
     if store_id is not None:
         query = query.where(PreOwnedBike.store_id == store_id)
+    if listing_id is not None:
+        query = query.where(PreOwnedBike.id == listing_id)
     if status == "available":
         query = query.where(Product.lifecycle == "active", on_hand - held > 0)
     elif status == "sold":
-        query = query.where(on_hand == 0, has_order)
+        query = query.where(on_hand == 0, unrestored_sale)
     elif status == "draft":
         query = query.where(Product.lifecycle == "draft")
     elif status == "archived":
@@ -385,6 +392,9 @@ def create_pre_owned(
     request: Request,
     response: Response,
     db: Database,
+    key: Annotated[
+        str | None, Header(alias="Idempotency-Key", min_length=1, max_length=128)
+    ] = None,
 ) -> PreOwnedAdminView:
     response.headers["Cache-Control"] = "no-store"
     with db.begin():
@@ -392,6 +402,27 @@ def create_pre_owned(
         require_store(actor, data.store_id)
         if actor.role != "admin" and (data.publish or data.price_vnd is not None):
             raise HTTPException(403, detail={"code": "pre_owned_admin_required"})
+        digest = None
+        if data.trade_in_id is None:
+            if key is None:
+                raise HTTPException(422, detail={"code": "idempotency_key_required"})
+            digest = hashlib.sha256(
+                data.model_dump_json(exclude_none=True).encode()
+            ).hexdigest()
+            previous = db.scalar(
+                select(PreOwnedBike).where(
+                    PreOwnedBike.inspected_by == actor.id,
+                    PreOwnedBike.request_key == key,
+                )
+            )
+            if previous is not None:
+                if previous.request_digest != digest:
+                    raise conflict("idempotency_conflict")
+                require_store(actor, previous.store_id)
+                [listing] = fetch_pre_owned(
+                    db, status="all", store_id=None, offset=0, listing_id=previous.id
+                )
+                return listing
         if db.get(Store, data.store_id) is None:
             raise HTTPException(404, detail={"code": "unknown_store"})
         if locked_category(db, data.category).retired:
@@ -407,11 +438,10 @@ def create_pre_owned(
             trade_in = db.get(TradeIn, data.trade_in_id, with_for_update=True)
             if trade_in is None:
                 raise HTTPException(404, detail={"code": "trade_in_not_found"})
-            received_order_id = old_bike_order(db, trade_in)
-            if received_order_id is None:
+            receipt = old_bike_receipts(db, [trade_in.id]).get(trade_in.id)
+            if receipt is None:
                 raise conflict("trade_in_not_received")
-            order = db.get_one(Order, received_order_id)
-            holding_store = pickup_store(order) or trade_in.store_id
+            _, holding_store = receipt
             require_store(actor, holding_store)
             if data.store_id != holding_store:
                 raise conflict("trade_in_wrong_store")
@@ -515,6 +545,8 @@ def create_pre_owned(
             warranty_months=data.warranty_months,
             inspected_at=now,
             inspected_by=actor.id,
+            request_key=key if digest is not None else None,
+            request_digest=digest,
         )
         db.add(row)
         try:
@@ -614,14 +646,7 @@ def update_pre_owned(
             )
             or 0
         )
-        has_order = (
-            db.scalar(
-                select(OrderLine.id).where(OrderLine.variant_id == variant.id).limit(1)
-            )
-            is not None
-        )
-        if on_hand == 0 and has_order and publishing:
-            raise conflict("pre_owned_sold")
+        unrestored_sale = bool(db.scalar(select(has_unrestored_sale(variant.id))))
 
         target = {"vi": tr_vi.name, "en": tr_en.name}
         before = pre_owned_facts(row, product, variant, tr_vi, tr_en)
@@ -708,6 +733,6 @@ def update_pre_owned(
             tr_en,
             on_hand,
             held,
-            has_order,
+            unrestored_sale,
             photo_count,
         )

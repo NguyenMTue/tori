@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router";
 import { formatPrice, type InspectionStatus, type Locale, type PreOwnedGrade } from "./api";
 import type { Brand } from "./admin-brands-tags";
@@ -104,6 +104,7 @@ export function PreOwnedDesk({ locale, admin, draft, clearDraft }: {
   const rows = useAdminData<PreOwnedRow[]>(`/admin/pre-owned?status=${statusFilter}&offset=${offset}&v=${version}`);
   const [chosenStore, setChosenStore] = useState<number>();
   const [busy, setBusy] = useState(false);
+  const createKey = useRef<string | undefined>(undefined);
   const [notice, setNotice] = useState("");
   const [problem, setProblem] = useState("");
   const [editError, setEditError] = useState<{ id: string; text: string; code?: string }>();
@@ -130,8 +131,10 @@ export function PreOwnedDesk({ locale, admin, draft, clearDraft }: {
     setProblem("");
     setNotice("");
     try {
+      const key = draft ? undefined : (createKey.current ??= crypto.randomUUID());
       const created = await request<PreOwnedRow>("/admin/pre-owned", {
         method: "POST",
+        headers: key ? { "Idempotency-Key": key } : undefined,
         body: JSON.stringify({
           trade_in_id: draft?.trade_in_id ?? null,
           store_id: storeId,
@@ -154,6 +157,7 @@ export function PreOwnedDesk({ locale, admin, draft, clearDraft }: {
           warranty_months: Number(str("warranty_months") || "6"),
         }),
       });
+      if (key) createKey.current = undefined;
       target.reset();
       clearDraft?.();
       setVersion((value) => value + 1);

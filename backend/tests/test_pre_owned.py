@@ -11,11 +11,13 @@ from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from alembic.script import ScriptDirectory
 from fastapi.testclient import TestClient
+from httpx import Response as HTTPResponse
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 from test_admin_csv import encode, post_file
+from test_after_sale import collect_checked, credit_purchase, quoted_credit
 from test_cash import cash_headers, sign_in
 from test_checkout import (
     audit_actions,
@@ -33,12 +35,19 @@ from tori.admin_csv import fingerprint
 from tori.db import database_engine
 from tori.main import app
 from tori.models import AdminAuditEvent, Brand, Product, ProductPhoto, Store, TradeIn
+from tori.orders import expire_due
 from tori.rates import database_time
 
 pytestmark = test_checkout.pytestmark
 checkout_data = test_checkout.checkout_data
 shop = test_rewards.shop
 Shop = tuple[TestClient, TestClient, str, list[int]]
+
+
+def create_listing(client: TestClient, payload: dict[str, Any]) -> HTTPResponse:
+    return client.post(
+        "/api/admin/pre-owned", headers=cash_headers(uuid4().hex), json=payload
+    )
 
 
 def sample_payload(store_id: int, **overrides: Any) -> dict[str, Any]:
@@ -93,6 +102,218 @@ def publish_listing(admin: TestClient, row: dict[str, Any]) -> dict[str, Any]:
     return dict(published.json())
 
 
+def test_standalone_create_replays_per_admin(shop: Shop) -> None:
+    _, admin, _, stores = shop
+    path = "/api/admin/pre-owned"
+    payload = sample_payload(stores[0])
+    key = cash_headers(uuid4().hex)
+    barrier = Barrier(2)
+
+    def create() -> HTTPResponse:
+        barrier.wait(timeout=5)
+        return admin.post(path, headers=key, json=payload)
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        first, second = (
+            future.result(timeout=15)
+            for future in [workers.submit(create), workers.submit(create)]
+        )
+    assert first.status_code == second.status_code == 201
+    assert first.json() == second.json()
+    assert first.json()["on_hand"] == 1
+    assert admin.post(path, headers=headers, json=payload).status_code == 422
+    conflict = admin.post(path, headers=key, json={**payload, "name_en": "Different"})
+    assert conflict.status_code == 409
+    assert conflict.json()["detail"]["code"] == "idempotency_conflict"
+    with TestClient(app, base_url=origin) as other:
+        staff_login(other, None)
+        separate = other.post(path, headers=key, json=payload)
+        assert separate.status_code == 201
+        assert separate.json()["id"] != first.json()["id"]
+
+
+@pytest.mark.parametrize("ending", ["in_transit", "arrived", "returned"])
+def test_restored_resale_belongs_to_receiving_store(shop: Shop, ending: str) -> None:
+    buyer, admin, seed, stores = shop
+    source, destination = stores[:2]
+    credit = quoted_credit(seed, source, 2_000_000)
+    intake = credit_purchase(buyer, seed, source, credit)
+    capture(intake)
+    collect_checked(admin, intake)
+    created = create_listing(admin, sample_payload(source, trade_in_id=str(credit)))
+    assert created.status_code == 201, created.text
+    listing = publish_listing(admin, created.json())
+    sku = listing["unit_code"]
+    placed = buyer.post(
+        "/api/orders",
+        headers=cash_headers(uuid4().hex),
+        json=pay_request(buyer, sku, 1, pickup_store_id=destination),
+    )
+    assert placed.status_code == 201, placed.text
+    order = UUID(placed.json()["order_id"])
+    capture(order)
+    customer_path = f"/api/orders/{order}"
+    detail = buyer.get(customer_path).json()
+    transfer = f"/api/admin/orders/{order}/transfers/{detail['transfers'][0]['id']}"
+    assert admin.post(f"{transfer}/dispatch", headers=headers).status_code == 200
+    if ending != "in_transit":
+        assert admin.post(f"{transfer}/receive", headers=headers).status_code == 200
+    if ending == "returned":
+        current = buyer.get(customer_path).json()
+        booked = buyer.post(
+            f"{customer_path}/appointments",
+            headers=headers,
+            json={"revision": current["revision"], "slot_id": pickup_slot(destination)},
+        )
+        assert booked.status_code == 200, booked.text
+        collect(admin, order)
+        assert return_unit(buyer, admin, order, 0) == 7_500_000
+    else:
+        current = buyer.get(customer_path).json()
+        cancelled = buyer.post(
+            f"{customer_path}/cancel",
+            headers=cash_headers(uuid4().hex),
+            json={"revision": current["revision"]},
+        )
+        assert cancelled.status_code == 200, cancelled.text
+        if ending == "in_transit":
+            assert admin.post(f"{transfer}/receive", headers=headers).status_code == 200
+
+    path = "/api/admin/pre-owned"
+    edit = f"{path}/{listing['id']}"
+    [receipt] = buyer.get("/api/me/trade-ins").json()
+    assert (receipt["received_order_id"], receipt["received_store_id"]) == (
+        str(intake),
+        source,
+    )
+    for store, allowed in ((source, False), (destination, True)):
+        with TestClient(
+            app, base_url=origin, client=(f"resale-{seed}-{store}", 5000)
+        ) as staff:
+            staff_login(staff, store)
+            available = [
+                row
+                for row in staff.get(f"{path}?status=available").json()
+                if row["id"] == listing["id"]
+            ]
+            assert len(available) == int(allowed)
+            status = staff.patch(
+                edit,
+                headers=headers,
+                json={
+                    "revision": available[0]["revision"]
+                    if allowed
+                    else listing["revision"],
+                    "warranty_months": 9,
+                },
+            )
+            assert status.status_code == (200 if allowed else 404), status.text
+            stock = staff.get(f"/api/admin/stock/{store}", params={"sku": sku}).json()
+            assert sum(row["on_hand"] for row in stock) == int(allowed)
+    shift = open_till(admin, source)
+    checkout = {
+        "locale": "en",
+        "lines": [{"sku": sku, "quantity": 1}],
+        "total_minor": 7_500_000,
+        "received_minor": 7_500_000,
+    }
+    refused = admin.post(
+        f"/api/admin/counter/{source}/sales",
+        headers=cash_headers(uuid4().hex),
+        json=checkout,
+    )
+    assert refused.status_code == 409, refused.text
+    close_till(admin, source, shift, 500_000)
+    shift = open_till(admin, destination)
+    sold(admin, destination, checkout)
+    close_till(admin, destination, shift, 8_000_000)
+
+
+@pytest.mark.parametrize("paid", [True, False])
+def test_both_editors_use_sale_not_order_history_to_republish(
+    shop: Shop, paid: bool
+) -> None:
+    buyer, admin, _, stores = shop
+    store = stores[0]
+    created = create_listing(admin, sample_payload(store))
+    assert created.status_code == 201, created.text
+    listing = publish_listing(admin, created.json())
+    sku = listing["unit_code"]
+    order = card_order(buyer, sku, store)
+    if paid:
+        capture(order)
+        collect(admin, order)
+    else:
+        test_checkout.make_overdue(order)
+        assert expire_due(database_engine()) == 1
+        stock_path = f"/api/admin/stock/{store}"
+        [stock] = admin.get(stock_path, params={"sku": sku}).json()
+        adjusted = admin.post(
+            stock_path,
+            headers=headers,
+            json={
+                "sku": sku,
+                "lot": stock["lot"],
+                "action": "adjust",
+                "delta": -1,
+                "revision": stock["revision"],
+                "reason": "Count correction",
+            },
+        )
+        assert adjusted.status_code == 200, adjusted.text
+
+    path = f"/api/admin/pre-owned/{listing['id']}"
+    archived = admin.patch(
+        path,
+        headers=headers,
+        json={
+            "revision": listing["revision"],
+            "product_revision": listing["product_revision"],
+            "lifecycle": "archived",
+        },
+    )
+    assert archived.status_code == 200, archived.text
+    row = archived.json()
+    catalogue_path = f"/api/admin/products/{listing['slug']}"
+    catalogue_edit = {
+        "revision": row["product_revision"],
+        "lifecycle": "active",
+        "vi": {"name": row["name_vi"], "description": row["description_vi"]},
+        "en": {"name": row["name_en"], "description": row["description_en"]},
+    }
+    if not paid:
+        assert row["sold"] is False
+    product = admin.patch(catalogue_path, headers=headers, json=catalogue_edit)
+    assert product.status_code == (409 if paid else 200), product.text
+    if paid:
+        assert product.json()["detail"]["code"] == "pre_owned_sold"
+    else:
+        assert (
+            admin.patch(
+                catalogue_path,
+                headers=headers,
+                json={
+                    **catalogue_edit,
+                    "revision": row["product_revision"] + 1,
+                    "lifecycle": "archived",
+                },
+            ).status_code
+            == 200
+        )
+    resale = admin.patch(
+        path,
+        headers=headers,
+        json={
+            "revision": row["revision"],
+            "product_revision": row["product_revision"] + (0 if paid else 2),
+            "lifecycle": "active",
+        },
+    )
+    assert resale.status_code == (409 if paid else 200), resale.text
+    if paid:
+        assert resale.json()["detail"]["code"] == "pre_owned_sold"
+
+
 @pytest.mark.parametrize("tyres", [None, "", "unsafe"])
 def test_pre_owned_draft_requires_a_valid_outcome_for_each_check(
     shop: Shop, tyres: str | None
@@ -103,7 +324,7 @@ def test_pre_owned_draft_requires_a_valid_outcome_for_each_check(
         del body["inspection_checks"]["tyres"]
     else:
         body["inspection_checks"]["tyres"] = tyres
-    response = admin.post("/api/admin/pre-owned", headers=headers, json=body)
+    response = create_listing(admin, body)
     assert response.status_code == 422, response.text
 
 
@@ -117,10 +338,9 @@ def test_staff_inspect_but_cannot_price_or_publish(shop: Shop) -> None:
                 path, headers=headers, json=sample_payload(stores[0], **overrides)
             )
             assert forbidden.status_code == 403, forbidden.text
-        draft = staff.post(
-            path,
-            headers=headers,
-            json=sample_payload(stores[0], publish=False, price_vnd=None),
+        draft = create_listing(
+            staff,
+            sample_payload(stores[0], publish=False, price_vnd=None),
         )
         assert draft.status_code == 201, draft.text
         row = draft.json()
@@ -145,14 +365,10 @@ def test_admin_uses_catalogue_checks_for_pre_owned_price_and_publication(
 ) -> None:
     buyer, admin, _, stores = shop
     path = "/api/admin/pre-owned"
-    premature = admin.post(
-        path, headers=headers, json=sample_payload(stores[0], publish=True)
-    )
+    premature = create_listing(admin, sample_payload(stores[0], publish=True))
     assert premature.status_code == 422, premature.text
     assert premature.json()["detail"] == {"code": "no_photo", "missing": ["photo"]}
-    draft = admin.post(
-        path, headers=headers, json=sample_payload(stores[0], publish=False)
-    )
+    draft = create_listing(admin, sample_payload(stores[0], publish=False))
     assert draft.status_code == 201, draft.text
     row = draft.json()
     catalogue = f"/api/admin/products/{row['slug']}"
@@ -365,30 +581,20 @@ def test_standalone_pre_owned_codes_permissions_and_guardrails(shop: Shop) -> No
     )
 
     # Auto-generated code without trade_in_id.
-    auto_res = admin.post(
-        "/api/admin/pre-owned",
-        headers=headers,
-        json=sample_payload(stores[0]),
-    )
+    auto_res = create_listing(admin, sample_payload(stores[0]))
     assert auto_res.status_code == 201, auto_res.text
     assert auto_res.json()["trade_in_id"] is None
     assert auto_res.json()["unit_code"].startswith("TI-")
 
     # Custom unique code, case-insensitively unique.
-    custom_res = admin.post(
-        "/api/admin/pre-owned",
-        headers=headers,
-        json=sample_payload(stores[0], unit_code="USED-26-001"),
+    custom_res = create_listing(
+        admin, sample_payload(stores[0], unit_code="USED-26-001")
     )
     assert custom_res.status_code == 201, custom_res.text
     custom = custom_res.json()
     assert custom["unit_code"] == "USED-26-001"
 
-    clash = admin.post(
-        "/api/admin/pre-owned",
-        headers=headers,
-        json=sample_payload(stores[0], unit_code="used-26-001"),
-    )
+    clash = create_listing(admin, sample_payload(stores[0], unit_code="used-26-001"))
     assert clash.status_code == 409
     assert clash.json()["detail"]["code"] == "sku_taken"
 
@@ -479,11 +685,7 @@ def test_downgrade_refuses_to_strip_pre_owned_metadata(
     shop: Shop, sold_unit: bool
 ) -> None:
     buyer, admin, _, stores = shop
-    created = admin.post(
-        "/api/admin/pre-owned",
-        headers=headers,
-        json=sample_payload(stores[0]),
-    )
+    created = create_listing(admin, sample_payload(stores[0]))
     assert created.status_code == 201, created.text
     row = publish_listing(admin, created.json())
     if sold_unit:
@@ -522,10 +724,9 @@ def test_downgrade_refuses_to_strip_pre_owned_metadata(
 
 def test_public_catalogue_search_detail_and_single_unit_purchase(shop: Shop) -> None:
     buyer, admin, sku, stores = shop
-    created = admin.post(
-        "/api/admin/pre-owned",
-        headers=headers,
-        json=sample_payload(
+    created = create_listing(
+        admin,
+        sample_payload(
             stores[0],
             unit_code="TORI-USED-42",
             condition_grade="like_new",
@@ -611,9 +812,7 @@ def test_stock_changes_cannot_duplicate_or_restock_a_sold_bike(
 ) -> None:
     buyer, admin, _, stores = shop
     store = stores[0]
-    created = admin.post(
-        "/api/admin/pre-owned", headers=headers, json=sample_payload(store)
-    )
+    created = create_listing(admin, sample_payload(store))
     assert created.status_code == 201, created.text
     sku = created.json()["unit_code"]
     path = f"/api/admin/stock/{store}"
@@ -678,9 +877,7 @@ def test_stock_changes_cannot_duplicate_or_restock_a_sold_bike(
 def test_distinct_lots_cannot_both_receive_the_same_bike(shop: Shop) -> None:
     _, admin, _, stores = shop
     store = stores[0]
-    created = admin.post(
-        "/api/admin/pre-owned", headers=headers, json=sample_payload(store)
-    )
+    created = create_listing(admin, sample_payload(store))
     assert created.status_code == 201, created.text
     sku = created.json()["unit_code"]
     path = f"/api/admin/stock/{store}"
@@ -736,10 +933,9 @@ def test_pre_owned_sale_keeps_its_shop_warranty(shop: Shop, at_counter: bool) ->
                 .values(code="giant", name="Giant")
                 .on_conflict_do_nothing()
             )
-    created = admin.post(
-        "/api/admin/pre-owned",
-        headers=headers,
-        json=sample_payload(
+    created = create_listing(
+        admin,
+        sample_payload(
             stores[0],
             brand_code=None if at_counter else "giant",
             warranty_months=months,
@@ -787,11 +983,7 @@ def test_pre_owned_sale_keeps_its_shop_warranty(shop: Shop, at_counter: bool) ->
 def test_pre_owned_edit_optimistic_lock_and_audit(shop: Shop) -> None:
     _, admin, _, stores = shop
     mark = audit_mark()
-    created = admin.post(
-        "/api/admin/pre-owned",
-        headers=headers,
-        json=sample_payload(stores[0], unit_code="AUDIT-USED-1"),
-    )
+    created = create_listing(admin, sample_payload(stores[0], unit_code="AUDIT-USED-1"))
     assert created.status_code == 201, created.text
     row = created.json()
 

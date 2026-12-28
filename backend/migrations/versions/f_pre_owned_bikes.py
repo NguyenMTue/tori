@@ -60,6 +60,9 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.Column("revision", sa.Integer(), server_default="1", nullable=False),
+        sa.Column("request_key", sa.Text(), nullable=True),
+        sa.Column("request_digest", sa.Text(), nullable=True),
+        sa.UniqueConstraint("inspected_by", "request_key"),
         sa.CheckConstraint(
             "condition_grade IN ('like_new', 'good', 'fair')", name="grade"
         ),
