@@ -11,13 +11,13 @@ import type { BikeCutout, Cutout } from "./cutouts";
 import { useBox, useReducedMotion } from "./home";
 import type { Zone } from "./delivery-estimate";
 import { extraPart } from "./lazy-page";
+import { ProductHeart } from "./product-heart";
 import { RateCredit } from "./rate-credit";
 import { Tyre, type TyreHandle } from "./tyre";
 import { storeName, type Store } from "./use-stores";
 import { choiceName, chooseVariant, isRealSize, pairedVariant, sizeName, variantChoices } from "./variant-choices";
 import "./product.css";
 
-const HeartButton = extraPart(async () => (await import("./favourites")).HeartButton);
 const StockAlert = extraPart(async () => (await import("./stock-alert")).StockAlert);
 const ProductDelivery = extraPart(async () => (await import("./delivery-estimate")).ProductDelivery);
 
@@ -204,7 +204,7 @@ export function ProductStage({ product, variant, choose, gear = false, worn = fa
       {back}
       <div className="product-brand">
         <BrandLogo brand={product.brand !== undefined ? product.brand : product.provenance.brand} name={product.name} />
-        <HeartButton slug={product.slug} name={product.name} locale={locale} />
+        <ProductHeart slug={product.slug} name={product.name} locale={locale} />
       </div>
       <h1>{product.name}</h1>
       {others.map(({ key, values }) => <fieldset className="finishes" key={key} data-many={values.length > 6 || undefined}>
