@@ -48,9 +48,19 @@
 	# The API caps photos at 8 MiB itself and answers with its own message.
 	@photo {
 		method POST
-		path_regexp ^/api/(admin/products/[^/]+/photos|orders/[^/]+/return-photos|trade-in-photos)$
+		path_regexp ^/api/(admin/products/[^/]+/photos|orders/[^/]+/return-photos|trade-in-photos|review-photos|support/photos)$
 	}
 	handle @photo {
+		request_body {
+			max_size 9MB
+		}
+		reverse_proxy api:8000
+	}
+	@launch_photo {
+		method PUT
+		path_regexp ^/api/admin/launch/items/[^/]+/photo$
+	}
+	handle @launch_photo {
 		request_body {
 			max_size 9MB
 		}

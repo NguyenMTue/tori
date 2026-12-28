@@ -60,6 +60,8 @@ def count_miss(searched: Searched, request: Request, db: Database) -> None:
         return
     typed = unicodedata.normalize("NFC", searched.q).lower()
     spelling = " ".join(re.findall(r"[^\W_]+", typed))
+    if holds_private(spelling):
+        return
     words = fold(spelling)
     # The words alone: filters that hide every product make no miss.
     if not words or len(words.split()) > most_words or finds(db, words):

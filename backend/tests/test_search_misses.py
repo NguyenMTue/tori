@@ -100,6 +100,8 @@ def test_only_words_that_find_nothing_count(
     "private",
     [
         "0912 345 678",
+        "0912*345*678",
+        "0912|345|678",
         "an.nguyen@example.com",
         "don hang TR-1001",
         "tên tôi là Nguyễn Văn An",

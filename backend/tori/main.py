@@ -40,8 +40,10 @@ from tori.counter import router as counter_router
 from tori.db import database_engine
 from tori.delivery_trips import router as delivery_trips_router
 from tori.demand_forecast import router as demand_forecast_router
+from tori.discussion import router as discussion_router
 from tori.errors import unprocessable
 from tori.exchange import ExchangeRateApi
+from tori.favourites import router as favourites_router
 from tori.fit import router as fit_router
 from tori.fit_withdrawal import router as fit_withdrawal_router
 from tori.fulfilment import router as fulfilment_router
@@ -51,6 +53,7 @@ from tori.held_refunds import router as held_refunds_router
 from tori.journal import router as journal_router
 from tori.launch import router as launch_router
 from tori.maintenance import router as maintenance_router
+from tori.notifications import router as notices_router
 from tori.order_access import router as order_access_router
 from tori.orders import expire_due
 from tori.orders import router as orders_router
@@ -70,12 +73,14 @@ from tori.return_photos import router as return_photos_router
 from tori.revenue import router as revenue_router
 from tori.reviews import router as reviews_router
 from tori.rewards import router as rewards_router
+from tori.rides import router as rides_router
 from tori.search_misses import drop_old_misses
 from tori.search_misses import router as search_misses_router
 from tori.sepay import fetch_missed
 from tori.sepay import router as sepay_router
 from tori.setups import router as setups_router
 from tori.size_exchange import expire_exchanges
+from tori.staff_ai import router as staff_ai_router
 from tori.staff_desk import router as staff_desk_router
 from tori.staff_invites import router as staff_invites_router
 from tori.staff_operations import router as staff_operations_router
@@ -84,6 +89,7 @@ from tori.stock_alerts import router as stock_alerts_router
 from tori.suggestions import router as suggestions_router
 from tori.support import router as support_router
 from tori.warranty import router as warranty_router
+from tori.workshop_advice import router as workshop_advice_router
 
 
 def expire_cash_orders(engine: Engine) -> None:
@@ -180,15 +186,21 @@ app.include_router(assistant_budget_router, prefix="/api")
 app.include_router(assistant_desk_router, prefix="/api")
 app.include_router(assistant_questions_router, prefix="/api")
 app.include_router(support_router, prefix="/api")
+app.include_router(staff_ai_router, prefix="/api")
 app.include_router(reviews_router, prefix="/api")
 app.include_router(handover_router, prefix="/api")
 app.include_router(journal_router, prefix="/api")
 app.include_router(launch_router, prefix="/api")
 app.include_router(builds_router, prefix="/api")
+app.include_router(favourites_router, prefix="/api")
+app.include_router(notices_router, prefix="/api")
+app.include_router(rides_router, prefix="/api")
+app.include_router(discussion_router, prefix="/api")
 app.include_router(rewards_router, prefix="/api")
 app.include_router(point_offers_router, prefix="/api")
 app.include_router(warranty_router, prefix="/api")
 app.include_router(after_sale_router, prefix="/api")
+app.include_router(workshop_advice_router, prefix="/api")
 app.include_router(maintenance_router, prefix="/api")
 app.include_router(demand_forecast_router, prefix="/api")
 app.include_router(suggestions_router, prefix="/api")

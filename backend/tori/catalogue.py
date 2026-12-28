@@ -31,6 +31,7 @@ from tori.colours import Colour, in_colour, plain_colours
 from tori.db import Database
 from tori.discounts import charge_maximum
 from tori.models import (
+    AdminAuditEvent,
     Bike,
     Brand,
     ExchangeRate,
@@ -230,6 +231,28 @@ def public_brands(db: Database) -> list[str]:
     ]
 
 
+@router.get("/catalogue/brand-name")
+def current_brand_name(
+    db: Database, name: Annotated[str, Query(max_length=180)]
+) -> str | None:
+    """The brand behind a filter address that may hold a name from before a rename."""
+    shown = public_brands(db)
+    if name in shown:
+        return name
+    # Only the change log remembers the old names.
+    renamed = db.scalar(
+        select(Brand.name)
+        .join(AdminAuditEvent, AdminAuditEvent.subject_id == Brand.code)
+        .where(
+            AdminAuditEvent.action == "brand.update",
+            AdminAuditEvent.changes["name"][0].astext == name,
+        )
+        .order_by(AdminAuditEvent.id.desc())
+        .limit(1)
+    )
+    return renamed if renamed in shown else None
+
+
 @router.get("/catalogue/tags")
 def public_tags(db: Database, locale: Language = "vi") -> list[PublicTag]:
     products = (
@@ -406,7 +429,7 @@ def search_matches(words: list[str]) -> Subquery:
 
 
 def all_categories() -> None:
-    """Keeps `categories` out of the query string: only code of the shop narrows by it."""
+    """Keeps a parameter out of the query string: only code of the shop narrows by it."""
 
 
 def list_catalogue(
@@ -426,6 +449,7 @@ def list_catalogue(
     brand: Annotated[str | None, Query(max_length=180)] = None,
     colour: Colour | None = None,
     categories: Annotated[Sequence[str] | None, Depends(all_categories)] = None,
+    slugs: Annotated[Sequence[str] | None, Depends(all_categories)] = None,
 ) -> list[BikeCard]:
     if (
         min_price_vnd is not None
@@ -528,6 +552,8 @@ def list_catalogue(
         query = query.where(Product.category == category)
     if categories is not None:
         query = query.where(Product.category.in_(categories))
+    if slugs is not None:
+        query = query.where(Product.slug.in_(slugs))
     if size is not None:
         query = query.where(size_option == size)
     if brand is not None:
