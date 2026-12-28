@@ -5,7 +5,7 @@ Chạy đủ trên **2 thiết bị**: máy tính (Windows / trình duyệt desk
 
 ## Thông tin phiên kiểm tra
 - Địa chỉ kiểm tra: `https://18-142-200-120.sslip.io` (hoặc tên miền hiện tại)
-- The initial deployment (`74eeb15`) had card, cash, email, Google/Facebook sign-in, and AI disabled. That is historical only: the owner has since enabled Stripe test cards. Before testing, use the deployment notes or ask the deploy owner to confirm which payment methods should be enabled for the deployed commit. Record each method as enabled or disabled in the report. Mark N/A only for an intentionally disabled method; an expected method that is missing or unavailable is a failure.
+- Bản đầu (`74eeb15`) chưa bật trả thẻ, trả tiền mặt, gửi mail, đăng nhập Google/Facebook và trợ lý AI. Sau đó, chủ dự án đã bật thanh toán thử bằng thẻ Stripe. Trước khi kiểm tra, xem ghi chú deploy hoặc hỏi người phụ trách deploy để biết bản đang chạy phải bật cách thanh toán nào. Ghi rõ từng cách bật hay tắt trong báo cáo. Chỉ ghi **Chưa áp dụng (N/A)** nếu cách đó được chủ động tắt. Nếu một cách phải bật mà không thấy hoặc không dùng được, ghi **Lỗi**.
 
 ---
 
@@ -27,9 +27,9 @@ Chạy đủ trên **2 thiết bị**: máy tính (Windows / trình duyệt desk
 - [ ] Nhấn **Thêm vào giỏ** → số lượng giỏ hàng tăng, mở giỏ thấy đúng xe, cỡ và đơn giá.
 - [ ] Tăng/giảm số lượng hoặc xóa sản phẩm trong giỏ → tổng tiền tính lại chính xác.
 - [ ] Đi tới bước **Thanh toán**:
-  - If no methods are expected, verify that checkout clearly explains why payment is unavailable, without an endless spinner, unclear error, or blank page.
-  - If card is expected, place a test order for full payment by card using only the [Stripe test card in the demo guide](kich-ban-demo.md#người-3-khách-mua-hàng-400600-cửa-sổ-b). Never use a real card. Cash, a deposit, or an order reference alone does not pass the card check: verify both **order confirmed** and **payment paid** on the result page. If the result is pending or checking, report it separately as pending, not passed, and do not pay again for that order.
-  - If cash is expected, place a separate test order and verify the order is confirmed and the balance is due at pickup.
+  - Nếu không có cách thanh toán nào cần bật, trang phải báo rõ lý do không thể thanh toán, không tải mãi, không báo lỗi khó hiểu và không trắng trang.
+  - Nếu phải bật trả thẻ, đặt đơn thử và trả toàn bộ bằng [thẻ thử Stripe trong kịch bản demo](kich-ban-demo.md#người-3-khách-mua-hàng-400600-cửa-sổ-b). Không dùng thẻ thật. Trả tiền mặt, đặt cọc hoặc chỉ thấy mã đơn đều không tính là đạt mục trả thẻ. Trang kết quả phải hiện cả **Đơn hàng đã được xác nhận** và **Đã trả**. Nếu đơn đang chờ xác nhận hoặc hệ thống đang kiểm tra thanh toán, ghi riêng là **Chờ xác nhận**, không ghi **Đạt** và không thanh toán lại cho đơn đó.
+  - Nếu phải bật trả tiền mặt, đặt một đơn thử riêng. Kiểm tra đơn đã được xác nhận và số tiền còn phải trả khi nhận hàng.
 
 ### 4. Các công cụ hỗ trợ mua xe
 - [ ] **Tìm cỡ (Size finder):** nhập chiều cao/thông số → trả về cỡ gợi ý hợp lý, có thể chuyển tiếp sang xem xe.
@@ -51,7 +51,7 @@ Chạy đủ trên **2 thiết bị**: máy tính (Windows / trình duyệt desk
 ---
 
 ## Phần C — Ghi nhận lỗi, độ chậm và trải nghiệm
-Use only synthetic customer and contact details for test orders. For each issue, record the device, browser, and reproduction steps. Before posting a screenshot to a public issue, crop out or redact personal data (including names, addresses, phone numbers, and email addresses), private links or order identifiers, and payment details. If the screenshot cannot be shared safely, post a text-only reproduction and omit the same sensitive details.
+Chỉ dùng thông tin khách hàng và liên hệ giả cho đơn thử. Với mỗi lỗi, ghi thiết bị, trình duyệt và cách lặp lại. Trước khi đăng ảnh lên Issue công khai, cắt bỏ hoặc che dữ liệu cá nhân (họ tên, địa chỉ, số điện thoại, email), liên kết riêng tư, mã đơn và thông tin thanh toán. Nếu không thể chia sẻ ảnh an toàn, chỉ mô tả cách lặp lại bằng chữ và bỏ các thông tin nhạy cảm đó.
 - **Lỗi chức năng:** bấm không phản hồi, lỗi 4xx/5xx, trắng trang, sai số liệu.
 - **Độ chậm:** màn hình hoặc mô hình 3D tải lâu bất thường, giật/lag trên điện thoại.
 - **Khó hiểu / giao diện:** chữ bị cắt, nút khó bấm trên màn hình nhỏ, thông báo lỗi chưa rõ ý, dịch sót VI/EN.
@@ -63,7 +63,7 @@ Use only synthetic customer and contact details for test orders. For each issue,
 ```markdown
 ### Kết quả kiểm tra sau deploy — commit `<mã-commit>` (`YYYY-MM-DD HH:mm`)
 - **Địa chỉ:** `https://...`
-- **Expected payment methods for this commit:** card (enabled / disabled), cash (enabled / disabled), other methods (list and status).
+- **Cách thanh toán dự kiến cho bản này:** thẻ (bật / tắt), tiền mặt (bật / tắt), cách khác (ghi tên và trạng thái).
 - **Thiết bị đã thử:**
   - Desktop: Windows (trình duyệt ...)
   - Mobile: iOS / Android (trình duyệt ...)
@@ -73,12 +73,12 @@ Use only synthetic customer and contact details for test orders. For each issue,
 | 1. Trang chủ, HTTPS, VI/EN, Sáng/Tối | Đạt / Lỗi | Đạt / Lỗi | |
 | 2. Danh sách xe, lọc, chi tiết, chọn cỡ | Đạt / Lỗi | Đạt / Lỗi | |
 | 3. Giỏ hàng & bước thanh toán | Đạt / Lỗi | Đạt / Lỗi | |
-| 3a. Full test-card payment | Pass / Fail / Pending / N/A | Pass / Fail / Pending / N/A | Order and payment status only; no order ID |
+| 3a. Trả toàn bộ bằng thẻ thử | Đạt / Lỗi / Chờ xác nhận / N/A | Đạt / Lỗi / Chờ xác nhận / N/A | Chỉ ghi trạng thái đơn và thanh toán, không ghi mã đơn |
 | 4. Tìm cỡ, so sánh 2 xe, ráp thử | Đạt / Lỗi | Đạt / Lỗi | |
 | 5. Đăng nhập & tài khoản | Đạt / N/A | Đạt / N/A | |
 | 6. Khu vực quản trị (`/admin`) | Đạt / N/A | Đạt / N/A | |
 
 #### Chỗ lỗi, chậm hoặc khó hiểu
 1. **[Thiết bị - Mục số]** Mô tả ngắn vấn đề + cách lặp lại.
-   *(Optional: attach a cropped or redacted screenshot only if safe to share.)*
+   *(Không bắt buộc: chỉ đính kèm ảnh đã cắt hoặc che thông tin nếu có thể chia sẻ an toàn.)*
 ```
