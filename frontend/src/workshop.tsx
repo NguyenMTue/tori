@@ -451,7 +451,7 @@ export function TestRide({ locale }: { locale: Locale }) {
   return <section className="workshop-page">
     <p className="workshop-kicker">{text("TORI / TEST RIDE", "TORI / THỬ XE")}</p>
     <h1>{text("Book a test ride", "Đặt lịch thử xe")}</h1>
-    <p>{text("Free, 30 minutes, at the store. Choose a bike the store has on the floor today and a time; no account needed. Enter an email address to receive a reminder before your appointment.", "Miễn phí, 30 phút, tại cửa hàng. Chọn mẫu xe cửa hàng đang có và giờ hẹn; không cần tài khoản. Nhập email để nhận thư nhắc trước giờ hẹn.")}</p>
+    <p>{text("Free, 30 minutes, at the store. Choose a bike the store has on the floor today and a time; no account needed. Enter an email address to receive a reminder before your appointment.", "Miễn phí, 30 phút, tại cửa hàng. Chọn mẫu xe cửa hàng đang có và giờ hẹn; không cần tài khoản. Nhập email để nhận thư nhắc trước giờ hẹn.")} <Link to="/routes">{text("See sample rides from the Ho Chi Minh City store.", "Xem cung đường đạp thử từ cửa hàng TP. Hồ Chí Minh.")}</Link></p>
     {error != null && <p role="alert">{errorCopy(error, text)}</p>}
     {(!bikes || !stores) && error == null && <Loading locale={locale} rows={3} />}
     {bikes && stores && (!bikes.length ? <Nothing next={<Link to="/bikes">{text("See all bikes", "Xem tất cả xe")}</Link>}>{text("No store has this bike to ride right now.", "Hiện chưa cửa hàng nào có mẫu xe này để thử.")}</Nothing> : <>

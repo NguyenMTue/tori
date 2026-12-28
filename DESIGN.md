@@ -84,6 +84,7 @@ Use the shared radius for content cards and product panels. Keep the existing pi
 - Draw a payment QR code black on white in both themes with a four-module quiet edge, and put its amount, account and transfer text beside it as text with copy buttons: a phone cannot scan its own screen. Say above it that it is test mode.
 - Use strong motion on shopping surfaces, including stage changes and product transitions. Keep checkout and admin calm and respect reduced motion.
 - The desk pages can run in an app window without browser buttons, so every desk page keeps its own way back. The page without a connection is one panel in the desk theme: what happened, not to take cash, and one button.
+- The shop's page without a connection is the same kind of panel in the shop theme. The offer to install is one quiet line in the footer that can be hidden, never a popup.
 - A printed receipt is black on white, at most 80 mm wide with 4 mm free on each side, and has no page margin, so the browser adds no header or footer.
 
 ## Do's and Don'ts
