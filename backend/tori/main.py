@@ -52,6 +52,7 @@ from tori.handover import router as handover_router
 from tori.hardware_fit import router as hardware_fit_router
 from tori.held_refunds import router as held_refunds_router
 from tori.journal import router as journal_router
+from tori.knowledge import learn_meanings
 from tori.launch import router as launch_router
 from tori.maintenance import router as maintenance_router
 from tori.notifications import router as notices_router
@@ -107,6 +108,7 @@ async def sweep() -> None:
             expire_cash_orders,
             expire_exchanges,
             drop_left_photos,
+            learn_meanings,
             drop_past_days,
             drop_past_alerts,
             forget_old_turns,
