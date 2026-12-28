@@ -250,22 +250,11 @@ main:has(.ride-bench) { max-width: none; padding-inline: 0; }
 .bench-stores a { padding: 1.15rem; }
 .bench-stores strong { font: 750 clamp(1.05rem, 2.4vw, 1.75rem)/1.2 "Manrope Variable", sans-serif; }
 .bench-stores span { color: var(--muted); font-size: .88rem; }
-.product-still { width: 100%; grid-area: 1 / 1; }
-.bike-card-media, .product-still { overflow: hidden; border-radius: var(--radius); }
 @media (prefers-reduced-motion: no-preference) {
-  .bike-card, .bench-goods a { transition: transform .2s ease; }
-  .bike-card:is(:hover, :focus-within), .bench-goods a:is(:hover, :focus-visible) { transform: translateY(-2px); }
-  .bike-card-media .poster { transition: transform .55s cubic-bezier(.2, .7, .2, 1); }
-  .bike-card:is(:hover, :focus-within) .poster { transform: scale(1.055); }
-  .catalogue .bike-card { animation: shelf-in .62s cubic-bezier(.2, .7, .2, 1) both; }
-  .catalogue .bike-card:nth-child(2n) { animation-delay: 65ms; }
-  .catalogue .bike-card:nth-child(3n) { animation-delay: 120ms; }
-  @keyframes shelf-in { from { opacity: .55; transform: translateY(1.1rem) scale(.985); } }
-  ::view-transition-old(root), ::view-transition-new(root) { animation: none; }
-  ::view-transition-group(*) { animation-duration: 510ms; animation-timing-function: cubic-bezier(.2, .7, .2, 1); }
+  .bench-goods a { transition: transform .2s ease; }
+  .bench-goods a:is(:hover, :focus-visible) { transform: translateY(-2px); }
 }
 @media (prefers-reduced-motion: reduce) {
-  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation-duration: 0s; }
   .bench-stage[data-mode="live"] .bench-still { transition: none; }
   .bench-stage::after, .bench-stage .bench-intro, .bench-stage[data-intro="true"] .bench-still { animation: none; }
 }

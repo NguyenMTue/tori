@@ -19,6 +19,7 @@ from sqlalchemy import Float, delete, or_, select
 from sqlalchemy.dialects.postgresql import distinct_on, insert
 from sqlalchemy.orm import Session
 
+from tori.accents import fold
 from tori.catalogue import Language
 from tori.models import JournalPost, KnowledgeAnswer, KnowledgeText
 
@@ -94,14 +95,19 @@ def add(db: Session, texts: Iterable[tuple[str, str]], *, question: bool) -> Non
 def search(db: Session, question: str, locale: Language, limit: int = 6) -> list[Found]:
     """The answers and the parts of the journal that a question is closest to.
 
-    It compares letters, which also finds what is misspelt or has no accents.
+    It compares letters, which also finds what is misspelt. Half of the score leaves the
+    accents out on both sides: many people type without them.
     """
-    distance = KnowledgeText.text.op("<->", return_type=Float)(question)
-    near = select(KnowledgeText.id).order_by(distance).limit(80)
+    distances = [
+        KnowledgeText.text.op("<->", return_type=Float)(question),
+        KnowledgeText.plain.op("<->", return_type=Float)(fold(question)),
+    ]
+    distance = (distances[0] + distances[1]) / 2
+    near = [select(KnowledgeText.id).order_by(one).limit(80) for one in distances]
     # Several of the closest texts can lead to the same source.
     texts = (
         select(KnowledgeText.source, KnowledgeText.text, (1 - distance).label("score"))
-        .where(KnowledgeText.id.in_(near))
+        .where(or_(*(KnowledgeText.id.in_(ids) for ids in near)))
         .subquery()
     )
     closest = (
