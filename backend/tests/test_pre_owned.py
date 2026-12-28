@@ -27,7 +27,7 @@ from test_rewards import buyer_id, capture, card_order, collect, return_unit
 from tori.admin_csv import fingerprint
 from tori.db import database_engine
 from tori.main import app
-from tori.models import AdminAuditEvent, Brand, Store, TradeIn
+from tori.models import AdminAuditEvent, Brand, Product, ProductPhoto, Store, TradeIn
 from tori.rates import database_time
 
 pytestmark = test_checkout.pytestmark
@@ -60,9 +60,174 @@ def sample_payload(store_id: int, **overrides: Any) -> dict[str, Any]:
         },
         "frame_serial": "SN-TORI-40",
         "warranty_months": 6,
-        "publish": True,
+        "publish": False,
         **overrides,
     }
+
+
+def add_listing_photo(slug: str) -> None:
+    with Session(database_engine()) as db, db.begin():
+        product_id = db.scalars(select(Product.id).where(Product.slug == slug)).one()
+        db.add(
+            ProductPhoto(product_id=product_id, position=0, alt_vi="Xe", alt_en="Bike")
+        )
+
+
+def publish_listing(admin: TestClient, row: dict[str, Any]) -> dict[str, Any]:
+    add_listing_photo(row["slug"])
+    published = admin.patch(
+        f"/api/admin/pre-owned/{row['id']}",
+        headers=headers,
+        json={
+            "revision": row["revision"],
+            "product_revision": row["product_revision"],
+            "lifecycle": "active",
+        },
+    )
+    assert published.status_code == 200, published.text
+    return dict(published.json())
+
+
+def test_staff_inspect_but_cannot_price_or_publish(shop: Shop) -> None:
+    _, admin, sku, stores = shop
+    path = "/api/admin/pre-owned"
+    with TestClient(app, base_url=origin, client=(f"inspector-{sku}", 5000)) as staff:
+        staff_login(staff, stores[0])
+        for overrides in ({"publish": False}, {"publish": True, "price_vnd": None}):
+            forbidden = staff.post(
+                path, headers=headers, json=sample_payload(stores[0], **overrides)
+            )
+            assert forbidden.status_code == 403, forbidden.text
+        draft = staff.post(
+            path,
+            headers=headers,
+            json=sample_payload(stores[0], publish=False, price_vnd=None),
+        )
+        assert draft.status_code == 201, draft.text
+        row = draft.json()
+        for changes in ({"price_vnd": 1_000}, {"lifecycle": "active"}):
+            forbidden = staff.patch(
+                f"{path}/{row['id']}",
+                headers=headers,
+                json={"revision": row["revision"], **changes},
+            )
+            assert forbidden.status_code == 403, forbidden.text
+        inspected = staff.patch(
+            f"{path}/{row['id']}",
+            headers=headers,
+            json={"revision": row["revision"], "warranty_months": 3},
+        )
+        assert inspected.status_code == 200, inspected.text
+    assert admin.get(f"/api/bikes/{row['slug']}").status_code == 404
+
+
+def test_admin_uses_catalogue_checks_for_pre_owned_price_and_publication(
+    shop: Shop,
+) -> None:
+    buyer, admin, _, stores = shop
+    path = "/api/admin/pre-owned"
+    premature = admin.post(
+        path, headers=headers, json=sample_payload(stores[0], publish=True)
+    )
+    assert premature.status_code == 422, premature.text
+    assert premature.json()["detail"] == {"code": "no_photo", "missing": ["photo"]}
+    draft = admin.post(
+        path, headers=headers, json=sample_payload(stores[0], publish=False)
+    )
+    assert draft.status_code == 201, draft.text
+    row = draft.json()
+    catalogue = f"/api/admin/products/{row['slug']}"
+    edit = f"{path}/{row['id']}"
+    revisions = {
+        key: row[key] for key in ("revision", "product_revision", "sku_revision")
+    }
+    listing = admin.patch(
+        edit, headers=headers, json={**revisions, "lifecycle": "active"}
+    )
+    assert listing.json()["detail"]["code"] == "no_photo"
+    listing = admin.patch(
+        catalogue,
+        headers=headers,
+        json={
+            "revision": row["product_revision"],
+            "lifecycle": "active",
+            "without_photo": True,
+            "vi": {"name": row["name_vi"], "description": row["description_vi"]},
+            "en": {"name": row["name_en"], "description": row["description_en"]},
+        },
+    )
+    assert listing.json()["detail"]["code"] == "no_photo"
+    item = admin.get(f"{catalogue}/skus").json()["skus"][0]
+    sku_path = f"{catalogue}/skus/{item['id']}"
+    renamed = admin.patch(
+        sku_path,
+        headers=headers,
+        json={"revision": item["revision"], "sku": "RENAMED-USED"},
+    )
+    assert renamed.status_code == 409, renamed.text
+    price = admin.patch(
+        edit, headers=headers, json={**revisions, "price_vnd": 2_000_000}
+    )
+    assert price.json()["detail"]["code"] == "big_price_change"
+    price = admin.patch(
+        edit,
+        headers=headers,
+        json={**revisions, "price_vnd": 2_000_000, "big_change": True},
+    )
+    assert price.status_code == 200, price.text
+    current = price.json()
+    add_listing_photo(row["slug"])
+    retired = admin.patch(
+        sku_path,
+        headers=headers,
+        json={"revision": current["sku_revision"], "archived": True},
+    )
+    assert retired.status_code == 200, retired.text
+    current_sku = retired.json()["skus"][0]
+    stale = admin.patch(
+        edit,
+        headers=headers,
+        json={
+            "revision": current["revision"],
+            "sku_revision": current["sku_revision"],
+            "price_vnd": 1_900_000,
+        },
+    )
+    assert stale.json()["detail"]["code"] == "pre_owned_changed"
+    revisions = {
+        "revision": current["revision"],
+        "product_revision": current["product_revision"],
+        "sku_revision": current_sku["revision"],
+    }
+    missing = admin.patch(
+        edit, headers=headers, json={**revisions, "lifecycle": "active"}
+    )
+    assert missing.json()["detail"] == {
+        "code": "not_ready",
+        "missing": ["sku", "price"],
+    }
+    unarchived = admin.patch(
+        sku_path,
+        headers=headers,
+        json={"revision": current_sku["revision"], "archived": False},
+    )
+    assert unarchived.status_code == 200, unarchived.text
+    revisions["sku_revision"] = unarchived.json()["skus"][0]["revision"]
+    listing = admin.patch(
+        edit, headers=headers, json={**revisions, "lifecycle": "active"}
+    )
+    assert listing.status_code == 200, listing.text
+    assert buyer.get(f"/api/bikes/{row['slug']}").status_code == 200
+    stale = admin.patch(
+        edit,
+        headers=headers,
+        json={
+            "revision": listing.json()["revision"],
+            "product_revision": revisions["product_revision"],
+            "lifecycle": "draft",
+        },
+    )
+    assert stale.status_code == 409, stale.text
 
 
 def quoted_trade_in(sku: str, store: int, credit_vnd: int = 2_000_000) -> UUID:
@@ -303,6 +468,7 @@ def test_public_catalogue_search_detail_and_single_unit_purchase(shop: Shop) -> 
     assert created.status_code == 201, created.text
     resale = created.json()
     slug = resale["slug"]
+    resale = publish_listing(admin, resale)
 
     only_used = buyer.get("/api/bikes?pre_owned=true").json()
     assert any(card["slug"] == slug for card in only_used)
@@ -362,10 +528,14 @@ def test_public_catalogue_search_detail_and_single_unit_purchase(shop: Shop) -> 
     republish = admin.patch(
         f"/api/admin/pre-owned/{resale['id']}",
         headers=headers,
-        json={"revision": sold["revision"], "lifecycle": "active"},
+        json={
+            "revision": sold["revision"],
+            "product_revision": sold["product_revision"],
+            "lifecycle": "active",
+            "warranty_months": 8,
+        },
     )
-    assert republish.status_code == 409
-    assert republish.json()["detail"]["code"] == "pre_owned_sold"
+    assert republish.status_code == 200, republish.text
 
 
 @pytest.mark.parametrize("after_sale", [False, True])
@@ -408,6 +578,7 @@ def test_stock_changes_cannot_duplicate_or_restock_a_sold_bike(
         csv_refused(5, "pre_owned_single_unit")
         assert stock()["on_hand"] == 1
         return
+    publish_listing(admin, created.json())
     order_id = card_order(buyer, sku, store)
     capture(order_id)
     collect(admin, order_id)
@@ -508,7 +679,7 @@ def test_pre_owned_sale_keeps_its_shop_warranty(shop: Shop, at_counter: bool) ->
         ),
     )
     assert created.status_code == 201, created.text
-    listing = created.json()
+    listing = publish_listing(admin, created.json())
     if at_counter:
         shift = open_till(admin, stores[0])
         order_id = sold(
@@ -563,6 +734,7 @@ def test_pre_owned_edit_optimistic_lock_and_audit(shop: Shop) -> None:
         json={
             "revision": row["revision"],
             "price_vnd": 6_900_000,
+            "sku_revision": row["sku_revision"],
             "condition_grade": "fair",
             "condition_vi": "Sơn xước nhẹ, xe vận hành ổn định.",
             "condition_en": "Minor paint scuffs, runs smoothly.",

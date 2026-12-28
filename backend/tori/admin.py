@@ -583,6 +583,17 @@ def set_brand(db: Session, bike: CatalogueProduct, code: str | None) -> None:
     bike.brand_code = code
 
 
+def require_sale_ready(
+    db: Session, product: CatalogueProduct, *, without_photo: bool = False
+) -> None:
+    missing = missing_for_sale(db, product)
+    if without_photo and "photo" in missing and not product.provenance.get("pre_owned"):
+        missing.remove("photo")
+    if missing:
+        code = "no_photo" if missing == ["photo"] else "not_ready"
+        raise HTTPException(422, detail={"code": code, "missing": missing})
+
+
 def set_tags(db: Session, bike: CatalogueProduct, codes: list[str]) -> None:
     desired = set(codes)
     current = set(
@@ -651,12 +662,7 @@ def edit_product(
     bike.revision += 1
     db.flush()
     if publishing:
-        missing = missing_for_sale(db, bike)
-        if data.without_photo and "photo" in missing:
-            missing.remove("photo")
-        if missing:
-            code = "no_photo" if missing == ["photo"] else "not_ready"
-            raise HTTPException(422, detail={"code": code, "missing": missing})
+        require_sale_ready(db, bike, without_photo=data.without_photo)
     if bike.bike_id is not None:
         # The assistant suggests only bikes that this older row calls published.
         db.get_one(Bike, bike.bike_id).published = bike.lifecycle == "active"

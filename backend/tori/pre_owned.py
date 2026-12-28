@@ -12,9 +12,15 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, aliased
 
-from tori.admin import ListCode, locked_category
+from tori.admin import ListCode, locked_category, require_sale_ready
 from tori.admin_audit import AuditField, audit_change, changed
-from tori.admin_products import Code, Grams, Price, check_code
+from tori.admin_products import (
+    Code,
+    Grams,
+    Price,
+    check_code,
+    require_price_confirmation,
+)
 from tori.auth import require_origin
 from tori.checkout import conflict
 from tori.db import Database
@@ -78,7 +84,7 @@ class PreOwnedCreate(BaseModel):
     description_en: DescriptionText = ""
     size: OptionText
     colour: OptionText
-    price_vnd: Price
+    price_vnd: Price | None = None
     weight_grams: Grams | None = None
     condition_grade: ConditionGrade
     condition_vi: ConditionNote
@@ -86,13 +92,16 @@ class PreOwnedCreate(BaseModel):
     inspection_checks: InspectionChecks
     frame_serial: Serial | None = None
     warranty_months: int = Field(default=6, ge=0, le=36)
-    publish: bool = True
+    publish: bool = False
 
 
 class PreOwnedUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     revision: int = Field(ge=1)
+    product_revision: int | None = Field(default=None, ge=1)
+    sku_revision: int | None = Field(default=None, ge=1)
+    big_change: bool = False
     name_vi: NameText | None = None
     name_en: NameText | None = None
     description_vi: DescriptionText | None = None
@@ -122,7 +131,7 @@ class PreOwnedAdminView(BaseModel):
     description_en: str
     size: str
     colour: str
-    price_vnd: int
+    price_vnd: int | None
     weight_grams: int | None
     lifecycle: str
     on_hand: int
@@ -137,6 +146,8 @@ class PreOwnedAdminView(BaseModel):
     warranty_months: int
     inspected_at: datetime
     revision: int
+    product_revision: int
+    sku_revision: int
     photo_count: int
 
 
@@ -238,7 +249,7 @@ def to_admin_view(
         description_en=tr_en.description,
         size=variant.size or variant.options.get("size", ""),
         colour=variant.finish or variant.options.get("finish", ""),
-        price_vnd=variant.price_vnd or 0,
+        price_vnd=variant.price_vnd,
         weight_grams=variant.weight_grams,
         lifecycle=product.lifecycle,
         on_hand=on_hand,
@@ -253,6 +264,8 @@ def to_admin_view(
         warranty_months=row.warranty_months,
         inspected_at=row.inspected_at,
         revision=row.revision,
+        product_revision=product.revision,
+        sku_revision=variant.revision,
         photo_count=photo_count,
     )
 
@@ -377,6 +390,8 @@ def create_pre_owned(
     with db.begin():
         actor = staff_user(request, db)
         require_store(actor, data.store_id)
+        if actor.role != "admin" and (data.publish or data.price_vnd is not None):
+            raise HTTPException(403, detail={"code": "pre_owned_admin_required"})
         if db.get(Store, data.store_id) is None:
             raise HTTPException(404, detail={"code": "unknown_store"})
         if locked_category(db, data.category).retired:
@@ -514,6 +529,8 @@ def create_pre_owned(
                 raise conflict("sku_taken") from error
             raise
 
+        if data.publish:
+            require_sale_ready(db, product)
         audit_change(
             db,
             actor.id,
@@ -544,8 +561,40 @@ def update_pre_owned(
         if row.revision != data.revision:
             raise conflict("pre_owned_changed", revision=row.revision)
 
-        product = db.get_one(Product, row.product_id, with_for_update=True)
         variant = db.get_one(Variant, row.variant_id, with_for_update=True)
+        product = db.get_one(Product, row.product_id, with_for_update=True)
+        lifecycle_changed = (
+            data.lifecycle is not None and data.lifecycle != product.lifecycle
+        )
+        publishing = lifecycle_changed and data.lifecycle == "active"
+        if actor.role != "admin" and (
+            data.lifecycle is not None or data.price_vnd is not None
+        ):
+            raise HTTPException(403, detail={"code": "pre_owned_admin_required"})
+        if (
+            (
+                data.product_revision is not None
+                or any(
+                    value is not None
+                    for value in (
+                        data.name_vi,
+                        data.name_en,
+                        data.description_vi,
+                        data.description_en,
+                        data.lifecycle,
+                    )
+                )
+            )
+            and data.product_revision != product.revision
+        ) or (
+            (
+                data.sku_revision is not None
+                or data.price_vnd is not None
+                or "weight_grams" in data.model_fields_set
+            )
+            and data.sku_revision != variant.revision
+        ):
+            raise conflict("pre_owned_changed", revision=row.revision)
         tr_vi = db.get_one(ProductTranslation, (product.id, "vi"), with_for_update=True)
         tr_en = db.get_one(ProductTranslation, (product.id, "en"), with_for_update=True)
 
@@ -571,7 +620,7 @@ def update_pre_owned(
             )
             is not None
         )
-        if on_hand == 0 and has_order and data.lifecycle == "active":
+        if on_hand == 0 and has_order and publishing:
             raise conflict("pre_owned_sold")
 
         target = {"vi": tr_vi.name, "en": tr_en.name}
@@ -598,6 +647,9 @@ def update_pre_owned(
                 db.get_one(Bike, product.bike_id).published = data.lifecycle == "active"
             product_changed = True
         if data.price_vnd is not None and data.price_vnd != variant.price_vnd:
+            require_price_confirmation(
+                variant.price_vnd, data.price_vnd, data.big_change
+            )
             variant.price_vnd = data.price_vnd
             variant_changed = True
         if (
@@ -619,6 +671,9 @@ def update_pre_owned(
         if data.warranty_months is not None:
             row.warranty_months = data.warranty_months
 
+        if publishing:
+            db.flush()
+            require_sale_ready(db, product)
         diff = changed(before, pre_owned_facts(row, product, variant, tr_vi, tr_en))
         if diff or row.inspection_checks != old_checks:
             row.revision += 1

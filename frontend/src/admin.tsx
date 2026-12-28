@@ -70,7 +70,7 @@ type Product = Omit<Card, "name"> & {
   revision: number;
   brand_code?: string | null;
   tags?: string[];
-  provenance: { id?: string; price?: { vnd: number; source: { accessed_on: string } } | null; official_logo?: object | null };
+  provenance: { id?: string; pre_owned?: boolean; price?: { vnd: number; source: { accessed_on: string } } | null; official_logo?: object | null };
   translations: Partial<Record<Locale, Translation>>;
   stock: { sku: string; store: string; available: number }[];
 };
@@ -167,7 +167,7 @@ function ProductEditor({ locale, role }: { locale: Locale; role: string }) {
       setSaveStatus("saved");
     } catch (e) {
       const code = e instanceof RequestError ? e.code : undefined;
-      if (code === "no_photo") setAsking({ publish });
+      if (code === "no_photo" && !data.provenance.pre_owned) setAsking({ publish });
       if (code === "brand_retired") setRetiredBrand(brandList.data?.find((row) => row.code === rawBrand)?.name ?? rawBrand);
       setSaveStatus(code === "no_photo" || code === "not_ready" || code === "brand_retired" ? code : e instanceof RequestError && e.status === 409 ? "conflict" : "error");
     }

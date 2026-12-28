@@ -115,7 +115,7 @@ class SkuView(BaseModel):
     archived: bool
     revision: int
     # Why the code, size and colour can no longer change.
-    fixed: Literal["sold", "imported"] | None
+    fixed: Literal["sold", "imported", "pre_owned"] | None
 
 
 class Skus(BaseModel):
@@ -141,6 +141,7 @@ def sku_list(db: Session, product: CatalogueProduct) -> Skus:
     )
     # The importer checks its weight records against these codes and options.
     imported = "id" in product.provenance
+    pre_owned = product.provenance.get("pre_owned")
     return Skus(
         skus=[
             SkuView(
@@ -152,7 +153,13 @@ def sku_list(db: Session, product: CatalogueProduct) -> Skus:
                 weight_grams=row.weight_grams,
                 archived=row.archived,
                 revision=row.revision,
-                fixed="sold" if was_sold else "imported" if imported else None,
+                fixed="pre_owned"
+                if pre_owned
+                else "sold"
+                if was_sold
+                else "imported"
+                if imported
+                else None,
             )
             for row, was_sold in db.execute(
                 select(Variant, sold)
@@ -349,6 +356,11 @@ def create_sku(slug: str, data: SkuCreate, db: Database, user: Administrator) ->
     return result
 
 
+def require_price_confirmation(old: int | None, new: int, confirmed: bool) -> None:
+    if old and 2 * abs(new - old) > old and not confirmed:
+        raise conflict("big_price_change", price_vnd=old)
+
+
 @router.patch("/products/{slug}/skus/{variant_id}", dependencies=mutation)
 def edit_sku(
     slug: str,
@@ -389,9 +401,7 @@ def edit_sku(
         row.sku = wanted[0]
         set_options(db, product, row, *wanted[1:])
     if data.price_vnd is not None:
-        old = row.price_vnd
-        if old and 2 * abs(data.price_vnd - old) > old and not data.big_change:
-            raise conflict("big_price_change", price_vnd=old)
+        require_price_confirmation(row.price_vnd, data.price_vnd, data.big_change)
         row.price_vnd = data.price_vnd
     if data.weight_grams is not None and data.weight_grams != row.weight_grams:
         row.weight_grams = data.weight_grams

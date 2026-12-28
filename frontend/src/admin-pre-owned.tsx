@@ -38,7 +38,7 @@ type PreOwnedRow = {
   description_en: string;
   size: string;
   colour: string;
-  price_vnd: number;
+  price_vnd: number | null;
   weight_grams: number | null;
   lifecycle: Lifecycle;
   on_hand: number;
@@ -53,6 +53,8 @@ type PreOwnedRow = {
   warranty_months: number;
   inspected_at: string;
   revision: number;
+  product_revision: number;
+  sku_revision: number;
   photo_count: number;
 };
 
@@ -104,7 +106,7 @@ export function PreOwnedDesk({ locale, admin, draft, clearDraft }: {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [problem, setProblem] = useState("");
-  const [editError, setEditError] = useState<{ id: string; text: string }>();
+  const [editError, setEditError] = useState<{ id: string; text: string; code?: string }>();
 
   const storeId = draft?.store_id ?? chosenStore ?? stores.data?.[0]?.id;
   const activeCategories = categories.data?.filter((row) => !row.retired) ?? [];
@@ -142,7 +144,7 @@ export function PreOwnedDesk({ locale, admin, draft, clearDraft }: {
           description_en: str("description_en"),
           size: str("size"),
           colour: str("colour"),
-          price_vnd: Number(str("price_vnd")),
+          price_vnd: admin ? num("price_vnd") : null,
           weight_grams: num("weight_grams"),
           condition_grade: str("condition_grade"),
           condition_vi: str("condition_vi"),
@@ -150,7 +152,6 @@ export function PreOwnedDesk({ locale, admin, draft, clearDraft }: {
           inspection_checks: readChecks(form),
           frame_serial: str("frame_serial") || null,
           warranty_months: Number(str("warranty_months") || "6"),
-          publish: form.has("publish"),
         }),
       });
       target.reset();
@@ -180,11 +181,14 @@ export function PreOwnedDesk({ locale, admin, draft, clearDraft }: {
         method: "PATCH",
         body: JSON.stringify({
           revision: row.revision,
+          product_revision: row.product_revision,
+          sku_revision: row.sku_revision,
           name_vi: str("name_vi"),
           name_en: str("name_en"),
           description_vi: str("description_vi"),
           description_en: str("description_en"),
-          price_vnd: Number(str("price_vnd")),
+          price_vnd: admin && str("price_vnd") ? Number(str("price_vnd")) : undefined,
+          big_change: admin && form.has("big_change"),
           weight_grams: weightRaw ? Number(weightRaw) : null,
           condition_grade: str("condition_grade"),
           condition_vi: str("condition_vi"),
@@ -192,7 +196,7 @@ export function PreOwnedDesk({ locale, admin, draft, clearDraft }: {
           inspection_checks: readChecks(form),
           frame_serial: serialRaw || null,
           warranty_months: Number(str("warranty_months")),
-          lifecycle: str("lifecycle"),
+          lifecycle: admin && str("lifecycle") !== row.lifecycle ? str("lifecycle") || undefined : undefined,
         }),
       });
       setVersion((value) => value + 1);
@@ -200,7 +204,8 @@ export function PreOwnedDesk({ locale, admin, draft, clearDraft }: {
       setNotice(message);
       saved(message);
     } catch (cause) {
-      setEditError({ id: row.id, text: preOwnedFailure(cause instanceof RequestError ? cause.code : undefined, locale) });
+      const code = cause instanceof RequestError ? cause.code : undefined;
+      setEditError({ id: row.id, code, text: preOwnedFailure(code, locale) });
       if (cause instanceof RequestError && cause.code === "pre_owned_changed") setVersion((value) => value + 1);
     } finally {
       setBusy(false);
@@ -253,7 +258,7 @@ export function PreOwnedDesk({ locale, admin, draft, clearDraft }: {
           <div className="grid gap-3 sm:grid-cols-4">
             <label>{vi ? "Cỡ xe" : "Size"}<Input name="size" required maxLength={60} placeholder="M" /></label>
             <label>{vi ? "Màu" : "Colour"}<Input name="colour" required maxLength={60} /></label>
-            <label>{vi ? "Giá bán (VND)" : "Sale price (VND)"}<Input name="price_vnd" type="number" required min={1000} max={1000000000} /></label>
+            {admin && <label>{vi ? "Giá bán (VND, có thể bổ sung sau)" : "Sale price (VND, can be added later)"}<Input name="price_vnd" type="number" min={1000} max={1000000000} /></label>}
             <label>{vi ? "Cân nặng (gram, để trống nếu chỉ nhận tại cửa hàng)" : "Weight (grams, blank for pickup only)"}<Input name="weight_grams" type="number" min={1} max={300000} /></label>
           </div>
 
@@ -277,7 +282,7 @@ export function PreOwnedDesk({ locale, admin, draft, clearDraft }: {
             <InspectionSelects locale={locale} />
           </fieldset>
 
-          <label className="service-checkbox"><input type="checkbox" name="publish" defaultChecked /> {vi ? "Đăng bán ngay trên cửa hàng" : "Publish to the storefront right away"}</label>
+          <p>{vi ? "Xe được lưu dưới dạng bản nháp. Quản trị viên cần thêm ảnh, đặt giá và đăng bán." : "The bike is saved as a draft. An administrator must add a photo, set the price and publish it."}</p>
           <div>
             <WaitButton type="submit" busy={busy} error={problem} place="pre-owned-create">{vi ? "Tạo mã và lưu xe cũ" : "Create unique code & save"}</WaitButton>
           </div>
@@ -301,9 +306,9 @@ export function PreOwnedDesk({ locale, admin, draft, clearDraft }: {
       {rows.error ? <p role="alert">{vi ? "Không tải được danh sách xe cũ." : "Could not load pre-owned bikes."}</p>
         : !rows.data ? <Loading locale={locale} />
         : !rows.data.length ? <Nothing>{vi ? "Chưa có xe cũ nào trong nhóm này." : "No pre-owned bikes in this group."}</Nothing>
-        : <div className="staff-panels">{rows.data.map((row) => <article key={`${row.id}:${row.revision}`} className="bike-item">
+        : <div className="staff-panels">{rows.data.map((row) => <article key={`${row.id}:${row.revision}:${row.product_revision}:${row.sku_revision}`} className="bike-item">
           <p>
-            <strong>{row.unit_code}</strong> · {vi ? row.name_vi : row.name_en} · {gradeLabels[row.condition_grade][locale]} · {formatPrice(row.price_vnd, locale, "VND")} · {lifecycleLabel(row, vi)}
+            <strong>{row.unit_code}</strong> · {vi ? row.name_vi : row.name_en} · {gradeLabels[row.condition_grade][locale]} · {row.price_vnd === null ? vi ? "Chưa có giá" : "No price yet" : formatPrice(row.price_vnd, locale, "VND")} · {lifecycleLabel(row, vi)}
           </p>
           <p>
             {storeLabel(row.store_id)} · {row.size} · {row.colour} · {warrantyLabel(row.warranty_months, locale)} · {vi ? `${row.photo_count} ảnh` : `${row.photo_count} photos`}
@@ -325,21 +330,22 @@ export function PreOwnedDesk({ locale, admin, draft, clearDraft }: {
                   <label>{vi ? "Mô tả tiếng Anh" : "English description"}<Textarea name="description_en" lang="en" maxLength={5000} defaultValue={row.description_en} /></label>
                 </div>
                 <div className="grid gap-3 sm:grid-cols-4">
-                  <label>{vi ? "Giá bán (VND)" : "Sale price (VND)"}<Input name="price_vnd" type="number" required min={1000} max={1000000000} defaultValue={row.price_vnd} /></label>
+                  {admin && <label>{vi ? "Giá bán (VND)" : "Sale price (VND)"}<Input name="price_vnd" type="number" min={1000} max={1000000000} defaultValue={row.price_vnd ?? ""} /></label>}
                   <label>{vi ? "Cân nặng (gram)" : "Weight (grams)"}<Input name="weight_grams" type="number" min={1} max={300000} defaultValue={row.weight_grams ?? ""} /></label>
                   <label>{vi ? "Phân loại tình trạng" : "Condition grade"}
                     <NativeSelect name="condition_grade" defaultValue={row.condition_grade}>
                       {gradeOrder.map((key) => <NativeSelectOption key={key} value={key}>{gradeLabels[key][locale]}</NativeSelectOption>)}
                     </NativeSelect>
                   </label>
-                  <label>{vi ? "Trạng thái đăng bán" : "Listing status"}
+                  {admin && <label>{vi ? "Trạng thái đăng bán" : "Listing status"}
                     <NativeSelect name="lifecycle" defaultValue={row.lifecycle}>
                       <NativeSelectOption value="draft">{vi ? "Bản nháp" : "Draft"}</NativeSelectOption>
                       <NativeSelectOption value="active" disabled={row.sold}>{vi ? "Đang bán" : "On sale"}</NativeSelectOption>
                       <NativeSelectOption value="archived">{vi ? "Lưu trữ" : "Archived"}</NativeSelectOption>
                     </NativeSelect>
-                  </label>
+                  </label>}
                 </div>
+                {admin && editError?.id === row.id && editError.code === "big_price_change" && <label className="service-checkbox"><input type="checkbox" name="big_change" /> {vi ? "Tôi xác nhận thay đổi giá hơn 50%. Đơn đã đặt giữ nguyên giá." : "I confirm the price change of more than 50%. Existing orders keep their price."}</label>}
                 <div className="grid gap-3 sm:grid-cols-2">
                   <label>{vi ? "Số khung" : "Frame serial"}<Input name="frame_serial" maxLength={40} defaultValue={row.frame_serial ?? ""} /></label>
                   <label>{vi ? "Bảo hành cửa hàng (tháng)" : "Shop warranty (months)"}<Input name="warranty_months" type="number" min={0} max={36} defaultValue={row.warranty_months} required /></label>
