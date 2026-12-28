@@ -17,7 +17,6 @@ from unittest.mock import patch
 
 from assistant_eval import Scratch, database_server
 from sqlalchemy.orm import Session
-
 from tori import knowledge
 from tori.assistant_ai import CLOSE, FAR
 from tori.db import database_engine
