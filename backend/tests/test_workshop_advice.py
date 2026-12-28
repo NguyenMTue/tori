@@ -1,12 +1,16 @@
+import asyncio
 import json
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
+from threading import Event
 
 import pytest
 import test_checkout
 from fake_claude import Server
 from fastapi.testclient import TestClient
-from httpx2 import Response
-from sqlalchemy import delete, select, update
+from httpx2 import Request, Response
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from test_checkout import headers
@@ -20,7 +24,9 @@ from tori.models import (
     AssistantTurn,
     LoginLimit,
     Service,
+    WorkshopDay,
 )
+from tori.rates import database_time, local_time
 
 Data = tuple[TestClient, str, list[int]]
 checkout_data = test_checkout.checkout_data
@@ -82,6 +88,68 @@ def test_a_service_on_offer_is_suggested_and_private_data_stays_here(
     assert "test-ride" not in sent["system"]
     assert last_turn() == ("model", None, spent())
     assert 0 < spent() < assistant_ai.MAX_ROUND_COST
+
+
+def test_a_late_suggestion_does_not_replace_the_new_booking_session(
+    client: TestClient, checkout_data: Data, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, _, stores = checkout_data
+    store = stores[0]
+    with Session(database_engine()) as db, db.begin():
+        today = database_time(db).astimezone(local_time).date()
+        day = max(today, db.scalar(select(func.max(WorkshopDay.day))) or today)
+        day += timedelta(days=3)
+        db.add(WorkshopDay(store_id=store, day=day, intervals=[[480, 540]]))
+    availability = client.get(
+        "/api/workshop/availability",
+        params={"store_id": store, "day": str(day), "service": "repair-assessment"},
+    )
+    started, release = Event(), Event()
+
+    class HeldServer(Server):
+        async def handle(self, request: Request) -> Response:
+            started.set()
+            assert await asyncio.to_thread(release.wait, 10)
+            return await super().handle(request)
+
+    monkeypatch.setattr(workshop_advice, "DEADLINE", 15)
+    use(monkeypatch, HeldServer([["fit-basics"]]))
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(ask, client)
+        try:
+            assert started.wait(5)
+            session = client.post("/api/bookings/assessment-session", headers=headers)
+            assert session.status_code == 204 and "set-cookie" in session.headers
+            booked = client.post(
+                "/api/bookings/assessments",
+                headers={**headers, "Idempotency-Key": "booking-during-suggestion"},
+                json={
+                    "store_id": store,
+                    "starts_at": availability.json()["starts_at"][0],
+                    "service_revision": 1,
+                    "contact": "0901234567",
+                },
+            )
+            assert booked.status_code == 201, booked.text
+        finally:
+            release.set()
+        suggestion = pending.result(timeout=5)
+    assert suggestion.json() == {"service": "fit-basics", "answered": True}
+    assert "set-cookie" not in suggestion.headers
+    assert client.get(f"/api/bookings/{booked.json()['id']}").status_code == 200
+
+
+def test_suggestions_without_a_session_still_use_the_address_limit(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TORI_CHAT_PER_DAY", "1")
+    server = use(monkeypatch, Server([["fit-basics"]]))
+    first = ask(client)
+    assert "set-cookie" not in first.headers
+    assert first.json() == {"service": "fit-basics", "answered": True}
+    assert ask(client).json() == {"service": None, "answered": False}
+    assert last_turn() == ("fallback", "address_limit", 0)
+    assert len(server.requests) == 1
 
 
 @pytest.mark.parametrize(

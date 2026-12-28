@@ -21,7 +21,7 @@ from tori.assistant_budget import Reservation, record, reserve, settle
 from tori.assistant_privacy import model_text
 from tori.auth import client_address, rate_limit, require_origin
 from tori.booking_api import visit_only
-from tori.checkout import issue_guest, lock_guest, lock_login_user
+from tori.checkout import lock_guest, lock_login_user
 from tori.db import Database
 from tori.models import AssistantTurn, Service
 
@@ -51,7 +51,7 @@ class Suggestion(BaseModel):
 
 @dataclass
 class Visit:
-    principal: UUID
+    principal: UUID | None
     address: str
     offered: dict[str, str]
 
@@ -60,18 +60,14 @@ def start_visit(request: Request, response: Response, db: Database) -> Visit:
     rate_limit(db, request, chat=True)
     response.headers["Cache-Control"] = "no-store"
     with db.begin():
-        who = (
-            lock_login_user(request, db)
-            or lock_guest(request, db)
-            or issue_guest(response, db, request=request)
-        )
+        who = lock_login_user(request, db) or lock_guest(request, db)
         offered = db.execute(
             select(Service.code, Service.name_en)
             .where(Service.active.is_(True), Service.code.not_in(visit_only))
             .order_by(Service.code)
         )
         return Visit(
-            who.id,
+            who.id if who else None,
             client_address(request),
             {code: SCOPES.get(code, name) for code, name in offered},
         )
