@@ -53,9 +53,9 @@ and uploads unsigned installers for Windows, macOS and Linux. Set the repository
 variable `TORI_COUNTER_ORIGIN` to the exact canonical HTTPS value of `APP_ORIGIN`
 for a shop build (no trailing slash). Without it the artifact targets the reserved
 `https://tori.invalid` domain. The variable is used at compile time, not read from
-the webview or machine at runtime. CI needs to generate and return `Cargo.lock`
-before the branch can pin native dependencies, including the Single Instance
-plugin, and require locked checks from step one.
+the webview or machine at runtime. `Cargo.lock` pins
+the native dependencies; after a change in `Cargo.toml` run `cargo generate-lockfile`
+in `frontend/src-tauri` and commit the result.
 
 Before calling the desktop proof complete, run the actual bundle against one local
 HTTPS origin and disposable data. Prove login, till access, sale and logout. The
