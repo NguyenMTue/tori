@@ -80,7 +80,8 @@ function Rig({ goal, now, framing, fov, fill, decay, hotspots, onRest }: {
     lens.position.setFromSphericalCoords(distance, now.current.phi, now.current.theta).add(framing.centre);
     lens.lookAt(framing.centre);
     // A stage narrower than the model needs a wider look.
-    const halfHeight = fill ? Math.max(framing.profile.width * size.height / (size.width * fill), framing.profile.height / .92)
+    const bounds = framing.orbitBounds;
+    const halfHeight = fill && bounds ? Math.max(bounds.width * size.height / size.width, bounds.height) / fill
       : Math.tan(fov * Math.PI / 360) * Math.max(1, framing.aspect * size.height / size.width);
     lens.fov = 2 * Math.atan(halfHeight) * 180 / Math.PI;
     lens.near = distance / 100;
@@ -103,8 +104,8 @@ function Rig({ goal, now, framing, fov, fill, decay, hotspots, onRest }: {
  * After a turn `nameSide` tells a screen reader what is in view.
  * Children with data-position="x y z", in metres, stay at that point of the model.
  */
-export function ModelScene({ src, label, nameSide, orbit, fov = 30, fill, decay, shadow, className, ar, asked, onLoad, onError, ref, children }: {
-  src: string; label?: string; nameSide?: (theta: number, phi: number) => string; orbit: string; fov?: number; fill?: number; /** Milliseconds; 0 jumps. */ decay: number; shadow?: boolean; className: string;
+export function ModelScene({ src, label, nameSide, orbit, fov = 30, fill, pitchRange, decay, shadow, className, ar, asked, onLoad, onError, ref, children }: {
+  src: string; label?: string; nameSide?: (theta: number, phi: number) => string; orbit: string; fov?: number; fill?: number; pitchRange?: readonly [number, number]; /** Milliseconds; 0 jumps. */ decay: number; shadow?: boolean; className: string;
   /** The part that shows the model on the visitor's floor, and the words of its way out. */
   ar?: { Ar: ComponentType<{ foot: Vector3; leave: string; children: ReactNode }>; leave: string };
   /** The visitor asked for 3D, so it does not wait for a cart change. */
@@ -124,7 +125,7 @@ export function ModelScene({ src, label, nameSide, orbit, fov = 30, fill, decay,
   const [started, setStarted] = useState(false);
   const [created, setCreated] = useState(false);
   const [drawing, setDrawing] = useState(false);
-  const framing = useMemo(() => model && frame(model, fov), [model, fov]);
+  const framing = useMemo(() => model && frame(model, fov, pitchRange), [model, fov, pitchRange]);
   const [ground] = useState(() => new Object3D());
   const drag = useRef<[x: number, y: number] | null>(null);
   const side = () => nameSide?.(goal.current.theta, goal.current.phi);

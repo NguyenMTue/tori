@@ -13,7 +13,8 @@ export const compareAngles = [
 type View = typeof side;
 type Drag = { pointer: number; x: number; y: number; time: number; yaw: number; pitch: number };
 const motionQuery = "(prefers-reduced-motion: reduce)";
-const limitPitch = (pitch: number) => Math.max(65, Math.min(100, pitch));
+export const comparePitchRange = [65, 100] as const;
+const limitPitch = (pitch: number) => Math.max(comparePitchRange[0], Math.min(comparePitchRange[1], pitch));
 const wrap = (yaw: number) => ((yaw + 180) % 360 + 360) % 360 - 180;
 export const initialOrbit = "0deg 90deg auto";
 

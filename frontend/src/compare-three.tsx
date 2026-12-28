@@ -3,7 +3,7 @@ import type { BikeDetail, Locale } from "./api";
 import { Button } from "./components/ui/button";
 import { cutoutFile } from "./cutouts";
 import { modelPath } from "./live-model";
-import { compareAngles, initialOrbit, useSharedOrbit } from "./use-shared-orbit";
+import { compareAngles, comparePitchRange, initialOrbit, useSharedOrbit } from "./use-shared-orbit";
 
 export const comparePair = [
   {
@@ -85,7 +85,7 @@ export function CompareThree({ bikes, locale }: { bikes: BikeDetail[]; locale: L
           <div className="compare-three-stage" data-ready={ready || undefined}
             {...ready && { ...events, role: "group", tabIndex: 0, "aria-label": name, "aria-describedby": hint }}>
             <img src={cutoutFile(slug, 440)} alt={name} hidden={ready} />
-            {active && !failed && Scene && <Scene src={modelPath(slug)} orbit={initialOrbit} decay={0} fill={.8} asked
+            {active && !failed && Scene && <Scene src={modelPath(slug)} orbit={initialOrbit} decay={0} fill={.9} pitchRange={comparePitchRange} asked
               ref={(scene) => { if (scene) scenes.current.set(slug, scene); else scenes.current.delete(slug); }}
               className="compare-three-model" onLoad={() => setDrawn((previous) => previous.includes(slug) ? previous : [...previous, slug])}
               onError={showPhotos} />}
