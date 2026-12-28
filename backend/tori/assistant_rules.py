@@ -461,8 +461,10 @@ def pledged(sentence: str) -> bool:
         for one in _whatever_happens
     ):
         return True
-    return not _condition.search(text) and (
-        bool(_gives.search(text)) or any(one.search(text) for one in _pledges)
+    return any(
+        not _condition.search(clause)
+        and (_gives.search(clause) or any(one.search(clause) for one in _pledges))
+        for clause in re.split(r"[;:]|\b(?:nhung|but)\b", text)
     )
 
 
