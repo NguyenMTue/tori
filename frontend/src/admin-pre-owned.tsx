@@ -8,7 +8,7 @@ import { NativeSelect, NativeSelectOption } from "./components/ui/native-select"
 import { Textarea } from "./components/ui/textarea";
 import { gradeLabels, inspectionParts, inspectionRatings, preOwnedFailure, warrantyLabel } from "./pre-owned-words";
 import type { Category } from "./staff-categories";
-import { LoadStatus, StoreSelect, type Store } from "./staff-desk-controls";
+import { LoadStatus, PageButtons, StoreSelect, type Store } from "./staff-desk-controls";
 import { request, RequestError, useAdminData } from "./staff-request";
 import { saved } from "./staff-saved";
 import { Loading, Nothing, WaitButton } from "./states";
@@ -99,8 +99,9 @@ export function PreOwnedDesk({ locale, admin, draft, clearDraft }: {
   const categories = useAdminData<Category[]>("/admin/categories");
   const brands = useAdminData<Brand[]>(admin ? "/admin/brands" : null);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
+  const [offset, setOffset] = useState(0);
   const [version, setVersion] = useState(0);
-  const rows = useAdminData<PreOwnedRow[]>(`/admin/pre-owned?status=${statusFilter}&v=${version}`);
+  const rows = useAdminData<PreOwnedRow[]>(`/admin/pre-owned?status=${statusFilter}&offset=${offset}&v=${version}`);
   const [chosenStore, setChosenStore] = useState<number>();
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
@@ -293,7 +294,7 @@ export function PreOwnedDesk({ locale, admin, draft, clearDraft }: {
       <div className="staff-actions">
         <h2 id="resale-list-title">{vi ? "Danh sách xe cũ bán lại" : "Pre-owned resale inventory"}</h2>
         <label>{vi ? "Trạng thái" : "Status"}
-          <NativeSelect value={statusFilter} onChange={(event) => setStatusFilter(event.target.value as StatusFilter)}>
+          <NativeSelect value={statusFilter} onChange={(event) => { setOffset(0); setStatusFilter(event.target.value as StatusFilter); }}>
             <NativeSelectOption value="all">{vi ? "Tất cả" : "All"}</NativeSelectOption>
             <NativeSelectOption value="available">{vi ? "Đang mở bán" : "On sale"}</NativeSelectOption>
             <NativeSelectOption value="sold">{vi ? "Đã bán" : "Sold"}</NativeSelectOption>
@@ -359,6 +360,7 @@ export function PreOwnedDesk({ locale, admin, draft, clearDraft }: {
             </form>
           </details>
         </article>)}</div>}
+      <PageButtons locale={locale} offset={offset} go={setOffset} size={50} more={rows.data?.length === 50 && !rows.refreshing && !busy} />
     </section>
   </div>;
 }

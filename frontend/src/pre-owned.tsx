@@ -97,7 +97,7 @@ export function PreOwnedPage({ locale, currency }: Display) {
             <strong>{priceText(card.from_price_vnd, card.from_price_usd_minor, card.price_converted, { locale, currency })}</strong>
             <small>{gradeLabels[info.condition_grade][locale]}{store ? ` · ${storeName(store, locale)}` : ""} · {warrantyLabel(info.warranty_months, locale)}</small>
             {!!card.sizes.length && <small>{sizeRange(card.sizes, locale)}</small>}
-            <small data-in={card.available > 0}>{card.available > 0 ? (vi ? "Còn 1 xe duy nhất" : "1 unique bike available") : (vi ? "Đã bán" : "Sold")}</small>
+            <small data-in={card.available > 0}>{card.available > 0 ? (vi ? "Còn 1 xe duy nhất" : "1 unique bike available") : (vi ? "Hiện không có sẵn" : "Currently unavailable")}</small>
           </Link>
         </li>;
       })}

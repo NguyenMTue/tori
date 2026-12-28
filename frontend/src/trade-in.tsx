@@ -8,6 +8,8 @@ import { Input } from "./components/ui/input";
 import { NativeSelect, NativeSelectOption } from "./components/ui/native-select";
 import { Textarea } from "./components/ui/textarea";
 import { FileDrop } from "./file-drop";
+import { PageButtons } from "./staff-desk-controls";
+import { useAdminData } from "./staff-request";
 import { Loading, Nothing, WaitButton } from "./states";
 import { collectNote, handoverNote, language, type TradeIn } from "./trade-in-note";
 import { useStores } from "./use-stores";
@@ -122,20 +124,16 @@ export function TradeInDesk({ locale, admin }: { locale: Locale; admin: boolean 
   const text = language(locale);
   const [view, setView] = useState("requested");
   const [resaleDraft, setResaleDraft] = useState<ResaleDraft>();
-  const [rows, setRows] = useState<TradeIn[]>();
-  const [failed, setFailed] = useState(false);
+  const [offset, setOffset] = useState(0);
+  const [version, setVersion] = useState(0);
+  const { data: rows, error: failed, refreshing } = useAdminData<TradeIn[]>(view === "resale" ? null : `/admin/trade-ins?view=${view}&offset=${offset}&v=${version}`);
   const [notice, setNotice] = useState("");
   const [problem, setProblem] = useState("");
   const status = useRef<HTMLParagraphElement>(null);
   // An answered row leaves the list and takes the pressed button with it.
   useEffect(() => { if (notice) status.current?.focus(); }, [notice]);
   const [busy, setBusy] = useState(false);
-  const load = () => view === "resale" ? Promise.resolve() : shopRequest<TradeIn[]>(`/admin/trade-ins?view=${view}`).then((loaded) => { setRows(loaded); setFailed(false); }, () => setFailed(true));
-  useEffect(() => {
-    if (view === "resale") return;
-    setRows(undefined);
-    void load();
-  }, [view]);
+  const chooseView = (next: string) => { setOffset(0); setView(next); };
   async function decide(row: TradeIn, action: string, body: object) {
     setBusy(true); setProblem(""); setNotice("");
     try {
@@ -143,14 +141,14 @@ export function TradeInDesk({ locale, admin }: { locale: Locale; admin: boolean 
       setNotice(action === "quote" && next.proposed_vnd != null ? text("Sent to an administrator. The customer sees nothing yet.", "Đã gửi quản trị viên duyệt. Khách chưa thấy gì.") : text("Saved.", "Đã lưu."));
     } catch (cause) {
       (cause instanceof ShopApiError && cause.code === "trade_in_changed" ? setNotice : setProblem)(failure(cause, locale));
-    } finally { setBusy(false); await load(); }
+    } finally { setBusy(false); setVersion((value) => value + 1); }
   }
   return <section className="admin-panel">
     <h1>{text("Trade-ins", "Thu cũ đổi mới")}</h1>
     <p>{text("Quote a credit from the photos. The customer can use it once, on bikes only. Check the old bike against the photos at pickup. From {amount} on, an administrator decides before the customer sees the quote.", "Báo giá thu cũ dựa trên ảnh. Khách dùng được một lần, chỉ cho xe đạp. Khi khách nhận xe, đối chiếu xe cũ với ảnh. Từ {amount} trở lên, quản trị viên phải duyệt trước khi khách thấy báo giá.").replace("{amount}", formatPrice(20_000_000, locale, "VND"))}</p>
     <p role="status" ref={status} tabIndex={-1}>{notice}</p>
     {failed && <p role="alert">{text("Could not load the trade-ins.", "Không tải được yêu cầu thu cũ.")}</p>}
-    <ViewTabs label={text("Which requests", "Nhóm yêu cầu")} value={view} choose={setView}
+    <ViewTabs label={text("Which requests", "Nhóm yêu cầu")} value={view} choose={chooseView}
       views={[["requested", text("To quote", "Cần báo giá")], ["waiting", text("To approve", "Chờ duyệt")], ["quoted", text("Quoted", "Đã báo giá")], ["declined", text("Declined", "Đã từ chối")], ["received", text("Received bikes", "Xe cũ đã nhận")], ["resale", text("Pre-owned resale", "Xe cũ bán lại")]]}>
       {view === "resale" ? <Suspense fallback={<Loading locale={locale} />}><PreOwnedDesk locale={locale} admin={admin} draft={resaleDraft} clearDraft={() => setResaleDraft(undefined)} /></Suspense> : <>
       {!rows ? !failed && <Loading locale={locale} /> : !rows.length && <Nothing>{text("Nothing here.", "Không có yêu cầu nào.")}</Nothing>}
@@ -193,6 +191,7 @@ export function TradeInDesk({ locale, admin }: { locale: Locale; admin: boolean 
           </div>
         </form>}
       </article>)}
+      {view === "received" && <PageButtons locale={locale} offset={offset} go={setOffset} size={50} more={rows?.length === 50 && !refreshing && !busy} />}
       </>}
     </ViewTabs>
   </section>;
