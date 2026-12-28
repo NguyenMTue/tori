@@ -41,6 +41,7 @@ const groups: { vi: string; en: string; items: Item[] }[] = [
     ["reviews", "Đánh giá", "Reviews", true],
     ["launch", "Bình chọn", "Voting", true],
     ["builds", "Xe của khách", "Customer builds"],
+    ["community", "Hỏi đáp và báo cáo", "Questions and reports"],
   ] },
   { vi: "Quản lý", en: "Management", items: [
     ["revenue", "Doanh thu", "Revenue", true],

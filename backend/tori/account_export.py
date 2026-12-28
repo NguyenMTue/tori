@@ -13,6 +13,7 @@ from sqlalchemy import (
     SQLColumnExpression,
     Text,
     and_,
+    case,
     cast,
     false,
     func,
@@ -35,8 +36,10 @@ from tori.models import (
     Booking,
     Brand,
     Checkout,
+    ContentReport,
     CustomerAddress,
     DeliveryTrip,
+    DiscussionPost,
     FrameSerial,
     Identity,
     KnowledgeGap,
@@ -51,6 +54,7 @@ from tori.models import (
     Payment,
     PickupSlot,
     PointClaim,
+    Product,
     ProductTranslation,
     Quote,
     Refund,
@@ -610,6 +614,32 @@ def account_data(db: Database, user: User, now: datetime) -> Record:
             )
             .where(LaunchBuild.author_id == user.id)
             .order_by(LaunchBuild.created_at, LaunchBuild.id),
+        ),
+        "questions_and_comments": records(
+            db,
+            select(
+                DiscussionPost.body,
+                DiscussionPost.author,
+                DiscussionPost.answer,
+                DiscussionPost.hidden,
+                case((DiscussionPost.hidden, DiscussionPost.moderation_reason)).label(
+                    "reason"
+                ),
+                Product.slug.label("product"),
+                DiscussionPost.journal_slug.label("article"),
+                LaunchBuild.name.label("build"),
+                DiscussionPost.created_at,
+            )
+            .outerjoin(Product, Product.id == DiscussionPost.product_id)
+            .outerjoin(LaunchBuild, LaunchBuild.id == DiscussionPost.build_id)
+            .where(DiscussionPost.author_id == user.id)
+            .order_by(DiscussionPost.created_at, DiscussionPost.id),
+        ),
+        "reports": records(
+            db,
+            select(ContentReport.reason, ContentReport.note, ContentReport.created_at)
+            .where(ContentReport.reporter_id == user.id)
+            .order_by(ContentReport.created_at, ContentReport.id),
         ),
         # What the assistant could not answer well, as the shop sees it.
         "assistant_questions": records(

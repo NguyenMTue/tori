@@ -40,6 +40,7 @@ from tori.counter import router as counter_router
 from tori.db import database_engine
 from tori.delivery_trips import router as delivery_trips_router
 from tori.demand_forecast import router as demand_forecast_router
+from tori.discussion import router as discussion_router
 from tori.errors import unprocessable
 from tori.exchange import ExchangeRateApi
 from tori.fit import router as fit_router
@@ -74,6 +75,7 @@ from tori.sepay import fetch_missed
 from tori.sepay import router as sepay_router
 from tori.setups import router as setups_router
 from tori.size_exchange import expire_exchanges
+from tori.staff_ai import router as staff_ai_router
 from tori.staff_desk import router as staff_desk_router
 from tori.staff_invites import router as staff_invites_router
 from tori.staff_operations import router as staff_operations_router
@@ -82,6 +84,7 @@ from tori.stock_alerts import router as stock_alerts_router
 from tori.suggestions import router as suggestions_router
 from tori.support import router as support_router
 from tori.warranty import router as warranty_router
+from tori.workshop_advice import router as workshop_advice_router
 
 
 def expire_cash_orders(engine: Engine) -> None:
@@ -176,15 +179,18 @@ app.include_router(assistant_budget_router, prefix="/api")
 app.include_router(assistant_desk_router, prefix="/api")
 app.include_router(assistant_questions_router, prefix="/api")
 app.include_router(support_router, prefix="/api")
+app.include_router(staff_ai_router, prefix="/api")
 app.include_router(reviews_router, prefix="/api")
 app.include_router(handover_router, prefix="/api")
 app.include_router(journal_router, prefix="/api")
 app.include_router(launch_router, prefix="/api")
 app.include_router(builds_router, prefix="/api")
+app.include_router(discussion_router, prefix="/api")
 app.include_router(rewards_router, prefix="/api")
 app.include_router(point_offers_router, prefix="/api")
 app.include_router(warranty_router, prefix="/api")
 app.include_router(after_sale_router, prefix="/api")
+app.include_router(workshop_advice_router, prefix="/api")
 app.include_router(maintenance_router, prefix="/api")
 app.include_router(demand_forecast_router, prefix="/api")
 app.include_router(suggestions_router, prefix="/api")

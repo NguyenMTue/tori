@@ -19,7 +19,7 @@ import { ProductReviews } from "./reviews";
 import { PartViewer } from "./handover";
 import { BrandLink } from "./bird-mark";
 import { SiteFooter } from "./site-footer";
-import { lazyPage, PageBoundary, PageFailed } from "./lazy-page";
+import { extraPart, lazyPage, PageBoundary, PageFailed } from "./lazy-page";
 import { PhoneMenu, SearchBar, ShopMenu, gearEntries } from "./shop-menu";
 import { CartPage, CartProvider, CartTray } from "./cart";
 import { Look } from "./look";
@@ -41,6 +41,7 @@ import "./tokens.css";
 import "virtual:theme.css";
 import "./motion.css";
 
+const Discussion = extraPart(async () => (await import("./discussion")).Discussion);
 const Admin = lazyPage(async () => (await import("./admin")).Admin);
 const Account = lazyPage(async () => (await import("./account")).Account);
 const Privacy = lazyPage(async () => (await import("./privacy")).Privacy);
@@ -50,7 +51,7 @@ const Returns = lazyPage(async () => (await import("./policies")).Returns);
 const Faq = lazyPage(async () => (await import("./faq")).Faq);
 const Assistant = lazyPage(async () => (await import("./assistant")).Assistant);
 const Support = lazyPage(async () => (await import("./support")).Support);
-const Workshop = lazyPage(async () => (await import("./workshop")).Workshop);
+const Workshop = lazyPage(async () => (await import("./workshop-page")).Workshop);
 const WorkshopBooking = lazyPage(async () => (await import("./workshop")).WorkshopBooking);
 const TestRide = lazyPage(async () => (await import("./workshop")).TestRide);
 const CheckoutPage = lazyPage(async () => (await import("./checkout")).CheckoutPage);
@@ -167,6 +168,7 @@ function BikePage({ locale, currency }: Display) {
         </>} />
     </article>
     <ProductQuestions locale={locale} slug={bike.slug} />
+    <Discussion key={`talk-${slug}`} topic="product" id={slug} locale={locale} />
     <ProductReviews key={slug} slug={slug} locale={locale} />
   </>;
 }
