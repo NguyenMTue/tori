@@ -861,7 +861,7 @@ async def rounds(
                         navigation_args,
                         call.name,
                         call.input,
-                        turn.message,
+                        turn.data.message,
                         turn.data.locale,
                     )
                 if action is not None:

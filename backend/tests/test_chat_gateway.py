@@ -7,6 +7,7 @@ from uuid import uuid4
 
 import httpx
 import pytest
+from fake_claude import Server
 from fastapi.sse import ServerSentEvent
 from fastapi.testclient import TestClient
 from starlette.requests import Request
@@ -14,6 +15,7 @@ from starlette.requests import Request
 from tori import assistant_ai
 from tori.assistant_budget import Reservation, record, reserve, settle
 from tori.assistant_memory import Owner
+from tori.assistant_privacy import model_text
 from tori.main import app
 from tori.models import AssistantTurn
 
@@ -230,6 +232,37 @@ def model_turn(monkeypatch: pytest.MonkeyPatch) -> assistant_ai.Turn:
         Owner(guest_id=uuid4(), conversation=uuid4()),
         "2026-12-29",
     )
+
+
+@pytest.mark.parametrize("message", ["xem xe tầm dưới 20tr", "loc xe duoi 20 trieu"])
+def test_price_navigation_uses_original_current_message(
+    monkeypatch: pytest.MonkeyPatch, model_turn: assistant_ai.Turn, message: str
+) -> None:
+    model_turn.data = assistant_ai.ChatMessage(message=message, locale="vi")
+    model_turn.message = model_text(message)
+    model_turn.navigation_enabled = True
+    monkeypatch.setattr(
+        assistant_ai, "read_up", lambda turn: ("", {"question": turn.message})
+    )
+    server = Server(
+        [[("filter_bikes", {"max_price_vnd": 20_000_000})], ["Danh sách xe đây nhé."]]
+    )
+
+    async def check() -> None:
+        async with (
+            server.connect("mock-key") as client,
+            aclosing(assistant_ai.rounds(client, model_turn)) as answer,
+        ):
+            async for event in answer:
+                if event.event == "action":
+                    assert event.data["args"] == {"max_price_vnd": 20_000_000}
+                    break
+            else:
+                pytest.fail("The allowed price action was not emitted")
+        payload = server.requests[0]["messages"][0]["content"]
+        assert "20.000.000 VND" in payload and message not in payload
+
+    asyncio.run(check())
 
 
 @pytest.mark.parametrize("stop_at", ["reserve", "settle"])
