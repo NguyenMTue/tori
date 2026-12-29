@@ -150,13 +150,18 @@ def test_runtime_interruption_continues_the_same_turn(
     assert not assistant_ai.runtime_runs
 
 
-@pytest.mark.parametrize("stall", ["headers", "first_frame", "after_first_frame"])
+@pytest.mark.parametrize(
+    "stall", ["headers", "first_frame", "after_first_frame", "within_total_deadline"]
+)
 def test_runtime_deadline_falls_back_to_one_answer(
-    monkeypatch: pytest.MonkeyPatch, synthetic_chat: list[object], stall: str
+    monkeypatch: pytest.MonkeyPatch,
+    synthetic_chat: list[object],
+    caplog: pytest.LogCaptureFixture,
+    stall: str,
 ) -> None:
     monkeypatch.setenv("TORI_CHAT_RUNTIME", "on")
     monkeypatch.setattr(assistant_ai, "RUNTIME_FIRST_FRAME", 0.05)
-    monkeypatch.setattr(assistant_ai, "RUNTIME_DEADLINE", 0.10)
+    monkeypatch.setattr(assistant_ai, "RUNTIME_DEADLINE", 0.50)
     interrupted: list[str] = []
 
     async def wait_for_timeout() -> None:
@@ -167,10 +172,15 @@ def test_runtime_deadline_falls_back_to_one_answer(
 
     class Stalled(httpx.AsyncByteStream):
         async def __aiter__(self) -> AsyncIterator[bytes]:
-            if stall == "after_first_frame":
+            if stall in {"after_first_frame", "within_total_deadline"}:
                 (run,) = assistant_ai.runtime_runs.values()
                 await run.ready.wait()
                 yield b'data: {"type":"CUSTOM","name":"text","value":{"number":1}}\n\n'
+                if stall == "within_total_deadline":
+                    await asyncio.sleep(0.10)
+                    await run.ready.wait()
+                    yield b'data: {"type":"CUSTOM","name":"done","value":{"number":2}}\n\n'
+                    return
             await wait_for_timeout()
 
     async def relay(request: httpx.Request) -> httpx.Response:
@@ -190,7 +200,11 @@ def test_runtime_deadline_falls_back_to_one_answer(
             json={"message": "Synthetic question.", "locale": "en"},
             headers={"origin": "http://localhost:5173"},
         )
-    assert interrupted == [stall]
+    if stall == "within_total_deadline":
+        assert not interrupted
+        assert "continuing the same answer directly" not in caplog.text
+    else:
+        assert interrupted == [stall]
     assert response.text.count('"Synthetic answer."') == 1
     assert response.text.count("event: done") == 1
     assert len(synthetic_chat) == 1
