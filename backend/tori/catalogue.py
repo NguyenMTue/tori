@@ -212,8 +212,9 @@ marlin_recall = {
             "Tại Mỹ và Canada, một số xe Trek Marlin 4, 5, 6 và 7 đời 2026–2027 "
             "thuộc diện thu hồi. Chưa rõ xe bán tại Việt Nam có thuộc diện này không. "
             "Ống cổ khung có thể nứt khiến phuộc trước tách khỏi khung, gây té ngã "
-            "và chấn thương nghiêm trọng. Nếu xe thuộc diện thu hồi, hãy ngừng đi xe "
-            "ngay và liên hệ đại lý Trek ủy quyền để đổi xe miễn phí."
+            "và chấn thương nghiêm trọng. Hãy kiểm tra số sê-ri trước khi đi xe. Nếu xe "
+            "thuộc diện thu hồi, ngừng đi xe ngay và liên hệ đại lý Trek ủy quyền để đổi "
+            "xe miễn phí."
         ),
         check="Kiểm tra số sê-ri (WTU) tại Trek",
     ),
@@ -223,8 +224,9 @@ marlin_recall = {
             "The US and Canadian recall covers certain 2026 and 2027 Trek Marlin "
             "4, 5, 6 and 7 bikes. It is unclear whether bikes sold in Vietnam are "
             "included. The head tube can crack and the fork can separate from the "
-            "frame, risking a fall and serious injury. If recalled, stop riding "
-            "immediately and contact an authorized Trek dealer for a free replacement bike."
+            "frame, risking a fall and serious injury. Check the serial number before "
+            "riding. If recalled, stop riding immediately and contact an authorized Trek "
+            "dealer for a free replacement bike."
         ),
         check="Check the serial number (WTU) at Trek",
     ),
