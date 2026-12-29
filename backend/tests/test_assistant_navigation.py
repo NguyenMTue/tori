@@ -1,7 +1,68 @@
+from unittest.mock import MagicMock
+
 import pytest
+from sqlalchemy.orm import Session
 
 from tori import assistant_navigation
 from tori.catalogue import Language
+
+
+@pytest.mark.parametrize(
+    ("message", "args"),
+    [
+        ("Show me in-stock bikes in stock", {"in_stock": True}),
+        ("Show me bikes in stock", {"in_stock": "true"}),
+    ],
+)
+def test_filter_rejects_repeated_stock_and_coerced_stock(
+    message: str, args: dict[str, object]
+) -> None:
+    assert (
+        assistant_navigation.navigation_args("filter_bikes", args, message, "en")
+        is None
+    )
+
+
+def test_open_uses_the_exact_localized_bicycle_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session = MagicMock(spec=Session)
+    session.__enter__.return_value = session
+    monkeypatch.setattr(assistant_navigation, "database_engine", lambda: None)
+    monkeypatch.setattr(assistant_navigation, "Session", lambda engine: session)
+
+    def catalogue(db: Session, locale: Language) -> list[dict[str, str]]:
+        assert db is session and locale == "vi"
+        return [
+            {"kind": "bike", "slug": "escape", "name": "Giant  Đường Phố"},
+            {"kind": "helmet", "slug": "helmet", "name": "Giant Đường Phố"},
+        ]
+
+    monkeypatch.setattr(assistant_navigation, "goods", catalogue)
+    args = {"bike": "escape"}
+    assert (
+        assistant_navigation.navigation_args(
+            "open_bike", args, "Mở Giant Đường Phố", "vi"
+        )
+        == args
+    )
+    assert (
+        assistant_navigation.navigation_args("open_bike", args, "Mở Đường Phố", "vi")
+        is None
+    )
+
+
+@pytest.mark.usefixtures("names")
+def test_compare_does_not_open_the_same_bike_twice() -> None:
+    assert (
+        assistant_navigation.navigation_args(
+            "compare_bikes",
+            {"bikes": ["escape", "escape"]},
+            "Compare Escape and Giant Escape Disc 2",
+            "en",
+        )
+        is None
+    )
 
 
 @pytest.mark.parametrize(
