@@ -3,7 +3,7 @@ import {
 } from "three";
 import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import { lampMounts, lightSlugs, rearMounts } from "./bench-mounts";
+import { handlebarPreviews, lampMounts, lightSlugs, rearMounts } from "./bench-mounts";
 import { loseWhenDrawn, modelPath, unlessQuiet } from "./live-model";
 
 export async function openScene(host, options) {
@@ -89,6 +89,7 @@ export async function openScene(host, options) {
   const corners = [bounds.min.x, bounds.max.x].flatMap((x) => [bounds.min.y, bounds.max.y].flatMap((y) =>
     [bounds.min.z, bounds.max.z].map((z) => new Vector3(x, y, z).sub(center).multiplyScalar(scale))));
   root.add(bike);
+  const handlebar = new Map();
   const lights = {};
   for (const [id, data] of [["lamp", lampMounts[options.slug]], ["rear_light", rearMounts[options.slug]]]) {
     if (!data) continue;
@@ -138,6 +139,24 @@ export async function openScene(host, options) {
     pending = 0;
     const now = performance.now();
     const state = options.current();
+    if (state.handlebar && !handlebar.has(state.handlebar)) {
+      const slug = state.handlebar;
+      const { anchor, axis, rotation, socket } = handlebarPreviews[slug];
+      const group = new Group();
+      group.position.set(...anchor).sub(center).multiplyScalar(scale);
+      group.scale.setScalar(scale);
+      group.quaternion.setFromUnitVectors(new Vector3(0, 0, 1), new Vector3(...axis).normalize());
+      root.add(group);
+      const pending = read(slug, signal).then((model) => {
+        if (disposed) { free(model); return; }
+        model.rotation.set(...rotation, "ZYX");
+        model.position.copy(new Vector3(...socket).applyEuler(model.rotation).negate());
+        group.add(model);
+        queue();
+      }, () => { if (!disposed) options.handlebarUnavailable(slug); });
+      handlebar.set(slug, { group, pending });
+    }
+    for (const [slug, { group }] of handlebar) group.visible = slug === state.handlebar;
     let arriving = false;
     for (const [id, light] of Object.entries(lights)) {
       const showing = state[id];
@@ -191,8 +210,7 @@ export async function openScene(host, options) {
     camera.aspect = width / height;
     root.rotation.y = angle + .11 - sweep * .79;
     const pivot = new Vector3(.35 * sweep, .08 - .13 * sweep, 0);
-    const available = width <= 700 ? Math.max(width / 3, width - 162 * (1 - zoom)) : width;
-    const base = Math.max(3.35, 5.48 * height / available);
+    const base = Math.max(3.35, 5.48 * height / width);
     camera.position.set(pivot.x + .05 + sweep * .94, pivot.y + .43 - sweep * .91, base * (1 - sweep * .22));
     camera.lookAt(pivot);
     const halfHeight = Math.tan(camera.fov * Math.PI / 360) * .94;
@@ -219,7 +237,7 @@ export async function openScene(host, options) {
       camera.position.z += distance * travel;
       camera.lookAt(pivot);
     }
-    camera.setViewOffset(width, height, width * .21 * zoom, 0, width, height);
+    camera.updateProjectionMatrix();
     ambient.intensity = 1.87 - 1.25 * sweep;
     key.intensity = 3.83 - 3.43 * sweep;
     key.position.set(2 - 6.4 * sweep, 3.1, 3);
@@ -265,7 +283,7 @@ export async function openScene(host, options) {
       clearTimeout(openingTimer);
       observer.disconnect();
       canvas.removeEventListener("webglcontextlost", lost);
-      void Promise.allSettled(Object.values(lights).map(({ pending }) => pending)).then(() => draco.dispose());
+      void Promise.allSettled([...Object.values(lights), ...handlebar.values()].map(({ pending }) => pending)).then(() => draco.dispose());
       for (const { glow } of Object.values(lights)) glow.remove();
       free(scene);
       renderer.dispose();

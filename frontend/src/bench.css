@@ -12,12 +12,13 @@ main:has(.ride-bench) { max-width: none; padding-inline: 0; }
   background: radial-gradient(ellipse at 52% 44%, var(--stage), var(--surface) 78%);
 }
 .bench-inner {
+  --bench-height: clamp(29rem, 42vw, 38rem);
   position: relative;
   width: min(100%, 90rem);
-  height: clamp(29rem, 42vw, 38rem);
   margin-inline: auto;
   isolation: isolate;
 }
+.bench-view { position: relative; height: var(--bench-height); }
 .bench-stage::before {
   position: absolute;
   inset: 0;
@@ -59,6 +60,10 @@ main:has(.ride-bench) { max-width: none; padding-inline: 0; }
   word-spacing: .06em;
 }
 .bench-intro h1[data-ready="false"] { opacity: 0; }
+.bench-inner:is([data-flying="true"], :has(.bench-canvas[data-detail="true"])) .bench-intro h1 { opacity: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .bench-intro h1[data-ready="true"] { transition: opacity .14s ease; }
+}
 .bench-stage[data-intro="true"] .bench-intro {
   color: var(--bench-lit);
   animation: bench-type 2.3s cubic-bezier(.45, 0, .31, 1) both;
@@ -92,9 +97,21 @@ main:has(.ride-bench) { max-width: none; padding-inline: 0; }
 .bench-still { pointer-events: none; }
 .bench-still img { display: block; width: 100%; height: 100%; object-fit: contain; }
 .bench-stage[data-mode="live"] .bench-canvas { visibility: visible; opacity: var(--bench-dissolve, 1); }
+.bench-canvas[data-detail="true"] { mask-image: linear-gradient(transparent, black 10%, black 87%, transparent); }
 .bench-stage[data-mode="live"] .bench-still { opacity: 0; transition: opacity .27s ease-out; }
 .bench-stage[data-mode="live"] .bench-still-part { visibility: hidden; }
-.bench-plane:has(.bench-canvas[data-opening="true"]) .bench-point { visibility: hidden; }
+.bench-inner:has(.bench-canvas[data-opening="true"]) .bench-point { visibility: hidden; }
+.bench-controls {
+  position: absolute;
+  z-index: 3;
+  inset: calc(var(--bench-height) * .22) 0 auto;
+  height: calc(var(--bench-height) * .75);
+  container-type: size;
+  pointer-events: none;
+}
+@media (min-width: 701px) {
+  .bench-inner:has(.bench-point) { padding-bottom: 4.75rem; }
+}
 /* The photo stands with its wheels where the drawing has them. */
 .bench-still.bench-own {
   inset: auto auto 7cqh 49.5%;
@@ -247,30 +264,35 @@ main:has(.ride-bench) { max-width: none; padding-inline: 0; }
   .bench-stage-note { bottom: .2rem; }
 }
 @media (max-width: 700px) {
-  .bench-inner { height: 22rem; }
+  .bench-inner { --bench-height: clamp(20rem, 76vw, 27rem); }
   .bench-intro { inset-block-start: 1.4rem; }
   .bench-intro h1 { font-size: clamp(2.5rem, 10vw, 4.3rem); }
-  .bench-plane { inset: 25% 0 8%; --handlebar-x: 61.06%; --lamp-x: 65.77%; --bottle-x: 55.43%;
+  .bench-plane { inset: 32% 0 11%; --handlebar-x: 61.06%; --lamp-x: 65.77%; --bottle-x: 55.43%;
     --rack-x: 21.73%; --kickstand-x: 34.08%; --child_seat-x: 20.91%; --fender-x: 74.7%; }
-  .bench-point button {
-    left: calc(100% + 5.4rem);
-    transform: translateX(-100%);
-    top: calc(max(0px, var(--label-floor) - 18px) + var(--row) * 2.85rem);
-    padding-inline: .4rem;
-    font-size: .64rem;
+  .bench-controls {
+    position: relative;
+    inset: auto;
+    container-type: normal;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: .35rem;
+    height: auto;
+    min-height: 7rem;
+    padding: .35rem .5rem .65rem;
   }
-  .bench-point:is([data-mount="bottle"], [data-mount="rack"], [data-mount="kickstand"], [data-mount="child_seat"]) button {
-    left: -5.4rem;
+  .bench-controls .bench-point { position: static; }
+  .bench-controls .bench-point button {
+    position: static;
     transform: none;
+    width: 100%;
+    white-space: normal;
+    justify-content: center;
+    align-items: center;
+    padding-inline: .25rem;
   }
-  .bench-plane:not([data-preview]) .bench-still:not(.bench-own) {
-    inset-inline: 5.9rem;
-    width: calc(100% - 11.8rem);
-  }
-  .bench-plane:not([data-preview], :has([data-detail="true"])) .bench-point { inset-inline: 5.9rem; }
   .bench-stage-note { bottom: .25rem; }
   .bench-shadow { inset: 61% 24% 21%; }
-  .bench-own { --axles: 49.3cqw; }
+  .bench-own { --axles: 62cqw; }
   .bench-items { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .bench-items button { font-size: .72rem; min-height: 3rem; }
   .bench-items button img { width: 1.6rem; }
@@ -280,29 +302,34 @@ main:has(.ride-bench) { max-width: none; padding-inline: 0; }
   .bench-workshop { grid-template-columns: 1fr; }
 }
 
-.bench-plane:is([data-preview], :has([data-detail="true"])) {
-  --detail: 58%;
-  --controls: max(1rem, var(--label-floor) - 20px);
-  .bench-shadow, .bench-point:not([data-mount="rear_light"], [data-mount="lamp"]) { visibility: hidden; }
-  .bench-point {
-    left: var(--detail);
-    top: var(--controls);
-  }
-  .bench-point button { left: 0; top: 0; transform: none; min-height: 2.75rem; font-size: .82rem; }
-  .bench-point button[aria-expanded="false"]:not(:focus) { visibility: hidden; }
-  .bench-point .bench-remove { top: 3rem; }
-  .bench-still-part { visibility: hidden; }
-  .bench-canvas {
-    mask-image: linear-gradient(to right, black 46%, transparent 56%),
-      linear-gradient(transparent max(0px, var(--label-floor) - 30px), black 25%, black 72%, transparent 96%);
-    mask-composite: intersect;
+.bench-controls:not(:has(.bench-point)) { display: none; }
+.bench-inner:is([data-preview], :has([data-detail="true"])) .bench-controls {
+  container-type: normal;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: .35rem;
+  padding: .35rem 1rem .65rem;
+}
+@media (min-width: 701px) {
+  .bench-inner:is([data-preview], :has([data-detail="true"])) .bench-controls {
+    inset: var(--bench-height) 0 0;
+    height: auto;
   }
 }
+@media (max-width: 700px) {
+  .bench-inner:is([data-preview], :has([data-detail="true"])) .bench-controls { align-content: center; }
+}
+.bench-inner:is([data-preview], :has([data-detail="true"])) {
+  .bench-point:not(:has([aria-expanded="true"], :focus)) { display: none; }
+  .bench-point { position: static; display: flex; gap: .35rem; }
+  .bench-point button { position: static; transform: none; width: auto; }
+}
+#bench-cue:empty { display: none; }
 #bench-cue:not(:empty) {
-  position: absolute;
-  left: var(--detail);
-  top: calc(var(--controls) + 6rem);
-  width: min(15rem, 40%);
+  padding: .35rem;
+  text-align: center;
   font-size: clamp(.75rem, 1.25vw, 1rem);
   line-height: 1.35;
   text-wrap: pretty;

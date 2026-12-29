@@ -535,3 +535,53 @@ test("previews both shop lights without purchasing either", async ({ page }) => 
   await expect(page.locator(".bench-items [aria-pressed=true]")).toHaveCount(0);
   expect(models).toHaveLength(3);
 });
+
+test("keeps the flight clear of the headline and loads only the verified Escape handlebar previews", async ({ page, isMobile }) => {
+  await page.goto("/bench?bike=giant-escape-disc-2");
+  const canvas = page.locator(".bench-canvas");
+  const controls = page.locator(".bench-controls");
+  await expect(controls.locator(".bench-point > button")).toHaveCount(8);
+  if (isMobile) {
+    const bounds = (await canvas.boundingBox())!;
+    for (const chip of await controls.locator("button").all()) {
+      const box = (await chip.boundingBox())!;
+      expect(box.y).toBeGreaterThanOrEqual(bounds.y + bounds.height);
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(390);
+      expect(box.height).toBeGreaterThanOrEqual(44);
+    }
+  }
+  await page.getByRole("button", { name: "Mở 3D" }).click();
+  await expect(canvas.locator("canvas")).toBeVisible({ timeout: 12_000 });
+  const models: string[] = [];
+  page.on("request", (request) => {
+    const path = new URL(request.url()).pathname;
+    if (path.endsWith(".glb")) models.push(path);
+  });
+  const verdict = page.getByTestId("bench-verdict");
+  await page.getByRole("button", { name: /^Bontrager Handlebar Water Bottle Cage Clamp/ }).click();
+  await expect(verdict).toContainText("Hợp theo thông số");
+  await expect.poll(() => models).toEqual(["/models/bontrager-handlebar-water-bottle-cage-clamp.glb"]);
+  const total = await page.getByTestId("bench-total").innerText();
+  const topeak = page.getByRole("button", { name: /^Topeak CAGEMOUNT/ });
+  await topeak.click();
+  await expect(topeak).not.toHaveAttribute("aria-pressed");
+  await expect(topeak).toContainText("Chưa có giá");
+  await expect(page.getByTestId("bench-total")).toHaveText(total);
+  await expect.poll(() => models).toEqual(["/models/bontrager-handlebar-water-bottle-cage-clamp.glb", "/models/topeak-cagemount.glb"]);
+  await page.getByRole("button", { name: "Đèn trước", exact: true }).click();
+  await expect(canvas).toHaveAttribute("data-detail", "true");
+  await expect(canvas).toHaveCSS("mask-image", "linear-gradient(rgba(0, 0, 0, 0), rgb(0, 0, 0) 10%, rgb(0, 0, 0) 87%, rgba(0, 0, 0, 0))");
+  await expect(page.locator("#bench-heading")).toHaveCSS("opacity", "0");
+  const camera = (await canvas.boundingBox())!;
+  expect((await page.locator("#bench-cue").boundingBox())!.y).toBeGreaterThanOrEqual(camera.y + camera.height);
+  await page.keyboard.press("Escape");
+  await expect(canvas).toHaveAttribute("data-detail", "false");
+  await expect(canvas).toHaveCSS("mask-image", "none");
+  await expect(page.locator("#bench-heading")).toHaveCSS("opacity", "1");
+  await page.getByLabel("Xe của bạn").selectOption("trek-fx-2-gen-4");
+  await expect(canvas.locator("canvas")).toBeVisible();
+  await topeak.click();
+  await expect(verdict).toContainText("Chưa rõ");
+  expect(models.filter((path) => path.endsWith("topeak-cagemount.glb"))).toHaveLength(1);
+});

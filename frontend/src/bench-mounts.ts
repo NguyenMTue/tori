@@ -1,5 +1,16 @@
 export const frontLight = "giant-recon-hl-900";
 export const lightSlugs = { lamp: frontLight, rear_light: "giant-recon-tl-100" };
+export const handlebarPreviews = {
+  "bontrager-handlebar-water-bottle-cage-clamp": {
+    anchor: [0.9066, 0.9429, -0.11], axis: [0.15, -0.035, 1],
+    rotation: [0, -Math.PI / 4, Math.PI], socket: [0, 0, 0],
+  },
+  "topeak-cagemount": {
+    anchor: [0.902, 0.944, -0.14], axis: [0.15, -0.035, 1],
+    rotation: [Math.PI / 2, 0, Math.PI / 2], socket: [-0.0229, 0, 0],
+  },
+} as const;
+export type HandlebarPreview = keyof typeof handlebarPreviews;
 export const rearMounts: Partial<Record<string, readonly [number, number, number]>> = {
   "brompton-c-line-4-speed": [0.1860, 0.8680, 0],
   "brompton-electric-c-line-4-speed": [0.1860, 0.8680, 0],
