@@ -3,6 +3,34 @@ import { expect, test } from "@playwright/test";
 const pair = "/compare?bike=trek-fx-2-gen-4&bike=giant-escape-disc-2";
 const three = /\/(?:models\/|draco\/|(?:assets|src)\/(?:model-scene|three(?:[.-])|GLTFLoader))/;
 
+test("leaving repeated 3D comparisons does not accumulate detached canvases", async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto(pair);
+  const region = page.getByRole("region", { name: "Hai xe, cùng góc nhìn" });
+  const toggle = region.getByRole("button", { name: "Góc nhìn 3D" });
+  for (let visit = 0; visit < 3; visit++) {
+    await toggle.click();
+    await expect(region.locator("[data-triangles]")).toHaveCount(2, { timeout: 50_000 });
+    await region.locator("canvas").evaluateAll((canvases) => {
+      const state = window as Window & { comparisonCanvases?: WeakRef<Element>[] };
+      (state.comparisonCanvases ??= []).push(...canvases.map((canvas) => new WeakRef(canvas)));
+    });
+    await toggle.click();
+    await expect(region.locator("canvas")).toHaveCount(0);
+  }
+  await page.evaluate(() => {
+    window.history.pushState(null, "", "/privacy");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  });
+  await expect(region).toHaveCount(0);
+  const session = await page.context().newCDPSession(page);
+  await expect.poll(async () => {
+    await session.send("HeapProfiler.collectGarbage");
+    return page.evaluate(() => (window as Window & { comparisonCanvases: WeakRef<Element>[] }).comparisonCanvases.filter((canvas) => canvas.deref()).length);
+  }, { timeout: 12_000 }).toBeLessThanOrEqual(1);
+});
+
 test("3D is opt-in and both bikes use the selected keyboard angle", async ({ page }) => {
   test.setTimeout(90_000);
   await page.emulateMedia({ reducedMotion: "reduce" });
@@ -93,6 +121,21 @@ test("both panes drive a shared opening, live drag and inertial release", async 
     return yaw > 0 && yaw < 45;
   })).toBe(true);
   const panes = section.locator(".compare-three-stage[data-ready]");
+  const front = section.getByRole("button", { name: "Chính diện" });
+  await panes.last().evaluate((pane) => {
+    const button = pane.closest("section")!.querySelector<HTMLButtonElement>(".compare-three-presets button:last-child")!;
+    button.click();
+    const observer = new MutationObserver(() => {
+      observer.disconnect();
+      pane.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, isPrimary: true, pointerId: 1 }));
+      pane.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, button: 0, isPrimary: true, pointerId: 1 }));
+    });
+    observer.observe(pane, { subtree: true, attributes: true, attributeFilter: ["data-orbit"] });
+    Object.defineProperty(pane, "setPointerCapture", { configurable: true, value: () => {} });
+  });
+  await expect(front).toHaveAttribute("aria-pressed", "true");
+  await expect(section.locator('[data-orbit="90deg 90deg auto"]')).toHaveCount(2);
+  await panes.last().evaluate((pane) => Reflect.deleteProperty(pane, "setPointerCapture"));
   for (const [index, direction] of [1, -1].entries()) {
     const pane = panes.nth(index);
     await pane.scrollIntoViewIfNeeded();

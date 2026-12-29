@@ -72,7 +72,6 @@ export function useSharedOrbit(ready: boolean) {
 
   function onPointerDown(event: PointerEvent<HTMLDivElement>) {
     if (!ready || !event.isPrimary || event.button !== 0) return;
-    stop();
     event.currentTarget.setPointerCapture(event.pointerId);
     drag.current = { pointer: event.pointerId, x: event.clientX, y: event.clientY, time: event.timeStamp, yaw: 0, pitch: 0 };
   }
@@ -83,6 +82,7 @@ export function useSharedOrbit(ready: boolean) {
     const yaw = (prior.x - event.clientX) * .45;
     const pitch = (prior.y - event.clientY) * .35;
     if (!yaw && !pitch) return;
+    stop();
     const elapsed = Math.max(12, event.timeStamp - prior.time);
     const velocity = (change: number) => Math.min(.45, Math.max(-.45, change / elapsed));
     drag.current = { pointer: event.pointerId, x: event.clientX, y: event.clientY, time: event.timeStamp, yaw: velocity(yaw), pitch: velocity(pitch) };

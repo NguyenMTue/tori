@@ -1,6 +1,6 @@
 import { Component, useEffect, useImperativeHandle, useMemo, useRef, useState, type ComponentType, type KeyboardEvent, type PointerEvent, type ReactNode, type Ref } from "react";
 import { Canvas, extend, invalidate, useFrame, type RootState } from "@react-three/fiber";
-import { BoxGeometry, DirectionalLight, DoubleSide, Group, LoaderUtils, LoadingManager, Mesh, MeshBasicMaterial, NeutralToneMapping, Object3D, PlaneGeometry, PMREMGenerator, ShadowMaterial, Vector3, type PerspectiveCamera, type Texture } from "three";
+import { BoxGeometry, DirectionalLight, DoubleSide, Group, LoaderUtils, LoadingManager, Mesh, MeshBasicMaterial, NeutralToneMapping, Object3D, PlaneGeometry, PMREMGenerator, ShadowMaterial, Vector3, type Material, type PerspectiveCamera, type Texture } from "three";
 import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
@@ -13,6 +13,31 @@ import { frame, nearestTurn, parseOrbit, settle, type Framing, type Orbit } from
 extend({ BoxGeometry, DirectionalLight, Group, Mesh, MeshBasicMaterial, PlaneGeometry, ShadowMaterial });
 
 export type ModelSceneHandle = { turn: (orbit: string) => void };
+
+function ownLightingLookup(...roots: (Object3D | undefined)[]) {
+  let lookup: Texture | undefined;
+  const materials = new Set(roots.flatMap((root) => {
+    const found: Material[] = [];
+    root?.traverse((part) => {
+      if (part instanceof Mesh) found.push(...(Array.isArray(part.material) ? part.material : [part.material]));
+    });
+    return found;
+  }));
+  const restore = [...materials].map((material) => {
+    const compile = material.onBeforeCompile;
+    material.onBeforeCompile = (shader, renderer) => {
+      compile.call(material, shader, renderer);
+      const uniform = shader.uniforms.dfgLUT;
+      if (!uniform) return;
+      Object.defineProperty(uniform, "value", {
+        get: () => lookup,
+        set: (shared: Texture) => { lookup ??= shared.clone(); },
+      });
+    };
+    return () => { material.onBeforeCompile = compile; };
+  });
+  return () => { lookup?.dispose(); restore.forEach((reset) => reset()); };
+}
 
 /** Reads one glTF file. The decoder is served from this host because the CSP blocks the default CDN. */
 async function readModel(src: string, manager: LoadingManager) {
@@ -203,18 +228,28 @@ export function ModelScene({ src, label, nameSide, orbit, fov = 30, fill, pitchR
   const drop = () => { drag.current = null; rest(); };
 
   function onCreated({ gl, scene }: RootState) {
+    const room = new RoomEnvironment();
+    const releaseLookup = ownLightingLookup(room, model);
     const light = new PMREMGenerator(gl);
-    // At the default size of 256 a computer without a graphics card stands still for seconds; the products look the same.
-    scene.environment = light.fromScene(new RoomEnvironment(), .04, .1, 100, { size: 128 }).texture;
-    light.dispose();
-    setCreated(true);
-    // React Three Fiber calls it when the page is left. three.js never lets go of a renderer, and what is made here holds the model:
-    // so this and the listener below go once they are used.
+    let environment: ReturnType<PMREMGenerator["fromScene"]> | undefined;
     const lose = gl.forceContextLoss;
     gl.forceContextLoss = () => {
       gl.forceContextLoss = lose;
-      loseWhenDrawn(gl, lose);
+      loseWhenDrawn(gl, () => {
+        releaseLookup();
+        environment?.dispose();
+        lose();
+      });
     };
+    try {
+      // At the default size of 256 a computer without a graphics card stands still for seconds; the products look the same.
+      environment = light.fromScene(room, .04, .1, 100, { size: 128 });
+      scene.environment = environment.texture;
+    } finally {
+      light.dispose();
+      room.dispose();
+    }
+    setCreated(true);
     // Leaving the page also loses the context, after the element is gone.
     gl.domElement.addEventListener("webglcontextlost", () => { if (host.current) onError(); }, { once: true });
     scene.onAfterRender = () => {
