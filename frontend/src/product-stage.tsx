@@ -272,11 +272,21 @@ export function ProductFacts({ product, size, gear = false, locale }: { product:
   const specs = product.specs ?? {};
   const facts = mainFacts(specs, gear, locale);
   const all = gear ? [] : [...namedSpecs(specs, locale)];
-  if (!product.description && !facts.length) return null;
+  const notes = gear ? [] : [
+    { note: product.box_contents, title: vi ? "Trong hộp có gì" : "Box contents" },
+    { note: product.assembly, title: vi ? "Lắp ráp" : "Assembly" },
+  ];
+  if (!product.description && !facts.length && !notes.some(({ note }) => note)) return null;
   return <section className="product-facts" aria-labelledby="facts-heading">
     <h2 id="facts-heading">{gear ? (vi ? "Thông tin." : "Details.") : (vi ? "Bên trong chiếc xe." : "Inside the bike.")}</h2>
     <div>
       {product.description && <p>{product.description}</p>}
+      {notes.map(({ note, title }) => note && <section key={title}>
+        <h3>{title}</h3>
+        <p className="maker-note">{note.text}</p>
+        <a className="link" href={note.source_url} target="_blank" rel="noopener noreferrer">{vi ? "Nguồn của hãng" : "Maker’s source"}</a>{" · "}
+        <time dateTime={note.accessed_on}>{new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: "UTC" }).format(new Date(note.accessed_on))}</time>
+      </section>)}
       {!!facts.length && <dl>{facts.map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>}
       {all.length > facts.length && <details>
         <summary>{vi ? `Mọi thông số của hãng (${all.length})` : `Every specification from the maker (${all.length})`}</summary>

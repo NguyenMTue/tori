@@ -10,7 +10,15 @@ from typing import Annotated, Any, Literal, cast
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from pydantic import BaseModel, ConfigDict, JsonValue
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    HttpUrl,
+    JsonValue,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 from sqlalchemy import (
     ColumnElement,
     Select,
@@ -139,6 +147,53 @@ class MediaView(BaseModel):
     reference_size: str | None
 
 
+class MakerNote(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    vi: Annotated[str, StringConstraints(strip_whitespace=True, max_length=5000)] = ""
+    en: Annotated[str, StringConstraints(strip_whitespace=True, max_length=5000)] = ""
+    source_url: HttpUrl
+    accessed_on: date
+
+    @field_validator("accessed_on", mode="before")
+    @classmethod
+    def calendar_date(cls, value: object) -> object:
+        if (
+            not isinstance(value, str)
+            or re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value) is None
+        ):
+            raise ValueError("Use a calendar date in YYYY-MM-DD format")
+        return value
+
+    @model_validator(mode="after")
+    def has_text(self) -> "MakerNote":
+        if not (self.vi or self.en):
+            raise ValueError("A maker note needs text in at least one language")
+        return self
+
+
+class PublicMakerNote(BaseModel):
+    text: str
+    source_url: HttpUrl
+    accessed_on: date
+
+
+def public_maker_note(
+    raw: dict[str, JsonValue] | None, locale: Language
+) -> PublicMakerNote | None:
+    if raw is None:
+        return None
+    note = MakerNote.model_validate(raw)
+    text = note.vi if locale == "vi" else note.en
+    return (
+        PublicMakerNote(
+            text=text, source_url=note.source_url, accessed_on=note.accessed_on
+        )
+        if text
+        else None
+    )
+
+
 class BikeDetail(BaseModel):
     kind: Kind
     provenance: dict[str, JsonValue]
@@ -148,6 +203,8 @@ class BikeDetail(BaseModel):
     name: str
     brand: str | None = None
     description: str
+    box_contents: PublicMakerNote | None = None
+    assembly: PublicMakerNote | None = None
     demo: bool
     revision: int
     specs: dict[str, Any]
@@ -794,6 +851,12 @@ def product_detail(
         name=translation.name,
         brand=resolved_brand,
         description=translation.description,
+        box_contents=public_maker_note(product.box_contents, locale)
+        if product.kind == "bike"
+        else None,
+        assembly=public_maker_note(product.assembly, locale)
+        if product.kind == "bike"
+        else None,
         demo=bool(demo),
         revision=product.revision,
         specs=product.specs,
