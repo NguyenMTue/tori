@@ -222,8 +222,6 @@ main:has(.ride-bench) { max-width: none; padding-inline: 0; }
 .bench-purchase strong { font-size: clamp(1.05rem, 2.4vw, 1.7rem); }
 .bench-purchase button { gap: .35rem; }
 .bench-explain {
-  display: grid;
-  gap: .55rem;
   margin-top: .75rem;
   padding-top: .75rem;
   border-top: 1px solid var(--line);
@@ -234,12 +232,16 @@ main:has(.ride-bench) { max-width: none; padding-inline: 0; }
   align-items: center;
   gap: .45rem .85rem;
 }
-.bench-explain-head small, .bench-explain > p[role="alert"] {
+.bench-explain-head small, .bench-explain > p[role="alert"], .bench-explain-note {
   color: var(--muted);
+}
+.bench-explain > p[role="alert"] {
+  margin: .55rem 0 0;
 }
 .bench-explanation {
   display: grid;
   gap: .55rem;
+  margin-top: .55rem;
   padding: .85rem 1rem;
   border: 1px solid var(--line);
   border-radius: var(--radius);

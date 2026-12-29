@@ -43,7 +43,7 @@ def make_summary(
     bike_price_vnd: int | None = 19_900_000,
     bike_price_varies: bool = False,
     bike_weight_grams: int | None = 11_810,
-    bike_weight_note: str | None = "model_figure",
+    bike_weight_note: str | None = None,
     total_price_vnd: int | None = 20_700_000,
     total_weight_grams: int | None = 12_490,
     known_weight_grams: int | None = None,
@@ -168,7 +168,8 @@ def test_fallback_explanation_missing_weight_missing_price_and_fit_statuses() ->
     en_text = fallback_explanation(missing, "en")
     assert "Tổng giá chưa biết" in vi_text
     assert "Tổng cân nặng chưa biết" in vi_text
-    assert "from 11.3 kg" in vi_text
+    assert "từ 11,3 kg" in vi_text
+    assert "from 11.3 kg" not in vi_text
     assert "680 g" in vi_text
     assert "không vừa ở Jett Triple Compound 72 mm Rim Brake Pads" in vi_text
     assert "chưa rõ độ vừa ở Giant Recon TL 100" in vi_text
@@ -176,9 +177,24 @@ def test_fallback_explanation_missing_weight_missing_price_and_fit_statuses() ->
 
     assert "Total price is unknown" in en_text
     assert "Total weight is unknown" in en_text
+    assert "from 11.3 kg" in en_text
     assert "does not fit: Jett Triple Compound 72 mm Rim Brake Pads" in en_text
     assert "unknown fit: Giant Recon TL 100" in en_text
     assert valid_explanation(en_text, missing, "en")
+
+    ranged = make_summary(
+        bike_weight_grams=None,
+        bike_weight_note="11.2–11.8 kg",
+        total_weight_grams=None,
+        weight_approximate=False,
+        missing_weight_items=["Trek FX 2 Gen 4"],
+    )
+    vi_range = fallback_explanation(ranged, "vi")
+    en_range = fallback_explanation(ranged, "en")
+    assert "11,2–11,8 kg" in vi_range
+    assert "11.2–11.8 kg" in en_range
+    assert valid_explanation(vi_range, ranged, "vi")
+    assert valid_explanation(en_range, ranged, "en")
 
     no_items = make_summary(
         total_price_vnd=19_900_000,
@@ -209,6 +225,25 @@ def test_fallback_explanation_missing_weight_missing_price_and_fit_statuses() ->
     assert valid_explanation(
         fallback_explanation(unknown_only, "en"), unknown_only, "en"
     )
+
+
+def test_fallback_explanation_model_figure_bike_with_missing_accessory_weight() -> None:
+    partial = make_summary(
+        bike_weight_grams=11_810,
+        bike_weight_note=None,
+        weight_approximate=True,
+        total_weight_grams=None,
+        known_weight_grams=11_810,
+        missing_weight_items=["Giant Escape Fender Set"],
+    )
+    vi_text = fallback_explanation(partial, "vi")
+    en_text = fallback_explanation(partial, "en")
+    assert "model_figure" not in vi_text
+    assert "model_figure" not in en_text
+    assert "11,81 kg" in vi_text
+    assert "11.81 kg" in en_text
+    assert valid_explanation(vi_text, partial, "vi")
+    assert valid_explanation(en_text, partial, "en")
 
 
 def test_valid_explanation_guards_against_fabrication_and_omissions() -> None:
@@ -245,6 +280,37 @@ def test_valid_explanation_guards_against_fabrication_and_omissions() -> None:
         "Total build price is 20,700,000 VND and total weight is 12.49 kg.",
         approx,
         "vi",
+    )
+    # Using individual component numbers in place of build totals, or omitting totals
+    assert not valid_explanation(
+        "Tổng giá bộ xe là 19.900.000 ₫. Tổng cân nặng khoảng 12,49 kg. Phụ kiện hợp theo thông số.",
+        approx,
+        "vi",
+    )
+    assert not valid_explanation(
+        "Tổng giá bộ xe là 20.700.000 ₫. Tổng cân nặng khoảng 680 g. Phụ kiện hợp theo thông số.",
+        approx,
+        "vi",
+    )
+    assert not valid_explanation(
+        "Tổng giá bộ xe là 20.700.000 ₫. Phụ kiện hợp theo thông số.",
+        approx,
+        "vi",
+    )
+    assert not valid_explanation(
+        "Tổng cân nặng khoảng 12,49 kg. Phụ kiện hợp theo thông số.",
+        approx,
+        "vi",
+    )
+    assert valid_explanation(
+        "Tổng giá khoảng 20,7 triệu đồng, tổng cân nặng khoảng 12,49 kg. Phụ kiện hợp theo thông số.",
+        approx,
+        "vi",
+    )
+    assert valid_explanation(
+        "Total price is VND 20,700,000 and total weight is 12.49 kg. The rack matches specs.",
+        approx,
+        "en",
     )
 
     # Missing weight must explicitly state unknown/missing weight
@@ -336,6 +402,7 @@ def test_known_build_uses_model_and_records_budget(
     summary = probe.json()["summary"]
     assert summary["total_weight_grams"] == 12_490
     assert summary["weight_approximate"] is True
+    assert summary["bike_weight_note"] is None
     assert summary["fit_status"] == "check_at_store"
     assert (
         summary["total_price_vnd"]

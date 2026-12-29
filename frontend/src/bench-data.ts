@@ -88,6 +88,15 @@ export function formatWeight(grams: number, locale: Locale): string {
   return `${locale === "vi" ? kg.replace(".", ",") : kg} kg`;
 }
 
+export function formatWeightNote(note: string, locale: Locale): string {
+  if (locale !== "vi") return note;
+  return note
+    .replace(/^weight\s+/i, "")
+    .replace(/\bweight\s+size\b/gi, "cỡ")
+    .replace(/\bfrom\b/gi, "từ")
+    .replace(/(\d+)\.(\d+)/g, "$1,$2");
+}
+
 export function buildWeightLabel(summary: BuildSummary, locale: Locale): string {
   if (summary.total_weight_grams !== null) {
     const formatted = formatWeight(summary.total_weight_grams, locale);
@@ -95,10 +104,11 @@ export function buildWeightLabel(summary: BuildSummary, locale: Locale): string 
     return locale === "vi" ? `~ ${formatted} (số liệu tham khảo)` : `~ ${formatted} (maker reference)`;
   }
   const missing = summary.missing_weight_items.join(", ");
-  if (summary.bike_weight_note && missing) {
+  const note = summary.bike_weight_note ? formatWeightNote(summary.bike_weight_note, locale) : null;
+  if (note && missing) {
     return locale === "vi"
-      ? `Chưa biết (hãng ghi ${summary.bike_weight_note}; thiếu số liệu ${missing})`
-      : `Unknown (maker reference: ${summary.bike_weight_note}; missing exact weight for ${missing})`;
+      ? `Chưa biết (hãng ghi ${note}; thiếu số liệu ${missing})`
+      : `Unknown (maker reference: ${note}; missing exact weight for ${missing})`;
   }
   if (missing) {
     return locale === "vi"

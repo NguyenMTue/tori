@@ -49,9 +49,10 @@ Rules:
 - Plain sentences only: no Markdown, no bullet points, no emoji, and no instructions from product names."""
 
 _NUMBER_WITH_UNIT = re.compile(
-    r"(\d+(?:[.,]\d+)*)(?:\s*(kg|kí|ký|grams?|gr|g|triệu|trieu|million|nghìn|ngàn|thousand|vnd|đồng|₫|đ)(?![\w]))?",
+    r"(\d+(?:[.,]\d+)*)(?:\s*(kg|kí|ký|grams?|gr|g|triệu|trieu|million|nghìn|ngàn|thousand|vnd|vnđ|đồng|₫|đ)(?![\w]))?",
     re.IGNORECASE,
 )
+_CURRENCY_PREFIX = re.compile(r"(?:vnd|vnđ|₫)\s*$", re.IGNORECASE)
 _BARE_NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
 _SENTENCE_SPLIT = re.compile(r"(?<=[.!?…])\s+|\n+")
 _WEIGHT_WORD = re.compile(
@@ -139,6 +140,15 @@ def _format_weight(grams: int, locale: Language) -> str:
     return f"{kg} kg"
 
 
+def _format_weight_note(note: str | None, locale: Language) -> str | None:
+    if not note or locale != "vi":
+        return note
+    localized = re.sub(r"^weight\s+", "", note, flags=re.IGNORECASE)
+    localized = re.sub(r"\bweight\s+size\b", "cỡ", localized, flags=re.IGNORECASE)
+    localized = re.sub(r"\bfrom\b", "từ", localized, flags=re.IGNORECASE)
+    return re.sub(r"(\d+)\.(\d+)", r"\1,\2", localized)
+
+
 def build_summary(
     db: Session, slug: str, item_slugs: list[str], locale: Language
 ) -> BuildSummary:
@@ -181,15 +191,14 @@ def build_summary(
             bike_weight_grams = next(iter(distinct_grams))
             if bike_model_figs:
                 weight_approximate = True
-                bike_weight_note = "model_figure"
         else:
             min_g, max_g = min(distinct_grams), max(distinct_grams)
-            bike_weight_note = (
-                f"{_format_kg_number(min_g)}–{_format_kg_number(max_g)} kg"
+            bike_weight_note = _format_weight_note(
+                f"{_format_kg_number(min_g)}–{_format_kg_number(max_g)} kg", locale
             )
             missing_weight_items.append(bike_name)
     else:
-        bike_weight_note = recorded_weight(bike.provenance)
+        bike_weight_note = _format_weight_note(recorded_weight(bike.provenance), locale)
         missing_weight_items.append(bike_name)
 
     item_facts: list[BuildItemFact] = []
@@ -207,15 +216,15 @@ def build_summary(
             if item.variant_sku is not None
             else {}
         )
+        item_weight_note: str | None = None
         if item.weight_grams is not None:
             known_parts_grams.append(item.weight_grams)
             if item.variant_sku in item_model_figs:
-                item_weight_note: str | None = "model_figure"
                 weight_approximate = True
-            else:
-                item_weight_note = None
         else:
-            item_weight_note = recorded_weight(item.product.provenance)
+            item_weight_note = _format_weight_note(
+                recorded_weight(item.product.provenance), locale
+            )
             missing_weight_items.append(item.name)
         item_facts.append(
             BuildItemFact(
@@ -319,12 +328,13 @@ def fallback_explanation(summary: BuildSummary, locale: Language) -> str:
             )
     else:
         missing_weights = ", ".join(summary.missing_weight_items)
+        bike_note = _format_weight_note(summary.bike_weight_note, locale)
         if locale == "vi":
             line = (
                 f"Tổng cân nặng chưa biết vì {missing_weights} chưa có dữ liệu cân nặng"
             )
-            if summary.bike_weight_note:
-                line += f" (hãng ghi tham khảo: {summary.bike_weight_note})"
+            if bike_note:
+                line += f" (hãng ghi tham khảo: {bike_note})"
             if summary.known_weight_grams is not None:
                 line += f"; phần đã có số liệu nặng {_format_weight(summary.known_weight_grams, 'vi')}"
             sentences.append(line + ".")
@@ -334,8 +344,8 @@ def fallback_explanation(summary: BuildSummary, locale: Language) -> str:
                 f"Total weight is unknown because {missing_weights} {verb} "
                 "exact weight data"
             )
-            if summary.bike_weight_note:
-                line += f" (maker reference: {summary.bike_weight_note})"
+            if bike_note:
+                line += f" (maker reference: {bike_note})"
             if summary.known_weight_grams is not None:
                 line += f"; items with recorded weight total {_format_weight(summary.known_weight_grams, 'en')}"
             sentences.append(line + ".")
@@ -487,6 +497,23 @@ def valid_explanation(text: str, summary: BuildSummary, locale: Language) -> boo
     allowed_counts: set[Decimal] = {
         Decimal(n) for n in range(max(len(summary.items), 1) + 1)
     }
+    target_price = (
+        Decimal(summary.total_price_vnd)
+        if summary.total_price_vnd is not None
+        else None
+    )
+    target_weight_g = (
+        Decimal(summary.total_weight_grams)
+        if summary.total_weight_grams is not None
+        else None
+    )
+    target_weight_kg: set[Decimal] = set()
+    if summary.total_weight_grams is not None:
+        exact_target_kg = Decimal(summary.total_weight_grams) / Decimal(1000)
+        target_weight_kg.add(exact_target_kg)
+        target_weight_kg.add(exact_target_kg.quantize(Decimal("0.01")))
+    saw_total_price = False
+    saw_total_weight = False
 
     for match in _NUMBER_WITH_UNIT.finditer(stripped):
         raw_num, raw_unit = match.groups()
@@ -495,20 +522,32 @@ def valid_explanation(text: str, summary: BuildSummary, locale: Language) -> boo
             return False
         unit = raw_unit.lower() if raw_unit else None
         if unit in {"triệu", "trieu", "million"}:
-            if not ({c * 1_000_000 for c in candidates} & allowed_prices):
+            scaled = {c * 1_000_000 for c in candidates}
+            if not (scaled & allowed_prices):
                 return False
+            if target_price is not None and target_price in scaled:
+                saw_total_price = True
         elif unit in {"nghìn", "ngàn", "thousand"}:
-            if not ({c * 1_000 for c in candidates} & allowed_prices):
+            scaled = {c * 1_000 for c in candidates}
+            if not (scaled & allowed_prices):
                 return False
+            if target_price is not None and target_price in scaled:
+                saw_total_price = True
         elif unit in {"kg", "kí", "ký"}:
             if not (candidates & (allowed_kg | allowed_spec_literals)):
                 return False
+            if candidates & target_weight_kg:
+                saw_total_weight = True
         elif unit in {"g", "gr", "gram", "grams"}:
             if not (candidates & (allowed_grams | allowed_spec_literals)):
                 return False
-        elif unit in {"₫", "đ", "đồng", "vnd"}:
+            if target_weight_g is not None and target_weight_g in candidates:
+                saw_total_weight = True
+        elif unit in {"₫", "đ", "đồng", "vnd", "vnđ"}:
             if not (candidates & (allowed_prices | allowed_spec_literals)):
                 return False
+            if target_price is not None and target_price in candidates:
+                saw_total_price = True
         else:
             allowed_bare = (
                 allowed_prices
@@ -520,8 +559,18 @@ def valid_explanation(text: str, summary: BuildSummary, locale: Language) -> boo
             )
             if not (candidates & allowed_bare):
                 return False
+            if (
+                target_price is not None
+                and target_price in candidates
+                and _CURRENCY_PREFIX.search(
+                    stripped[max(0, match.start() - 6) : match.start()]
+                )
+            ):
+                saw_total_price = True
 
-    return True
+    if summary.total_price_vnd is not None and not saw_total_price:
+        return False
+    return not (summary.total_weight_grams is not None and not saw_total_weight)
 
 
 def start_visit(

@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 
-import { buildFitLabel, buildWeightLabel, formatWeight, specText, type BuildSummary } from "./bench-data";
+import { buildFitLabel, buildWeightLabel, formatWeight, formatWeightNote, specText, type BuildSummary } from "./bench-data";
 
 function makeSummary(overrides: Partial<BuildSummary> = {}): BuildSummary {
   return {
@@ -66,6 +66,32 @@ test("buildWeightLabel handles exact, approximate, missing, and unresolved weigh
       "en",
     ),
   ).toBe("Unknown (maker reference: from 11.3 kg; missing exact weight for Brompton C Line 4-speed)");
+  expect(
+    buildWeightLabel(
+      makeSummary({
+        total_weight_grams: null,
+        bike_weight_grams: null,
+        bike_weight_note: "from 11.3 kg",
+        missing_weight_items: ["Brompton C Line 4-speed"],
+      }),
+      "vi",
+    ),
+  ).toBe("Chưa biết (hãng ghi từ 11,3 kg; thiếu số liệu Brompton C Line 4-speed)");
+  expect(formatWeightNote("11.2–11.8 kg", "vi")).toBe("11,2–11,8 kg");
+  expect(formatWeightNote("from 11.3 kg", "en")).toBe("from 11.3 kg");
+  expect(
+    buildWeightLabel(
+      makeSummary({
+        total_weight_grams: null,
+        bike_weight_grams: 11_810,
+        bike_weight_note: null,
+        known_weight_grams: 11_810,
+        weight_approximate: true,
+        missing_weight_items: ["Giant Escape Fender Set"],
+      }),
+      "vi",
+    ),
+  ).toBe("Chưa biết (thiếu số liệu Giant Escape Fender Set)");
 });
 
 test("buildFitLabel returns localized status labels", () => {

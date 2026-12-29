@@ -108,8 +108,9 @@ export function RideBench({ locale, currency }: Display) {
   const explaining = explainingKey === buildKey;
   const currentExplanation = explanation?.key === buildKey ? explanation : undefined;
 
-  useEffect(() => {
-    return () => explainController.current?.abort();
+  useEffect(() => () => {
+    explainController.current?.abort();
+    setExplainingKey(undefined);
   }, [buildKey]);
 
   async function requestExplanation() {
@@ -412,26 +413,29 @@ export function RideBench({ locale, currency }: Display) {
             <small>{vi ? "Tóm tắt cân nặng, giá và độ vừa từ dữ liệu cửa hàng." : "Summarizes weight, price, and fit from shop records."}</small>
           </div>
           {currentExplanation?.error && <p role="alert">{vi ? "Hiện chưa giải thích được bộ xe này." : "Could not explain this build right now."}</p>}
-          {currentExplanation?.data && <div className="bench-explanation" role="status" data-testid="bench-explanation">
-            <strong>{currentExplanation.data.source === "model" ? (vi ? "Trợ lý AI của Tori" : "Tori AI assistant") : (vi ? "Tóm tắt từ dữ liệu cửa hàng" : "Summary from shop records")}</strong>
-            <p>{currentExplanation.data.text}</p>
-            <dl className="bench-facts">
-              <div>
-                <dt>{vi ? "Giá" : "Price"}</dt>
-                <dd>{currentExplanation.data.summary.total_price_vnd !== null
-                  ? (currentExplanation.data.summary.bike_price_varies ? (vi ? "Từ " : "From ") : "") + price(amount(currentExplanation.data.summary.total_price_vnd))
-                  : (vi ? "Chưa biết" : "Unknown")}</dd>
-              </div>
-              <div>
-                <dt>{vi ? "Cân nặng" : "Weight"}</dt>
-                <dd>{buildWeightLabel(currentExplanation.data.summary, locale)}</dd>
-              </div>
-              <div>
-                <dt>{vi ? "Độ vừa" : "Fit"}</dt>
-                <dd>{buildFitLabel(currentExplanation.data.summary.fit_status, locale)}</dd>
-              </div>
-            </dl>
-          </div>}
+          <div role="status">
+            {currentExplanation?.data && <div className="bench-explanation" data-testid="bench-explanation">
+              <strong>{currentExplanation.data.source === "model" ? (vi ? "Trợ lý AI của Tori" : "Tori AI assistant") : (vi ? "Tóm tắt từ dữ liệu cửa hàng" : "Summary from shop records")}</strong>
+              <p>{currentExplanation.data.text}</p>
+              {rate && <small className="bench-explain-note">{vi ? "Số tiền trong đoạn giải thích tính bằng VND." : "Prices in the explanation are in VND."}</small>}
+              <dl className="bench-facts">
+                <div>
+                  <dt>{vi ? "Giá" : "Price"}</dt>
+                  <dd>{currentExplanation.data.summary.total_price_vnd !== null
+                    ? (currentExplanation.data.summary.bike_price_varies ? (vi ? "Từ " : "From ") : "") + price(amount(currentExplanation.data.summary.total_price_vnd))
+                    : (vi ? "Chưa biết" : "Unknown")}</dd>
+                </div>
+                <div>
+                  <dt>{vi ? "Cân nặng" : "Weight"}</dt>
+                  <dd>{buildWeightLabel(currentExplanation.data.summary, locale)}</dd>
+                </div>
+                <div>
+                  <dt>{vi ? "Độ vừa" : "Fit"}</dt>
+                  <dd>{buildFitLabel(currentExplanation.data.summary.fit_status, locale)}</dd>
+                </div>
+              </dl>
+            </div>}
+          </div>
         </div>
       </div>
     </section>
