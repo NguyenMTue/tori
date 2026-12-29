@@ -18,6 +18,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -25,8 +30,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.core.net.toUri
 import androidx.core.os.LocaleListCompat
@@ -54,6 +61,8 @@ import vn.tori.shop.feature.account.OrderScreen
 import vn.tori.shop.feature.account.OrderViewModel
 import vn.tori.shop.feature.account.hasLeft
 import vn.tori.shop.feature.ar.ArScreen
+import vn.tori.shop.feature.assistant.AssistantScreen
+import vn.tori.shop.feature.assistant.AssistantViewModel
 import vn.tori.shop.feature.bike.Bike3dScreen
 import vn.tori.shop.feature.bike.BikeScreen
 import vn.tori.shop.feature.bike.BikeViewModel
@@ -74,6 +83,8 @@ import vn.tori.shop.feature.visit.VisitScreen
 import vn.tori.shop.feature.visit.VisitViewModel
 import vn.tori.shop.feature.web.WebScreen
 import vn.tori.shop.feature.web.openInBrowser
+import vn.tori.shop.feature.workshop.WorkshopScreen
+import vn.tori.shop.feature.workshop.WorkshopViewModel
 import vn.tori.shop.ui.common.Tab
 import vn.tori.shop.ui.common.Tabs
 import vn.tori.shop.ui.common.shopToday
@@ -135,6 +146,9 @@ private data class Appointment(val id: String) : NavKey
 @Serializable
 private data class Web(val path: String, val title: Int) : NavKey
 
+@Serializable
+private data class Assistant(val viewing: String? = null) : NavKey
+
 @Composable
 private fun ToriNav(opened: String?, onOpened: () -> Unit) {
     val context = LocalContext.current
@@ -164,7 +178,8 @@ private fun ToriNav(opened: String?, onOpened: () -> Unit) {
         app.visits.all.value.find { it.id == opened }?.let(::openVisit)
         onOpened()
     }
-    val tab = (backStack.lastOrNull() as? Main)?.tab
+    val current = backStack.lastOrNull()
+    val tab = (current as? Main)?.tab
     Column {
         // The bar stands on the phone's own buttons, so the page above it must not leave room for them again.
         Box(Modifier.weight(1f).then(if (tab == null) Modifier else Modifier.consumeWindowInsets(WindowInsets.navigationBars))) {
@@ -177,6 +192,11 @@ private fun ToriNav(opened: String?, onOpened: () -> Unit) {
                                 val gear = key.tab == Tab.GEAR
                                 CatalogueRoute(gear, onOpen = { backStack.add(Product(it.slug, gear)) }, ::open3d)
                             }
+                            Tab.WORKSHOP -> WorkshopRoute(
+                                cart = cart,
+                                onBooked = { backStack.add(Appointment(it)) },
+                                onOpenCart = { select(Tab.CART) },
+                            )
                             Tab.CART -> CartRoute(
                                 cart,
                                 onOpen = { slug, gear -> backStack.add(Product(slug, gear)) },
@@ -187,6 +207,17 @@ private fun ToriNav(opened: String?, onOpened: () -> Unit) {
                         }
                     }
                     entry<Product> { key -> ProductRoute(key.slug, key.gear, cart, ::back, ::open3d, onOpenCart = { select(Tab.CART) }, onTestRide = { backStack.add(TestRide(key.slug, it)) }) }
+                    entry<Assistant> { key ->
+                        AssistantRoute(
+                            viewingSlug = key.viewing,
+                            cart = cart,
+                            onBack = ::back,
+                            onOpenProduct = { slug, gear -> backStack.add(Product(slug, gear)) },
+                            onOpenCart = { select(Tab.CART) },
+                            onOpenBikes = { select(Tab.BIKES) },
+                            onOpenStaff = { backStack.add(Web("/support", R.string.assistant_staff)) },
+                        )
+                    }
                     entry<Bike3d> { key -> Bike3dScreen(key.model, key.name, ::back, onOpenAr = { backStack.add(BikeAr(key.model)) }) }
                     entry<BikeAr> { key -> ArScreen(key.model, ::back) }
                     entry<Order> { key -> 
@@ -215,6 +246,19 @@ private fun ToriNav(opened: String?, onOpened: () -> Unit) {
                     }
                 },
             )
+            if (current is Main || current is Product) {
+                FloatingActionButton(
+                    onClick = { backStack.add(Assistant((current as? Product)?.slug)) },
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .then(if (tab == null) Modifier.navigationBarsPadding() else Modifier)
+                        .padding(16.dp),
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                ) {
+                    Icon(painterResource(R.drawable.ic_assistant), stringResource(R.string.assistant_open))
+                }
+            }
         }
         if (tab != null) Tabs(tab, cartState.cart?.count ?: 0, ::select)
     }
@@ -390,6 +434,67 @@ private fun VisitRoute(id: String, onBack: () -> Unit, onOpenPage: () -> Unit) {
     // Also after the shop's page, which may have moved or cancelled it.
     LaunchedEffect(Unit) { model.refresh() }
     VisitScreen(state, onBack, model::refresh, onOpenPage, reminder = { state.data?.let { ReminderSwitch(app.visits, visitOf(it)) } })
+}
+
+@Composable
+private fun WorkshopRoute(cart: CartViewModel, onBooked: (id: String) -> Unit, onOpenCart: () -> Unit) {
+    val app = LocalContext.current.applicationContext as App
+    val model = viewModel { WorkshopViewModel(app.api, app.visits, shopToday()) }
+    val state by model.state.collectAsStateWithLifecycle()
+    val cartState by cart.state.collectAsStateWithLifecycle()
+    LaunchedEffect(state.booked) {
+        state.booked?.let {
+            onBooked(it.id)
+            model.clearBooked()
+        }
+    }
+    WorkshopScreen(
+        state = state,
+        cart = cartState,
+        onRetry = model::refresh,
+        onFaultWords = model::updateFaultWords,
+        onSuggest = model::suggestService,
+        onChooseService = model::chooseService,
+        onChooseSuggested = model::chooseServiceByCode,
+        onChooseStore = model::chooseStore,
+        onChooseDay = model::chooseDay,
+        onChooseTime = model::chooseTime,
+        onRetryTimes = model::loadTimes,
+        onBookAssessment = model::bookAssessment,
+        onAddPaidService = { model.addPaidService(cart) },
+        onOpenCart = onOpenCart,
+    )
+}
+
+@Composable
+private fun AssistantRoute(
+    viewingSlug: String?,
+    cart: CartViewModel,
+    onBack: () -> Unit,
+    onOpenProduct: (slug: String, gear: Boolean) -> Unit,
+    onOpenCart: () -> Unit,
+    onOpenBikes: () -> Unit,
+    onOpenStaff: () -> Unit,
+) {
+    val app = LocalContext.current.applicationContext as App
+    val model = viewModel(key = "assistant") { AssistantViewModel(app.api, app.assistant) }
+    val state by model.state.collectAsStateWithLifecycle()
+    val locale = stringResource(R.string.api_locale)
+    AssistantScreen(
+        state = state,
+        viewingSlug = viewingSlug,
+        onBack = onBack,
+        onSend = { model.send(it, locale, viewingSlug) },
+        onStop = model::stop,
+        onReset = model::reset,
+        onOpenProduct = onOpenProduct,
+        onConfirmProposal = { key, id -> model.confirmProposal(key, id, cart::refresh) },
+        onDismissProposal = model::dismissProposal,
+        onOpenCart = onOpenCart,
+        onOpenBikes = onOpenBikes,
+        onOpenStaff = onOpenStaff,
+        onRate = model::rate,
+    )
 }
 
 /** In the phone's browser, where the links of the shop's mails open too. */

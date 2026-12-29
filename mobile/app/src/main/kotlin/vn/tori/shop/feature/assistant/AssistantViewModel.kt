@@ -1,0 +1,253 @@
+package vn.tori.shop.feature.assistant
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import vn.tori.shop.data.api.AssistantCard
+import vn.tori.shop.data.api.AssistantClient
+import vn.tori.shop.data.api.AssistantEvent
+import vn.tori.shop.data.api.AssistantProposal
+import vn.tori.shop.data.api.AssistantStreamException
+import vn.tori.shop.data.api.ChatAsk
+import vn.tori.shop.data.api.Load
+import vn.tori.shop.data.api.ProposalConfirmation
+import vn.tori.shop.data.api.ToriApi
+import vn.tori.shop.data.api.TurnRating
+import vn.tori.shop.data.api.load
+import java.util.UUID
+
+enum class ProposalOutcome { PENDING, ADDED, FAILED }
+enum class TurnState { ASKING, DONE, STOPPED, FAILED }
+enum class RatingChoice { HELPFUL, UNHELPFUL, FAILED }
+
+data class ChatTurn(
+    val key: String = UUID.randomUUID().toString(),
+    val question: String,
+    val statusStage: String? = null,
+    val statusTool: String? = null,
+    val statusSources: List<String> = emptyList(),
+    val text: String = "",
+    val sources: List<String> = emptyList(),
+    val cards: List<AssistantCard> = emptyList(),
+    val comparison: Boolean = false,
+    val proposal: AssistantProposal? = null,
+    val proposalOutcome: ProposalOutcome = ProposalOutcome.PENDING,
+    val handoverReason: String? = null,
+    val noticeCode: String? = null,
+    val turnId: String? = null,
+    val cut: Boolean = false,
+    val rating: RatingChoice? = null,
+    val state: TurnState = TurnState.ASKING,
+)
+
+data class AssistantState(
+    val turns: List<ChatTurn> = emptyList(),
+    val recentProducts: List<String> = emptyList(),
+    val busy: Boolean = false,
+    val confirmingKey: String? = null,
+)
+
+class AssistantViewModel(
+    private val api: ToriApi,
+    private val assistant: AssistantClient,
+) : ViewModel() {
+    private val mutableState = MutableStateFlow(AssistantState())
+    val state: StateFlow<AssistantState> = mutableState.asStateFlow()
+
+    private var streamJob: Job? = null
+
+    fun send(question: String, locale: String, viewing: String? = null) {
+        val message = question.trim().take(MAX_QUESTION_LENGTH)
+        if (message.isEmpty() || state.value.busy) return
+        val key = UUID.randomUUID().toString()
+        val productIds = (listOfNotNull(viewing) + state.value.recentProducts).distinct().take(MAX_RECENT_PRODUCTS)
+        mutableState.update { old ->
+            val kept = old.turns.takeLast(MAX_KEPT_TURNS - 1)
+            old.copy(turns = kept + ChatTurn(key = key, question = message), busy = true)
+        }
+        streamJob?.cancel()
+        streamJob = viewModelScope.launch {
+            try {
+                assistant.stream(ChatAsk(message, locale, productIds, viewing)) { event ->
+                    applyEvent(key, event)
+                }
+            } catch (_: CancellationException) {
+                updateTurn(key) { turn ->
+                    turn.copy(
+                        proposal = null,
+                        cut = turn.text.isNotEmpty(),
+                        state = TurnState.STOPPED,
+                    )
+                }
+            } catch (error: AssistantStreamException) {
+                updateTurn(key) { turn ->
+                    turn.copy(
+                        cards = emptyList(),
+                        comparison = false,
+                        proposal = null,
+                        noticeCode = error.code,
+                        cut = turn.text.isNotEmpty(),
+                        state = TurnState.FAILED,
+                    )
+                }
+            } finally {
+                mutableState.update { old ->
+                    val settled = old.turns.map { turn ->
+                        if (turn.key == key && turn.state == TurnState.ASKING) turn.copy(state = TurnState.FAILED) else turn
+                    }
+                    old.copy(turns = settled, busy = false)
+                }
+            }
+        }
+    }
+
+    fun stop() {
+        streamJob?.cancel()
+        streamJob = null
+        mutableState.update { old ->
+            old.copy(
+                turns = old.turns.map { turn ->
+                    if (turn.state == TurnState.ASKING) {
+                        turn.copy(proposal = null, cut = turn.text.isNotEmpty(), state = TurnState.STOPPED)
+                    } else {
+                        turn
+                    }
+                },
+                busy = false,
+            )
+        }
+    }
+
+    fun reset() {
+        streamJob?.cancel()
+        streamJob = null
+        mutableState.value = AssistantState()
+        viewModelScope.launch { load { api.forgetChat() } }
+    }
+
+    fun dismissProposal(turnKey: String) {
+        updateTurn(turnKey) { it.copy(proposal = null) }
+    }
+
+    fun confirmProposal(turnKey: String, proposalId: String, onCartUpdated: () -> Unit = {}) {
+        if (state.value.confirmingKey != null) return
+        mutableState.update { it.copy(confirmingKey = turnKey) }
+        viewModelScope.launch {
+            val outcome = load { api.confirmProposal(proposalId, ProposalConfirmation(true)) }
+            val ok = outcome is Load.Ready
+            if (ok) onCartUpdated()
+            mutableState.update { old ->
+                old.copy(
+                    confirmingKey = null,
+                    turns = old.turns.map { turn ->
+                        if (turn.key == turnKey) {
+                            turn.copy(
+                                proposal = null,
+                                proposalOutcome = if (ok) ProposalOutcome.ADDED else ProposalOutcome.FAILED,
+                            )
+                        } else {
+                            turn
+                        }
+                    },
+                )
+            }
+        }
+    }
+
+    fun rate(turnKey: String, helpful: Boolean) {
+        val turnId = state.value.turns.find { it.key == turnKey }?.turnId ?: return
+        viewModelScope.launch {
+            val result = load { api.rateTurn(turnId, TurnRating(helpful)) }
+            updateTurn(turnKey) { turn ->
+                turn.copy(
+                    rating = when {
+                        result !is Load.Ready -> RatingChoice.FAILED
+                        helpful -> RatingChoice.HELPFUL
+                        else -> RatingChoice.UNHELPFUL
+                    },
+                )
+            }
+        }
+    }
+
+    private fun applyEvent(key: String, event: AssistantEvent) {
+        when (event) {
+            is AssistantEvent.Status -> updateTurn(key) { turn ->
+                turn.copy(
+                    statusStage = event.data.stage ?: turn.statusStage,
+                    statusTool = event.data.tool ?: turn.statusTool,
+                    statusSources = if (event.data.sources.isNotEmpty()) event.data.sources else turn.statusSources,
+                )
+            }
+            is AssistantEvent.Text -> updateTurn(key) { turn ->
+                turn.copy(text = appendSentence(turn.text, event.text))
+            }
+            is AssistantEvent.Cards -> updateTurn(key) { turn ->
+                if (event.data.comparison) {
+                    turn.copy(cards = event.data.items, comparison = true)
+                } else {
+                    turn.copy(cards = (turn.cards + event.data.items).distinctBy(AssistantCard::slug))
+                }
+            }
+            is AssistantEvent.Proposal -> updateTurn(key) { turn ->
+                turn.copy(proposal = event.data, proposalOutcome = ProposalOutcome.PENDING)
+            }
+            is AssistantEvent.Notice -> updateTurn(key) { turn ->
+                if (event.data.code == "handover") {
+                    turn.copy(handoverReason = event.data.reason ?: "other")
+                } else {
+                    turn.copy(
+                        cards = emptyList(),
+                        comparison = false,
+                        proposal = null,
+                        noticeCode = event.data.code,
+                        cut = turn.text.isNotEmpty(),
+                    )
+                }
+            }
+            is AssistantEvent.Done -> mutableState.update { old ->
+                val recent = (event.data.productIds + old.recentProducts).distinct().take(MAX_RECENT_PRODUCTS)
+                old.copy(
+                    recentProducts = recent,
+                    turns = old.turns.map { turn ->
+                        if (turn.key != key) {
+                            turn
+                        } else {
+                            val failed = event.data.mode == "fallback" && (turn.cut || turn.text.isEmpty())
+                            turn.copy(
+                                sources = (turn.sources + event.data.sources).distinct(),
+                                turnId = if (event.data.mode == "fallback") null else event.data.turnId,
+                                state = if (failed) TurnState.FAILED else TurnState.DONE,
+                            )
+                        }
+                    },
+                    busy = false,
+                )
+            }
+        }
+    }
+
+    private fun updateTurn(key: String, transform: (ChatTurn) -> ChatTurn) {
+        mutableState.update { old ->
+            old.copy(turns = old.turns.map { if (it.key == key) transform(it) else it })
+        }
+    }
+
+    private fun appendSentence(existing: String, piece: String): String = when {
+        existing.isEmpty() -> piece
+        existing.endsWith('\n') -> existing + piece
+        else -> "$existing $piece"
+    }
+
+    private companion object {
+        const val MAX_QUESTION_LENGTH = 640
+        const val MAX_RECENT_PRODUCTS = 8
+        const val MAX_KEPT_TURNS = 20
+    }
+}

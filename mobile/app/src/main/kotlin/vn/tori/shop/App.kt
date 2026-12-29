@@ -4,13 +4,17 @@ import android.app.Application
 import android.content.Context
 import androidx.core.app.NotificationManagerCompat
 import vn.tori.shop.data.Visits
+import vn.tori.shop.data.api.AssistantClient
 import vn.tori.shop.data.api.ToriApi
 import vn.tori.shop.data.api.WebCookies
 import vn.tori.shop.data.api.toriApi
+import vn.tori.shop.data.api.toriClient
 import vn.tori.shop.feature.visit.setAlarm
 
 class App : Application() {
-    val api: ToriApi by lazy { toriApi(BuildConfig.ORIGIN, WebCookies()) }
+    private val httpClient by lazy { toriClient(BuildConfig.ORIGIN, WebCookies()) }
+    val api: ToriApi by lazy { toriApi(BuildConfig.ORIGIN, client = httpClient) }
+    val assistant: AssistantClient by lazy { AssistantClient(BuildConfig.ORIGIN, httpClient) }
 
     private val kept by lazy { getSharedPreferences("visits", Context.MODE_PRIVATE) }
 
