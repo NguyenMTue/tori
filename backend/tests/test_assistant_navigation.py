@@ -1,4 +1,5 @@
 import pytest
+
 from tori import assistant_navigation
 from tori.catalogue import Language
 
