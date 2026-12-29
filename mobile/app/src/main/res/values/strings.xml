@@ -245,6 +245,7 @@
     <string name="warranty_received">Received on %1$s</string>
     <string name="warranty_not_received">No handover date recorded</string>
     <string name="warranty_none">No recorded warranty, ask the store.</string>
+    <string name="warranty_no_shop">No shop warranty</string>
     <string name="warranty_today">This order did not save its warranty terms. This is today\'s record; ask the store to confirm it.</string>
     <string name="warranty_until">until %1$s</string>
     <string name="warranty_lifetime">no end date</string>

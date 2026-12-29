@@ -62,6 +62,7 @@ from tori.orders import router as orders_router
 from tori.payments import router as payments_router
 from tori.point_offers import router as point_offers_router
 from tori.popularity import router as popularity_router
+from tori.pre_owned import router as pre_owned_router
 from tori.price_suggestions import router as price_suggestions_router
 from tori.pricing_api import router as pricing_router
 from tori.product_photos import router as photo_router
@@ -204,6 +205,7 @@ app.include_router(rewards_router, prefix="/api")
 app.include_router(point_offers_router, prefix="/api")
 app.include_router(warranty_router, prefix="/api")
 app.include_router(after_sale_router, prefix="/api")
+app.include_router(pre_owned_router, prefix="/api")
 app.include_router(workshop_advice_router, prefix="/api")
 app.include_router(maintenance_router, prefix="/api")
 app.include_router(demand_forecast_router, prefix="/api")
@@ -230,6 +232,7 @@ async def private_response(
             "/api/recommendations",
             "/api/support",
             "/api/admin/brands",
+            "/api/admin/pre-owned",
             "/api/admin/tags",
             "/api/admin/size-rules",
             "/api/admin/bikes/",
