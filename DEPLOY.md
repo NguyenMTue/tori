@@ -164,6 +164,8 @@ ls -t .tori-deploy/backups | head -n 3
 
 ## 6. Bật từng tính năng
 
+The internal CopilotKit chat transport is off by default. Set `TORI_CHAT_RUNTIME=on` (or `off`) in `.env.prod` and recreate only the API from the active release's Compose file with `up -d --no-deps --no-build --pull never api`. The browser keeps the same chat UI; if the runtime fails, FastAPI continues the same answer directly without running it twice. The runtime has no published port, no external network, and no enabled telemetry, channels, or inspector. FastAPI admits at most four simultaneous runtime streams, one per visitor address (IPv6 `/64`).
+
 Mở `nano .env.prod`, điền dòng cần bật, lưu lại rồi chạy:
 
 ```sh

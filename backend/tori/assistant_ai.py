@@ -12,6 +12,7 @@ from typing import Annotated, Literal, cast
 from uuid import UUID, uuid4
 
 import anthropic
+import httpx
 from anthropic.types import (
     MessageParam,
     TextBlockParam,
@@ -22,6 +23,7 @@ from anthropic.types import (
 from anyio import CancelScope
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.concurrency import run_in_threadpool
+from fastapi.encoders import jsonable_encoder
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import Field, JsonValue, StrictBool
 from sqlalchemy import delete, text
@@ -88,6 +90,7 @@ from tori.support import require_bot_allowed, schedule
 
 logger = logging.getLogger(__name__)
 router = APIRouter(dependencies=[Depends(require_origin)])
+internal_router = APIRouter(include_in_schema=False)
 MODEL = "claude-haiku-5-5"
 EFFORT: Literal["low", "medium"] = "low"
 ROUNDS = 4
@@ -899,11 +902,178 @@ def turn_record(
 
 
 @router.post(
-    "/chat/stream", response_class=EventSourceResponse, responses=unprocessable_json
+    "/chat/stream",
+    response_class=EventSourceResponse,
+    responses=unprocessable_json,
+    max_body_size=32 * 1024,
 )
-async def conversation(
+async def chat_stream(
     turn: Annotated[Turn, Depends(start_turn)],
 ) -> AsyncIterator[ServerSentEvent]:
+    if os.environ.get("TORI_CHAT_RUNTIME") == "on":
+        async with aclosing(through_runtime(turn)) as stream:
+            async for event in stream:
+                yield event
+    else:
+        async with aclosing(conversation(turn)) as stream:
+            async for event in stream:
+                yield event
+
+
+@dataclass
+class RuntimeFrame:
+    number: int
+    event: ServerSentEvent
+    delivered: asyncio.Event = field(default_factory=asyncio.Event)
+
+
+@dataclass
+class RuntimeRun:
+    """One in-flight frame lets FastAPI resume the same answer without replaying a turn."""
+
+    address: str
+    claimed: bool = False
+    frame: RuntimeFrame | None = None
+    ready: asyncio.Event = field(default_factory=asyncio.Event)
+
+    async def produce(self, turn: Turn) -> None:
+        number = 0
+        try:
+            async with aclosing(conversation(turn)) as answer:
+                async for event in answer:
+                    number += 1
+                    frame = self.frame = RuntimeFrame(number, event)
+                    self.ready.set()
+                    await frame.delivered.wait()
+        finally:
+            self.ready.set()
+
+    def deliver(self, frame: RuntimeFrame) -> ServerSentEvent:
+        self.frame = None
+        self.ready.clear()
+        frame.delivered.set()
+        return frame.event
+
+
+runtime_runs: dict[str, RuntimeRun] = {}
+RUNTIME_SLOTS = 4
+RUNTIME_VISITOR_SLOTS = 1
+
+
+async def through_runtime(turn: Turn) -> AsyncGenerator[ServerSentEvent, None]:
+    address = client_address(turn.request)
+    if (
+        len(runtime_runs) >= RUNTIME_SLOTS
+        or sum(run.address == address for run in runtime_runs.values())
+        >= RUNTIME_VISITOR_SLOTS
+    ):
+        yield ServerSentEvent(event="notice", data={"code": "too_many"})
+        yield ServerSentEvent(
+            event="done",
+            data={"mode": "fallback", "product_ids": [], "sources": [], "turn_id": ""},
+        )
+        return
+    run_id = uuid4().hex
+    run = runtime_runs[run_id] = RuntimeRun(address)
+    payload: dict[str, object] = {
+        "threadId": run_id,
+        "runId": run_id,
+        "messages": [],
+        "tools": [],
+        "context": [],
+        "state": {},
+        "forwardedProps": {},
+    }
+    origin = os.environ.get("TORI_CHAT_RUNTIME_ORIGIN", "http://copilot:8787")
+    producer = asyncio.create_task(run.produce(turn))
+    try:
+        try:
+            deadline = asyncio.get_running_loop().time() + 26
+            async with (
+                httpx.AsyncClient(
+                    timeout=httpx.Timeout(24, connect=1), trust_env=False
+                ) as client,
+                client.stream(
+                    "POST", f"{origin}/api/copilotkit/agent/default/run", json=payload
+                ) as response,
+            ):
+                response.raise_for_status()
+                lines = response.aiter_lines()
+                while True:
+                    async with asyncio.timeout_at(deadline):
+                        line = await anext(lines, None)
+                    if line is None:
+                        break
+                    if not line.startswith("data: "):
+                        continue
+                    event = json.loads(line[6:])
+                    if not isinstance(event, dict) or event.get("type") != "CUSTOM":
+                        continue
+                    frame = run.frame
+                    value = event.get("value")
+                    if not (
+                        frame
+                        and isinstance(value, dict)
+                        and value.get("number") == frame.number
+                        and event.get("name") == frame.event.event
+                    ):
+                        break
+                    yield run.deliver(frame)
+                    if frame.event.event == "done":
+                        return
+        except (httpx.HTTPError, TimeoutError, ValueError):
+            pass
+        run.claimed = True
+        logger.warning("Chat runtime unavailable; continuing the same answer directly")
+        while True:
+            await run.ready.wait()
+            if (frame := run.frame) is None:
+                await producer
+                return
+            yield run.deliver(frame)
+    finally:
+        producer.cancel()
+        try:
+            with CancelScope(shield=True), suppress(asyncio.CancelledError):
+                await producer
+        finally:
+            runtime_runs.pop(run_id, None)
+
+
+@internal_router.get(
+    "/internal/chat/answer/{run_id}", response_class=EventSourceResponse
+)
+async def runtime_answer(run_id: str) -> AsyncIterator[ServerSentEvent]:
+    run = runtime_runs.get(run_id)
+    if run is None or run.claimed:
+        return
+    run.claimed = True
+    yield ServerSentEvent(
+        data={"type": "RUN_STARTED", "runId": run_id, "threadId": run_id}
+    )
+    while run_id in runtime_runs:
+        await run.ready.wait()
+        if (frame := run.frame) is None:
+            break
+        yield ServerSentEvent(
+            data={
+                "type": "CUSTOM",
+                "name": frame.event.event,
+                "value": {
+                    "number": frame.number,
+                    "data": jsonable_encoder(frame.event.data),
+                },
+            }
+        )
+        if frame.event.event == "done":
+            break
+        await frame.delivered.wait()
+    yield ServerSentEvent(
+        data={"type": "RUN_FINISHED", "runId": run_id, "threadId": run_id}
+    )
+
+
+async def conversation(turn: Turn) -> AsyncGenerator[ServerSentEvent, None]:
     started = perf_counter()
     key = os.environ.get("ANTHROPIC_API_KEY")
     admission: Reservation | str = "no_model"
