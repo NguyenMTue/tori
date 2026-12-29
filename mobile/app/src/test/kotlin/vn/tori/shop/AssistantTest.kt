@@ -3,16 +3,27 @@ package vn.tori.shop
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import okhttp3.CookieJar
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import vn.tori.shop.data.api.AssistantClient
+import vn.tori.shop.data.api.toriClient
 import vn.tori.shop.feature.assistant.AssistantState
 import vn.tori.shop.feature.assistant.AssistantViewModel
 import vn.tori.shop.feature.assistant.ProposalOutcome
 import vn.tori.shop.feature.assistant.RatingChoice
 import vn.tori.shop.feature.assistant.TurnState
+import java.io.BufferedInputStream
+import java.io.IOException
+import java.net.ServerSocket
+import java.nio.charset.StandardCharsets
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 
 class AssistantTest {
     @get:Rule
@@ -109,5 +120,155 @@ class AssistantTest {
         val limited = model.state.await { !it.busy && it.turns.size == 3 }.turns.last()
         assertEquals(TurnState.FAILED, limited.state)
         assertEquals("too_many", limited.noticeCode)
+    }
+
+    private fun readHttpRequest(input: BufferedInputStream) {
+        val headerBytes = ByteArray(8192)
+        var headerLen = 0
+        while (headerLen < headerBytes.size) {
+            val b = input.read()
+            if (b < 0) break
+            headerBytes[headerLen++] = b.toByte()
+            if (headerLen >= 4 &&
+                headerBytes[headerLen - 4] == '\r'.code.toByte() &&
+                headerBytes[headerLen - 3] == '\n'.code.toByte() &&
+                headerBytes[headerLen - 2] == '\r'.code.toByte() &&
+                headerBytes[headerLen - 1] == '\n'.code.toByte()
+            ) {
+                break
+            }
+        }
+        val headers = String(headerBytes, 0, headerLen, StandardCharsets.US_ASCII)
+        val contentLength = Regex("(?im)^Content-Length:\\s*(\\d+)")
+            .find(headers)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+        var remaining = contentLength
+        while (remaining > 0) {
+            if (input.read() < 0) break
+            remaining--
+        }
+    }
+
+    @Test
+    fun `stopping an open stream cancels OkHttp call and keeps turn STOPPED`() {
+        val server = ServerSocket(0)
+        val serverClosed = CountDownLatch(1)
+        val worker = thread(isDaemon = true) {
+            try {
+                server.accept().use { socket ->
+                    socket.soTimeout = 10_000
+                    val input = BufferedInputStream(socket.getInputStream())
+                    readHttpRequest(input)
+
+                    val out = socket.getOutputStream()
+                    val head = (
+                        "HTTP/1.1 200 OK\r\n" +
+                            "Content-Type: text/event-stream; charset=utf-8\r\n" +
+                            "Transfer-Encoding: chunked\r\n" +
+                            "Connection: close\r\n" +
+                            "\r\n"
+                        ).toByteArray(StandardCharsets.US_ASCII)
+                    val frame = "event: text\ndata: \"Đang kiểm tra xe.\"\n\n".toByteArray(StandardCharsets.UTF_8)
+                    val chunk = "${frame.size.toString(16)}\r\n".toByteArray(StandardCharsets.US_ASCII) +
+                        frame +
+                        "\r\n".toByteArray(StandardCharsets.US_ASCII)
+                    out.write(head)
+                    out.write(chunk)
+                    out.flush()
+
+                    try {
+                        while (input.read() >= 0) {
+                            // Hold open until call.cancel() closes the TCP socket.
+                        }
+                    } catch (_: IOException) {
+                        // Client cancelled connection.
+                    } finally {
+                        serverClosed.countDown()
+                    }
+                }
+
+                // Serve a follow-up request cleanly after the first stream was stopped.
+                server.accept().use { socket ->
+                    socket.soTimeout = 10_000
+                    readHttpRequest(BufferedInputStream(socket.getInputStream()))
+                    val sseBody = sse(
+                        "text" to "\"Câu trả lời mới.\"",
+                        "done" to """{"mode":"model","product_ids":[],"sources":[],"turn_id":"t4"}""",
+                    ).toByteArray(StandardCharsets.UTF_8)
+                    val reply = (
+                        "HTTP/1.1 200 OK\r\n" +
+                            "Content-Type: text/event-stream; charset=utf-8\r\n" +
+                            "Content-Length: ${sseBody.size}\r\n" +
+                            "Connection: close\r\n" +
+                            "\r\n"
+                        ).toByteArray(StandardCharsets.US_ASCII) + sseBody
+                    socket.getOutputStream().apply {
+                        write(reply)
+                        flush()
+                    }
+                }
+            } catch (_: IOException) {
+                serverClosed.countDown()
+            }
+        }
+
+        try {
+            val origin = "http://127.0.0.1:${server.localPort}"
+            val client = AssistantClient(origin, toriClient(origin, CookieJar.NO_COOKIES))
+            val model = AssistantViewModel(shop.api(), client)
+
+            model.send("Xe này nặng bao nhiêu?", "vi")
+            val streaming = model.state.await { it.turns.singleOrNull()?.text == "Đang kiểm tra xe." }
+            assertTrue(streaming.busy)
+            assertEquals(TurnState.ASKING, streaming.turns.single().state)
+
+            model.stop()
+            assertTrue(serverClosed.await(5, TimeUnit.SECONDS))
+            runBlocking { delay(150) }
+
+            val afterStop = model.state.value
+            val stoppedTurn = afterStop.turns.single()
+            assertFalse(afterStop.busy)
+            assertEquals(TurnState.STOPPED, stoppedTurn.state)
+            assertTrue(stoppedTurn.cut)
+            assertNull(stoppedTurn.noticeCode)
+            assertEquals("Đang kiểm tra xe.", stoppedTurn.text)
+
+            model.send("Hỏi lại", "vi")
+            val recovered = model.state.await { !it.busy && it.turns.size == 2 }
+            assertEquals(TurnState.STOPPED, recovered.turns[0].state)
+            assertEquals(TurnState.DONE, recovered.turns[1].state)
+            assertEquals("Câu trả lời mới.", recovered.turns[1].text)
+            assertEquals("t4", recovered.turns[1].turnId)
+        } finally {
+            server.close()
+            worker.join(5_000)
+        }
+    }
+
+    @Test
+    fun `clearLocal wipes turns and recent products without deleting server chat history`() {
+        shop.answers["POST /api/chat/stream"] = {
+            shop.reply(
+                sse(
+                    "text" to "\"Đơn #1 của bạn đang giao.\"",
+                    "done" to """{"mode":"model","product_ids":["trek-fx-2-gen-4"],"sources":["Đơn hàng"],"turn_id":"t3"}""",
+                ),
+                200,
+                "text/event-stream",
+            )
+        }
+        val model = AssistantViewModel(shop.api(), shop.assistant())
+        model.send("Đơn của tôi đâu?", "vi")
+        val ready = model.settled()
+        assertEquals(1, ready.turns.size)
+        assertEquals(listOf("trek-fx-2-gen-4"), ready.recentProducts)
+
+        model.clearLocal()
+        val cleared = model.state.value
+        assertTrue(cleared.turns.isEmpty())
+        assertTrue(cleared.recentProducts.isEmpty())
+        assertFalse(cleared.busy)
+        runBlocking { delay(100) }
+        assertFalse(shop.asked.any { it.startsWith("DELETE /api/chat/history") })
     }
 }

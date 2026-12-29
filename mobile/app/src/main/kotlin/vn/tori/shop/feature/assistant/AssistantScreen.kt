@@ -137,7 +137,6 @@ fun AssistantScreen(
                     item {
                         StarterPanel(
                             viewingSlug = viewingSlug,
-                            vi = vi,
                             onPickIdea = onSend,
                         )
                     }
@@ -199,19 +198,19 @@ fun AssistantScreen(
 }
 
 @Composable
-private fun StarterPanel(viewingSlug: String?, vi: Boolean, onPickIdea: (String) -> Unit) {
+private fun StarterPanel(viewingSlug: String?, onPickIdea: (String) -> Unit) {
     val ideas = if (viewingSlug != null) {
-        if (vi) {
-            listOf("Xe này hợp cỡ nào?", "Còn hàng ở cửa hàng nào?", "Trong hộp có gì?")
-        } else {
-            listOf("Which size fits me?", "Which store has this in stock?", "What is in the box?")
-        }
+        listOf(
+            stringResource(R.string.assistant_starter_product_1),
+            stringResource(R.string.assistant_starter_product_2),
+            stringResource(R.string.assistant_starter_product_3),
+        )
     } else {
-        if (vi) {
-            listOf("Xe đi làm dưới 20 triệu", "Mình cao 1m70 thì đi cỡ nào?", "Mua rồi đổi trả thế nào?")
-        } else {
-            listOf("Commuter bikes under 20 million VND", "What size should I try at 170 cm?", "How do returns work?")
-        }
+        listOf(
+            stringResource(R.string.assistant_starter_home_1),
+            stringResource(R.string.assistant_starter_home_2),
+            stringResource(R.string.assistant_starter_home_3),
+        )
     }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Card(colors = CardDefaults.cardColors(MaterialTheme.colorScheme.surface)) {

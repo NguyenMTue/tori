@@ -22,7 +22,6 @@ import vn.tori.shop.data.api.data
 import vn.tori.shop.data.api.load
 import vn.tori.shop.data.visitOf
 import vn.tori.shop.feature.cart.CartViewModel
-import java.text.Normalizer
 import java.time.LocalDate
 import java.util.UUID
 
@@ -58,6 +57,7 @@ class WorkshopViewModel(
 
     private var timesJob: Job? = null
     private var suggestJob: Job? = null
+    private var suggestToken = 0
     private var picked = false
     private var sent: Pair<List<Any>, String>? = null
 
@@ -110,9 +110,13 @@ class WorkshopViewModel(
 
     fun updateFaultWords(words: String) {
         val trimmed = words.take(MAX_PROBLEM_LENGTH)
+        suggestToken++
+        suggestJob?.cancel()
+        suggestJob = null
         mutableState.update {
             it.copy(
                 faultWords = trimmed,
+                suggestionBusy = false,
                 suggestedCode = null,
                 suggestionReplied = null,
             )
@@ -122,10 +126,12 @@ class WorkshopViewModel(
     fun suggestService() {
         val words = state.value.faultWords.trim()
         if (words.isEmpty() || unsafeToRide(words) || state.value.suggestionBusy) return
+        val token = ++suggestToken
         suggestJob?.cancel()
         mutableState.update { it.copy(suggestionBusy = true, suggestedCode = null, suggestionReplied = null) }
         suggestJob = viewModelScope.launch {
             val answer = load { api.suggestService(FaultProblem(words)) }
+            if (suggestToken != token) return@launch
             val matched = answer.data?.service?.takeIf { code -> state.value.services.any { it.code == code } }
             mutableState.update {
                 it.copy(
@@ -201,63 +207,5 @@ class WorkshopViewModel(
     private companion object {
         const val DAYS = 14
         const val MAX_PROBLEM_LENGTH = 500
-    }
-}
-
-private val DIACRITICS = Regex("\\p{M}+")
-private val NON_WORD = Regex("[^\\p{L}\\p{N}]+")
-private val HARMLESS_THANG = Regex("\\b(?:thang may|chien thang|cau thang|hang thang|moi thang|\\d+ thang)\\b")
-private val DANGER_TERMS = setOf(
-    "phanh", "fanh", "thang", "bo mon", "mon bo", "heo dau",
-    "brake", "brakes", "braking", "caliper", "calipers", "rotor", "rotors",
-    "phuoc", "fuoc", "phuot", "giam xoc", "giam soc", "chang ba", "chac ba", "cang truoc",
-    "fork", "forks", "suspension", "shock", "shocks", "steerer",
-    "khung", "suon", "moi han", "cho han", "vet nut", "bi nut", "gay doi", "gay ngang",
-    "frame", "frames", "weld", "welds", "crack", "cracks", "cracked",
-    "tai nan", "bi dam", "bi dung", "bi tong", "bi te", "te xe", "nga xe", "bi nga", "crash", "crashed",
-    "khong an", "ko an", "k an", "khong dung", "ko dung", "wont stop", "cant stop", "cannot stop",
-)
-private val LOOSE_PARTS = setOf(
-    "tay lai", "ghi dong", "co xe", "co lai", "chen co", "po tang", "potang",
-    "handlebar", "handlebars", "stem", "headset", "steering",
-    "banh", "vanh", "nieng", "truc", "cam", "tam xe", "nan hoa", "moay o", "dum",
-    "wheel", "wheels", "axle", "axles", "spoke", "spokes", "rim", "rims",
-    "lop", "vo", "tyre", "tyres", "tire", "tires",
-)
-private val LOOSE_FAULTS = setOf(
-    "long", "ro", "lung lay", "lac", "lech", "cong", "meo", "gay", "ket", "rot", "roi",
-    "loose", "play", "wobble", "wobbly", "bent", "broken", "broke", "snapped", "buckled", "warped",
-    "phong", "phu", "bulge", "bulges", "bulging", "bubble",
-)
-private val SAFE_CLAUSE = Regex(
-    "^\\s*(?:khong phai (?:do |tai |loi )?(?:phanh|thang|phuoc|khung|suon)"
-        + "|(?:phanh|thang|phuoc|khung|suon)(?: xe)?(?: van| con| deu)? (?:tot|ok|okay|binh thuong|an)"
-        + "|(?:the |my )?(?:brakes?|forks?|frame)(?: is| are| work| works)? (?:fine|ok|okay|good)"
-        + "|(?:lau|rua|ve sinh|clean|wash) (?:the |my )?(?:frame|khung|suon))\\s*$",
-)
-
-private fun foldText(text: String): String {
-    val normalized = Normalizer.normalize(text.lowercase(), Normalizer.Form.NFD)
-    val stripped = DIACRITICS.matcher(normalized).replaceAll("").replace('đ', 'd')
-    return NON_WORD.matcher(stripped).replaceAll(" ").trim()
-}
-
-private fun wordsContain(words: List<String>, terms: Set<String>): Boolean = terms.any { term ->
-    val parts = term.split(' ')
-    if (parts.size == 1) {
-        parts[0] in words
-    } else {
-        (0..words.size - parts.size).any { i -> parts.indices.all { j -> words[i + j] == parts[j] } }
-    }
-}
-
-/** True when customer fault text names a brake, fork, frame, steering or wheel fault. */
-fun unsafeToRide(text: String): Boolean {
-    if (text.isBlank()) return false
-    return text.split('.', ',', ';', ':', '!', '?', '\n').any { clause ->
-        val clean = HARMLESS_THANG.matcher(foldText(clause)).replaceAll(" ").trim()
-        if (clean.isEmpty() || SAFE_CLAUSE.matches(clean)) return@any false
-        val words = clean.split(' ').filter { it.isNotEmpty() }
-        wordsContain(words, DANGER_TERMS) || (wordsContain(words, LOOSE_PARTS) && wordsContain(words, LOOSE_FAULTS))
     }
 }

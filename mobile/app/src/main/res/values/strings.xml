@@ -136,6 +136,12 @@
     <string name="assistant_new_chat">New chat</string>
     <string name="assistant_hello">Looking for a bike, your size, a price, delivery or a repair? Ask Tori using live shop records.</string>
     <string name="assistant_about_product">Ask Tori AI about this product or pick a question below.</string>
+    <string name="assistant_starter_product_1">Which size fits me?</string>
+    <string name="assistant_starter_product_2">Which store has this in stock?</string>
+    <string name="assistant_starter_product_3">What is in the box?</string>
+    <string name="assistant_starter_home_1">Commuter bikes under 20 million VND</string>
+    <string name="assistant_starter_home_2">What size should I try at 170 cm?</string>
+    <string name="assistant_starter_home_3">How do returns work?</string>
     <string name="assistant_privacy">AI can be wrong. Do not enter names, phone numbers, email addresses, street addresses, ID numbers, or payment details.</string>
     <string name="assistant_input_hint">Message Tori…</string>
     <string name="assistant_send">Send</string>

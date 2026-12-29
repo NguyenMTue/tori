@@ -135,6 +135,12 @@
     <string name="assistant_new_chat">Chat mới</string>
     <string name="assistant_hello">Bạn cần tìm xe, chọn cỡ, hỏi giá, phí giao hay sửa xe? Hỏi Tori từ dữ liệu thật của cửa hàng.</string>
     <string name="assistant_about_product">Hỏi AI Tori về sản phẩm này hoặc chọn một câu gợi ý bên dưới.</string>
+    <string name="assistant_starter_product_1">Xe này hợp cỡ nào?</string>
+    <string name="assistant_starter_product_2">Còn hàng ở cửa hàng nào?</string>
+    <string name="assistant_starter_product_3">Trong hộp có gì?</string>
+    <string name="assistant_starter_home_1">Xe đi làm dưới 20 triệu</string>
+    <string name="assistant_starter_home_2">Mình cao 1m70 thì đi cỡ nào?</string>
+    <string name="assistant_starter_home_3">Mua rồi đổi trả thế nào?</string>
     <string name="assistant_privacy">AI có thể sai. Đừng nhập tên, số điện thoại, email, địa chỉ, số giấy tờ hay thông tin thanh toán.</string>
     <string name="assistant_input_hint">Nhắn cho Tori…</string>
     <string name="assistant_send">Gửi</string>

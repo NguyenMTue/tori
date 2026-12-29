@@ -35,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.core.os.LocaleListCompat
 import androidx.lifecycle.compose.LifecycleStartEffect
@@ -155,7 +156,21 @@ private fun ToriNav(opened: String?, onOpened: () -> Unit) {
     val app = context.applicationContext as App
     val api = app.api
     val cart = viewModel { CartViewModel(api) }
-    val account = viewModel { AccountViewModel(api, app::owner, onSignOut = app::forgetVisits, onSession = cart::restart) }
+    val assistant = viewModel { AssistantViewModel(api, app.assistant) }
+    val account = viewModel {
+        AccountViewModel(
+            api,
+            app::owner,
+            onSignOut = {
+                app.forgetVisits()
+                assistant.clearLocal()
+            },
+            onSession = {
+                cart.restart()
+                assistant.clearLocal()
+            },
+        )
+    }
     val cartState by cart.state.collectAsStateWithLifecycle()
 
     val backStack = rememberNavBackStack(Main(Tab.BIKES))
@@ -209,6 +224,7 @@ private fun ToriNav(opened: String?, onOpened: () -> Unit) {
                     entry<Product> { key -> ProductRoute(key.slug, key.gear, cart, ::back, ::open3d, onOpenCart = { select(Tab.CART) }, onTestRide = { backStack.add(TestRide(key.slug, it)) }) }
                     entry<Assistant> { key ->
                         AssistantRoute(
+                            model = assistant,
                             viewingSlug = key.viewing,
                             cart = cart,
                             onBack = ::back,
@@ -246,7 +262,8 @@ private fun ToriNav(opened: String?, onOpened: () -> Unit) {
                     }
                 },
             )
-            if (current is Main || current is Product) {
+            val showAssistant = (current is Main && (current.tab == Tab.BIKES || current.tab == Tab.GEAR)) || current is Product
+            if (showAssistant) {
                 FloatingActionButton(
                     onClick = { backStack.add(Assistant((current as? Product)?.slug)) },
                     modifier = Modifier
@@ -468,6 +485,7 @@ private fun WorkshopRoute(cart: CartViewModel, onBooked: (id: String) -> Unit, o
 
 @Composable
 private fun AssistantRoute(
+    model: AssistantViewModel,
     viewingSlug: String?,
     cart: CartViewModel,
     onBack: () -> Unit,
@@ -476,8 +494,6 @@ private fun AssistantRoute(
     onOpenBikes: () -> Unit,
     onOpenStaff: () -> Unit,
 ) {
-    val app = LocalContext.current.applicationContext as App
-    val model = viewModel(key = "assistant") { AssistantViewModel(app.api, app.assistant) }
     val state by model.state.collectAsStateWithLifecycle()
     val locale = stringResource(R.string.api_locale)
     AssistantScreen(

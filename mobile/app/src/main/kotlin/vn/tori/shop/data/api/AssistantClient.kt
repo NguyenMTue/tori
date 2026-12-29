@@ -2,9 +2,11 @@ package vn.tori.shop.data.api
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -17,6 +19,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
+import java.util.concurrent.TimeUnit
 
 @Serializable
 data class ChatAsk(
@@ -88,7 +91,8 @@ sealed interface AssistantEvent {
 
 class AssistantStreamException(val code: String) : Exception(code)
 
-class AssistantClient(private val origin: String, private val client: OkHttpClient) {
+class AssistantClient(private val origin: String, client: OkHttpClient) {
+    private val streamClient = client.newBuilder().readTimeout(30, TimeUnit.SECONDS).build()
     private val sseJson = Json { ignoreUnknownKeys = true }
 
     suspend fun stream(ask: ChatAsk, onEvent: (AssistantEvent) -> Unit) = withContext(Dispatchers.IO) {
@@ -98,12 +102,19 @@ class AssistantClient(private val origin: String, private val client: OkHttpClie
             .header("Accept", "text/event-stream")
             .post(body)
             .build()
-        val call = client.newCall(request)
-        val cancellation = currentCoroutineContext()[Job]?.invokeOnCompletion { call.cancel() }
+        val call = streamClient.newCall(request)
+        val canceller = launch {
+            try {
+                awaitCancellation()
+            } finally {
+                call.cancel()
+            }
+        }
         try {
             call.execute().use { response ->
                 if (!response.isSuccessful) {
                     val errorBody = response.body.string()
+                    currentCoroutineContext().ensureActive()
                     if (response.code == 409 && isBotPaused(errorBody)) {
                         throw AssistantStreamException("bot_paused")
                     }
@@ -136,20 +147,24 @@ class AssistantClient(private val origin: String, private val client: OkHttpClie
                         line.startsWith("data:") -> dataLines += line.removePrefix("data:").removePrefix(" ")
                     }
                 }
+                currentCoroutineContext().ensureActive()
                 if (!finished && (eventName != null || dataLines.isNotEmpty())) flush()
+                currentCoroutineContext().ensureActive()
                 if (!finished) throw AssistantStreamException("assistant_interrupted")
             }
         } catch (error: CancellationException) {
             throw error
         } catch (error: AssistantStreamException) {
+            currentCoroutineContext().ensureActive()
             throw error
         } catch (_: IOException) {
-            if (!currentCoroutineContext().isActive) throw CancellationException()
+            currentCoroutineContext().ensureActive()
             throw AssistantStreamException("offline")
         } catch (_: SerializationException) {
+            currentCoroutineContext().ensureActive()
             throw AssistantStreamException("assistant_unavailable")
         } finally {
-            cancellation?.dispose()
+            canceller.cancel()
         }
     }
 

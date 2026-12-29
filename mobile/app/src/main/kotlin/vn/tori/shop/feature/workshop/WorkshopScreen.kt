@@ -163,8 +163,11 @@ private fun FaultCard(
     onSuggest: () -> Unit,
     onChooseSuggested: (String) -> Unit,
 ) {
-    val suggested = state.suggestedCode?.let { code -> state.services.find { it.code == code } }
-        ?: state.services.find { it.code == "repair-assessment" }.takeIf { state.unsafe }
+    val suggested = if (state.unsafe) {
+        state.services.find { it.code == "repair-assessment" }
+    } else {
+        state.suggestedCode?.let { code -> state.services.find { it.code == code } }
+    }
     Card(colors = CardDefaults.cardColors(MaterialTheme.colorScheme.surface)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             OutlinedTextField(

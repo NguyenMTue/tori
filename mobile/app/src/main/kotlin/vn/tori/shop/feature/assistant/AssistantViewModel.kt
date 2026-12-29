@@ -61,21 +61,23 @@ class AssistantViewModel(
     val state: StateFlow<AssistantState> = mutableState.asStateFlow()
 
     private var streamJob: Job? = null
+    private var activeTurnKey: String? = null
 
     fun send(question: String, locale: String, viewing: String? = null) {
         val message = question.trim().take(MAX_QUESTION_LENGTH)
         if (message.isEmpty() || state.value.busy) return
         val key = UUID.randomUUID().toString()
         val productIds = (listOfNotNull(viewing) + state.value.recentProducts).distinct().take(MAX_RECENT_PRODUCTS)
+        streamJob?.cancel()
+        activeTurnKey = key
         mutableState.update { old ->
             val kept = old.turns.takeLast(MAX_KEPT_TURNS - 1)
             old.copy(turns = kept + ChatTurn(key = key, question = message), busy = true)
         }
-        streamJob?.cancel()
         streamJob = viewModelScope.launch {
             try {
                 assistant.stream(ChatAsk(message, locale, productIds, viewing)) { event ->
-                    applyEvent(key, event)
+                    if (activeTurnKey == key) applyEvent(key, event)
                 }
             } catch (_: CancellationException) {
                 updateTurn(key) { turn ->
@@ -87,27 +89,37 @@ class AssistantViewModel(
                 }
             } catch (error: AssistantStreamException) {
                 updateTurn(key) { turn ->
-                    turn.copy(
-                        cards = emptyList(),
-                        comparison = false,
-                        proposal = null,
-                        noticeCode = error.code,
-                        cut = turn.text.isNotEmpty(),
-                        state = TurnState.FAILED,
-                    )
+                    if (activeTurnKey != key || turn.state == TurnState.STOPPED) {
+                        turn
+                    } else {
+                        turn.copy(
+                            cards = emptyList(),
+                            comparison = false,
+                            proposal = null,
+                            noticeCode = error.code,
+                            cut = turn.text.isNotEmpty(),
+                            state = TurnState.FAILED,
+                        )
+                    }
                 }
             } finally {
+                val stillCurrent = activeTurnKey == key
+                if (stillCurrent) {
+                    activeTurnKey = null
+                    streamJob = null
+                }
                 mutableState.update { old ->
                     val settled = old.turns.map { turn ->
                         if (turn.key == key && turn.state == TurnState.ASKING) turn.copy(state = TurnState.FAILED) else turn
                     }
-                    old.copy(turns = settled, busy = false)
+                    old.copy(turns = settled, busy = if (stillCurrent) false else old.busy)
                 }
             }
         }
     }
 
     fun stop() {
+        activeTurnKey = null
         streamJob?.cancel()
         streamJob = null
         mutableState.update { old ->
@@ -124,10 +136,15 @@ class AssistantViewModel(
         }
     }
 
-    fun reset() {
+    fun clearLocal() {
+        activeTurnKey = null
         streamJob?.cancel()
         streamJob = null
         mutableState.value = AssistantState()
+    }
+
+    fun reset() {
+        clearLocal()
         viewModelScope.launch { load { api.forgetChat() } }
     }
 
