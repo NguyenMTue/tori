@@ -217,6 +217,16 @@ def test_compare_rejects_every_model_proposal_for_an_ambiguous_split(
             {"alpha": "alpha", "beta": "beta", "and-beta": "and beta"},
             ["alpha", "beta"],
         ),
+        (
+            "Compare Alpha with with Beta",
+            {
+                "alpha": "alpha",
+                "alpha-with": "alpha with",
+                "with-beta": "with beta",
+                "beta": "beta",
+            },
+            ["alpha", "with-beta"],
+        ),
     ],
 )
 def test_compare_keeps_ambiguous_alternative_splits(

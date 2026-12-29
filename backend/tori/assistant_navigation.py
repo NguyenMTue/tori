@@ -79,8 +79,8 @@ _verbs = {
     "open_bike": r"open|mo",
 }
 _separators = (
-    re.compile(r",\s*"),
-    re.compile(r",\s*(?:and|va) | (?:and|va|voi|with|vs\.?) "),
+    re.compile(r"(?=(,\s*))"),
+    re.compile(r"(?=(,\s*(?:and|va) | (?:and|va|voi|with|vs\.?) ))"),
 )
 
 
@@ -117,14 +117,11 @@ def _comparison_options(
     if remaining > 1:
         for pattern in _separators:
             for separator in pattern.finditer(request):
-                candidates = _bike_candidates(
-                    request[: separator.start()], names, allow_short=True
-                )
+                start, end = separator.span(1)
+                candidates = _bike_candidates(request[:start], names, allow_short=True)
                 if not candidates:
                     continue
-                for tail in _comparison_options(
-                    request[separator.end() :], names, remaining - 1
-                ):
+                for tail in _comparison_options(request[end:], names, remaining - 1):
                     for slug in candidates:
                         yield (slug, *tail)
 
