@@ -139,3 +139,26 @@ test("an unavailable model falls back to both photos and keeps the table", async
   await expect(page.getByRole("table", { name: "So sánh xe đạp." })).toBeVisible();
   await expect(section).toHaveCount(0);
 });
+
+test("a pre-owned bike without a model compares as a photo without loading 3D", async ({ page }) => {
+  const slug = "used-compare-bike";
+  const name = "Inspected pre-owned bike";
+  const photo = "/cutouts/giant-escape-disc-2.webp";
+  const requests: string[] = [];
+  page.on("request", (request) => {
+    const path = new URL(request.url()).pathname;
+    if (three.test(path)) requests.push(path);
+  });
+  await page.route((url) => url.pathname === `/api/bikes/${slug}`, (route) => route.fulfill({ json: {
+    slug, name, category: "city", specs: {}, variants: [], provenance: {},
+    photos: [{ url: photo, alt: name }], pre_owned: { unit_code: "USED-COMPARE" }, media: null,
+  } }));
+  await page.goto(`/compare?bike=${slug}&bike=giant-escape-disc-2`);
+  const table = page.getByRole("table", { name: "So sánh xe đạp." });
+  await expect(table.getByRole("img", { name })).toBeVisible();
+  await expect(table.getByRole("img", { name })).toHaveAttribute("src", photo);
+  await expect(table.getByRole("link", { name })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Góc nhìn 3D" })).toHaveCount(0);
+  await page.waitForLoadState("networkidle");
+  expect(requests).toEqual([]);
+});

@@ -9,6 +9,7 @@ import { NativeSelect, NativeSelectOption } from "./components/ui/native-select"
 import { Skeleton } from "./components/ui/skeleton";
 import { Switch } from "./components/ui/switch";
 import { ReloadOrHome } from "./lazy-page";
+import { ProductPhoto } from "./media";
 import { RateCredit } from "./rate-credit";
 import { Loading, Nothing } from "./states";
 import { useResource } from "./use-resource";
@@ -100,6 +101,10 @@ export function Comparison({ locale, currency }: Display) {
       <table role="table" className="comparison" aria-label={title} style={{ "--bikes": columns.length } as CSSProperties}>
         <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col" className="sr-only">{vi ? "Thông tin" : "Details"}</th>
           {columns.map(({ slug, bike }) => <th role="columnheader" scope="col" key={slug}>
+            {bike?.pre_owned && <span className="shop-photo" data-plain>
+              <ProductPhoto slug={slug} path={bike.photos?.[0]?.url ?? bike.provenance.photos?.[0]?.url}
+                name={bike.name} locale={locale} upload sizes="(max-width: 760px) 40vw, 25vw" />
+            </span>}
             {bike ? <Link to={`/bikes/${encodeURIComponent(slug)}`}>{bike.name}</Link> : (vi ? "Xe không có sẵn" : "Bike unavailable")}
           </th>)}
         </tr></thead>
