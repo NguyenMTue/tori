@@ -68,6 +68,17 @@ for (const colorScheme of ["light", "dark"] as const) {
   });
 }
 
+test("shows the Marlin recall on a chat cart proposal", async ({ page }) => {
+  const { hear } = await chatServer(page);
+  await page.goto("/");
+  await open(page).click();
+  await field(page).fill("Thêm Trek Marlin 6 vào giỏ");
+  await field(page).press("Enter");
+  await hear("proposal", { id: "marlin-offer", sku: "TORI-2", slug: "trek-marlin-6-gen-3", name: "Trek Marlin 6 Gen 3", options: {}, unit_vnd: 15000000, quantity: 1, previous_quantity: 0, expires_at: "2027-01-01T10:30:00Z" });
+  await hear("done", done);
+  await expect(panelOf(page).getByText("Thu hồi một số xe Trek Marlin · Kiểm tra số sê-ri WTU với Trek trước khi đi xe")).toBeVisible();
+});
+
 for (const reducedMotion of ["no-preference", "reduce"] as const) {
   test("an answer runs in like water, motion " + reducedMotion, async ({ page }) => {
     await page.emulateMedia({ reducedMotion });

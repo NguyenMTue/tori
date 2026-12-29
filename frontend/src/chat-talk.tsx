@@ -11,6 +11,7 @@ import { Checkbox } from "./components/ui/checkbox";
 import { Textarea } from "./components/ui/textarea";
 import { extraPart } from "./lazy-page";
 import { ProductPhoto } from "./media";
+import { RecallWarning } from "./recall";
 import { optionText } from "./variant-choices";
 
 const VoiceInput = extraPart(async () => (await import("./voice-input")).VoiceInput);
@@ -179,6 +180,7 @@ export function Talk({ locale, threadId, getFilters, chosen = [], input, shop }:
                 <p>{[proposal.name, optionText(proposal.options, locale)].filter(Boolean).join(", ")}</p>
                 <p>{proposal.quantity} × {formatPrice(proposal.unit_vnd, locale, "VND")}</p>
                 <p>{copy.total}: {proposal.previous_quantity + proposal.quantity}</p>
+                <RecallWarning slug={proposal.slug} locale={locale} />
                 <small>{copy.expires} {shopTime(proposal.expires_at, locale)}</small>
                 <div className="chat-choices">
                   <Button disabled={chat.confirming || busy} onClick={() => void chat.confirm(index, proposal.id)}>{copy.confirm}</Button>

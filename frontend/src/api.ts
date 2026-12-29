@@ -82,6 +82,7 @@ export type MakerNote = MakerSource & Record<Locale, string>;
 type PublicMakerNote = MakerSource & { text: string };
 
 export interface BikeDetail {
+  recall?: { title: string; text: string; check: string; inquiry: string; source: string } | null;
   provenance: { photos?: { url: string; source_url: string; color?: string }[]; price?: { converted?: boolean } | null; brand?: string; geometry?: unknown; sources?: unknown };
   slug: string;
   name: string;
