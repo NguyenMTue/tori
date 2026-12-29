@@ -1,4 +1,5 @@
 import re
+from collections.abc import Iterator
 from typing import Annotated
 
 from anthropic.types import ToolParam
@@ -69,7 +70,7 @@ _filter = re.compile(
     r"(?:(?:filter|show(?: me)?|find(?: me)?|look for|loc|hien|tim|xem|cho (?:minh|em|toi) xem) "
     r"|(?P<availability>co |do you have |are there )|(?:any |what |which )?)"
     r"(?:(?:the|any|some|may|nhung|cac) )?(?P<leading>in-stock )?"
-    r"(?:bikes|bicycles|xe dap|xe)(?: nao)?(?: are| do you have)?"
+    r"(?:bikes|bicycles|xe dap|xe)(?: nao)?(?: that are| are| do you have)?"
     rf"(?: (?P<stock>{_stock}))?(?: (?:and |va )?{_price})?(?: (?:and |va )?(?P<trailing>{_stock}))?"
     rf"(?(availability)(?: khong)?)"
 )
@@ -88,6 +89,36 @@ def _bike_names(locale: Language) -> dict[str, str]:
             for item in goods(db, locale)
             if item["kind"] == "bike"
         }
+
+
+def _resolve_bike(
+    label: str, names: dict[str, str], *, allow_short: bool
+) -> str | None:
+    candidates = [slug for slug, name in names.items() if label == name]
+    if (
+        not candidates
+        and allow_short
+        and len(label) >= 3
+        and any(char.isalpha() for char in label)
+    ):
+        pattern = re.compile(rf"(?<!\w){re.escape(label)}(?!\w)")
+        candidates = [slug for slug, name in names.items() if pattern.search(name)]
+    return candidates[0] if len(candidates) == 1 else None
+
+
+def _comparison_options(
+    request: str, names: dict[str, str], remaining: int
+) -> Iterator[tuple[str, ...]]:
+    if (slug := _resolve_bike(request, names, allow_short=True)) is not None:
+        yield (slug,)
+    if remaining > 1:
+        for separator in _separator.finditer(request):
+            slug = _resolve_bike(request[: separator.start()], names, allow_short=True)
+            if slug is not None:
+                for tail in _comparison_options(
+                    request[separator.end() :], names, remaining - 1
+                ):
+                    yield (slug, *tail)
 
 
 def navigation_args(
@@ -113,34 +144,18 @@ def navigation_args(
         return action.model_dump(exclude_none=True) or None
     if not (matched := re.fullmatch(rf"(?:{_verbs[name]}) (.+)", request)):
         return None
-    if isinstance(action, CompareBikes):
-        slugs = action.bikes
-    elif isinstance(action, OpenBike):
-        slugs = [action.bike]
-    else:
-        return None
-    if len(set(slugs)) != len(slugs):
-        return None
     names = _bike_names(locale)
-    if any(slug not in names for slug in slugs):
-        return None
-    full_names = [names[slug] for slug in slugs]
-    if all(
-        list(names.values()).count(label) == 1 for label in full_names
-    ) and re.fullmatch(
-        _separator.pattern.join(re.escape(label) for label in full_names), matched[1]
-    ):
-        return action.model_dump()
     if isinstance(action, OpenBike):
-        return None
-    labels = _separator.split(matched[1])
-    if len(labels) != len(slugs):
-        return None
-    for label, slug in zip(labels, slugs, strict=True):
-        candidates = [key for key, value in names.items() if label == value]
-        if not candidates and len(label) >= 3 and any(char.isalpha() for char in label):
-            pattern = re.compile(rf"(?<!\w){re.escape(label)}(?!\w)")
-            candidates = [key for key, value in names.items() if pattern.search(value)]
-        if candidates != [slug]:
-            return None
-    return action.model_dump()
+        slug = _resolve_bike(matched[1], names, allow_short=False)
+        return action.model_dump() if slug == action.bike else None
+    if isinstance(action, CompareBikes) and len(set(action.bikes)) == len(action.bikes):
+        resolved: tuple[str, ...] | None = None
+        for option in _comparison_options(matched[1], names, 3):
+            if len(option) < 2 or len(set(option)) != len(option):
+                continue
+            if resolved is not None and resolved != option:
+                return None
+            resolved = option
+        if resolved == tuple(action.bikes):
+            return action.model_dump()
+    return None

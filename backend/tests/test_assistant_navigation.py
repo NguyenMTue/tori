@@ -36,6 +36,7 @@ from tori.catalogue import Language
         ("en", "Filter the in-stock bicycles below 17m", 17, True),
         ("en", "Bicycles in stock", None, True),
         ("en", "Can you show bikes under 25m for me?", 25, None),
+        ("en", "Show me bikes that are in stock", None, True),
     ],
 )
 def test_filter_checks_values_from_natural_requests(
@@ -103,6 +104,11 @@ def names(monkeypatch: pytest.MonkeyPatch) -> None:
             "Compare Brompton G Line with Roller Frame and Trek Marlin 6",
             ["g-line", "marlin"],
         ),
+        (
+            "en",
+            "Compare Brompton G Line with Roller Frame and Escape",
+            ["g-line", "escape"],
+        ),
     ],
 )
 def test_compare_checks_unique_catalogue_targets(
@@ -159,3 +165,33 @@ def test_navigation_rejects_non_requests_and_ambiguous_values(
         else {"bikes": ["escape", "fx-2"]}
     )
     assert assistant_navigation.navigation_args(name, args, message, locale) is None
+
+
+def test_compare_rejects_every_model_proposal_for_an_ambiguous_split(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        assistant_navigation,
+        "_bike_names",
+        lambda locale: {
+            "alpha": "alpha",
+            "beta": "beta",
+            "gamma": "gamma",
+            "alpha-beta": "alpha with beta",
+            "beta-gamma": "beta with gamma",
+        },
+    )
+    for bikes in (
+        ["alpha", "beta-gamma"],
+        ["alpha-beta", "gamma"],
+        ["alpha", "beta", "gamma"],
+    ):
+        assert (
+            assistant_navigation.navigation_args(
+                "compare_bikes",
+                {"bikes": bikes},
+                "Compare Alpha with Beta with Gamma",
+                "en",
+            )
+            is None
+        )
