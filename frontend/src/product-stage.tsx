@@ -253,7 +253,7 @@ export function ProductStage({ product, variant, choose, gear = false, worn = fa
         {recall && <section className="recall" aria-label={recall.title}>
           <strong>{recall.title}</strong>
           <p>{recall.text}</p>
-          <a href={recall.inquiry}>{recall.check}</a> · <a href={recall.source}>CPSC 27-126</a>
+          <a href={recall.inquiry}>{recall.check}</a> · <a href={recall.source}>{vi ? "Thông báo CPSC 27-126" : "CPSC notice 27-126"}</a>
         </section>}
       </div>
       {variant?.purchasable && <div className="product-buy on-wheel"><AddToCart key={variant.sku} sku={variant.sku} locale={locale} loose={gear && !worn} /></div>}

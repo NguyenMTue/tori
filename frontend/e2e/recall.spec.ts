@@ -12,7 +12,7 @@ for (const locale of ["vi", "en"]) for (const theme of ["light", "dark"] as cons
     await expect(notice).toContainText(vi ? "phuộc trước" : "fork can separate");
     await expect(notice).toContainText(vi ? "Chưa rõ xe bán tại Việt Nam" : "unclear whether bikes sold in Vietnam");
     const check = notice.getByRole("link", { name: vi ? "Kiểm tra số sê-ri (WTU) tại Trek" : "Check the serial number (WTU) at Trek" });
-    const source = notice.getByRole("link", { name: "CPSC 27-126" });
+    const source = notice.getByRole("link", { name: vi ? "Thông báo CPSC 27-126" : "CPSC notice 27-126" });
     await expect(check).toHaveAttribute("href", "https://www.trekbikes.com/us/en_US/marlin-recall-inquiry/");
     await expect(source).toHaveAttribute("href", "https://www.cpsc.gov/Recalls/2027/Trek-Bicycle-Recalls-Marlin-Bicycles-Due-to-Risk-of-Serious-Injury-from-Fall-Hazard");
     const buy = page.getByRole("button", { name: vi ? "Thêm vào giỏ" : "Add to cart", exact: true });
@@ -30,6 +30,6 @@ for (const locale of ["vi", "en"]) for (const theme of ["light", "dark"] as cons
     await expect(page.locator(".cart-trigger")).toHaveAccessibleName(vi ? "Giỏ hàng (1)" : "Cart (1)");
     await page.goto("/bikes/giant-escape-disc-2");
     await expect(page.getByRole("heading", { level: 1 })).toContainText("Escape");
-    await expect(page.getByText("CPSC 27-126")).toHaveCount(0);
+    await expect(page.locator(".recall")).toHaveCount(0);
   });
 }
