@@ -56,7 +56,7 @@ const useOnline = () => useSyncExternalStore(watchNetwork, () => navigator.onLin
 const time = (value: string, locale: Locale) => new Intl.DateTimeFormat(locale === "vi" ? "vi-VN" : "en-US", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Ho_Chi_Minh" }).format(new Date(value));
 const itemName = (item: CounterItem, locale: Locale) => (locale === "vi" ? item.name_vi : item.name_en) ?? item.sku;
 
-export function CounterSales({ locale, email, admin }: { locale: Locale; email: string; admin: boolean }) {
+export function CounterSales({ locale, email, admin, desktop = false }: { locale: Locale; email: string; admin: boolean; desktop?: boolean }) {
   const vi = locale === "vi";
   const { data: stores, error } = useAdminData<Store[]>("/admin/desk-stores");
   const [chosen, setChosen] = useState<number>();
@@ -65,18 +65,18 @@ export function CounterSales({ locale, email, admin }: { locale: Locale; email: 
     <h1>{vi ? "Bán tại quầy" : "Counter sales"}</h1>
     {!stores || store === undefined ? <LoadStatus locale={locale} error={error} /> : <>
       {stores.length > 1 && <div className="staff-actions"><StoreSelect stores={stores} value={store} setValue={setChosen} locale={locale} /></div>}
-      <Desk key={`${email} ${store}`} locale={locale} store={store} place={`tori-counter ${email} ${store}`} admin={admin} />
+      <Desk key={`${email} ${store}`} locale={locale} store={store} place={`tori-counter ${email} ${store}`} admin={admin} desktop={desktop} />
     </>}
   </>;
 }
 
-function Desk({ locale, store, place, admin }: { locale: Locale; store: number; place: string; admin: boolean }) {
+function Desk({ locale, store, place, admin, desktop }: { locale: Locale; store: number; place: string; admin: boolean; desktop: boolean }) {
   const [version, setVersion] = useState(0);
   const { data, error, setData } = useAdminData<Till>(`/admin/till/${store}?v=${version}`);
   const reload = useCallback(() => setVersion((value) => value + 1), []);
   if (!data) return <LoadStatus locale={locale} error={error} />;
   return <div className="staff-panels counter">
-    {data.shift && <Sale locale={locale} store={store} place={place} admin={admin} reload={reload} />}
+    {data.shift && <Sale locale={locale} store={store} place={place} admin={admin} reload={reload} desktop={desktop} />}
     <TillCount key={data.shift?.id ?? "closed"} locale={locale} store={store} shift={data.shift} setTill={setData} reload={reload} />
     <PastShifts locale={locale} shifts={data.past} />
   </div>;
@@ -159,7 +159,7 @@ function PastShifts({ locale, shifts }: { locale: Locale; shifts: Shift[] }) {
   </section>;
 }
 
-function Sale({ locale, store, place, admin, reload }: { locale: Locale; store: number; place: string; admin: boolean; reload: () => void }) {
+function Sale({ locale, store, place, admin, reload, desktop }: { locale: Locale; store: number; place: string; admin: boolean; reload: () => void; desktop: boolean }) {
   const vi = locale === "vi";
   const online = useOnline();
   const [cart, setCart] = useState<CounterCart>(() => loadCart(place));
@@ -279,7 +279,7 @@ function Sale({ locale, store, place, admin, reload }: { locale: Locale; store: 
       <p>{vi ? "Tổng" : "Total"} {money(sold.total_minor)} · {vi ? "khách đưa" : "received"} {money(sold.received_minor)}</p>
       <div className="staff-actions">
         <Button render={<Link to={`/admin/orders/${sold.order_id}/receipt`} />}>{vi ? "In phiếu" : "Print receipt"}</Button>
-        <Button variant="outline" render={<Link to={`/admin/orders/${sold.order_id}`} />}>{vi ? "Mở đơn hàng" : "Open the order"}</Button>
+        {!desktop && <Button variant="outline" render={<Link to={`/admin/orders/${sold.order_id}`} />}>{vi ? "Mở đơn hàng" : "Open the order"}</Button>}
         <Button variant="outline" onClick={() => { setSold(undefined); search.current?.focus(); }}>{vi ? "Khách tiếp theo" : "Next customer"}</Button>
       </div>
     </section>}
