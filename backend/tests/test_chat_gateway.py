@@ -12,9 +12,10 @@ from fastapi.testclient import TestClient
 from starlette.requests import Request
 
 from tori import assistant_ai
-from tori.assistant_budget import Reservation
+from tori.assistant_budget import Reservation, record, reserve, settle
 from tori.assistant_memory import Owner
 from tori.main import app
+from tori.models import AssistantTurn
 
 
 def test_limits_chat_before_admission() -> None:
@@ -66,7 +67,7 @@ def test_runtime_unavailable_keeps_chat(
 
     client_factory = httpx.AsyncClient
     monkeypatch.setattr(
-        assistant_ai.httpx,
+        httpx,
         "AsyncClient",
         lambda **kwargs: client_factory(
             transport=httpx.MockTransport(unavailable), **kwargs
@@ -128,7 +129,7 @@ def test_runtime_interruption_continues_the_same_turn(
 
     client_factory = httpx.AsyncClient
     monkeypatch.setattr(
-        assistant_ai.httpx,
+        httpx,
         "AsyncClient",
         lambda **kwargs: client_factory(
             transport=httpx.MockTransport(
@@ -190,7 +191,7 @@ def test_runtime_deadline_falls_back_to_one_answer(
 
     client_factory = httpx.AsyncClient
     monkeypatch.setattr(
-        assistant_ai.httpx,
+        httpx,
         "AsyncClient",
         lambda **kwargs: client_factory(transport=httpx.MockTransport(relay), **kwargs),
     )
@@ -246,13 +247,13 @@ def test_runtime_stop_settles_inflight_budget(
 
         async def threadpool(operation: object, *args: object) -> object:
             nonlocal committed
-            if operation is assistant_ai.reserve:
+            if operation is reserve:
                 if stop_at == "reserve":
                     entered.set()
                     await release.wait()
                 committed += reservation.maximum
                 return reservation
-            if operation is assistant_ai.settle:
+            if operation is settle:
                 if stop_at == "settle":
                     entered.set()
                     await release.wait()
@@ -260,9 +261,9 @@ def test_runtime_stop_settles_inflight_budget(
                 assert item is reservation and isinstance(actual, int)
                 committed += actual - reservation.maximum
                 return None
-            assert operation is assistant_ai.record
+            assert operation is record
             (saved,) = args
-            assert isinstance(saved, assistant_ai.AssistantTurn)
+            assert isinstance(saved, AssistantTurn)
             recorded.append(saved.mode)
             return None
 
