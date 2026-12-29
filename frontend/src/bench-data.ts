@@ -16,7 +16,7 @@ export interface BenchItem {
   fit: { result: FitResult; reason: string; host_spec: string | null; attachment_spec: string | null };
 }
 
-/** Mount points drawn on the bike, in the order of the 3D anchors in bench-scene.js. */
+/** Controls for the illustrated bike. */
 export const points = [
   { mount: "handlebar", vi: "Chuông", en: "Bell" },
   { mount: "lamp", vi: "Đèn trước", en: "Front light" },

@@ -34,6 +34,7 @@ export function RideBench({ locale, currency }: Display) {
   const [choice, setChoice] = useState<string>();
   const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set());
   const [focus, setFocus] = useState<Mount>();
+  const [fitted, setFitted] = useState<ReadonlySet<Preview>>(new Set());
   const [preview, setPreview] = useState<Preview>();
   const [sceneStatus, setSceneStatus] = useState<SceneStatus>("still");
   const [opening, setOpening] = useState(() => bikeSlug === firstBike && !matchMedia(phone).matches && !matchMedia(motionPreference).matches);
@@ -43,7 +44,8 @@ export function RideBench({ locale, currency }: Display) {
   const stage = useRef<HTMLDivElement>(null);
   const headline = useRef<HTMLHeadingElement>(null);
   const scene = useRef<BenchScene>(null);
-  const sceneState = useRef<{ mounted: ReadonlySet<Mount>; focus?: Mount; preview?: Preview; reduced: boolean }>({ mounted: new Set(), reduced: matchMedia(motionPreference).matches });
+  const sceneState = useRef<{ mounted: ReadonlySet<Mount | Preview>; focus?: Mount; preview?: Preview; reduced: boolean }>({ mounted: new Set(), reduced: matchMedia(motionPreference).matches });
+  const previewButton = useRef<HTMLButtonElement>(null);
   const rotateButton = useRef<HTMLButtonElement>(null);
   const requested = useRef<"open" | "preview" | undefined>(undefined);
 
@@ -94,15 +96,20 @@ export function RideBench({ locale, currency }: Display) {
   const mountedKey = [...mounted].join();
 
   useEffect(() => {
-    sceneState.current = { ...sceneState.current, mounted, focus, preview };
+    sceneState.current = { ...sceneState.current, mounted: new Set([...mounted, ...fitted]), focus, preview };
     scene.current?.update();
     // mountedKey stands for the derived set, which is new on every render.
-  }, [mountedKey, focus, preview]);
+  }, [mountedKey, fitted, focus, preview]);
 
   useEffect(() => {
     if (!preview) return;
     const escape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setPreview(undefined);
+      if (event.key === "Escape") {
+        if (document.activeElement?.classList.contains("bench-remove")) {
+          previewButton.current?.focus();
+        }
+        setPreview(undefined);
+      }
     };
     window.addEventListener("keydown", escape);
     return () => window.removeEventListener("keydown", escape);
@@ -127,7 +134,6 @@ export function RideBench({ locale, currency }: Display) {
   useEffect(() => {
     if (!opening || !canvas.current || !stage.current) return;
     const host = canvas.current;
-    const plane = stage.current;
     let cancelled = false;
     setSceneStatus("loading");
     const start = performance.now();
@@ -135,10 +141,6 @@ export function RideBench({ locale, currency }: Display) {
     function close() {
       scene.current?.dispose();
       scene.current = null;
-      for (const { mount } of points) {
-        plane.style.removeProperty("--" + mount + "-x");
-        plane.style.removeProperty("--" + mount + "-y");
-      }
     }
     function lost() {
       failed = true;
@@ -151,10 +153,6 @@ export function RideBench({ locale, currency }: Display) {
         manual: !!requested.current,
         startedAt: !requested.current && !sceneState.current.reduced ? start : undefined,
         current: () => sceneState.current,
-        anchor(id, x, y) {
-          plane.style.setProperty("--" + id + "-x", x + "%");
-          plane.style.setProperty("--" + id + "-y", y + "cqh");
-        },
         lost,
       }).then((opened) => {
         if (cancelled) { opened?.dispose(); return; }
@@ -257,18 +255,27 @@ export function RideBench({ locale, currency }: Display) {
                 const id = point.mount === "handlebar" ? "bell" : "lamp";
                 const active = preview === id;
                 return <div className="bench-point" data-mount={point.mount} key={point.mount}>
-                  <span className="bench-leader" aria-hidden="true" />
-                  <button type="button" aria-pressed={active} aria-describedby={active ? "bench-cue" : undefined}
+                  <button type="button" ref={active ? previewButton : undefined} aria-pressed={active ? undefined : fitted.has(id)} aria-expanded={active}
+                    aria-describedby={active ? "bench-cue" : undefined}
                     onClick={() => {
                       setFocus(undefined);
+                      if (!fitted.has(id)) setFitted(new Set(fitted).add(id));
                       setPreview(active ? undefined : id);
                       if (!active && sceneStatus === "still") {
                         requested.current = "preview";
                         setOpening(true);
                       }
                     }}>
-                    <span aria-hidden="true">{active ? "×" : "↗"}</span>{point[locale]}
+                    <span aria-hidden="true">{active ? "←" : fitted.has(id) ? "✓" : "↗"}</span>
+                    {active ? (vi ? "Toàn xe" : "Full bike") : point[locale]}
                   </button>
+                  {active && <button type="button" className="bench-remove" onClick={() => {
+                    const next = new Set(fitted);
+                    next.delete(id);
+                    setFitted(next);
+                    setPreview(undefined);
+                    previewButton.current?.focus();
+                  }}>{vi ? (id === "bell" ? "Tháo chuông" : "Tháo đèn") : (id === "bell" ? "Remove bell" : "Remove light")}</button>}
                 </div>;
               }
               const item = picked.find(({ place }) => place === point.mount)
@@ -278,7 +285,6 @@ export function RideBench({ locale, currency }: Display) {
               const on = ok && mounted.has(point.mount);
               return <div className="bench-point" data-mount={point.mount} key={point.mount}>
                 {on && item.poster_path && <img className="bench-still-part" alt="" src={item.poster_path} />}
-                <span className="bench-leader" aria-hidden="true" />
                 <button type="button" aria-pressed={ok ? on : undefined} data-current={selected?.slug === item.slug}
                   onClick={() => choose(item)}><span aria-hidden="true">{!ok ? "›" : on ? "−" : "+"}</span>{point[locale]}</button>
               </div>;

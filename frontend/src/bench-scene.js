@@ -116,7 +116,7 @@ export async function openScene(host, options) {
   // Rear axle at (0, .35), front axle at (1.099, .35), wheel radius .35, ground at y 0.
   const part = (...pieces) => {
     const group = new Group();
-    group.add(...pieces);
+    if (pieces.length) group.add(...pieces);
     group.scale.setScalar(scale);
     return group;
   };
@@ -159,7 +159,7 @@ export async function openScene(host, options) {
 
   // Both clamp centres follow the curved bar in city.glb, in metres.
   const bellMount = at(.885, 1.0165, .066);
-  const lampMount = at(.887, 1.016, .046);
+  const lampMount = at(.887, 1.016, -.046);
   const bell = part();
   bell.rotation.y = -.26;
   const mounts = [
@@ -203,7 +203,7 @@ export async function openScene(host, options) {
     pending = 0;
     const now = performance.now();
     const state = options.current();
-    if (state.preview === "bell" && !bellRequested) {
+    if (state.mounted.has("bell") && !bellRequested) {
       bellRequested = true;
       unlessQuiet((heard) => loader.loadAsync("/bench/bell.glb", heard)).then(({ scene }) => {
         if (disposed) return;
@@ -253,7 +253,9 @@ export async function openScene(host, options) {
       point.y = pivot.y;
       pivot.lerp(point, .32 * close);
     }
-    const base = Math.max(3.35, 5.48 / camera.aspect);
+    // Reserve the phone's two button columns until the camera moves in.
+    const available = width <= 700 ? Math.max(width / 3, width - 188 * (1 - zoom)) : width;
+    const base = Math.max(3.35, 5.48 * height / available);
     camera.position.set(pivot.x + .05 + sweep * .94, pivot.y + .43 - sweep * .91,
       base * (1 - sweep * .22 - close * .18));
     camera.lookAt(pivot);
@@ -276,7 +278,6 @@ export async function openScene(host, options) {
       const mount = point.copy(bellMount).lerp(lampMount, side).applyEuler(root.rotation);
       const distance = scale * (.235 + side * .05);
       mount.y += .025 * scale;
-      mount.x += distance * .277 * Math.min(.7, camera.aspect * .34);
       // Ease distance geometrically so the last few centimetres do not rush past.
       const ratio = distance / base;
       const travel = (1 - ratio ** zoom) / (1 - ratio);
@@ -286,7 +287,7 @@ export async function openScene(host, options) {
       camera.position.z += distance * travel;
       camera.lookAt(pivot);
     }
-    camera.updateProjectionMatrix();
+    camera.setViewOffset(width, height, width * .21 * zoom, 0, width, height);
     ambient.intensity = 1.87 - 1.25 * sweep;
     key.intensity = 3.83 - 3.43 * sweep;
     key.position.set(2 - 6.4 * sweep, 3.1, 3);
@@ -303,11 +304,6 @@ export async function openScene(host, options) {
       if (showing) model.visible = amount < 1;
     }
     renderer.render(scene, camera);
-    for (const [id, , origin] of mounts) {
-      if (id === "bell") continue;
-      point.copy(origin).applyEuler(root.rotation).project(camera);
-      options.anchor(id, (point.x + 1) * 50, (1 - point.y) * 50);
-    }
     if (host.dataset.opening === "true" && (performance.now() >= openingEnd || (dissolve === 1 && progress === 1))) {
       clearTimeout(openingTimer);
       finishOpening();

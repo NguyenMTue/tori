@@ -9,7 +9,6 @@ export interface BenchScene {
 export function openScene(host: HTMLElement, options: {
   manual: boolean;
   startedAt?: number;
-  current(): { mounted: ReadonlySet<Mount>; reduced: boolean; focus?: Mount; preview?: Preview };
-  anchor(id: Mount, x: number, y: number): void;
+  current(): { mounted: ReadonlySet<Mount | Preview>; reduced: boolean; focus?: Mount; preview?: Preview };
   lost(): void;
 }): Promise<BenchScene | undefined>;

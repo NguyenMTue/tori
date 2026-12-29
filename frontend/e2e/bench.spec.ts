@@ -447,28 +447,55 @@ test("previews the bell and front light without purchasing either", async ({ pag
   const bell = page.getByRole("button", { name: "Chuông", exact: true });
   const light = page.getByRole("button", { name: "Đèn trước", exact: true });
   const cue = page.locator("#bench-cue");
+  const back = page.getByRole("button", { name: "Toàn xe", exact: true });
   await light.press("Enter");
   await expect(page.locator('.bench-canvas[data-detail="true"] canvas')).toBeVisible();
-  await expect(light).toBeFocused();
+  await expect(back).toBeFocused();
   await expect(cue).toContainText("Cần kiểm tra");
   expect(bells).toHaveLength(0);
   await bell.press("Space");
-  await expect(bell).toHaveAttribute("aria-pressed", "true");
-  await expect(bell).toHaveAccessibleDescription(/Chưa rõ/);
+  await expect(back).toBeFocused();
+  await expect(back).toHaveAccessibleDescription(/Chưa rõ/);
   await expect.poll(() => bells.length).toBe(1);
   await expect(page.getByTestId("bench-total")).toHaveText(total);
   await expect(page.locator(".bench-items [aria-pressed=true]")).toHaveCount(0);
   expect((await panel.boundingBox())!.y).toBe(top);
   await page.keyboard.press("Escape");
   await expect(bell).toBeFocused();
+  await expect(bell).toHaveAttribute("aria-pressed", "true");
+  await expect(light).toHaveAttribute("aria-pressed", "true");
   await expect(cue).toBeEmpty();
   await expect(page.locator(".bench-canvas")).toHaveAttribute("data-detail", "false");
   await page.setViewportSize({ width: 768, height: 900 });
-  await page.locator(".site-header select").selectOption("en");
-  const english = page.getByRole("button", { name: "Bell", exact: true });
-  await english.click();
-  await expect(cue).toContainText("No fit data");
-  await english.click();
-  await expect(cue).toBeEmpty();
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+    for (const language of ["vi", "en"]) {
+      await page.locator(".site-header select").selectOption(language);
+      for (const mount of ["handlebar", "lamp"]) {
+        const trigger = page.locator(`.bench-point[data-mount="${mount}"] button`).first();
+        await trigger.click();
+        await expect(trigger).toHaveAttribute("aria-expanded", "true");
+        await expect(cue).toContainText(mount === "handlebar" ? /No fit data|Chưa rõ/ : /Check the clamp|Cần kiểm tra/);
+        const boxes = await page.locator(".bench-stage button:visible, #bench-cue").evaluateAll((nodes) =>
+          nodes.map((node) => node.getBoundingClientRect().toJSON()));
+        for (const [index, a] of boxes.entries()) {
+          expect(a.right).toBeLessThanOrEqual(768);
+          for (const b of boxes.slice(index + 1)) {
+            expect(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top).toBeTruthy();
+          }
+        }
+        await trigger.click();
+        await expect(trigger).toHaveAttribute("aria-pressed", "true");
+      }
+    }
+  }
+  for (const name of ["Bell", "Front light"]) {
+    const trigger = page.getByRole("button", { name, exact: true });
+    await trigger.click();
+    await page.locator(".bench-remove").press("Enter");
+    await expect(trigger).toBeFocused();
+    await expect(trigger).toHaveAttribute("aria-pressed", "false");
+  }
+  await expect(page.locator(".bench-items [aria-pressed=true]")).toHaveCount(0);
   expect(bells).toHaveLength(1);
 });

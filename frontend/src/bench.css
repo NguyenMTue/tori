@@ -108,58 +108,40 @@ main:has(.ride-bench) { max-width: none; padding-inline: 0; }
   inset: 78% 22% 1%;
   background: radial-gradient(ellipse at center, var(--bench-shadow), transparent 67%);
   transform: skewX(-15deg);
-}
-.bench-point {
-  --dy: max(var(--label-offset), calc(var(--label-floor, 0px) - var(--y)));
+}.bench-point {
   position: absolute;
-  left: var(--x);
-  top: var(--y);
-  width: 0;
-  height: 0;
+  inset: 0;
+  pointer-events: none;
 }
-.bench-point[data-mount="handlebar"] { --x: var(--handlebar-x); --y: var(--handlebar-y); --dx: 1.65rem; --label-offset: -.5rem; }
-.bench-point[data-mount="lamp"] { --x: var(--lamp-x); --y: var(--lamp-y); --dx: 2.25rem; --label-offset: 1.45rem; }
-.bench-point[data-mount="bottle"] { --x: var(--bottle-x); --y: var(--bottle-y); --dx: -1.65rem; --label-offset: .1rem; }
-.bench-point[data-mount="rack"] { --x: var(--rack-x); --y: var(--rack-y); --dx: -1.65rem; --label-offset: .1rem; }
-.bench-point[data-mount="kickstand"] { --x: var(--kickstand-x); --y: var(--kickstand-y); --dx: -1.65rem; --label-offset: .6rem; }
-.bench-point[data-mount="child_seat"] { --x: var(--child_seat-x); --y: var(--child_seat-y); --dx: -1.65rem; --label-offset: -.5rem; }
-.bench-point[data-mount="fender"] { --x: var(--fender-x); --y: var(--fender-y); --dx: 1.65rem; --label-offset: .1rem; }
+.bench-point[data-mount="handlebar"] { --x: var(--handlebar-x); --y: var(--handlebar-y); --row: 0; }
+.bench-point[data-mount="lamp"] { --x: var(--lamp-x); --y: var(--lamp-y); --row: 1; }
+.bench-point[data-mount="fender"] { --x: var(--fender-x); --y: var(--fender-y); --row: 2; }
+.bench-point[data-mount="child_seat"] { --x: var(--child_seat-x); --y: var(--child_seat-y); --row: 0; }
+.bench-point[data-mount="rack"] { --x: var(--rack-x); --y: var(--rack-y); --row: 1; }
+.bench-point[data-mount="bottle"] { --x: var(--bottle-x); --y: var(--bottle-y); --row: 2; }
+.bench-point[data-mount="kickstand"] { --x: var(--kickstand-x); --y: var(--kickstand-y); --row: 3; }
 .bench-point button {
   position: absolute;
-  left: var(--dx);
-  top: var(--dy);
-  transform: translateY(-50%);
+  pointer-events: auto;
+  left: calc(50% + min(74cqh, 33cqw));
+  top: calc(max(19cqh, var(--label-floor)) + var(--row) * 3.2rem);
   display: flex;
   gap: .42rem;
   white-space: nowrap;
   font-size: .72rem;
   line-height: 1.1;
-  min-height: 2.3rem;
+  min-height: 2.75rem;
   padding: .38rem .65rem;
 }
-.bench-point:is([data-mount="bottle"], [data-mount="rack"], [data-mount="kickstand"], [data-mount="child_seat"]) button { transform: translate(-100%, -50%); }
-.bench-leader::before {
-  content: "";
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: hypot(var(--dx), var(--dy));
-  border-top: 1px solid var(--muted);
-  transform: rotate(atan2(var(--dy), var(--dx)));
-  transform-origin: left center;
+.bench-point:is([data-mount="bottle"], [data-mount="rack"], [data-mount="kickstand"], [data-mount="child_seat"]) button {
+  left: calc(50% - min(74cqh, 33cqw));
+  transform: translateX(-100%);
 }
 .bench-point button[data-current="true"]:not([aria-pressed="true"]) { border-color: var(--inverse); }
-.bench-leader {
-  position: absolute;
-  width: .42rem;
-  height: .42rem;
-  transform: translate(-50%, -50%);
-  border-radius: 50%;
-  background: var(--inverse);
-  outline: 2px solid var(--panel);
-}
 .bench-still-part {
   position: absolute;
+  left: var(--x);
+  top: var(--y);
   width: clamp(1rem, 3vw, 2.6rem);
   height: auto;
   transform: translate(-50%, -50%);
@@ -258,21 +240,33 @@ main:has(.ride-bench) { max-width: none; padding-inline: 0; }
   .bench-stage[data-mode="live"] .bench-still { transition: none; }
   .bench-stage::after, .bench-stage .bench-intro, .bench-stage[data-intro="true"] .bench-still { animation: none; }
 }
+@media (min-width: 701px) and (max-width: 950px) {
+  .bench-stage-note { bottom: .2rem; }
+}
 @media (max-width: 700px) {
   .bench-inner { height: 22rem; }
   .bench-intro { inset-block-start: 1.4rem; }
   .bench-intro h1 { font-size: clamp(2.5rem, 10vw, 4.3rem); }
   .bench-plane { inset: 25% 0 8%; --handlebar-x: 61.06%; --lamp-x: 65.77%; --bottle-x: 55.43%;
     --rack-x: 21.73%; --kickstand-x: 34.08%; --child_seat-x: 20.91%; --fender-x: 74.7%; }
-  .bench-point[data-mount="handlebar"] { --dx: .9rem; --label-offset: 0rem; }
-  .bench-point[data-mount="lamp"] { --dx: 1.15rem; --label-offset: 2.75rem; }
-  .bench-point[data-mount="bottle"] { --dx: -.9rem; --label-offset: 1.05rem; }
-  .bench-point:is([data-mount="rack"], [data-mount="child_seat"]) { --dx: .9rem; }
-  .bench-point:is([data-mount="rack"], [data-mount="child_seat"]) button { transform: translateY(-50%); }
-  .bench-point[data-mount="kickstand"] { --dx: -.9rem; }
-  .bench-point[data-mount="fender"] { --dx: .9rem; --label-offset: 3rem; }
-  .bench-point button { min-height: 2.75rem; padding-inline: .45rem; font-size: .64rem; }
-  .bench-shadow { inset: 65% 7% 10%; }
+  .bench-point button {
+    left: calc(100% + 5.4rem);
+    transform: translateX(-100%);
+    top: calc(max(0px, var(--label-floor) - 18px) + var(--row) * 2.85rem);
+    padding-inline: .4rem;
+    font-size: .64rem;
+  }
+  .bench-point:is([data-mount="bottle"], [data-mount="rack"], [data-mount="kickstand"], [data-mount="child_seat"]) button {
+    left: -5.4rem;
+    transform: none;
+  }
+  .bench-plane:not([data-preview]) .bench-still {
+    inset-inline: 5.9rem;
+    width: calc(100% - 11.8rem);
+  }
+  .bench-plane:not([data-preview], :has([data-detail="true"])) .bench-point { inset-inline: 5.9rem; }
+  .bench-stage-note { bottom: .25rem; }
+  .bench-shadow { inset: 61% 24% 21%; }
   .bench-own { --axles: 49.3cqw; }
   .bench-items { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .bench-items button { font-size: .72rem; min-height: 3rem; }
@@ -283,32 +277,32 @@ main:has(.ride-bench) { max-width: none; padding-inline: 0; }
   .bench-workshop { grid-template-columns: 1fr; }
 }
 
-.bench-plane:is([data-preview], :has([data-detail="true"])) { --detail: min(59%, 50% + 9rem); }
-.bench-plane:has([data-detail="true"]) .bench-canvas { clip-path: inset(max(0px, var(--label-floor) - 26px) 0 0); }
-.bench-plane:is([data-preview], :has([data-detail="true"])) :is(.bench-leader, .bench-shadow, .bench-point:not([data-mount="handlebar"], [data-mount="lamp"])) { visibility: hidden; }
-.bench-plane:is([data-preview], :has([data-detail="true"])) .bench-point {
-  left: var(--detail);
-  top: 24%;
-  --dx: 0px;
-  --dy: 0px;
+.bench-plane:is([data-preview], :has([data-detail="true"])) {
+  --detail: 58%;
+  --controls: max(1rem, var(--label-floor) - 20px);
+  .bench-shadow, .bench-point:not([data-mount="handlebar"], [data-mount="lamp"]) { visibility: hidden; }
+  .bench-point {
+    left: var(--detail);
+    top: var(--controls);
+  }
+  .bench-point button { left: 0; top: 0; transform: none; min-height: 2.75rem; font-size: .82rem; }
+  .bench-point button[aria-expanded="false"] { top: 3rem; }
+  .bench-point .bench-remove { top: 9.5rem; }
+  .bench-still-part { visibility: hidden; }
+  .bench-canvas {
+    mask-image: linear-gradient(to right, black 46%, transparent 56%),
+      linear-gradient(transparent max(0px, var(--label-floor) - 30px), black 25%, black 72%, transparent 96%);
+    mask-composite: intersect;
+  }
+  .bench-still { transform: translateX(-21%) scale(.54); }
 }
-.bench-plane:is([data-preview], :has([data-detail="true"])) .bench-point[data-mount="lamp"] { margin-top: 3.1rem; }
-.bench-plane:is([data-preview], :has([data-detail="true"])) .bench-point button { min-height: 2.75rem; font-size: .85rem; }
 #bench-cue:not(:empty) {
   position: absolute;
   left: var(--detail);
-  top: calc(24% + 5.1rem);
-  width: min(15rem, 38%);
-  font-size: clamp(.8rem, 1.25vw, 1.05rem);
-  line-height: 1.4;
+  top: calc(var(--controls) + 6rem);
+  width: min(15rem, 40%);
+  font-size: clamp(.75rem, 1.25vw, 1rem);
+  line-height: 1.35;
   text-wrap: pretty;
-  background: var(--panel);
-  padding: .45rem .65rem;
-  border-left: 3px solid var(--inverse);
 }
-.bench-stage[data-mode="error"] [data-preview] .bench-still { transform: translateX(-21%) scale(.56); }
-@media (max-width: 700px) {
-  .bench-plane:is([data-preview], :has([data-detail="true"])) { --detail: 55%; }
-  .bench-plane:is([data-preview], :has([data-detail="true"])) .bench-point { top: 14%; }
-  #bench-cue:not(:empty) { top: calc(14% + 4.8rem); width: 43%; font-size: .75rem; }
-}
+.bench-plane:not([data-preview]):has([data-detail="true"]) .bench-point button { opacity: 0; pointer-events: none; }
