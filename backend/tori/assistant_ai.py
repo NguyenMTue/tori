@@ -4,7 +4,7 @@ import logging
 import os
 import re
 from collections.abc import AsyncGenerator, AsyncIterable, AsyncIterator
-from contextlib import aclosing, suppress
+from contextlib import AsyncExitStack, aclosing, suppress
 from dataclasses import dataclass, field
 from itertools import product
 from time import perf_counter
@@ -935,16 +935,18 @@ class RuntimeRun:
     claimed: bool = False
     frame: RuntimeFrame | None = None
     ready: asyncio.Event = field(default_factory=asyncio.Event)
+    cancel: CancelScope = field(default_factory=CancelScope)
 
     async def produce(self, turn: Turn) -> None:
         number = 0
         try:
-            async with aclosing(conversation(turn)) as answer:
-                async for event in answer:
-                    number += 1
-                    frame = self.frame = RuntimeFrame(number, event)
-                    self.ready.set()
-                    await frame.delivered.wait()
+            with self.cancel:
+                async with aclosing(conversation(turn)) as answer:
+                    async for event in answer:
+                        number += 1
+                        frame = self.frame = RuntimeFrame(number, event)
+                        self.ready.set()
+                        await frame.delivered.wait()
         finally:
             self.ready.set()
 
@@ -958,6 +960,8 @@ class RuntimeRun:
 runtime_runs: dict[str, RuntimeRun] = {}
 RUNTIME_SLOTS = 4
 RUNTIME_VISITOR_SLOTS = 1
+RUNTIME_FIRST_FRAME = 4
+RUNTIME_DEADLINE = DEADLINE + RUNTIME_FIRST_FRAME
 
 
 async def through_runtime(turn: Turn) -> AsyncGenerator[ServerSentEvent, None]:
@@ -988,15 +992,20 @@ async def through_runtime(turn: Turn) -> AsyncGenerator[ServerSentEvent, None]:
     producer = asyncio.create_task(run.produce(turn))
     try:
         try:
-            deadline = asyncio.get_running_loop().time() + 26
-            async with (
-                httpx.AsyncClient(
-                    timeout=httpx.Timeout(24, connect=1), trust_env=False
-                ) as client,
-                client.stream(
-                    "POST", f"{origin}/api/copilotkit/agent/default/run", json=payload
-                ) as response,
-            ):
+            started = asyncio.get_running_loop().time()
+            deadline = started + RUNTIME_FIRST_FRAME
+            async with AsyncExitStack() as stack:
+                client = await stack.enter_async_context(
+                    httpx.AsyncClient(
+                        timeout=httpx.Timeout(RUNTIME_DEADLINE, connect=1), trust_env=False
+                    )
+                )
+                async with asyncio.timeout_at(deadline):
+                    response = await stack.enter_async_context(
+                        client.stream(
+                            "POST", f"{origin}/api/copilotkit/agent/default/run", json=payload
+                        )
+                    )
                 response.raise_for_status()
                 lines = response.aiter_lines()
                 while True:
@@ -1019,6 +1028,7 @@ async def through_runtime(turn: Turn) -> AsyncGenerator[ServerSentEvent, None]:
                     ):
                         break
                     yield run.deliver(frame)
+                    deadline = started + RUNTIME_DEADLINE
                     if frame.event.event == "done":
                         return
         except (httpx.HTTPError, TimeoutError, ValueError):
@@ -1032,7 +1042,7 @@ async def through_runtime(turn: Turn) -> AsyncGenerator[ServerSentEvent, None]:
                 return
             yield run.deliver(frame)
     finally:
-        producer.cancel()
+        run.cancel.cancel()
         try:
             with CancelScope(shield=True), suppress(asyncio.CancelledError):
                 await producer
@@ -1079,9 +1089,10 @@ async def conversation(turn: Turn) -> AsyncGenerator[ServerSentEvent, None]:
     admission: Reservation | str = "no_model"
     if key and key.strip():
         try:
-            admission = await run_in_threadpool(
-                reserve, turn.principal, client_address(turn.request), MAX_TURN_COST
-            )
+            with CancelScope(shield=True):
+                admission = await run_in_threadpool(
+                    reserve, turn.principal, client_address(turn.request), MAX_TURN_COST
+                )
         except SQLAlchemyError:
             admission = "unavailable"
     reason: str | None = None
@@ -1091,8 +1102,8 @@ async def conversation(turn: Turn) -> AsyncGenerator[ServerSentEvent, None]:
         # A visitor who leaves cancels this generator: only "finally" still runs.
         mode = "stopped"
         try:
-            yield ServerSentEvent(event="status", data={"stage": "thinking"})
             ends = asyncio.get_running_loop().time() + DEADLINE
+            yield ServerSentEvent(event="status", data={"stage": "thinking"})
             async with (
                 provider(key) as client,
                 aclosing(rounds(client, turn)) as events,
