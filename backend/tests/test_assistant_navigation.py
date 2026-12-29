@@ -196,3 +196,39 @@ def test_compare_rejects_every_model_proposal_for_an_ambiguous_split(
             )
             is None
         )
+
+
+@pytest.mark.parametrize(
+    ("request_text", "catalogue", "bikes"),
+    [
+        (
+            "Compare Alpha with Beta with Gamma",
+            {
+                "alpha": "alpha",
+                "alpha-beta": "alpha with beta",
+                "beta-gamma": "beta with gamma",
+                "trek-gamma": "trek gamma",
+                "giant-gamma": "giant gamma",
+            },
+            ["alpha", "beta-gamma"],
+        ),
+        (
+            "Compare Alpha, and Beta",
+            {"alpha": "alpha", "beta": "beta", "and-beta": "and beta"},
+            ["alpha", "beta"],
+        ),
+    ],
+)
+def test_compare_keeps_ambiguous_alternative_splits(
+    monkeypatch: pytest.MonkeyPatch,
+    request_text: str,
+    catalogue: dict[str, str],
+    bikes: list[str],
+) -> None:
+    monkeypatch.setattr(assistant_navigation, "_bike_names", lambda locale: catalogue)
+    assert (
+        assistant_navigation.navigation_args(
+            "compare_bikes", {"bikes": bikes}, request_text, "en"
+        )
+        is None
+    )

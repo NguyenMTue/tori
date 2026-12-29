@@ -78,7 +78,10 @@ _verbs = {
     "compare_bikes": r"compare(?: for me)?(?: the)?|so sanh(?: giup (?:minh|em|toi))?",
     "open_bike": r"open|mo",
 }
-_separator = re.compile(r"(?:,\s*(?:(?:and|va) )?| (?:and|va|voi|with|vs\.?) )")
+_separators = (
+    re.compile(r",\s*"),
+    re.compile(r",\s*(?:and|va) | (?:and|va|voi|with|vs\.?) "),
+)
 
 
 def _bike_names(locale: Language) -> dict[str, str]:
@@ -91,9 +94,9 @@ def _bike_names(locale: Language) -> dict[str, str]:
         }
 
 
-def _resolve_bike(
+def _bike_candidates(
     label: str, names: dict[str, str], *, allow_short: bool
-) -> str | None:
+) -> list[str]:
     candidates = [slug for slug, name in names.items() if label == name]
     if (
         not candidates
@@ -103,22 +106,27 @@ def _resolve_bike(
     ):
         pattern = re.compile(rf"(?<!\w){re.escape(label)}(?!\w)")
         candidates = [slug for slug, name in names.items() if pattern.search(name)]
-    return candidates[0] if len(candidates) == 1 else None
+    return candidates
 
 
 def _comparison_options(
     request: str, names: dict[str, str], remaining: int
 ) -> Iterator[tuple[str, ...]]:
-    if (slug := _resolve_bike(request, names, allow_short=True)) is not None:
+    for slug in _bike_candidates(request, names, allow_short=True):
         yield (slug,)
     if remaining > 1:
-        for separator in _separator.finditer(request):
-            slug = _resolve_bike(request[: separator.start()], names, allow_short=True)
-            if slug is not None:
+        for pattern in _separators:
+            for separator in pattern.finditer(request):
+                candidates = _bike_candidates(
+                    request[: separator.start()], names, allow_short=True
+                )
+                if not candidates:
+                    continue
                 for tail in _comparison_options(
                     request[separator.end() :], names, remaining - 1
                 ):
-                    yield (slug, *tail)
+                    for slug in candidates:
+                        yield (slug, *tail)
 
 
 def navigation_args(
@@ -146,8 +154,8 @@ def navigation_args(
         return None
     names = _bike_names(locale)
     if isinstance(action, OpenBike):
-        slug = _resolve_bike(matched[1], names, allow_short=False)
-        return action.model_dump() if slug == action.bike else None
+        candidates = _bike_candidates(matched[1], names, allow_short=False)
+        return action.model_dump() if candidates == [action.bike] else None
     if isinstance(action, CompareBikes) and len(set(action.bikes)) == len(action.bikes):
         resolved: tuple[str, ...] | None = None
         for option in _comparison_options(matched[1], names, 3):
