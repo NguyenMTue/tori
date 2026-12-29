@@ -59,6 +59,11 @@ function fromLocalInput(raw: string): string | null {
   return trimmed.length === 16 ? `${trimmed}:00+07:00` : `${trimmed}+07:00`;
 }
 
+function submillisecondMicros(iso: string): number {
+  const fraction = iso.match(/:\d{2}\.(\d+)/)?.[1] ?? "";
+  return Number(fraction.padEnd(6, "0").slice(3, 6));
+}
+
 function formatTime(iso: string | null, locale: Locale): string {
   if (!iso) return locale === "vi" ? "Không giới hạn" : "No end date";
   return new Intl.DateTimeFormat(locale, {
@@ -101,11 +106,12 @@ function validateAndBuildPayload(
   if (!startsAt) {
     return { error: vi ? "Vui lòng chọn ngày bắt đầu." : "Please choose a start date." };
   }
-  const unchangedEnd = existing && endInput === toLocalInput(existing.ends_at);
-  const endsAt = unchangedEnd ? existing.ends_at : fromLocalInput(endInput);
+  const endsAt = existing && endInput === toLocalInput(existing.ends_at)
+    ? existing.ends_at : fromLocalInput(endInput);
   if (endsAt) {
     const durationMs = Date.parse(endsAt) - Date.parse(startsAt);
-    if (durationMs < 0 || (durationMs === 0 && !unchangedEnd)) {
+    const positive = durationMs > 0 || (durationMs === 0 && submillisecondMicros(endsAt) > submillisecondMicros(startsAt));
+    if (!positive) {
       return { error: vi ? "Ngày kết thúc phải sau ngày bắt đầu." : "End date must be after start date." };
     }
   }

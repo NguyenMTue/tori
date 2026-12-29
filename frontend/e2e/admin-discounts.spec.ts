@@ -141,6 +141,43 @@ test("editing a discount value preserves the exact scheduled window", async ({ p
   await expect(row.getByRole("status")).toHaveText("Đã lưu thay đổi.");
 });
 
+for (const [label, endFraction, valid] of [["equal", "000000", false], ["one microsecond later", "000001", true]] as const) {
+  test(`editing a discount start with an end that is ${label}`, async ({ page }) => {
+    const scheduledCode = {
+      ...initialCode,
+      starts_at: "2030-01-02T11:55:00Z",
+      ends_at: `2030-01-02T12:00:00.${endFraction}Z`,
+    };
+    await page.route("**/api/me", (route) =>
+      route.fulfill({ json: { email: "admin@example.test", role: "admin" } }),
+    );
+    await page.route("**/api/admin/discount-policy", (route) =>
+      route.fulfill({ json: { cap_bps: 5000, revision: 1 } }),
+    );
+    await page.route("**/api/admin/discount-codes", (route) =>
+      route.fulfill({ json: [scheduledCode] }),
+    );
+    const writes: unknown[] = [];
+    await page.route("**/api/admin/discount-codes/TORI10", (route) => {
+      const payload = route.request().postDataJSON();
+      writes.push(payload);
+      return route.fulfill({ json: { ...scheduledCode, ...payload, revision: 2 } });
+    });
+
+    await page.goto("/admin/discounts");
+    const row = page.locator("section.admin-panel", { has: page.getByRole("heading", { name: "TORI10" }) });
+    await row.locator('input[name="starts_at"]').fill("2030-01-02T19:00");
+    await row.getByRole("button", { name: "Lưu thay đổi" }).click();
+    if (valid) {
+      await expect(row.getByRole("status")).toHaveText("Đã lưu thay đổi.");
+      expect(writes).toEqual([expect.objectContaining({ starts_at: "2030-01-02T19:00:00+07:00", ends_at: scheduledCode.ends_at })]);
+    } else {
+      await expect(row.getByRole("alert")).toHaveText("Ngày kết thúc phải sau ngày bắt đầu.");
+      expect(writes).toEqual([]);
+    }
+  });
+}
+
 test("a discount save locks other writes until its response arrives", async ({ page }) => {
   await page.route("**/api/me", (route) =>
     route.fulfill({ json: { email: "admin@example.test", role: "admin" } }),
