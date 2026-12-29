@@ -96,13 +96,14 @@ main:has(.ride-bench) { max-width: none; padding-inline: 0; }
 .bench-stage[data-mode="live"] .bench-still-part { visibility: hidden; }
 .bench-plane:has(.bench-canvas[data-opening="true"]) .bench-point { visibility: hidden; }
 /* The photo stands with its wheels where the drawing has them. */
-.bench-own {
-  position: absolute; left: 49.5%; bottom: 7cqh;
+.bench-still.bench-own {
+  inset: auto auto 7cqh 49.5%;
   width: calc(min(81cqh, var(--axles, 25.6cqw)) * var(--span));
+  height: auto;
   translate: calc(var(--middle) * -100%) calc((1 - var(--ground)) * 100%);
   pointer-events: none;
 }
-.bench-own img { display: block; width: 100%; height: auto; }
+.bench-own img { height: auto; }
 .bench-shadow {
   position: absolute;
   inset: 78% 22% 1%;
@@ -164,6 +165,7 @@ main:has(.ride-bench) { max-width: none; padding-inline: 0; }
   background: var(--panel);
 }
 .bench-stage-note button { pointer-events: auto; font-size: .8rem; }
+.bench-stage-note > div { margin-inline-start: auto; }
 .bench-panel { padding-block: 1rem .5rem; }
 .bench-panel h2 { margin: 0 0 .55rem; font-size: 1.16rem; }
 .bench-bike { display: flex; align-items: center; gap: .75rem; margin-bottom: 1rem; }
@@ -260,7 +262,7 @@ main:has(.ride-bench) { max-width: none; padding-inline: 0; }
     left: -5.4rem;
     transform: none;
   }
-  .bench-plane:not([data-preview]) .bench-still {
+  .bench-plane:not([data-preview]) .bench-still:not(.bench-own) {
     inset-inline: 5.9rem;
     width: calc(100% - 11.8rem);
   }
@@ -294,7 +296,6 @@ main:has(.ride-bench) { max-width: none; padding-inline: 0; }
       linear-gradient(transparent max(0px, var(--label-floor) - 30px), black 25%, black 72%, transparent 96%);
     mask-composite: intersect;
   }
-  .bench-still { transform: translateX(-21%) scale(.54); }
 }
 #bench-cue:not(:empty) {
   position: absolute;
