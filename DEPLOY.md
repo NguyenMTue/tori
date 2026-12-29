@@ -382,13 +382,13 @@ Làm lần lượt, bước nào ra khác thì dừng ở đó.
    docker exec tori-prod-postgres-1 sh -c 'dropdb -U "$POSTGRES_USER" tap_duot'
    ```
 
-3. Giữ cấu hình cũ cho đường lui, lấy cấu hình mới. Trước khi gộp thì `new` là nhánh của PR, sau khi gộp là `origin/main`. Dòng cuối phải in `postgres:18.7` rồi `pgvector/pgvector`:
+3. Keep the old configuration for rollback. Set `new` to the verified release branch or commit carrying the pgvector pin (`main` after merge). The deployment host has no `origin` remote; fetch from the same GitHub URL used by `deploy-entry.sh`. The last line must show `postgres:18.7` first and `pgvector/pgvector` second:
 
    ```sh
-   new=origin/<nhánh của PR>
-   git fetch origin
+   new='REPLACE_WITH_VERIFIED_BRANCH_OR_COMMIT'
    cp ".tori-deploy/releases/$(head -n 1 .tori-deploy/active)/compose.prod.yaml" .tori-deploy/postgres-old.yaml
-   git show "$new:compose.prod.yaml" > .tori-deploy/postgres-new.yaml
+   git fetch https://github.com/dinh144/tori.git "$new" &&
+     git show FETCH_HEAD:compose.prod.yaml > .tori-deploy/postgres-new.yaml
    grep -h postgres-image: .tori-deploy/postgres-old.yaml .tori-deploy/postgres-new.yaml
    ```
 

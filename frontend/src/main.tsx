@@ -71,6 +71,7 @@ const Launch = lazyPage(async () => (await import("./launch")).Launch);
 const FavouritesPage = lazyPage(async () => (await import("./favourites-page")).FavouritesPage);
 const Rides = lazyPage(async () => (await import("./group-rides")).Rides);
 const RideBench = lazyPage(async () => (await import("./ride-bench")).RideBench);
+const BikeScaleDemo = lazyPage(async () => (await import("./bike-scale-demo")).BikeScaleDemo);
 
 const messages = {
   vi: {
@@ -118,6 +119,7 @@ function Catalogue({ locale, currency }: Display) {
     path={({ slug }) => `/bikes/${encodeURIComponent(slug)}`} tag={({ category, category_name }) => category_name ?? category} transitionName={transitionName}
     actions={({ slug }) => <Link className="shop-compare" to={`/compare?bike=${encodeURIComponent(slug)}`}>{vi ? "So sánh" : "Compare"}</Link>}>
     <FitPrompt locale={locale}>{vi ? "Bạn cần giúp chọn cỡ xe?" : "Need help choosing which size to filter for?"}</FitPrompt>
+    <p><Link className="link" to="/bike-scale-demo">{vi ? "Xem xe mẫu ở kích thước thật" : "Explore a life-size demo bike"}</Link></p>
   </ProductList>;
 }
 
@@ -245,6 +247,7 @@ function App() {
           <Route path="/bench" element={<RideBench locale={locale} currency={currency} />} />
           <Route path="/bikes" element={<Catalogue locale={locale} currency={currency} />} />
           <Route path="/bikes/:slug" element={<BikePage locale={locale} currency={currency} />} />
+          <Route path="/bike-scale-demo" element={<BikeScaleDemo locale={locale} />} />
           <Route path="/favourites" element={<FavouritesPage locale={locale} currency={currency} />} />
           <Route path="/compare" element={<Comparison locale={locale} currency={currency} />} />
           <Route path="/fit" element={<FitFinder locale={locale} />} />
