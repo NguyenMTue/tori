@@ -66,7 +66,7 @@ export function firstVariant({ slug, variants }: BikeDetail): Variant | undefine
 const photoHeight = (width: number) => Math.min(400, Math.max(240, Math.min(width * .62, innerHeight * .34)));
 
 type PickupEstimate = { store_id: number; available: number; starts_at: string | null; transfer_days: [number, number] | null };
-type Nearby = { pickup?: (PickupEstimate & { name: string })[]; zones?: Zone[] };
+type Nearby = { pickup?: (PickupEstimate & { name: string })[]; zones?: Zone[]; stockedStores?: number[] };
 
 /** Stock and pickup times per store, and the areas the shop delivers to. Every part may be missing; none is guessed. */
 function useNearby(sku: string | undefined, locale: Locale) {
@@ -85,7 +85,8 @@ function useNearby(sku: string | undefined, locale: Locale) {
         const store = stores.find(({ id }) => id === estimate.store_id);
         return store ? [{ ...estimate, name: storeName(store, locale) }] : [];
       });
-      if (active) setNearby({ key, pickup, zones });
+      const stockedStores = estimates?.filter(({ available }) => available > 0).map(({ store_id }) => store_id);
+      if (active) setNearby({ key, pickup, zones, stockedStores });
     });
     return () => { active = false; };
   }, [key, sku, locale]);
@@ -257,7 +258,7 @@ export function ProductStage({ product, variant, choose, gear = false, worn = fa
             {soon ? (vi ? `dự kiến sớm nhất ${day(soon.starts_at)}, ${soon.name}` : `estimated from ${day(soon.starts_at)}, ${soon.name}`)
               : nearby?.pickup && !transfer ? (vi ? "chưa có giờ trống cho món này" : "no open time for this item yet") : null}{" "}
             {transfer && (vi ? `Chuyển hàng giữa các cửa hàng dự kiến ${transfer[0]}–${transfer[1]} ngày; chọn giờ sau khi hàng đến.` : `Estimated store transfer: ${transfer[0]}–${transfer[1]} days; choose a time after arrival.`)}{" "}{stock}</li>
-          {(variant.price_vnd ?? 0) > product.card_limit_vnd ? <li><DepositRule locale={locale} limit={product.card_limit_vnd} /></li> : variant.pickup_only ? <li><PickupOnly locale={locale} /></li> : nearby && <li><b>{vi ? "Giao tận nơi" : "Delivery"}</b> <ProductDelivery variant={variant} limit={product.card_limit_vnd} zones={nearby.zones ?? []} locale={locale} currency={currency} /></li>}
+          {(variant.price_vnd ?? 0) > product.card_limit_vnd ? <li><DepositRule locale={locale} limit={product.card_limit_vnd} /></li> : variant.pickup_only ? <li><PickupOnly locale={locale} /></li> : nearby && <li><b>{vi ? "Giao tận nơi" : "Delivery"}</b> <ProductDelivery variant={variant} limit={product.card_limit_vnd} zones={nearby.zones ?? []} stockedStores={nearby.stockedStores} locale={locale} currency={currency} /></li>}
           {/* The terms stand here because /support asks for a sign-in; link the public policy page when it exists. */}
           <li><b>{vi ? "Đổi ý" : "Changed your mind"}</b> {vi ? "trả hàng trong 7 ngày sau ngày nhận, trừ món xưởng đã lắp theo yêu cầu" : "return it within 7 days of receipt, except items the workshop fitted for you"}</li>
         </ul> : stock}
