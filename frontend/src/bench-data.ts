@@ -46,6 +46,78 @@ export const verdicts: Record<FitResult, Localized> = {
 export const addable = (item: BenchItem) =>
   (item.fit.result === "fits" || item.fit.result === "fits_by_specification") && !!item.sku && item.price_vnd !== null;
 
+export type BuildFitStatus = "no_items" | "fits" | "check_at_store" | "unknown" | "incompatible";
+
+export interface BuildItemFact {
+  slug: string;
+  name: string;
+  price_vnd: number | null;
+  weight_grams: number | null;
+  weight_note: string | null;
+  in_stock: boolean;
+  fit: BenchItem["fit"];
+}
+
+export interface BuildSummary {
+  bike_slug: string;
+  bike_name: string;
+  bike_price_vnd: number | null;
+  bike_price_varies: boolean;
+  bike_weight_grams: number | null;
+  bike_weight_note: string | null;
+  total_price_vnd: number | null;
+  total_weight_grams: number | null;
+  known_weight_grams: number | null;
+  weight_approximate: boolean;
+  missing_price_items: string[];
+  missing_weight_items: string[];
+  fit_status: BuildFitStatus;
+  items: BuildItemFact[];
+}
+
+export interface BuildExplanation {
+  text: string;
+  source: "model" | "fallback";
+  answered: boolean;
+  summary: BuildSummary;
+}
+
+export function formatWeight(grams: number, locale: Locale): string {
+  if (grams < 1000) return `${grams} g`;
+  const kg = (grams / 1000).toFixed(2).replace(/\.?0+$/, "");
+  return `${locale === "vi" ? kg.replace(".", ",") : kg} kg`;
+}
+
+export function buildWeightLabel(summary: BuildSummary, locale: Locale): string {
+  if (summary.total_weight_grams !== null) {
+    const formatted = formatWeight(summary.total_weight_grams, locale);
+    if (!summary.weight_approximate) return formatted;
+    return locale === "vi" ? `~ ${formatted} (số liệu tham khảo)` : `~ ${formatted} (maker reference)`;
+  }
+  const missing = summary.missing_weight_items.join(", ");
+  if (summary.bike_weight_note && missing) {
+    return locale === "vi"
+      ? `Chưa biết (hãng ghi ${summary.bike_weight_note}; thiếu số liệu ${missing})`
+      : `Unknown (maker reference: ${summary.bike_weight_note}; missing exact weight for ${missing})`;
+  }
+  if (missing) {
+    return locale === "vi"
+      ? `Chưa biết (thiếu số liệu ${missing})`
+      : `Unknown (missing weight data for ${missing})`;
+  }
+  return locale === "vi" ? "Chưa biết" : "Unknown";
+}
+
+const fitStatusLabels: Record<BuildFitStatus, Localized> = {
+  no_items: { vi: "Chưa chọn phụ kiện", en: "No accessories selected" },
+  fits: { vi: "Vừa hoàn toàn", en: "Fits" },
+  check_at_store: { vi: "Hợp thông số, cửa hàng kiểm tra khi lắp", en: "Matches specifications, store checks when fitted" },
+  unknown: { vi: "Có món chưa rõ độ vừa", en: "Some items have unknown fit" },
+  incompatible: { vi: "Có món không vừa", en: "Some items do not fit" },
+};
+
+export const buildFitLabel = (status: BuildFitStatus, locale: Locale): string => fitStatusLabels[status][locale];
+
 export const reasons: Record<string, Localized> = {
   specifications_match: { vi: "Thông số của xe và phụ kiện khớp nhau. Cửa hàng kiểm tra lại khi lắp.", en: "The bike and item specifications match. The store checks again when fitting it." },
   interface_and_installation_verified: { vi: "Cửa hàng đã đo và lắp thử cặp này.", en: "The store measured and fitted this pair." },
