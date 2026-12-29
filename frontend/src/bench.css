@@ -282,3 +282,33 @@ main:has(.ride-bench) { max-width: none; padding-inline: 0; }
   .bench-goods { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .bench-workshop { grid-template-columns: 1fr; }
 }
+
+.bench-plane:is([data-preview], :has([data-detail="true"])) { --detail: min(59%, 50% + 9rem); }
+.bench-plane:has([data-detail="true"]) .bench-canvas { clip-path: inset(max(0px, var(--label-floor) - 26px) 0 0); }
+.bench-plane:is([data-preview], :has([data-detail="true"])) :is(.bench-leader, .bench-shadow, .bench-point:not([data-mount="handlebar"], [data-mount="lamp"])) { visibility: hidden; }
+.bench-plane:is([data-preview], :has([data-detail="true"])) .bench-point {
+  left: var(--detail);
+  top: 24%;
+  --dx: 0px;
+  --dy: 0px;
+}
+.bench-plane:is([data-preview], :has([data-detail="true"])) .bench-point[data-mount="lamp"] { margin-top: 3.1rem; }
+.bench-plane:is([data-preview], :has([data-detail="true"])) .bench-point button { min-height: 2.75rem; font-size: .85rem; }
+#bench-cue:not(:empty) {
+  position: absolute;
+  left: var(--detail);
+  top: calc(24% + 5.1rem);
+  width: min(15rem, 38%);
+  font-size: clamp(.8rem, 1.25vw, 1.05rem);
+  line-height: 1.4;
+  text-wrap: pretty;
+  background: var(--panel);
+  padding: .45rem .65rem;
+  border-left: 3px solid var(--inverse);
+}
+.bench-stage[data-mode="error"] [data-preview] .bench-still { transform: translateX(-21%) scale(.56); }
+@media (max-width: 700px) {
+  .bench-plane:is([data-preview], :has([data-detail="true"])) { --detail: 55%; }
+  .bench-plane:is([data-preview], :has([data-detail="true"])) .bench-point { top: 14%; }
+  #bench-cue:not(:empty) { top: calc(14% + 4.8rem); width: 43%; font-size: .75rem; }
+}

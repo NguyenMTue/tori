@@ -157,9 +157,15 @@ export async function openScene(host, options) {
   const holder = part(block(.075, .012, .14, [0, 0, 0], 0x1f2629), rod([0, -.02, 0], [0, -.05, .05], .007));
   holder.rotation.z = -.35;
 
+  // Both clamp centres follow the curved bar in city.glb, in metres.
+  const bellMount = at(.885, 1.0165, .066);
+  const lampMount = at(.887, 1.016, .046);
+  const bell = part();
+  bell.rotation.y = -.26;
   const mounts = [
+    ["bell", bell, bellMount, new Vector3(-.035, .038, .018)],
     ["handlebar", holder, at(.81, 1.07, -.11), new Vector3(.72, .21, -.65)],
-    ["lamp", lamp, at(.879, 1.018, .055), new Vector3(.85, .24, .25)],
+    ["lamp", lamp, lampMount, new Vector3(-.045, .046, .02)],
     ["bottle", bottle, bottleMount, new Vector3(-.28, .32, .95)],
     ["rack", rack, at(-.05, .78, 0), new Vector3(-.6, .3, .6)],
     ["kickstand", kickstand, at(.2, .33, 0), new Vector3(0, -.3, .8)],
@@ -179,6 +185,9 @@ export async function openScene(host, options) {
   let lastMounted = new Set();
   let focus;
   let lastFocus;
+  let preview, flight;
+  let zoom = 0, side = 0;
+  let bellRequested = false, disposed = false;
   let viewWidth = 0, viewHeight = 0;
   const entries = new Map();
   const ease = (t) => {
@@ -194,6 +203,27 @@ export async function openScene(host, options) {
     pending = 0;
     const now = performance.now();
     const state = options.current();
+    if (state.preview === "bell" && !bellRequested) {
+      bellRequested = true;
+      unlessQuiet((heard) => loader.loadAsync("/bench/bell.glb", heard)).then(({ scene }) => {
+        if (disposed) return;
+        bell.add(scene);
+        if (preview === "bell") entries.set("bell", Math.max(entries.get("bell") ?? 0, performance.now()));
+        queue();
+      }, () => { if (!disposed) options.lost(); });
+    }
+    if (preview !== state.preview) {
+      preview = state.preview;
+      flight = { start: now, zoom, side };
+      if (preview && !lastMounted.has(preview)) entries.set(preview, now + (zoom ? 0 : 650));
+    }
+    if (flight) {
+      const t = state.reduced ? 1 : ease((now - flight.start) / 900);
+      zoom = flight.zoom + (Number(!!preview) - flight.zoom) * t;
+      if (preview) side = flight.side + (Number(preview === "lamp") - flight.side) * t;
+      host.dataset.detail = String(zoom > 0);
+      if (t === 1) flight = undefined;
+    }
     const age = now - start;
     const sweepLength = Math.max(0, openingLength - dissolveLength);
     const progress = sweepLength && !state.reduced ? Math.max(0, Math.min(1, (age - dissolveLength) / sweepLength)) : 1;
@@ -240,22 +270,41 @@ export async function openScene(host, options) {
       }
       camera.position.addScaledVector(cameraAxis.normalize(), distance - desiredDistance);
     }
+    if (zoom) {
+      const turn = -.64 - .36 * side - root.rotation.y;
+      root.rotation.y += Math.atan2(Math.sin(turn), Math.cos(turn)) * zoom;
+      const mount = point.copy(bellMount).lerp(lampMount, side).applyEuler(root.rotation);
+      const distance = scale * (.235 + side * .05);
+      mount.y += .025 * scale;
+      mount.x += distance * .277 * Math.min(.7, camera.aspect * .34);
+      // Ease distance geometrically so the last few centimetres do not rush past.
+      const ratio = distance / base;
+      const travel = (1 - ratio ** zoom) / (1 - ratio);
+      pivot.lerp(mount, travel);
+      camera.position.lerp(mount, travel);
+      camera.position.y += distance * .31 * travel;
+      camera.position.z += distance * travel;
+      camera.lookAt(pivot);
+    }
     camera.updateProjectionMatrix();
     ambient.intensity = 1.87 - 1.25 * sweep;
     key.intensity = 3.83 - 3.43 * sweep;
     key.position.set(2 - 6.4 * sweep, 3.1, 3);
     rim.intensity = 2.7 + 3.5 * sweep;
     for (const [id, model, origin, entry] of mounts) {
-      model.visible = state.mounted.has(id);
+      const showing = id === preview;
+      model.visible = showing || state.mounted.has(id);
       if (!model.visible) entries.delete(id);
-      if (model.visible && !lastMounted.has(id) && !state.reduced) entries.set(id, now);
+      if (!showing && model.visible && !lastMounted.has(id) && !state.reduced) entries.set(id, now);
       const entryTime = entries.get(id);
       const amount = state.reduced || entryTime === undefined ? 0 : 1 - ease((now - entryTime) / 480);
       if (amount === 0) entries.delete(id);
       model.position.copy(origin).addScaledVector(entry, amount);
+      if (showing) model.visible = amount < 1;
     }
     renderer.render(scene, camera);
     for (const [id, , origin] of mounts) {
+      if (id === "bell") continue;
       point.copy(origin).applyEuler(root.rotation).project(camera);
       options.anchor(id, (point.x + 1) * 50, (1 - point.y) * 50);
     }
@@ -264,7 +313,7 @@ export async function openScene(host, options) {
       finishOpening();
     }
     lastMounted = state.mounted;
-    if (dissolve < 1 || progress < 1 || entries.size || focusAge < 1250) queue();
+    if (dissolve < 1 || progress < 1 || entries.size || flight || focusAge < 1250) queue();
   }
 
   host.append(canvas);
@@ -286,6 +335,8 @@ export async function openScene(host, options) {
     update: queue,
     rotate() { angle += Math.PI / 6; queue(); },
     dispose() {
+      disposed = true;
+      manager.abort();
       cancelAnimationFrame(pending);
       clearTimeout(openingTimer);
       observer.disconnect();
@@ -302,6 +353,7 @@ export async function openScene(host, options) {
       renderer.dispose();
       loseWhenDrawn(renderer);
       canvas.remove();
+      delete host.dataset.detail;
       delete host.dataset.opening;
       host.style.removeProperty("--bench-dissolve");
     },

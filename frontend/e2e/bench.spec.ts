@@ -172,6 +172,9 @@ for (const colorScheme of ["light", "dark"] as const) {
       await expect(page.locator(".bench-canvas canvas")).toHaveCount(0);
       await page.getByRole("button", { name: "Mở 3D" }).click();
       await expect(page.getByText("3D không khả dụng.")).toBeVisible();
+      await page.getByRole("button", { name: "Chuông", exact: true }).click();
+      await expect(page.locator("#bench-cue")).toContainText("Chưa rõ");
+      await page.keyboard.press("Escape");
       await page.getByRole("button", { name: "Baga sau", exact: true }).click();
       await expect(page.getByTestId("bench-verdict")).toContainText("Hợp theo thông số");
       await expect(page.getByRole("img", { name: "Hình minh họa xe đạp" })).toBeVisible();
@@ -428,4 +431,44 @@ for (const vi of [true, false]) test(`shows the photo of the chosen bike instead
   await bikes.selectOption("trek-fx-2-gen-4");
   await expect(drawing).toBeVisible();
   await expect(page.locator(".bench-point button").first()).toBeVisible();
+});
+
+test("previews the bell and front light without purchasing either", async ({ page }) => {
+  const bells: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().endsWith("/bench/bell.glb")) bells.push(request.url());
+  });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/bench");
+  await expect(page.getByTestId("bench-verdict")).toBeVisible();
+  const total = await page.getByTestId("bench-total").innerText();
+  const panel = page.locator(".bench-panel");
+  const top = (await panel.boundingBox())!.y;
+  const bell = page.getByRole("button", { name: "Chuông", exact: true });
+  const light = page.getByRole("button", { name: "Đèn trước", exact: true });
+  const cue = page.locator("#bench-cue");
+  await light.press("Enter");
+  await expect(page.locator('.bench-canvas[data-detail="true"] canvas')).toBeVisible();
+  await expect(light).toBeFocused();
+  await expect(cue).toContainText("Cần kiểm tra");
+  expect(bells).toHaveLength(0);
+  await bell.press("Space");
+  await expect(bell).toHaveAttribute("aria-pressed", "true");
+  await expect(bell).toHaveAccessibleDescription(/Chưa rõ/);
+  await expect.poll(() => bells.length).toBe(1);
+  await expect(page.getByTestId("bench-total")).toHaveText(total);
+  await expect(page.locator(".bench-items [aria-pressed=true]")).toHaveCount(0);
+  expect((await panel.boundingBox())!.y).toBe(top);
+  await page.keyboard.press("Escape");
+  await expect(bell).toBeFocused();
+  await expect(cue).toBeEmpty();
+  await expect(page.locator(".bench-canvas")).toHaveAttribute("data-detail", "false");
+  await page.setViewportSize({ width: 768, height: 900 });
+  await page.locator(".site-header select").selectOption("en");
+  const english = page.getByRole("button", { name: "Bell", exact: true });
+  await english.click();
+  await expect(cue).toContainText("No fit data");
+  await english.click();
+  await expect(cue).toBeEmpty();
+  expect(bells).toHaveLength(1);
 });
