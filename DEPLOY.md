@@ -164,7 +164,9 @@ ls -t .tori-deploy/backups | head -n 3
 
 ## 6. Bật từng tính năng
 
-The internal CopilotKit chat transport is off by default. Set `TORI_CHAT_RUNTIME=on` (or `off`) in `.env.prod` and recreate only the API from the active release's Compose file with `up -d --no-deps --no-build --pull never api`. The browser keeps the same chat UI; if the runtime fails, FastAPI continues the same answer directly without running it twice. The runtime has no published port, no external network, and no enabled telemetry, channels, or inspector. FastAPI admits at most four simultaneous runtime streams, one per visitor address (IPv6 `/64`).
+The internal CopilotKit chat transport is off by default. Set `TORI_CHAT_RUNTIME=on` (or `off`) in `.env.prod` and recreate only the API from the active release's Compose file with `up -d --no-deps --no-build --pull never api`. If the runtime fails, FastAPI continues the same answer directly without running it twice. The runtime has no published port, no external network, and no enabled telemetry, channels, or inspector. FastAPI admits at most four simultaneous runtime streams, one per visitor address (IPv6 `/64`).
+
+The shop chat panel is separately off by default. With owner approval, set `TORI_CHAT_SHOP_TOOLS=on` alongside `TORI_CHAT_RUNTIME=on` and recreate the API as above. It adds a JPEG/PNG picker (4 MiB, up to 4096 pixels per side) and read-only shop navigation with Undo. The API sends a stripped, downsized JPEG to the configured AI provider; Tori does not retain the image or photo conversation in saved chat history. Both endpoints share the existing chat limits and model budget. Turning the shop tools flag off restores the original panel.
 
 Mở `nano .env.prod`, điền dòng cần bật, lưu lại rồi chạy:
 
