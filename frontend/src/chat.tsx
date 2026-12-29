@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
+import { createContext, Suspense, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
 import { Dialog } from "@base-ui/react/dialog";
 import { Headset, SquarePen, X } from "lucide-react";
 import { Link, useMatch } from "react-router";
@@ -8,14 +8,14 @@ import { BirdMark } from "./bird-mark";
 import { useCart } from "./cart";
 import { Button } from "./components/ui/button";
 import "./chat.css";
-import { extraPart } from "./lazy-page";
+import { lazyPage } from "./lazy-page";
 
-const DockTalk = extraPart(async () => (await import("./chat-talk")).Talk);
-const ShopTools = extraPart(async () => {
+const DockTalk = lazyPage(async () => (await import("./chat-talk")).Talk);
+const ShopTools = lazyPage<import("./chat-shop-tools").ShopToolsProps>(async () => {
   try {
     return (await import("./chat-shop-tools")).ShopTools;
   } catch {
-    return ({ locale, input }: import("./chat-shop-tools").ShopToolsProps) => <DockTalk locale={locale} input={input} />;
+    return (await import("./chat-talk")).Talk;
   }
 });
 
@@ -115,7 +115,7 @@ export function why(copy: typeof words.vi, notice = "", cut = false) {
 type Turn = {
   key: number;
   question: string;
-  photo?: boolean;
+  photo?: File;
   text: string[]; // Whole sentences. One that ends a line keeps its line end.
   sources: string[];
   cards: AssistantCard[];
@@ -132,7 +132,7 @@ type Turn = {
 };
 type Talk = { turns: Turn[]; recent: string[] };
 export type Filters = { locale: Locale; style: string; size: string; budget_vnd: number };
-type With = { locale: Locale; threadId?: string; filters?: Filters; instead?: number; photo?: File; action?: (event: unknown, signal: AbortSignal) => void };
+type With = { locale: Locale; threadId?: string; filters?: Filters; instead?: number; photo?: File; action?: (event: unknown, signal: AbortSignal, turn: number) => void };
 
 const store = "tori-talk";
 const kept = 20;
@@ -190,7 +190,8 @@ function useChatState() {
     const active = controller.current = new AbortController();
     const before = turns.filter((_, index) => index !== instead).slice(-kept);
     const at = before.length;
-    setTalk((old) => ({ ...old, turns: [...before, { key: Date.now(), question: message, photo: !!photo, text: [], sources: [], cards: [], comparison: [], state: "asking" }] }));
+    const key = Date.now();
+    setTalk((old) => ({ ...old, turns: [...before, { key, question: message, photo, text: [], sources: [], cards: [], comparison: [], state: "asking" }] }));
     setFlow(undefined);
     setStatus(copy.waiting);
     announce(copy.waiting);
@@ -231,7 +232,7 @@ function useChatState() {
         } else if (name === "proposal") {
           change(at, { proposal: data });
         } else if (name === "action") {
-          if (!photo) action?.(data, active.signal);
+          if (!photo) action?.(data, active.signal, key);
         } else if (name === "notice") {
           if (data.code !== "handover") cut = !!answer.length;
           if (data.code !== "handover") notice = data.code;
@@ -378,6 +379,7 @@ export function ChatDock({ locale }: { locale: Locale }) {
   }, [open, enabled]);
   const covers = useSyncExternalStore(watchWidth, () => matchMedia(narrow).matches);
   if (useMatch("/assistant")) return null;
+  const loading = open && <div className="chat" role="status">{locale === "vi" ? "Đang mở trợ lý…" : "Opening chat…"}</div>;
 
   /** On a phone the panel covers the page that a link in it opens. */
   function follow({ target }: MouseEvent) {
@@ -400,8 +402,10 @@ export function ChatDock({ locale }: { locale: Locale }) {
           <Link to="/support" aria-label={copy.staff} title={copy.staff}><Headset aria-hidden="true" /></Link>
           <Dialog.Close aria-label={copy.close} title={copy.close}><X aria-hidden="true" /></Dialog.Close>
         </div>
-        {enabled && <ShopTools locale={locale} input={composer} compact={setCompact} />}
-        {open && enabled === false && <DockTalk locale={locale} input={composer} />}
+        {enabled === undefined ? loading : <Suspense fallback={loading}>
+          {enabled ? <ShopTools locale={locale} input={composer} compact={setCompact} />
+            : open && <DockTalk locale={locale} input={composer} />}
+        </Suspense>}
       </Dialog.Popup>
     </Dialog.Portal>
   </Dialog.Root>;

@@ -184,6 +184,15 @@ test("a comparison lists the parts that buyers compare, once the words are there
   await expect(table.getByRole("rowheader")).toHaveText(["Giá", "Tồn kho", "Khung", "Phanh", "Yên"]);
   await expect(table.getByRole("row", { name: "Phanh" }).getByRole("cell")).toHaveText(["Tektro HD-R280", "Tektro HD-R290"]);
   await expect(table.getByRole("row", { name: "Yên" }).getByRole("cell")).toHaveText(["—", "Bontrager"]);
+  const scrolling = table.getByRole("group", { name: "So sánh sản phẩm" });
+  expect(await scrolling.evaluate((clip) => {
+    const transcript = clip.closest(".chat-log")!.getBoundingClientRect();
+    const frame = clip.getBoundingClientRect();
+    clip.scrollLeft = clip.scrollWidth;
+    const right = clip.querySelector("thead th:last-child")!.getBoundingClientRect().right;
+    clip.scrollLeft = 0;
+    return { insideTranscript: frame.left >= transcript.left && frame.right <= transcript.right, lastColumnReachable: right <= frame.right + 1 };
+  })).toEqual({ insideTranscript: true, lastColumnReachable: true });
   await page.screenshot({ path: info.outputPath("comparison.png") });
   await table.getByRole("link", { name: "Xem bảng so sánh đầy đủ" }).click();
   await expect(page).toHaveURL(/\/compare\?bike=giant-escape-disc-2&bike=trek-fx-2-gen-4$/);

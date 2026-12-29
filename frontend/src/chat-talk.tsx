@@ -15,6 +15,16 @@ import { optionText } from "./variant-choices";
 
 const VoiceInput = extraPart(async () => (await import("./voice-input")).VoiceInput);
 
+function SentPhoto({ file, label }: { file: File; label: string }) {
+  const [url, setUrl] = useState<string>();
+  useEffect(() => {
+    const preview = URL.createObjectURL(file);
+    setUrl(preview);
+    return () => URL.revokeObjectURL(preview);
+  }, [file]);
+  return url && <img className="shop-chat-sent-photo" src={url} alt={label} />;
+}
+
 /** An answer in paragraphs and lists. With starts, its words surface one after another, which
  *  the browser does alone: see chat.css. */
 const Words = memo(function Words({ text, starts }: { text: string[]; starts?: Flow["starts"] }) {
@@ -60,16 +70,18 @@ function Comparison({ items, locale }: { items: AssistantCard[]; locale: Locale 
   const copy = words[locale];
   const facts = items.map(({ specs, kind }) => new Map(mainFacts(specs, kind !== "bike", locale)));
   const labels = [...new Set(facts.flatMap((one) => [...one.keys()]))];
-  return <div className="chat-comparison" tabIndex={0} role="region" aria-label={copy.comparison}>
-    <table>
-      <caption>{copy.comparison}</caption>
-      <thead><tr><th scope="col">{copy.product}</th>{items.map((item) => <th scope="col" key={item.slug}><Link to={pageOf(item)}>{item.name}</Link></th>)}</tr></thead>
-      <tbody>
-        <tr><th scope="row">{copy.price}</th>{items.map((item) => <td key={item.slug}>{priceOf(item, locale)}</td>)}</tr>
-        <tr><th scope="row">{copy.stock}</th>{items.map((item) => <td key={item.slug}>{item.available === null ? "—" : copy.left(item.available)}</td>)}</tr>
-        {labels.map((label) => <tr key={label}><th scope="row">{label}</th>{facts.map((one, index) => <td key={items[index].slug}><span title={one.get(label)}>{one.get(label) ?? "—"}</span></td>)}</tr>)}
-      </tbody>
-    </table>
+  return <div className="chat-comparison" role="region" aria-label={copy.comparison}>
+    <div className="chat-comparison-scroll" tabIndex={0} role="group" aria-label={copy.comparison}>
+      <table>
+        <caption>{copy.comparison}</caption>
+        <thead><tr><th scope="col">{copy.product}</th>{items.map((item) => <th scope="col" key={item.slug}><Link to={pageOf(item)}>{item.name}</Link></th>)}</tr></thead>
+        <tbody>
+          <tr><th scope="row">{copy.price}</th>{items.map((item) => <td key={item.slug}>{priceOf(item, locale)}</td>)}</tr>
+          <tr><th scope="row">{copy.stock}</th>{items.map((item) => <td key={item.slug}>{item.available === null ? "—" : copy.left(item.available)}</td>)}</tr>
+          {labels.map((label) => <tr key={label}><th scope="row">{label}</th>{facts.map((one, index) => <td key={items[index].slug}><span title={one.get(label)}>{one.get(label) ?? "—"}</span></td>)}</tr>)}
+        </tbody>
+      </table>
+    </div>
     {items.every(({ kind }) => kind === "bike") && <Link className="link" to={`/compare?${items.map(({ slug }) => `bike=${encodeURIComponent(slug)}`).join("&")}`}>{copy.compare}</Link>}
   </div>;
 }
@@ -94,7 +106,7 @@ export function Talk({ locale, threadId, getFilters, chosen = [], input, shop }:
   getFilters?: () => Filters | undefined;
   chosen?: string[]; // What the bike filter has found: the staff may need it, too.
   input?: Ref<HTMLTextAreaElement>;
-  shop?: { photo?: File; clearPhoto: () => void; action: (event: unknown, signal: AbortSignal) => void; picker: ReactNode; preview: ReactNode; steps: ReactNode; intro: ReactNode; privacy: string; photoQuestion: string };
+  shop?: { photo?: File; clearPhoto: () => void; action: (event: unknown, signal: AbortSignal, turn: number) => void; picker: ReactNode; preview: ReactNode; steps: (turn: number) => ReactNode; intro: ReactNode; privacy: string; photoQuestion: string; sentPhoto: string };
 }) {
   const copy = words[locale];
   const chat = useChat();
@@ -149,13 +161,17 @@ export function Talk({ locale, threadId, getFilters, chosen = [], input, shop }:
         const starts = flow?.turn === index ? flow.starts : undefined;
         const { id, proposal } = turn;
         return <section key={turn.key} className="chat-turn">
-          <p className="chat-question">{turn.question}</p>
+          <div className="chat-question">
+            {turn.photo && shop && <SentPhoto file={turn.photo} label={shop.sentPhoto} />}
+            {turn.question}
+          </div>
           <div className="chat-answer" data-flowing={!!starts} data-waiting={turn.state === "asking" && !turn.text.length} aria-busy={turn.state === "asking"}>
             <BirdMark />
             <div>
               {turn.state === "asking" && !turn.text.length && <p className="chat-status">{chat.status}</p>}
               {!!turn.text.length && turn.notice && !turn.cut && <small>{copy.limits[turn.notice] ?? copy.busy} {copy.ready}</small>}
               {!!turn.text.length && <Words text={turn.text} starts={starts} />}
+              {shop?.steps(turn.key)}
               {turn.comparison.length > 1 && turn.state !== "asking" && <Comparison items={turn.comparison} locale={locale} />}
               {!!turn.cards.length && <Goods cards={turn.cards} locale={locale} />}
               {proposal && <div className="chat-proposal">
@@ -191,7 +207,6 @@ export function Talk({ locale, threadId, getFilters, chosen = [], input, shop }:
         </section>;
       })}
     </div>
-    {shop?.steps}
     {shop?.preview}
     <form className="chat-form" onSubmit={(event) => { event.preventDefault(); write(); }}>
       {shop?.picker}
