@@ -18,15 +18,16 @@ export interface BenchItem {
 
 /** Controls for the illustrated bike. */
 export const points = [
-  { mount: "handlebar", vi: "Chuông", en: "Bell" },
+  { mount: "handlebar", vi: "Ghi đông", en: "Handlebar" },
   { mount: "lamp", vi: "Đèn trước", en: "Front light" },
+  { mount: "rear_light", vi: "Đèn sau", en: "Rear light" },
   { mount: "bottle", vi: "Khung xe", en: "Frame" },
   { mount: "rack", vi: "Baga sau", en: "Rear rack" },
   { mount: "kickstand", vi: "Chân chống", en: "Kickstand" },
   { mount: "child_seat", vi: "Ghế trẻ em", en: "Child seat" },
   { mount: "fender", vi: "Chắn bùn", en: "Mudguards" },
 ] as const;
-export type Preview = "bell" | "lamp";
+export type Preview = "lamp" | "rear_light";
 export type Mount = (typeof points)[number]["mount"];
 
 export const zones: Record<string, Localized> = {

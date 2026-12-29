@@ -1,3 +1,5 @@
+import type { Preview } from "./bench-data";
+
 export interface BenchScene {
   update(): void;
   rotate(): void;
@@ -9,7 +11,7 @@ export function openScene(host: HTMLElement, options: {
   slug: string;
   signal: AbortSignal;
   startedAt?: number;
-  current(): { lamp: boolean; reduced: boolean; preview: boolean };
-  lampUnavailable(): void;
+  current(): { lamp: boolean; rear_light: boolean; reduced: boolean; preview?: Preview };
+  lampUnavailable(light: Preview): void;
   lost(): void;
 }): Promise<BenchScene | undefined>;

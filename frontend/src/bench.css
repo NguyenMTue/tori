@@ -116,7 +116,8 @@ main:has(.ride-bench) { max-width: none; padding-inline: 0; }
 }
 .bench-point[data-mount="handlebar"] { --x: var(--handlebar-x); --y: var(--handlebar-y); --row: 0; }
 .bench-point[data-mount="lamp"] { --x: var(--lamp-x); --y: var(--lamp-y); --row: 1; }
-.bench-point[data-mount="fender"] { --x: var(--fender-x); --y: var(--fender-y); --row: 2; }
+.bench-point[data-mount="rear_light"] { --row: 2; }
+.bench-point[data-mount="fender"] { --x: var(--fender-x); --y: var(--fender-y); --row: 3; }
 .bench-point[data-mount="child_seat"] { --x: var(--child_seat-x); --y: var(--child_seat-y); --row: 0; }
 .bench-point[data-mount="rack"] { --x: var(--rack-x); --y: var(--rack-y); --row: 1; }
 .bench-point[data-mount="bottle"] { --x: var(--bottle-x); --y: var(--bottle-y); --row: 2; }
@@ -282,14 +283,14 @@ main:has(.ride-bench) { max-width: none; padding-inline: 0; }
 .bench-plane:is([data-preview], :has([data-detail="true"])) {
   --detail: 58%;
   --controls: max(1rem, var(--label-floor) - 20px);
-  .bench-shadow, .bench-point:not([data-mount="handlebar"], [data-mount="lamp"]) { visibility: hidden; }
+  .bench-shadow, .bench-point:not([data-mount="rear_light"], [data-mount="lamp"]) { visibility: hidden; }
   .bench-point {
     left: var(--detail);
     top: var(--controls);
   }
   .bench-point button { left: 0; top: 0; transform: none; min-height: 2.75rem; font-size: .82rem; }
-  .bench-point button[aria-expanded="false"] { top: 3rem; }
-  .bench-point .bench-remove { top: 9.5rem; }
+  .bench-point button[aria-expanded="false"]:not(:focus) { visibility: hidden; }
+  .bench-point .bench-remove { top: 3rem; }
   .bench-still-part { visibility: hidden; }
   .bench-canvas {
     mask-image: linear-gradient(to right, black 46%, transparent 56%),
@@ -306,4 +307,14 @@ main:has(.ride-bench) { max-width: none; padding-inline: 0; }
   line-height: 1.35;
   text-wrap: pretty;
 }
-.bench-plane:not([data-preview]):has([data-detail="true"]) .bench-point button { opacity: 0; pointer-events: none; }
+.bench-light-glow {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  transform: translate(-50%, -50%);
+  background: radial-gradient(circle, #fff9, #ffec8a55 28%, transparent 70%);
+  pointer-events: none;
+}
+.bench-light-glow[data-light="rear_light"] {
+  background: radial-gradient(circle, #ff9d9dee, #ff384f75 28%, transparent 70%);
+}

@@ -1,4 +1,30 @@
 export const frontLight = "giant-recon-hl-900";
+export const lightSlugs = { lamp: frontLight, rear_light: "giant-recon-tl-100" };
+export const rearMounts: Partial<Record<string, readonly [number, number, number]>> = {
+  "brompton-c-line-4-speed": [0.1860, 0.8680, 0],
+  "brompton-electric-c-line-4-speed": [0.1860, 0.8680, 0],
+  "brompton-g-line-8-speed": [0.2687, 0.7363, 0],
+  "brompton-p-line-4-speed": [0.1860, 0.8772, 0],
+  "brompton-t-line-explore-12-speed": [0.2359, 0.6806, 0],
+  "canyon-endurace-cf-6": [0.2365, 0.8565, 0],
+  "canyon-grizl-6": [0.2644, 0.8681, 0],
+  "canyon-neuron-5": [0.3408, 0.8540, 0],
+  "canyon-precede-on-comfort-5": [0.3290, 0.8200, 0],
+  "giant-escape-disc-2": [0.2791, 0.8285, 0],
+  "giant-talon-1": [0.3084, 0.8354, 0],
+  "giant-talon-20-lite": [0.2717, 0.5161, 0],
+  "liv-devote-2": [0.2838, 0.7779, 0],
+  "specialized-chisel-comp": [0.2932, 0.8766, 0],
+  "specialized-diverge-4-pro-ltd-sram-red-xplr": [0.2487, 0.8321, 0],
+  "specialized-p-4": [0.2953, 0.6576, 0],
+  "specialized-sirrus-x-2-0": [0.2582, 0.8522, 0],
+  "specialized-tarmac-sl9-comp-shimano-105-di2": [0.2208, 0.8501, 0],
+  "trek-checkpoint-alr-5-gen-3": [0.2377, 0.8645, 0],
+  "trek-domane-al-2-gen-4": [0.2247, 0.8526, 0],
+  "trek-fx-2-gen-4": [0.2974, 0.7732, 0],
+  "trek-marlin-6-gen-3": [0.2917, 0.8382, 0],
+  "trek-precaliber-20-7-speed": [0.2704, 0.5299, 0],
+};
 export const lampMounts: Partial<Record<string, readonly [number, number, number, number, number]>> = {
   "brompton-c-line-4-speed": [0.8183, 0.9272, 0.1100, 0.0650, 0.6200],
   "brompton-electric-c-line-4-speed": [0.8135, 0.9218, 0.1100, -0.0825, 0.4450],

@@ -3,7 +3,7 @@ import {
 } from "three";
 import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import { frontLight, lampMounts } from "./bench-mounts";
+import { lampMounts, lightSlugs, rearMounts } from "./bench-mounts";
 import { loseWhenDrawn, modelPath, unlessQuiet } from "./live-model";
 
 export async function openScene(host, options) {
@@ -88,13 +88,30 @@ export async function openScene(host, options) {
   bike.scale.setScalar(scale);
   const corners = [bounds.min.x, bounds.max.x].flatMap((x) => [bounds.min.y, bounds.max.y].flatMap((y) =>
     [bounds.min.z, bounds.max.z].map((z) => new Vector3(x, y, z).sub(center).multiplyScalar(scale))));
-  const data = lampMounts[options.slug];
-  const mount = data && new Vector3(...data.slice(0, 3)).sub(center).multiplyScalar(scale);
-  const lamp = new Group();
-  lamp.scale.setScalar(scale);
-  if (data) lamp.quaternion.setFromUnitVectors(new Vector3(0, 0, 1), new Vector3(data[3], data[4], 1).normalize());
-  lamp.visible = false;
-  root.add(bike, lamp);
+  root.add(bike);
+  const lights = {};
+  for (const [id, data] of [["lamp", lampMounts[options.slug]], ["rear_light", rearMounts[options.slug]]]) {
+    if (!data) continue;
+    const group = new Group();
+    const front = id === "lamp";
+    group.scale.setScalar(scale);
+    if (front) group.quaternion.setFromUnitVectors(new Vector3(0, 0, 1), new Vector3(data[3], data[4], 1).normalize());
+    group.visible = false;
+    root.add(group);
+    const glow = document.createElement("i");
+    glow.className = "bench-light-glow";
+    glow.dataset.light = id;
+    glow.setAttribute("aria-hidden", "true");
+    glow.hidden = true;
+    host.append(glow);
+    lights[id] = {
+      group, glow, mount: new Vector3(...data.slice(0, 3)).sub(center).multiplyScalar(scale),
+      turn: front ? -.96 : .96,
+      travel: new Vector3(front ? .045 : -.045, .046, .02),
+      optic: front ? new Vector3(.04, .031, .007) : new Vector3(-.035, 0, 0),
+      entry: 0,
+    };
+  }
 
   const start = performance.now();
   const dissolveLength = 270;
@@ -104,10 +121,9 @@ export async function openScene(host, options) {
   const cameraAxis = new Vector3();
   let pending = 0;
   let angle = 0;
-  let preview, flight;
+  let preview, detail, flight;
   let zoom = 0;
-  let lampRequested = false, lampPending, disposed = false;
-  let entry = 0, wasShowing = false;
+  let disposed = false;
   let viewWidth = 0, viewHeight = 0;
   const ease = (t) => {
     const progress = Math.max(0, Math.min(1, t));
@@ -122,27 +138,39 @@ export async function openScene(host, options) {
     pending = 0;
     const now = performance.now();
     const state = options.current();
-    const showing = mount && state.lamp;
-    if (showing && !lampRequested) {
-      lampRequested = true;
-      lampPending = read(frontLight, signal).then((model) => {
-        if (disposed) { free(model); return; }
-        model.rotation.y = Math.PI * .75;
-        model.position.copy(new Vector3(.0062, -.02465, -.00827).applyEuler(model.rotation).negate());
-        lamp.add(model);
-        entry = Math.max(entry, performance.now());
-        queue();
-      }, () => { if (!disposed) options.lampUnavailable(); });
+    let arriving = false;
+    for (const [id, light] of Object.entries(lights)) {
+      const showing = state[id];
+      if (showing && !light.showing) light.entry = now + (state.preview === id && !zoom ? 650 : 0);
+      light.showing = showing;
+      if (showing && !light.pending) {
+        light.pending = read(lightSlugs[id], signal).then((model) => {
+          if (disposed) { free(model); return; }
+          if (id === "lamp") {
+            model.rotation.y = Math.PI * .75;
+            model.position.copy(new Vector3(.0062, -.02465, -.00827).applyEuler(model.rotation).negate());
+          } else {
+            model.rotation.y = -Math.PI * .75;
+            model.position.copy(new Vector3(.002, .005, -.013).applyEuler(model.rotation).negate());
+          }
+          light.group.add(model);
+          light.entry = Math.max(light.entry, performance.now());
+          queue();
+        }, () => { if (!disposed) options.lampUnavailable(id); });
+      }
+      const amount = state.reduced ? 0 : 1 - ease((now - light.entry) / 480);
+      light.group.visible = showing && amount < 1 && light.group.children.length > 0;
+      light.group.position.copy(light.mount).addScaledVector(light.travel, amount);
+      arriving ||= showing && amount > 0;
     }
-    if (showing && !wasShowing) entry = now + (state.preview && !zoom ? 650 : 0);
-    wasShowing = showing;
     if (preview !== state.preview) {
       preview = state.preview;
+      if (preview) detail = lights[preview];
       flight = { start: now, zoom };
     }
     if (flight) {
       const t = state.reduced ? 1 : ease((now - flight.start) / 900);
-      zoom = flight.zoom + (Number(preview) - flight.zoom) * t;
+      zoom = flight.zoom + ((preview ? 1 : 0) - flight.zoom) * t;
       host.dataset.detail = String(zoom > 0);
       if (t === 1) flight = undefined;
     }
@@ -177,16 +205,16 @@ export async function openScene(host, options) {
       required = Math.max(required, point.z + Math.max(Math.abs(point.x) / halfWidth, Math.abs(point.y) / halfHeight));
     }
     camera.position.addScaledVector(cameraAxis.normalize(), required - desiredDistance);
-    if (zoom && mount) {
-      const turn = -.96 - root.rotation.y;
+    if (zoom && detail) {
+      const turn = detail.turn - root.rotation.y;
       root.rotation.y += Math.atan2(Math.sin(turn), Math.cos(turn)) * zoom;
-      const target = point.copy(mount).applyEuler(root.rotation);
+      const target = point.copy(detail.mount).applyEuler(root.rotation);
       const distance = scale * .285;
       target.y += .025 * scale;
       const ratio = distance / base;
       const travel = (1 - ratio ** zoom) / (1 - ratio);
-pivot.lerp(target, travel);
-camera.position.lerp(target, travel);
+      pivot.lerp(target, travel);
+      camera.position.lerp(target, travel);
       camera.position.y += distance * .31 * travel;
       camera.position.z += distance * travel;
       camera.lookAt(pivot);
@@ -196,15 +224,20 @@ camera.position.lerp(target, travel);
     key.intensity = 3.83 - 3.43 * sweep;
     key.position.set(2 - 6.4 * sweep, 3.1, 3);
     rim.intensity = 2.7 + 3.5 * sweep;
-    const amount = state.reduced ? 0 : 1 - ease((now - entry) / 480);
-    lamp.visible = !!showing && amount < 1;
-    if (mount) lamp.position.copy(mount).addScaledVector(new Vector3(-.045, .046, .02), amount);
     renderer.render(scene, camera);
+    for (const { group, glow, optic } of Object.values(lights)) {
+      glow.hidden = !group.visible || zoom > .02;
+      if (!glow.hidden) {
+        group.localToWorld(point.copy(optic)).project(camera);
+        glow.style.left = `${(1 + point.x) * 50}%`;
+        glow.style.top = `${(1 - point.y) * 50}%`;
+      }
+    }
     if (host.dataset.opening === "true" && (performance.now() >= openingEnd || (dissolve === 1 && progress === 1))) {
       clearTimeout(openingTimer);
       finishOpening();
     }
-    if (dissolve < 1 || progress < 1 || showing && amount > 0 || flight) queue();
+    if (dissolve < 1 || progress < 1 || arriving || flight) queue();
   }
 
   host.append(canvas);
@@ -232,8 +265,8 @@ camera.position.lerp(target, travel);
       clearTimeout(openingTimer);
       observer.disconnect();
       canvas.removeEventListener("webglcontextlost", lost);
-      if (lampPending) void lampPending.finally(() => draco.dispose());
-      else draco.dispose();
+      void Promise.allSettled(Object.values(lights).map(({ pending }) => pending)).then(() => draco.dispose());
+      for (const { glow } of Object.values(lights)) glow.remove();
       free(scene);
       renderer.dispose();
       loseWhenDrawn(renderer);

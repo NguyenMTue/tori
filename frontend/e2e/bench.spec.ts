@@ -172,8 +172,8 @@ for (const colorScheme of ["light", "dark"] as const) {
       await expect(page.locator(".bench-canvas canvas")).toHaveCount(0);
       await page.getByRole("button", { name: "Mở 3D" }).click();
       await expect(page.getByText("3D không khả dụng.")).toBeVisible();
-      await page.getByRole("button", { name: "Chuông", exact: true }).click();
-      await expect(page.locator("#bench-cue")).toContainText("Cửa hàng hiện không có chuông");
+      await page.getByRole("button", { name: "Đèn sau", exact: true }).click();
+      await expect(page.locator("#bench-cue")).toContainText("Chưa có vị trí lắp để xem trên xe này.");
       await page.keyboard.press("Escape");
       await page.getByRole("button", { name: "Baga sau", exact: true }).click();
       await expect(page.getByTestId("bench-verdict")).toContainText("Hợp theo thông số");
@@ -463,7 +463,7 @@ test("swaps five selected bike models and releases their WebGL contexts", async 
   expect(requested).toHaveLength(sequence.length);
 });
 
-test("previews the shop light without purchasing it or inventing a bell", async ({ page }) => {
+test("previews both shop lights without purchasing either", async ({ page }) => {
   const models: string[] = [];
   page.on("request", (request) => { if (request.url().endsWith(".glb")) models.push(new URL(request.url()).pathname); });
   await page.emulateMedia({ reducedMotion: "reduce" });
@@ -472,21 +472,21 @@ test("previews the shop light without purchasing it or inventing a bell", async 
   const total = await page.getByTestId("bench-total").innerText();
   const panel = page.locator(".bench-panel");
   const top = (await panel.boundingBox())!.y;
-  const bell = page.getByRole("button", { name: "Chuông", exact: true });
+  const rear = page.getByRole("button", { name: "Đèn sau", exact: true });
   const light = page.getByRole("button", { name: "Đèn trước", exact: true });
   const cue = page.locator("#bench-cue");
   const back = page.getByRole("button", { name: "Toàn xe", exact: true });
-  await bell.press("Space");
+  await rear.press("Space");
   await expect(back).toBeFocused();
-  await expect(back).toHaveAccessibleDescription(/Cửa hàng hiện không có chuông/);
-  expect(models).toEqual([]);
+  await expect(back).toHaveAccessibleDescription(/Recon TL 100.*Chưa rõ.*cọc yên/);
+  await expect(page.locator('.bench-canvas[data-detail="true"] canvas')).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(bell).toBeFocused();
+  await expect(rear).toBeFocused();
   await light.press("Enter");
   await expect(page.locator('.bench-canvas[data-detail="true"] canvas')).toBeVisible();
   await expect(back).toBeFocused();
-  await expect(cue).toContainText("Giant Recon HL 900. Cần kiểm tra");
-  await expect.poll(() => models).toEqual(["/models/trek-fx-2-gen-4.glb", "/models/giant-recon-hl-900.glb"]);
+  await expect(cue).toContainText(/Recon HL 900.*ghi đông/);
+  await expect.poll(() => models).toEqual(["/models/trek-fx-2-gen-4.glb", "/models/giant-recon-tl-100.glb", "/models/giant-recon-hl-900.glb"]);
   await expect(page.getByTestId("bench-total")).toHaveText(total);
   await expect(page.locator(".bench-items [aria-pressed=true]")).toHaveCount(0);
   expect((await panel.boundingBox())!.y).toBe(top);
@@ -495,16 +495,17 @@ test("previews the shop light without purchasing it or inventing a bell", async 
   await expect(light).toHaveAttribute("aria-pressed", "true");
   await expect(cue).toBeEmpty();
   await expect(page.locator(".bench-canvas")).toHaveAttribute("data-detail", "false");
+  await expect(page.locator(".bench-light-glow:not([hidden])")).toHaveCount(2);
   await page.setViewportSize({ width: 768, height: 900 });
   for (const colorScheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
     for (const language of ["vi", "en"]) {
       await page.locator(".site-header select").selectOption(language);
-      for (const mount of ["handlebar", "lamp"]) {
+      for (const mount of ["rear_light", "lamp"]) {
         const trigger = page.locator(`.bench-point[data-mount="${mount}"] button`).first();
         await trigger.click();
         await expect(trigger).toHaveAttribute("aria-expanded", "true");
-        await expect(cue).toContainText(mount === "handlebar" ? /does not have a bike bell|không có chuông/ : /Check the clamp|Cần kiểm tra/);
+        await expect(cue).toContainText(mount === "rear_light" ? /seatpost|cọc yên/ : /handlebar|ghi đông/);
         const boxes = await page.locator(".bench-stage button:visible, #bench-cue").evaluateAll((nodes) =>
           nodes.map((node) => node.getBoundingClientRect().toJSON()));
         for (const [index, a] of boxes.entries()) {
@@ -514,15 +515,23 @@ test("previews the shop light without purchasing it or inventing a bell", async 
           }
         }
         await trigger.click();
-        await expect(trigger).toHaveAttribute("aria-pressed", String(mount === "lamp"));
+        await expect(trigger).toHaveAttribute("aria-pressed", "true");
       }
     }
   }
   const trigger = page.getByRole("button", { name: "Front light", exact: true });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
   await trigger.click();
+  const canvas = page.locator(".bench-canvas");
+  await expect(canvas).toHaveAttribute("data-detail", "true");
   await page.locator(".bench-remove").press("Enter");
   await expect(trigger).toBeFocused();
   await expect(trigger).toHaveAttribute("aria-pressed", "false");
+  expect(await page.evaluate(() => getComputedStyle(document.activeElement!).visibility)).toBe("visible");
+  await page.keyboard.press("Tab");
+  expect(await page.evaluate(() => getComputedStyle(document.activeElement!).visibility)).toBe("visible");
+  await expect(canvas).toHaveAttribute("data-detail", "false");
+  await expect(page.locator(".bench-light-glow:not([hidden])")).toHaveCount(1);
   await expect(page.locator(".bench-items [aria-pressed=true]")).toHaveCount(0);
-  expect(models).toHaveLength(2);
+  expect(models).toHaveLength(3);
 });
