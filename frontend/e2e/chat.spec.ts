@@ -69,8 +69,9 @@ for (const colorScheme of ["light", "dark"] as const) {
 }
 
 test("shows the Marlin recall on a chat cart proposal", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
   const { hear } = await chatServer(page);
-  await page.goto("/");
+  await page.goto("/bikes/giant-escape-disc-2");
   await open(page).click();
   await field(page).fill("Thêm Trek Marlin 6 vào giỏ");
   await field(page).press("Enter");
