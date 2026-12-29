@@ -11,6 +11,23 @@ export interface UsdRate {
   vnd_per_usd?: string;
 }
 
+export type PreOwnedGrade = "like_new" | "good" | "fair";
+export type InspectionStatus = "excellent" | "good" | "fair" | "replaced";
+
+export interface PreOwnedCard {
+  unit_code: string;
+  condition_grade: PreOwnedGrade;
+  store_id: number;
+  warranty_months: number;
+}
+
+export interface PreOwnedDetail extends PreOwnedCard {
+  condition: string;
+  inspection_checks: Record<"frame" | "brakes" | "drivetrain" | "wheels" | "tyres", InspectionStatus>;
+  frame_serial: string | null;
+  inspected_at: string;
+}
+
 export interface BikeCard {
   poster_path?: string | null;
   slug: string;
@@ -32,6 +49,7 @@ export interface BikeCard {
   available: number;
   /** How well a search found it, 0 is best; null without a search. */
   search_rank?: number | null;
+  pre_owned?: PreOwnedCard | null;
 }
 
 export type GearKind = "accessory" | "helmet" | "part" | "tool" | "wear" | "electronics";
@@ -82,6 +100,7 @@ export interface BikeDetail {
   usd_rate: UsdRate | null;
   /** The most one card payment takes; an order above it needs a deposit. */
   card_limit_vnd: number;
+  pre_owned?: PreOwnedDetail | null;
   variants: {
     revision: number;
     sku: string;

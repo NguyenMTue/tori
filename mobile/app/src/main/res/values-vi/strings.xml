@@ -244,6 +244,7 @@
     <string name="warranty_received">Nhận hàng ngày %1$s</string>
     <string name="warranty_not_received">Chưa ghi nhận ngày bàn giao</string>
     <string name="warranty_none">Chưa ghi nhận bảo hành, hãy hỏi cửa hàng.</string>
+    <string name="warranty_no_shop">Không kèm bảo hành cửa hàng</string>
     <string name="warranty_today">Đơn này không lưu điều kiện bảo hành. Dưới đây là thông tin hiện tại, hãy hỏi cửa hàng để xác nhận.</string>
     <string name="warranty_until">đến %1$s</string>
     <string name="warranty_lifetime">không có ngày kết thúc</string>

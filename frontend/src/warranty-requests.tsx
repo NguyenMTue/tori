@@ -4,7 +4,7 @@ import type { Locale } from "./api";
 import { FaultPhotos } from "./fault-photos";
 import { PartBoundary } from "./lazy-page";
 import { optionText } from "./variant-choices";
-import { day, TermList, type Term } from "./warranty";
+import { day, TermList, termText, type Term } from "./warranty";
 
 // Only an order whose goods arrived needs the form.
 const RequestForm = lazy(async () => ({ default: (await import("./warranty-request")).RequestForm }));
@@ -30,10 +30,10 @@ export function WarrantyDates({ unit, locale }: { unit: Unit; locale: Locale }) 
   const vi = locale === "vi";
   return <>
     <p>{unit.received_at ? `${vi ? "Nhận hàng ngày" : "Received on"} ${day(unit.received_at, locale)}` : vi ? "Chưa ghi nhận ngày bàn giao" : "No handover date recorded"}</p>
-    {unit.received_at && unit.terms.length > 0 && <ul>{unit.terms.map((term) => <li key={term.part.en}>{term.part[locale]}: {term.ends_on
+    {unit.received_at && unit.terms.length > 0 && <ul>{unit.terms.map((term) => <li key={term.part.en}>{term.term === 0 ? termText(0, locale) : <>{term.part[locale]}: {term.ends_on
       ? `${vi ? "đến" : "until"} ${day(term.ends_on, locale)}`
       : term.term === "lifetime" ? vi ? "không có ngày kết thúc" : "no end date"
-      : vi ? "chưa xác định ngày hết hạn, hãy hỏi cửa hàng" : "end date unknown, ask the store"}</li>)}</ul>}
+      : vi ? "chưa xác định ngày hết hạn, hãy hỏi cửa hàng" : "end date unknown, ask the store"}</>}</li>)}</ul>}
   </>;
 }
 

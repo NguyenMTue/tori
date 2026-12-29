@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue, StringConstraints
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
+from sqlalchemy.sql import ColumnElement, SQLColumnExpression
 
 from tori.accents import fold, folded
 from tori.address import normalize_email
@@ -31,6 +32,7 @@ from tori.models import (
     MailProof,
     OrderHistory,
     Payment,
+    PreOwnedBike,
     ProductCategory,
     ProductMedia,
     ProductPhoto,
@@ -39,6 +41,7 @@ from tori.models import (
     ProductTranslation,
     Refund,
     ReturnClaim,
+    StockMovement,
     Store,
     User,
     Variant,
@@ -596,6 +599,40 @@ def set_brand(db: Session, bike: CatalogueProduct, code: str | None) -> None:
     bike.brand_code = code
 
 
+def has_unrestored_sale(
+    variant_id: SQLColumnExpression[int] | int,
+) -> ColumnElement[bool]:
+    return (
+        select(StockMovement.variant_id)
+        .where(StockMovement.variant_id == variant_id)
+        .group_by(StockMovement.variant_id)
+        .having(func.sum(StockMovement.physical_delta) < 0)
+        .exists()
+    )
+
+
+def require_sale_ready(
+    db: Session, product: CatalogueProduct, *, without_photo: bool = False
+) -> None:
+    if (
+        product.provenance.get("pre_owned")
+        and db.scalar(
+            select(PreOwnedBike.id).where(
+                PreOwnedBike.product_id == product.id,
+                has_unrestored_sale(PreOwnedBike.variant_id),
+            )
+        )
+        is not None
+    ):
+        raise HTTPException(409, detail={"code": "pre_owned_sold"})
+    missing = missing_for_sale(db, product)
+    if without_photo and "photo" in missing and not product.provenance.get("pre_owned"):
+        missing.remove("photo")
+    if missing:
+        code = "no_photo" if missing == ["photo"] else "not_ready"
+        raise HTTPException(422, detail={"code": code, "missing": missing})
+
+
 def set_tags(db: Session, bike: CatalogueProduct, codes: list[str]) -> None:
     desired = set(codes)
     current = set(
@@ -683,12 +720,7 @@ def edit_product(
     bike.revision += 1
     db.flush()
     if publishing:
-        missing = missing_for_sale(db, bike)
-        if data.without_photo and "photo" in missing:
-            missing.remove("photo")
-        if missing:
-            code = "no_photo" if missing == ["photo"] else "not_ready"
-            raise HTTPException(422, detail={"code": code, "missing": missing})
+        require_sale_ready(db, bike, without_photo=data.without_photo)
     if bike.bike_id is not None:
         # The assistant suggests only bikes that this older row calls published.
         db.get_one(Bike, bike.bike_id).published = bike.lifecycle == "active"
