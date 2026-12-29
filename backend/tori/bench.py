@@ -45,22 +45,21 @@ class BenchCandidate:
 def load_bench(
     db: Database, slug: str, locale: Language = "vi"
 ) -> tuple[Product, str, list[BenchCandidate]]:
-    bike = db.scalar(
-        select(Product).where(
+    found = db.execute(
+        select(Product, ProductTranslation.name)
+        .outerjoin(
+            ProductTranslation,
+            (ProductTranslation.product_id == Product.id)
+            & (ProductTranslation.locale == locale),
+        )
+        .where(
             Product.slug == slug, Product.kind == "bike", Product.lifecycle == "active"
         )
-    )
-    if bike is None:
+    ).one_or_none()
+    if found is None:
         raise HTTPException(404, "Bike not found")
-    bike_name = (
-        db.scalar(
-            select(ProductTranslation.name).where(
-                ProductTranslation.product_id == bike.id,
-                ProductTranslation.locale == locale,
-            )
-        )
-        or bike.slug
-    )
+    bike, translated_name = found
+    bike_name = translated_name or bike.slug
     # One query: each page of the list adds up the stock of the whole shop again.
     cards = list_catalogue(db, locale, limit=2**31 - 1, categories=placeable)
     # By category: a list of every item of a full shop is slow to send.
