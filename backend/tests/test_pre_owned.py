@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from threading import Barrier
 from typing import Any
 from uuid import UUID, uuid4
@@ -36,7 +37,7 @@ from tori.db import database_engine
 from tori.main import app
 from tori.models import AdminAuditEvent, Brand, Product, ProductPhoto, Store, TradeIn
 from tori.orders import expire_due
-from tori.rates import database_time
+from tori.rates import database_time, local_time
 
 pytestmark = test_checkout.pytestmark
 checkout_data = test_checkout.checkout_data
@@ -943,6 +944,18 @@ def test_pre_owned_sale_keeps_its_shop_warranty(shop: Shop, at_counter: bool) ->
     )
     assert created.status_code == 201, created.text
     listing = publish_listing(admin, created.json())
+    (public_term,) = buyer.get(f"/api/products/{listing['slug']}/warranty").json()
+    provenance = {
+        "source_url": f"{origin}/bikes/{listing['slug']}",
+        "read_on": (
+            datetime.fromisoformat(listing["inspected_at"])
+            .astimezone(local_time)
+            .date()
+            .isoformat()
+        ),
+        "source_kind": "shop",
+    }
+    assert {key: public_term[key] for key in provenance} == provenance
     if at_counter:
         shift = open_till(admin, stores[0])
         order_id = sold(
@@ -976,7 +989,7 @@ def test_pre_owned_sale_keeps_its_shop_warranty(shop: Shop, at_counter: bool) ->
     (term,) = unit["terms"]
     assert term["part"]["en"] == "Shop warranty"
     assert term["term"] == months
-    assert term["source_url"] is None
+    assert {key: term[key] for key in provenance} == provenance
     assert (term["ends_on"] is None) == at_counter
 
 

@@ -4,7 +4,7 @@ import "./warranty.css";
 
 export type Term = {
   part: Record<Locale, string>; term: number | "lifetime"; condition: Record<Locale, string>;
-  source_url: string | null; read_on: string | null; ends_on?: string | null;
+  source_url: string; read_on: string; source_kind?: "shop" | null; ends_on?: string | null;
 };
 
 export const day = (value: string, locale: Locale) => new Intl.DateTimeFormat(locale === "vi" ? "vi-VN" : "en-US", { dateStyle: "medium", timeZone: "Asia/Ho_Chi_Minh" }).format(new Date(value));
@@ -20,14 +20,16 @@ export function termText(term: Term["term"], locale: Locale) {
 export function TermList({ terms, locale }: { terms: Term[]; locale: Locale }) {
   const vi = locale === "vi";
   if (!terms.length) return <p>{vi ? "Chưa ghi nhận bảo hành, hãy hỏi cửa hàng." : "No recorded warranty, ask the store."}</p>;
-  const sources = [...new Map(terms.flatMap(({ source_url, read_on }) =>
-    source_url && read_on ? [[source_url, read_on] as const] : [],
+  const sources = [...new Map(terms.flatMap(({ source_url, read_on, source_kind }) =>
+    source_kind !== "shop" ? [[source_url, read_on] as const] : [],
   ))];
+  const shop = terms.find((term) => term.source_kind === "shop");
   return <div className="warranty-terms">
     <dl>{terms.map((term) => <div key={term.part.en}>
       <dt>{term.part[locale]}</dt>
       <dd><strong>{termText(term.term, locale)}</strong>{term.term !== 0 && <p>{term.condition[locale]}</p>}</dd>
     </div>)}</dl>
+    {shop && <p><a href={shop.source_url}>{vi ? "Thông tin từ cửa hàng" : "Shop listing"}</a> ({vi ? "kiểm tra ngày" : "inspected on"} {day(shop.read_on, locale)}).</p>}
     {sources.length > 0 && <p>{vi ? "Cửa hàng tóm tắt từ trang của hãng: " : "Summarised by the shop from the maker's page: "}
       {sources.map(([url, read], index) => <span key={url}>{index > 0 && ", "}<a href={url} target="_blank" rel="noreferrer">{new URL(url).hostname.replace("www.", "")}</a> ({vi ? "đọc ngày" : "read on"} {day(read, locale)})</span>)}.</p>}
   </div>;

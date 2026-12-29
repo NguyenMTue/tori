@@ -1,5 +1,6 @@
-"""Warranty terms, summarised from each brand's own page in data/warranties.json."""
+"""Warranty terms from maker pages or the shop's pre-owned inspection record."""
 
+import os
 from datetime import date
 from functools import cache
 from pathlib import Path
@@ -17,6 +18,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from tori.models import PreOwnedBike, Product, Variant
+from tori.rates import local_time
 from tori.real_catalogue import brand_slug
 
 Words = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
@@ -38,15 +40,14 @@ class Term(BaseModel):
     condition: Both
     # False when the page limits itself to another region or defers to a page we could not read.
     vietnam: bool
-    source_url: str | None
-    read_on: date | None
+    source_url: str
+    read_on: date
+    source_kind: Literal["shop"] | None = None
 
 
 class Record(Term):
     model_config = ConfigDict(extra="forbid")
     term: Annotated[int, Field(gt=0)] | Literal["lifetime"]
-    source_url: str
-    read_on: date
     brand: Words
     # A product kind, "kind/category", or a slug.
     covers: Annotated[list[Words], Field(min_length=1)]
@@ -80,8 +81,10 @@ def maker(product: Product) -> str:
     return next((row.brand for row in records() if brand_slug(row.brand) == code), code)
 
 
-def resolved_terms(product: Product, shop_months: int | None) -> list[Term]:
-    if shop_months is not None:
+def resolved_terms(product: Product, resale: PreOwnedBike | None) -> list[Term]:
+    if resale is not None:
+        shop_months = resale.warranty_months
+        origin = os.environ.get("APP_ORIGIN", "http://localhost:5173").rstrip("/")
         return [
             Term(
                 part=Both(vi="Bảo hành cửa hàng", en="Shop warranty"),
@@ -95,8 +98,9 @@ def resolved_terms(product: Product, shop_months: int | None) -> list[Term]:
                     else "This bike is sold without a shop warranty.",
                 ),
                 vietnam=True,
-                source_url=None,
-                read_on=None,
+                source_url=f"{origin}/bikes/{product.slug}",
+                read_on=resale.inspected_at.astimezone(local_time).date(),
+                source_kind="shop",
             )
         ]
     return find_terms(maker(product), product.kind, product.category, product.slug)
@@ -105,19 +109,15 @@ def resolved_terms(product: Product, shop_months: int | None) -> list[Term]:
 def product_terms(db: Session, product: Product) -> list[Term]:
     return resolved_terms(
         product,
-        db.scalar(
-            select(PreOwnedBike.warranty_months).where(
-                PreOwnedBike.product_id == product.id
-            )
-        ),
+        db.scalar(select(PreOwnedBike).where(PreOwnedBike.product_id == product.id)),
     )
 
 
 def variant_terms(db: Session, variant_ids: set[int]) -> dict[str, list[Term]]:
     return {
-        sku: resolved_terms(product, shop_months)
-        for sku, product, shop_months in db.execute(
-            select(Variant.sku, Product, PreOwnedBike.warranty_months)
+        sku: resolved_terms(product, resale)
+        for sku, product, resale in db.execute(
+            select(Variant.sku, Product, PreOwnedBike)
             .join(Product, Product.id == Variant.product_id)
             .outerjoin(PreOwnedBike, PreOwnedBike.variant_id == Variant.id)
             .where(Variant.id.in_(variant_ids))
