@@ -7,6 +7,7 @@ from uuid import uuid4
 
 import httpx
 import pytest
+from fake_claude import Server
 from fastapi.sse import ServerSentEvent
 from fastapi.testclient import TestClient
 from starlette.requests import Request
@@ -14,6 +15,9 @@ from starlette.requests import Request
 from tori import assistant_ai
 from tori.assistant_budget import Reservation, record, reserve, settle
 from tori.assistant_memory import Owner
+from tori.assistant_privacy import model_text
+from tori.db import db_session
+from tori.knowledge import Found
 from tori.main import app
 from tori.models import AssistantTurn
 
@@ -33,6 +37,50 @@ def test_limits_chat_before_admission() -> None:
         assert response.status_code == 413
     finally:
         del app.dependency_overrides[assistant_ai.start_turn]
+
+
+@pytest.mark.parametrize(
+    ("enabled", "media", "body", "status"),
+    [
+        (False, "application/octet-stream", b"metadata\nphoto", 404),
+        (True, "image/png", b"photo", 415),
+        (True, "application/octet-stream", b"metadata", 422),
+        (True, "application/octet-stream", b"not JSON\nphoto", 422),
+        (
+            True,
+            "application/octet-stream",
+            b'{"message":"What part is this?","locale":"en"}\n'
+            + bytes(assistant_ai.CHAT_PHOTO_BYTES + 1),
+            413,
+        ),
+    ],
+    ids=["flag-off", "wrong-media", "no-envelope", "invalid-json", "photo-too-large"],
+)
+def test_photo_refusal_does_not_start_a_model_turn(
+    monkeypatch: pytest.MonkeyPatch,
+    enabled: bool,
+    media: str,
+    body: bytes,
+    status: int,
+) -> None:
+    monkeypatch.setenv("TORI_CHAT_RUNTIME", "on")
+    monkeypatch.delenv("TORI_CHAT_SHOP_TOOLS", raising=False)
+    if enabled:
+        monkeypatch.setenv("TORI_CHAT_SHOP_TOOLS", "on")
+
+    def unexpected(*args: object) -> None:
+        pytest.fail("A refused photo must not create a chat turn")
+
+    monkeypatch.setattr(assistant_ai, "make_turn", unexpected)
+    monkeypatch.setattr(assistant_ai, "rate_limit", lambda *args, **kwargs: None)
+    monkeypatch.setitem(app.dependency_overrides, db_session, lambda: None)
+    with TestClient(app) as client:
+        response = client.post(
+            "/api/chat/photo",
+            content=body,
+            headers={"origin": "http://localhost:5173", "content-type": media},
+        )
+    assert response.status_code == status
 
 
 @pytest.fixture
@@ -230,6 +278,88 @@ def model_turn(monkeypatch: pytest.MonkeyPatch) -> assistant_ai.Turn:
         Owner(guest_id=uuid4(), conversation=uuid4()),
         "2026-12-29",
     )
+
+
+@pytest.mark.parametrize("message", ["xem xe tầm dưới 20tr", "loc xe duoi 20 trieu"])
+def test_price_navigation_uses_original_current_message(
+    monkeypatch: pytest.MonkeyPatch, model_turn: assistant_ai.Turn, message: str
+) -> None:
+    model_turn.data = assistant_ai.ChatMessage(message=message, locale="vi")
+    model_turn.message = model_text(message)
+    model_turn.navigation_enabled = True
+    monkeypatch.setattr(
+        assistant_ai, "read_up", lambda turn: ("", {"question": turn.message})
+    )
+    server = Server(
+        [[("filter_bikes", {"max_price_vnd": 20_000_000})], ["Danh sách xe đây nhé."]]
+    )
+
+    async def check() -> None:
+        async with (
+            server.connect("mock-key") as client,
+            aclosing(assistant_ai.rounds(client, model_turn)) as answer,
+        ):
+            async for event in answer:
+                if event.event == "action":
+                    assert event.data["args"] == {"max_price_vnd": 20_000_000}
+                    break
+            else:
+                pytest.fail("The allowed price action was not emitted")
+        payload = server.requests[0]["messages"][0]["content"]
+        assert "20.000.000 VND" in payload and message not in payload
+
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize("reason", ["budget", "unavailable"])
+def test_blocked_or_failed_model_keeps_written_help(
+    monkeypatch: pytest.MonkeyPatch, model_turn: assistant_ai.Turn, reason: str
+) -> None:
+    reservation = Reservation(date(2026, 12, 29), assistant_ai.MAX_TURN_COST, uuid4())
+    charged: list[int] = []
+    calls: list[str] = []
+    monkeypatch.setattr(
+        assistant_ai,
+        "reserve",
+        lambda *args: "budget" if reason == "budget" else reservation,
+    )
+    monkeypatch.setattr(
+        assistant_ai, "settle", lambda admission, actual: charged.append(actual)
+    )
+    monkeypatch.setattr(assistant_ai, "record", lambda saved: None)
+    help_text = "Contact the shop to arrange a workshop appointment."
+    monkeypatch.setattr(
+        assistant_ai,
+        "without_model",
+        lambda turn, answered: (Found("answer:workshop", "Workshop", help_text), []),
+    )
+
+    async def rounds(
+        client: object, turn: assistant_ai.Turn
+    ) -> AsyncIterator[ServerSentEvent]:
+        calls.append("model")
+        yield ServerSentEvent(event="status", data={"stage": "reading"})
+        raise ValueError("Invalid model response")
+
+    monkeypatch.setattr(assistant_ai, "rounds", rounds)
+
+    async def check() -> None:
+        events = [event async for event in assistant_ai.conversation(model_turn)]
+        assert [event.data for event in events if event.event == "notice"] == [
+            {"code": reason}
+        ]
+        assert [event.data for event in events if event.event == "text"] == [help_text]
+        assert events[-1].event == "done"
+        assert events[-1].data == {
+            "mode": "fallback",
+            "product_ids": [],
+            "sources": ["Workshop"],
+            "turn_id": model_turn.id,
+        }
+
+    asyncio.run(check())
+    assert calls == ([] if reason == "budget" else ["model"])
+    assert charged == ([] if reason == "budget" else [0])
 
 
 @pytest.mark.parametrize("stop_at", ["reserve", "settle"])
