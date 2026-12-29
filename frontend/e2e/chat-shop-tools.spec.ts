@@ -9,6 +9,8 @@ test("shop tools stay lazy and use only the approved actions", async ({ page, is
     capabilityChecks++;
     return route.fulfill({ json: { shop_tools: true } });
   });
+  // The bike stays a photo here: drawing its 3D model in software blocks the page.
+  await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/bikes/giant-escape-disc-2");
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   expect(capabilityChecks).toBe(0);

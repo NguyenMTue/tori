@@ -705,10 +705,12 @@ async def rounds(
         event="status",
         data={
             "stage": "reading",
-            "sources": list(dict.fromkeys(
-                turn.sources
-                + [one.title for one in turn.documents[:1] if one.score >= CLOSE]
-            )),
+            "sources": list(
+                dict.fromkeys(
+                    turn.sources
+                    + [one.title for one in turn.documents[:1] if one.score >= CLOSE]
+                )
+            ),
         },
     )
     if turn.comparison:
@@ -1150,13 +1152,16 @@ async def through_runtime(turn: Turn) -> AsyncGenerator[ServerSentEvent, None]:
             async with AsyncExitStack() as stack:
                 client = await stack.enter_async_context(
                     httpx.AsyncClient(
-                        timeout=httpx.Timeout(RUNTIME_DEADLINE, connect=1), trust_env=False
+                        timeout=httpx.Timeout(RUNTIME_DEADLINE, connect=1),
+                        trust_env=False,
                     )
                 )
                 async with asyncio.timeout_at(deadline):
                     response = await stack.enter_async_context(
                         client.stream(
-                            "POST", f"{origin}/api/copilotkit/agent/default/run", json=payload
+                            "POST",
+                            f"{origin}/api/copilotkit/agent/default/run",
+                            json=payload,
                         )
                     )
                 response.raise_for_status()
@@ -1309,7 +1314,9 @@ async def conversation(turn: Turn) -> AsyncGenerator[ServerSentEvent, None]:
             said = " ".join(answer)
             sources = turn.facts.sources(answer)
             if not (turn.photo or turn.navigation_enabled):
-                sources = list(dict.fromkeys(sources + drawn_from(said, turn.documents)))
+                sources = list(
+                    dict.fromkeys(sources + drawn_from(said, turn.documents))
+                )
             with suppress(SQLAlchemyError):
                 cards = await run_in_threadpool(cards_for, turn, said)
                 shown = [card.slug for card in turn.comparison or cards]
