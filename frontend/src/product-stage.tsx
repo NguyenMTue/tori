@@ -137,6 +137,7 @@ export function ProductStage({ product, variant, choose, gear = false, worn = fa
   shown?: string; back: ReactNode; extra?: ReactNode; photos: (stand: (cutout: Cutout) => CSSProperties) => ReactNode;
 }) {
   const vi = locale === "vi";
+  const { recall } = product;
   const stage = useRef<HTMLDivElement>(null);
   const photo = useRef<HTMLDivElement>(null);
   const { width } = useBox(stage);
@@ -248,6 +249,11 @@ export function ProductStage({ product, variant, choose, gear = false, worn = fa
           </div>
           {currency === "USD" && <RateCredit locale={locale} rate={product.usd_rate} />}
         </> : <p role="status">{vi ? "Chưa có phiên bản để chọn." : "No options available."}</p>}
+        {recall && <section className="recall" aria-label={recall.title}>
+          <strong>{recall.title}</strong>
+          <p>{recall.text}</p>
+          <a href={recall.inquiry}>{recall.check}</a> · <a href={recall.source}>CPSC 27-126</a>
+        </section>}
       </div>
       {variant?.purchasable && <div className="product-buy on-wheel"><AddToCart key={variant.sku} sku={variant.sku} locale={locale} loose={gear && !worn} /></div>}
       {variant && variant.price_vnd !== null && variant.available < 1 && <div className="product-deal on-wheel"><StockAlert key={variant.sku} sku={variant.sku} locale={locale} /></div>}

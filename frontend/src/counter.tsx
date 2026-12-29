@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "
 import type { FormEvent } from "react";
 import { Link } from "react-router";
 import { formatPrice, type Locale } from "./api";
+import { RecallWarning } from "./recall";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "./components/ui/alert-dialog";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
@@ -293,7 +294,7 @@ function Sale({ locale, store, place, admin, reload, desktop }: { locale: Locale
         <h2 id="counter-cart">{vi ? "Giỏ hàng" : "Cart"}</h2>
         {!cart.lines.length ? <p>{vi ? "Chưa có món nào. Quét hoặc tìm một món để thêm." : "Nothing yet. Scan or search for an item to add it."}</p> : <>
           <ul className="counter-lines">{cart.lines.map((line) => <li key={line.sku}>
-            <div><strong>{itemName(line, locale)}</strong><small>{[line.sku, optionText(line.options, locale), money(now?.units?.[line.sku] ?? line.unit_vnd)].filter(Boolean).join(" · ")}</small></div>
+            <div><strong>{itemName(line, locale)}</strong><RecallWarning slug={line.slug} locale={locale} /><small>{[line.sku, optionText(line.options, locale), money(now?.units?.[line.sku] ?? line.unit_vnd)].filter(Boolean).join(" · ")}</small></div>
             <label><span className="sr-only">{vi ? "Số lượng" : "Quantity"} {line.sku}</span><NativeSelect value={line.quantity} disabled={cart.sent} onChange={(event) => { const quantity = Number(event.target.value); edit((old) => ({ ...old, lines: old.lines.map((row) => row.sku === line.sku ? { ...row, quantity } : row) })); }}>
               {Array.from({ length: maxQuantity }, (_, index) => <NativeSelectOption key={index} value={index + 1}>{index + 1}</NativeSelectOption>)}
             </NativeSelect></label>
@@ -443,7 +444,7 @@ function ItemSearch({ locale, store, admin, add, look: count, input, locked, qui
     {!!unread.length && <div role="alert" className="notice">{unread.map(({ text }, index) => <p key={index}>{text}</p>)}
       <Button variant="outline" onClick={() => { setMissed((old) => old.filter((row) => !unread.includes(row))); input.current?.focus(); }}>{vi ? "Đã xem" : "Got it"}</Button></div>}
     {found && (found.items.length ? <ul className="counter-lines">{found.items.map((item) => <li key={item.sku}>
-      <div><strong>{itemName(item, locale)}</strong><small>{[item.sku, optionText(item.options, locale), formatPrice(item.unit_vnd, locale, "VND"), item.available ? `${vi ? "còn" : "in stock"} ${item.available}` : vi ? "hết hàng ở cửa hàng này" : "out of stock at this store"].filter(Boolean).join(" · ")}</small></div>
+      <div><strong>{itemName(item, locale)}</strong><RecallWarning slug={item.slug} locale={locale} /><small>{[item.sku, optionText(item.options, locale), formatPrice(item.unit_vnd, locale, "VND"), item.available ? `${vi ? "còn" : "in stock"} ${item.available}` : vi ? "hết hàng ở cửa hàng này" : "out of stock at this store"].filter(Boolean).join(" · ")}</small></div>
       <Button variant="outline" disabled={locked || !item.available} aria-label={`${vi ? "Thêm" : "Add"} ${item.sku}`} onClick={() => { put(item, found.term); input.current?.focus(); }}>{vi ? "Thêm" : "Add"}</Button>
     </li>)}</ul> : <>
       <p>{vi ? `Không tìm thấy “${found.term}”.` : `Nothing found for “${found.term}”.`}</p>
