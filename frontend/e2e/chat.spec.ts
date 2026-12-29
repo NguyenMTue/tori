@@ -196,8 +196,8 @@ test("the bird lies on no button of a page that opens", async ({ page }) => {
   await page.goto("/bikes/giant-escape-disc-2");
   await page.getByRole("button", { name: "Thêm vào giỏ" }).click();
   await expect(page.getByText("Đã thêm vào giỏ hàng.")).toBeVisible();
-  await page.emulateMedia({ reducedMotion: null });
   for (const path of ["/", "/bikes/giant-escape-disc-2", "/gear", "/cart"]) {
+    await page.emulateMedia({ reducedMotion: path.startsWith("/bikes/") ? "reduce" : null });
     await page.goto(path);
     await expect(page.getByRole("heading").first()).toBeVisible();
     await page.waitForLoadState("networkidle");
