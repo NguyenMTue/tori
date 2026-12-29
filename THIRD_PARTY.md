@@ -106,6 +106,17 @@ The permission notice at the top of this file has the same terms.
 
 ## 3D models
 
+`frontend/public/pilot/road.usdz` is Tori's own unbranded road-bike demonstrator,
+converted from the associated `road.glb` first shipped in commit `0d3311d7`.
+The GLB matches `pilot/before-round3/road.glb` in the December 15, 2026 bicycle
+pilot records (`bike-shop-3d/pilot/before-round3/report.md`, `build.py`, and
+`bikes/road.json`). The frame, fork and components were generated from original
+parametric geometry. Published road-bike dimensions informed the proportions;
+no product shape was traced and there are no vendor marks, textures or meshes.
+The demo is in real metres with a design wheelbase of 0.9966 m, and is not a
+representation of any retail SKU. Both formats use the same geometry. The
+USDZ is 2,465,507 bytes and 52,572 triangles; its measured wheelbase is 0.99664 m.
+
 The files in `frontend/public/models` were made for this project after the makers' product photos.
 The products, names and marks on them belong to the brands. Sides that no photo shows are plain or estimated.
 `sahoo-le-saddle-bag` is scaled to the 240 mm length its dealer gives. `giant-path-mips`, `giant-transfer-long-sleeve-jersey` and
