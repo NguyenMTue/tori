@@ -115,6 +115,10 @@ main:has(> .product) > :is(.reviews, .chat-about) { width: calc(100% - 2 * var(-
 .product-deal.on-wheel { position: relative; display: grid; justify-items: center; gap: .9rem; padding-inline: var(--edge); background: none; text-align: center; }
 .product-deal:last-child { padding-bottom: 1.8rem; }
 .product-deal p { margin: 0; }
+.recall { max-width: 42rem; padding: .8rem 1rem; border-radius: var(--radius); background: #ffedbc; color: #392100; text-align: left; }
+.recall p { margin-block: .4rem; }
+.recall a { color: inherit; font-weight: 700; text-decoration: underline; }
+.product-wheel:has(.recall) .product-buy { position: static; }
 /* The wheel's own rim line passes behind this text on a phone, so the text covers it. */
 .size-hint { padding-inline: .4rem; background: var(--wheel); color: var(--on-wheel-soft); }
 .stock-link { display: inline-block; }

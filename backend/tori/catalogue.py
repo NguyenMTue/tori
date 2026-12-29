@@ -194,7 +194,47 @@ def public_maker_note(
     )
 
 
+class Recall(BaseModel):
+    title: str
+    text: str
+    check: str
+    inquiry: str = "https://www.trekbikes.com/us/en_US/marlin-recall-inquiry/"
+    source: str = (
+        "https://www.cpsc.gov/Recalls/2027/Trek-Bicycle-Recalls-Marlin-Bicycles-"
+        "Due-to-Risk-of-Serious-Injury-from-Fall-Hazard"
+    )
+
+
+marlin_recall = {
+    "vi": Recall(
+        title="Thông báo thu hồi · 10/12/2026",
+        text=(
+            "Tại Mỹ và Canada, một số xe Trek Marlin 4, 5, 6 và 7 đời 2026–2027 "
+            "thuộc diện thu hồi. Chưa rõ xe bán tại Việt Nam có thuộc diện này không. "
+            "Ống cổ khung có thể nứt khiến phuộc trước tách khỏi khung, gây té ngã "
+            "và chấn thương nghiêm trọng. Hãy kiểm tra số sê-ri trước khi đi xe. Nếu xe "
+            "thuộc diện thu hồi, ngừng đi xe ngay và liên hệ đại lý Trek ủy quyền để đổi "
+            "xe miễn phí."
+        ),
+        check="Kiểm tra số sê-ri (WTU) tại Trek",
+    ),
+    "en": Recall(
+        title="Recall notice · 10 December 2026",
+        text=(
+            "The US and Canadian recall covers certain 2026 and 2027 Trek Marlin "
+            "4, 5, 6 and 7 bikes. It is unclear whether bikes sold in Vietnam are "
+            "included. The head tube can crack and the fork can separate from the "
+            "frame, risking a fall and serious injury. Check the serial number before "
+            "riding. If recalled, stop riding immediately and contact an authorized Trek "
+            "dealer for a free replacement bike."
+        ),
+        check="Check the serial number (WTU) at Trek",
+    ),
+}
+
+
 class BikeDetail(BaseModel):
+    recall: Recall | None = None
     kind: Kind
     provenance: dict[str, JsonValue]
     slug: str
@@ -843,6 +883,7 @@ def product_detail(
         else None
     )
     return BikeDetail(
+        recall=marlin_recall[locale] if product.slug == "trek-marlin-6-gen-3" else None,
         kind=cast(Kind, product.kind),
         provenance=product.provenance,
         slug=product.slug,

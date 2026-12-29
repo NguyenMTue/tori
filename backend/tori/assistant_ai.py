@@ -805,6 +805,7 @@ async def rounds(
                 turn.proposed = True
                 slug = turn.facts.skus[result.proposal.sku]
                 offer = result.proposal.model_dump(mode="json")
+                offer["slug"] = slug
                 offer["name"] = turn.facts.products[slug].name
                 yield ServerSentEvent(event="proposal", data=offer)
             if result.handover:
