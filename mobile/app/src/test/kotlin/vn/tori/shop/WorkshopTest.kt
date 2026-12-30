@@ -132,7 +132,7 @@ class WorkshopTest {
         assertTrue(unsafeToRide("Front brake rotor rubs and fork is loose"))
         assertTrue(unsafeToRide("Tay lái bị lỏng"))
         assertFalse(unsafeToRide("Yên cao quá cần chỉnh lại"))
-        assertFalse(unsafeToRide("Phanh vẫn tốt, chỉ muốn vệ sinh khung xe"))
+        assertFalse(unsafeToRide("Phanh vẫn tốt, xích kêu"))
         assertFalse(unsafeToRide("Lên lịch kiểm tra 3 tháng nay rồi"))
 
         setupShop()
