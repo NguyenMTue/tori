@@ -119,7 +119,7 @@ fun AssistantScreen(
                 navigationIcon = { BackButton(onBack) },
                 actions = {
                     if (state.turns.isNotEmpty()) {
-                        TextButton(onReset) { Text(stringResource(R.string.assistant_new_chat)) }
+                        TextButton(onReset, enabled = !state.busy) { Text(stringResource(R.string.assistant_new_chat)) }
                     }
                 },
                 colors = pageBar(),
@@ -133,7 +133,14 @@ fun AssistantScreen(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                if (state.turns.isEmpty()) {
+                if (state.historyClearFailed) {
+                    item {
+                        Soft(stringResource(R.string.assistant_history_clear_failed))
+                        TextButton(onReset) { Text(stringResource(R.string.retry)) }
+                    }
+                } else if (state.historyClearing) {
+                    item { Soft(stringResource(R.string.assistant_history_clearing)) }
+                } else if (state.turns.isEmpty()) {
                     item {
                         StarterPanel(
                             viewingSlug = viewingSlug,
@@ -186,7 +193,7 @@ fun AssistantScreen(
                                     onSend(text)
                                 }
                             },
-                            enabled = draft.isNotBlank(),
+                            enabled = state.canSend && draft.isNotBlank(),
                         ) {
                             Text(stringResource(R.string.assistant_send))
                         }

@@ -12,6 +12,8 @@ import vn.tori.shop.data.api.data
 import vn.tori.shop.feature.visit.TestRideState
 import vn.tori.shop.feature.visit.TestRideViewModel
 import java.time.LocalDate
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class TestRideTest {
     @get:Rule
@@ -22,6 +24,8 @@ class TestRideTest {
 
     private fun bike(variant: Int, sku: String, store: Int) =
         """{"variant_id":$variant,"sku":"$sku","product":"city","name_en":"City","name_vi":"Xe phố","size":"M","finish":"Red","store_id":$store,"available":1}"""
+
+    private var today = LocalDate.of(2099, 1, 1)
 
     private fun model(): TestRideViewModel {
         shop.answers["GET /api/stores"] = {
@@ -34,11 +38,48 @@ class TestRideTest {
             shop.reply("""{"id":"v1","service_code":"test-ride","name_en":"Test ride","name_vi":"Thử xe","store_name_en":"Hanoi","store_name_vi":"Hà Nội",
                 "starts_at":"$time","state":"booked","visit":{"name_en":"City","name_vi":"Xe phố"}}""", 201)
         }
-        return TestRideViewModel(shop.api(), visits, "city", "B", LocalDate.of(2099, 1, 1)).apply { settled() }
+        return TestRideViewModel(shop.api(), visits, "city", "B") { today }.apply { settled() }
     }
 
     private fun TestRideViewModel.settled(): TestRideState = state.await { !it.busy && it.bikes !is Load.Loading && (it.bike == null || it.times !is Load.Loading) }
     private fun keys() = shop.requests.filter { it.target == "/api/bookings/test-rides" }.map { it.headers["Idempotency-Key"] }
+
+    @Test
+    fun `late test ride response is discarded after account change`() {
+        val model = model()
+        val answer = shop.answers.getValue("POST /api/bookings/test-rides")
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        shop.answers["POST /api/bookings/test-rides"] = {
+            started.countDown()
+            release.await(5, TimeUnit.SECONDS)
+            answer()
+        }
+        model.chooseTime(time)
+        model.book("a@b.vn")
+        try {
+            assertTrue(started.await(5, TimeUnit.SECONDS))
+            visits.invalidateSession()
+        } finally {
+            release.countDown()
+        }
+        assertNull(model.settled().booked)
+        assertTrue(visits.all.value.isEmpty())
+    }
+
+    @Test
+    fun `resume expires yesterday's test ride selection`() {
+        val model = model()
+        model.chooseDay(today)
+        model.settled()
+        model.chooseTime(time)
+        today = today.plusDays(1)
+        model.resume()
+        val ready = model.settled()
+        assertEquals(today, ready.days.first())
+        assertEquals(today, ready.day)
+        assertNull(ready.time)
+    }
 
     @Test
     fun `the size on the product page is chosen, and another store keeps it`() {

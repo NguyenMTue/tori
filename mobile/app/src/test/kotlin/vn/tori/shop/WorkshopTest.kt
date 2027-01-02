@@ -26,11 +26,16 @@ class WorkshopTest {
     private val visits = Visits({ null }, {}, {})
     private val time = "2099-01-02T03:00:00Z"
 
+    private var today = LocalDate.of(2099, 1, 1)
+
+    private fun model() = WorkshopViewModel(shop.api(), visits) { today }
+
     private fun setupShop() {
         shop.answers["GET /api/services"] = {
             shop.reply(
                 """{
                     "services":[
+                        {"code":"other-assessment","name_vi":"Đánh giá khác","name_en":"Other assessment","minutes":30,"price_vnd":0,"assessment":true,"active":true,"revision":2},
                         {"code":"quick-check","name_vi":"Kiểm tra nhanh","name_en":"Quick check","minutes":30,"price_vnd":150000,"assessment":false,"active":true,"revision":1},
                         {"code":"repair-assessment","name_vi":"Đánh giá sửa chữa","name_en":"Repair assessment","minutes":30,"price_vnd":0,"assessment":true,"active":true,"revision":2},
                         {"code":"fit-basics","name_vi":"Chỉnh tư thế","name_en":"Fit basics","minutes":45,"price_vnd":300000,"assessment":false,"active":true,"revision":1}
@@ -71,7 +76,7 @@ class WorkshopTest {
             val day = shop.requests.last().target.substringAfter("day=").substringBefore('&')
             shop.reply("""{"service_revision":4,"starts_at":[${if (day == "2099-01-03") "\"$time\"" else ""}]}""")
         }
-        val model = WorkshopViewModel(shop.api(), visits, LocalDate.of(2099, 1, 1))
+        val model = model()
         val state = model.settled()
         assertEquals("repair-assessment", state.selectedService?.code)
         assertEquals(1, state.selectedStoreId)
@@ -82,7 +87,7 @@ class WorkshopTest {
     @Test
     fun `books repair assessment idempotently and stores visit on phone`() {
         setupShop()
-        val model = WorkshopViewModel(shop.api(), visits, LocalDate.of(2099, 1, 1))
+        val model = model()
         model.settled()
         model.chooseTime(time)
         shop.answers["POST /api/bookings/assessments"] = { shop.reply("oops", 502) }
@@ -104,16 +109,94 @@ class WorkshopTest {
     }
 
     @Test
+    fun `only the supported free assessment can be selected or booked`() {
+        setupShop()
+        val model = model()
+        val ready = model.settled()
+        assertEquals(listOf("repair-assessment"), ready.services.filter { it.assessment }.map { it.code })
+        val unsupported = ready.selectedService!!.copy(code = "other-assessment")
+        model.chooseServiceByCode("other-assessment")
+        model.chooseService(unsupported)
+        assertEquals("repair-assessment", model.state.value.selectedService?.code)
+        model.chooseServiceByCode("quick-check")
+        model.settled()
+        model.chooseTime(time)
+        model.bookAssessment("0901234567")
+        assertTrue(keys().isEmpty())
+    }
+
+    @Test
+    fun `late assessment response cannot restore a signed out visit`() {
+        setupShop()
+        val answer = shop.answers.getValue("POST /api/bookings/assessments")
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        shop.answers["POST /api/bookings/assessments"] = {
+            started.countDown()
+            release.await(5, TimeUnit.SECONDS)
+            answer()
+        }
+        val model = model()
+        model.settled()
+        model.chooseTime(time)
+        model.bookAssessment("0901234567")
+        try {
+            assertTrue(started.await(5, TimeUnit.SECONDS))
+            visits.clear()
+        } finally {
+            release.countDown()
+        }
+        assertNull(model.settled().booked)
+        assertTrue(visits.all.value.isEmpty())
+    }
+
+    @Test
+    fun `assessment session refusal does not post or keep a booking`() {
+        setupShop()
+        shop.answers["POST /api/bookings/assessment-session"] = { shop.refuse("session_required", 401) }
+        val model = model()
+        model.settled()
+        model.chooseTime(time)
+        model.bookAssessment("0901234567")
+        val refused = model.settled()
+        assertEquals(LoadError.SIGN_IN, refused.problem?.error)
+        assertNull(refused.booked)
+        assertTrue(keys().isEmpty())
+        assertTrue(visits.all.value.isEmpty())
+    }
+
+    @Test
+    fun `resume and refresh roll the date window and preserve only in range picks`() {
+        setupShop()
+        val model = model()
+        model.settled()
+        val chosen = today.plusDays(1)
+        model.chooseDay(chosen)
+        model.settled()
+        today = chosen
+        model.resume()
+        assertEquals(chosen, model.settled().day)
+        assertEquals(chosen.plusDays(13), model.state.value.days.last())
+        today = chosen.plusDays(1)
+        model.refresh()
+        val refreshed = model.settled()
+        assertEquals(today, refreshed.days.first())
+        assertEquals(today, refreshed.day)
+        assertNull(refreshed.time)
+        assertTrue(shop.asked.last().contains("day=$today"))
+    }
+
+    @Test
     fun `adds paid workshop service to cart`() {
         setupShop()
         shop.answers["GET /api/cart"] = {
             shop.reply("""{"checkout_id":"c1","revision":1,"lines":[],"services":[]}""")
         }
         shop.answers["POST /api/cart/services"] = {
-            shop.reply("""{"checkout_id":"c1","revision":2,"lines":[],"services":[{"id":"s1","service":"quick-check","starts_at":"$time"}]}""", 201)
+            shop.reply("""{"checkout_id":"c1","revision":2,"lines":[],"services":[{"id":"s1","service":"quick-check","store_id":1,"starts_at":"$time"}]}""", 201)
         }
         val cart = CartViewModel(shop.api())
-        val model = WorkshopViewModel(shop.api(), visits, LocalDate.of(2099, 1, 1))
+        val model = model()
         model.settled()
         model.chooseServiceByCode("quick-check")
         model.settled()
@@ -123,6 +206,9 @@ class WorkshopTest {
         assertEquals("quick-check", cartState.cart?.services?.single()?.service)
         assertTrue(model.state.await { it.addedToCart }.addedToCart)
         assertTrue(shop.asked.any { it == """POST /api/cart/services {"checkout_id":"c1","revision":1,"service":"quick-check","store_id":1,"starts_at":"$time"}""" })
+        model.addPaidService(cart)
+        model.state.await { it.addedToCart }
+        assertEquals(1, shop.asked.count { it.startsWith("POST /api/cart/services") })
     }
 
     @Test
@@ -136,7 +222,7 @@ class WorkshopTest {
         assertFalse(unsafeToRide("Lên lịch kiểm tra 3 tháng nay rồi"))
 
         setupShop()
-        val model = WorkshopViewModel(shop.api(), visits, LocalDate.of(2099, 1, 1))
+        val model = model()
         model.settled()
         shop.asked.clear()
         model.updateFaultWords("Phanh không ăn")
@@ -162,7 +248,7 @@ class WorkshopTest {
             release.await(5, TimeUnit.SECONDS)
             shop.reply("""{"service":"fit-basics","answered":true}""")
         }
-        val model = WorkshopViewModel(shop.api(), visits, LocalDate.of(2099, 1, 1))
+        val model = model()
         model.settled()
 
         try {

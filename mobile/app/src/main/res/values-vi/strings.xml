@@ -133,6 +133,8 @@
     <string name="assistant_title">Trợ lý AI của Tori</string>
     <string name="assistant_ai_label">Trợ lý AI</string>
     <string name="assistant_new_chat">Chat mới</string>
+    <string name="assistant_history_clearing">Đang xóa lịch sử trò chuyện…</string>
+    <string name="assistant_history_clear_failed">Không thể xóa lịch sử trò chuyện. Hãy thử lại trước khi gửi tin nhắn.</string>
     <string name="assistant_hello">Bạn cần tìm xe, chọn cỡ, hỏi giá, phí giao hay sửa xe? Hỏi Tori từ dữ liệu thật của cửa hàng.</string>
     <string name="assistant_about_product">Hỏi AI Tori về sản phẩm này hoặc chọn một câu gợi ý bên dưới.</string>
     <string name="assistant_starter_product_1">Xe này hợp cỡ nào?</string>

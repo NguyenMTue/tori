@@ -311,7 +311,12 @@ data class WorkshopStore(
 
 /** [service] is the shop's code, not a name to show. */
 @Serializable
-data class CartService(val id: String, val service: String, @SerialName("starts_at") val startsAt: String)
+data class CartService(
+    val id: String,
+    val service: String,
+    @SerialName("starts_at") val startsAt: String,
+    @SerialName("store_id") val storeId: Int,
+)
 
 @Serializable
 data class CartServiceEdit(

@@ -78,6 +78,12 @@ class Visits(read: () -> String?, private val write: (String) -> Unit, private v
         },
     )
     val all: StateFlow<List<Visit>> = mutableAll.asStateFlow()
+    var sessionVersion: Long = 0
+        private set
+
+    fun invalidateSession() {
+        sessionVersion++
+    }
 
     /** Keeps what the shop says now; whether to remind stays as it was. */
     fun keep(visit: Visit) = edit { list ->
@@ -92,7 +98,10 @@ class Visits(read: () -> String?, private val write: (String) -> Unit, private v
     fun forget(id: String) = edit { list -> list.filter { it.id != id } }
 
     /** Somebody signed out: these visits are theirs. */
-    fun clear() = edit { emptyList() }
+    fun clear() {
+        invalidateSession()
+        edit { emptyList() }
+    }
 
     fun planNext(now: Instant = Instant.now()) =
         plan(all.value.filter { it.remind && (it.start ?: now) > now }.flatMap(Visit::reminders).minOrNull())

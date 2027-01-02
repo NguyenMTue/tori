@@ -80,12 +80,41 @@ class AssistantTest {
         assertTrue(shop.asked.last().contains("\"product_ids\":[\"trek-fx-2-gen-4\"]"))
 
         model.reset()
-        assertTrue(model.state.value.turns.isEmpty())
-        runBlocking {
-            withTimeout(5_000) {
-                while ("DELETE /api/chat/history" !in shop.asked) delay(10)
-            }
+        model.state.await { !it.historyClearing && !it.historyClearFailed && it.turns.isEmpty() }
+    }
+
+    @Test
+    fun `new chat waits for deletion and refuses to send until a retry succeeds`() {
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        shop.answers["DELETE /api/chat/history"] = {
+            started.countDown()
+            release.await(5, TimeUnit.SECONDS)
+            shop.reply(code = 503)
         }
+        val model = AssistantViewModel(shop.api(), shop.assistant())
+        model.reset()
+        try {
+            assertTrue(started.await(5, TimeUnit.SECONDS))
+            model.send("Before deletion", "en")
+            assertTrue(model.state.value.turns.isEmpty())
+        } finally {
+            release.countDown()
+        }
+        model.state.await { it.historyClearFailed }
+        model.send("After refusal", "en")
+        assertTrue(model.state.value.turns.isEmpty())
+        assertFalse(shop.asked.any { it.startsWith("POST /api/chat/stream") })
+
+        shop.answers["DELETE /api/chat/history"] = { shop.reply(code = 204) }
+        shop.answers["POST /api/chat/stream"] = {
+            shop.reply(sse("done" to """{"mode":"model","product_ids":[],"sources":[],"turn_id":"new"}"""), contentType = "text/event-stream")
+        }
+        model.reset()
+        model.state.await { !it.historyClearing && !it.historyClearFailed }
+        model.send("After deletion", "en")
+        assertEquals("new", model.settled().turns.single().turnId)
+        assertEquals(listOf("DELETE", "DELETE", "POST"), shop.asked.map { it.substringBefore(' ') })
     }
 
     @Test
@@ -220,6 +249,8 @@ class AssistantTest {
             val streaming = model.state.await { it.turns.singleOrNull()?.text == "Đang kiểm tra xe." }
             assertTrue(streaming.busy)
             assertEquals(TurnState.ASKING, streaming.turns.single().state)
+            model.reset()
+            assertEquals(streaming, model.state.value)
 
             model.stop()
             assertTrue(serverClosed.await(5, TimeUnit.SECONDS))

@@ -19,6 +19,7 @@ import vn.tori.shop.data.api.Service
 import vn.tori.shop.data.api.ToriApi
 import vn.tori.shop.data.api.data
 import vn.tori.shop.data.api.load
+import vn.tori.shop.data.instantOf
 
 /** The server takes at most this many of one item. */
 const val MAX_QUANTITY = 10
@@ -83,7 +84,12 @@ class CartViewModel(private val api: ToriApi) : ViewModel() {
     }
 
     fun addService(storeId: Int, startsAt: String, service: String, onAdded: () -> Unit = {}) = run(service, onAdded) { cart ->
-        api.addCartService(CartServiceEdit(cart.checkoutId, cart.revision, service, storeId, startsAt))
+        val start = instantOf(startsAt)
+        if (start != null && cart.services.any { it.storeId == storeId && it.service == service && instantOf(it.startsAt) == start }) {
+            cart
+        } else {
+            api.addCartService(CartServiceEdit(cart.checkoutId, cart.revision, service, storeId, startsAt))
+        }
     }
 
     fun loadCards(locale: String) {

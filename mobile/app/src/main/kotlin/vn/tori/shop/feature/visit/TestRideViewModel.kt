@@ -19,6 +19,7 @@ import vn.tori.shop.data.api.ToriApi
 import vn.tori.shop.data.api.data
 import vn.tori.shop.data.api.load
 import vn.tori.shop.data.visitOf
+import vn.tori.shop.ui.common.shopToday
 import java.time.LocalDate
 import java.util.UUID
 
@@ -43,14 +44,14 @@ class TestRideViewModel(
     private val slug: String,
     /** The size and colour the customer looked at. */
     private val sku: String?,
-    today: LocalDate,
+    private val today: () -> LocalDate = ::shopToday,
 ) : ViewModel() {
-    private val mutableState = MutableStateFlow(TestRideState(days = List(DAYS) { today.plusDays(it.toLong()) }))
+    private val mutableState = MutableStateFlow(TestRideState(days = availableDays()))
     val state: StateFlow<TestRideState> = mutableState.asStateFlow()
 
     private var timesJob: Job? = null
 
-    /** The visitor chose the day; it is then never changed for them. */
+    /** The visitor chose the day; keep it as long as it is still offered. */
     private var picked = false
 
     /** The last try. The same wishes keep their key, so sending them again never books twice. */
@@ -61,7 +62,9 @@ class TestRideViewModel(
     }
 
     fun refresh() {
-        mutableState.update { it.copy(bikes = Load.Loading) }
+        updateDays()
+        timesJob?.cancel()
+        mutableState.update { it.copy(bikes = Load.Loading, times = Load.Loading, time = null) }
         viewModelScope.launch {
             val stores = load { api.stores() }
             val bikes = if (stores is Load.Failed) stores else load { api.testRideBikes(slug) }
@@ -72,6 +75,21 @@ class TestRideViewModel(
             }
             loadTimes()
         }
+    }
+
+    fun resume() {
+        if (updateDays() && state.value.bikes is Load.Ready) loadTimes()
+    }
+
+    private fun availableDays() = today().let { first -> List(DAYS) { first.plusDays(it.toLong()) } }
+
+    private fun updateDays(): Boolean {
+        val days = availableDays()
+        val old = state.value
+        if (old.days == days) return false
+        picked = picked && old.day in days
+        mutableState.update { it.copy(days = days, day = if (picked) it.day else days.first(), time = null, times = Load.Loading) }
+        return true
     }
 
     /** The same size and colour there, if that store has it. */
@@ -87,6 +105,7 @@ class TestRideViewModel(
     }
 
     fun chooseDay(day: LocalDate) {
+        if (day !in state.value.days) return
         picked = true
         mutableState.update { it.copy(day = day, problem = null) }
         loadTimes()
@@ -96,6 +115,7 @@ class TestRideViewModel(
 
     /** As on the website: until the visitor picks a day, the first one with a free time, or the first day when none has. */
     fun loadTimes() {
+        updateDays()
         val storeId = state.value.bike?.storeId ?: return
         timesJob?.cancel()
         mutableState.update { it.copy(times = Load.Loading, time = null) }
@@ -119,14 +139,20 @@ class TestRideViewModel(
         val time = now.time ?: return
         val revision = now.times.data?.serviceRevision ?: return
         if (now.busy) return
-        val wishes = listOf(contact, bike.storeId, time, revision, bike.variantId)
+        val session = visits.sessionVersion
+        val wishes = listOf(contact, bike.storeId, time, revision, bike.variantId, session)
         val key = sent?.takeIf { it.first == wishes }?.second ?: UUID.randomUUID().toString()
         sent = wishes to key
         mutableState.update { it.copy(busy = true, problem = null) }
         viewModelScope.launch {
             val answer = load {
                 api.startVisitor()
+                if (session != visits.sessionVersion) return@load null
                 api.bookTestRide(key, TestRideAsk(contact, bike.storeId, time, revision, bike.variantId))
+            }
+            if (session != visits.sessionVersion) {
+                mutableState.update { it.copy(busy = false, booked = null) }
+                return@launch
             }
             answer.data?.let { visits.keep(visitOf(it)) }
             mutableState.update { it.copy(busy = false, booked = answer.data, problem = answer as? Load.Failed) }

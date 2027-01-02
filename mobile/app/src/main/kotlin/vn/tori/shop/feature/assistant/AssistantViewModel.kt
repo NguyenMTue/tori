@@ -51,7 +51,11 @@ data class AssistantState(
     val recentProducts: List<String> = emptyList(),
     val busy: Boolean = false,
     val confirmingKey: String? = null,
-)
+    val historyClearing: Boolean = false,
+    val historyClearFailed: Boolean = false,
+) {
+    val canSend: Boolean get() = !busy && !historyClearing && !historyClearFailed
+}
 
 class AssistantViewModel(
     private val api: ToriApi,
@@ -62,10 +66,11 @@ class AssistantViewModel(
 
     private var streamJob: Job? = null
     private var activeTurnKey: String? = null
+    private var resetJob: Job? = null
 
     fun send(question: String, locale: String, viewing: String? = null) {
         val message = question.trim().take(MAX_QUESTION_LENGTH)
-        if (message.isEmpty() || state.value.busy) return
+        if (message.isEmpty() || !state.value.canSend) return
         val key = UUID.randomUUID().toString()
         val productIds = (listOfNotNull(viewing) + state.value.recentProducts).distinct().take(MAX_RECENT_PRODUCTS)
         streamJob?.cancel()
@@ -81,7 +86,7 @@ class AssistantViewModel(
                 }
             } catch (_: CancellationException) {
                 updateTurn(key) { turn ->
-                    turn.copy(
+                    if (turn.state != TurnState.ASKING) turn else turn.copy(
                         proposal = null,
                         cut = turn.text.isNotEmpty(),
                         state = TurnState.STOPPED,
@@ -103,7 +108,7 @@ class AssistantViewModel(
                     }
                 }
             } finally {
-                val stillCurrent = activeTurnKey == key
+                val stillCurrent = state.value.turns.lastOrNull()?.key == key
                 if (stillCurrent) {
                     activeTurnKey = null
                     streamJob = null
@@ -120,8 +125,6 @@ class AssistantViewModel(
 
     fun stop() {
         activeTurnKey = null
-        streamJob?.cancel()
-        streamJob = null
         mutableState.update { old ->
             old.copy(
                 turns = old.turns.map { turn ->
@@ -131,12 +134,14 @@ class AssistantViewModel(
                         turn
                     }
                 },
-                busy = false,
             )
         }
+        streamJob?.cancel()
     }
 
     fun clearLocal() {
+        resetJob?.cancel()
+        resetJob = null
         activeTurnKey = null
         streamJob?.cancel()
         streamJob = null
@@ -144,8 +149,12 @@ class AssistantViewModel(
     }
 
     fun reset() {
-        clearLocal()
-        viewModelScope.launch { load { api.forgetChat() } }
+        if (state.value.busy || state.value.historyClearing) return
+        mutableState.value = AssistantState(historyClearing = true)
+        resetJob = viewModelScope.launch {
+            val result = load { api.forgetChat() }
+            mutableState.update { it.copy(historyClearing = false, historyClearFailed = result !is Load.Ready) }
+        }
     }
 
     fun dismissProposal(turnKey: String) {
@@ -244,7 +253,6 @@ class AssistantViewModel(
                             )
                         }
                     },
-                    busy = false,
                 )
             }
         }

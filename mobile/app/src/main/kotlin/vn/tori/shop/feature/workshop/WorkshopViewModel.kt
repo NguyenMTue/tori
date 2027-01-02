@@ -22,8 +22,13 @@ import vn.tori.shop.data.api.data
 import vn.tori.shop.data.api.load
 import vn.tori.shop.data.visitOf
 import vn.tori.shop.feature.cart.CartViewModel
+import vn.tori.shop.ui.common.shopToday
 import java.time.LocalDate
 import java.util.UUID
+
+private const val REPAIR_ASSESSMENT = "repair-assessment"
+
+private fun Service.bookableInWorkshop() = active && (!assessment || code == REPAIR_ASSESSMENT)
 
 data class WorkshopState(
     val days: List<LocalDate>,
@@ -42,7 +47,7 @@ data class WorkshopState(
     val booked: Booking? = null,
     val addedToCart: Boolean = false,
 ) {
-    val services: List<Service> get() = catalogue.data?.services.orEmpty().filter { it.active }
+    val services: List<Service> get() = catalogue.data?.services.orEmpty().filter { it.bookableInWorkshop() }
     val stores: List<WorkshopStore> get() = catalogue.data?.stores.orEmpty()
     val unsafe: Boolean get() = unsafeToRide(faultWords)
 }
@@ -50,9 +55,9 @@ data class WorkshopState(
 class WorkshopViewModel(
     private val api: ToriApi,
     private val visits: Visits,
-    today: LocalDate,
+    private val today: () -> LocalDate = ::shopToday,
 ) : ViewModel() {
-    private val mutableState = MutableStateFlow(WorkshopState(days = List(DAYS) { today.plusDays(it.toLong()) }))
+    private val mutableState = MutableStateFlow(WorkshopState(days = availableDays()))
     val state: StateFlow<WorkshopState> = mutableState.asStateFlow()
 
     private var timesJob: Job? = null
@@ -66,11 +71,13 @@ class WorkshopViewModel(
     }
 
     fun refresh() {
-        mutableState.update { it.copy(catalogue = Load.Loading, problem = null) }
+        updateDays()
+        timesJob?.cancel()
+        mutableState.update { it.copy(catalogue = Load.Loading, times = Load.Loading, time = null, problem = null) }
         viewModelScope.launch {
             val loaded = load { api.services() }
             mutableState.update { old ->
-                val services = loaded.data?.services.orEmpty().filter { it.active }
+                val services = loaded.data?.services.orEmpty().filter { it.bookableInWorkshop() }
                 val stores = loaded.data?.stores.orEmpty()
                 val service = services.find { it.code == old.selectedService?.code }
                     ?: services.find { it.assessment }
@@ -82,8 +89,25 @@ class WorkshopViewModel(
         }
     }
 
+    fun resume() {
+        if (updateDays() && state.value.catalogue is Load.Ready) loadTimes()
+    }
+
+    private fun availableDays() = today().let { first -> List(DAYS) { first.plusDays(it.toLong()) } }
+
+    private fun updateDays(): Boolean {
+        val days = availableDays()
+        val old = state.value
+        if (old.days == days) return false
+        picked = picked && old.day in days
+        mutableState.update {
+            it.copy(days = days, day = if (picked) it.day else days.first(), time = null, times = Load.Loading, addedToCart = false)
+        }
+        return true
+    }
+
     fun chooseService(service: Service) {
-        if (service.code == state.value.selectedService?.code) return
+        if (!service.bookableInWorkshop() || service.code == state.value.selectedService?.code) return
         mutableState.update { it.copy(selectedService = service, problem = null, addedToCart = false) }
         loadTimes()
     }
@@ -99,6 +123,7 @@ class WorkshopViewModel(
     }
 
     fun chooseDay(day: LocalDate) {
+        if (day !in state.value.days) return
         picked = true
         mutableState.update { it.copy(day = day, problem = null, addedToCart = false) }
         loadTimes()
@@ -144,6 +169,7 @@ class WorkshopViewModel(
     }
 
     fun loadTimes() {
+        updateDays()
         val service = state.value.selectedService ?: return
         val storeId = state.value.selectedStoreId ?: return
         timesJob?.cancel()
@@ -164,20 +190,26 @@ class WorkshopViewModel(
 
     fun bookAssessment(contact: String) {
         val now = state.value
-        val service = now.selectedService?.takeIf { it.assessment } ?: return
+        val service = now.selectedService?.takeIf { it.active && it.assessment && it.code == REPAIR_ASSESSMENT } ?: return
         val storeId = now.selectedStoreId ?: return
         val time = now.time ?: return
         val revision = now.times.data?.serviceRevision ?: service.revision
         if (now.busy) return
         val trimmedContact = contact.trim()
-        val wishes = listOf(trimmedContact, storeId, time, revision, service.code)
+        val session = visits.sessionVersion
+        val wishes = listOf(trimmedContact, storeId, time, revision, service.code, session)
         val key = sent?.takeIf { it.first == wishes }?.second ?: UUID.randomUUID().toString()
         sent = wishes to key
         mutableState.update { it.copy(busy = true, problem = null) }
         viewModelScope.launch {
             val answer = load {
                 api.startVisitor()
+                if (session != visits.sessionVersion) return@load null
                 api.bookAssessment(key, AssessmentAsk(trimmedContact, storeId, time, revision))
+            }
+            if (session != visits.sessionVersion) {
+                mutableState.update { it.copy(busy = false, booked = null) }
+                return@launch
             }
             answer.data?.let { visits.keep(visitOf(it)) }
             mutableState.update { it.copy(busy = false, booked = answer.data, problem = answer as? Load.Failed) }

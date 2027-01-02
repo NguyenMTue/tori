@@ -134,6 +134,8 @@
     <string name="assistant_title">Tori AI assistant</string>
     <string name="assistant_ai_label">AI assistant</string>
     <string name="assistant_new_chat">New chat</string>
+    <string name="assistant_history_clearing">Deleting chat history…</string>
+    <string name="assistant_history_clear_failed">Could not delete chat history. Try again before sending a message.</string>
     <string name="assistant_hello">Looking for a bike, your size, a price, delivery or a repair? Ask Tori using live shop records.</string>
     <string name="assistant_about_product">Ask Tori AI about this product or pick a question below.</string>
     <string name="assistant_starter_product_1">Which size fits me?</string>

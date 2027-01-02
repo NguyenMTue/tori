@@ -38,6 +38,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.core.os.LocaleListCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
@@ -88,7 +90,6 @@ import vn.tori.shop.feature.workshop.WorkshopScreen
 import vn.tori.shop.feature.workshop.WorkshopViewModel
 import vn.tori.shop.ui.common.Tab
 import vn.tori.shop.ui.common.Tabs
-import vn.tori.shop.ui.common.shopToday
 import vn.tori.shop.ui.theme.ToriTheme
 import java.util.UUID
 
@@ -166,6 +167,7 @@ private fun ToriNav(opened: String?, onOpened: () -> Unit) {
                 assistant.clearLocal()
             },
             onSession = {
+                app.visits.invalidateSession()
                 cart.restart()
                 assistant.clearLocal()
             },
@@ -427,7 +429,8 @@ private fun TestRideRoute(slug: String, sku: String?, onBack: () -> Unit, onBook
     val app = LocalContext.current.applicationContext as App
     // A new page each time, so that a second ride does not begin with the first one's answer.
     val page = rememberSaveable { UUID.randomUUID().toString() }
-    val model = viewModel(key = page) { TestRideViewModel(app.api, app.visits, slug, sku, shopToday()) }
+    val model = viewModel(key = page) { TestRideViewModel(app.api, app.visits, slug, sku) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { model.resume() }
     val state by model.state.collectAsStateWithLifecycle()
     LaunchedEffect(state.booked) { state.booked?.let { onBooked(it.id) } }
     TestRideScreen(
@@ -456,7 +459,8 @@ private fun VisitRoute(id: String, onBack: () -> Unit, onOpenPage: () -> Unit) {
 @Composable
 private fun WorkshopRoute(cart: CartViewModel, onBooked: (id: String) -> Unit, onOpenCart: () -> Unit) {
     val app = LocalContext.current.applicationContext as App
-    val model = viewModel { WorkshopViewModel(app.api, app.visits, shopToday()) }
+    val model = viewModel { WorkshopViewModel(app.api, app.visits) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { model.resume() }
     val state by model.state.collectAsStateWithLifecycle()
     val cartState by cart.state.collectAsStateWithLifecycle()
     LaunchedEffect(state.booked) {
