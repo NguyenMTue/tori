@@ -1,4 +1,5 @@
 import type { Locale } from "./api";
+import { usdCents } from "./rate-credit";
 
 type Localized = Record<Locale, string>;
 export type FitResult = "fits" | "fits_by_specification" | "does_not_fit" | "unknown";
@@ -90,9 +91,24 @@ export function explanationTip(
   const text = explanation.tip?.trim();
   if (!text) return null;
   return {
-    label: locale === "vi" ? "Gợi ý của trợ lý AI" : "AI assistant tip",
+    label: locale === "vi" ? "Gợi ý từ cửa hàng" : "Shop riding tip",
     text,
   };
+}
+
+/** Round each line before adding, as the cart does. */
+export function buildPriceAmount(
+  bike: number | null,
+  items: ReadonlyArray<{ price_vnd: number | null }>,
+  rate?: string,
+): number | null {
+  if (bike === null) return null;
+  let total = rate ? usdCents(bike, rate) : bike;
+  for (const { price_vnd } of items) {
+    if (price_vnd === null) return null;
+    total += rate ? usdCents(price_vnd, rate) : price_vnd;
+  }
+  return total;
 }
 
 export function formatWeight(grams: number, locale: Locale): string {

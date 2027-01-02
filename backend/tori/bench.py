@@ -68,10 +68,8 @@ def load_bench(
     products = {
         product.slug: product for product in db.scalars(select(Product).where(fitted))
     }
-    # shortcut: one priced variant stands for the item, one with sellable stock when
-    # there is one; pick a variant on the bench once an accessory sells in more than
-    # one size or colour.
-    priced: dict[int, tuple[str | None, int | None, int | None, str | None]] = {}
+    # One variant represents the item. Prefer a priced variant and sellable stock.
+    variants: dict[int, tuple[str | None, int | None, int | None, str]] = {}
     for product_id, variant_sku, variant_price, variant_weight, stocked in db.execute(
         select(
             Variant.product_id,
@@ -82,17 +80,13 @@ def load_bench(
         )
         .join(Product, Product.id == Variant.product_id)
         .outerjoin(availability, availability.c.variant_id == Variant.id)
-        .where(
-            fitted,
-            Variant.archived.is_(False),
-            Variant.price_vnd.is_not(None),
-        )
-        # The last row wins: stocked variants last, then the lowest SKU.
-        .order_by(quantity > 0, Variant.sku.desc())
+        .where(fitted, Variant.archived.is_(False))
+        # The last row wins: priced variants last, then stock, then the lowest SKU.
+        .order_by(Variant.price_vnd.is_not(None), quantity > 0, Variant.sku.desc())
     ):
-        # Without stock the price still shows, but nothing can go in the cart.
-        priced[product_id] = (
-            variant_sku if stocked else None,
+        # Weight is independent of whether the variant can be sold.
+        variants[product_id] = (
+            variant_sku if stocked and variant_price is not None else None,
             variant_price,
             variant_weight,
             variant_sku,
@@ -104,7 +98,7 @@ def load_bench(
         if product is None or placed is None:
             continue
         place, interface, visible = placed
-        sku, price, weight_grams, priced_sku = priced.get(
+        sku, price, weight_grams, representative_sku = variants.get(
             product.id, (None, None, None, None)
         )
         items.append(
@@ -116,7 +110,7 @@ def load_bench(
                 name=card.name,
                 price_vnd=price,
                 weight_grams=weight_grams,
-                variant_sku=priced_sku,
+                variant_sku=representative_sku,
                 poster_path=card.poster_path,
                 place=place,
                 visible=visible,

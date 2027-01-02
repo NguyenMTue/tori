@@ -1,7 +1,7 @@
 import asyncio
 import json
 import os
-from collections.abc import Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from datetime import date
 from typing import Any
 from uuid import UUID
@@ -10,7 +10,7 @@ import pytest
 import test_checkout
 from fake_claude import Server
 from fastapi.testclient import TestClient
-from httpx2 import ASGITransport, AsyncClient, Response
+from httpx2 import ASGITransport, AsyncByteStream, AsyncClient, Request, Response
 from sqlalchemy import delete, select, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -23,7 +23,6 @@ from tori.bench_advice import (
     BuildSummary,
     FitStatus,
     fallback_explanation,
-    valid_tip,
 )
 from tori.db import database_engine
 from tori.demo import seed_demo
@@ -243,81 +242,6 @@ def test_fallback_explanation_model_figure_bike_with_missing_accessory_weight() 
     assert "11.81 kg" in en_text
 
 
-def test_valid_tip_accepts_ride_tips_and_refuses_disallowed_replies() -> None:
-    summary = make_summary()
-    assert valid_tip(
-        "Baga sau giúp bạn chở balo hoặc túi đồ tiện lợi khi đi làm hằng ngày.",
-        summary,
-        "vi",
-    )
-    assert valid_tip(
-        "A rear rack makes daily commuting and carrying work bags much easier.",
-        summary,
-        "en",
-    )
-    assert valid_tip(
-        "Mudguards and a front light make wet evening city rides much more practical.",
-        summary,
-        "en",
-    )
-    assert valid_tip(
-        "Giá đỡ điện thoại là bạn đồng hành gọn gàng cho những chuyến đi phố.",
-        summary,
-        "vi",
-    )
-
-    # Empty and length limit
-    assert not valid_tip("", summary, "vi")
-    assert not valid_tip("a " * 101, summary, "en")
-
-    # Digits
-    assert not valid_tip("Baga sau chở được 25 kg cho chuyến đi.", summary, "vi")
-    assert not valid_tip("Carry up to 2 bags on daily commutes.", summary, "en")
-
-    # Price, weight, stock, fit, compatibility, safety in either language
-    for bad_vi in (
-        "Baga sau có giá hợp lý cho người đi làm.",
-        "Baga nhôm rất nhẹ khi đạp xe hằng ngày.",
-        "Baga sau đang còn hàng cho chuyến đi phố.",
-        "Baga sau vừa với xe của bạn khi đi làm.",
-        "Baga sau tương thích với khung xe khi đi phố.",
-        "Đèn trước giúp bạn đạp xe buổi tối an toàn hơn.",
-    ):
-        assert not valid_tip(bad_vi, summary, "vi"), bad_vi
-
-    for bad_en in (
-        "An affordable rear rack for daily commutes.",
-        "A great rack for the price on city rides.",
-        "This lightweight rack helps on long commutes.",
-        "This rear rack is in stock for your daily commute.",
-        "This rear rack fits your bike well for commuting.",
-        "Compatible with your frame for weekend rides.",
-        "A front light keeps you safe on evening rides.",
-    ):
-        assert not valid_tip(bad_en, summary, "en"), bad_en
-
-    # Wrong language
-    assert not valid_tip("Baga sau giúp bạn chở đồ đi làm hằng ngày.", summary, "en")
-    assert not valid_tip(
-        "A rear rack helps you carry bags on daily commutes.", summary, "vi"
-    )
-
-    # Two sentences / line breaks / Markdown / contact
-    assert not valid_tip(
-        "Baga sau giúp chở đồ đi làm. Rất tiện cho cuối tuần.", summary, "vi"
-    )
-    assert not valid_tip(
-        "A rear rack helps carry bags. It is handy for errands.", summary, "en"
-    )
-    assert not valid_tip("Line one\nLine two", summary, "en")
-    assert not valid_tip("**Baga sau** giúp chở đồ đi làm.", summary, "vi")
-    assert not valid_tip("- Good for daily commuting.", summary, "en")
-    assert not valid_tip(
-        "Liên hệ example@tori.vn để hỏi thêm mẹo đạp xe.", summary, "vi"
-    )
-    assert not valid_tip("Visit tori.example.com for more riding ideas.", summary, "en")
-
-
 @pytest.fixture
 def bench_client(monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
     if "TORI_TEST_DATABASE_URL" not in os.environ:
@@ -355,11 +279,17 @@ def stub_budget(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.usefixtures("stub_budget")
-def test_explain_build_accepts_tip_and_sends_only_names_and_sections(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(
+    ("locale", "tip"),
+    [
+        ("en", "A rear rack is useful for carrying a bag on the ride to work."),
+        ("vi", "Baga sau tiện để chở túi đồ khi đạp xe đi làm."),
+    ],
+)
+def test_explain_build_uses_shop_tip_and_sends_only_eligible_uses(
+    monkeypatch: pytest.MonkeyPatch, locale: str, tip: str
 ) -> None:
-    tip = "A rear rack makes daily commuting and carrying work bags much easier."
-    server = use(monkeypatch, Server([[tip]]))
+    server = use(monkeypatch, Server([["rack"]]))
     monkeypatch.setattr(
         bench_advice,
         "reserve",
@@ -367,20 +297,24 @@ def test_explain_build_accepts_tip_and_sends_only_names_and_sections(
             date.today(), maximum, UUID(int=0)
         ),
     )
-    summary = make_summary()
+    summary = make_summary(bike_name="Private bike name")
+    summary.items[0].name = "Private item name"
     visit = bench_advice.Visit(
-        None, "127.0.0.1", "en", summary, {"jett-alloy-rear-rack": "rack"}
+        None,
+        "127.0.0.1",
+        "vi" if locale == "vi" else "en",
+        summary,
+        {"jett-alloy-rear-rack": "rack"},
     )
     response = asyncio.run(bench_advice.explain_build(visit))
-    assert response.text == fallback_explanation(summary, "en")
+    assert response.text == fallback_explanation(summary, visit.locale)
     assert response.tip == tip
     assert response.source == "model"
     assert response.answered is True
     assert len(server.requests) == 1
     sent = json.loads(server.requests[0]["messages"][0]["content"])
     assert sent == {
-        "bike": "Trek FX 2 Gen 4",
-        "items": [{"name": "Jett Alloy Rear Rack", "section": "rack"}],
+        "rack": "A rear rack is useful for carrying a bag on the ride to work."
     }
 
 
@@ -388,7 +322,9 @@ def test_explain_build_accepts_tip_and_sends_only_names_and_sections(
 @pytest.mark.parametrize(
     ("locale", "candidate"),
     [
-        ("en", "Carry up to 2 bags on daily commutes."),
+        ("en", "This rack bolts straight onto your frame and prevents collisions."),
+        ("en", "lamp"),
+        ("en", "rack and lamp"),
         ("en", "Great rack for the price on daily commutes."),
         ("en", "This rear rack fits your bike for daily commutes."),
         ("en", "Baga sau giúp bạn chở đồ đi làm hằng ngày."),
@@ -467,21 +403,68 @@ def test_explain_build_falls_back_on_provider_failure(
 
 
 @pytest.mark.usefixtures("stub_budget")
-def test_oversized_prompt_does_not_reserve_or_call_provider(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("cancel", [False, True], ids=["read-error", "cancelled"])
+def test_interrupted_stream_settles_and_records(
+    monkeypatch: pytest.MonkeyPatch, cancel: bool
 ) -> None:
-    def unexpected(*_: object) -> None:
-        pytest.fail("Oversized input must not reserve budget or call the provider")
+    async def run() -> None:
+        started = asyncio.Event()
 
-    server = use(monkeypatch, Server([]))
-    monkeypatch.setattr(bench_advice, "reserve", unexpected)
-    visit = bench_advice.Visit(
-        None, "127.0.0.1", "en", make_summary(bike_name="ệ" * 30_000)
-    )
-    response = asyncio.run(bench_advice.explain_build(visit))
-    assert response.source == "fallback"
-    assert response.tip is None
-    assert not server.requests
+        class InterruptedStream(AsyncByteStream):
+            async def __aiter__(self) -> AsyncIterator[bytes]:
+                yield b": stream open\n\n"
+                started.set()
+                if cancel:
+                    await asyncio.Future()
+                raise OSError("broken response body")
+
+        class InterruptedServer(Server):
+            async def handle(self, request: Request) -> Response:
+                return Response(
+                    200,
+                    headers={"content-type": "text/event-stream"},
+                    stream=InterruptedStream(),
+                )
+
+        use(monkeypatch, InterruptedServer([]))
+        maximum = assistant_ai.MAX_ROUND_COST
+        reservation = Reservation(date.today(), maximum, UUID(int=0))
+        settlements: list[tuple[Reservation, int]] = []
+        turns: list[AssistantTurn] = []
+        monkeypatch.setattr(bench_advice, "reserve", lambda *_: reservation)
+        monkeypatch.setattr(
+            bench_advice,
+            "settle",
+            lambda entry, cost: settlements.append((entry, cost)),
+        )
+        monkeypatch.setattr(bench_advice, "record", turns.append)
+        summary = make_summary()
+        visit = bench_advice.Visit(
+            None, "127.0.0.1", "en", summary, {"jett-alloy-rear-rack": "rack"}
+        )
+
+        task = asyncio.create_task(bench_advice.explain_build(visit))
+        await asyncio.wait_for(started.wait(), timeout=1)
+        if cancel:
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        else:
+            response = await task
+            assert response.text == fallback_explanation(summary, "en")
+            assert response.tip is None
+            assert response.source == "fallback"
+
+        assert settlements == [(reservation, maximum)]
+        assert [(turn.mode, turn.reason, turn.nanodollars) for turn in turns] == [
+            (
+                "stopped" if cancel else "fallback",
+                "cancelled" if cancel else "unavailable",
+                maximum,
+            )
+        ]
+
+    asyncio.run(run())
 
 
 def test_oversized_body_is_rejected_before_loading_the_bench(
@@ -554,8 +537,8 @@ def test_known_build_uses_model_and_records_budget(
         summary["total_price_vnd"]
         == summary["bike_price_vnd"] + summary["items"][0]["price_vnd"]
     )
-    tip = "Baga sau giúp bạn chở balo hoặc túi đồ tiện lợi khi đi làm hằng ngày."
-    server = use(monkeypatch, Server([[tip]]))
+    tip = "Baga sau tiện để chở túi đồ khi đạp xe đi làm."
+    server = use(monkeypatch, Server([["rack"]]))
     no_items = explain(bench_client, "trek-fx-2-gen-4")
     assert no_items.status_code == 200, no_items.text
     assert no_items.json()["source"] == "fallback"
@@ -574,8 +557,7 @@ def test_known_build_uses_model_and_records_budget(
     assert "set-cookie" not in response.headers
     assert len(server.requests) == 1
     assert json.loads(server.requests[0]["messages"][0]["content"]) == {
-        "bike": "Trek FX 2 Gen 4",
-        "items": [{"name": "Jett Alloy Rear Rack", "section": "rack"}],
+        "rack": "A rear rack is useful for carrying a bag on the ride to work.",
     }
     assert last_turn()[0] == "model"
     assert 0 < spent() < assistant_ai.MAX_ROUND_COST
@@ -618,6 +600,9 @@ def test_unpriced_item_has_stock_but_no_total_price(
     assert body["summary"]["items"][0]["price_vnd"] is None
     assert body["summary"]["items"][0]["in_stock"] is True
     assert body["summary"]["total_price_vnd"] is None
+    assert body["summary"]["items"][0]["weight_grams"] == 45
+    assert "Topeak CAGEMOUNT" not in body["summary"]["missing_weight_items"]
+    assert body["summary"]["known_weight_grams"] == 45
 
 
 @requires_db

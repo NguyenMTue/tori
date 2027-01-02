@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 
-import { buildFitLabel, buildWeightLabel, explanationTip, formatWeight, formatWeightNote, specText, type BuildSummary } from "./bench-data";
+import { buildFitLabel, buildPriceAmount, buildWeightLabel, explanationTip, formatWeight, formatWeightNote, specText, type BuildSummary } from "./bench-data";
 
 function makeSummary(overrides: Partial<BuildSummary> = {}): BuildSummary {
   return {
@@ -96,6 +96,13 @@ test("buildWeightLabel handles exact, approximate, missing, and unresolved weigh
   ).toBe("Chưa biết (thiếu số liệu Giant Escape Fender Set)");
 });
 
+test("the build price adds rounded line prices and refuses unknown prices", () => {
+  expect(buildPriceAmount(19_900_000, [{ price_vnd: 499_000 }], "26000")).toBe(78_457);
+  expect(buildPriceAmount(19_900_000, [{ price_vnd: 499_000 }])).toBe(20_399_000);
+  expect(buildPriceAmount(19_900_000, [{ price_vnd: null }], "26000")).toBeNull();
+  expect(buildPriceAmount(null, [{ price_vnd: 499_000 }], "26000")).toBeNull();
+});
+
 test("buildFitLabel returns localized status labels", () => {
   expect(buildFitLabel("no_items", "vi")).toBe("Chưa chọn phụ kiện");
   expect(buildFitLabel("fits", "en")).toBe("Fits");
@@ -108,13 +115,13 @@ test("explanationTip returns localized label only when a non-empty tip is presen
   expect(
     explanationTip({ tip: "Baga sau giúp bạn chở đồ đi làm hằng ngày gọn gàng hơn." }, "vi"),
   ).toEqual({
-    label: "Gợi ý của trợ lý AI",
+    label: "Gợi ý từ cửa hàng",
     text: "Baga sau giúp bạn chở đồ đi làm hằng ngày gọn gàng hơn.",
   });
   expect(
     explanationTip({ tip: "A rear rack makes daily commuting and carrying work bags easier." }, "en"),
   ).toEqual({
-    label: "AI assistant tip",
+    label: "Shop riding tip",
     text: "A rear rack makes daily commuting and carrying work bags easier.",
   });
   expect(explanationTip({ tip: null }, "vi")).toBeNull();
