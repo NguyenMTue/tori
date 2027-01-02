@@ -247,15 +247,15 @@ class AccountTest {
     }
 
     @Test
-    fun `a 401 on any signed-in request ends the session while login and staff 401s do not`() {
+    fun `expired customer requests end the session and a refused login leaves it alone`() {
         serve()
         Cookies.kept = emptyList()
         val visits = Visits({ null }, {}, {})
         lateinit var account: AccountViewModel
         val unauthorized = CopyOnWriteArrayList<String>()
-        val client = toriClient(shop.origin, Cookies) { path ->
-            unauthorized += path
-            account.sessionExpired(path)
+        val client = toriClient(shop.origin, Cookies) { code ->
+            unauthorized += code.orEmpty()
+            account.sessionExpired(code)
         }
         val api = toriApi(shop.origin, client = client)
         val cart = CartViewModel(api)
@@ -308,23 +308,98 @@ class AccountTest {
         workshop.state.await { !it.busy && it.times is Load.Ready }
         workshop.chooseTime("2099-01-02T03:00:00Z")
         workshop.bookAssessment("0901234567")
-        workshop.state.await { !it.busy && it.problem != null }
+        val refused = workshop.state.await { !it.busy }
+        assertNull(refused.booked)
+        assertTrue(shop.asked.none { it.startsWith("POST /api/bookings/assessments") })
         assertNull(owner)
         assertNull(account.state.value.profile.data)
         assertTrue(visits.all.value.isEmpty())
         assertTrue(visits.sessionVersion > versionBeforeWorkshop401)
         assertTrue(assistant.state.value.turns.isEmpty())
+    }
 
-        // Staff getting 401 on customer-only cart stays signed in.
-        serve(role = "staff")
-        shop.answers["GET /api/cart"] = { shop.refuse("customer_session_required", 401) }
-        account.signIn("staff@example.test", "a long password")
-        val staffState = account.state.await { !it.busy && it.profile.data?.role == "staff" }
-        assertEquals("staff", staffState.profile.data?.role)
-        cart.refresh()
-        cart.state.await { !it.busy }
-        assertEquals("an@example.test", owner)
-        assertEquals("staff", account.state.value.profile.data?.role)
+    @Test
+    fun `customer-only refusals preserve admin and staff sign-ins while expiry clears them`() {
+        Cookies.kept = emptyList()
+        lateinit var account: AccountViewModel
+        val client = toriClient(shop.origin, Cookies) { account.sessionExpired(it) }
+        val api = toriApi(shop.origin, client = client)
+        val cart = CartViewModel(api)
+        account = AccountViewModel(api, ::owner) {}
+        for (role in listOf("admin", "staff")) {
+            serve(role)
+            shop.answers["GET /api/cart"] = { shop.refuse("customer_session_required", 401) }
+            account.signIn("an@example.test", "a long password")
+            account.state.await { !it.busy && it.profile.data?.role == role }
+            cart.refresh()
+            cart.state.await { !it.busy && it.notice != null }
+            assertNull(cart.state.value.cart)
+            assertEquals("an@example.test", owner)
+            assertEquals(role, account.state.value.profile.data?.role)
+
+            shop.answers["GET /api/cart"] = { shop.refuse("session_required", 401) }
+            cart.refresh()
+            account.state.await { it.profile is Load.Ready && it.profile.data == null }
+            assertNull(owner)
+            cart.state.await { !it.busy }
+        }
+    }
+
+    @Test
+    fun `another customer cannot see the previous workshop fault description or suggestion`() {
+        serve()
+        Cookies.kept = emptyList()
+        val api = shop.api(Cookies)
+        val visits = Visits({ null }, {}, {})
+        val workshop = WorkshopViewModel(api, visits)
+        val account = accountModel(api, ::owner, visits::clear, CartViewModel(api), AssistantViewModel(api, shop.assistant(Cookies)))
+        account.signIn("an@example.test", "a long password")
+        account.state.await { !it.busy && it.orders is Load.Ready }
+        workshop.updateFaultWords("A private fault description")
+        shop.answers["POST /api/workshop/suggestion"] = { shop.reply("""{"service":null,"answered":true}""") }
+        workshop.suggestService()
+        workshop.state.await { it.suggestionReplied == true }
+        account.signOut()
+        account.state.await { !it.busy && it.profile is Load.Ready && it.profile.data == null }
+
+        val cleared = workshop.state.await { it.faultWords.isEmpty() }
+        assertNull(cleared.suggestionReplied)
+        shop.answers["GET /api/me"] = { shop.reply("""{"email":"binh@example.test","role":"customer"}""") }
+        account.refresh()
+        account.state.await { it.profile.data?.email == "binh@example.test" }
+        assertEquals("", workshop.state.value.faultWords)
+    }
+
+    @Test
+    fun `a session refusal inside a successful chat stream ends the session and drops every turn`() {
+        serve()
+        Cookies.kept = emptyList()
+        val api = shop.api(Cookies)
+        val visits = Visits({ null }, {}, {})
+        lateinit var account: AccountViewModel
+        val assistant = AssistantViewModel(api, shop.assistant(Cookies), onSessionExpired = { account.sessionExpired() })
+        account = accountModel(api, ::owner, visits::clear, CartViewModel(api), assistant)
+        account.signIn("an@example.test", "a long password")
+        account.state.await { !it.busy && it.orders is Load.Ready }
+        shop.answers["POST /api/chat/stream"] = {
+            shop.reply(
+                "event: text\ndata: \"Private order details\"\n\nevent: done\ndata: {\"mode\":\"model\",\"turn_id\":\"t1\"}\n\n",
+                contentType = "text/event-stream",
+            )
+        }
+        assistant.send("Show my order", "en")
+        assertEquals("Private order details", assistant.state.await { !it.busy && it.turns.isNotEmpty() }.turns.single().text)
+        shop.answers["POST /api/chat/stream"] = {
+            shop.reply(
+                "event: notice\ndata: {\"code\":\"session_required\"}\n\nevent: done\ndata: {\"mode\":\"fallback\",\"turn_id\":\"t2\"}\n\n",
+                contentType = "text/event-stream",
+            )
+        }
+        assistant.send("Any updates?", "en")
+
+        account.state.await { it.profile is Load.Ready && it.profile.data == null }
+        assertNull(owner)
+        assertTrue(assistant.state.value.turns.isEmpty())
     }
 
     @Test

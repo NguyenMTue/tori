@@ -63,6 +63,7 @@ class AssistantViewModel(
     private val assistant: AssistantClient,
     private val readClearPending: () -> Boolean = { false },
     private val writeClearPending: (Boolean) -> Unit = {},
+    private val onSessionExpired: () -> Unit = {},
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(AssistantState(historyClearFailed = readClearPending()))
     val state: StateFlow<AssistantState> = mutableState.asStateFlow()
@@ -89,7 +90,11 @@ class AssistantViewModel(
         streamJob = viewModelScope.launch {
             try {
                 assistant.stream(ChatAsk(message, locale, productIds, viewing)) { event ->
-                    if (activeTurnKey == key) applyEvent(key, event)
+                    if (activeTurnKey != key) return@stream
+                    if (event is AssistantEvent.Notice && event.data.code == "session_required") {
+                        throw AssistantStreamException(event.data.code)
+                    }
+                    applyEvent(key, event)
                 }
             } catch (_: CancellationException) {
                 updateTurn(key) { turn ->
@@ -100,6 +105,11 @@ class AssistantViewModel(
                     )
                 }
             } catch (error: AssistantStreamException) {
+                if (error.code == "session_required" && activeTurnKey == key) {
+                    onSessionExpired()
+                    if (activeTurnKey == key) clearLocal()
+                    return@launch
+                }
                 updateTurn(key) { turn ->
                     if (activeTurnKey != key || turn.state == TurnState.STOPPED) {
                         turn

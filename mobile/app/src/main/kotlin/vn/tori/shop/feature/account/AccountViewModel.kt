@@ -43,6 +43,7 @@ class AccountViewModel(
     val state: StateFlow<AccountState> = mutableState.asStateFlow()
 
     private var job: Job? = null
+    private var expiryCheck: Job? = null
     private var sessionStarted = false
     private var role: String? = null
 
@@ -56,9 +57,7 @@ class AccountViewModel(
             val answer = load { api.me() }
             if (answer is Load.Failed && answer.error == LoadError.SIGN_IN) {
                 // The same as a sign-out, unless nobody was signed in: a visitor keeps the visits.
-                sessionStarted = false
-                if (handOver(null)) onSession()
-                mutableState.update { AccountState(profile = Load.Ready(null), error = it.error) }
+                endExpiredSession()
                 return@launch
             }
             if (answer is Load.Failed && state.value.profile.data != null) {
@@ -81,8 +80,7 @@ class AccountViewModel(
             if (answer is Load.Ready && answer.data.role == "customer") {
                 val orders = load { api.orders() }
                 if (orders is Load.Failed && orders.error == LoadError.SIGN_IN) {
-                    if (handOver(null)) onSession()
-                    mutableState.value = AccountState(profile = Load.Ready(null))
+                    endExpiredSession()
                     return@launch
                 }
                 mutableState.update {
@@ -95,6 +93,7 @@ class AccountViewModel(
     /** The shop's page inside the app signed somebody out. */
     fun ended() {
         job?.cancel()
+        expiryCheck?.cancel()
         sessionStarted = false
         role = null
         mutableState.value = AccountState()
@@ -107,24 +106,38 @@ class AccountViewModel(
     /** The shop's page inside the app signed a visitor in. */
     fun started() {
         job?.cancel()
+        expiryCheck?.cancel()
         sessionStarted = true
         onSession()
         refresh()
     }
 
-    /** A signed-in request came back with 401: end the session the same way as a sign-out. */
-    fun sessionExpired(path: String? = null) {
+    /** A customer endpoint can refuse an otherwise valid staff or admin session. */
+    fun sessionExpired(code: String? = null) {
         if (owner == null) return
-        if (role == "staff" && path != "/api/me") return
+        if (code == "customer_session_required" && role != "customer") {
+            if (expiryCheck?.isActive != true) {
+                expiryCheck = viewModelScope.launch {
+                    val answer = load { api.me() }
+                    if (answer is Load.Failed && answer.error == LoadError.SIGN_IN) endExpiredSession()
+                }
+            }
+            return
+        }
+        endExpiredSession()
+    }
+
+    private fun endExpiredSession() {
         job?.cancel()
         sessionStarted = false
         if (handOver(null)) onSession()
-        mutableState.value = AccountState(profile = Load.Ready(null))
+        mutableState.update { AccountState(profile = Load.Ready(null), error = it.error) }
     }
 
     /** From now on this is the phone of [email], or of nobody. True when what the phone kept for the one before is gone. */
     private fun handOver(email: String?): Boolean {
         val other = owner != null && owner != email
+        if (owner != email) expiryCheck?.cancel()
         if (other) onSignOut()
         owner = email
         if (email == null) role = null
@@ -144,6 +157,7 @@ class AccountViewModel(
     private fun change(work: suspend () -> Profile?) {
         if (state.value.busy) return
         job?.cancel()
+        expiryCheck?.cancel()
         sessionStarted = false
         mutableState.update { it.copy(busy = true, error = null) }
         job = viewModelScope.launch {

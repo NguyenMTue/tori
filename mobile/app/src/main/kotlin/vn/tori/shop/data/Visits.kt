@@ -3,6 +3,7 @@ package vn.tori.shop.data
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
@@ -78,11 +79,12 @@ class Visits(read: () -> String?, private val write: (String) -> Unit, private v
         },
     )
     val all: StateFlow<List<Visit>> = mutableAll.asStateFlow()
-    var sessionVersion: Long = 0
-        private set
+    private val mutableSession = MutableStateFlow(0L)
+    val sessionChanges: StateFlow<Long> = mutableSession.asStateFlow()
+    val sessionVersion: Long get() = mutableSession.value
 
     fun invalidateSession() {
-        sessionVersion++
+        mutableSession.update { it + 1 }
     }
 
     /** Keeps what the shop says now; whether to remind stays as it was. */
@@ -133,7 +135,7 @@ class Visits(read: () -> String?, private val write: (String) -> Unit, private v
                 else api.booking(visit.id).takeIf { it.state == "booked" }?.startsAt
             }
         } ?: return
-        if (answer is Load.Ready || answer is Load.Failed && answer.error == LoadError.MISSING) {
+        if (answer is Load.Ready || answer is Load.Failed && answer.error in setOf(LoadError.MISSING, LoadError.SIGN_IN)) {
             val time = (answer as? Load.Ready)?.data
             edit { list -> list.mapNotNull { if (it.id != visit.id) it else time?.let { start -> it.copy(startsAt = start) } } }
         }

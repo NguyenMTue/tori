@@ -22,6 +22,7 @@ import retrofit2.http.POST
 import retrofit2.http.PUT
 import retrofit2.http.Path
 import retrofit2.http.Query
+import java.io.IOException
 
 // ContractTest compares this file with the backend. Fields the app does not show are left out.
 
@@ -600,7 +601,7 @@ private val json = Json { ignoreUnknownKeys = true }
 fun toriClient(
     origin: String,
     cookies: CookieJar = CookieJar.NO_COOKIES,
-    onUnauthorized: (path: String) -> Unit = {},
+    onUnauthorized: (code: String?) -> Unit = {},
 ): OkHttpClient = OkHttpClient.Builder()
     .cookieJar(cookies)
     .addInterceptor { chain ->
@@ -611,7 +612,12 @@ fun toriClient(
             .build()
         val response = chain.proceed(request)
         if (response.code == 401 && request.url.encodedPath != "/api/auth/login") {
-            onUnauthorized(request.url.encodedPath)
+            val code = try {
+                shopCode(response.peekBody(4096).string())
+            } catch (_: IOException) {
+                null
+            }
+            onUnauthorized(code)
         }
         response
     }

@@ -34,19 +34,21 @@ suspend fun <T> load(work: suspend () -> T): Load<T> = try {
             429 -> LoadError.BUSY
             else -> LoadError.SERVER
         },
-        error.shopCode(),
+        try {
+            shopCode(error.response()?.errorBody()?.string().orEmpty())
+        } catch (_: IOException) {
+            null
+        },
         error.code(),
     )
 } catch (_: SerializationException) {
     Load.Failed(LoadError.SERVER)
 }
 
-private fun HttpException.shopCode(): String? = try {
-    val answer = Json.parseToJsonElement(response()?.errorBody()?.string().orEmpty()) as? JsonObject
+internal fun shopCode(body: String): String? = try {
+    val answer = Json.parseToJsonElement(body) as? JsonObject
     ((answer?.get("detail") as? JsonObject)?.get("code") as? JsonPrimitive)?.content
 } catch (_: SerializationException) {
     // A proxy in between may answer with a page of its own.
-    null
-} catch (_: IOException) {
     null
 }

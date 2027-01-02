@@ -8,6 +8,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -16,6 +17,8 @@ import vn.tori.shop.data.api.LoadError
 import vn.tori.shop.data.api.data
 import vn.tori.shop.feature.account.OrderState
 import vn.tori.shop.feature.account.OrderViewModel
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /** An order as the server sends it; what [more] names again wins. */
 fun orderJson(more: String = ""): String {
@@ -92,8 +95,20 @@ class OrderTest {
     @Test
     fun `a warranty 401 clears the order from the screen`() {
         shop.answers["GET /api/orders/o1"] = { shop.reply(orderJson()) }
-        shop.answers["GET /api/orders/o1/warranty"] = { shop.refuse("customer_session_required", 401) }
-        val model = OrderViewModel(shop.api(), "o1").apply { refresh() }
-        assertEquals(LoadError.SIGN_IN, (model.settled().order as Load.Failed).error)
+        val release = CountDownLatch(1)
+        shop.answers["GET /api/orders/o1/warranty"] = {
+            release.await(5, TimeUnit.SECONDS)
+            shop.refuse("customer_session_required", 401)
+        }
+        val model = OrderViewModel(shop.api(), "o1")
+        try {
+            model.refresh()
+            assertNotNull(model.settled().order.data)
+        } finally {
+            release.countDown()
+        }
+        val refused = model.state.await { it.order is Load.Failed }
+        assertEquals(LoadError.SIGN_IN, (refused.order as Load.Failed).error)
+        assertNull(refused.order.data)
     }
 }

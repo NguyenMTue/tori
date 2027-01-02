@@ -67,6 +67,16 @@ class WorkshopViewModel(
     private var sent: Pair<List<Any>, String>? = null
 
     init {
+        var session = visits.sessionVersion
+        viewModelScope.launch {
+            visits.sessionChanges.collect { version ->
+                if (version != session) {
+                    session = version
+                    sent = null
+                    updateFaultWords("")
+                }
+            }
+        }
         refresh()
     }
 

@@ -3,25 +3,40 @@ package vn.tori.shop
 import android.app.Application
 import android.content.Context
 import androidx.core.app.NotificationManagerCompat
-import kotlinx.coroutines.channels.BufferOverflow
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.SharedFlow
-import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import vn.tori.shop.data.Visits
 import vn.tori.shop.data.api.AssistantClient
 import vn.tori.shop.data.api.ToriApi
 import vn.tori.shop.data.api.WebCookies
 import vn.tori.shop.data.api.toriApi
 import vn.tori.shop.data.api.toriClient
+import vn.tori.shop.feature.account.AccountViewModel
+import vn.tori.shop.feature.assistant.AssistantViewModel
+import vn.tori.shop.feature.cart.CartViewModel
 import vn.tori.shop.feature.visit.setAlarm
+import kotlin.reflect.KMutableProperty0
 
 class App : Application() {
-    private val mutableUnauthorized = MutableSharedFlow<String>(extraBufferCapacity = 8, onBufferOverflow = BufferOverflow.DROP_OLDEST)
-    val unauthorized: SharedFlow<String> = mutableUnauthorized.asSharedFlow()
-
-    private val httpClient by lazy { toriClient(BuildConfig.ORIGIN, WebCookies()) { mutableUnauthorized.tryEmit(it) } }
+    private val scope = CoroutineScope(Dispatchers.Main)
+    private val httpClient by lazy {
+        toriClient(BuildConfig.ORIGIN, WebCookies()) { code ->
+            scope.launch {
+                if (owner != null) account.sessionExpired(code)
+            }
+        }
+    }
     val api: ToriApi by lazy { toriApi(BuildConfig.ORIGIN, client = httpClient) }
-    val assistant: AssistantClient by lazy { AssistantClient(BuildConfig.ORIGIN, httpClient) }
+    val cart by lazy { CartViewModel(api) }
+    val assistant by lazy {
+        AssistantViewModel(api, AssistantClient(BuildConfig.ORIGIN, httpClient), { chatClearPending }, { chatClearPending = it }) {
+            account.sessionExpired()
+        }
+    }
+    val account: AccountViewModel by lazy {
+        accountModel(api, ::owner, ::forgetVisits, cart, assistant)
+    }
 
     private val kept by lazy { getSharedPreferences("visits", Context.MODE_PRIVATE) }
 
@@ -40,7 +55,7 @@ class App : Application() {
     }
 
     /** Somebody signed out: their visits go, and the reminders already shown with them. */
-    fun forgetVisits() {
+    private fun forgetVisits() {
         visits.clear()
         NotificationManagerCompat.from(this).cancelAll()
     }
@@ -51,3 +66,19 @@ class App : Application() {
         visits.planNext()
     }
 }
+
+internal fun accountModel(
+    api: ToriApi,
+    owner: KMutableProperty0<String?>,
+    forgetVisits: () -> Unit,
+    cart: CartViewModel,
+    assistant: AssistantViewModel,
+) = AccountViewModel(
+    api,
+    owner,
+    onSignOut = forgetVisits,
+    onSession = {
+        assistant.clearLocal()
+        cart.restart()
+    },
+)
