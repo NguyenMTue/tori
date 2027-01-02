@@ -209,4 +209,16 @@ class TestRideTest {
         assertEquals("workshop_unavailable", state.problem!!.code)
         assertNull(state.time)
     }
+
+    @Test
+    fun `typed contact stays until the session changes`() {
+        val model = model()
+        model.updateContact("a".repeat(260))
+        assertEquals(254, model.state.value.contact.length)
+        model.updateContact("0901234567")
+        assertEquals("0901234567", model.state.value.contact)
+
+        visits.invalidateSession()
+        assertEquals("", model.state.await { it.contact.isEmpty() }.contact)
+    }
 }

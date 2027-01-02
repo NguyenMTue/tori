@@ -363,6 +363,7 @@ private fun AccountRoute(account: AccountViewModel, onOpenOrder: (String) -> Uni
     SessionContent {
         AccountScreen(
             state, account::refresh, account::signIn, account::signOut, onOpenOrder, onOpenWeb, visits, onOpenVisit,
+            onEmail = account::updateEmail,
             identity = identity,
             onVerify = verify,
         )
@@ -454,6 +455,7 @@ private fun TestRideRoute(slug: String, sku: String?, onBack: () -> Unit, onBook
             onTime = model::chooseTime,
             onRetryTimes = model::loadTimes,
             onBook = model::book,
+            onContact = model::updateContact,
             identity = identity,
             onVerify = verify,
         )

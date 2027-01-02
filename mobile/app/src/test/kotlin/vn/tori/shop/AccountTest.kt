@@ -566,4 +566,30 @@ class AccountTest {
         assertEquals("B's question", assistant.state.value.turns.single().question)
     }
 
+    @Test
+    fun `typed email survives a guest identity check and clears on sign-in or expiry`() {
+        serve()
+        model.updateEmail("a".repeat(260))
+        assertEquals(254, model.state.value.email.length)
+        model.updateEmail("an@example.test")
+
+        assertEquals(LoadError.SIGN_IN, (runBlocking { model.verifyIdentity() } as? Load.Failed)?.error)
+        assertEquals("an@example.test", model.state.value.email)
+
+        shop.answers["POST /api/auth/login"] = { shop.reply("""{"detail":"Invalid credentials"}""", 401) }
+        model.signIn("an@example.test", "wrong")
+        assertEquals(LoadError.SIGN_IN, settled { it.error != null }.error)
+        assertEquals("an@example.test", model.state.value.email)
+
+        serve()
+        model.signIn("an@example.test", "a long password")
+        settled { it.orders is Load.Ready }
+        assertEquals("", model.state.value.email)
+
+        model.updateEmail("other@example.test")
+        Cookies.kept = emptyList()
+        assertEquals(LoadError.SIGN_IN, (runBlocking { model.verifyIdentity() } as? Load.Failed)?.error)
+        assertEquals("", model.state.value.email)
+    }
+
 }

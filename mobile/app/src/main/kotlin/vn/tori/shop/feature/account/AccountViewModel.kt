@@ -26,6 +26,7 @@ data class AccountState(
     val busy: Boolean = false,
     /** Why the last sign-in, sign-out or refresh did not work. */
     val error: LoadError? = null,
+    val email: String = "",
 )
 
 /**
@@ -117,8 +118,9 @@ class AccountViewModel(
     private fun endExpiredSession() {
         job?.cancel()
         sessionStarted = false
-        if (handOver(null)) changed()
-        mutableState.update { AccountState(profile = Load.Ready(null), error = it.error) }
+        val switched = handOver(null)
+        if (switched) changed()
+        mutableState.update { AccountState(profile = Load.Ready(null), error = it.error, email = if (switched) "" else it.email) }
     }
 
     /** From now on this is the phone of [email], or of nobody. True when what the phone kept for the one before is gone. */
@@ -155,6 +157,8 @@ class AccountViewModel(
         }
         answer
     }
+
+    fun updateEmail(text: String) = mutableState.update { it.copy(email = text.take(254)) }
 
     fun signIn(email: String, password: String) = change {
         // The server trims and lowers the address itself.
