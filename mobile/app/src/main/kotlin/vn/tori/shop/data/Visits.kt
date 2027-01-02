@@ -24,6 +24,8 @@ import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.format.DateTimeParseException
 
+internal const val BOOKING_NOT_SENT = "booking_not_sent"
+
 /** What the server sent as a time, or null when this app cannot read it. */
 fun instantOf(time: String): Instant? = try {
     OffsetDateTime.parse(time).toInstant()
@@ -89,12 +91,10 @@ class Visits(read: () -> String?, private val write: (String) -> Unit, private v
     fun invalidateSession() = session.advance()
 
     internal suspend fun book(api: ToriApi, version: Long, retention: Long, work: suspend () -> Booking): Load<Booking>? {
-        val answer = load {
-            if (version != session.version) return@load null
-            api.startVisitor()
-            if (version != session.version) return@load null
-            work()
-        }
+        if (version != session.version) return bookingNotSent(retention)
+        val visitor = load { api.startVisitor() }
+        if (version != session.version) return bookingNotSent(retention)
+        val answer = if (visitor is Load.Failed) visitor else load(work)
         val booking = answer.data
         if (retention != sessionVersion) return null
         if (version != session.version && booking == null) return null
@@ -105,6 +105,10 @@ class Visits(read: () -> String?, private val write: (String) -> Unit, private v
         }
         return answer as? Load.Failed
     }
+
+    /** A guest signing in keeps their bookings and can be told that this attempt never reached the shop. */
+    private fun bookingNotSent(retention: Long): Load.Failed? =
+        if (retention == sessionVersion) Load.Failed(LoadError.SERVER, BOOKING_NOT_SENT) else null
 
     /** Keeps what the shop says now; whether to remind stays as it was. */
     fun keep(visit: Visit) = edit { list ->

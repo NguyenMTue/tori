@@ -286,6 +286,7 @@
     <string name="ride_contact_note">So that the store can reach you about this visit.</string>
     <string name="ride_contact_wrong">Check the phone number or email and the time, then try again.</string>
     <string name="ride_book">Confirm the time</string>
+    <string name="ride_not_sent">Your booking was not sent. Choose a time and try again.</string>
     <string name="ride_time_taken">That time is no longer free. Choose another time.</string>
     <string name="ride_day_limit">This network has booked today\'s free visits. Try again tomorrow, or visit the store.</string>
     <string name="ride_open_limit">You already have two test rides to come. Move or cancel one first.</string>

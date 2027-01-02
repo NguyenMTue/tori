@@ -37,6 +37,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import vn.tori.shop.R
+import vn.tori.shop.data.BOOKING_NOT_SENT
 import vn.tori.shop.data.api.Load
 import vn.tori.shop.data.api.LoadError
 import vn.tori.shop.data.api.Service
@@ -69,6 +70,7 @@ private fun serviceScopeRes(code: String): Int? = when (code) {
 }
 
 private fun bookingProblem(problem: Load.Failed): Int = when {
+    problem.code == BOOKING_NOT_SENT -> R.string.ride_not_sent
     problem.code == "service_unavailable" -> R.string.workshop_off
     problem.code == "workshop_unavailable" -> R.string.ride_time_taken
     problem.code == "assessment_day_limit" -> R.string.ride_day_limit
@@ -99,11 +101,24 @@ fun WorkshopScreen(
     onContact: (String) -> Unit = {},
     onAddPaidService: () -> Unit,
     onOpenCart: () -> Unit,
+    identity: Load<*> = Load.Ready(Unit),
+    onVerify: () -> Unit = {},
 ) {
     val vi = isVietnamese()
     Scaffold(
         topBar = { TopAppBar(title = { PageTitle(stringResource(R.string.workshop_title)) }, colors = pageBar()) },
     ) { padding ->
+        when (identity) {
+            Load.Loading -> {
+                Centred(Modifier.padding(padding)) { Loading() }
+                return@Scaffold
+            }
+            is Load.Failed -> {
+                ErrorWithRetry(identity.error, onVerify, Modifier.padding(padding))
+                return@Scaffold
+            }
+            is Load.Ready -> Unit
+        }
         when (val catalogue = state.catalogue) {
             Load.Loading -> Centred(Modifier.padding(padding)) { Loading() }
             is Load.Failed -> ErrorWithRetry(catalogue.error, onRetry, Modifier.padding(padding), R.string.workshop_off)

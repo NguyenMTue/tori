@@ -50,6 +50,7 @@ import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.ui.NavDisplay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import vn.tori.shop.data.Visit
@@ -358,9 +359,13 @@ private fun AccountRoute(account: AccountViewModel, onOpenOrder: (String) -> Uni
     val visits by app.visits.all.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { app.visits.refresh(app.api) }
     val state by account.state.collectAsStateWithLifecycle()
-    LaunchedEffect(Unit) { account.refresh() }
+    val (identity, verify) = verifiedIdentity(account, onVerified = account::refresh)
     SessionContent {
-        AccountScreen(state, account::refresh, account::signIn, account::signOut, onOpenOrder, onOpenWeb, visits, onOpenVisit)
+        AccountScreen(
+            state, account::refresh, account::signIn, account::signOut, onOpenOrder, onOpenWeb, visits, onOpenVisit,
+            identity = identity,
+            onVerify = verify,
+        )
     }
 }
 
@@ -437,6 +442,7 @@ private fun TestRideRoute(slug: String, sku: String?, onBack: () -> Unit, onBook
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { model.resume() }
     val state by model.state.collectAsStateWithLifecycle()
     LaunchedEffect(state.booked) { state.booked?.let { onBooked(it.id) } }
+    val (identity, verify) = verifiedIdentity(app.account)
     SessionContent {
         TestRideScreen(
             state = state,
@@ -448,6 +454,8 @@ private fun TestRideRoute(slug: String, sku: String?, onBack: () -> Unit, onBook
             onTime = model::chooseTime,
             onRetryTimes = model::loadTimes,
             onBook = model::book,
+            identity = identity,
+            onVerify = verify,
         )
     }
 }
@@ -469,6 +477,7 @@ private fun WorkshopRoute(cart: CartViewModel, onBooked: (id: String) -> Unit, o
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { model.resume() }
     val state by model.state.collectAsStateWithLifecycle()
     val cartState by cart.state.collectAsStateWithLifecycle()
+    val (identity, verify) = verifiedIdentity(app.account)
     LaunchedEffect(state.booked) {
         state.booked?.let {
             onBooked(it.id)
@@ -491,6 +500,8 @@ private fun WorkshopRoute(cart: CartViewModel, onBooked: (id: String) -> Unit, o
         onContact = model::updateContact,
         onAddPaidService = { model.addPaidService(cart) },
         onOpenCart = onOpenCart,
+        identity = identity,
+        onVerify = verify,
     )
 }
 
@@ -508,20 +519,8 @@ private fun AssistantRoute(
 ) {
     val state by model.state.collectAsStateWithLifecycle()
     val locale = stringResource(R.string.api_locale)
-    val version by account.session.changes.collectAsStateWithLifecycle()
-    var identity by remember(version) { mutableStateOf<Load<*>>(Load.Loading) }
-    var retry by remember { mutableStateOf(0) }
-    LifecycleStartEffect(account, retry, version) {
-        identity = Load.Loading
-        val checking = lifecycleScope.launch {
-            val answer = account.verifyIdentity()
-            identity = if (answer is Load.Failed && answer.error != LoadError.SIGN_IN) answer else Load.Ready(Unit)
-            if (identity is Load.Ready && model.state.value.historyClearFailed) model.reset()
-        }
-        onStopOrDispose {
-            checking.cancel()
-            identity = Load.Loading
-        }
+    val (identity, verify) = verifiedIdentity(account) {
+        if (model.state.value.historyClearFailed) model.reset()
     }
     AssistantScreen(
         state = state,
@@ -530,7 +529,7 @@ private fun AssistantRoute(
         onSend = { model.send(it, locale, viewingSlug) },
         onDraft = model::updateDraft,
         identity = identity,
-        onVerify = { retry++ },
+        onVerify = verify,
         onStop = model::stop,
         onReset = model::reset,
         onOpenProduct = onOpenProduct,
@@ -541,6 +540,32 @@ private fun AssistantRoute(
         onOpenStaff = onOpenStaff,
         onRate = model::rate,
     )
+}
+
+@Composable
+private fun verifiedIdentity(
+    account: AccountViewModel,
+    onVerified: () -> Unit = {},
+): Pair<Load<*>, () -> Unit> {
+    val version by account.session.changes.collectAsStateWithLifecycle()
+    var retry by remember { mutableStateOf(0) }
+    var identity by remember(account, retry, version) { mutableStateOf<Load<*>>(Load.Loading) }
+    LifecycleStartEffect(account, retry, version) {
+        val checking = lifecycleScope.launch {
+            account.state.first { !it.busy }
+            if (version != account.session.version) return@launch
+            val answer = account.verifyIdentity()
+            account.session.accept(version) {
+                identity = if (answer is Load.Failed && answer.error != LoadError.SIGN_IN) answer else Load.Ready(Unit)
+                if (identity is Load.Ready) onVerified()
+            }
+        }
+        onStopOrDispose {
+            checking.cancel()
+            identity = Load.Loading
+        }
+    }
+    return identity to { retry++ }
 }
 
 @Composable

@@ -7,10 +7,12 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import vn.tori.shop.data.BOOKING_NOT_SENT
 import vn.tori.shop.data.Visits
 import vn.tori.shop.data.api.Load
 import vn.tori.shop.data.api.LoadError
 import vn.tori.shop.data.api.data
+import vn.tori.shop.feature.account.AccountViewModel
 import vn.tori.shop.feature.assistant.AssistantViewModel
 import vn.tori.shop.feature.cart.CartViewModel
 import vn.tori.shop.feature.workshop.WorkshopState
@@ -70,6 +72,16 @@ class WorkshopTest {
         state.await { !it.busy && !it.suggestionBusy && it.catalogue !is Load.Loading && (it.selectedService == null || it.times !is Load.Loading) }
 
     private fun keys() = shop.requests.filter { it.target == "/api/bookings/assessments" }.map { it.headers["Idempotency-Key"] }
+
+    private fun guestAccount(): AccountViewModel {
+        shop.answers["GET /api/cart"] = { shop.reply("""{"checkout_id":"c1","revision":1,"lines":[]}""") }
+        shop.answers["POST /api/auth/login"] = { shop.reply("""{"email":"an@example.test","role":"customer"}""") }
+        shop.answers["GET /api/me"] = { shop.reply("""{"email":"an@example.test","role":"customer"}""") }
+        shop.answers["GET /api/me/orders"] = { shop.reply("[]") }
+        val cart = CartViewModel(shop.api())
+        val assistant = AssistantViewModel(shop.api(), shop.assistant())
+        return accountModel(shop.api(), ::owner, visits, cart, assistant)
+    }
 
     @Test
     fun `loads services and stores, selects assessment first, and advances to first free day`() {
@@ -155,14 +167,7 @@ class WorkshopTest {
     @Test
     fun `guest signing in while an assessment booking is in flight keeps and shows it`() {
         setupShop()
-        owner = null
-        shop.answers["GET /api/cart"] = { shop.reply("""{"checkout_id":"c1","revision":1,"lines":[]}""") }
-        shop.answers["POST /api/auth/login"] = { shop.reply("""{"email":"an@example.test","role":"customer"}""") }
-        shop.answers["GET /api/me"] = { shop.reply("""{"email":"an@example.test","role":"customer"}""") }
-        shop.answers["GET /api/me/orders"] = { shop.reply("[]") }
-        val cart = CartViewModel(shop.api())
-        val assistant = AssistantViewModel(shop.api(), shop.assistant())
-        val account = accountModel(shop.api(), ::owner, visits, cart, assistant)
+        val account = guestAccount()
 
         val answer = shop.answers.getValue("POST /api/bookings/assessments")
         val started = CountDownLatch(1)
@@ -185,6 +190,36 @@ class WorkshopTest {
         }
         assertEquals("a1", model.state.await { it.booked != null }.booked?.id)
         assertEquals(listOf("a1"), visits.all.value.map { it.id })
+    }
+
+    @Test
+    fun `guest signing in during visitor setup is told the assessment was not sent`() {
+        setupShop()
+        val account = guestAccount()
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        shop.answers["POST /api/bookings/assessment-session"] = {
+            started.countDown()
+            release.await(5, TimeUnit.SECONDS)
+            shop.reply(code = 204)
+        }
+        val model = model()
+        model.settled()
+        model.chooseTime(time)
+        model.bookAssessment("0901234567")
+        try {
+            assertTrue(started.await(5, TimeUnit.SECONDS))
+            account.signIn("an@example.test", "a long password")
+            account.state.await { !it.busy && it.orders is Load.Ready }
+        } finally {
+            release.countDown()
+        }
+        val interrupted = model.state.await { it.problem != null }
+        assertEquals(BOOKING_NOT_SENT, interrupted.problem?.code)
+        assertFalse(interrupted.busy)
+        assertNull(interrupted.booked)
+        assertTrue(keys().isEmpty())
+        assertTrue(visits.all.value.isEmpty())
     }
 
     @Test

@@ -285,6 +285,7 @@
     <string name="ride_contact_note">Để cửa hàng liên hệ với bạn về lịch hẹn này.</string>
     <string name="ride_contact_wrong">Hãy kiểm tra số điện thoại hoặc email và giờ hẹn rồi thử lại.</string>
     <string name="ride_book">Xác nhận giờ hẹn</string>
+    <string name="ride_not_sent">Yêu cầu đặt lịch chưa được gửi. Hãy chọn giờ rồi thử lại.</string>
     <string name="ride_time_taken">Khung giờ đó không còn trống. Hãy chọn giờ khác.</string>
     <string name="ride_day_limit">Mạng này đã đặt hết lượt hẹn miễn phí của hôm nay. Hãy đặt lại vào ngày mai hoặc đến cửa hàng.</string>
     <string name="ride_open_limit">Bạn đang có hai lịch thử xe chưa xong. Hãy đổi hoặc hủy một lịch trước.</string>

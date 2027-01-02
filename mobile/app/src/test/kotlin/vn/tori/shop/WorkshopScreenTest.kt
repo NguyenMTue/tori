@@ -1,7 +1,10 @@
 package vn.tori.shop
 
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -10,8 +13,10 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import vn.tori.shop.data.BOOKING_NOT_SENT
 import vn.tori.shop.data.api.FreeTimes
 import vn.tori.shop.data.api.Load
+import vn.tori.shop.data.api.LoadError
 import vn.tori.shop.data.api.Service
 import vn.tori.shop.data.api.Services
 import vn.tori.shop.data.api.UsdRate
@@ -44,10 +49,13 @@ class WorkshopScreenTest {
         times = Load.Ready(FreeTimes(1, listOf("2026-12-28T03:00:00Z"))),
     )
 
-    private fun show(rate: UsdRate?) = rule.setContent {
+    private val identity = mutableStateOf<Load<*>>(Load.Ready(Unit))
+    private var retries = 0
+
+    private fun show(state: WorkshopState) = rule.setContent {
         ToriTheme {
             WorkshopScreen(
-                state = workshopState(rate),
+                state = state,
                 cart = CartState(),
                 onRetry = {},
                 onFaultWords = {},
@@ -61,13 +69,40 @@ class WorkshopScreenTest {
                 onBookAssessment = {},
                 onAddPaidService = {},
                 onOpenCart = {},
+                identity = identity.value,
+                onVerify = { retries++ },
             )
         }
     }
 
     @Test
+    fun `workshop hides retained contact and fault text until identity is verified`() {
+        identity.value = Load.Loading
+        show(workshopState(null).copy(faultWords = "Private fault description", contact = "0901234567"))
+        rule.onNode(hasSetTextAction()).assertDoesNotExist()
+        identity.value = Load.Failed(LoadError.OFFLINE)
+        rule.onNodeWithText("No connection. Check your network and try again.").assertIsDisplayed()
+        rule.onNode(hasSetTextAction()).assertDoesNotExist()
+        rule.onNodeWithText("0901234567").assertDoesNotExist()
+        rule.onNodeWithText("Private fault description").assertDoesNotExist()
+        rule.onNodeWithText("Confirm the time").assertDoesNotExist()
+        rule.onNodeWithText("Try again").performClick()
+        rule.runOnIdle { assertEquals(1, retries) }
+        identity.value = Load.Ready(Unit)
+        rule.onNodeWithText("Private fault description").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("0901234567").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "vi-w390dp-h844dp-night")
+    fun `workshop tells the visitor when their booking was not sent`() {
+        show(workshopState(null).copy(problem = Load.Failed(LoadError.SERVER, BOOKING_NOT_SENT)))
+        rule.onNodeWithText("Yêu cầu đặt lịch chưa được gửi. Hãy chọn giờ rồi thử lại.").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
     fun `english workshop shows USD with the server rate and rate credit`() {
-        show(UsdRate("ExchangeRate-API", "2026-12-01", "25000"))
+        show(workshopState(UsdRate("ExchangeRate-API", "2026-12-01", "25000")))
         rule.onNodeWithText("30 min · Free").performScrollTo().assertIsDisplayed()
         rule.onNodeWithText("30 min · $6.00").performScrollTo().assertIsDisplayed()
         rule.onNodeWithText("USD prices are estimates", substring = true).performScrollTo().assertIsDisplayed()
@@ -75,7 +110,7 @@ class WorkshopScreenTest {
 
     @Test
     fun `english workshop falls back to VND when there is no rate`() {
-        show(null)
+        show(workshopState(null))
         rule.onNodeWithText("30 min · ₫150,000").performScrollTo().assertIsDisplayed()
         rule.onNodeWithText("USD prices are estimates", substring = true).assertDoesNotExist()
     }
@@ -83,7 +118,7 @@ class WorkshopScreenTest {
     @Test
     @Config(qualifiers = "+vi")
     fun `vietnamese workshop shows VND even when a USD rate is present`() {
-        show(UsdRate("ExchangeRate-API", "2026-12-01", "25000"))
+        show(workshopState(UsdRate("ExchangeRate-API", "2026-12-01", "25000")))
         rule.onNodeWithText("30 phút · Miễn phí").performScrollTo().assertIsDisplayed()
         rule.onNodeWithText("30 phút · 150.000", substring = true).performScrollTo().assertIsDisplayed()
         rule.onNodeWithText("$6.00", substring = true).assertDoesNotExist()

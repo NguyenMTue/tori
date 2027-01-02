@@ -467,7 +467,7 @@ class AccountTest {
     }
 
     @Test
-    fun assistantVerifiesExpiredCookieWithoutOpeningAccount() {
+    fun verifyingAnExpiredCookieClearsAssistantAndWorkshopDrafts() {
         serve()
         Cookies.kept = emptyList()
         val api = shop.api(Cookies)
@@ -485,12 +485,18 @@ class AccountTest {
         assistant.send("My order", "en")
         assistant.state.await { !it.busy && it.turns.isNotEmpty() }
         assistant.updateDraft("Private draft")
+        val workshop = WorkshopViewModel(api, visits)
+        workshop.state.await { it.catalogue !is Load.Loading }
+        workshop.updateContact("0901234567")
+        workshop.updateFaultWords("Private fault description")
 
         Cookies.kept = emptyList()
         val checked = runBlocking { account.verifyIdentity() }
         assertEquals(LoadError.SIGN_IN, (checked as? Load.Failed)?.error)
         assertTrue(assistant.state.value.turns.isEmpty())
         assertEquals("", assistant.state.value.draft)
+        assertEquals("", workshop.state.value.contact)
+        assertEquals("", workshop.state.value.faultWords)
         assertNull(account.state.value.profile.data)
     }
 

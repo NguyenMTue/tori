@@ -69,8 +69,21 @@ fun AccountScreen(
     onOpenWeb: (path: String) -> Unit,
     visits: List<Visit>,
     onOpenVisit: (Visit) -> Unit,
+    identity: Load<*> = Load.Ready(Unit),
+    onVerify: () -> Unit = {},
 ) {
     Scaffold(topBar = { TopAppBar(title = { PageTitle(stringResource(R.string.account)) }, colors = pageBar()) }) { padding ->
+        when (identity) {
+            Load.Loading -> {
+                Centred(Modifier.padding(padding)) { Loading() }
+                return@Scaffold
+            }
+            is Load.Failed -> {
+                ErrorWithRetry(identity.error, onVerify, Modifier.padding(padding))
+                return@Scaffold
+            }
+            is Load.Ready -> Unit
+        }
         when (val profile = state.profile) {
             Load.Loading -> Centred(Modifier.padding(padding)) { Loading() }
             is Load.Failed -> ErrorWithRetry(profile.error, onRefresh, Modifier.padding(padding))
