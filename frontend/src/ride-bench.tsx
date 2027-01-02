@@ -317,7 +317,7 @@ export function RideBench({ locale, currency }: Display) {
     return <button type="button" key={item.slug} aria-pressed={ok ? on : undefined} data-fit={item.fit.result}
       data-current={selected?.slug === item.slug} onClick={() => choose(item)}>
       {item.poster_path ? <img src={item.poster_path} alt="" width="44" height="38" loading="lazy" /> : <span />}
-      <span><strong>{item.name}{finish && ` · ${finish}`}</strong><small>{item.price_vnd === null ? (vi ? "Chưa có giá" : "No price yet") : price(amount(item.price_vnd)) + (item.sku ? "" : vi ? " · Hết hàng" : " · Out of stock")}</small></span>
+      <span><strong>{[item.name, finish].filter(Boolean).join(" · ")}</strong><small>{item.price_vnd === null ? (vi ? "Chưa có giá" : "No price yet") : price(amount(item.price_vnd)) + (item.sku ? "" : vi ? " · Hết hàng" : " · Out of stock")}</small></span>
       <span aria-hidden="true">{!ok ? "›" : on ? "−" : "+"}</span>
     </button>;
   };
@@ -426,7 +426,7 @@ export function RideBench({ locale, currency }: Display) {
             {selected.slug === handlebar && sceneStatus === "live" && <p><small>{vi ? "Vị trí xem trước: ghi đông." : "Preview position: handlebar."}</small></p>}
           </div>}
           <div className="bench-purchase">
-            <div><small>{vi ? "Tổng bộ xe" : "Build total"}</small><strong data-testid="bench-total">{total === null ? unknown : price(total)}</strong>{rate && <RateCredit locale={locale} rate={bikes?.[0]?.usd_rate} />}</div>
+            <div><small>{vi ? "Tổng bộ xe" : "Build total"}</small><strong data-testid="bench-total">{bikes === undefined ? (vi ? "Đang tải…" : "Loading…") : total === null ? unknown : price(total)}</strong>{rate && <RateCredit locale={locale} rate={bikes?.[0]?.usd_rate} />}</div>
             <div>
               <AddToCart sku={needsRefresh ? [] : picked.flatMap((item) => item.sku ?? [])} locale={locale} loose label={vi ? "Vào giỏ" : "Add to cart"} />
               <p><small>{vi ? "Giỏ nhận phụ kiện đã chọn, chưa gồm xe. " : "The cart takes the chosen items, not the bike. "}

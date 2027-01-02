@@ -108,8 +108,23 @@ for (const colorScheme of ["light", "dark"] as const) {
       await expect(facts.nth(0)).toHaveText("$765.38");
       await expect(facts.nth(1)).toContainText("11.81 kg");
       await expect(tip).toHaveCount(0);
-      await page.route("**/api/bikes?*", (route) => route.fulfill({ status: 503 }));
-      await page.reload();
+      let releaseBikes = () => {};
+      const pendingBikes = new Promise<void>((resolve) => { releaseBikes = resolve; });
+      let holdBikes = true;
+      await page.route("**/api/bikes?*", async (route) => {
+        if (holdBikes) {
+          holdBikes = false;
+          await pendingBikes;
+        }
+        return route.fulfill({ status: 503 });
+      });
+      await page.reload({ waitUntil: "domcontentloaded" });
+      try {
+        await expect(total).toHaveText("Loading…");
+      } finally {
+        releaseBikes();
+      }
+      await expect(total).toHaveText("Unknown");
       await page.locator(".site-header select").selectOption("vi");
       await rackButton.press("Enter");
       await explain.press("Enter");
