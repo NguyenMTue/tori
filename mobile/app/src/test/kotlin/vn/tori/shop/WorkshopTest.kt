@@ -11,6 +11,7 @@ import vn.tori.shop.data.Visits
 import vn.tori.shop.data.api.Load
 import vn.tori.shop.data.api.LoadError
 import vn.tori.shop.data.api.data
+import vn.tori.shop.feature.assistant.AssistantViewModel
 import vn.tori.shop.feature.cart.CartViewModel
 import vn.tori.shop.feature.workshop.WorkshopState
 import vn.tori.shop.feature.workshop.WorkshopViewModel
@@ -27,6 +28,7 @@ class WorkshopTest {
     private val time = "2099-01-02T03:00:00Z"
 
     private var today = LocalDate.of(2099, 1, 1)
+    private var owner: String? = null
 
     private fun model() = WorkshopViewModel(shop.api(), visits) { today }
 
@@ -148,6 +150,41 @@ class WorkshopTest {
         }
         assertNull(model.settled().booked)
         assertTrue(visits.all.value.isEmpty())
+    }
+
+    @Test
+    fun `guest signing in while an assessment booking is in flight keeps and shows it`() {
+        setupShop()
+        owner = null
+        shop.answers["GET /api/cart"] = { shop.reply("""{"checkout_id":"c1","revision":1,"lines":[]}""") }
+        shop.answers["POST /api/auth/login"] = { shop.reply("""{"email":"an@example.test","role":"customer"}""") }
+        shop.answers["GET /api/me"] = { shop.reply("""{"email":"an@example.test","role":"customer"}""") }
+        shop.answers["GET /api/me/orders"] = { shop.reply("[]") }
+        val cart = CartViewModel(shop.api())
+        val assistant = AssistantViewModel(shop.api(), shop.assistant())
+        val account = accountModel(shop.api(), ::owner, visits::clear, cart, assistant)
+
+        val answer = shop.answers.getValue("POST /api/bookings/assessments")
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        shop.answers["POST /api/bookings/assessments"] = {
+            started.countDown()
+            release.await(5, TimeUnit.SECONDS)
+            answer()
+        }
+        val model = model()
+        model.settled()
+        model.chooseTime(time)
+        model.bookAssessment("0901234567")
+        try {
+            assertTrue(started.await(5, TimeUnit.SECONDS))
+            account.signIn("an@example.test", "a long password")
+            account.state.await { !it.busy && it.orders is Load.Ready }
+        } finally {
+            release.countDown()
+        }
+        assertEquals("a1", model.settled().booked?.id)
+        assertEquals(listOf("a1"), visits.all.value.map { it.id })
     }
 
     @Test

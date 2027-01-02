@@ -56,6 +56,10 @@ class OrderViewModel(private val api: ToriApi, private val id: String) : ViewMod
             mutableState.update { it.copy(order = order, refreshing = false) }
             if (order !is Load.Ready) return@launch
             val warranty = load { api.warranty(id) }
+            if (warranty is Load.Failed && warranty.error == LoadError.SIGN_IN) {
+                mutableState.value = OrderState(order = warranty)
+                return@launch
+            }
             mutableState.update { if (warranty is Load.Failed && it.warranty.data != null) it else it.copy(warranty = warranty) }
             val storeId = order.data.pickupStoreId
             if (storeId == null && order.data.aftercare.claims.none { it.status == "approved" }) return@launch
@@ -72,6 +76,10 @@ class OrderViewModel(private val api: ToriApi, private val id: String) : ViewMod
     suspend fun follow() {
         while (true) {
             val answer = load { api.trips(id) }
+            if (answer is Load.Failed && answer.error == LoadError.SIGN_IN) {
+                mutableState.value = OrderState(order = answer)
+                return
+            }
             val before = state.value.deliveries
             mutableState.update { it.copy(deliveries = answer.data ?: it.deliveries, deliveriesLate = answer is Load.Failed) }
             var pause = 15_000L

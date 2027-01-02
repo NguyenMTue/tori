@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import vn.tori.shop.data.api.AssistantCard
 import vn.tori.shop.data.api.AssistantClient
@@ -60,13 +61,19 @@ data class AssistantState(
 class AssistantViewModel(
     private val api: ToriApi,
     private val assistant: AssistantClient,
+    private val readClearPending: () -> Boolean = { false },
+    private val writeClearPending: (Boolean) -> Unit = {},
 ) : ViewModel() {
-    private val mutableState = MutableStateFlow(AssistantState())
+    private val mutableState = MutableStateFlow(AssistantState(historyClearFailed = readClearPending()))
     val state: StateFlow<AssistantState> = mutableState.asStateFlow()
 
     private var streamJob: Job? = null
     private var activeTurnKey: String? = null
     private var resetJob: Job? = null
+
+    init {
+        if (readClearPending()) reset()
+    }
 
     fun send(question: String, locale: String, viewing: String? = null) {
         val message = question.trim().take(MAX_QUESTION_LENGTH)
@@ -145,15 +152,20 @@ class AssistantViewModel(
         activeTurnKey = null
         streamJob?.cancel()
         streamJob = null
+        writeClearPending(false)
         mutableState.value = AssistantState()
     }
 
     fun reset() {
         if (state.value.busy || state.value.historyClearing) return
+        writeClearPending(true)
         mutableState.value = AssistantState(historyClearing = true)
         resetJob = viewModelScope.launch {
             val result = load { api.forgetChat() }
-            mutableState.update { it.copy(historyClearing = false, historyClearFailed = result !is Load.Ready) }
+            if (!isActive) return@launch
+            val ok = result is Load.Ready
+            if (ok) writeClearPending(false)
+            mutableState.update { it.copy(historyClearing = false, historyClearFailed = !ok) }
         }
     }
 

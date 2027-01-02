@@ -160,7 +160,11 @@ interface ToriApi {
 }
 
 @Serializable
-data class UsdRate(val source: String, @SerialName("effective_on") val effectiveOn: String)
+data class UsdRate(
+    val source: String,
+    @SerialName("effective_on") val effectiveOn: String,
+    @SerialName("vnd_per_usd") val vndPerUsd: String? = null,
+)
 
 @Serializable
 data class BikeCard(
@@ -593,13 +597,23 @@ fun assetUrl(origin: String, path: String): String? = origin.toHttpUrl().resolve
 private val json = Json { ignoreUnknownKeys = true }
 
 /** Shared client so REST calls and SSE assistant calls share Origin, User-Agent and session cookies. */
-fun toriClient(origin: String, cookies: CookieJar = CookieJar.NO_COOKIES): OkHttpClient = OkHttpClient.Builder()
+fun toriClient(
+    origin: String,
+    cookies: CookieJar = CookieJar.NO_COOKIES,
+    onUnauthorized: (path: String) -> Unit = {},
+): OkHttpClient = OkHttpClient.Builder()
     .cookieJar(cookies)
     .addInterceptor { chain ->
         // The server refuses a change without its own origin, and names the device in the list of sign-ins.
-        chain.proceed(
-            chain.request().newBuilder().header("Origin", origin.trimEnd('/')).header("User-Agent", "Tori Android").build(),
-        )
+        val request = chain.request().newBuilder()
+            .header("Origin", origin.trimEnd('/'))
+            .header("User-Agent", "Tori Android")
+            .build()
+        val response = chain.proceed(request)
+        if (response.code == 401 && request.url.encodedPath != "/api/auth/login") {
+            onUnauthorized(request.url.encodedPath)
+        }
+        response
     }
     .build()
 

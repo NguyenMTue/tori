@@ -10,6 +10,8 @@ import vn.tori.shop.data.Visits
 import vn.tori.shop.data.api.Load
 import vn.tori.shop.data.api.LoadError
 import vn.tori.shop.data.api.data
+import vn.tori.shop.feature.assistant.AssistantViewModel
+import vn.tori.shop.feature.cart.CartViewModel
 import vn.tori.shop.feature.visit.TestRideState
 import vn.tori.shop.feature.visit.TestRideViewModel
 import java.time.LocalDate
@@ -27,6 +29,7 @@ class TestRideTest {
         """{"variant_id":$variant,"sku":"$sku","product":"city","name_en":"City","name_vi":"Xe phố","size":"M","finish":"Red","store_id":$store,"available":1}"""
 
     private var today = LocalDate.of(2099, 1, 1)
+    private var owner: String? = null
 
     private fun model(): TestRideViewModel {
         shop.answers["GET /api/stores"] = {
@@ -66,6 +69,39 @@ class TestRideTest {
         }
         assertNull(model.settled().booked)
         assertTrue(visits.all.value.isEmpty())
+    }
+
+    @Test
+    fun `guest signing in while a test ride booking is in flight keeps and shows it`() {
+        val model = model()
+        owner = null
+        shop.answers["GET /api/cart"] = { shop.reply("""{"checkout_id":"c1","revision":1,"lines":[]}""") }
+        shop.answers["POST /api/auth/login"] = { shop.reply("""{"email":"an@example.test","role":"customer"}""") }
+        shop.answers["GET /api/me"] = { shop.reply("""{"email":"an@example.test","role":"customer"}""") }
+        shop.answers["GET /api/me/orders"] = { shop.reply("[]") }
+        val cart = CartViewModel(shop.api())
+        val assistant = AssistantViewModel(shop.api(), shop.assistant())
+        val account = accountModel(shop.api(), ::owner, visits::clear, cart, assistant)
+
+        val answer = shop.answers.getValue("POST /api/bookings/test-rides")
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        shop.answers["POST /api/bookings/test-rides"] = {
+            started.countDown()
+            release.await(5, TimeUnit.SECONDS)
+            answer()
+        }
+        model.chooseTime(time)
+        model.book("a@b.vn")
+        try {
+            assertTrue(started.await(5, TimeUnit.SECONDS))
+            account.signIn("an@example.test", "a long password")
+            account.state.await { !it.busy && it.orders is Load.Ready }
+        } finally {
+            release.countDown()
+        }
+        assertEquals("v1", model.settled().booked?.id)
+        assertEquals(listOf("v1"), visits.all.value.map { it.id })
     }
 
     @Test

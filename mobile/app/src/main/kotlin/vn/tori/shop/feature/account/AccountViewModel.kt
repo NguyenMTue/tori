@@ -43,6 +43,8 @@ class AccountViewModel(
     val state: StateFlow<AccountState> = mutableState.asStateFlow()
 
     private var job: Job? = null
+    private var sessionStarted = false
+    private var role: String? = null
 
     /** Called each time the page opens; what is shown stays until the answer is here. */
     fun refresh() {
@@ -54,6 +56,7 @@ class AccountViewModel(
             val answer = load { api.me() }
             if (answer is Load.Failed && answer.error == LoadError.SIGN_IN) {
                 // The same as a sign-out, unless nobody was signed in: a visitor keeps the visits.
+                sessionStarted = false
                 if (handOver(null)) onSession()
                 mutableState.update { AccountState(profile = Load.Ready(null), error = it.error) }
                 return@launch
@@ -62,15 +65,26 @@ class AccountViewModel(
                 mutableState.update { it.copy(error = answer.error) }
                 return@launch
             }
-            if (answer is Load.Ready && handOver(answer.data.email)) {
-                // Somebody else signed in on the shop's page inside the app.
-                mutableState.value = AccountState()
-                onSession()
+            if (answer is Load.Ready) {
+                val previous = owner
+                val switched = handOver(answer.data.email)
+                role = answer.data.role
+                if (switched) {
+                    // Somebody else signed in on the shop's page inside the app.
+                    mutableState.value = AccountState()
+                }
+                if (switched || (previous == null && !sessionStarted)) onSession()
+                sessionStarted = false
             }
             mutableState.update { it.copy(profile = answer, error = null) }
             // The shop keeps no orders for its own staff.
             if (answer is Load.Ready && answer.data.role == "customer") {
                 val orders = load { api.orders() }
+                if (orders is Load.Failed && orders.error == LoadError.SIGN_IN) {
+                    if (handOver(null)) onSession()
+                    mutableState.value = AccountState(profile = Load.Ready(null))
+                    return@launch
+                }
                 mutableState.update {
                     if (orders is Load.Failed && it.orders.data != null) it.copy(error = orders.error) else it.copy(orders = orders)
                 }
@@ -81,6 +95,8 @@ class AccountViewModel(
     /** The shop's page inside the app signed somebody out. */
     fun ended() {
         job?.cancel()
+        sessionStarted = false
+        role = null
         mutableState.value = AccountState()
         onSignOut()
         owner = null
@@ -88,11 +104,30 @@ class AccountViewModel(
         refresh()
     }
 
+    /** The shop's page inside the app signed a visitor in. */
+    fun started() {
+        job?.cancel()
+        sessionStarted = true
+        onSession()
+        refresh()
+    }
+
+    /** A signed-in request came back with 401: end the session the same way as a sign-out. */
+    fun sessionExpired(path: String? = null) {
+        if (owner == null) return
+        if (role == "staff" && path != "/api/me") return
+        job?.cancel()
+        sessionStarted = false
+        if (handOver(null)) onSession()
+        mutableState.value = AccountState(profile = Load.Ready(null))
+    }
+
     /** From now on this is the phone of [email], or of nobody. True when what the phone kept for the one before is gone. */
     private fun handOver(email: String?): Boolean {
         val other = owner != null && owner != email
         if (other) onSignOut()
         owner = email
+        if (email == null) role = null
         return other
     }
 
@@ -109,6 +144,7 @@ class AccountViewModel(
     private fun change(work: suspend () -> Profile?) {
         if (state.value.busy) return
         job?.cancel()
+        sessionStarted = false
         mutableState.update { it.copy(busy = true, error = null) }
         job = viewModelScope.launch {
             val answer = load(work)
@@ -117,6 +153,7 @@ class AccountViewModel(
                 return@launch
             }
             handOver(answer.data?.email)
+            role = answer.data?.role
             // First, so that no page shows the new account beside the old cart.
             onSession()
             mutableState.value = AccountState(profile = answer)

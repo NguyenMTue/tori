@@ -5,14 +5,28 @@ import okhttp3.Cookie
 import okhttp3.CookieJar
 import okhttp3.HttpUrl
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import vn.tori.shop.data.Visit
+import vn.tori.shop.data.Visits
+import vn.tori.shop.data.api.AssistantClient
+import vn.tori.shop.data.api.Both
 import vn.tori.shop.data.api.Load
 import vn.tori.shop.data.api.LoadError
 import vn.tori.shop.data.api.data
+import vn.tori.shop.data.api.toriApi
+import vn.tori.shop.data.api.toriClient
 import vn.tori.shop.feature.account.AccountState
 import vn.tori.shop.feature.account.AccountViewModel
+import vn.tori.shop.feature.account.OrderViewModel
+import vn.tori.shop.feature.assistant.AssistantViewModel
+import vn.tori.shop.feature.cart.CartViewModel
+import vn.tori.shop.feature.workshop.WorkshopViewModel
+import java.time.LocalDate
+import java.util.concurrent.CopyOnWriteArrayList
 
 class AccountTest {
     @get:Rule
@@ -200,5 +214,157 @@ class AccountTest {
         assertNull(state.orders.data)
         assertEquals(1, forgotten)
         assertEquals(before + 1, changes)
+    }
+
+    @Test
+    fun `an orders 401 ends the session and clears visits and private chat`() {
+        serve()
+        Cookies.kept = emptyList()
+        val visits = Visits({ null }, {}, {})
+        val cart = CartViewModel(shop.api(Cookies))
+        val assistant = AssistantViewModel(shop.api(Cookies), shop.assistant(Cookies))
+        val account = accountModel(shop.api(Cookies), ::owner, visits::clear, cart, assistant)
+        shop.answers["GET /api/cart"] = { shop.reply("""{"checkout_id":"c1","revision":1,"lines":[]}""") }
+        shop.answers["POST /api/chat/stream"] = {
+            shop.reply("event: done\ndata: {\"mode\":\"model\",\"product_ids\":[],\"sources\":[],\"turn_id\":\"t1\"}\n\n", 200, "text/event-stream")
+        }
+
+        account.signIn("an@example.test", "a long password")
+        account.state.await { !it.busy && it.orders is Load.Ready }
+        visits.keep(Visit("v1", false, Both("Thử xe", "Test ride"), Both("Hà Nội", "Hanoi"), "2099-01-02T03:00:00Z"))
+        assistant.send("My orders?", "en")
+        assistant.state.await { !it.busy && it.turns.size == 1 }
+        val versionBefore = visits.sessionVersion
+
+        shop.answers["GET /api/me/orders"] = { shop.reply("""{"detail":"Sign-in required"}""", 401) }
+        account.refresh()
+        val expired = account.state.await { !it.busy && it.profile is Load.Ready && it.profile.data == null }
+        assertEquals(Load.Loading, expired.orders)
+        assertNull(owner)
+        assertTrue(visits.all.value.isEmpty())
+        assertTrue(visits.sessionVersion > versionBefore)
+        assertTrue(assistant.state.value.turns.isEmpty())
+    }
+
+    @Test
+    fun `a 401 on any signed-in request ends the session while login and staff 401s do not`() {
+        serve()
+        Cookies.kept = emptyList()
+        val visits = Visits({ null }, {}, {})
+        lateinit var account: AccountViewModel
+        val unauthorized = CopyOnWriteArrayList<String>()
+        val client = toriClient(shop.origin, Cookies) { path ->
+            unauthorized += path
+            account.sessionExpired(path)
+        }
+        val api = toriApi(shop.origin, client = client)
+        val cart = CartViewModel(api)
+        val assistant = AssistantViewModel(api, AssistantClient(shop.origin, client))
+        account = accountModel(api, ::owner, visits::clear, cart, assistant)
+        shop.answers["GET /api/cart"] = { shop.reply("""{"checkout_id":"c1","revision":1,"lines":[]}""") }
+        shop.answers["POST /api/chat/stream"] = {
+            shop.reply("event: done\ndata: {\"mode\":\"model\",\"product_ids\":[],\"sources\":[],\"turn_id\":\"t1\"}\n\n", 200, "text/event-stream")
+        }
+
+        // Wrong password on login must not fire onUnauthorized.
+        shop.answers["POST /api/auth/login"] = { shop.reply("""{"detail":"Invalid credentials"}""", 401) }
+        account.signIn("an@example.test", "wrong")
+        account.state.await { !it.busy && it.error == LoadError.SIGN_IN }
+        assertTrue(unauthorized.isEmpty())
+        serve()
+
+        // Signed-in customer gets 401 on an order detail call.
+        account.signIn("an@example.test", "a long password")
+        account.state.await { !it.busy && it.orders is Load.Ready }
+        visits.keep(Visit("v1", false, Both("Thử xe", "Test ride"), Both("Hà Nội", "Hanoi"), "2099-01-02T03:00:00Z"))
+        assistant.send("Status?", "en")
+        assistant.state.await { !it.busy && it.turns.size == 1 }
+        val versionBeforeOrder401 = visits.sessionVersion
+
+        shop.answers["GET /api/orders/o1"] = { shop.refuse("customer_session_required", 401) }
+        val orderModel = OrderViewModel(api, "o1")
+        orderModel.refresh()
+        orderModel.state.await { !it.refreshing && it.order is Load.Failed }
+        assertNull(owner)
+        assertNull(account.state.value.profile.data)
+        assertTrue(visits.all.value.isEmpty())
+        assertTrue(visits.sessionVersion > versionBeforeOrder401)
+        assertTrue(assistant.state.value.turns.isEmpty())
+
+        // Signed-in customer gets 401 on workshop assessment-session call.
+        account.signIn("an@example.test", "a long password")
+        account.state.await { !it.busy && it.orders is Load.Ready }
+        visits.keep(Visit("v2", false, Both("Đánh giá", "Assessment"), Both("Hà Nội", "Hanoi"), "2099-01-02T03:00:00Z"))
+        assistant.send("Workshop?", "en")
+        assistant.state.await { !it.busy && it.turns.size == 1 }
+        val versionBeforeWorkshop401 = visits.sessionVersion
+
+        shop.answers["GET /api/services"] = {
+            shop.reply("""{"services":[{"code":"repair-assessment","name_vi":"Đánh giá","name_en":"Assessment","minutes":30,"price_vnd":0,"assessment":true,"active":true,"revision":1}],"stores":[{"id":1,"name_vi":"Hà Nội","name_en":"Hanoi"}],"usd_rate":null}""")
+        }
+        shop.answers["GET /api/workshop/availability"] = { shop.reply("""{"service_revision":1,"starts_at":["2099-01-02T03:00:00Z"]}""") }
+        shop.answers["POST /api/bookings/assessment-session"] = { shop.refuse("session_required", 401) }
+        val workshop = WorkshopViewModel(api, visits) { LocalDate.of(2099, 1, 1) }
+        workshop.state.await { !it.busy && it.times is Load.Ready }
+        workshop.chooseTime("2099-01-02T03:00:00Z")
+        workshop.bookAssessment("0901234567")
+        workshop.state.await { !it.busy && it.problem != null }
+        assertNull(owner)
+        assertNull(account.state.value.profile.data)
+        assertTrue(visits.all.value.isEmpty())
+        assertTrue(visits.sessionVersion > versionBeforeWorkshop401)
+        assertTrue(assistant.state.value.turns.isEmpty())
+
+        // Staff getting 401 on customer-only cart stays signed in.
+        serve(role = "staff")
+        shop.answers["GET /api/cart"] = { shop.refuse("customer_session_required", 401) }
+        account.signIn("staff@example.test", "a long password")
+        val staffState = account.state.await { !it.busy && it.profile.data?.role == "staff" }
+        assertEquals("staff", staffState.profile.data?.role)
+        cart.refresh()
+        cart.state.await { !it.busy }
+        assertEquals("an@example.test", owner)
+        assertEquals("staff", account.state.value.profile.data?.role)
+    }
+
+    @Test
+    fun `signing in inside web checkout clears guest chat while keeping guest visits`() {
+        serve()
+        Cookies.kept = emptyList()
+        val visits = Visits({ null }, {}, {})
+        val cart = CartViewModel(shop.api(Cookies))
+        val assistant = AssistantViewModel(shop.api(Cookies), shop.assistant(Cookies))
+        val account = accountModel(shop.api(Cookies), ::owner, visits::clear, cart, assistant)
+        shop.answers["GET /api/cart"] = { shop.reply("""{"checkout_id":"c1","revision":1,"lines":[]}""") }
+        shop.answers["POST /api/chat/stream"] = {
+            shop.reply("event: done\ndata: {\"mode\":\"model\",\"product_ids\":[],\"sources\":[],\"turn_id\":\"g1\"}\n\n", 200, "text/event-stream")
+        }
+
+        visits.keep(Visit("g1", false, Both("Thử xe", "Test ride"), Both("Hà Nội", "Hanoi"), "2099-01-02T03:00:00Z"))
+        assistant.send("Guest question", "en")
+        assistant.state.await { !it.busy && it.turns.size == 1 }
+        val versionBefore = visits.sessionVersion
+
+        // Web checkout sets __Host-tori while retaining __Host-tori-guest.
+        shop.answers["GET /api/me"] = { shop.reply("""{"email":"an@example.test","role":"customer"}""") }
+        onWebClosed("__Host-tori-guest=g", "__Host-tori=s; __Host-tori-guest=g", account)
+        assertTrue(assistant.state.value.turns.isEmpty())
+        assertEquals(listOf("g1"), visits.all.value.map { it.id })
+        assertEquals(versionBefore, visits.sessionVersion)
+        account.state.await { !it.busy && it.orders is Load.Ready }
+        assertEquals("an@example.test", owner)
+        assertEquals(listOf("g1"), visits.all.value.map { it.id })
+    }
+
+    @Test
+    fun `first-owner handover on refresh starts a new session without forgetting guest visits`() {
+        serve()
+        shop.answers["GET /api/me"] = { shop.reply("""{"email":"an@example.test","role":"customer"}""") }
+        model.refresh()
+        settled { it.orders is Load.Ready }
+        assertEquals("an@example.test", owner)
+        assertEquals(0, forgotten)
+        assertEquals(1, changes)
+        assertFalse(owner == null)
     }
 }

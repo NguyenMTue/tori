@@ -44,6 +44,7 @@ import vn.tori.shop.R
 import vn.tori.shop.data.api.Load
 import vn.tori.shop.data.api.LoadError
 import vn.tori.shop.data.api.Service
+import vn.tori.shop.data.api.UsdRate
 import vn.tori.shop.feature.cart.CartState
 import vn.tori.shop.feature.cart.noticeText
 import vn.tori.shop.ui.common.Centred
@@ -52,12 +53,14 @@ import vn.tori.shop.ui.common.ErrorWithRetry
 import vn.tori.shop.ui.common.Loading
 import vn.tori.shop.ui.common.PageTitle
 import vn.tori.shop.ui.common.Problem
+import vn.tori.shop.ui.common.RateCredit
 import vn.tori.shop.ui.common.Soft
-import vn.tori.shop.ui.common.formatVnd
 import vn.tori.shop.ui.common.isVietnamese
 import vn.tori.shop.ui.common.pageBar
 import vn.tori.shop.ui.common.shopClock
 import vn.tori.shop.ui.common.shopWeekday
+import vn.tori.shop.ui.common.usdMinor
+import vn.tori.shop.ui.common.workshopPrice
 import java.time.LocalDate
 
 private fun serviceScopeRes(code: String): Int? = when (code) {
@@ -103,9 +106,9 @@ fun WorkshopScreen(
     Scaffold(
         topBar = { TopAppBar(title = { PageTitle(stringResource(R.string.workshop_title)) }, colors = pageBar()) },
     ) { padding ->
-        when (state.catalogue) {
+        when (val catalogue = state.catalogue) {
             Load.Loading -> Centred(Modifier.padding(padding)) { Loading() }
-            is Load.Failed -> ErrorWithRetry(state.catalogue.error, onRetry, Modifier.padding(padding), R.string.workshop_off)
+            is Load.Failed -> ErrorWithRetry(catalogue.error, onRetry, Modifier.padding(padding), R.string.workshop_off)
             is Load.Ready -> {
                 if (state.services.isEmpty() || state.stores.isEmpty()) {
                     Centred(Modifier.padding(padding)) { Text(stringResource(R.string.workshop_off)) }
@@ -128,7 +131,7 @@ fun WorkshopScreen(
                         onSuggest = onSuggest,
                         onChooseSuggested = onChooseSuggested,
                     )
-                    ServiceList(state.services, state.selectedService, vi, onChooseService)
+                    ServiceList(state.services, state.selectedService, catalogue.data.usdRate, vi, onChooseService)
                     val service = state.selectedService
                     if (service != null) {
                         SlotSection(
@@ -232,6 +235,7 @@ private fun FaultCard(
 private fun ServiceList(
     services: List<Service>,
     selected: Service?,
+    usdRate: UsdRate?,
     vi: Boolean,
     onChoose: (Service) -> Unit,
 ) {
@@ -251,13 +255,16 @@ private fun ServiceList(
                     val price = if (service.assessment || service.priceVnd == 0L) {
                         stringResource(R.string.workshop_free)
                     } else {
-                        formatVnd(service.priceVnd, vi)
+                        workshopPrice(service.priceVnd, usdRate, vi)
                     }
                     Soft(stringResource(R.string.workshop_service_meta, service.minutes, price))
                     Text(if (vi) service.nameVi else service.nameEn, style = MaterialTheme.typography.titleMedium)
                     serviceScopeRes(service.code)?.let { Soft(stringResource(it)) }
                 }
             }
+        }
+        if (services.any { !it.assessment && it.priceVnd > 0 } && usdMinor(1, usdRate) != null) {
+            RateCredit(usdRate)
         }
     }
 }

@@ -53,8 +53,10 @@ import kotlinx.serialization.Serializable
 import vn.tori.shop.data.Visit
 import vn.tori.shop.data.api.BikeCard
 import vn.tori.shop.data.api.Load
+import vn.tori.shop.data.api.ToriApi
 import vn.tori.shop.data.api.assetUrl
 import vn.tori.shop.data.api.data
+import vn.tori.shop.data.api.signedIn
 import vn.tori.shop.data.api.signedOut
 import vn.tori.shop.data.pickupOf
 import vn.tori.shop.data.visitOf
@@ -92,6 +94,7 @@ import vn.tori.shop.ui.common.Tab
 import vn.tori.shop.ui.common.Tabs
 import vn.tori.shop.ui.theme.ToriTheme
 import java.util.UUID
+import kotlin.reflect.KMutableProperty0
 
 // AppCompatActivity, because setApplicationLocales needs it before Android 13.
 class MainActivity : AppCompatActivity() {
@@ -151,29 +154,43 @@ private data class Web(val path: String, val title: Int) : NavKey
 @Serializable
 private data class Assistant(val viewing: String? = null) : NavKey
 
+internal fun accountModel(
+    api: ToriApi,
+    owner: KMutableProperty0<String?>,
+    forgetVisits: () -> Unit,
+    cart: CartViewModel,
+    assistant: AssistantViewModel,
+) = AccountViewModel(
+    api,
+    owner,
+    onSignOut = {
+        forgetVisits()
+        assistant.clearLocal()
+    },
+    onSession = {
+        cart.restart()
+        assistant.clearLocal()
+    },
+)
+
+internal fun onWebClosed(before: String?, after: String?, account: AccountViewModel) {
+    when {
+        signedOut(before, after) -> account.ended()
+        signedIn(before, after) -> account.started()
+    }
+}
+
 @Composable
 private fun ToriNav(opened: String?, onOpened: () -> Unit) {
     val context = LocalContext.current
     val app = context.applicationContext as App
     val api = app.api
     val cart = viewModel { CartViewModel(api) }
-    val assistant = viewModel { AssistantViewModel(api, app.assistant) }
-    val account = viewModel {
-        AccountViewModel(
-            api,
-            app::owner,
-            onSignOut = {
-                app.forgetVisits()
-                assistant.clearLocal()
-            },
-            onSession = {
-                app.visits.invalidateSession()
-                cart.restart()
-                assistant.clearLocal()
-            },
-        )
-    }
+    val assistant = viewModel { AssistantViewModel(api, app.assistant, { app.chatClearPending }, { app.chatClearPending = it }) }
+    val account = viewModel { accountModel(api, app::owner, app::forgetVisits, cart, assistant) }
     val cartState by cart.state.collectAsStateWithLifecycle()
+
+    LaunchedEffect(app) { app.unauthorized.collect { account.sessionExpired(it) } }
 
     val backStack = rememberNavBackStack(Main(Tab.BIKES))
     fun back() {
@@ -258,7 +275,7 @@ private fun ToriNav(opened: String?, onOpened: () -> Unit) {
                         DisposableEffect(Unit) {
                             fun cookies() = CookieManager.getInstance().getCookie(BuildConfig.ORIGIN)
                             val before = cookies()
-                            onDispose { if (signedOut(before, cookies())) account.ended() }
+                            onDispose { onWebClosed(before, cookies(), account) }
                         }
                         WebScreen(BuildConfig.ORIGIN, key.path, stringResource(R.string.api_locale), stringResource(key.title), ::back)
                     }
@@ -500,6 +517,9 @@ private fun AssistantRoute(
 ) {
     val state by model.state.collectAsStateWithLifecycle()
     val locale = stringResource(R.string.api_locale)
+    LaunchedEffect(Unit) {
+        if (model.state.value.historyClearFailed) model.reset()
+    }
     AssistantScreen(
         state = state,
         viewingSlug = viewingSlug,

@@ -88,4 +88,12 @@ class OrderTest {
         val model = OrderViewModel(shop.api(), "o1").apply { refresh() }
         assertEquals(listOf(2), model.state.await { it.stores.isNotEmpty() }.stores.map { it.id })
     }
+
+    @Test
+    fun `a warranty 401 clears the order from the screen`() {
+        shop.answers["GET /api/orders/o1"] = { shop.reply(orderJson()) }
+        shop.answers["GET /api/orders/o1/warranty"] = { shop.refuse("customer_session_required", 401) }
+        val model = OrderViewModel(shop.api(), "o1").apply { refresh() }
+        assertEquals(LoadError.SIGN_IN, (model.settled().order as Load.Failed).error)
+    }
 }

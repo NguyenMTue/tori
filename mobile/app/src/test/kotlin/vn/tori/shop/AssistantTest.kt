@@ -2,7 +2,6 @@ package vn.tori.shop
 
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
 import okhttp3.CookieJar
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -301,5 +300,54 @@ class AssistantTest {
         assertFalse(cleared.busy)
         runBlocking { delay(100) }
         assertFalse(shop.asked.any { it.startsWith("DELETE /api/chat/history") })
+    }
+
+    @Test
+    fun `failed history deletion survives restart and blocks sending until delete succeeds`() {
+        var clearPending = false
+        shop.answers["DELETE /api/chat/history"] = { shop.reply(code = 503) }
+
+        val first = AssistantViewModel(shop.api(), shop.assistant(), { clearPending }, { clearPending = it })
+        first.reset()
+        first.state.await { it.historyClearFailed }
+        assertTrue(clearPending)
+        assertFalse(first.state.value.canSend)
+
+        // Simulate process death while the server is still down: the new instance deletes first and blocks Send.
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        shop.answers["DELETE /api/chat/history"] = {
+            started.countDown()
+            release.await(5, TimeUnit.SECONDS)
+            shop.reply(code = 503)
+        }
+        val second = AssistantViewModel(shop.api(), shop.assistant(), { clearPending }, { clearPending = it })
+        try {
+            assertTrue(started.await(5, TimeUnit.SECONDS))
+            assertFalse(second.state.value.canSend)
+            second.send("During retry after start", "en")
+            assertTrue(second.state.value.turns.isEmpty())
+        } finally {
+            release.countDown()
+        }
+        second.state.await { it.historyClearFailed }
+        assertTrue(clearPending)
+        assertFalse(second.state.value.canSend)
+        second.send("Still blocked after failed retry", "en")
+        assertTrue(second.state.value.turns.isEmpty())
+        assertFalse(shop.asked.any { it.startsWith("POST /api/chat/stream") })
+
+        // Simulate another restart once the server is reachable: DELETE runs before the first question.
+        shop.asked.clear()
+        shop.answers["DELETE /api/chat/history"] = { shop.reply(code = 204) }
+        shop.answers["POST /api/chat/stream"] = {
+            shop.reply(sse("done" to """{"mode":"model","product_ids":[],"sources":[],"turn_id":"after"}"""), contentType = "text/event-stream")
+        }
+        val third = AssistantViewModel(shop.api(), shop.assistant(), { clearPending }, { clearPending = it })
+        third.state.await { !it.historyClearing && !it.historyClearFailed && it.canSend }
+        assertFalse(clearPending)
+        third.send("First question after start", "en")
+        assertEquals("after", third.settled().turns.single().turnId)
+        assertEquals(listOf("DELETE", "POST"), shop.asked.map { it.substringBefore(' ') })
     }
 }
