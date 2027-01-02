@@ -3,7 +3,6 @@ package vn.tori.shop.data
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
@@ -15,6 +14,8 @@ import vn.tori.shop.data.api.Both
 import vn.tori.shop.data.api.Load
 import vn.tori.shop.data.api.LoadError
 import vn.tori.shop.data.api.OrderDetail
+import vn.tori.shop.data.api.Session
+import vn.tori.shop.data.api.data
 import vn.tori.shop.data.api.Store
 import vn.tori.shop.data.api.ToriApi
 import vn.tori.shop.data.api.load
@@ -79,12 +80,30 @@ class Visits(read: () -> String?, private val write: (String) -> Unit, private v
         },
     )
     val all: StateFlow<List<Visit>> = mutableAll.asStateFlow()
-    private val mutableSession = MutableStateFlow(0L)
-    val sessionChanges: StateFlow<Long> = mutableSession.asStateFlow()
-    val sessionVersion: Long get() = mutableSession.value
+    val session = Session()
 
-    fun invalidateSession() {
-        mutableSession.update { it + 1 }
+    val sessionVersion: Long get() = session.bookingVersion
+
+    internal var onBookingUnauthorized: (Long, String?) -> Unit = { _, _ -> }
+
+    fun invalidateSession() = session.advance()
+
+    internal suspend fun book(api: ToriApi, version: Long, retention: Long, work: suspend () -> Booking): Load<Booking>? {
+        val answer = load {
+            if (version != session.version) return@load null
+            api.startVisitor()
+            if (version != session.version) return@load null
+            work()
+        }
+        val booking = answer.data
+        if (retention != sessionVersion) return null
+        if (version != session.version && booking == null) return null
+        if (answer is Load.Failed && answer.error == LoadError.SIGN_IN) onBookingUnauthorized(version, answer.code)
+        if (booking != null) {
+            keep(visitOf(booking))
+            return Load.Ready(booking)
+        }
+        return answer as? Load.Failed
     }
 
     /** Keeps what the shop says now; whether to remind stays as it was. */
@@ -100,21 +119,29 @@ class Visits(read: () -> String?, private val write: (String) -> Unit, private v
     fun forget(id: String) = edit { list -> list.filter { it.id != id } }
 
     /** Somebody signed out: these visits are theirs. */
-    fun clear() {
-        invalidateSession()
+    fun clear(advance: Boolean = true) {
         edit { emptyList() }
+        if (advance) invalidateSession()
     }
 
     fun planNext(now: Instant = Instant.now()) =
         plan(all.value.filter { it.remind && (it.start ?: now) > now }.flatMap(Visit::reminders).minOrNull())
 
     /** Asks the shop about every visit: one may have been moved or cancelled on the website. */
-    suspend fun refresh(api: ToriApi) = all.value.forEach { ask(api, it) }
+    suspend fun refresh(api: ToriApi) {
+        val version = session.version
+        all.value.forEach {
+            if (version != session.version) return
+            ask(api, it, version)
+        }
+    }
 
     /** Tells about each visit whose time has come, unless the shop says that it is off, and sets the next alarm. */
     suspend fun remindNow(api: ToriApi, now: Instant = Instant.now(), tell: (Visit) -> Unit) = telling.withLock {
+        val version = session.version
         all.value.filter { it.due(now) }.forEach { old ->
-            ask(api, old)
+            ask(api, old, version)
+            if (version != session.version) return@withLock
             val visit = all.value.find { it.id == old.id } ?: return@forEach
             if (visit.due(now)) tell(visit)
             edit { list -> list.map { if (it.id == visit.id) it.copy(told = now.epochSecond) else it } }
@@ -128,13 +155,14 @@ class Visits(read: () -> String?, private val write: (String) -> Unit, private v
     private fun Visit.due(now: Instant) = remind && (start ?: now) > now && reminders.any { it <= now }
 
     /** Without an answer the visit stays as it was. */
-    private suspend fun ask(api: ToriApi, visit: Visit) {
+    private suspend fun ask(api: ToriApi, visit: Visit, version: Long) {
         val answer: Load<String?> = withTimeoutOrNull(ANSWER_WITHIN) {
             load {
                 if (visit.pickup) api.order(visit.id).appointment?.takeIf { it.state == "booked" }?.startsAt
                 else api.booking(visit.id).takeIf { it.state == "booked" }?.startsAt
             }
         } ?: return
+        if (version != session.version) return
         if (answer is Load.Ready || answer is Load.Failed && answer.error in setOf(LoadError.MISSING, LoadError.SIGN_IN)) {
             val time = (answer as? Load.Ready)?.data
             edit { list -> list.mapNotNull { if (it.id != visit.id) it else time?.let { start -> it.copy(startsAt = start) } } }

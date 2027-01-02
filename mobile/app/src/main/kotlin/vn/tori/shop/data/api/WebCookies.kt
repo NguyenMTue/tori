@@ -20,6 +20,12 @@ fun signedOut(before: String?, now: String?): Boolean {
 fun signedIn(before: String?, now: String?): Boolean =
     cookieValue(before, "__Host-tori") == null && cookieValue(now, "__Host-tori") != null
 
+internal fun replacedSignIn(before: String?, now: String?): Boolean {
+    val previous = cookieValue(before, "__Host-tori") ?: return false
+    val current = cookieValue(now, "__Host-tori") ?: return false
+    return current != previous
+}
+
 /**
  * The cookies of the app's web pages. Sharing them lets the shop's checkout page show the cart and the sign-in
  * of the app, and Android keeps them when the app closes.

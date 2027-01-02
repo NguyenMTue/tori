@@ -27,10 +27,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -80,7 +76,8 @@ private fun bookingProblem(problem: Load.Failed): Int = when {
     problem.status == 422 -> R.string.ride_contact_wrong
     problem.error == LoadError.OFFLINE -> R.string.error_offline
     problem.error == LoadError.BUSY -> R.string.error_busy
-    problem.error == LoadError.SIGN_IN -> R.string.ride_customer_only
+    problem.code == "customer_session_required" -> R.string.ride_customer_only
+    problem.error == LoadError.SIGN_IN -> R.string.error_sign_in
     else -> R.string.error_server
 }
 
@@ -99,6 +96,7 @@ fun WorkshopScreen(
     onChooseTime: (String) -> Unit,
     onRetryTimes: () -> Unit,
     onBookAssessment: (String) -> Unit,
+    onContact: (String) -> Unit = {},
     onAddPaidService: () -> Unit,
     onOpenCart: () -> Unit,
 ) {
@@ -148,6 +146,7 @@ fun WorkshopScreen(
                             service = service,
                             cart = cart,
                             onBookAssessment = onBookAssessment,
+                            onContact = onContact,
                             onAddPaidService = onAddPaidService,
                             onOpenCart = onOpenCart,
                         )
@@ -323,15 +322,16 @@ private fun ActionSection(
     service: Service,
     cart: CartState,
     onBookAssessment: (String) -> Unit,
+    onContact: (String) -> Unit,
     onAddPaidService: () -> Unit,
     onOpenCart: () -> Unit,
 ) {
-    var contact by rememberSaveable { mutableStateOf("") }
+    val contact = state.contact
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (service.assessment) {
             OutlinedTextField(
                 value = contact,
-                onValueChange = { contact = it.take(254) },
+                onValueChange = onContact,
                 modifier = Modifier.fillMaxWidth(),
                 label = { Text(stringResource(R.string.ride_contact)) },
                 supportingText = { Text(stringResource(R.string.ride_contact_note)) },

@@ -26,7 +26,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -65,7 +65,8 @@ private fun rideProblem(problem: Load.Failed): Int = when {
     problem.status == 422 -> R.string.ride_contact_wrong
     problem.error == LoadError.OFFLINE -> R.string.error_offline
     problem.error == LoadError.BUSY -> R.string.error_busy
-    problem.error == LoadError.SIGN_IN -> R.string.ride_customer_only
+    problem.code == "customer_session_required" -> R.string.ride_customer_only
+    problem.error == LoadError.SIGN_IN -> R.string.error_sign_in
     else -> R.string.error_server
 }
 
@@ -157,7 +158,7 @@ private fun Wishes(
 
 @Composable
 private fun Send(state: TestRideState, onBook: (String) -> Unit) {
-    var contact by rememberSaveable { mutableStateOf("") }
+    var contact by remember { mutableStateOf("") }
     OutlinedTextField(
         value = contact,
         onValueChange = { contact = it.take(254) },

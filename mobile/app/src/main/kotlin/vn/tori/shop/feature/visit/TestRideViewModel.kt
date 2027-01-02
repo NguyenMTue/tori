@@ -18,7 +18,6 @@ import vn.tori.shop.data.api.TestRideBike
 import vn.tori.shop.data.api.ToriApi
 import vn.tori.shop.data.api.data
 import vn.tori.shop.data.api.load
-import vn.tori.shop.data.visitOf
 import vn.tori.shop.ui.common.shopToday
 import java.time.LocalDate
 import java.util.UUID
@@ -56,8 +55,13 @@ class TestRideViewModel(
 
     /** The last try. The same wishes keep their key, so sending them again never books twice. */
     private var sent: Pair<List<Any>, String>? = null
+    private var bookingAttempt = 0L
 
     init {
+        visits.session.onChange(viewModelScope) {
+            sent = null
+            mutableState.update { it.copy(booked = null, busy = false, problem = null, time = null) }
+        }
         refresh()
     }
 
@@ -139,22 +143,18 @@ class TestRideViewModel(
         val time = now.time ?: return
         val revision = now.times.data?.serviceRevision ?: return
         if (now.busy) return
-        val session = visits.sessionVersion
-        val wishes = listOf(contact, bike.storeId, time, revision, bike.variantId, session)
+        val version = visits.session.version
+        val retention = visits.sessionVersion
+        val wishes = listOf(contact, bike.storeId, time, revision, bike.variantId, retention)
         val key = sent?.takeIf { it.first == wishes }?.second ?: UUID.randomUUID().toString()
         sent = wishes to key
+        val attempt = ++bookingAttempt
         mutableState.update { it.copy(busy = true, problem = null) }
         viewModelScope.launch {
-            val answer = load {
-                api.startVisitor()
-                if (session != visits.sessionVersion) return@load null
+            val answer = visits.book(api, version, retention) {
                 api.bookTestRide(key, TestRideAsk(contact, bike.storeId, time, revision, bike.variantId))
-            }
-            if (session != visits.sessionVersion) {
-                mutableState.update { it.copy(busy = false, booked = null) }
-                return@launch
-            }
-            answer.data?.let { visits.keep(visitOf(it)) }
+            } ?: return@launch
+            if (attempt != bookingAttempt) return@launch
             mutableState.update { it.copy(busy = false, booked = answer.data, problem = answer as? Load.Failed) }
             when ((answer as? Load.Failed)?.code) {
                 "workshop_unavailable", "service_changed" -> loadTimes()

@@ -4,12 +4,13 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
 import vn.tori.shop.data.api.AssistantCard
 import vn.tori.shop.data.api.AssistantClient
 import vn.tori.shop.data.api.AssistantEvent
@@ -18,6 +19,7 @@ import vn.tori.shop.data.api.AssistantStreamException
 import vn.tori.shop.data.api.ChatAsk
 import vn.tori.shop.data.api.Load
 import vn.tori.shop.data.api.ProposalConfirmation
+import vn.tori.shop.data.api.Session
 import vn.tori.shop.data.api.ToriApi
 import vn.tori.shop.data.api.TurnRating
 import vn.tori.shop.data.api.load
@@ -49,6 +51,7 @@ data class ChatTurn(
 
 data class AssistantState(
     val turns: List<ChatTurn> = emptyList(),
+    val draft: String = "",
     val recentProducts: List<String> = emptyList(),
     val busy: Boolean = false,
     val confirmingKey: String? = null,
@@ -63,6 +66,7 @@ class AssistantViewModel(
     private val assistant: AssistantClient,
     private val readClearPending: () -> Boolean = { false },
     private val writeClearPending: (Boolean) -> Unit = {},
+    private val session: Session = Session(),
     private val onSessionExpired: () -> Unit = {},
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(AssistantState(historyClearFailed = readClearPending()))
@@ -76,6 +80,8 @@ class AssistantViewModel(
         if (readClearPending()) reset()
     }
 
+    fun updateDraft(text: String) = mutableState.update { it.copy(draft = text.take(MAX_QUESTION_LENGTH)) }
+
     fun send(question: String, locale: String, viewing: String? = null) {
         val message = question.trim().take(MAX_QUESTION_LENGTH)
         if (message.isEmpty() || !state.value.canSend) return
@@ -87,14 +93,17 @@ class AssistantViewModel(
             val kept = old.turns.takeLast(MAX_KEPT_TURNS - 1)
             old.copy(turns = kept + ChatTurn(key = key, question = message), busy = true)
         }
-        streamJob = viewModelScope.launch {
+        streamJob = session.launch(viewModelScope) {
             try {
                 assistant.stream(ChatAsk(message, locale, productIds, viewing)) { event ->
-                    if (activeTurnKey != key) return@stream
-                    if (event is AssistantEvent.Notice && event.data.code == "session_required") {
-                        throw AssistantStreamException(event.data.code)
+                    withContext(Dispatchers.Main.immediate) {
+                        Session.checkReply()
+                        if (activeTurnKey != key) return@withContext
+                        if (event is AssistantEvent.Notice && event.data.code == "session_required") {
+                            throw AssistantStreamException(event.data.code)
+                        }
+                        applyEvent(key, event)
                     }
-                    applyEvent(key, event)
                 }
             } catch (_: CancellationException) {
                 updateTurn(key) { turn ->
@@ -105,6 +114,7 @@ class AssistantViewModel(
                     )
                 }
             } catch (error: AssistantStreamException) {
+                Session.checkReply()
                 if (error.code == "session_required" && activeTurnKey == key) {
                     onSessionExpired()
                     if (activeTurnKey == key) clearLocal()
@@ -170,7 +180,7 @@ class AssistantViewModel(
         if (state.value.busy || state.value.historyClearing) return
         writeClearPending(true)
         mutableState.value = AssistantState(historyClearing = true)
-        resetJob = viewModelScope.launch {
+        resetJob = session.launch(viewModelScope) {
             val result = load { api.forgetChat() }
             if (!isActive) return@launch
             val ok = result is Load.Ready
@@ -186,7 +196,7 @@ class AssistantViewModel(
     fun confirmProposal(turnKey: String, proposalId: String, onCartUpdated: () -> Unit = {}) {
         if (state.value.confirmingKey != null) return
         mutableState.update { it.copy(confirmingKey = turnKey) }
-        viewModelScope.launch {
+        session.launch(viewModelScope) {
             val outcome = load { api.confirmProposal(proposalId, ProposalConfirmation(true)) }
             val ok = outcome is Load.Ready
             if (ok) onCartUpdated()
@@ -210,7 +220,7 @@ class AssistantViewModel(
 
     fun rate(turnKey: String, helpful: Boolean) {
         val turnId = state.value.turns.find { it.key == turnKey }?.turnId ?: return
-        viewModelScope.launch {
+        session.launch(viewModelScope) {
             val result = load { api.rateTurn(turnId, TurnRating(helpful)) }
             updateTurn(turnKey) { turn ->
                 turn.copy(

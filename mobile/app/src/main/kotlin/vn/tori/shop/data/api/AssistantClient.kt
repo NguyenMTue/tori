@@ -3,6 +3,7 @@ package vn.tori.shop.data.api
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
@@ -91,17 +92,22 @@ sealed interface AssistantEvent {
 
 class AssistantStreamException(val code: String) : Exception(code)
 
-class AssistantClient(private val origin: String, client: OkHttpClient) {
+class AssistantClient(private val origin: String, client: OkHttpClient, private val session: Session? = null) {
     private val streamClient = client.newBuilder().readTimeout(30, TimeUnit.SECONDS).build()
     private val sseJson = Json { ignoreUnknownKeys = true }
 
-    suspend fun stream(ask: ChatAsk, onEvent: (AssistantEvent) -> Unit) = withContext(Dispatchers.IO) {
+    suspend fun stream(ask: ChatAsk, onEvent: suspend (AssistantEvent) -> Unit) {
         val body = sseJson.encodeToString(ask).toRequestBody("application/json; charset=utf-8".toMediaType())
         val request = Request.Builder()
             .url("${origin.trimEnd('/')}/api/chat/stream")
             .header("Accept", "text/event-stream")
             .post(body)
             .build()
+        val stamped = session?.stamp(request) ?: request
+        withContext(Dispatchers.IO) { readStream(stamped, onEvent) }
+    }
+
+    private suspend fun readStream(request: Request, onEvent: suspend (AssistantEvent) -> Unit): Unit = coroutineScope {
         val call = streamClient.newCall(request)
         val canceller = launch {
             try {
@@ -128,7 +134,7 @@ class AssistantClient(private val origin: String, client: OkHttpClient) {
                 var eventName: String? = null
                 val dataLines = mutableListOf<String>()
                 var finished = false
-                fun flush() {
+                suspend fun flush() {
                     val name = eventName
                     val raw = dataLines.joinToString("\n")
                     eventName = null

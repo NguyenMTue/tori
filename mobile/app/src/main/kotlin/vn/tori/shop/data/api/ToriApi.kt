@@ -5,6 +5,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import okhttp3.Call
 import okhttp3.CookieJar
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
@@ -597,29 +598,51 @@ fun assetUrl(origin: String, path: String): String? = origin.toHttpUrl().resolve
 
 private val json = Json { ignoreUnknownKeys = true }
 
+private val locallyHandledUnauthorizedPaths = setOf(
+    "/api/auth/login",
+    "/api/me",
+    "/api/bookings/assessment-session",
+    "/api/bookings/assessments",
+    "/api/bookings/test-rides",
+)
+
 /** Shared client so REST calls and SSE assistant calls share Origin, User-Agent and session cookies. */
 fun toriClient(
     origin: String,
     cookies: CookieJar = CookieJar.NO_COOKIES,
-    onUnauthorized: (code: String?) -> Unit = {},
+    session: Session? = null,
+    onUnauthorized: (version: Long, code: String?) -> Unit = { _, _ -> },
 ): OkHttpClient = OkHttpClient.Builder()
     .cookieJar(cookies)
     .addInterceptor { chain ->
         // The server refuses a change without its own origin, and names the device in the list of sign-ins.
-        val request = chain.request().newBuilder()
+        val original = chain.request()
+        val base = if (session == null || session.hasStamp(original)) original else session.stamp(original)
+        val request = base.newBuilder()
             .header("Origin", origin.trimEnd('/'))
             .header("User-Agent", "Tori Android")
             .build()
+        val version = session?.requestVersion(request) ?: 0L
         val response = chain.proceed(request)
-        if (response.code == 401 && request.url.encodedPath != "/api/auth/login") {
+        // Booking reports its own refusal after clearing the session.
+        if (response.code == 401 && version == (session?.version ?: 0L) &&
+            request.url.encodedPath !in locallyHandledUnauthorizedPaths
+        ) {
             val code = try {
                 shopCode(response.peekBody(4096).string())
             } catch (_: IOException) {
                 null
             }
-            onUnauthorized(code)
+            onUnauthorized(version, code)
         }
         response
+    }
+    .addNetworkInterceptor { chain ->
+        val request = chain.request()
+        val version = session?.requestVersion(request)
+        if (version != session?.version) throw IOException("Session changed")
+        val response = chain.proceed(request)
+        if (version == session?.version) response else response.newBuilder().removeHeader("Set-Cookie").build()
     }
     .build()
 
@@ -628,9 +651,10 @@ fun toriApi(
     origin: String,
     cookies: CookieJar = CookieJar.NO_COOKIES,
     client: OkHttpClient = toriClient(origin, cookies),
+    session: Session? = null,
 ): ToriApi = Retrofit.Builder()
     .baseUrl("${origin.trimEnd('/')}/")
-    .client(client)
+    .callFactory(Call.Factory { request -> client.newCall(session?.stamp(request) ?: request) })
     .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
     .build()
     .create()

@@ -81,7 +81,7 @@ class TestRideTest {
         shop.answers["GET /api/me/orders"] = { shop.reply("[]") }
         val cart = CartViewModel(shop.api())
         val assistant = AssistantViewModel(shop.api(), shop.assistant())
-        val account = accountModel(shop.api(), ::owner, visits::clear, cart, assistant)
+        val account = accountModel(shop.api(), ::owner, visits, cart, assistant)
 
         val answer = shop.answers.getValue("POST /api/bookings/test-rides")
         val started = CountDownLatch(1)
@@ -100,7 +100,7 @@ class TestRideTest {
         } finally {
             release.countDown()
         }
-        assertEquals("v1", model.settled().booked?.id)
+        assertEquals("v1", model.state.await { it.booked != null }.booked?.id)
         assertEquals(listOf("v1"), visits.all.value.map { it.id })
     }
 

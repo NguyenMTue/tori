@@ -22,7 +22,14 @@ sealed interface Load<out T> {
 
 val <T> Load<T>.data: T? get() = (this as? Load.Ready)?.data
 
-suspend fun <T> load(work: suspend () -> T): Load<T> = try {
+suspend fun <T> load(work: suspend () -> T): Load<T> {
+    Session.checkReply()
+    val answer = readLoad(work)
+    Session.checkReply()
+    return answer
+}
+
+private suspend fun <T> readLoad(work: suspend () -> T): Load<T> = try {
     Load.Ready(work())
 } catch (_: IOException) {
     Load.Failed(LoadError.OFFLINE)

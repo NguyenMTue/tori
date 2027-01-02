@@ -27,7 +27,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -53,8 +55,10 @@ import kotlinx.serialization.Serializable
 import vn.tori.shop.data.Visit
 import vn.tori.shop.data.api.BikeCard
 import vn.tori.shop.data.api.Load
+import vn.tori.shop.data.api.LoadError
 import vn.tori.shop.data.api.assetUrl
 import vn.tori.shop.data.api.data
+import vn.tori.shop.data.api.replacedSignIn
 import vn.tori.shop.data.api.signedIn
 import vn.tori.shop.data.api.signedOut
 import vn.tori.shop.data.pickupOf
@@ -155,7 +159,7 @@ private data class Assistant(val viewing: String? = null) : NavKey
 internal fun onWebClosed(before: String?, after: String?, account: AccountViewModel) {
     when {
         signedOut(before, after) -> account.ended()
-        signedIn(before, after) -> account.started()
+        signedIn(before, after) || replacedSignIn(before, after) -> account.started()
     }
 }
 
@@ -220,6 +224,7 @@ private fun ToriNav(opened: String?, onOpened: () -> Unit) {
                     entry<Assistant> { key ->
                         AssistantRoute(
                             model = assistant,
+                            account = account,
                             viewingSlug = key.viewing,
                             cart = cart,
                             onBack = ::back,
@@ -354,7 +359,9 @@ private fun AccountRoute(account: AccountViewModel, onOpenOrder: (String) -> Uni
     LaunchedEffect(Unit) { app.visits.refresh(app.api) }
     val state by account.state.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { account.refresh() }
-    AccountScreen(state, account::refresh, account::signIn, account::signOut, onOpenOrder, onOpenWeb, visits, onOpenVisit)
+    SessionContent {
+        AccountScreen(state, account::refresh, account::signIn, account::signOut, onOpenOrder, onOpenWeb, visits, onOpenVisit)
+    }
 }
 
 @Composable
@@ -367,7 +374,7 @@ private fun OrderRoute(
     onOpenVisit: (String) -> Unit,
 ) {
     val app = LocalContext.current.applicationContext as App
-    val model = viewModel(key = id) { OrderViewModel(app.api, id) }
+    val model = viewModel(key = id) { OrderViewModel(app.api, id, app.visits.session) }
     val state by model.state.collectAsStateWithLifecycle()
     // Also after the web page, which may have changed or paid it.
     LaunchedEffect(Unit) { model.refresh() }
@@ -394,7 +401,7 @@ private fun OrderRoute(
 @Composable
 private fun RequestRoute(orderId: String, onBack: () -> Unit) {
     val app = LocalContext.current.applicationContext as App
-    val model = viewModel(key = "request-$orderId") { RequestViewModel(app.api, orderId) { smallPhoto(app, it) } }
+    val model = viewModel(key = "request-$orderId") { RequestViewModel(app.api, orderId, app.visits.session) { smallPhoto(app, it) } }
     val state by model.state.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) {
         // Opened again: the order may be another one now. A request without an answer stays, to be sent again with its key.
@@ -402,19 +409,23 @@ private fun RequestRoute(orderId: String, onBack: () -> Unit) {
         if (now.order !is Load.Loading && !now.busy && now.outcome != Outcome.UNSURE) model.refresh()
     }
     // The phone's own photo page: the app sees only what is chosen there and needs no permission.
-    val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(MAX_PHOTOS)) { chosen ->
-        if (chosen.isNotEmpty()) model.setPhotos(chosen.map(Uri::toString))
+    SessionContent { version ->
+        val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(MAX_PHOTOS)) { chosen ->
+            app.visits.session.accept(version) {
+                if (chosen.isNotEmpty()) model.setPhotos(chosen.map(Uri::toString))
+            }
+        }
+        RequestScreen(
+            state = state,
+            onBack = onBack,
+            onRetry = model::refresh,
+            onAsk = model::choose,
+            onUnit = model::chooseUnit,
+            onPickPhotos = { photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+            onDropPhotos = { model.setPhotos(emptyList()) },
+            onSend = model::send,
+        )
     }
-    RequestScreen(
-        state = state,
-        onBack = onBack,
-        onRetry = model::refresh,
-        onAsk = model::choose,
-        onUnit = model::chooseUnit,
-        onPickPhotos = { photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-        onDropPhotos = { model.setPhotos(emptyList()) },
-        onSend = model::send,
-    )
 }
 
 @Composable
@@ -426,17 +437,19 @@ private fun TestRideRoute(slug: String, sku: String?, onBack: () -> Unit, onBook
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { model.resume() }
     val state by model.state.collectAsStateWithLifecycle()
     LaunchedEffect(state.booked) { state.booked?.let { onBooked(it.id) } }
-    TestRideScreen(
-        state = state,
-        onBack = onBack,
-        onRetry = model::refresh,
-        onStore = model::chooseStore,
-        onBike = model::chooseBike,
-        onDay = model::chooseDay,
-        onTime = model::chooseTime,
-        onRetryTimes = model::loadTimes,
-        onBook = model::book,
-    )
+    SessionContent {
+        TestRideScreen(
+            state = state,
+            onBack = onBack,
+            onRetry = model::refresh,
+            onStore = model::chooseStore,
+            onBike = model::chooseBike,
+            onDay = model::chooseDay,
+            onTime = model::chooseTime,
+            onRetryTimes = model::loadTimes,
+            onBook = model::book,
+        )
+    }
 }
 
 @Composable
@@ -475,6 +488,7 @@ private fun WorkshopRoute(cart: CartViewModel, onBooked: (id: String) -> Unit, o
         onChooseTime = model::chooseTime,
         onRetryTimes = model::loadTimes,
         onBookAssessment = model::bookAssessment,
+        onContact = model::updateContact,
         onAddPaidService = { model.addPaidService(cart) },
         onOpenCart = onOpenCart,
     )
@@ -483,6 +497,7 @@ private fun WorkshopRoute(cart: CartViewModel, onBooked: (id: String) -> Unit, o
 @Composable
 private fun AssistantRoute(
     model: AssistantViewModel,
+    account: AccountViewModel,
     viewingSlug: String?,
     cart: CartViewModel,
     onBack: () -> Unit,
@@ -493,14 +508,29 @@ private fun AssistantRoute(
 ) {
     val state by model.state.collectAsStateWithLifecycle()
     val locale = stringResource(R.string.api_locale)
-    LaunchedEffect(Unit) {
-        if (model.state.value.historyClearFailed) model.reset()
+    val version by account.session.changes.collectAsStateWithLifecycle()
+    var identity by remember(version) { mutableStateOf<Load<*>>(Load.Loading) }
+    var retry by remember { mutableStateOf(0) }
+    LifecycleStartEffect(account, retry, version) {
+        identity = Load.Loading
+        val checking = lifecycleScope.launch {
+            val answer = account.verifyIdentity()
+            identity = if (answer is Load.Failed && answer.error != LoadError.SIGN_IN) answer else Load.Ready(Unit)
+            if (identity is Load.Ready && model.state.value.historyClearFailed) model.reset()
+        }
+        onStopOrDispose {
+            checking.cancel()
+            identity = Load.Loading
+        }
     }
     AssistantScreen(
         state = state,
         viewingSlug = viewingSlug,
         onBack = onBack,
         onSend = { model.send(it, locale, viewingSlug) },
+        onDraft = model::updateDraft,
+        identity = identity,
+        onVerify = { retry++ },
         onStop = model::stop,
         onReset = model::reset,
         onOpenProduct = onOpenProduct,
@@ -511,6 +541,13 @@ private fun AssistantRoute(
         onOpenStaff = onOpenStaff,
         onRate = model::rate,
     )
+}
+
+@Composable
+private fun SessionContent(content: @Composable (Long) -> Unit) {
+    val app = LocalContext.current.applicationContext as App
+    val version by app.visits.session.changes.collectAsStateWithLifecycle()
+    key(version) { content(version) }
 }
 
 /** In the phone's browser, where the links of the shop's mails open too. */

@@ -21,21 +21,26 @@ import kotlin.reflect.KMutableProperty0
 class App : Application() {
     private val scope = CoroutineScope(Dispatchers.Main)
     private val httpClient by lazy {
-        toriClient(BuildConfig.ORIGIN, WebCookies()) { code ->
+        toriClient(BuildConfig.ORIGIN, WebCookies(), visits.session) { version, code ->
             scope.launch {
-                if (owner != null) account.sessionExpired(code)
+                account.sessionExpired(version, code)
             }
         }
     }
-    val api: ToriApi by lazy { toriApi(BuildConfig.ORIGIN, client = httpClient) }
-    val cart by lazy { CartViewModel(api) }
+    val api: ToriApi by lazy { toriApi(BuildConfig.ORIGIN, client = httpClient, session = visits.session) }
+    val cart by lazy { CartViewModel(api, visits.session) }
     val assistant by lazy {
-        AssistantViewModel(api, AssistantClient(BuildConfig.ORIGIN, httpClient), { chatClearPending }, { chatClearPending = it }) {
+        AssistantViewModel(
+            api, AssistantClient(BuildConfig.ORIGIN, httpClient, visits.session), { chatClearPending }, { chatClearPending = it },
+            session = visits.session,
+        ) {
             account.sessionExpired()
         }
     }
     val account: AccountViewModel by lazy {
-        accountModel(api, ::owner, ::forgetVisits, cart, assistant)
+        accountModel(api, ::owner, visits, cart, assistant) {
+            NotificationManagerCompat.from(this).cancelAll()
+        }
     }
 
     private val kept by lazy { getSharedPreferences("visits", Context.MODE_PRIVATE) }
@@ -54,12 +59,6 @@ class App : Application() {
         Visits({ kept.getString("all", null) }, { kept.edit().putString("all", it).apply() }, { setAlarm(this, it) })
     }
 
-    /** Somebody signed out: their visits go, and the reminders already shown with them. */
-    private fun forgetVisits() {
-        visits.clear()
-        NotificationManagerCompat.from(this).cancelAll()
-    }
-
     override fun onCreate() {
         super.onCreate()
         // Android drops the alarms of an app that was stopped by force.
@@ -70,15 +69,22 @@ class App : Application() {
 internal fun accountModel(
     api: ToriApi,
     owner: KMutableProperty0<String?>,
-    forgetVisits: () -> Unit,
+    visits: Visits,
     cart: CartViewModel,
     assistant: AssistantViewModel,
+    onForget: () -> Unit = {},
 ) = AccountViewModel(
     api,
     owner,
-    onSignOut = forgetVisits,
+    onSignOut = {
+        visits.clear(advance = false)
+        onForget()
+    },
+    session = visits.session,
     onSession = {
         assistant.clearLocal()
         cart.restart()
     },
-)
+).also { account ->
+    visits.onBookingUnauthorized = account::sessionExpired
+}

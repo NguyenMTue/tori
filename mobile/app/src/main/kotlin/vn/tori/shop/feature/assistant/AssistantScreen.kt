@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -36,10 +37,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -51,8 +48,11 @@ import androidx.compose.ui.unit.dp
 import vn.tori.shop.R
 import vn.tori.shop.data.api.AssistantCard
 import vn.tori.shop.data.api.AssistantProposal
+import vn.tori.shop.data.api.Load
 import vn.tori.shop.data.optionText
 import vn.tori.shop.ui.common.BackButton
+import vn.tori.shop.ui.common.Centred
+import vn.tori.shop.ui.common.ErrorWithRetry
 import vn.tori.shop.ui.common.Loading
 import vn.tori.shop.ui.common.PageTitle
 import vn.tori.shop.ui.common.ShopImage
@@ -95,6 +95,9 @@ fun AssistantScreen(
     viewingSlug: String?,
     onBack: () -> Unit,
     onSend: (String) -> Unit,
+    onDraft: (String) -> Unit,
+    identity: Load<*> = Load.Ready(Unit),
+    onVerify: () -> Unit = {},
     onStop: () -> Unit,
     onReset: () -> Unit,
     onOpenProduct: (slug: String, gear: Boolean) -> Unit,
@@ -106,10 +109,18 @@ fun AssistantScreen(
     onRate: (turnKey: String, helpful: Boolean) -> Unit,
 ) {
     val vi = isVietnamese()
-    var draft by rememberSaveable { mutableStateOf("") }
+    val draft = state.draft
+    val canSend = identity is Load.Ready && state.canSend
+    val send = {
+        val text = draft.trim()
+        if (canSend && text.isNotEmpty()) {
+            onDraft("")
+            onSend(text)
+        }
+    }
     val listState = rememberLazyListState()
-    LaunchedEffect(state.turns.size, state.turns.lastOrNull()?.text) {
-        if (state.turns.isNotEmpty()) listState.animateScrollToItem(state.turns.lastIndex)
+    LaunchedEffect(identity, state.turns.size, state.turns.lastOrNull()?.text) {
+        if (identity is Load.Ready && state.turns.isNotEmpty()) listState.animateScrollToItem(state.turns.lastIndex)
     }
 
     Scaffold(
@@ -118,7 +129,7 @@ fun AssistantScreen(
                 title = { PageTitle(stringResource(R.string.assistant_title)) },
                 navigationIcon = { BackButton(onBack) },
                 actions = {
-                    if (state.turns.isNotEmpty()) {
+                    if (identity is Load.Ready && state.turns.isNotEmpty()) {
                         TextButton(onReset, enabled = !state.busy) { Text(stringResource(R.string.assistant_new_chat)) }
                     }
                 },
@@ -126,6 +137,17 @@ fun AssistantScreen(
             )
         },
     ) { padding ->
+        when (identity) {
+            Load.Loading -> {
+                Centred(Modifier.padding(padding)) { Loading() }
+                return@Scaffold
+            }
+            is Load.Failed -> {
+                ErrorWithRetry(identity.error, onVerify, Modifier.padding(padding))
+                return@Scaffold
+            }
+            is Load.Ready -> Unit
+        }
         Column(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) {
             LazyColumn(
                 state = listState,
@@ -176,24 +198,19 @@ fun AssistantScreen(
                 ) {
                     OutlinedTextField(
                         value = draft,
-                        onValueChange = { draft = it.take(640) },
+                        onValueChange = onDraft,
                         modifier = Modifier.weight(1f),
                         label = { Text(stringResource(R.string.assistant_input_hint)) },
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                        keyboardActions = KeyboardActions(onSend = { send() }),
                         maxLines = 4,
                     )
                     if (state.busy) {
                         OutlinedButton(onStop) { Text(stringResource(R.string.assistant_stop)) }
                     } else {
                         Button(
-                            onClick = {
-                                val text = draft.trim()
-                                if (text.isNotEmpty()) {
-                                    draft = ""
-                                    onSend(text)
-                                }
-                            },
-                            enabled = state.canSend && draft.isNotBlank(),
+                            onClick = send,
+                            enabled = canSend && draft.isNotBlank(),
                         ) {
                             Text(stringResource(R.string.assistant_send))
                         }

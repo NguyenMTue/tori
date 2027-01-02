@@ -8,15 +8,21 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
 import org.junit.Rule
 import org.junit.Test
 import vn.tori.shop.data.Visit
 import vn.tori.shop.data.Visits
+import vn.tori.shop.data.api.AssessmentAsk
 import vn.tori.shop.data.api.AssistantClient
 import vn.tori.shop.data.api.Both
 import vn.tori.shop.data.api.Load
 import vn.tori.shop.data.api.LoadError
+import vn.tori.shop.data.api.Session
 import vn.tori.shop.data.api.data
+import vn.tori.shop.data.api.load
 import vn.tori.shop.data.api.toriApi
 import vn.tori.shop.data.api.toriClient
 import vn.tori.shop.feature.account.AccountState
@@ -27,6 +33,8 @@ import vn.tori.shop.feature.cart.CartViewModel
 import vn.tori.shop.feature.workshop.WorkshopViewModel
 import java.time.LocalDate
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class AccountTest {
     @get:Rule
@@ -223,7 +231,7 @@ class AccountTest {
         val visits = Visits({ null }, {}, {})
         val cart = CartViewModel(shop.api(Cookies))
         val assistant = AssistantViewModel(shop.api(Cookies), shop.assistant(Cookies))
-        val account = accountModel(shop.api(Cookies), ::owner, visits::clear, cart, assistant)
+        val account = accountModel(shop.api(Cookies), ::owner, visits, cart, assistant)
         shop.answers["GET /api/cart"] = { shop.reply("""{"checkout_id":"c1","revision":1,"lines":[]}""") }
         shop.answers["POST /api/chat/stream"] = {
             shop.reply("event: done\ndata: {\"mode\":\"model\",\"product_ids\":[],\"sources\":[],\"turn_id\":\"t1\"}\n\n", 200, "text/event-stream")
@@ -253,14 +261,14 @@ class AccountTest {
         val visits = Visits({ null }, {}, {})
         lateinit var account: AccountViewModel
         val unauthorized = CopyOnWriteArrayList<String>()
-        val client = toriClient(shop.origin, Cookies) { code ->
+        val client = toriClient(shop.origin, Cookies, visits.session) { version, code ->
             unauthorized += code.orEmpty()
-            account.sessionExpired(code)
+            account.sessionExpired(version, code)
         }
         val api = toriApi(shop.origin, client = client)
         val cart = CartViewModel(api)
         val assistant = AssistantViewModel(api, AssistantClient(shop.origin, client))
-        account = accountModel(api, ::owner, visits::clear, cart, assistant)
+        account = accountModel(api, ::owner, visits, cart, assistant)
         shop.answers["GET /api/cart"] = { shop.reply("""{"checkout_id":"c1","revision":1,"lines":[]}""") }
         shop.answers["POST /api/chat/stream"] = {
             shop.reply("event: done\ndata: {\"mode\":\"model\",\"product_ids\":[],\"sources\":[],\"turn_id\":\"t1\"}\n\n", 200, "text/event-stream")
@@ -307,8 +315,11 @@ class AccountTest {
         val workshop = WorkshopViewModel(api, visits) { LocalDate.of(2099, 1, 1) }
         workshop.state.await { !it.busy && it.times is Load.Ready }
         workshop.chooseTime("2099-01-02T03:00:00Z")
-        workshop.bookAssessment("0901234567")
-        val refused = workshop.state.await { !it.busy }
+        workshop.updateContact("0901234567")
+        workshop.bookAssessment(workshop.state.value.contact)
+        val refused = workshop.state.await { !it.busy && it.problem != null }
+        assertEquals(LoadError.SIGN_IN, refused.problem?.error)
+        assertEquals("", refused.contact)
         assertNull(refused.booked)
         assertTrue(shop.asked.none { it.startsWith("POST /api/bookings/assessments") })
         assertNull(owner)
@@ -322,10 +333,11 @@ class AccountTest {
     fun `customer-only refusals preserve admin and staff sign-ins while expiry clears them`() {
         Cookies.kept = emptyList()
         lateinit var account: AccountViewModel
-        val client = toriClient(shop.origin, Cookies) { account.sessionExpired(it) }
+        val session = Session()
+        val client = toriClient(shop.origin, Cookies, session) { version, code -> account.sessionExpired(version, code) }
         val api = toriApi(shop.origin, client = client)
         val cart = CartViewModel(api)
-        account = AccountViewModel(api, ::owner) {}
+        account = AccountViewModel(api, ::owner, session = session) {}
         for (role in listOf("admin", "staff")) {
             serve(role)
             shop.answers["GET /api/cart"] = { shop.refuse("customer_session_required", 401) }
@@ -352,7 +364,7 @@ class AccountTest {
         val api = shop.api(Cookies)
         val visits = Visits({ null }, {}, {})
         val workshop = WorkshopViewModel(api, visits)
-        val account = accountModel(api, ::owner, visits::clear, CartViewModel(api), AssistantViewModel(api, shop.assistant(Cookies)))
+        val account = accountModel(api, ::owner, visits, CartViewModel(api), AssistantViewModel(api, shop.assistant(Cookies)))
         account.signIn("an@example.test", "a long password")
         account.state.await { !it.busy && it.orders is Load.Ready }
         workshop.updateFaultWords("A private fault description")
@@ -378,7 +390,7 @@ class AccountTest {
         val visits = Visits({ null }, {}, {})
         lateinit var account: AccountViewModel
         val assistant = AssistantViewModel(api, shop.assistant(Cookies), onSessionExpired = { account.sessionExpired() })
-        account = accountModel(api, ::owner, visits::clear, CartViewModel(api), assistant)
+        account = accountModel(api, ::owner, visits, CartViewModel(api), assistant)
         account.signIn("an@example.test", "a long password")
         account.state.await { !it.busy && it.orders is Load.Ready }
         shop.answers["POST /api/chat/stream"] = {
@@ -389,17 +401,28 @@ class AccountTest {
         }
         assistant.send("Show my order", "en")
         assertEquals("Private order details", assistant.state.await { !it.busy && it.turns.isNotEmpty() }.turns.single().text)
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
         shop.answers["POST /api/chat/stream"] = {
+            started.countDown()
+            release.await(5, TimeUnit.SECONDS)
             shop.reply(
                 "event: notice\ndata: {\"code\":\"session_required\"}\n\nevent: done\ndata: {\"mode\":\"fallback\",\"turn_id\":\"t2\"}\n\n",
                 contentType = "text/event-stream",
             )
         }
         assistant.send("Any updates?", "en")
+        try {
+            assertTrue(started.await(5, TimeUnit.SECONDS))
+            assistant.updateDraft("Private follow-up")
+        } finally {
+            release.countDown()
+        }
 
         account.state.await { it.profile is Load.Ready && it.profile.data == null }
         assertNull(owner)
         assertTrue(assistant.state.value.turns.isEmpty())
+        assertEquals("", assistant.state.value.draft)
     }
 
     @Test
@@ -409,7 +432,7 @@ class AccountTest {
         val visits = Visits({ null }, {}, {})
         val cart = CartViewModel(shop.api(Cookies))
         val assistant = AssistantViewModel(shop.api(Cookies), shop.assistant(Cookies))
-        val account = accountModel(shop.api(Cookies), ::owner, visits::clear, cart, assistant)
+        val account = accountModel(shop.api(Cookies), ::owner, visits, cart, assistant)
         shop.answers["GET /api/cart"] = { shop.reply("""{"checkout_id":"c1","revision":1,"lines":[]}""") }
         shop.answers["POST /api/chat/stream"] = {
             shop.reply("event: done\ndata: {\"mode\":\"model\",\"product_ids\":[],\"sources\":[],\"turn_id\":\"g1\"}\n\n", 200, "text/event-stream")
@@ -442,4 +465,99 @@ class AccountTest {
         assertEquals(1, changes)
         assertFalse(owner == null)
     }
+
+    @Test
+    fun assistantVerifiesExpiredCookieWithoutOpeningAccount() {
+        serve()
+        Cookies.kept = emptyList()
+        val api = shop.api(Cookies)
+        val visits = Visits({ null }, {}, {})
+        val assistant = AssistantViewModel(api, shop.assistant(Cookies))
+        val account = accountModel(api, ::owner, visits, CartViewModel(api), assistant)
+        shop.answers["POST /api/chat/stream"] = {
+            shop.reply(
+                "event: text\ndata: \"Private order details\"\n\nevent: done\ndata: {\"mode\":\"model\",\"turn_id\":\"a1\"}\n\n",
+                contentType = "text/event-stream",
+            )
+        }
+        account.signIn("an@example.test", "a long password")
+        account.state.await { it.orders is Load.Ready }
+        assistant.send("My order", "en")
+        assistant.state.await { !it.busy && it.turns.isNotEmpty() }
+        assistant.updateDraft("Private draft")
+
+        Cookies.kept = emptyList()
+        val checked = runBlocking { account.verifyIdentity() }
+        assertEquals(LoadError.SIGN_IN, (checked as? Load.Failed)?.error)
+        assertTrue(assistant.state.value.turns.isEmpty())
+        assertEquals("", assistant.state.value.draft)
+        assertNull(account.state.value.profile.data)
+    }
+
+    @Test
+    fun lateUnauthorizedReplyCannotSignOutTheNextCustomer() {
+        serve()
+        Cookies.kept = emptyList()
+        val visits = Visits({ null }, {}, {})
+        lateinit var account: AccountViewModel
+        val client = toriClient(shop.origin, Cookies, visits.session) { version, code -> account.sessionExpired(version, code) }
+        val api = toriApi(shop.origin, client = client)
+        val assistant = AssistantViewModel(api, AssistantClient(shop.origin, client))
+        account = accountModel(api, ::owner, visits, CartViewModel(api), assistant)
+        shop.answers["POST /api/chat/stream"] = {
+            shop.reply("event: done\ndata: {\"mode\":\"model\",\"turn_id\":\"b1\"}\n\n", contentType = "text/event-stream")
+        }
+        account.signIn("an@example.test", "a long password")
+        account.state.await { it.orders is Load.Ready }
+        val started = CountDownLatch(3)
+        val release = CountDownLatch(1)
+        val refuse = {
+            started.countDown()
+            release.await(5, TimeUnit.SECONDS)
+            shop.refuse("session_required", 401)
+        }
+        shop.answers["GET /api/orders/a1"] = refuse
+        shop.answers["POST /api/bookings/assessment-session"] = { shop.reply(code = 204) }
+        shop.answers["POST /api/bookings/assessments"] = refuse
+        shop.answers["GET /api/orders/success"] = {
+            started.countDown()
+            release.await(5, TimeUnit.SECONDS)
+            shop.reply(orderJson())
+        }
+        val staleOrder = OrderViewModel(api, "success", visits.session)
+        staleOrder.refresh()
+        val version = visits.session.version
+        val retention = visits.sessionVersion
+
+        runBlocking {
+            val pending = async(Dispatchers.IO) { load { api.order("a1") } }
+            val booking = async(Dispatchers.IO) {
+                visits.book(api, version, retention) {
+                    api.bookAssessment("a1", AssessmentAsk("0901234567", 1, "2099-01-02T03:00:00Z", 1))
+                }
+            }
+            try {
+                assertTrue(started.await(5, TimeUnit.SECONDS))
+                account.signOut()
+                account.state.await { it.profile is Load.Ready && it.profile.data == null }
+                val profile = """{"email":"binh@example.test","role":"customer"}"""
+                shop.answers["POST /api/auth/login"] = { cookie("b", 600, profile, 200) }
+                shop.answers["GET /api/me"] = { shop.reply(profile) }
+                account.signIn("binh@example.test", "a long password")
+                account.state.await { it.orders is Load.Ready && it.profile.data?.email == "binh@example.test" }
+                visits.keep(Visit("b1", false, Both("Thử xe", "Test ride"), Both("Hà Nội", "Hanoi"), "2099-01-02T03:00:00Z"))
+                assistant.send("B's question", "en")
+                assistant.state.await { !it.busy && it.turns.isNotEmpty() }
+            } finally {
+                release.countDown()
+            }
+            assertEquals(LoadError.SIGN_IN, (pending.await() as? Load.Failed)?.error)
+            assertNull(booking.await())
+        }
+        assertEquals(LoadError.SIGN_IN, (staleOrder.state.value.order as? Load.Failed)?.error)
+        assertEquals("binh@example.test", account.state.value.profile.data?.email)
+        assertEquals(listOf("b1"), visits.all.value.map { it.id })
+        assertEquals("B's question", assistant.state.value.turns.single().question)
+    }
+
 }

@@ -109,9 +109,9 @@ class VisitsTest {
         owner = "an@example.test"
         val visits = visits()
         lateinit var account: AccountViewModel
-        val client = toriClient(shop.origin) { account.sessionExpired(it) }
+        val client = toriClient(shop.origin, session = visits.session) { version, code -> account.sessionExpired(version, code) }
         val api = toriApi(shop.origin, client = client)
-        account = AccountViewModel(api, ::owner, onSignOut = visits::clear) {}
+        account = AccountViewModel(api, ::owner, onSignOut = { visits.clear(advance = false) }, session = visits.session) {}
         visits.remind(visit("due", hours(30)), on = true, now)
         visits.remind(visit("later", hours(48)), on = true, now)
         shop.answers["GET /api/bookings/due"] = { shop.refuse("session_required", 401) }

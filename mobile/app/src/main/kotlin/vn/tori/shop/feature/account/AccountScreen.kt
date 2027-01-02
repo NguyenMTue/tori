@@ -26,7 +26,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentType
@@ -114,7 +113,7 @@ private fun VisitList(visits: List<Visit>, onOpen: (Visit) -> Unit) {
 
 @Composable
 private fun ColumnScope.SignIn(state: AccountState, onSignIn: (String, String) -> Unit, onOpenWeb: (String) -> Unit) {
-    var email by rememberSaveable { mutableStateOf("") }
+    var email by remember { mutableStateOf("") }
     // Not saveable: Android would write the password to disk with the rest of the page.
     val password = remember { TextFieldState() }
     val ready = !state.busy && email.isNotBlank() && password.text.isNotEmpty()

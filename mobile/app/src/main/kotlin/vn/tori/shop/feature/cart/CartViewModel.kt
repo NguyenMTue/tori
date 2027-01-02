@@ -16,6 +16,7 @@ import vn.tori.shop.data.api.CartVersion
 import vn.tori.shop.data.api.Load
 import vn.tori.shop.data.api.LoadError
 import vn.tori.shop.data.api.Service
+import vn.tori.shop.data.api.Session
 import vn.tori.shop.data.api.ToriApi
 import vn.tori.shop.data.api.data
 import vn.tori.shop.data.api.load
@@ -43,7 +44,7 @@ data class CartState(
 )
 
 /** The rules of frontend/src/cart.tsx: one change at a time, and the server's answer is the cart. */
-class CartViewModel(private val api: ToriApi) : ViewModel() {
+class CartViewModel(private val api: ToriApi, private val session: Session = Session()) : ViewModel() {
     private val mutableState = MutableStateFlow(CartState())
     val state: StateFlow<CartState> = mutableState.asStateFlow()
 
@@ -114,7 +115,7 @@ class CartViewModel(private val api: ToriApi) : ViewModel() {
     private fun run(adding: String?, onSuccess: () -> Unit = {}, edit: (suspend (Cart) -> Cart)? = null) {
         if (state.value.busy) return
         mutableState.update { it.copy(busy = true, notice = null, adding = adding) }
-        job = viewModelScope.launch {
+        job = session.launch(viewModelScope) {
             val before = state.value.cart.takeIf { edit != null }?.let { Load.Ready(it) } ?: load { api.cart() }
             val after = if (edit != null && before is Load.Ready) load { edit(before.data) } else before
             val notice = (after as? Load.Failed)?.let(::notice)
