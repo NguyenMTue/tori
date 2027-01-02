@@ -11,6 +11,7 @@ import { AddToCart } from "./cart";
 import { cutouts } from "./cutouts";
 import { ProductPhoto } from "./media";
 import { RateCredit, usdCents } from "./rate-credit";
+import { optionText } from "./variant-choices";
 import { NativeSelect, NativeSelectOption } from "./components/ui/native-select";
 import { Button } from "./components/ui/button";
 import "./bench.css";
@@ -23,6 +24,7 @@ type SceneStatus = "still" | "loading" | "live" | "error";
 
 export function RideBench({ locale, currency }: Display) {
   const vi = locale === "vi";
+  const unknown = vi ? "Chưa biết" : "Unknown";
   const [bikes, setBikes] = useState<ProductCard[]>();
   const rate = currency === "USD" ? bikes?.[0]?.usd_rate?.vnd_per_usd : undefined;
   // Each price is rounded by itself, as in the cart.
@@ -267,7 +269,7 @@ export function RideBench({ locale, currency }: Display) {
   const selectedWithoutPreview = selected && isChosen(selected) && selected.visible &&
     !(selected.slug === lightSlugs.lamp && lamp || selected.slug === lightSlugs.rear_light && rear_light ||
       selected.slug === handlebar && sceneStatus === "live");
-  const total = buildPriceAmount(bike?.from_price_vnd ?? 0, picked, rate) ?? 0;
+  const total = buildPriceAmount(bike?.from_price_vnd ?? null, picked, rate);
   const parts = Object.keys(zones).map((zone) => [zone, items.filter((item) => !item.visible && item.place === zone)] as const)
     .filter(([, list]) => list.length);
 
@@ -311,10 +313,11 @@ export function RideBench({ locale, currency }: Display) {
   const itemButton = (item: BenchItem) => {
     const ok = addable(item);
     const on = ok && isChosen(item);
+    const finish = optionText({ finish: item.finish ?? "" }, locale);
     return <button type="button" key={item.slug} aria-pressed={ok ? on : undefined} data-fit={item.fit.result}
       data-current={selected?.slug === item.slug} onClick={() => choose(item)}>
       {item.poster_path ? <img src={item.poster_path} alt="" width="44" height="38" loading="lazy" /> : <span />}
-      <span><strong>{item.name}</strong><small>{item.price_vnd === null ? (vi ? "Chưa có giá" : "No price yet") : price(amount(item.price_vnd)) + (item.sku ? "" : vi ? " · Hết hàng" : " · Out of stock")}</small></span>
+      <span><strong>{item.name}{finish && ` · ${finish}`}</strong><small>{item.price_vnd === null ? (vi ? "Chưa có giá" : "No price yet") : price(amount(item.price_vnd)) + (item.sku ? "" : vi ? " · Hết hàng" : " · Out of stock")}</small></span>
       <span aria-hidden="true">{!ok ? "›" : on ? "−" : "+"}</span>
     </button>;
   };
@@ -423,7 +426,7 @@ export function RideBench({ locale, currency }: Display) {
             {selected.slug === handlebar && sceneStatus === "live" && <p><small>{vi ? "Vị trí xem trước: ghi đông." : "Preview position: handlebar."}</small></p>}
           </div>}
           <div className="bench-purchase">
-            <div><small>{vi ? "Tổng bộ xe" : "Build total"}</small><strong data-testid="bench-total">{price(total)}</strong>{rate && <RateCredit locale={locale} rate={bikes?.[0]?.usd_rate} />}</div>
+            <div><small>{vi ? "Tổng bộ xe" : "Build total"}</small><strong data-testid="bench-total">{total === null ? unknown : price(total)}</strong>{rate && <RateCredit locale={locale} rate={bikes?.[0]?.usd_rate} />}</div>
             <div>
               <AddToCart sku={needsRefresh ? [] : picked.flatMap((item) => item.sku ?? [])} locale={locale} loose label={vi ? "Vào giỏ" : "Add to cart"} />
               <p><small>{vi ? "Giỏ nhận phụ kiện đã chọn, chưa gồm xe. " : "The cart takes the chosen items, not the bike. "}
@@ -451,7 +454,7 @@ export function RideBench({ locale, currency }: Display) {
                   <dt>{vi ? "Giá" : "Price"}</dt>
                   <dd>{explainedPrice !== null
                     ? (currentExplanation.data.summary.bike_price_varies ? (vi ? "Từ " : "From ") : "") + price(explainedPrice)
-                    : (vi ? "Chưa biết" : "Unknown")}</dd>
+                    : unknown}</dd>
                 </div>
                 <div>
                   <dt>{vi ? "Cân nặng" : "Weight"}</dt>

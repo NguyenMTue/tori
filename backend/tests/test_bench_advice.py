@@ -3,12 +3,13 @@ import json
 import os
 from collections.abc import AsyncIterator, Callable, Iterator
 from datetime import date
+from threading import Event
 from typing import Any
 from uuid import UUID
 
 import pytest
 import test_checkout
-from fake_claude import Server
+from fake_claude import Server, sse
 from fastapi.testclient import TestClient
 from httpx2 import ASGITransport, AsyncByteStream, AsyncClient, Request, Response
 from sqlalchemy import delete, select, update
@@ -462,6 +463,87 @@ def test_interrupted_stream_settles_and_records(
                 "cancelled" if cancel else "unavailable",
                 maximum,
             )
+        ]
+
+    asyncio.run(run())
+
+
+@pytest.mark.usefixtures("stub_budget")
+@pytest.mark.parametrize("complete", [False, True], ids=["clean-eof", "final-usage"])
+def test_stream_only_refunds_budget_with_final_usage(
+    monkeypatch: pytest.MonkeyPatch, complete: bool
+) -> None:
+    class UsageServer(Server):
+        async def handle(self, request: Request) -> Response:
+            body = sse(["rack"])
+            return Response(
+                200,
+                headers={"content-type": "text/event-stream"},
+                text=body if complete else body.split("event: message_delta", 1)[0],
+            )
+
+    use(monkeypatch, UsageServer([]))
+    maximum = assistant_ai.MAX_ROUND_COST
+    reservation = Reservation(date.today(), maximum, UUID(int=0))
+    charges: list[int] = []
+    turns: list[AssistantTurn] = []
+    monkeypatch.setattr(bench_advice, "reserve", lambda *_: reservation)
+    monkeypatch.setattr(bench_advice, "settle", lambda _, cost: charges.append(cost))
+    monkeypatch.setattr(bench_advice, "record", turns.append)
+    visit = bench_advice.Visit(
+        None, "127.0.0.1", "en", make_summary(), {"jett-alloy-rear-rack": "rack"}
+    )
+
+    response = asyncio.run(bench_advice.explain_build(visit))
+
+    assert response.answered is complete
+    assert charges == [250_000 if complete else maximum]
+    assert [turn.nanodollars for turn in turns] == charges
+
+
+@pytest.mark.parametrize("admitted", [True, False], ids=["reserved", "budget-refused"])
+def test_direct_cancellation_during_reservation_waits_for_worker(
+    monkeypatch: pytest.MonkeyPatch, admitted: bool
+) -> None:
+    async def run() -> None:
+        loop = asyncio.get_running_loop()
+        started = asyncio.Event()
+        release = Event()
+        maximum = assistant_ai.MAX_ROUND_COST
+        reservation = Reservation(date.today(), maximum, UUID(int=0))
+        settlements: list[tuple[Reservation, int]] = []
+        turns: list[AssistantTurn] = []
+
+        def reserve(*_: object) -> Reservation | str:
+            loop.call_soon_threadsafe(started.set)
+            assert release.wait(timeout=5)
+            return reservation if admitted else "budget"
+
+        server = use(monkeypatch, Server([["rack"]]))
+        monkeypatch.setattr(bench_advice, "reserve", reserve)
+        monkeypatch.setattr(
+            bench_advice,
+            "settle",
+            lambda entry, cost: settlements.append((entry, cost)),
+        )
+        monkeypatch.setattr(bench_advice, "record", turns.append)
+        visit = bench_advice.Visit(
+            None, "127.0.0.1", "en", make_summary(), {"jett-alloy-rear-rack": "rack"}
+        )
+        task = asyncio.create_task(bench_advice.explain_build(visit))
+        try:
+            await asyncio.wait_for(started.wait(), timeout=2)
+            task.cancel()
+            await asyncio.sleep(0)
+        finally:
+            release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, timeout=2)
+
+        assert not server.requests
+        assert settlements == ([(reservation, maximum)] if admitted else [])
+        assert [(turn.mode, turn.reason, turn.nanodollars) for turn in turns] == [
+            ("stopped", "cancelled", maximum if admitted else 0)
         ]
 
     asyncio.run(run())

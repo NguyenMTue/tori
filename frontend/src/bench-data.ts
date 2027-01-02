@@ -9,6 +9,7 @@ export interface BenchItem {
   slug: string;
   sku: string | null;
   name: string;
+  finish: string | null;
   price_vnd: number | null;
   poster_path: string | null;
   place: string;

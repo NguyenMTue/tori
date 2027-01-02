@@ -19,6 +19,7 @@ class BenchItem(BaseModel):
     slug: str
     sku: str | None
     name: str
+    finish: str | None
     price_vnd: int | None
     poster_path: str | None
     # A mount drawn on the bike, or the zone of a part that is not drawn.
@@ -34,6 +35,7 @@ class BenchCandidate:
     sku: str | None
     in_stock: bool
     name: str
+    finish: str | None
     price_vnd: int | None
     weight_grams: int | None
     variant_sku: str | None
@@ -69,13 +71,14 @@ def load_bench(
         product.slug: product for product in db.scalars(select(Product).where(fitted))
     }
     # One variant represents the item. Prefer a priced variant and sellable stock.
-    variants: dict[int, tuple[str | None, int | None, int | None, str]] = {}
-    for product_id, variant_sku, variant_price, variant_weight, stocked in db.execute(
+    variants: dict[int, tuple[str | None, int | None, int | None, str, str | None]] = {}
+    for product_id, variant_sku, price, weight, finish, stocked in db.execute(
         select(
             Variant.product_id,
             Variant.sku,
             Variant.price_vnd,
             Variant.weight_grams,
+            Variant.finish_name,
             quantity > 0,
         )
         .join(Product, Product.id == Variant.product_id)
@@ -86,10 +89,11 @@ def load_bench(
     ):
         # Weight is independent of whether the variant can be sold.
         variants[product_id] = (
-            variant_sku if stocked and variant_price is not None else None,
-            variant_price,
-            variant_weight,
+            variant_sku if stocked and price is not None else None,
+            price,
+            weight,
             variant_sku,
+            finish,
         )
     items: list[BenchCandidate] = []
     for card in cards:
@@ -98,8 +102,8 @@ def load_bench(
         if product is None or placed is None:
             continue
         place, interface, visible = placed
-        sku, price, weight_grams, representative_sku = variants.get(
-            product.id, (None, None, None, None)
+        sku, price, weight_grams, representative_sku, finish = variants.get(
+            product.id, (None, None, None, None, None)
         )
         items.append(
             BenchCandidate(
@@ -108,6 +112,7 @@ def load_bench(
                 sku=sku,
                 in_stock=card.available > 0,
                 name=card.name,
+                finish=finish,
                 price_vnd=price,
                 weight_grams=weight_grams,
                 variant_sku=representative_sku,
@@ -129,6 +134,7 @@ def bench(slug: str, db: Database, locale: Language = "vi") -> list[BenchItem]:
             slug=item.slug,
             sku=item.sku,
             name=item.name,
+            finish=item.finish,
             price_vnd=item.price_vnd,
             poster_path=item.poster_path,
             place=item.place,

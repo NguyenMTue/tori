@@ -9,6 +9,7 @@ const rack = {
   slug: "jett-alloy-rear-rack",
   sku: blackRack,
   name: "Jett Alloy Rear Rack",
+  finish: "Black",
   price_vnd: 499_000,
   poster_path: null,
   place: "rack",
@@ -107,6 +108,15 @@ for (const colorScheme of ["light", "dark"] as const) {
       await expect(facts.nth(0)).toHaveText("$765.38");
       await expect(facts.nth(1)).toContainText("11.81 kg");
       await expect(tip).toHaveCount(0);
+      await page.route("**/api/bikes?*", (route) => route.fulfill({ status: 503 }));
+      await page.reload();
+      await page.locator(".site-header select").selectOption("vi");
+      await rackButton.press("Enter");
+      await explain.press("Enter");
+      await expect(prose).toContainText("20.399.000 ₫");
+      await expect(total).toHaveText("Chưa biết");
+      await page.locator(".site-header select").selectOption("en");
+      await expect(total).toHaveText("Unknown");
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
     });
 
@@ -115,7 +125,7 @@ for (const colorScheme of ["light", "dark"] as const) {
       let soldOut = false;
       const submitted: string[] = [];
       await page.route(`${benchPath}?*`, (route) => route.fulfill({
-        json: [soldOut ? { ...rack, sku: silverRack, name: rack.name + " (Silver)" } : rack],
+        json: [soldOut ? { ...rack, sku: silverRack, finish: "Silver" } : rack],
       }));
       await page.route(`${benchPath}/explanation`, (route) => {
         const { items } = route.request().postDataJSON() as { items: { sku: string }[] };
@@ -124,7 +134,7 @@ for (const colorScheme of ["light", "dark"] as const) {
         return route.fulfill({ status: 409 });
       });
       await page.goto("/bench");
-      const rackButton = page.getByRole("button", { name: /^Jett Alloy Rear Rack/ });
+      const rackButton = page.getByRole("button", { name: /^Jett Alloy Rear Rack · Black/ });
       const explain = page.getByTestId("bench-explain-button");
       await rackButton.press("Enter");
       await explain.press("Enter");
@@ -133,7 +143,7 @@ for (const colorScheme of ["light", "dark"] as const) {
       await expect(page.getByRole("button", { name: "Vào giỏ" })).toBeDisabled();
 
       await page.locator(".site-header select").selectOption("en");
-      const silver = page.getByRole("button", { name: /Jett Alloy Rear Rack \(Silver\)/ });
+      const silver = page.getByRole("button", { name: /^Jett Alloy Rear Rack · Silver/ });
       const buy = page.getByRole("button", { name: "Add to cart", exact: true });
       await expect(silver).toHaveAttribute("aria-pressed", "false");
       await expect(page.getByRole("alert").filter({ hasText: "no longer available" })).toBeVisible();

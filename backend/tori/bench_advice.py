@@ -484,26 +484,34 @@ async def explain_build(
     reason: str | None = None
     stops: list[str] = []
     corrections: list[str] = []
-    cost = 0
+    cost: int | None = None
     mode = "fallback"
 
     try:
         if key:
             try:
                 with CancelScope(shield=True):
-                    admission = await run_in_threadpool(
-                        reserve,
-                        visit.principal,
-                        visit.address,
-                        assistant_ai.MAX_ROUND_COST,
+                    reserving = asyncio.create_task(
+                        run_in_threadpool(
+                            reserve,
+                            visit.principal,
+                            visit.address,
+                            assistant_ai.MAX_ROUND_COST,
+                        )
                     )
+                    try:
+                        admission = await asyncio.shield(reserving)
+                    except asyncio.CancelledError:
+                        # Direct task cancellation can race the worker's commit.
+                        with suppress(SQLAlchemyError):
+                            admission = await asyncio.shield(reserving)
+                        raise
             except SQLAlchemyError:
                 admission = "unavailable"
 
         if isinstance(admission, str):
             reason = admission
         else:
-            cost = admission.maximum
             messages: list[anthropic.types.MessageParam] = [
                 {
                     "role": "user",
@@ -524,10 +532,15 @@ async def explain_build(
                         thinking={"type": "disabled"},
                     ) as stream,
                 ):
-                    reply = await stream.get_final_message()
-                    cost = assistant_ai.round_cost(reply.usage)
+                    final_usage = False
+                    async for event in stream:
+                        if event.type == "message_delta" and event.delta.stop_reason:
+                            final_usage = True
+                    reply = stream.current_message_snapshot
+                    if final_usage:
+                        cost = assistant_ai.round_cost(reply.usage)
                 stops = [reply.stop_reason or "none"]
-                if reply.stop_reason != "end_turn":
+                if not final_usage or reply.stop_reason != "end_turn":
                     reason = "unavailable"
                 else:
                     block = reply.content[0] if len(reply.content) == 1 else None
@@ -554,6 +567,7 @@ async def explain_build(
     finally:
         with CancelScope(shield=True):
             if isinstance(admission, Reservation):
+                cost = admission.maximum if cost is None else cost
                 try:
                     await run_in_threadpool(settle, admission, cost)
                 except SQLAlchemyError:
@@ -568,7 +582,7 @@ async def explain_build(
                         stops=stops,
                         corrections=corrections,
                         milliseconds=round((perf_counter() - started) * 1000),
-                        nanodollars=cost,
+                        nanodollars=cost if cost is not None else 0,
                     ),
                 )
 
