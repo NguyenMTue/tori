@@ -6,6 +6,99 @@ for (const colorScheme of ["light", "dark"] as const) {
   test.describe(colorScheme, () => {
     test.use({ colorScheme });
 
+    test("shows shop summary and optional AI tip for Ride Bench explanations", async ({ page }) => {
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await page.route("**/api/bench/trek-fx-2-gen-4/explanation", async (route) => {
+        const body = route.request().postDataJSON() as { items: unknown[]; locale: "vi" | "en" };
+        const hasItems = body.items.length > 0;
+        const vi = body.locale === "vi";
+        await route.fulfill({
+          json: {
+            text: vi
+              ? "Tổng giá bộ xe là 20.700.000 ₫. Tổng cân nặng khoảng 12,49 kg."
+              : "Total build price is 20,700,000 VND. Total weight is about 12.49 kg.",
+            tip: hasItems
+              ? (vi
+                ? "Baga sau giúp bạn chở balo hoặc túi đồ tiện lợi khi đi làm hằng ngày."
+                : "A rear rack makes daily commuting and carrying work bags much easier.")
+              : null,
+            source: hasItems ? "model" : "fallback",
+            answered: hasItems,
+            summary: {
+              bike_slug: "trek-fx-2-gen-4",
+              bike_name: "Trek FX 2 Gen 4",
+              bike_price_vnd: 19_900_000,
+              bike_price_varies: false,
+              bike_weight_grams: 11_810,
+              bike_weight_note: null,
+              total_price_vnd: hasItems ? 20_700_000 : 19_900_000,
+              total_weight_grams: hasItems ? 12_490 : 11_810,
+              known_weight_grams: null,
+              weight_approximate: true,
+              missing_price_items: [],
+              missing_weight_items: [],
+              fit_status: hasItems ? "check_at_store" : "no_items",
+              items: [],
+            },
+          },
+        });
+      });
+      await page.goto("/bench");
+      const rack = page.getByRole("button", { name: /^Jett Alloy Rear Rack/ });
+      const explain = page.getByTestId("bench-explain-button");
+      const explanation = page.getByTestId("bench-explanation");
+      const tip = page.getByTestId("bench-explanation-tip");
+
+      await rack.click();
+      await explain.click();
+      await expect(explanation).toContainText("Tóm tắt từ dữ liệu cửa hàng");
+      await expect(explanation).toContainText("20.700.000 ₫");
+      await expect(tip).toContainText("Gợi ý của trợ lý AI");
+      await expect(tip).toContainText("Baga sau giúp bạn chở balo");
+
+      await page.locator(".site-header select").selectOption("en");
+      await explain.click();
+      await expect(explanation).toContainText("Summary from shop records");
+      await expect(explanation).toContainText("20,700,000 VND");
+      await expect(tip).toContainText("AI assistant tip");
+      await expect(tip).toContainText("A rear rack makes daily commuting");
+
+      await rack.click();
+      await explain.click();
+      await expect(explanation).toContainText("Summary from shop records");
+      await expect(tip).toHaveCount(0);
+    });
+
+    test("requires a refresh before explaining or buying a stale SKU", async ({ page }) => {
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      const benchPath = "**/api/bench/trek-fx-2-gen-4";
+      let loads = 0;
+      await page.route(`${benchPath}?*`, async (route) => {
+        loads++;
+        await route.continue();
+      });
+      await page.route(`${benchPath}/explanation`, async (route) => {
+        expect(route.request().postDataJSON()).toMatchObject({
+          items: [{ slug: "jett-alloy-rear-rack", sku: "TORI-JETT-ALLOY-REAR-RACK-1" }],
+        });
+        await route.fulfill({ status: 409 });
+      });
+      await page.goto("/bench");
+      const rack = page.getByRole("button", { name: /^Jett Alloy Rear Rack/ });
+      await rack.press("Enter");
+      const explain = page.getByTestId("bench-explain-button");
+      await explain.press("Enter");
+      await expect(explain).toHaveText("Tải lại bàn lắp ráp");
+      await expect(page.getByRole("alert").filter({ hasText: "không còn khả dụng" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Vào giỏ" })).toBeDisabled();
+      const initialLoads = loads;
+      await explain.press("Enter");
+      await expect(explain).toBeEnabled();
+      await expect(explain).toHaveText("Giải thích xe vừa ráp");
+      await expect(rack).toHaveAttribute("aria-pressed", "false");
+      expect(loads).toBeGreaterThan(initialLoads);
+    });
+
     test("checks catalogue items against the chosen bike and adds them to the cart", async ({ page, isMobile }) => {
       await page.goto("/bench");
       await expect(page.getByRole("heading", { name: "Lắp theo ý bạn." })).toBeVisible();

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { Link, useSearchParams } from "react-router";
 import { explainBench, formatPrice, getBench, getBikes } from "./api";
 import type { Display, ProductCard, Locale } from "./api";
-import { addable, buildFitLabel, buildWeightLabel, points, reasonText, specText, verdicts, zones } from "./bench-data";
+import { addable, buildFitLabel, buildWeightLabel, explanationTip, points, reasonText, specText, verdicts, zones } from "./bench-data";
 import type { BenchItem, BuildExplanation, Mount, Preview } from "./bench-data";
 import { handlebarPreviews, lampMounts, lightSlugs, rearMounts, type HandlebarPreview } from "./bench-mounts";
 import { models, savesData } from "./live-model";
@@ -33,6 +33,8 @@ export function RideBench({ locale, currency }: Display) {
   const linked = params.get("bike");
   const [bikeSlug, setBikeSlug] = useState(linked || firstBike);
   const [bench, setBench] = useState<{ bike: string; items?: BenchItem[] }>();
+  const [staleBench, setStaleBench] = useState<typeof bench>();
+  const [benchRevision, setBenchRevision] = useState(0);
   const [choice, setChoice] = useState<string>();
   const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set());
   const [explanation, setExplanation] = useState<{ key: string; data?: BuildExplanation; error?: boolean }>();
@@ -100,13 +102,16 @@ export function RideBench({ locale, currency }: Display) {
     getBench(bikeSlug, locale, controller.signal).then((items) => setBench({ bike: bikeSlug, items }),
       () => { if (!controller.signal.aborted) setBench({ bike: bikeSlug }); });
     return () => controller.abort();
-  }, [bikeSlug, locale]);
+  }, [bikeSlug, locale, benchRevision]);
 
   const items = bench?.bike === bikeSlug ? bench.items ?? [] : [];
   const picked = items.filter((item) => chosen.has(item.slug) && addable(item));
-  const buildKey = `${bikeSlug}|${locale}|${picked.map((item) => item.slug).sort().join(",")}`;
+  const selections = picked.map(({ slug, sku }) => ({ slug, sku }));
+  const buildKey = JSON.stringify([bikeSlug, locale, selections]);
+  const needsRefresh = bench !== undefined && staleBench === bench;
   const explaining = explainingKey === buildKey;
   const currentExplanation = explanation?.key === buildKey ? explanation : undefined;
+  const tip = currentExplanation?.data ? explanationTip(currentExplanation.data, locale) : null;
 
   useEffect(() => () => {
     explainController.current?.abort();
@@ -114,6 +119,12 @@ export function RideBench({ locale, currency }: Display) {
   }, [buildKey]);
 
   async function requestExplanation() {
+    if (needsRefresh) {
+      setChosen(new Set());
+      setBench({ bike: bikeSlug });
+      setBenchRevision((revision) => revision + 1);
+      return;
+    }
     explainController.current?.abort();
     const controller = new AbortController();
     explainController.current = controller;
@@ -121,10 +132,13 @@ export function RideBench({ locale, currency }: Display) {
     setExplainingKey(key);
     setExplanation(undefined);
     try {
-      const data = await explainBench(bikeSlug, picked.map((item) => item.slug), locale, controller.signal);
+      const data = await explainBench(bikeSlug, selections, locale, controller.signal);
       if (!controller.signal.aborted) setExplanation({ key, data });
-    } catch {
-      if (!controller.signal.aborted) setExplanation({ key, error: true });
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        if (error instanceof Response && error.status === 409) setStaleBench(bench);
+        else setExplanation({ key, error: true });
+      }
     } finally {
       if (!controller.signal.aborted) setExplainingKey((current) => (current === key ? undefined : current));
     }
@@ -399,7 +413,7 @@ export function RideBench({ locale, currency }: Display) {
           <div className="bench-purchase">
             <div><small>{vi ? "Tổng bộ xe" : "Build total"}</small><strong data-testid="bench-total">{price(total)}</strong>{rate && <RateCredit locale={locale} rate={bikes?.[0]?.usd_rate} />}</div>
             <div>
-              <AddToCart sku={picked.flatMap((item) => item.sku ?? [])} locale={locale} loose label={vi ? "Vào giỏ" : "Add to cart"} />
+              <AddToCart sku={needsRefresh ? [] : picked.flatMap((item) => item.sku ?? [])} locale={locale} loose label={vi ? "Vào giỏ" : "Add to cart"} />
               <p><small>{vi ? "Giỏ nhận phụ kiện đã chọn, chưa gồm xe. " : "The cart takes the chosen items, not the bike. "}
                 <Link to={"/bikes/" + bikeSlug}>{vi ? "Chọn cỡ xe" : "Pick a bike size"}</Link></small></p>
             </div>
@@ -408,15 +422,17 @@ export function RideBench({ locale, currency }: Display) {
         <div className="bench-explain">
           <div className="bench-explain-head">
             <Button type="button" variant="outline" data-testid="bench-explain-button" disabled={explaining || bench?.bike !== bikeSlug || !bench?.items} aria-busy={explaining || undefined} onClick={() => void requestExplanation()}>
-              {explaining ? (vi ? "Đang giải thích…" : "Explaining…") : (vi ? "Giải thích xe vừa ráp" : "Explain this build")}
+              {needsRefresh ? (vi ? "Tải lại bàn lắp ráp" : "Refresh Ride Bench") : explaining ? (vi ? "Đang giải thích…" : "Explaining…") : (vi ? "Giải thích xe vừa ráp" : "Explain this build")}
             </Button>
             <small>{vi ? "Tóm tắt cân nặng, giá và độ vừa từ dữ liệu cửa hàng." : "Summarizes weight, price, and fit from shop records."}</small>
           </div>
+          {needsRefresh && <p role="alert">{vi ? "Phụ kiện đã chọn không còn khả dụng. Hãy tải lại bàn lắp ráp và chọn lại." : "A selected item is no longer available. Refresh the Ride Bench and choose again."}</p>}
           {currentExplanation?.error && <p role="alert">{vi ? "Hiện chưa giải thích được bộ xe này." : "Could not explain this build right now."}</p>}
           <div role="status">
             {currentExplanation?.data && <div className="bench-explanation" data-testid="bench-explanation">
-              <strong>{currentExplanation.data.source === "model" ? (vi ? "Trợ lý AI của Tori" : "Tori AI assistant") : (vi ? "Tóm tắt từ dữ liệu cửa hàng" : "Summary from shop records")}</strong>
+              <strong>{vi ? "Tóm tắt từ dữ liệu cửa hàng" : "Summary from shop records"}</strong>
               <p>{currentExplanation.data.text}</p>
+              {tip && <p className="bench-explain-tip" data-testid="bench-explanation-tip"><strong>{tip.label}:</strong> {tip.text}</p>}
               {rate && <small className="bench-explain-note">{vi ? "Số tiền trong đoạn giải thích tính bằng VND." : "Prices in the explanation are in VND."}</small>}
               <dl className="bench-facts">
                 <div>

@@ -32,6 +32,7 @@ class BenchCandidate:
     product: Product
     slug: str
     sku: str | None
+    in_stock: bool
     name: str
     price_vnd: int | None
     weight_grams: int | None
@@ -111,6 +112,7 @@ def load_bench(
                 product=product,
                 slug=card.slug,
                 sku=sku,
+                in_stock=card.available > 0,
                 name=card.name,
                 price_vnd=price,
                 weight_grams=weight_grams,

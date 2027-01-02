@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 
-import { buildFitLabel, buildWeightLabel, formatWeight, formatWeightNote, specText, type BuildSummary } from "./bench-data";
+import { buildFitLabel, buildWeightLabel, explanationTip, formatWeight, formatWeightNote, specText, type BuildSummary } from "./bench-data";
 
 function makeSummary(overrides: Partial<BuildSummary> = {}): BuildSummary {
   return {
@@ -33,6 +33,8 @@ test("formatWeight formats grams and kilograms cleanly per locale", () => {
   expect(formatWeight(680, "en")).toBe("680 g");
   expect(formatWeight(12_490, "vi")).toBe("12,49 kg");
   expect(formatWeight(12_490, "en")).toBe("12.49 kg");
+  expect(formatWeight(12_037, "vi")).toBe("12,037 kg");
+  expect(formatWeight(12_037, "en")).toBe("12.037 kg");
   expect(formatWeight(15_000, "vi")).toBe("15 kg");
   expect(formatWeight(10_900, "en")).toBe("10.9 kg");
 });
@@ -100,4 +102,22 @@ test("buildFitLabel returns localized status labels", () => {
   expect(buildFitLabel("check_at_store", "vi")).toBe("Hợp thông số, cửa hàng kiểm tra khi lắp");
   expect(buildFitLabel("unknown", "en")).toBe("Some items have unknown fit");
   expect(buildFitLabel("incompatible", "vi")).toBe("Có món không vừa");
+});
+
+test("explanationTip returns localized label only when a non-empty tip is present", () => {
+  expect(
+    explanationTip({ tip: "Baga sau giúp bạn chở đồ đi làm hằng ngày gọn gàng hơn." }, "vi"),
+  ).toEqual({
+    label: "Gợi ý của trợ lý AI",
+    text: "Baga sau giúp bạn chở đồ đi làm hằng ngày gọn gàng hơn.",
+  });
+  expect(
+    explanationTip({ tip: "A rear rack makes daily commuting and carrying work bags easier." }, "en"),
+  ).toEqual({
+    label: "AI assistant tip",
+    text: "A rear rack makes daily commuting and carrying work bags easier.",
+  });
+  expect(explanationTip({ tip: null }, "vi")).toBeNull();
+  expect(explanationTip({ tip: undefined }, "en")).toBeNull();
+  expect(explanationTip({ tip: "   " }, "en")).toBeNull();
 });

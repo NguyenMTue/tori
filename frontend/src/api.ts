@@ -151,7 +151,7 @@ export const getBikes = (locale: Locale, signal: AbortSignal, filters?: Record<s
 export const getBench = (bike: string, locale: Locale, signal: AbortSignal) =>
   request<BenchItem[]>("/bench/" + encodeURIComponent(bike), locale, signal);
 
-export async function explainBench(bike: string, items: string[], locale: Locale, signal?: AbortSignal): Promise<BuildExplanation> {
+export async function explainBench(bike: string, items: Pick<BenchItem, "slug" | "sku">[], locale: Locale, signal?: AbortSignal): Promise<BuildExplanation> {
   const response = await fetch(`/api/bench/${encodeURIComponent(bike)}/explanation`, {
     method: "POST",
     credentials: "same-origin",

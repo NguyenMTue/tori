@@ -77,14 +77,27 @@ export interface BuildSummary {
 
 export interface BuildExplanation {
   text: string;
+  tip?: string | null;
   source: "model" | "fallback";
   answered: boolean;
   summary: BuildSummary;
 }
 
+export function explanationTip(
+  explanation: Pick<BuildExplanation, "tip">,
+  locale: Locale,
+): { label: string; text: string } | null {
+  const text = explanation.tip?.trim();
+  if (!text) return null;
+  return {
+    label: locale === "vi" ? "Gợi ý của trợ lý AI" : "AI assistant tip",
+    text,
+  };
+}
+
 export function formatWeight(grams: number, locale: Locale): string {
   if (grams < 1000) return `${grams} g`;
-  const kg = (grams / 1000).toFixed(2).replace(/\.?0+$/, "");
+  const kg = (grams / 1000).toFixed(3).replace(/\.?0+$/, "");
   return `${locale === "vi" ? kg.replace(".", ",") : kg} kg`;
 }
 
